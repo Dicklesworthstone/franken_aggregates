@@ -5,22 +5,23 @@ landed, why it changed and where the evidence lives.
 
 ## Scope and method
 
-- **Window:** from the owner's deep-research prompt (2026-11-25) to the first public commit (2026-11-29).
+- **Scope window:** from the owner's deep-research prompt (2026-11-25) to the first public commit (2026-11-29).
 - **Sources, in order of trust:**
   1. the operator log [`planning/STATE.md`](planning/STATE.md);
   2. the review and integration logs in [`planning/review/`](planning/review/);
   3. the bead graph in [`.beads/issues.jsonl`](.beads/issues.jsonl);
   4. plan §0.2 ("How this plan was produced").
-- **No git history before the first commit.** The whole planning record was imported in one commit, so each entry
+- **No git history before the first commit.** The whole planning record was imported in one commit
+  ([`a597fdf`](https://github.com/Dicklesworthstone/franken_aggregates/commit/a597fdf)), so each entry
   cites the artifact that carries the change, not a commit.
 - **No tags or GitHub Releases exist.** Everything below is unreleased. There is no code yet, so there are no
   versions.
 
-## Version timeline
+## Version Timeline
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-11-29 | first public commit (no tag, no Release) | plan, evidence record, review logs and a 140-bead graph |
+| Unreleased | 2026-11-29 | first public commit [`a597fdf`](https://github.com/Dicklesworthstone/franken_aggregates/commit/a597fdf) (no tag, no Release) | plan, evidence record, review logs and a 140-bead graph |
 
 ## Planning timeline
 
@@ -49,7 +50,7 @@ and gym pattern, mining subsystems mapped to aggregates, FrankenSim and matdb, f
 suite, U.S. federal data, state and Canadian data, technical methods and vendors, and U.S. industry structure with
 its calibration anchors.
 
-**Delivered:**
+**Delivered capability:**
 - [`planning/research/R1…R8`](planning/research/) (R6 is split into R6a federal and R6b state and Canada).
 - `planning/research/evidence_rows_all.tsv`, holding 959 evidence rows extracted by
   `planning/tools/extract_evidence.py`.
@@ -65,7 +66,7 @@ The MOR run used one baseline mapper and four bounded operators: Fermi value lev
 the twin, adversarial gym exploits, and legal and licence obligations. Their output was normalized into 163 claims
 in five audit batches. A different pane audited each batch, and synthesis found no genuine conflicts.
 
-**Delivered:**
+**Delivered capability:**
 - `MOR_CASE.md`.
 - [`MOR_CLAIMS.jsonl`](MOR_CLAIMS.jsonl).
 - [`MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md`](MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md).
@@ -84,7 +85,7 @@ adjudication re-ran the decisive premises, and its rulings override the design p
 - **§10–§11:** H-B2-D resurrected as an M0–M1 co-primary, a live franken_accounting probe, and an in-gym accounting
   fold.
 
-**Delivered:**
+**Delivered capability:**
 - [`planning/brenner/analyses/ADJ_lead_X1-X8.md`](planning/brenner/analyses/ADJ_lead_X1-X8.md).
 - Probe scripts in `planning/brenner/deliverables/scripts/`.
 - [`planning/idea_wizard/IDEA_WIZARD_30_5_15.md`](planning/idea_wizard/IDEA_WIZARD_30_5_15.md) (30 → 5 → 15 ideas,
@@ -105,7 +106,7 @@ defect:
 
 Each check has a negative control that is shown to fire.
 
-**Delivered:**
+**Delivered capability:**
 - [`COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md`](COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md): 16,488 lines,
   48 sections and 10 appendices, with 164 ADRs, all of whose rationales pass.
 - Sources in [`planning/plan_parts/`](planning/plan_parts/).
@@ -127,7 +128,7 @@ Changes that shaped the plan:
 - **Flagship programs FP-1…FP-8:** each enters through its own typed acceptance receipt and stays `Pending` while
   its gates are unmet.
 
-**Delivered:** [`planning/review/`](planning/review/), namely `R1_*`–`R6_*`, `I1_*`–`I6_*`, `EXT1_*`, `IE1_*` and
+**Delivered capability:** [`planning/review/`](planning/review/), namely `R1_*`–`R6_*`, `I1_*`–`I6_*`, `EXT1_*`, `IE1_*` and
 `SEAMS_OPEN.md`.
 
 ## Bead graph
@@ -145,7 +146,7 @@ The polishing rounds:
 Doctrine settled in these rounds (§46.3): no exit or collector bead waits on a capability-only bead of its own
 milestone. Shared types move to an exit-path owner.
 
-**Delivered:**
+**Delivered capability:**
 - [`.beads/issues.jsonl`](.beads/issues.jsonl).
 - `planning/review/BEADS_R1_*`–`BEADS_R3_*`, `I7`–`I9` and `R7X_*`.
 - Diffs in `planning/review/diffs/`.
@@ -172,8 +173,19 @@ the verified ones were fixed:
 - **Bootstrap:** BD-001.01 has a bootstrap mode, so its allowlist check can pass before the M0 packages exist.
 - **Owners:** `OccurrenceId` (BD-004), and `BasisRef` and the §24.4 evaluation types (BD-006).
 
-**Delivered:** [`planning/review/I10_R8X_integration.md`](planning/review/I10_R8X_integration.md) and
+**Delivered capability:** [`planning/review/I10_R8X_integration.md`](planning/review/I10_R8X_integration.md) and
 `planning/review/R8X_*`.
+
+## Representative commits
+
+- [`a597fdf`](https://github.com/Dicklesworthstone/franken_aggregates/commit/a597fdf): the first public commit,
+  which imports the plan, the evidence record, the review logs and the bead graph.
+
+## Closed workstreams
+
+No beads are closed yet; implementation has not started. The planning workstreams above all closed with logged
+integrations: research R1–R8, MOR, Brenner B1–B8 and X1–X8, review rounds R1–R6 with EXT1, bead polish R1–R3,
+and R8X with I10. Open work lives in `.beads/issues.jsonl` (`br ready --json`).
 
 ## Notes for agents
 
