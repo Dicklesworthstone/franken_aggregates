@@ -1,0 +1,101 @@
+# FrankenAggregates .gitignore
+# The repository holds the plan, its evidence record, the bead graph and (from M0) the fquarry-* Rust workspace.
+# Keep the data rules below in step with .rchignore: rch copies the working tree and does not read this file.
+
+# === OS and editors ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.code-workspace
+
+# === Python (planning/tools) ===
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# === Rust build output (the workspace lands with BD-001) ===
+/target/
+target/
+**/*.rs.bk
+*.pdb
+# Cargo.lock stays tracked: fquarry ships binaries and every receipt names its inputs.
+
+# Profiling, coverage and benchmark scratch
+*.profraw
+*.profdata
+/coverage/
+lcov.info
+/criterion/
+/bench-output/
+perf.data
+perf.data.old
+flamegraph.svg
+
+# Wasm build output
+/pkg/
+/crates/*/pkg/
+*.wasm
+
+# === Agent tooling runtime state (per machine, never shared) ===
+/.ntm/
+.ee/
+/.rch/
+.claude/settings.local.json
+.brenner_workspace/tick_history.jsonl
+
+# Beads: issues.jsonl is the truth; the database, locks and history are local (see .beads/.gitignore).
+.beads/beads.db*
+
+# === Data ===
+# Downloaded public-data bytes, mirrors and captures stay out of git. The ledger pins them by content hash
+# (plan §13), and the capture roster records where each one came from (plan §38, Appendix E).
+/data/
+/downloads/
+/mirror/
+/mirrors/
+/cas/
+*.pdf
+*.PDF
+*.xlsx
+*.xls
+*.zip
+*.parquet
+*.gpkg
+*.shp
+*.shx
+*.dbf
+*.prj
+*.laz
+*.las
+*.tif
+*.tiff
+*.gdb/
+
+# Small pinned samples used by parser known-answer tests are committed on purpose.
+!/fixtures/**
+!/tests/fixtures/**
+!/crates/*/tests/fixtures/**
+
+# Tenant data, non-public operator data and potential MNPI never enter the repository (AGENTS.md data rules).
+/private/
+/tenant/
+/tenants/
+/tenancy/
+/site_data/
+*.private.*
+*.mnpi.*
+.env
+.env.*
+
+# Run workspaces and generated reports produced by `fquarry`
+/runs/
+/out/
+/ws/

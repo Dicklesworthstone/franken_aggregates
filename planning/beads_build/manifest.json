@@ -1,0 +1,1157 @@
+[
+ {
+  "id": "BD-001",
+  "title": "BD-001 Toolchain, target graph, crate and verb allowlists",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01"
+  ],
+  "deps": [],
+  "prereq": "",
+  "body": "BD-001.md"
+ },
+ {
+  "id": "BD-002",
+  "title": "BD-002 `registries/verbs.toml` and generated CLI verb table",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01"
+  ],
+  "deps": [
+   "BD-001"
+  ],
+  "prereq": "",
+  "body": "BD-002.md"
+ },
+ {
+  "id": "BD-003",
+  "title": "BD-003 `fquarry-wire` envelope, `NoClaimFlags` (five permanent + one provisional, all false-only)",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-001"
+  ],
+  "prereq": "",
+  "body": "BD-003.md"
+ },
+ {
+  "id": "BD-004",
+  "title": "BD-004 `fquarry-core::units`: wet/dry, short ton/tonne, FOB/delivered bases",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-003",
+   "BD-017"
+  ],
+  "prereq": "",
+  "body": "BD-004.md"
+ },
+ {
+  "id": "BD-005",
+  "title": "BD-005 `fquarry-core::money`: exact rational `UnitRate`, cents, rounding policy",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-003"
+  ],
+  "prereq": "",
+  "body": "BD-005.md"
+ },
+ {
+  "id": "BD-006",
+  "title": "BD-006 `fquarry-core::contract`: Claim, measurand, absence, authority types",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-004"
+  ],
+  "prereq": "",
+  "body": "BD-006.md"
+ },
+ {
+  "id": "BD-007",
+  "title": "BD-007 `fquarry-core::refusal` codes and next-command hints",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-006"
+  ],
+  "prereq": "",
+  "body": "BD-007.md"
+ },
+ {
+  "id": "BD-008",
+  "title": "BD-008 `fquarry-ledger` journal, CAS and domain effect keys",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-03"
+  ],
+  "deps": [
+   "BD-006"
+  ],
+  "prereq": "",
+  "body": "BD-008.md"
+ },
+ {
+  "id": "BD-009",
+  "title": "BD-009 Witness and replay",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-03"
+  ],
+  "deps": [
+   "BD-008"
+  ],
+  "prereq": "",
+  "body": "BD-009.md"
+ },
+ {
+  "id": "BD-010",
+  "title": "BD-010 Native intake through an ordinary `Cx` command",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-04"
+  ],
+  "deps": [
+   "BD-003",
+   "BD-017"
+  ],
+  "prereq": "",
+  "body": "BD-010.md"
+ },
+ {
+  "id": "BD-011",
+  "title": "BD-011 Subprocess supervision, budgets and cancellation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-04"
+  ],
+  "deps": [
+   "BD-010"
+  ],
+  "prereq": "",
+  "body": "BD-011.md"
+ },
+ {
+  "id": "BD-012",
+  "title": "BD-012 Sealer under its dedicated OS principal",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-05"
+  ],
+  "deps": [
+   "BD-009",
+   "BD-010",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-012.md"
+ },
+ {
+  "id": "BD-013",
+  "title": "BD-013 `fquarry-verify` bundle format, trust root and registered rosters",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06"
+  ],
+  "deps": [
+   "BD-008"
+  ],
+  "prereq": "",
+  "body": "BD-013.md"
+ },
+ {
+  "id": "BD-014",
+  "title": "BD-014 Stage designs and operating-characteristic scripts (`tools/oc/`)",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06"
+  ],
+  "deps": [
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-014.md"
+ },
+ {
+  "id": "BD-015",
+  "title": "BD-015 Pin-build conformance harness for FA, FrankenSim and suite",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06"
+  ],
+  "deps": [
+   "BD-013",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-015.md"
+ },
+ {
+  "id": "BD-016",
+  "title": "BD-016 FA pin fixtures",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10"
+  ],
+  "deps": [
+   "BD-015"
+  ],
+  "prereq": "",
+  "body": "BD-016.md"
+ },
+ {
+  "id": "BD-017",
+  "title": "BD-017 e2e logging library: one JSONL record per step",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02"
+  ],
+  "deps": [
+   "BD-003"
+  ],
+  "prereq": "",
+  "body": "BD-017.md"
+ },
+ {
+  "id": "BD-018",
+  "title": "BD-018 Week-1 priority capture and corpus receipt",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-08"
+  ],
+  "deps": [],
+  "prereq": "none to start; BD-008 for adoption",
+  "body": "BD-018.md"
+ },
+ {
+  "id": "BD-019",
+  "title": "BD-019 Ingest, licence disposition, quarantine and MVC-0",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-08"
+  ],
+  "deps": [
+   "BD-008",
+   "BD-018"
+  ],
+  "prereq": "",
+  "body": "BD-019.md"
+ },
+ {
+  "id": "BD-020",
+  "title": "BD-020 Import and verify the Day-1 forecast tape",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-09"
+  ],
+  "deps": [
+   "BD-048",
+   "BD-009",
+   "BD-019"
+  ],
+  "prereq": "",
+  "body": "BD-020.md"
+ },
+ {
+  "id": "BD-021",
+  "title": "BD-021 M0 KA/KAT reference batteries and oracles",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013",
+   "BD-021.01",
+   "BD-021.02",
+   "BD-021.03",
+   "BD-021.04",
+   "BD-021.05",
+   "BD-021.06",
+   "BD-021.07",
+   "BD-021.08",
+   "BD-021.09",
+   "BD-021.10",
+   "BD-021.11",
+   "BD-021.12",
+   "BD-021.13",
+   "BD-021.14",
+   "BD-021.15"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.md"
+ },
+ {
+  "id": "BD-021.01",
+  "title": "BD-021.01 GATE-ACCT-01 M0: KAT-AGG-01..15 arithmetic, 15/15",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.01.md"
+ },
+ {
+  "id": "BD-021.02",
+  "title": "BD-021.02 GATE-CAP-01 M0: E020 finite-life DCF known answer and the day-zero capex mutation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.02.md"
+ },
+ {
+  "id": "BD-021.03",
+  "title": "BD-021.03 GATE-DEP-01 M0: deterministic deposit known answers and mass-closure controls",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.03.md"
+ },
+ {
+  "id": "BD-021.04",
+  "title": "BD-021.04 GATE-BLAST-01 M0: deterministic PPV/Ds boundaries and extraction closure",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.04.md"
+ },
+ {
+  "id": "BD-021.05",
+  "title": "BD-021.05 GATE-PLANT-01 M0: oracle fixtures, incl. LP Cases D and E; sensitivities certified from the exact unrounded …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.05.md"
+ },
+ {
+  "id": "BD-021.06",
+  "title": "BD-021.06 GATE-TALLY-01 M0: deterministic WLS, moisture, I ≥ 0 and shared-bias controls; the constrained empty-pile …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.06.md"
+ },
+ {
+  "id": "BD-021.07",
+  "title": "BD-021.07 GATE-QUAL-01 M0: blend/basis, WSDOT PS-B-344, TxDOT 57/50/54 of 65, non-APL controls",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.07.md"
+ },
+ {
+  "id": "BD-021.08",
+  "title": "BD-021.08 GATE-MATDB-01 M0: one lawful positive dual pack and 5/5 negatives before bulk authoring",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.08.md"
+ },
+ {
+  "id": "BD-021.09",
+  "title": "BD-021.09 GATE-HAUL-01 M0: 24/24 legal-payload outcomes incl. FHWA table parity in both rounding directions",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.09.md"
+ },
+ {
+  "id": "BD-021.10",
+  "title": "BD-021.10 GATE-DISP-01 M0: KA-AGG-10/12/13 re-derived and mutated",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.10.md"
+ },
+ {
+  "id": "BD-021.11",
+  "title": "BD-021.11 GATE-MKT-02 M0: delivered and price-volume known answers",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.11.md"
+ },
+ {
+  "id": "BD-021.12",
+  "title": "BD-021.12 GATE-LOGI-01 M0: landed-cost arithmetic on explicit payable bases",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.12.md"
+ },
+ {
+  "id": "BD-021.13",
+  "title": "BD-021.13 GATE-LOGI-02 M0: 12/12 tiny integer-oracle families",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.13.md"
+ },
+ {
+  "id": "BD-021.14",
+  "title": "BD-021.14 GATE-TWIN-01 M0: 15/15 cross-support semantic and decision controls",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.14.md"
+ },
+ {
+  "id": "BD-021.15",
+  "title": "BD-021.15 INT-NUM-001 M0: 50 frozen H-RAYON cases at 1/4/16 threads (150 outputs per oracle build); owned small LP …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013",
+   "BD-021.05",
+   "BD-021.06"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.15.md"
+ },
+ {
+  "id": "BD-022",
+  "title": "BD-022 Competition-wall boundary fixtures",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10"
+  ],
+  "deps": [
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-022.md"
+ },
+ {
+  "id": "BD-023",
+  "title": "BD-023 PX harness and the first 20 planted exploits with positive controls",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-11"
+  ],
+  "deps": [
+   "BD-012",
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-023.md"
+ },
+ {
+  "id": "BD-024",
+  "title": "BD-024 CLI forms and remedy validation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-07"
+  ],
+  "deps": [
+   "BD-002",
+   "BD-007"
+  ],
+  "prereq": "",
+  "body": "BD-024.md"
+ },
+ {
+  "id": "BD-025",
+  "title": "BD-025 M0 milestone bundle",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01",
+   "wp-06",
+   "milestone-bundle"
+  ],
+  "deps": [
+   "BD-001",
+   "BD-004",
+   "BD-006",
+   "BD-008",
+   "BD-009",
+   "BD-010",
+   "BD-011",
+   "BD-012",
+   "BD-013",
+   "BD-014",
+   "BD-015",
+   "BD-016",
+   "BD-018",
+   "BD-019",
+   "BD-020",
+   "BD-021",
+   "BD-022",
+   "BD-023",
+   "BD-024",
+   "BD-048"
+  ],
+  "prereq": "every bead on an M0 `exit` row of §45.3",
+  "body": "BD-025.md"
+ },
+ {
+  "id": "BD-026",
+  "title": "BD-026 M1 loader on the two-pack aggdb bundle",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-12"
+  ],
+  "deps": [
+   "BD-019",
+   "BD-021.08"
+  ],
+  "prereq": "",
+  "body": "BD-026.md"
+ },
+ {
+  "id": "BD-027",
+  "title": "BD-027 Material methods, specs, qualification and approvals",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-12"
+  ],
+  "deps": [
+   "BD-026"
+  ],
+  "prereq": "",
+  "body": "BD-027.md"
+ },
+ {
+  "id": "BD-028",
+  "title": "BD-028 `fquarry-tally` custody and `CustodyTransferEvent`",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-13"
+  ],
+  "deps": [
+   "BD-008",
+   "BD-004"
+  ],
+  "prereq": "",
+  "body": "BD-028.md"
+ },
+ {
+  "id": "BD-029",
+  "title": "BD-029 Nonlinear WLS with full covariance and I ≥ 0",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-13"
+  ],
+  "deps": [
+   "BD-028"
+  ],
+  "prereq": "",
+  "body": "BD-029.md"
+ },
+ {
+  "id": "BD-030",
+  "title": "BD-030 `fquarry-plant` parcels, T0 slates, deposit and blast normal paths",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14"
+  ],
+  "deps": [
+   "BD-027",
+   "BD-028"
+  ],
+  "prereq": "",
+  "body": "BD-030.md"
+ },
+ {
+  "id": "BD-031",
+  "title": "BD-031 Exact campaign LP with HiGHS oracle and degenerate-dual reporting",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14"
+  ],
+  "deps": [
+   "BD-030"
+  ],
+  "prereq": "",
+  "body": "BD-031.md"
+ },
+ {
+  "id": "BD-032",
+  "title": "BD-032 H-B2-D feasible sets with typed refusal and evidence purchase",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14"
+  ],
+  "deps": [
+   "BD-030"
+  ],
+  "prereq": "",
+  "body": "BD-032.md"
+ },
+ {
+  "id": "BD-033",
+  "title": "BD-033 T0 qualification, maintenance and tier microbenchmark",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14"
+  ],
+  "deps": [
+   "BD-031",
+   "BD-032"
+  ],
+  "prereq": "",
+  "body": "BD-033.md"
+ },
+ {
+  "id": "BD-034",
+  "title": "BD-034 Reach and legal-payload routing",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15"
+  ],
+  "deps": [
+   "BD-021.09"
+  ],
+  "prereq": "",
+  "body": "BD-034.md"
+ },
+ {
+  "id": "BD-035",
+  "title": "BD-035 Reserve and fulfil through the shared cell",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15"
+  ],
+  "deps": [
+   "BD-027",
+   "BD-028",
+   "BD-034",
+   "BD-049"
+  ],
+  "prereq": "",
+  "body": "BD-035.md"
+ },
+ {
+  "id": "BD-036",
+  "title": "BD-036 `fquarry-gym` Analog-Limestone-01 world in the sealer",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16"
+  ],
+  "deps": [
+   "BD-012",
+   "BD-030"
+  ],
+  "prereq": "",
+  "body": "BD-036.md"
+ },
+ {
+  "id": "BD-037",
+  "title": "BD-037 Dispatch and Campaign seasons and the baseline slate",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16"
+  ],
+  "deps": [
+   "BD-033",
+   "BD-035",
+   "BD-036",
+   "BD-042"
+  ],
+  "prereq": "",
+  "body": "BD-037.md"
+ },
+ {
+  "id": "BD-038",
+  "title": "BD-038 Wedge PX qualification per applicable case",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16"
+  ],
+  "deps": [
+   "BD-023",
+   "BD-037"
+  ],
+  "prereq": "",
+  "body": "BD-038.md"
+ },
+ {
+  "id": "BD-039",
+  "title": "BD-039 Detector and null calibration arms",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16"
+  ],
+  "deps": [
+   "BD-037"
+  ],
+  "prereq": "",
+  "body": "BD-039.md"
+ },
+ {
+  "id": "BD-040",
+  "title": "BD-040 Stratified evidence purchase and compatible worlds",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16"
+  ],
+  "deps": [
+   "BD-037",
+   "BD-032"
+  ],
+  "prereq": "",
+  "body": "BD-040.md"
+ },
+ {
+  "id": "BD-041",
+  "title": "BD-041 Signed wedge trace and independent replay",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-17"
+  ],
+  "deps": [
+   "BD-013",
+   "BD-024",
+   "BD-029",
+   "BD-037",
+   "BD-049"
+  ],
+  "prereq": "",
+  "body": "BD-041.md"
+ },
+ {
+  "id": "BD-042",
+  "title": "BD-042 Native FA spike and pure-Rust fold",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-18"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-016",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-042.md"
+ },
+ {
+  "id": "BD-043",
+  "title": "BD-043 Fresh-agent sessions",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-19"
+  ],
+  "deps": [
+   "BD-024",
+   "BD-041"
+  ],
+  "prereq": "",
+  "body": "BD-043.md"
+ },
+ {
+  "id": "BD-044",
+  "title": "BD-044 M1 milestone bundle",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-01",
+   "wp-06",
+   "milestone-bundle"
+  ],
+  "deps": [
+   "BD-025",
+   "BD-026",
+   "BD-027",
+   "BD-029",
+   "BD-030",
+   "BD-031",
+   "BD-033",
+   "BD-034",
+   "BD-035",
+   "BD-037",
+   "BD-038",
+   "BD-039",
+   "BD-040",
+   "BD-041",
+   "BD-042",
+   "BD-043",
+   "BD-049",
+   "BD-051"
+  ],
+  "prereq": "BD-025 and every bead on an `exit` row claimed at M1 (M1 and M0–M1) of §45.3",
+  "body": "BD-044.md"
+ },
+ {
+  "id": "BD-045",
+  "title": "BD-045 M2 epic: tabular FA-5, FA-1/FA-2, Commercial, field, MCP, DecisionCards",
+  "type": "epic",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-01",
+   "wp-06",
+   "wp-20",
+   "wp-21",
+   "wp-22",
+   "wp-23",
+   "wp-24",
+   "epic"
+  ],
+  "deps": [
+   "BD-044",
+   "BD-050",
+   "BD-052"
+  ],
+  "prereq": "",
+  "body": "BD-045.md"
+ },
+ {
+  "id": "BD-046",
+  "title": "BD-046 M3 epic: FA-3, spatial FA-5, obligations, TUI, conditional Shadow evidence",
+  "type": "epic",
+  "priority": 2,
+  "labels": [
+   "m2-m3",
+   "wp-01",
+   "wp-06",
+   "wp-20",
+   "wp-25",
+   "wp-26",
+   "epic"
+  ],
+  "deps": [
+   "BD-045"
+  ],
+  "prereq": "",
+  "body": "BD-046.md"
+ },
+ {
+  "id": "BD-047",
+  "title": "BD-047 M4 epic: company tier, capital and scoped FA book admission",
+  "type": "epic",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-01",
+   "wp-06",
+   "wp-27",
+   "epic"
+  ],
+  "deps": [
+   "BD-046"
+  ],
+  "prereq": "",
+  "body": "BD-047.md"
+ },
+ {
+  "id": "BD-048",
+  "title": "BD-048 Launch the Day-1 witnessed forecast roster",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-09"
+  ],
+  "deps": [],
+  "prereq": "",
+  "body": "BD-048.md"
+ },
+ {
+  "id": "BD-049",
+  "title": "BD-049 Shared cell and minimum obligation admission",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0-m1",
+   "wp-28"
+  ],
+  "deps": [
+   "BD-006",
+   "BD-008",
+   "BD-009"
+  ],
+  "prereq": "",
+  "body": "BD-049.md"
+ },
+ {
+  "id": "BD-050",
+  "title": "BD-050 M1 forecast-monitor qualification",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-09"
+  ],
+  "deps": [
+   "BD-020"
+  ],
+  "prereq": "",
+  "body": "BD-050.md"
+ },
+ {
+  "id": "BD-051",
+  "title": "BD-051 M1 public identity and world controls",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-29"
+  ],
+  "deps": [
+   "BD-019",
+   "BD-021.14",
+   "BD-036"
+  ],
+  "prereq": "",
+  "body": "BD-051.md"
+ },
+ {
+  "id": "BD-052",
+  "title": "BD-052 Bounded geo oracle case",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0-m1",
+   "wp-08"
+  ],
+  "deps": [
+   "BD-019"
+  ],
+  "prereq": "",
+  "body": "BD-052.md"
+ }
+]

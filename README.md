@@ -1,0 +1,174 @@
+# FrankenAggregates
+
+A bottom-up simulation system and gym for AI agents that manage U.S. construction aggregates assets and companies
+end to end. It also includes a national and metro digital twin built from free public data. FrankenAggregates is
+built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
+FrankenSim and its materials database.
+
+> **Status: plan complete, implementation not started.** The repository holds the design plan, the evidence it
+> rests on, the review record and a polished bead graph of 140 beads. There is no code yet. Work starts from
+> `br ready`: BD-001.01 (workspace and scope tooling), BD-048 (the Day-1 forecast roster) and BD-018.01 (the
+> Week-1 public-data capture).
+
+## Why aggregates
+
+Crushed stone and construction sand and gravel are the largest mined commodities in the U.S. by tonnage. They are
+heavy and cheap per ton, so haul cost bounds each quarry's market. That makes the business a network problem: what
+lies in the deposit, what the plant can make from it, what sits in each stockpile, which jobs a truck, rail car or
+barge can reach in time, and what the permits allow. The industry is asset-heavy and runs on operational data.
+Much of that data is public: MSHA mine records, USGS minerals statistics, state production and permit files, DOT
+source catalogues and bid tabulations, and SEC mining-property disclosures.
+
+FrankenAggregates models that whole chain from the bottom up. Agents can operate it, and the evidence behind every
+number it produces can be checked. The design follows the pattern of
+[franken_mining](https://github.com/Dicklesworthstone/franken_mining), another natural-resources system in the
+same suite.
+
+## What it will be
+
+| Component | What it does | Plan home |
+|---|---|---|
+| Bottom-up simulator | deposit → blast → co-product slates → stockpiles → quality → haul → market → books | Part III |
+| National and metro twin | one public evidence spine; a national roll-up and metro views (Dallas–Fort Worth first) | Part IV |
+| Gym | sealed worlds, frozen policies, paired confirmation, planted exploits, a forecast tape | §32 |
+| Agent-operable layer | one envelope over four worlds, mandates and admission, a robot-first CLI | §§33–34 |
+| Operator learning | tenant-private calibration, operator-run studies, evidence procurement | §§24, 27 |
+| Joint design and capital | slates, plant topology, schedule, logistics and capital on one cash ledger | §§16, 26 |
+| Decision cockpit | human views over the same query layer the agent uses | §34 |
+| Substrate | asupersync and the franken suite, FrankenSim lifted, franken_accounting out of process | Part VI |
+
+The simulator conserves dry mass and water on six clocks: event, hour, day, week, quarter and year. The gym runs
+five kinds of season: dispatch, campaign, commercial, reserve and franchise. There are four worlds:
+
+- **Sim** is the only world that commits modelled business effects, and only under a mandate.
+- **Replay** reconstructs an immutable recorded cut, read-only.
+- **Shadow** serves an approved tenant's read-only observations and private drafts.
+- **Reality** serves licensed public analysis and scoped forecast registration.
+
+A score, signature or world change never grants side-effect authority.
+
+### What it is not
+
+- **Not a controller.** No build has an actuator to a real plant, scale, fleet, dispatch, quoting, banking, filing or
+  securities system. People carry out every treatment.
+- **No advice.** It gives no legal, tax, engineering, appraisal or investment advice.
+- **No competitor intelligence.** No non-public competitor data enters any store.
+- **No sign-offs.** It does not disclose reserves or resources, and it does not provide qualified-person or
+  geotechnical sign-off.
+- **Not a complete national map.** Coverage is claimed per support, with its denominator.
+- **Not a general ledger.** franken_accounting is the book of record, reached only as a subprocess.
+- **Out of scope:** Canadian operations, industrial and frac sand, dimension stone, cement and lime. Canadian
+  public data is used only as a data lane and for cross-border supply.
+
+## Free public data
+
+The twin is built from free government and regulator data, and each source is pinned by content hash with its
+licence tier. The first week's priority set (plan §38.8):
+
+| Source group | What it supplies |
+|---|---|
+| MSHA (`msha.core`) | the mines file, controller and operator history, quarterly and yearly hours and production |
+| USGS (`usgs.mis_ts`) | Mineral Industry Surveys, the aggregates time series since 1971, Mineral Commodity Summaries |
+| Pennsylvania DEP, Virginia DMM, Oklahoma DOM | state production and permit files that independently check the national figures |
+| TxDOT rated source quality catalogues | which sources a DOT approves, for which uses |
+| WSDOT, ODOT (Oregon), TxDOT bid tabulations | installed-bid prices under their own measurand |
+| BLS and EIA | producer price indexes, wages, employment, diesel and power prices |
+| SEC EDGAR | 10-K and 10-Q filings, Exhibit 95 MSHA mine lists and S-K 1300 reserve tables for listed producers |
+| DOJ, FTC and NAAG | aggregates merger cases and their market definitions |
+| NTAD, USACE, FAF | rail and truck networks, docks and waterways, freight flows |
+
+Later corpora add Census, STB, EPA, USGS 3DEP lidar, NLCD, state parcel layers and Canadian provincial feeds
+(plan §38.8, Appendix E.3–E.4). Paywalled series are left out. Each one is replaced by a named free proxy, with an
+explicit ceiling on what the proxy can support.
+
+## Built on
+
+- **asupersync and the franken suite** for the runtime, storage, the MCP surface and verification (plan Part VI,
+  §35).
+- **FrankenSim and its materials database (matdb).** FrankenAggregates lifts what it needs with content hashes and
+  adds the first aggregate test-property packs: TxDOT first, then WSDOT, SCDOT and Iowa DOT (plan §37).
+- **franken_accounting** is the book of record. It is reached through `fa --json` and a signed intent outbox (plan
+  §39).
+- **franken_mining** is the worked example of the simulation-and-gym pattern (plan §7).
+
+The crate prefix is `fquarry-`, the CLI is `fquarry` and refusal codes are `FQUARRY-REF-nnn`.
+
+## Milestones
+
+| Milestone | Month | Theme |
+|---|---|---|
+| M0 | 3 | a core that refuses correctly, and clocks that have started |
+| M1 | 6 | the wedge: one signed six-link trace (Tally → slate LP → load reservation → dispatch → receipt → independent verify) |
+| M2 | 12 | breadth with bounds: logistics, the twin, field import, DecisionCards, MCP |
+| M3 | 18 | water, space and the first shadow |
+| M4 | 24 | the company: capital and M&A DecisionCards, the accounting bridge |
+
+Every milestone exits only when its staged gates pass and each one has its own receipt (plan §45).
+
+## Repository layout
+
+```
+COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md   the plan (assembled; do not hand-edit)
+AGENTS.md                                      rules for every agent working here
+MOR_CASE.md                                    neutral evidence case file (E### rows, verification ledger)
+MOR_CLAIMS.jsonl                               audited claims from the modes-of-reasoning run
+MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md
+deep_research_prompt*.md, deep-research-results-chatgpt*.md   owner documents (unverified; errors recorded)
+.beads/issues.jsonl                            the bead graph (br workspace, prefix fq)
+.mor/run-20261128T193000Z/                     modes-of-reasoning run: raw passes, audits, final snapshot
+planning/
+  plan_parts/      the plan's source parts; assemble_plan.py builds the plan from these
+  research/        nine research reports (R1–R8) and their evidence rows
+  brenner/         Brenner hypothesis session: design passes B1–B8, cross-exams X1–X8, ADJ rulings, probe scripts
+  idea_wizard/     30 → 5 → 15 idea generation
+  mor/, mor_case_parts/   marching orders and case-file sources for the MOR run
+  review/          every review round and integration log (R1–R8X, EXT1, BEADS_R1–R3, I1–I10)
+  beads_build*/    generated bead bodies used for the one-time import
+  tools/           assembler, register generator and audits
+  PLAN_SPINE.md, STATE.md
+```
+
+`planning/brenner/` also contains the session's own local git directory and bead workspace (prefix `bb`). Its
+files are tracked here, but its `.git` directory is not.
+
+## Working with the plan and beads
+
+Read `AGENTS.md` first. To find and pick up work:
+
+```bash
+br ready --json          # unblocked beads
+bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a TUI)
+br show <id> --json      # one bead, self-contained: background, acceptance, tests, dependencies
+```
+
+To change the plan, edit `planning/plan_parts/` and rebuild. Do not edit the assembled file.
+
+```bash
+python3 -I planning/tools/assemble_plan.py --check   # build and lint without writing
+python3 -I planning/tools/assemble_plan.py           # write COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md
+python3 -I planning/tools/gen_registers.py planning/plan_parts
+python3 -I planning/tools/audit_fallbacks.py
+python3 -I planning/tools/audit_surface.py
+```
+
+Every load-bearing statement in the plan carries a label: FACT (with an anchor), DESIGN (with an ADR), HYPOTHESIS
+(with a test), TARGET (with a gate) or OPEN (with an owner and a fail-closed default).
+
+## How the plan was made
+
+The plan was built over 2026-11-25 to 2026-11-29 by a lead Claude Code session with Codex and Gemini panes under
+NTM. The steps were:
+
+1. nine research reports;
+2. a 983-row evidence case file with an independent re-check of 145 rows;
+3. a Brenner hypothesis session (eight design passes, eight cross-examinations and the lead's adjudication);
+4. an idea wizard and a modes-of-reasoning analysis with independent claim audit;
+5. part writers, followed by six review rounds plus an external deep review;
+6. conversion to beads and three polishing rounds;
+7. a final cross-model check.
+
+[CHANGELOG.md](CHANGELOG.md) has the timeline, and plan §0.2 has the method.
+
+## License
+
+MIT with the OpenAI/Anthropic Rider. See [LICENSE](LICENSE).

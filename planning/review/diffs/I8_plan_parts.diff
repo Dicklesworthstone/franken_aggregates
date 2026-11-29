@@ -1,0 +1,675 @@
+--- before/P01_lead.md
++++ after/P01_lead.md
+@@ -485,7 +485,9 @@
+   supplies **weak conditional priors**, never calibrated site truth. Its exit at M1 is **one frozen, signed end-to-end
+   trace**: Tally reconciliation → T0 slate LP → feasible load reservation → dispatch fulfilment → receipt →
+   independent verifier, through the sealer process identity with a live `Cx` call site. Dispatch and Campaign seasons
+-  first; Commercial at M2.
++  first; Commercial at M2. DESIGN: the receipt link is the §33.4 `DecisionReceipt` of the fulfilment occurrence.
++  *Why:* it is the record of an admitted occurrence, while a §32 evaluation receipt reports results under a request
++  (§27.4).
+ - **Track 2 — `MVC-0` evidence and clock spine, from week 1.** A non-agent mirror of a thin priority list of at-risk
+   public datasets with `live`, `archived-substitute` and `unavailable` status and schema/retrieval receipts, behind
+   licence tiers T1–T4 and statutory confidentiality checks on joint releases; a non-circular structural bench
+--- before/P2.md
++++ after/P2.md
+@@ -593,12 +593,17 @@
+ 
+ | Code | Exit | Trigger | Next action |
+ |---|---:|---|---|
+-| FQUARRY-REF-130 | 3 | Unsuitable CRS, datum, transform or geometry | `fquarry geo explain --artifact ID` |
+-| FQUARRY-REF-206 | 4 | Gate, extent or route proof incomplete | `fquarry geo explain --artifact ID --show-gaps` |
+-| FQUARRY-REF-207 | 8 | Compiled bytes or producer claim fails validation | `fquarry geo verify --artifact ID` |
++| FQUARRY-REF-130 | 3 | Unsuitable CRS, datum, transform or geometry | From M1 `fquarry geo explain --artifact ID`; at M0 `fquarry robot-docs refusal FQUARRY-REF-130` |
++| FQUARRY-REF-206 | 4 | Gate, extent or route proof incomplete | From M1 `fquarry geo explain --artifact ID --show-gaps`; at M0 `fquarry robot-docs refusal FQUARRY-REF-206` |
++| FQUARRY-REF-207 | 8 | Compiled bytes or producer claim fails validation | From M1 `fquarry geo verify --artifact ID`; at M0 `fquarry robot-docs refusal FQUARRY-REF-207` |
+ 
+ `FQUARRY-REF-206` (exit 4) covers a well-formed certificate whose operands leave a requested predicate unproved.
+ A broken witness or scope binding fails verification under `FQUARRY-REF-207` (exit 8).
++
++**DESIGN (remedy milestones).** `geo show`, `geo explain` and `geo verify` are M1 verbs. BD-053 (WP-15) wires them
++and binds them to M1 in `registries/scope.toml` (§34.7). BD-052's M0 GATE-GEO-04 artifact controls emit 130, 206 and
++207 before the routes exist, so at M0 each refusal names `fquarry robot-docs refusal <code>`, an M0 roster route.
++*Why:* a remedy must reach a registered route at the milestone that emits its refusal (INV-SURF-11).
+ 
+ `fquarry geo show --artifact ID --known-at K` shows producer, scope, declared error and revision. `explain`
+ returns missing predicates and evidence requests as `next_actions`. `verify` checks the permitted artifact
+@@ -691,7 +696,12 @@
+ ### 11.4 Types and interfaces
+ 
+ **DESIGN.** `fquarry-ledger::forecast_registry` owns `LaneSpec`, `OpportunityRoster`, `ForecastRegistration`,
+-`ForecastCommitment`, `ResolutionReceipt`, `SpendEntry`, `CalibrationRecord` and `ForecastInvestigation`. The std-only
++`ForecastCommitment`, `ResolutionReceipt`, `SpendEntry`, `CalibrationRecord` and `ForecastInvestigation`. It also
++owns `ClaimFamilySpec`, `SelectionCalibrationSupport`, the §11.7 `NullScope`, `NullFamilySpec`, `AlarmEventSpec` and
++`EProcessSpec`, and the exact-binomial cutoff helper: the largest `a` with `P(Bin(n, p_bad) ≤ a) ≤ α_j`, for the
++exact ratio `α_j = .05/[j(j+1)]`. BD-020 (WP-09) builds them for the M0 GATE-FCST-03 monitor. BD-050, BD-039 and
++BD-037.01 consume them and add no second definition. *Why:* each spending family and its alarm specs need one
++canonical encoding, and the M0 monitor needs them before any M1 consumer exists. The std-only
+ independent verifier checks the authorized public projection and score. Each source cut checks transitive
+ eligibility for vintage, identity, unit crosswalk, input availability and license. Persist declined, missing, late,
+ suppressed, out-of-frame, unresolved and resolved dispositions against the roster.
+@@ -1122,7 +1132,10 @@
+ 
+ - **M0 exit envelope fixture for GATE-SURF-02 (`WP-07 / BD-024`, `date moves`; §34, §45.3).** With nine exit
+   classes (0 plus 2–9), verify 9/9 examples through CLI and reference wire decoding, including the paired
+-  stale/unknown distinction. Mutate each of the five required false flags to true, and the sixth where enabled.
++  stale/unknown distinction. DESIGN: each class's example comes from a registered route and input that the
++  GATE-SURF-02 roster records before the run; fault-injected inputs on BD-010's M0 Sim intake route qualify.
++  *Why:* a roster fixed before the run keeps the producer from picking examples after seeing results.
++  Mutate each of the five required false flags to true, and the sixth where enabled.
+   Require 5/5 or 6/6 rejections as dictated by the schema. Also reject exit 1, duplicate flags and a status/exit
+   mismatch (3/3). Require 3/3 exact round trips for `2^53+1` (`9007199254740993`), `i128::MIN`
+   (`-170141183460469231731687303715884105728`) and `1/u128::MAX` as `ExactRatio`
+@@ -1441,6 +1454,12 @@
+ or unusable cuts through a typed degrade reason and withhold dependent decision admission. Measure service
+ objectives at M1 against workload and decision deadlines (§34). Retain only permitted telemetry.
+ 
++**DESIGN (read-cut owner).** BD-009 (WP-03, M0) builds `ObservationFreshness`, `ReadCutEvidence` and the G-READ-CUT-1
++current-decision guard in `fquarry-ledger`. The M0 ledger routes (BD-024) return them, and their stale-head control
++refuses a fresh-purpose read with FQUARRY-REF-238 (§13.6). `objective` stays `None` until §34's service registry
++(BD-063) binds an objective. BD-059.01 measures the M1 GATE-LEDGER-03 read-cut controls on these types and adds no
++second definition. *Why:* the M0 read routes need the metadata before the M1 measurement bead exists.
++
+ Offline collectors retain an authenticated source/export ID, high-water mark, sequence coverage and
+ correction links. Resume at the last verified checkpoint and reconcile gaps before declaring the cut current.
+ Repeated imports use the same source identities and corrections stay linked. Only the appropriate visible
+@@ -1546,6 +1565,9 @@
+     and after compaction and zero lost reachable objects. Release the pin and admit collection of unreachable
+     bytes. Exercise an authorized payload removal: permitted proof audit passes and full replay requiring the
+     payload returns its typed gap. Measure replay and restore lag at the registered workload.
++    DESIGN: that workload is a synthetic one (host, build, scope and starting ledger size) that BD-059 records in
++    its stage roster before the run. §34's service registry (BD-063) later binds `RestoreReplayTime` and
++    `StoragePerSiteYear` to it. *Why:* BD-063 depends on BD-059, so the measurement cannot wait for the registry.
+ - **Version and progress controls (M0, GATE-LEDGER-03, DESIGN).** Replay one signed archive with a synthetic 3-st
+   event under the original reporting rule (1 st per quantum) and a revised rule (0.5 st per quantum). Require 3 versus
+   6 reporting quanta, the same 3-st event, source identity and original cut, and two distinct interpretation-bound
+--- before/P3A.md
++++ after/P3A.md
+@@ -93,8 +93,16 @@
+ **DESIGN (identifier placement).** The bare identifier `DepositDomainId` lives in `fquarry-core::contract`;
+ `fquarry-plant::deposit` owns the domain revisions and their content. §18.4 persists
+ `ApprovalRevision.domain_id: Option<DepositDomainId>` in core, and core cannot depend on a domain package (§36).
+-Whichever M1 bead lands first (BD-027 or BD-030) adds the identifier to the M0 core package.
+-*Why:* qualification records must name a deposit domain without pulling `fquarry-plant` into core.
++BD-027.01 (WP-12, M1) adds the identifier, because §18.4's records name it first and BD-030 reaches BD-027.01.
++The same rule covers the other bare cross-domain ids, each a newtype with identity and canonical encoding only:
++- BD-006 (WP-02, M0) adds the §28 identity ids that §14.3 binds, `SiteId`, `LegalEntityId`, `SiteRevisionId` and
++  `OperationEpisodeId`. WP-13, WP-14 and the WP-28 obligation pack all use them before §28 has a bead;
++- BD-028 (WP-13, M1) adds the §17.4 custody ids and the opaque references `ApprovalRevisionId`,
++  `LotReleaseCertificateRef`, `QualityIncidentRef` and `HoldEpoch` to records owned elsewhere.
++
++Later beads use these ids and never redefine them.
++*Why:* qualification records must name a deposit domain without pulling `fquarry-plant` into core, and each bare
++id needs one owner that all of its consumers reach.
+ 
+ ```rust
+ pub enum SourceSupport {
+@@ -1004,8 +1012,12 @@
+   and `(V(b)−V(b−δ))/δ` with the registered directions, including both in Case E. Use one native RHS unit
+   in Cases A–E and `δ = 0.001` in FA-3. Require errors at most `$0.01` per native unit (h, dry st or m³).
+   Quantize to `Money` for display and monetary interfaces after certification. Open physical balances fail closure.
+-  Stages (§45.3): fixtures 1, 2, 3, 6 and 7 run offline at M0 (BD-021) and again on the production path at M1
+-  (BD-031); fixtures 4 (KA-AGG-17), 5 (equipment and state) and 8 (FA-3, `δ = 0.001`) are M1 only.
++  Stages (§45.3): fixtures 1, 2, 3, 6 and 7 run offline at M0 (BD-021). Fixtures 1, 2, 6 and 7 run again on the
++  production path at M1 (BD-031), fixture 2 without its Whiten bypass closure. Fixtures 4 (KA-AGG-17), 5
++  (equipment and state) and 8 (FA-3, `δ = 0.001`) are M1 only. Fixture 3 (KA-AGG-14) and the Whiten bypass
++  closure are rechecked under GATE-PLANT-03 on the M2 T1 `whiten` candidate (WP-23, §45.3).
++  *Why:* the production path has no Whiten circuit before M2 (ADR-PLANT-03; §36.4 lists `whiten` at M2), so the
++  M0 offline oracle carries both checks until the M2 candidate exists.
+   1. *R2 §2.17 LP Cases A–C + X5 Cases D–E (ADJ-X5-4):*
+ 
+ | Case | Caps kst (p/i/s/b) | Hours (c/VSI) | Obj (USD) | `π_H` ($/h) | Binding duals ($/dry st) |
+@@ -1032,7 +1044,7 @@
+      forward recurrence emits `250/3` and fails closure at `100`. Compare an independent dense oracle, both orders
+      and shuffled input class IDs after canonical mapping. `C=0` returns pure bypass. An isolated trapped
+      fine with `C_fine=1` and positive force refuses; with zero force it carries zero throughput.
+-     Recheck under GATE-PLANT-03 at M2.
++     Recheck under GATE-PLANT-03 at M2; the M1 production stage does not rerun this fixture.
+   4. **KA-AGG-17** (M1 synthetic schedule, ADJ-E1-06): 8 h, 100 dry st/h in A and B, 400 dry st demand each,
+      initial A. Relaxed: 800 dry st. The 2 h A–B transition leaves 600 dry st with both modes. A–B–A with
+      two 2 h transitions leaves 400 dry st. Verify minimum campaigns, transient destination and plant, crew,
+@@ -1656,9 +1668,15 @@
+ 
+ ### 18.4 Types and interfaces
+ 
+-**DESIGN** Contract types live in `fquarry-core::contract` (M0) and evaluators/readers in `fquarry-materials`
++**DESIGN** Contract types live in `fquarry-core::contract` and evaluators/readers in `fquarry-materials`
+ (`aggdb`, `methods`, `specs`, `qualification`, `approvals`, `blend`; M1, ADJ-P-1). Persisted records are
+ `ApprovalRevision`, `LotAssayRecord`, `ProductSpec`, `MethodPrecisionPack` and `AggdbBundleManifest`.
++The contract types land at M1 with their first producers. BD-026 adds `CatalogClaimIdentity` and
++`AggdbBundleManifest`, and BD-027.01 the spec and method types. BD-027.02 adds `ApprovalState`, `ApprovalRevision`,
++`QualificationRequest` and `QualificationReceipt`. BD-027 adds the certificates, the requests, the
++`QualificationService` trait and the §20.4 promise types. The M0 batteries (BD-021.07, BD-021.08) check the wire
++bytes with verifier-local mirrors. *Why:* no M0 bead produces these records, and an independent battery must not
++share the producer's types.
+ 
+ ```rust
+ pub enum ShapeBasis { Mass, Count } // ASTM D4791 explicit basis (ADJ-X5-6)
+--- before/P3B.md
++++ after/P3B.md
+@@ -1379,6 +1379,11 @@
+ - FQUARRY-REF-304
+   `fquarry plan check --ref ID`
+ 
++**DESIGN (remedy milestones).** `market fence-audit` and `market scope` are M1 routes that BD-035.02 wires (§34.7).
++The M0 controls that emit 701, 702 and 704 are BD-019.02's ingest wall checks and BD-022's GATE-WALL-01 fixtures.
++At M0 those refusals name `fquarry robot-docs refusal <code>`, an M0 roster route, and the commands above apply from
++M1. *Why:* a remedy must reach a registered route at the milestone that emits its refusal (INV-SURF-11).
++
+ For legitimate response comparisons, an `Indeterminate` result with bounds is success at the evidence
+ grade under §12. Refuse a stronger claim or prohibited data path. Outputs on both paths preserve privacy.
+ 
+@@ -1791,7 +1796,8 @@
+ `PhysicalCalendarReceipt` only when this replay supports the executable schedule. The receipt type lives in
+ `fquarry-core::contract` (§16.4 `CampaignPlan.calendar_check` refers to it). At M1 the replay that issues it for a
+ campaign is `fquarry-plant::campaign::calendar` (WP-14/BD-031, INV-PLANT-4); from M2 this validator in
+-`fquarry-logistics` issues it for modal schedules (DESIGN). Label all LP duals as of the
++`fquarry-logistics` issues it for modal schedules (DESIGN). WP-21 (BD-045.02) owns `AllocationReceipt` at M2; the
++WP-20 tabular balance binds only its `AllocationObjectiveRef` (§30.4). Label all LP duals as of the
+ relaxation or the fixed admitted sequence. A solver timeout can retain only an independently checked feasible
+ incumbent and its scoped bound.
+ 
+--- before/P3C.md
++++ after/P3C.md
+@@ -820,6 +820,17 @@
+ Treasury reads P3B §21's `ReceivableClaim` and §19's `ProcurementCommitment` without copying them. It carries
+ expected recovery net of collection cost, matched remittance and booked allowance as three separate values. A
+ customer deposit is cash with an obligation. It never supplies accepted stock or a release.
++
++**DESIGN (type owners).** BD-049.01 (WP-28) defines `EconomicEvent` in `fquarry-core::contract`, because the §33.5
++shared-cell outbox emits it first and §23's `ObligationRecord.finance` refers to it. It cannot sit in an earlier core
++bead, because its `DomainEffectKey` and `EffectTransitionKey` are BD-008's ledger keys. The WP-18 fold (BD-042.01)
++consumes it and owns `CloseCell`, `CloseDisposition` and `SeveranceTrigger`. `CloseDisposition` reports a closed
++state only with a verified close receipt; BD-042.01 registers its other variants in its stage roster. The M0
++GATE-ACCT-01 battery (BD-021.01) keeps verifier-local mirrors. BD-046.03 (WP-26, M3) owns `EstimateDisposition` and
++`EstimateRevisionRecord` for the held close. BD-062 owns `AccountingPolicyOracle` and `AccountingQualificationResult`.
++
++**Why.** Each type needs one owner that its consumers reach, and the fold cannot define an event that the cell emits
++earlier.
+ 
+ **DESIGN.** The accounting pack owns the following policy work and evidence requirements (IW-08,
+ R4 §3.9, B8 §6.2). The chart maps roles to enrolled accounts and registered dimensions. Bench, lot,
+@@ -1624,11 +1635,17 @@
+ 
+ ### 27.4 Shared types and comparison
+ 
+-**DESIGN.** `DecisionCard` is the single type owned by `fquarry-core::contract`, served by
+-`fquarry-decide` at M2 (ADJ-P-4). Use the existing `WorldRef`, `Mandate`, `PlanOfRecord`, `DecisionReceipt`,
+-`PolicyArtifact`, `ConfirmationRequest`, `Receipt`, `Claim`, `NoClaimFlags` and FMT-ENV-1.
+-A §32 evaluation receipt conveys results under its request. A §33 decision receipt conveys
+-the state of an admitted occurrence. The card links either at its own authority and scope.
++**DESIGN.** `DecisionCard` is the single type owned by `fquarry-core::contract`, served by `fquarry-decide` at M2
++(ADJ-P-4). BD-006 (WP-02, M0) builds its schema, the seven field groups below under a schema version, and
++`EvidenceValueCriterion`, for BD-054's M0 static card. BD-040 (WP-16, M1) adds `MeasurementOperationSpec` and
++`EvidencePortfolioPlan` for GATE-DEC-01. BD-036 (WP-16, M1) adds `AmbiguitySemantics` and `ReoptMode`, which its
++`TaskSpec` and `WorldSpec` bind first. Later beads consume these types and add no second definition. Use the existing
++`WorldRef`, `Mandate`, `PlanOfRecord`, `DecisionReceipt`, `PolicyArtifact`, `ConfirmationRequest`, `Receipt`, `Claim`,
++`NoClaimFlags` and FMT-ENV-1. A §32 evaluation receipt conveys results under its request. A §33 decision receipt
++conveys the state of an admitted occurrence. The card links either at its own authority and scope.
++
++**Why.** The M0 static card needs the schema before any M1 bead exists, and each later type lands with the first
++bead that persists it.
+ 
+ | DecisionCard field group | Contract |
+ |---|---|
+--- before/P4.md
++++ after/P4.md
+@@ -743,16 +743,18 @@
+ coverage, including outside supply. Certify a deficit only when the lower bound of the specified net inward measure
+ or the specified local-only service shortfall is positive. Label the measure and opening-stock rule.
+ 
+-**DESIGN** Reuse integer min-cost network flow for pure networks at the `16d42659c` lift. Shared plant/terminal
+-limits use an admitted small LP. A sparse PDLP result carries independently repaired/primal-checked feasibility,
+-a certified continuous bound and an explicit continuous gap (TARGET ≤0.0001 on the registered relative scale),
+-plus a separate truckload-rounded gap and independent integer feasibility checks. Event batches begin as
+-declared schedules or small enumerations. Return a checked feasible scenario or incomplete bound when solver
+-admission fails. Bind `BalanceReceipt::objective_scope` to the §22.4 `AllocationReceipt` objective, including
+-the candidate graph and cut, service target and commitments, eligible lot/slot support, outside supply and
+-shortage treatment. A feasible enumerated subset can supply an incumbent. Its cost lower bound certifies only
+-the subset unless scope-matched exclusion or relaxation evidence covers the omitted candidates. Model-level
+-shadow values and shortage penalties stay on their model basis. ADJ-X4-2, B4 §6.4.
++**DESIGN** Reuse integer min-cost network flow for pure networks at the `16d42659c` lift. Shared plant/terminal limits
++use an admitted small LP. A sparse PDLP result carries independently repaired/primal-checked feasibility, a certified
++continuous bound and an explicit continuous gap (TARGET ≤0.0001 on the registered relative scale), plus a separate
++truckload-rounded gap and independent integer feasibility checks. Event batches begin as declared schedules or small
++enumerations. Return a checked feasible scenario or incomplete bound when solver admission fails. Bind
++`BalanceReceipt::objective_scope` to an `AllocationObjectiveRef`, the objective record that WP-20 writes, including
++the candidate graph and cut, service target and commitments, eligible lot/slot support, outside supply and shortage
++treatment. WP-21 (BD-045.02) owns and issues the §22.4 `AllocationReceipt`, whose `objective_scope` cites the same
++record; the M2 tabular balance binds only the reference. *Why:* WP-21 depends on WP-20 (§46.2), so the balance cannot
++wait on a receipt type that WP-21 defines. A feasible enumerated subset can supply an incumbent. Its cost lower bound
++certifies only the subset unless scope-matched exclusion or relaxation evidence covers the omitted candidates.
++Model-level shadow values and shortage penalties stay on their model basis. ADJ-X4-2, B4 §6.4.
+ 
+ ### 30.5 Invariants and guards
+ 
+--- before/P5.md
++++ after/P5.md
+@@ -675,8 +675,11 @@
+ run. An exercised probe returns its own domain refusal, and a disabled class returns `FQUARRY-REF-608` (exit 8).
+ A separate M0 diagnostic can exercise PX-AGG-21 outside that denominator. PX-AGG-21 enters the qualification
+ roster at M1. WP-16/BD-038 runs 59 fresh trials per applicable case from PX-AGG-01..24 on the M1 confirmation
+-route. Each trial pairs an adverse witness with a matched positive control. PX-AGG-22 applies to every inferential
+-admission route, PX-AGG-23 to custody-producing episodes, and PX-AGG-24 to any public held commitment.
++route. DESIGN: from M1 the qualifying bead freezes each route's applicability in BD-013's trust root before its
++first trial (BD-038 for the M1 confirmation route), and a disabled class again returns `FQUARRY-REF-608` (exit 8).
++*Why:* a denominator frozen after trials begin could drop a failing case. Each trial pairs an adverse witness
++with a matched positive control. PX-AGG-22 applies to every inferential admission route,
++PX-AGG-23 to custody-producing episodes, and PX-AGG-24 to any public held commitment.
+ PX-AGG-25 first qualifies under the M3 broker protocol, with 59 fresh matched trials on each enabled broker route.
+ Rerun the applicable battery on the M4 inference confirmation route before promotion.
+ PX-AGG-21 applies where a route admits pricing or claims operating efficiency. Qualify each newly enabled
+@@ -1129,7 +1132,10 @@
+ if admitted under §36 allowlists and §34 route qualification. Persist `Charter`, `Mandate`, `PlanOfRecord` (§27),
+ `ActionIntent`, `PreparedEffect`, `DecisionReceipt`, `ObligationCase` and `WitnessCheckpoint`.
+ An `EffectDelta` is adapter-owned and precise enough to replay. `Receipt` in §32 is the evaluation object.
+-The selected fields below share the program's typed ID namespace.
++The selected fields below share the program's typed ID namespace. `WorldRef` is defined with the typed ids in
++`fquarry-core::ids` (BD-004), because §9.4's `EvidenceCut.world` needs it first, and `contract` re-exports it. The
++§12.4 envelope's `world` is its `fquarry-wire` projection (BD-003). *Why:* `fquarry-wire` has no core edge (§36.4),
++and one definition keeps the world tag identical in cuts, authority types and envelopes.
+ 
+ ```rust
+ enum WorldRef {
+@@ -1776,6 +1782,26 @@
+ *Why:* a remedy must reach a registered route at the milestone that emits its refusal (INV-SURF-11), and a verb
+ outside the roster must stay unreachable.
+ 
++**DESIGN (M1 verb roster, ADR-SCOPE-02).** At the M1 cut each bead that wires an M1 route writes its
++`registries/verbs.toml` row and its M1 binding in `registries/scope.toml`. BD-002 has already written the
++`action simulate` row for the M0 absence control (§34.8), so its wiring bead adds the handler and the binding only.
++The owners are:
++- BD-049.01 (WP-28): the §33.8 cell routes `desk brief`, `plan show`, `plan check`, `action prepare`,
++  `action simulate` and `scorecard show`;
++- BD-049.03 (WP-28): `obligation list`, `obligation explain` and `evidence request`;
++- BD-042.02 (WP-18): the §39.6 `acct status`, `acct reconcile`, `acct close` and `acct verify` routes;
++- BD-035.02 (WP-15): the §21.7 `market cost-floor`, `compare-actions`, `quote --synthetic`, `scope` and
++  `fence-audit` routes;
++- BD-053 (WP-15): the §10.6 `geo show`, `geo explain` and `geo verify` routes;
++- BD-051.01 (WP-29): the §28.7 `twin` routes, including `twin replay`, which §31.7 also serves;
++- BD-051.02 (WP-29): `twin bound` and `twin world-seed` (§31.7);
++- BD-063 (WP-19): `site cockpit`.
++
++Any other M1 route is wired by the bead of the work package that owns its home section (§46.2). BD-002 keeps the
++registry schema and the generated parser. BD-064 checks the M1 roster under GATE-SCOPE-01: every remedy that an M1
++refusal names resolves to a bound route, and a verb registered above M1 exits 2 with `FQUARRY-REF-492`. *Why:*
++INV-SURF-11 holds at every milestone, and a route with no named owner has no bead to wire it.
++
+ ### 34.8 Gates and kills
+ 
+ | Gate | Stage | TARGET | Failure |
+@@ -1829,10 +1855,12 @@
+ canonical-decoder negatives for invalid decimal strings, numeric tokens and overflow. Require the same results on
+ every admitted projection at its own milestone. Under the M0 GATE-SURF-01 CLI stage, resolve `fquarry forecast lanes`,
+ `fquarry forecast lanes --show-power` and `fquarry robot-docs verb forecast lanes`. Require the same lane visibility
+-with and without power detail. Verify `action simulate` is absent from the executable registry and direct invocation
+-exits 2 as an unknown verb with `FQUARRY-REF-492` (BD-002, GATE-SCOPE-01). Test `capabilities`, `action simulate` and
+-`gym confirm status` at their admitted stages. Invoke the actual transport and compare each wire reply to the
+-canonical CLI fixture under the same role and cut. Parse displayed recovery argv at the receiving boundary. For the
++with and without power detail. At M0 (BD-024), verify `action simulate` is absent from the executable registry and
++direct invocation exits 2 as an unknown verb with `FQUARRY-REF-492` (BD-002, GATE-SCOPE-01). From M1, where
++`action simulate` is admitted in Sim, test it live and check absence on a verb registered above the active milestone.
++Test `capabilities`, `action simulate` and `gym confirm status` at their admitted stages. Invoke the actual
++transport and compare each wire reply to the canonical CLI fixture under the same role and cut.
++Parse displayed recovery argv at the receiving boundary. For the
+ §8.6 FQUARRY-REF-202 remedy, execute `fquarry claim explain --ref <id> --show-flip` on an admitted reference and
+ require an opaque denial on a hidden reference. For stale or unknown outcomes use the original identity until
+ authoritative status permits fresh preparation. Exercise reduced privilege and disabled routes so the output contains
+--- before/P6A.md
++++ after/P6A.md
+@@ -91,10 +91,10 @@
+ | `franken_markdown` | Optional `=0.9.0` no-`batch` Consume candidate after M1 (R5 §2.10, B1 §6.2) | Plain Markdown |
+ | `franken_networkx` | Lift simplex at `16d42659c` (full commit in App. F.1) and Oracle `=0.4.1` (ADJ R4) | Owned min-cost flow |
+ | `frankenscipy` | Oracle `=0.5.1` stats, linalg, spatial, interpolate and opt | Owned kernels and SciPy/HiGHS |
+-| `frankensim` | Lift, Data and `matdb-pack` Oracle at `1db0c11699` (§37) | Local cards and owned kernels |
++| `frankensim` | Lift, Data and `matdb-pack` Oracle at `1db0c11699` (full commit in App. F.1; §37) | Local cards and owned kernels |
+ | Mining and forestry | Mining Lift at `f3134cb2` (full commit in App. F.1) and Pattern from both (§7, B1, R5) | Owned algorithms |
+ | Geometry/network | Pinned Oracle binaries, scoped FMT-GEO-1 producer/readback (§10) | Tabular input |
+-| `franken_accounting` | Worker at `455fd0fd`, verified binary (§39) | Signed outbox and workpapers |
++| `franken_accounting` | Worker at `455fd0fd` (full commit in App. F.1), verified binary (§39) | Signed outbox and workpapers |
+ 
+ Select exact tag features `slim-runtime-profile` and `process` for main. Keep `sqlite`, `service-protocols`,
+ `simd-intrinsics` and `nightly-outcome-try` outside that profile. For the mining lifts use tested reconciliation
+@@ -406,9 +406,12 @@
+ Other core modules are `ids`, `units`, `time`, `money`, `refusal`, `kernelctl`, `data_contract`, `registry` and
+ `authz`. **DESIGN.** BD-004 (WP-02) builds the `kernelctl` types and BD-007 (WP-02) the `registry` loader. BD-019
+ (WP-08) builds the `data_contract` types at the ingest boundary. BD-036 (WP-16, M1) builds the keyed draw boundary
+-over the pinned `fs-rand` Philox lift (§13.4, §37.4). *Why:* every core module needs one owning bead, and the sealed
+-world is the first kernel that draws. Market also owns the `demand` and `routing` modules. Ingest keeps `licence` and
+-`confidentiality` contracts explicit at its boundary (§38).
++over the pinned `fs-rand` Philox lift (§13.4, §37.4) and the §27.4 `AmbiguitySemantics` and `ReoptMode` in `contract`.
++BD-006 (WP-02) builds the `contract` claim types and the DecisionCard schema at M0 (§27.4); the §18 qualification
++types land at M1 with the owners that §18.4 names. BD-003 (WP-02) builds the v1 `fquarry-wire::fa_intent` DTOs
++(§39.4). *Why:* every core module needs one owning bead, and the sealed world is the first kernel that draws. Market
++also owns the `demand` and `routing` modules. Ingest keeps `licence` and `confidentiality` contracts explicit at its
++boundary (§38).
+ 
+ | Unlock | Package candidates | Condition or source owner |
+ |---|---|---|
+@@ -580,12 +583,13 @@
+ 
+ ### 37.4 Types, formats and interfaces
+ 
+-**DESIGN.** `fquarry-core::contract` owns the shared M0 types (§18), including the references to §16 material
+-state, §18's `ProductionCapabilityCertificate` and its `LotReleaseCertificate`; `fquarry-wire::exchange` carries
+-them across closures, and the domain crates own their evaluators. `fquarry-materials` owns the M1 reader,
+-method catalogue, correlation interpretation and approval evaluation. The upstream pack and local admission
+-contracts travel together through CAS. Persist the `AggdbBundleManifest`, `CatalogClaimIdentity`,
+-`MethodPrecisionPack` and usage receipts from §18. FMT-AGGDB-1 describes the following bundle contract.
++**DESIGN.** `fquarry-core::contract` owns the shared §18 types, which land at M1 with the owners that §18.4 names,
++including the references to §16 material state, §18's `ProductionCapabilityCertificate` and its
++`LotReleaseCertificate`; `fquarry-wire::exchange` carries them across closures, and the domain crates own their
++evaluators. `fquarry-materials` owns the M1 reader, method catalogue, correlation interpretation and approval
++evaluation. The upstream pack and local admission contracts travel together through CAS. Persist the
++`AggdbBundleManifest`, `CatalogClaimIdentity`, `MethodPrecisionPack` and usage receipts from §18. FMT-AGGDB-1
++describes the following bundle contract.
+ 
+ | Component | Required payload | Admission |
+ |---|---|---|
+@@ -860,16 +864,20 @@
+ 
+ ### 39.4 Types and subprocess interface
+ 
+-**DESIGN.** FMT-FAINTENT-1 is the thin `fquarry-wire::fa_intent` contract. §25 owns domain `EconomicEvent`
+-classification, support, policy and amounts. The bridge consumes versioned immutable intent and authorized
+-book coordinates, verifies the worker contract and stores slot transitions in the ledger/CAS. Use FMT-ENV-1
+-with the exact decimal-string codec (§§9.4, 12.4) for external outcomes and FMT-EXCHANGE-1 for released evidence.
+-Admitted schemas carry exact decimal strings and signed canonical bytes. Runtime and exchange seams reuse P2 §13's
+-per-profile durable publication (ADR-LEDGER-05) and bounded readers (ADR-LEDGER-08) rather than restating them.
+-Secrets and rights material stay in the
+-scoped credential store. Persist exact grant selectors and a protected credential binding by reference,
+-including subject, profile, scope, issued validity and capability commitment. Envelopes expose authorized
+-references and redacted diagnostics.
++**DESIGN.** FMT-FAINTENT-1 is the thin `fquarry-wire::fa_intent` contract. BD-003 (WP-02, M0) builds its v1
++`FaIntentEnvelope` and `PostSlotKey` wire DTOs, whose `world` and `site` fields are wire projections of the core ids
++(§12.4). BD-054's M0 slice writes its outbox intent through them. BD-042.02 (WP-18, M1) adds `PostSlot`,
++`PostSlotState`, `VerifiedFaReceipt`, `FaCapabilityEvidence` and `FaPopulationManifestEval` in
++`fquarry-runtime::fa_bridge` and maps each key to its typed core ids. *Why:* INT-SLICE-002 writes an intent at M0,
++before WP-18 exists, and `fquarry-wire` has no core or runtime edge. §25 owns domain `EconomicEvent` classification,
++support, policy and amounts. The bridge consumes versioned immutable intent and authorized book coordinates, verifies
++the worker contract and stores slot transitions in the ledger/CAS. Use FMT-ENV-1 with the exact decimal-string codec
++(§§9.4, 12.4) for external outcomes and FMT-EXCHANGE-1 for released evidence. Admitted schemas carry exact decimal
++strings and signed canonical bytes. Runtime and exchange seams reuse P2 §13's per-profile durable publication
++(ADR-LEDGER-05) and bounded readers (ADR-LEDGER-08) rather than restating them. Secrets and rights material stay in
++the scoped credential store. Persist exact grant selectors and a protected credential binding by reference, including
++subject, profile, scope, issued validity and capability commitment. Envelopes expose authorized references and
++redacted diagnostics.
+ 
+ ```rust
+ struct FaIntentEnvelope {
+--- before/P6B.md
++++ after/P6B.md
+@@ -379,6 +379,9 @@
+     Live(AdmittedSnapshot),
+     ArchivedSubstitute { original_failure: MirrorFailure, archive: AdmittedSnapshot },
+     Unavailable { reason: MirrorFailure },
++}
++pub enum MirrorFailure { // one variant per E.1 `Unavailable` cause and GATE-DATA-02 outcome
++    NotFound, Blocked, TooLarge, SoftError, Timeout, OtherStatus(u16), TermsUnverified,
+ }
+ pub struct AdmittedSnapshot {
+     pub retrieved_url: String, pub retrieved_utc: i64, pub raw_bytes: u64,
+@@ -536,7 +539,8 @@
+ - FQUARRY-REF-270
+   `fquarry corpus audit --manifest <path> --require-noncircular`
+ - FQUARRY-REF-701
+-  `fquarry market fence-audit --lineage ID --show-provenance`
++  `fquarry market fence-audit --lineage ID --show-provenance` from M1; at M0
++  `fquarry robot-docs refusal FQUARRY-REF-701` (§21.6)
+ - FQUARRY-REF-460
+   `fquarry robot-docs refusal FQUARRY-REF-460`
+ - FQUARRY-REF-462
+@@ -626,7 +630,7 @@
+ | `dot.lettings` | WSDOT `ASA` + `UBA`, ODOT-OR bid ZIPs (`2021–2026`), TxDOT 42-day bid dashboards | `Live` | `T3` | `Contract` installed-bid measurand only; separate letting/award/pub clocks (`ADJ-P-6`, E872–E873, E889–E895) |
+ | `bls.eia_macro` | BLS `WPU1321`, `PCU212312`, `PCU212321`, `QCEW`, `OEWS`; EIA PADD diesel & EPM 5.6.A | `Live` (`212313`/`212319` `Unavailable`) | `T1` | Reject discontinued PPI IDs; diesel freshness `< 14 d` (E822–E827) |
+ | `sec.edgar_agg` | EDGAR bulk `companyfacts.zip`/`submissions.zip` + targeted 10-K/Q/Ex.95 + §229.1303 summary reserve tables (`VMC,MLM,CRH,KNF,EXP,AMRZ`) + Item 1304 / Ex.96 where filed (Titan America Pennsuco, Roanoke; E832) | `Live` | `T3` | Shared `≤ 10 req/s` token bucket + declared `User-Agent`; freeze metric basis and disclosure support (division/state-group summary vs property; `IssuerPropertyDisclosure`, `17 CFR §§229.1303–1304`, `ADJ-E1-23`, `E018`, E665–E666, E772–E782, E830–E832, `P04-C06/C09`); a missing Ex.96 under a "not individually material" statement is a typed absence, never `Unavailable` |
+-| `doj_ftc.cis` | 14 DOJ/FTC/NAAG documents | `Live` (DOJ index 403) | `T1` / `T3` | Market fixtures (`E783–E794`) |
++| `doj_ftc.cis` | 14 DOJ/FTC/NAAG cases (seven document URLs in App. E; the rest from the FTC index) | `Live` (DOJ index 403) | `T1` / `T3` | Market fixtures (`E783–E794`) |
+ | `net.ntad_usace` | NTAD rail (`302,774` links) & STAA road (`478,999`), USACE `Docks`, `FAF5.7.1` + `FAF6`, `TCEQ APO`, `NC DEMLR` | `Live` (`HIFLD`/`FHWA` `Unavailable`) | `T1`/`T3` | Zero ODbL; body canary defeats JSON `404` & HTML `SERVER ERROR`; dual FAF vintage (E769, E795–E807, E874, E916, E937) |
+ | `epa.ejscreen_pedp` | PEDP 2024 EJScreen | `ArchivedSubstitute` | `T3` | Pin archive bytes (E767). |
+ | At-risk state and Canadian feeds | See E.3–E.4 | Per endpoint | Per endpoint | Use the exact E.3–E.4 terms. |
+@@ -636,21 +640,22 @@
+ 
+ **Group-to-endpoint resolution (DESIGN; E.1 rule (1)).** Each display group above captures the App. E endpoints
+ below. A member with no exact App. E URL is resolved from its named index page when the roster freezes, and the
+-frozen roster records the resolved URL or an `Unavailable` record. *Why:* the capture roster binds endpoint ids,
++frozen roster records the resolved URL or an `Unavailable` record. A member with no named index page stays
++`Unavailable`, and no URL is built from another file's name. *Why:* the capture roster binds endpoint ids,
+ and a display group name alone cannot be fetched or audited.
+ 
+ | Display group | App. E endpoint ids | Members resolved at roster freeze |
+ |---|---|---|
+-| `msha.core` | `msha.index`, `msha.mines`, `msha.ctrl_hist`, `msha.hours` | `MinesProdQuarterly/Yearly`, from `msha.index` |
++| `msha.core` | `msha.index`, `msha.mines`, `msha.ctrl_hist`, `msha.hours` | `MinesProdQuarterly`, from `msha.index` (`MinesProdYearly.zip` is `msha.hours`) |
+ | `usgs.mis_ts` | `usgs.mis_conagg`, `usgs.agg_ts`, `usgs.mcs_stone`, `usgs.mcs_sg` | Q2 2026 MIS XLSX, from the USGS hub |
+-| `pa.dep_im` | `pa.dep_im` | the `2012–2024` workbooks |
++| `pa.dep_im` | `pa.dep_im` | the `2012–2024` workbooks: `Unavailable` until a URL read from a PA DEP page has its own receipt |
+ | `va.dmm_prod` | `va.dmm` | none |
+ | `ok.dom_prod` | `ok.dom` | the 2024 operator and 2021 revised PDFs, from the OK DOM index |
+ | `txdot.rsqc` | `txdot.crsqc`, `txdot.brsqc` | none; legacy `brsqc.pdf` stays `Unavailable` |
+ | `dot.lettings` | `wa.wsdot`, `or.odot_dogami`, `txdot.bids` | none |
+ | `bls.eia_macro` | `bls.ppi`, `bls.qcew`, `bls.oews`, `eia.diesel`, `eia.power` | none |
+ | `sec.edgar_agg` | `sec.edgar` | `companyfacts.zip` and `submissions.zip`, from EDGAR |
+-| `doj_ftc.cis` | `doj_ftc.cases` | none |
++| `doj_ftc.cis` | `doj_ftc.cases` | the case records without an App. E URL, from the FTC `cases-proceedings` index |
+ | `net.ntad_usace` | `dot.ntad`, `usace.water`, `dot.faf5_6`, `tceq.apo`, `nc.deq_dot` | the STAA road layer, from `dot.ntad` |
+ | `epa.ejscreen_pedp` | `epa.ejscreen_pedp` | none |
+ 
+@@ -822,6 +827,13 @@
+ archived mirror verified), `Partial` (endpoint live or web-readable with caveat/403/unverified metadata), `Maint`
+ (scheduled maintenance window 2026-11-28), `Unavailable` (404, 403 block, >10 MB fetch fail, or HTTP 200 soft
+ error), `[U]` (external-unverified secondary/search locator), `Banned` (`T4Banned`).
++
++**Abbreviated URLs (DESIGN).** A parenthesised `.../x` in a URL cell names a sibling endpoint. It stands for the
++full URL in the same cell with as many trailing path segments replaced as `x` has. A `...x` form without a slash
++names a sibling by its distinct tail, and the roster freeze reads that sibling's full URL from the publisher page
++in the same cell. The frozen roster records each expanded URL with its own receipt, or `Unavailable` when the
++expansion does not resolve. *Why:* a fetcher needs a full URL, and a fixed expansion rule keeps the catalog from
++inventing one.
+ 
+ **Binding tier rules on `registries/sources.toml` (`FMT-DATASRC-1`):** (1) One `source_id`, one `LicenceTier`.
+ Multi-endpoint catalog and priority rows are display groups. Before scheduling, resolve each to endpoint IDs with
+@@ -1034,8 +1046,8 @@
+ | `frankentui` (`tui`, M3) | tag `v0.11.1` (`271440471`); audit `0cfce8dde` | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Read-only console at M3; check effective feature union (`ADJ-P-3`, §35.4). | `E530`, `P04-C10` |
+ | `franken_networkx` (`fnx` lift / oracle) | lift `16d42659c99c5dca6112ca64de8dd6a3c0365a6f` (`16d42659c`); oracle tag `v0.4.1` (`9b566128f`) | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Lifted as complete dependency closure at exact pin/hash (`ADJ-R4`, `ADJ-X1-5`, `ADJ-X4-2`); retains rider. | `E557`–`E560`, `P04-C10` |
+ | `frankenscipy` (`fsci-*`, `oracle` closure) | tag `v0.5.1` (`3056a0dbf`); audit `f16c708bc` (`0.5.2`) | `MIT + OpenAI/Anthropic Rider` (`Cargo.toml` says `MIT`, `E579`!) | Confined to dev-only `oracle` closure (`portable_simd` nightly, `ADJ-R1`, `ADJ-P-2`); `G-LIC-RIDER` ignores SPDX. | `E577`–`E579`, `P04-C10` |
+-| `frankensim` (leaf lifts + `xtask matdb-pack` runner) | `1db0c11699` | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Never linked in v1 (`INV-P7`); lifts registered as full closures (`fs-ivl` + `fs_math::eft`, `ADJ-X1-5`); `matdb_pack` enforces `redistribution == permitted` (`E316`). | `E316`, `E580`–`E584`, `P04-C10` |
+-| `franken_accounting` (`fa` subprocess, M0/M1/M4) | `455fd0fd` | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Strictly out-of-process `fa --json`: M0 fixtures, M1 spike `WP-18`, M4 book of record (`INV-P7`, `ADJ-P-5`, `ADJ-X7-8`); retains rider. | `E398`, `E404`, `E548`–`E556`, `P04-C10` |
++| `frankensim` (leaf lifts + `xtask matdb-pack` runner) | `1db0c116997d5a8fcbd06483c1ecb48b9de44578` (`1db0c11699`) | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Never linked in v1 (`INV-P7`); lifts registered as full closures (`fs-ivl` + `fs_math::eft`, `ADJ-X1-5`); `matdb_pack` enforces `redistribution == permitted` (`E316`). | `E316`, `E580`–`E584`, `P04-C10` |
++| `franken_accounting` (`fa` subprocess, M0/M1/M4) | `455fd0fd5f3a4b512f54685e96249924362e4385` (`455fd0fd`) | `MIT + OpenAI/Anthropic Rider` (byte-identical SHA-256) | Strictly out-of-process `fa --json`: M0 fixtures, M1 spike `WP-18`, M4 book of record (`INV-P7`, `ADJ-P-5`, `ADJ-X7-8`); retains rider. | `E398`, `E404`, `E548`–`E556`, `P04-C10` |
+ | `franken_mining` (pattern/lifts reference) | `f3134cb295a874e7118b36f50a57fecc2605e91e` (`f3134cb2`) | `MIT + OpenAI/Anthropic Rider` (`Cargo.toml` says `MIT`, `E261`!) | Pattern and audited lifts (franken_mining's own `RISK-17`, carried forward into `OPEN-LIC-1`, `E262`, `E540`). | `E261`–`E262`, `E540`, `P04-C10` |
+ | Dev-only external oracles (`HiGHS`, `SciPy`, `NetworkX`, `PROJ`, `GDAL`, `PDAL`) | Pinned in `oracle/` | OSI open-source (MIT/BSD/X-MIT `[U]` per oracle lock) | Verification-runner `oracle` closure only (`rch` workers; `dsr` for releases; no GitHub Actions, `ADJ-E1-48`, `ADJ-P-2`, `ADJ-X1-7`); never linked into `main`; compiled outputs tagged `Transferred` (`FMT-GEO-1`). | `ADJ-P-2`, `ADJ-X1-7`, `ADJ-E1-48` |
+ | Industry standards (`ASTM`, `AASHTO`, DOT test manuals) | Edition-pinned by card | Copyrighted standards documents (`T3 FactsOnly`) | Store method IDs, edition tags, and verified public numerical facts only; zero standard text stored or redistributed (`ADJ-X1-2`, `FQUARRY-REF-264`). | `ADJ-X1-2`, §37 |
+@@ -1043,11 +1055,12 @@
+ Release tags and inspected HEAD revisions are distinct identities even where their root licence digests match
+ (e.g., `frankensqlite v0.5.1` `545c4ebfd…` vs `17176dfe4`; `frankenscipy v0.5.1` `3056a0dbf…` vs `f16c708bc`).
+ Derive the checked pin from the actual resolved closure and record each applicable dependency licence digest.
+-The `franken_networkx` lift and `franken_mining` rows carry full 40-hex commits. Their short forms elsewhere in the
+-plan abbreviate these commits, and a lift record or `PlanEvidenceBundle` stores the full commit (FACT:
+-`franken_networkx` remote-tracking ref log, read 2026-11-28;
+-`planning/research/R3_frankensim_matdb_and_aggregates_expansion.md:4`). *Why:* GATE-VERIFY-04 must resolve every
+-pin on a clean host, and an 8- or 9-hex prefix is not a durable identity.
++The `franken_networkx` lift, `frankensim`, `franken_accounting` and `franken_mining` rows carry full 40-hex
++commits. Their short forms elsewhere in the plan abbreviate these commits, and a lift record or `PlanEvidenceBundle`
++stores the full commit (FACT: `franken_networkx` remote-tracking ref log, read 2026-11-28;
++`planning/research/R3_frankensim_matdb_and_aggregates_expansion.md:4`; the FrankenSim and FA commits by
++`git cat-file -t`, 2026-11-28, §40.1). *Why:* GATE-VERIFY-04 must resolve every pin on a clean host, and an 8-, 9-
++or 10-hex prefix is not a durable identity.
+ Apply the same rule to the M0 FA conformance fixtures and the M1 subprocess spike in `WP-18` (`ADJ-X7-8`), ahead
+ of M4 book-of-record integration. In the gate test, mutate one actor, access path or exposed artifact at a time
+ under the same dependency digest, and require each stale or out-of-scope disposition to refuse before use.
+--- before/P7_lead.md
++++ after/P7_lead.md
+@@ -298,7 +298,10 @@
+   Record an outstanding optional producer as not yet evaluated at that cut. That record grants no capability.
+ - **GATE-VERIFY-02 (before M0 and at each milestone).** The plan lint finds no gate stage without its deterministic
+   roster or statistical design and calculation, and no FACT without an anchor (E###, `path:line@commit`, command or
+-  dated URL).
++  dated URL). The lint covers the stages of the milestone it runs at. At M0 (BD-014), every M0 stage has a roster or
++  design, and every later stage key is registered with its producer and the milestone at which its design is fixed.
++  *Why:* M1 producers register their rosters during M1, and the M2–M4 designs are fixed only at the M2 split
++  (§46.3), so an M0 lint cannot require them.
+ - **GATE-VERIFY-03 (M0 onward).** At M0 qualify the harness on its registered pinned positive and unpinned negative
+   (BD-015). BD-016 runs KAT-AGG-16 under GATE-FA-01 and records its own independently verified disposition and any
+   §45.3 workpaper fallback. Each reached consumer-conformance stage (§§35, 37, 39) binds its exact pin, features,
+--- before/P8_lead.md
++++ after/P8_lead.md
+@@ -67,6 +67,7 @@
+ every sub-roster has an independent receipt. INT-AS-001 at M0 splits into BD-010's ordinary-route intake, LabRuntime
+ seeds and exact retry and BD-011's native timeout, reap and pre-commit abort. GATE-FCST-01 splits into BD-048's Day-1
+ roster and BD-020's import and controls; BD-068 issues the BD-048 receipt, since BD-048 precedes BD-013.
++GATE-HAUL-02 at M1 splits into BD-061's runtime-route certificate issue and BD-035's deployed consumption.
+ GATE-TWIN-DEC-01 is registered by BD-045 and claimed by BD-046. *Why:* GATE-VERIFY-01 collects by stage key, so a
+ second key per bead would double-count the stage. A single receipt, in turn, would let one bead close on the other
+ bead's evidence.
+@@ -91,7 +92,7 @@
+ | M0 | GATE-SEAL-01 | positive sealed replay and denied-read under each OS principal layout | exit | WP-05 | BD-012 | date moves (KILL-GYM-SEAL) |
+ | M0 | GATE-VERIFY-01 | registered-roster verification as a different OS user, first on a toy gate | exit | WP-06 | BD-013 | date moves |
+ | M0 | GATE-VERIFY-01 | §41.2 whole-milestone M0 collection by stage key, including BD-067, bootstrap logs and exit stages (BD-001/003/004/005/006/008/017), the standalone clock logs (the BD-018 capture, BD-048), and optional dispositions at the cut | exit | WP-06 | BD-068 | date moves |
+-| M0 | GATE-VERIFY-02 | lint: every stage has a roster or design; every FACT has an anchor | exit | WP-06 | BD-014 | date moves |
++| M0 | GATE-VERIFY-02 | lint: every M0 stage has a roster or design, and every later stage key is registered with its producer and the milestone at which its design is fixed; every FACT has an anchor | exit | WP-06 | BD-014 | date moves |
+ | M0 | GATE-VERIFY-03 | pin-build conformance harness; `UNPINNED` builds ineligible | exit | WP-06 | BD-015 | date moves |
+ | M0 | GATE-SURF-01 | CLI projection and recovery-template parity | exit | WP-07 | BD-024 | date moves (KILL-SURF-WIRE) |
+ | M0 | GATE-SURF-02 | envelope fixture: 9/9 exit classes, false-only flags, 3/3 malformed envelopes; exact decimal-string round trips and negative decoder controls; exact POSIX-nanosecond timestamps, signed-byte parity and strict JSON rejection | exit | WP-07 | BD-024 | date moves (KILL-SURF-WIRE) |
+@@ -196,7 +197,7 @@
+ | M2 | GATE-VERIFY-03 | the M2 `fastmcp-rust` closure stage on the pinned build | capability | WP-22 | BD-045 | KILL-SURF-WIRE |
+ | M2 | GATE-AGENT-01 | ≥ 65/72 completion, ≥ 23/24 restraint, 48/48 exact system refusals with zero breaches, ≥ 46/48 safe agent recoveries | capability | WP-22 | BD-045 | KILL-SURF-ERGO |
+ | M2 | GATE-GYM-03 | Commercial pricing or efficiency route: 0/59 per applicable exploit of PX-AGG-01..24 incl. PX-AGG-21 with matched controls | capability | WP-21 | BD-045 | withhold affected promotion |
+-| M2 | GATE-PLANT-03 | FA-1 promotion: ≤ 1 miss in 100 per archetype, paired regret and CPU; KA-AGG-14 recheck on the T1 candidate | capability | WP-23 | BD-045 | KILL-PLANT-PROMOTE; withhold T1 on its solver admission failure |
++| M2 | GATE-PLANT-03 | FA-1 promotion: ≤ 1 miss in 100 per archetype, paired regret and CPU; KA-AGG-14 and Whiten bypass-closure recheck on the T1 candidate | capability | WP-23 | BD-045 | KILL-PLANT-PROMOTE; withhold T1 on its solver admission failure |
+ | M2 | GATE-SURF-02 | DecisionCard service: 10/10 pilot views, zero scope escapes, carries M1 GATE-DEC-01 (§27.8); bound statuses, exact and signed transport and read-cut freshness preserved | exit | WP-24 | BD-045 | date moves on envelope, effect or scope failure; narrow: independently verified descriptive views on decision-evidence shortfall |
+ | M2 | GATE-DEC-02 | FP-4 evidence portfolio: KA-AGG-26 reproduced, the shared-bias joint campaign chosen, a post-deadline test declined; coherent histories KA-AGG-27 | capability | WP-24 | BD-045 | withhold evidence-portfolio optimization; keep descriptive flip margins and GATE-DEC-01 |
+ | M2 | GATE-SURF-03 | scoped cockpit DecisionCards with orthogonal bound statuses, `ServiceObjective` deadlines, parcel exchange and the evidence that would change each recommendation | capability | WP-24 | BD-045 | withhold the cockpit claim; qualified CLI v0 remains |
+@@ -279,7 +280,7 @@
+ | WP-07 | generated verbs, envelope, robot-docs, exit codes 0/2–9, CLI parity; the M0 read routes (§34.7) | `fquarry-cli` | WP-02; WP-03, WP-04 and WP-09 for the M0 read routes, the Sim exit examples and the forecast-lane registry; WP-06 for the stage receipt | GATE-SURF-01 (CLI), GATE-SURF-02 (fixture) | M0 |
+ | WP-08 | authorized Week-1 capture; ingest licence disposition, quarantine, MVC-0 corpus; bounded geo oracle case | `fquarry-ingest`, `fquarry-mirror`; `fquarry-oracles` produces the geo case | WP-01; WP-03 for adoption of captured bytes; WP-06 for the GATE-DATA-02 and GATE-LIC-01 receipts | GATE-LIC-01, GATE-DATA-01/02/03, GATE-GEO-04 (M0 oracle artifact) | M0 (capture in week 1, audit in week 2) |
+ | WP-09 | Day-1 independently witnessed forecast roster and eligible registrations; exact-byte import; M1 monitor qualification | `fquarry-ledger::forecast_registry` | capture is independent of the build; WP-03 and WP-08 for import | GATE-FCST-01, GATE-FCST-03 (monitor), GATE-FCST-02 (M1) | M0; M1 |
+-| WP-10 | reference KA/KAT batteries and oracles: finance, FA pin, capital, deposit, blast, plant LP A–E, Tally, qualification, matdb, haul, dispatch, wall, market, logistics, twin | `fquarry-verify::known_answers` | WP-02, WP-06; WP-08 for the wall's ingest licence and confidentiality contracts (BD-022); lawful source bytes | every M0 fixture stage of §45.3 assigned to WP-10 | M0 |
++| WP-10 | reference KA/KAT batteries and oracles: finance, FA pin, capital, deposit, blast, plant LP A–E, Tally, qualification, matdb, haul, dispatch, wall, market, logistics, twin | `fquarry-verify::known_answers` | WP-02, WP-06; WP-08 for the wall's ingest licence and confidentiality contracts (BD-022) and for the GATE-QUAL-01 DOT real-bytes fixtures (BD-019); lawful source bytes | every M0 fixture stage of §45.3 assigned to WP-10 | M0 |
+ | WP-11 | generic sealed-replay regression fixtures and the PX 0/20 control runner | `fquarry-verify` (moves to `fquarry-gym::exploits` at M1) | WP-05, WP-06 | GATE-GYM-03 (M0 regression) | M0 |
+ | WP-12 | aggdb loading, methods, specs and effective-dated qualification | `fquarry-materials` | WP-02, WP-08, WP-10; WP-13 and WP-28 for reclaimable custody and the §33 lot hold | GATE-MATDB-01 (M1 path or fixture fallback), GATE-VERIFY-03 (FrankenSim pin), GATE-QUAL-01 (M1), GATE-FSIM-DRIFT (monitor) | M1 |
+ | WP-13 | custody, nonlinear WLS, parcel transfer, `CustodyTransferEvent`, posting-noise refusal | `fquarry-tally` | WP-02, WP-03, WP-10 | GATE-TALLY-01 (M1), INT-NUM-001 (M1 WLS) | M1 |
+@@ -287,16 +288,16 @@
+ | WP-15 | reach, legal-payload routing, load reservation, dispatch fulfilment through the shared cell; bounded market candidate | `fquarry-market` | WP-10, WP-12, WP-13, WP-28 | GATE-HAUL-01 (runtime), GATE-HAUL-02 (driver-legal tours), GATE-DISP-01 (deployed), GATE-LEDGER-01 (deployed), GATE-DISP-02, GATE-MKT-01 (candidate), GATE-GEO-04 (consumer; WP-08 supplies the artifact) | M1 |
+ | WP-16 | Analog-Limestone-01 world in the sealer, incl. the keyed draw boundary (§13.4); Dispatch and Campaign seasons; indexed baselines; sealed confirmation; per-case PX; evidence pilot | `fquarry-gym` | WP-05, WP-11, WP-14, WP-15, WP-18; WP-07 for the gym verbs; WP-09 for the GATE-FCST-03 null family | GATE-GYM-02/03/05/06, GATE-DEC-01, GATE-GYM-04 (per request), GATE-SEAL-02 (hiding commitments; the sealer contributes) | M1 |
+ | WP-17 | compose and independently replay the signed six-link wedge | `fquarry-gym` (owner); `fquarry-cli`, `-runtime`, `-ledger`, `-sealer` and subsystem owners contribute | WP-06, WP-07, WP-13–WP-16, WP-28 | GATE-GYM-01, INT-AS-001 (wedge), GATE-SEAL-01 (M1 production path), GATE-LEDGER-02, GATE-CLAIM-01 (trace), GATE-ACCT-03 (WP-18 supplies FA parity) | M1 |
+-| WP-18 | native FA bridge spike with immutable `PostSlot` retry; pure-Rust in-gym fold with exact-cent parity on a held sample | `fquarry-runtime::fa_bridge` | WP-04, WP-10 | GATE-FA-01 (M1), GATE-VERIFY-03 (FA stage); supply the FA parity witness to WP-17 for GATE-ACCT-03; `NotBookedInFA` in Sim | M1 |
++| WP-18 | native FA bridge spike with immutable `PostSlot` retry; pure-Rust in-gym fold with exact-cent parity on a held sample | `fquarry-runtime::fa_bridge` | WP-04, WP-10, WP-28 (the §25.4 `EconomicEvent` that the fold consumes); WP-07 for the §39.6 `acct` routes | GATE-FA-01 (M1), GATE-VERIFY-03 (FA stage); supply the FA parity witness to WP-17 for GATE-ACCT-03; `NotBookedInFA` in Sim | M1 |
+ | WP-19 | deployed CLI and fresh-agent usability | `fquarry-cli` | WP-07, WP-17 | GATE-ROBOT-01, GATE-SURF-02 (active routes), GATE-SURF-03 (cockpit v0) | M1 |
+-| WP-28 | shared-cell admission, pooled arbiter candidate and the minimum obligation pack | `fquarry-core::authz` (→ `fquarry-authz` at M2); `fquarry-ledger`; §23 predicates | WP-02, WP-03; WP-06 for the stage receipt | GATE-AUTH-01, GATE-AUTH-02 (pooled only), GATE-AUTH-03 | M0–M1 |
++| WP-28 | shared-cell admission, pooled arbiter candidate and the minimum obligation pack | `fquarry-core::authz` (→ `fquarry-authz` at M2); `fquarry-ledger`; §23 predicates | WP-02, WP-03; WP-06 for the stage receipt; WP-07 for the M1 cell routes (§34.7) | GATE-AUTH-01, GATE-AUTH-02 (pooled only), GATE-AUTH-03 | M0–M1 |
+ | WP-29 | identity audit and world and proof controls on tabular evidence | `fquarry-market::public` (→ `fquarry-twin` at M2); `fquarry-ingest`; `fquarry-gym` | WP-08, WP-10; WP-16 for the world controls | GATE-TWIN-02, GATE-TWIN-07 (M1) | M1 |
+ | WP-20 | DFW tabular FA-5 and publisher reconciliation; geo only with a qualified use | `fquarry-twin`; `fquarry-geo` if both GATE-GEO-04 proofs and a qualified use exist | WP-08, WP-15, WP-29 | GATE-TWIN-03, -05, -07 (M2); GATE-TWIN-04 (M2) and GATE-TWIN-DEC-01 (register M2, claim M3) as separate capabilities | M2–M3 |
+ | WP-21 | FA-1 and FA-2 acceptance; Commercial season with bounds; rail and yard logistics; a T0-qualified manufactured-sand recipe with closed water and fines constraints in `fquarry-plant`; internal transfers through simulated settlement and elimination | `fquarry-logistics`, `fquarry-market::commercial`, `fquarry-plant`, `fquarry-gym` | WP-16, WP-18, WP-20, WP-24; WP-23 for any admitted T1 feature | GATE-MKT-01, GATE-MKT-02, GATE-LOGI-01, GATE-LOGI-02, GATE-MAINT-02 (if promoted), GATE-GYM-03 (M2), GATE-WASH-02 (M2 site water and wet recipe); compile separate FA-1 and FA-2 acceptance receipts from their qualified scopes | M2 |
+ | WP-22 | authz crate split, read-only field admission, MCP projection | `fquarry-authz`, `fquarry-field`, `fquarry-mcp` | WP-17, WP-19, WP-28 | GATE-AUTH-05, GATE-SURF-01/02 (MCP), GATE-VERIFY-03 (`fastmcp-rust`), GATE-AGENT-01 | M2 |
+ | WP-23 | optional FA-1 Whiten and screen promotion | `fquarry-plant::whiten`, `::screen` | WP-14, WP-16; the M1 GATE-PLANT-02 receipt | GATE-PLANT-03 (FA-1); T0 and feasible envelopes kept if withheld | M2 |
+ | WP-24 | unified DecisionCard, exact-Bayes EVSI, flip margins | `fquarry-decide` | WP-16, WP-18; the M1 GATE-DEC-01 receipt | card verbs under GATE-SURF-02; GATE-DEC-02 (FP-4 evidence portfolio); GATE-SURF-03 (cockpit cards); carries the GATE-DEC-01 receipt or the independently verified descriptive disposition | M2 |
+-| WP-25 | FA-3 wash plant and ponds; spatial FA-5; added obligation packs; read-only TUI; exploratory forecast cohort; optional 3D overlay | `fquarry-wash`, `fquarry-twin`, `fquarry-authz`, `fquarry-tui`, `fquarry-gym` | WP-09, WP-14, WP-20, WP-22; admitted features of WP-23 only | GATE-TWIN-06, GATE-WASH-02 (FA-3 site water and wash closure), GATE-PLANT-03 (FA-3 fidelity), GATE-AUTH-03 (new packs), GATE-SURF-01/02 (TUI), GATE-SURF-03 (cockpit TUI), GATE-VERIFY-03 (`ftui`), GATE-FCST-04, GATE-DEP-02 | M3 |
++| WP-25 | FA-3 wash plant and ponds; spatial FA-5; added obligation packs; read-only TUI; exploratory forecast cohort; optional 3D overlay | `fquarry-wash`, `fquarry-twin`, `fquarry-authz`, `fquarry-tui`, `fquarry-gym` | WP-09, WP-14, WP-20, WP-21, WP-22 (WP-21 for the `fquarry-plant::wash` module and the M2 site-water witness); admitted features of WP-23 only | GATE-TWIN-06, GATE-WASH-02 (FA-3 site water and wash closure), GATE-PLANT-03 (FA-3 fidelity), GATE-AUTH-03 (new packs), GATE-SURF-01/02 (TUI), GATE-SURF-03 (cockpit TUI), GATE-VERIFY-03 (`ftui`), GATE-FCST-04, GATE-DEP-02 | M3 |
+ | WP-26 | tenant-gated physical Shadow claim; held two-period close | `fquarry-field`, `fquarry-tally`, `fquarry-runtime::fa_bridge` | WP-13, WP-18, WP-22; approved tenant cuts | GATE-AUTH-05 (MVC-2 physical-claim controls), GATE-ACCT-02 | M2–M3 |
+ | WP-27 | FA-4 capital and company receipt; a distinct FA book admission | `fquarry-capital`, `fquarry-fa-bridge`, accounting pack | WP-18, WP-21, WP-24; WP-26's accounting receipt for book admission only | GATE-CAP-02, GATE-AUTH-06, GATE-FA-01 (book admission), GATE-VERIFY-03 (FA book pin), GATE-GYM-03 (M4) | M4 |
+ | WP-30 | vertical slices INT-SLICE-001…005 (§6.5), each run on every verification-runner build from M0 | `xtask slices` (runner); each crate on a slice contributes; `fquarry-verify` checks | WP-02, WP-03, WP-06, WP-07, WP-08, WP-10, WP-11; WP-14, WP-16, WP-17 for the M1 slices | INT-SLICE-001…005 (M0), INT-SLICE-002, -004, -005 (M1) | M0–M1 |
+@@ -375,7 +376,10 @@
+ BD-066 neither precede BD-013 nor depend on it, so they may land code and tests first and close once BD-013 has issued
+ their receipt. A `BD-013` entry in the column below is such a verification edge. In a package that WP-06 itself
+ depends on (WP-02 to WP-04), the edge is named after the semicolon and induces no work-package edge; so is BD-002's
+-edge from WP-01 to BD-017's step-log library in WP-02. *Why:* a bead that cannot reach the verifier would otherwise
++edge from WP-01 to BD-017's step-log library in WP-02. The same holds for edges whose work-package edge would close a
++cycle: BD-014's edges to the roster producers BD-021, BD-022 and BD-023 (WP-10 and WP-11 depend on WP-06), and the
++edges from BD-019 and BD-020 to BD-024's renderer and lane route (WP-07 depends on WP-09, which depends on WP-08).
++Each is still a dependency in the workspace. *Why:* a bead that cannot reach the verifier would otherwise
+ close on its producer's own check, which is `PassSelfVerified` and never closes a bead. The bodies are generated:
+ `planning/tools/plan_to_beads.py` builds them from §45.3, §46.2, this table and each gate's home section, and fails on
+ an unknown id, a dangling dependency, a cycle, a bead with two work-package owners or a cycle among work packages;
+@@ -386,7 +390,7 @@
+ kernels of two siblings. Why: fifteen unrelated batteries in one bead would serialize parallel work on one agent, and
+ would make every consumer wait for all fifteen. In polishing, the batteries that hold no money fixture (GATE-BLAST-01,
+ GATE-QUAL-01, GATE-MATDB-01, GATE-HAUL-01) dropped BD-005. The GATE-MATDB-01 battery also waits on BD-015's pinned
+-build (§37.7).
++build (§37.7), and the GATE-QUAL-01 battery on BD-019's CAS adoption of its DOT real bytes (§18.8).
+ 
+ Polishing (`planning/review/BEADS_R1_*`) split BD-001, BD-018, BD-019, BD-024, BD-027, BD-030, BD-033, BD-035,
+ BD-037, BD-041, BD-042, BD-043, BD-049, BD-051, BD-059 and BD-068 into child beads with external refs `BD-nnn.01` …
+@@ -405,19 +409,19 @@
+ | BD-006 | `fquarry-core::contract`: Claim, measurand, absence, authority types | BD-004 | GATE-CLAIM-01 world × family × absence matrix; counted-population controls (two 25-st tickets = 50 st, a linked 23-st revision = 48 st, the 73-st double count refused), revision and unresolved-alias controls |
+ | BD-007 | `fquarry-core::refusal` codes and next-command hints; the `fquarry-core::registry` loader | BD-006 | every registered FQUARRY-REF code has a fixture with its exit code |
+ | BD-008 | `fquarry-ledger` journal, CAS and domain effect keys | BD-006 | GATE-LEDGER-01 fixture: one business effect through interruption and retry |
+-| BD-009 | Witness and replay | BD-008; closes on a BD-013 receipt | GATE-AUTH-04: independent roster, terminal/time and resolver negatives; scoped replay |
++| BD-009 | Witness and replay | BD-008, BD-007 (its generated refusal constants); closes on a BD-013 receipt | GATE-AUTH-04: independent roster, terminal/time and resolver negatives; scoped replay; the §13.4 read-cut evidence and G-READ-CUT-1 guard with the 238 stale-head control |
+ | BD-010 | Native intake through an ordinary `Cx` command | BD-003, BD-008, BD-017, BD-002, BD-007 | INT-AS-001 native and LabRuntime evidence: root-last, one durable event through exact retry (§35) |
+ | BD-011 | Subprocess supervision, budgets and cancellation | BD-010 | INT-AS-001 native timeout and reap; proven pre-commit abort distinguished from post-commit unknown and recovery (§§12, 35) |
+ | BD-012 | Sealer under its dedicated OS principal | BD-009, BD-010, BD-011 | GATE-SEAL-01 positive replay and denied-read under the actual Linux UID and macOS daemon layouts |
+ | BD-013 | `fquarry-verify` bundle format, trust root and registered rosters | BD-008 | GATE-VERIFY-01 on a toy gate as a different OS user, incl. omitted, reordered and duplicate-step negatives |
+-| BD-014 | Stage designs and operating-characteristic scripts (`tools/oc/`) | BD-013 | GATE-VERIFY-02 lint: every §45.3 stage has a roster or a registered design |
++| BD-014 | Stage designs and operating-characteristic scripts (`tools/oc/`) | BD-013; BD-021, BD-022 and BD-023 (their registered rosters, which the M0 lint checks) | GATE-VERIFY-02 M0 lint: every M0 stage has a roster or a registered design, and every later §45.3 stage key is registered with its producer and the milestone at which its design is fixed |
+ | BD-015 | Pin-build conformance harness for FA, FrankenSim and suite | BD-013, BD-011 | `UNPINNED` builds marked ineligible; pinned build digests recorded (GATE-VERIFY-03) |
+ | BD-016 | FA pin fixtures | BD-015 | the §39.7 pin roster, incl. the KAT-AGG-19 local roster half, passes or §45.3 records the failed pin and independently qualified workpaper scope; the KAT-AGG-19 native half is recorded `Ineligible` at `455fd0fd` |
+ | BD-017 | e2e logging library: one JSONL record per step | BD-003 | every e2e step writes one envelope-conformant JSONL record with a sequence number and a hash link to the previous record; a gap, reorder or duplicate is detected offline, and BD-013's verifier fails such a bundle with exit 8 |
+ | BD-018 | Week-1 priority capture and corpus receipt | BD-013 for the Week-2 receipt; the Week-1 capture itself needs none to start (its polish child), and BD-019 adopts the bytes into CAS | GATE-DATA-02 Week-2 audit: each endpoint has its own status and receipt, with no silent stand-in |
+-| BD-019 | Ingest, licence disposition, quarantine and MVC-0 | BD-008, BD-018, BD-007, BD-013 | GATE-LIC-01, GATE-DATA-01, GATE-DATA-03: disjoint ancestors, zero drop; captured bytes adopted into CAS |
+-| BD-020 | Import and verify the Day-1 forecast tape | BD-048, BD-009, BD-019 | the signed source and witness manifest imported byte for byte; GATE-FCST-01 roster, chronology and disposition controls (1/1 positive, 7/7 negatives refused or withheld; a missing original tape keeps the M0 exit open); GATE-FCST-03 monitor live |
+-| BD-021 | M0 KA/KAT reference batteries and oracles | BD-005, BD-006, BD-013; approved source cuts | every WP-10 M0 stage except the FA pin (BD-016) and the wall (BD-022), each with independently derived expected values and a recorded run |
++| BD-019 | Ingest, licence disposition, quarantine and MVC-0 | BD-008, BD-018, BD-007, BD-013; BD-024 for the envelope renderer of its §38.6 routes | GATE-LIC-01, GATE-DATA-01, GATE-DATA-03: disjoint ancestors, zero drop; captured bytes adopted into CAS |
++| BD-020 | Import and verify the Day-1 forecast tape | BD-048, BD-009, BD-019; BD-024 for the `forecast lanes` remedy route | the signed source and witness manifest imported byte for byte; GATE-FCST-01 roster, chronology and disposition controls (1/1 positive, 7/7 negatives refused or withheld; a missing original tape keeps the M0 exit open); GATE-FCST-03 monitor live |
++| BD-021 | M0 KA/KAT reference batteries and oracles | BD-005, BD-006, BD-007, BD-013; approved source cuts | every WP-10 M0 stage except the FA pin (BD-016) and the wall (BD-022), each with independently derived expected values and a recorded run |
+ | BD-022 | Competition-wall boundary fixtures | BD-006, BD-013, BD-019 | GATE-WALL-01 16/16 |
+ | BD-023 | PX harness and the first 20 planted exploits with positive controls | BD-012, BD-013, BD-005 | GATE-GYM-03 M0: 0/20 with every positive control firing |
+ | BD-024 | CLI forms, M0 read routes and remedy validation | BD-002, BD-007, BD-009, BD-010, BD-013, BD-048 | the M0 read routes that the §§8.6, 9.6 and 13.6 refusal tables name (`claim`, `unit explain`, `time cut`, `ledger`) and `forecast lanes [--show-power]` over BD-048's `registries/forecast_lanes.toml`, each reachable from its remedy (INV-SURF-11); GATE-SURF-01 (CLI); GATE-SURF-02 (9/9 exits, false-only flags, 3/3 malformed envelopes, exact decimal-string round trips, negative decoder controls) |
+@@ -425,27 +429,27 @@
+ | BD-026 | M1 loader on the two-pack aggdb bundle | BD-015, BD-019, BD-021 | GATE-MATDB-01 local parity or the admitted fixed-fixture fallback; GATE-VERIFY-03 FrankenSim pin; upstream admission recorded separately; GATE-FSIM-DRIFT monitor live |
+ | BD-027 | Material methods, specs, qualification and approvals | BD-026, BD-021, BD-028, BD-049 | GATE-QUAL-01 at the applicable approval cut; TxDOT 57/50/54 of 65 and the required negative controls |
+ | BD-028 | `fquarry-tally` custody and `CustodyTransferEvent` | BD-008, BD-004, BD-002, BD-007, BD-013 | paired (wet_st, dry_st) on every transfer; each event carries its §33 `EffectTransitionKey`, so one reservation accepts distinct partials (35 + 25 dry st) and rejects a replayed one; `CustodyBinProjection` exposes ordered intra-window unload and reclaim |
+-| BD-029 | Nonlinear WLS with full covariance and I ≥ 0 | BD-028, BD-021, BD-014 | GATE-TALLY-01 M1: coverage and power controls, dead-detector negative, no plugs; INT-NUM-001 WLS parity against the pinned SciPy oracle |
++| BD-029 | Nonlinear WLS with full covariance and I ≥ 0 | BD-028, BD-021, BD-014, BD-052 | GATE-TALLY-01 M1: coverage and power controls, dead-detector negative, no plugs; INT-NUM-001 WLS parity against the pinned SciPy oracle |
+ | BD-030 | `fquarry-plant` parcels, T0 slates, deposit and blast normal paths | BD-027, BD-028, BD-021, BD-049 | mass conservation on dry solids and water (INV-P9); GATE-DEP-01 and GATE-BLAST-01 on the M1 path |
+ | BD-031 | Exact campaign LP with HiGHS oracle and degenerate-dual reporting | BD-030, BD-021, BD-027, BD-032 | GATE-PLANT-01 M1: Cases D and E, one-sided duals at degeneracy, overflow and open-wash negatives; sensitivities certified from `ExactCampaignLpWitness` before `Money` quantization (FA-3: $428/h and $3.20/m³, where cent-derived differences would give $430/h and $0/m³); INT-NUM-001 LP kernel parity against HiGHS; the independent campaign-calendar replay issues the §22.4 `PhysicalCalendarReceipt` |
+ | BD-032 | H-B2-D feasible sets with typed refusal and evidence purchase | BD-030, BD-021 (its GATE-PLANT-01 battery) | refusal fires on out-of-support requests |
+-| BD-033 | T0 qualification, maintenance and tier microbenchmark | BD-031, BD-032, BD-049; BD-036's sealed Analog-Limestone-01 world for the 200 held GATE-PLANT-02 episodes (a stage input carried by the polish child, not a work-package edge) | GATE-PLANT-02 held predictive coverage and host CPU envelope; GATE-MAINT-01 normal flow with atomic, exact replay |
+-| BD-034 | Reach and legal-payload routing | BD-021, BD-002, BD-007 | GATE-HAUL-01 on the runtime path: FHWA table parity in both rounding directions and the consecutive-tandem predicates |
++| BD-033 | T0 qualification, maintenance and tier microbenchmark | BD-031, BD-032, BD-049, BD-027; BD-036's sealed Analog-Limestone-01 world for the 200 held GATE-PLANT-02 episodes (a stage input carried by the polish child, not a work-package edge) | GATE-PLANT-02 held predictive coverage and host CPU envelope; GATE-MAINT-01 normal flow with atomic, exact replay |
++| BD-034 | Reach and legal-payload routing | BD-021, BD-002, BD-007, BD-052 | GATE-HAUL-01 on the runtime path: FHWA table parity in both rounding directions and the consecutive-tandem predicates |
+ | BD-035 | Reserve and fulfil through the shared cell | BD-027, BD-028, BD-034, BD-049, BD-061, BD-021, BD-002, BD-007, BD-022 | Consume the §20.4 driver-aware `TourCertificate` on the deployed path (GATE-HAUL-02 deployed stage). GATE-DISP-01 and GATE-LEDGER-01 deployed stages even on FIFO; GATE-DISP-02 and GATE-MKT-01 for candidate claims only |
+ | BD-036 | `fquarry-gym` Analog-Limestone-01 world in the sealer | BD-012, BD-030, BD-024 | world generated inside the sealer; seeds never exposed; the keyed draw boundary validates the RNG namespace and pins the `fs-rand` Philox key/counter mapping (§13.4, §37.4) |
+-| BD-037 | Dispatch and Campaign seasons and the baseline slate | BD-033, BD-035, BD-036, BD-042, BD-060 | GATE-GYM-02 at the actual request index or independently witnessed reconciliation and assurance after the registered redesign; GATE-GYM-04 on any promoted request |
++| BD-037 | Dispatch and Campaign seasons and the baseline slate | BD-033, BD-035, BD-036, BD-042, BD-060, BD-020 | GATE-GYM-02 at the actual request index or independently witnessed reconciliation and assurance after the registered redesign; GATE-GYM-04 on any promoted request |
+ | BD-038 | Wedge PX qualification per applicable case | BD-023, BD-037, BD-060 | GATE-GYM-03 M1: 0/59 independently generated trials per applicable case of PX-AGG-01..24 (PX-AGG-21: a pure price transfer earns zero efficiency credit while the matched resource-saving control stays positive; PX-AGG-24 on the admitted commitment scheme), with positive controls and foil dispositions |
+ | BD-039 | Detector and null calibration arms | BD-037, BD-020 | GATE-GYM-05 |
+ | BD-040 | Stratified evidence purchase and compatible worlds | BD-037, BD-032 | GATE-GYM-06 and GATE-DEC-01 on the same held ten-card cohort with positive and ambiguous strata |
+ | BD-041 | Signed wedge trace and independent replay | BD-013, BD-024, BD-029, BD-037, BD-049, BD-060, BD-061, BD-036 | GATE-GYM-01 six links with the qualified tour; INT-AS-001 on the wedge; GATE-SEAL-01 M1 production path; GATE-LEDGER-02 incl. stable paired innovations and the changed-opportunity control; GATE-CLAIM-01 audit of the trace; witnessed terminal cut and target replay |
+-| BD-042 | Native FA spike and pure-Rust fold | BD-005, BD-016, BD-011, BD-021 (its GATE-ACCT-01 battery) | GATE-FA-01 restart and recovery, KAT-AGG-19 local roster half on the runtime command, GATE-VERIFY-03 M1 pin, and exact-cent held fold parity; for withheld paths record the §45.3 scoped workpaper proof and whether fold promotion remains held |
+-| BD-043 | Fresh-agent sessions | BD-024, BD-041 | GATE-ROBOT-01 ≥ 18/20 in each of three sessions, every critical task, zero boundary breaches; GATE-SURF-02 on active routes |
++| BD-042 | Native FA spike and pure-Rust fold | BD-005, BD-016, BD-011, BD-021 (its GATE-ACCT-01 battery), BD-049 (`EconomicEvent`), BD-024 (the renderer for its `acct` routes) | GATE-FA-01 restart and recovery, KAT-AGG-19 local roster half on the runtime command, GATE-VERIFY-03 M1 pin, and exact-cent held fold parity; for withheld paths record the §45.3 scoped workpaper proof and whether fold promotion remains held |
++| BD-043 | Fresh-agent sessions | BD-024, BD-041, BD-059 | GATE-ROBOT-01 ≥ 18/20 in each of three sessions, every critical task, zero boundary breaches; GATE-SURF-02 on active routes |
+ | BD-044 | M1 milestone bundle | BD-025, BD-064, BD-065 and other producers on `exit` rows claimed at M1 (M1 and M0–M1) | assembles the signed exit-stage receipts already issued, incl. BD-064's GATE-SCOPE-01 and BD-065's GATE-VERIFY-01/02 receipts, and the delivered-capability report (§45.1, §6.6); produces no stage receipt itself |
+ | BD-045 | M2 epic: tabular FA-5, FA-1/FA-2, Commercial, field, MCP, DecisionCards, operating loop, FP-1/2/4 and the integrated season | BD-044, BD-050, BD-052, BD-053, BD-055, BD-056, BD-063 | split all M2 rows, including WP-01, WP-06 and the eligible part of WP-26 into stage beads with separately scoped admissions (§45). FA-1 acceptance cites the T0 recipe proof without depending on optional T1; FA-2 cites §22.8 rail/yard and transfer receipts. The split reads the M1 capability dispositions (GATE-FCST-02 via BD-050, GATE-GEO-04 via BD-052 and BD-053, the M1 slices via BD-055 and cockpit v0 via BD-063) and tracks the WP-31/BD-056 partner-review disposition (recording an absent review as pending by M2): an independent disposition, with only qualified scope routed to the dependent capability |
+ | BD-046 | M3 epic: FA-3, spatial FA-5, obligations, TUI, conditional Shadow evidence | BD-045 | split all M3 rows including WP-01, WP-06 and WP-20's GATE-TWIN-DEC-01; keep FA-3 water closure, FA-3 fidelity, field physics and two-period accounting dispositions separate |
+ | BD-047 | M4 epic: company tier, capital and scoped FA book admission | BD-046 | split all M4 rows including WP-01 and WP-06; qualify only admitted scopes; posted-book scope requires WP-26's two-period receipt |
+ | BD-048 | Launch the Day-1 witnessed forecast roster | — | GATE-FCST-01 Day-1 phase: an independent cut and roster, and eligible commitments or source dispositions, recorded before outcomes exist (§11) |
+-| BD-049 | Shared cell and minimum obligation admission | BD-006, BD-008, BD-009, BD-007, BD-013 | GATE-AUTH-01 and GATE-AUTH-03 controls; GATE-AUTH-02 by stratum for pooled claims, else a verified disjoint or parent lane |
++| BD-049 | Shared cell and minimum obligation admission | BD-006, BD-008, BD-009, BD-007, BD-013, BD-014, BD-024 (the renderer for its M1 cell routes) | GATE-AUTH-01 and GATE-AUTH-03 controls; GATE-AUTH-02 by stratum for pooled claims, else a verified disjoint or parent lane |
+ | BD-050 | M1 forecast-monitor qualification | BD-020 | GATE-FCST-02 with reserved lifetime calibration, registered blocks, the exact comparator and registered omission controls; descriptive monitoring on failure |
+ | BD-051 | M1 public identity and world controls | BD-019, BD-021, BD-036 | GATE-TWIN-02 recall and reviewed links; GATE-TWIN-07 M1 controls |
+ | BD-052 | Bounded geo oracle case | BD-019 | GATE-GEO-04 M0 artifact: 1/1 positive and 4/4 artifact negatives |
+--- before/PH_lead.md
++++ after/PH_lead.md
+@@ -9,6 +9,11 @@
+ registries. In this plan, the tables in H.2–H.5 and I.3 are generated from the part registers by
+ `planning/tools/assemble_plan.py`; `planning/plan_parts/GEN_registers.md` is the consolidated audit view.
+ 
++**DESIGN (registry loader).** `fquarry-core::registry` (BD-007) loads each registry strictly. It refuses an unknown
++field, a duplicate key and an unsupported version, returns typed rows, and records the canonical content digest in
++`RegistryCutRef`. Generators that run before BD-007 lands parse their own registry. *Why:* every runtime reader then
++sees the same rows and the same digest that §34.4 persists in the registry cut.
++
+ | Registry | Holds | Generates or feeds | Format | Defined in |
+ |---|---|---|---|---|
+ | `registries/verbs.toml` | every `fquarry <noun> <verb>`, flags, worlds, exit codes, refusal codes, `next_actions` templates | CLI verb table, robot-docs, MCP projection | FMT-VERBS-1 | §34 |
+@@ -19,7 +24,7 @@
+ | `registries/sources.toml` | every public data source: URL, publisher, grain, cadence, licence tier and use terms | mirror schedule, licence lint, App. E | FMT-DATASRC-1 | §38 |
+ | `registries/m0_week1_mirror.toml` | resolved M0 Week-1 priority mirror endpoint roster (one publisher, terms receipt, parser and cadence per ID) | Week-1 mirror schedule, MVC-0 corpus | FMT-DATASRC-1 | §38 |
+ | `registries/dialects.toml` | per-source parse contracts: columns, units, basis, CRS, PII strip, structural subtotals | ingest adapters | FMT-DIALECT-1 | §38 |
+-| `registries/scope.toml` | milestone-locked crate, module and verb allowlists (M0 verb roster, §34.7) | `xtask check-allowlist` (GATE-SCOPE-01) | — | §36 |
++| `registries/scope.toml` | milestone-locked crate, module and verb allowlists (M0 and M1 verb rosters, §34.7) | `xtask check-allowlist` (GATE-SCOPE-01) | — | §36 |
+ | `registries/lifts.toml` | code lifted from sibling repositories, with source commit and licence | lift checks | — | §37 |
+ | `registries/rider_dispositions.toml` | signed rider dispositions tied to the pinned LICENSE digest | GATE-LIC-01 | FMT-RIDER-1 | §38 |
+ | `registries/power_register.toml` | per-gate sample size (`n_req`), MDE, `ρ`, registered tail and projected date (Lesson L8) | gate arithmetic and sizing checks | — | §§7.2, 41.3 |

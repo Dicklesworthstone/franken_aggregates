@@ -1,0 +1,2387 @@
+[
+ {
+  "id": "BD-001",
+  "title": "BD-001 Toolchain, target graph, crate and verb allowlists",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01",
+   "crate:xtask"
+  ],
+  "deps": [],
+  "prereq": "",
+  "body": "BD-001.md",
+  "acceptance": "BD-001.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-002",
+  "title": "BD-002 `registries/verbs.toml` and generated CLI verb table",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-001"
+  ],
+  "prereq": "",
+  "body": "BD-002.md",
+  "acceptance": "BD-002.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-003",
+  "title": "BD-003 `fquarry-wire` envelope, `NoClaimFlags` (five permanent + one provisional, all false-only)",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-001"
+  ],
+  "prereq": "",
+  "body": "BD-003.md",
+  "acceptance": "BD-003.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-004",
+  "title": "BD-004 `fquarry-core::units`: wet/dry, short ton/tonne, FOB/delivered bases",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-003",
+   "BD-017"
+  ],
+  "prereq": "",
+  "body": "BD-004.md",
+  "acceptance": "BD-004.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-005",
+  "title": "BD-005 `fquarry-core::money`: exact rational `UnitRate`, cents, rounding policy",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-003"
+  ],
+  "prereq": "",
+  "body": "BD-005.md",
+  "acceptance": "BD-005.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-006",
+  "title": "BD-006 `fquarry-core::contract`: Claim, measurand, absence, authority types",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-004"
+  ],
+  "prereq": "",
+  "body": "BD-006.md",
+  "acceptance": "BD-006.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-007",
+  "title": "BD-007 `fquarry-core::refusal` codes and next-command hints",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-006"
+  ],
+  "prereq": "",
+  "body": "BD-007.md",
+  "acceptance": "BD-007.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-008",
+  "title": "BD-008 `fquarry-ledger` journal, CAS and domain effect keys",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-03",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-006"
+  ],
+  "prereq": "",
+  "body": "BD-008.md",
+  "acceptance": "BD-008.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-009",
+  "title": "BD-009 Witness and replay",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-03",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-008"
+  ],
+  "prereq": "",
+  "body": "BD-009.md",
+  "acceptance": "BD-009.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-010",
+  "title": "BD-010 Native intake through an ordinary `Cx` command",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-04",
+   "crate:fquarry-runtime"
+  ],
+  "deps": [
+   "BD-003",
+   "BD-008",
+   "BD-017"
+  ],
+  "prereq": "",
+  "body": "BD-010.md",
+  "acceptance": "BD-010.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-011",
+  "title": "BD-011 Subprocess supervision, budgets and cancellation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-04",
+   "crate:fquarry-runtime"
+  ],
+  "deps": [
+   "BD-010"
+  ],
+  "prereq": "",
+  "body": "BD-011.md",
+  "acceptance": "BD-011.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-012",
+  "title": "BD-012 Sealer under its dedicated OS principal",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-05",
+   "crate:fquarry-sealer"
+  ],
+  "deps": [
+   "BD-009",
+   "BD-010",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-012.md",
+  "acceptance": "BD-012.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-013",
+  "title": "BD-013 `fquarry-verify` bundle format, trust root and registered rosters",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-008"
+  ],
+  "prereq": "",
+  "body": "BD-013.md",
+  "acceptance": "BD-013.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-014",
+  "title": "BD-014 Stage designs and operating-characteristic scripts (`tools/oc/`)",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-014.md",
+  "acceptance": "BD-014.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-015",
+  "title": "BD-015 Pin-build conformance harness for FA, FrankenSim and suite",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-013",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-015.md",
+  "acceptance": "BD-015.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-016",
+  "title": "BD-016 FA pin fixtures",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-015"
+  ],
+  "prereq": "",
+  "body": "BD-016.md",
+  "acceptance": "BD-016.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-017",
+  "title": "BD-017 e2e logging library: one JSONL record per step",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-02",
+   "crate:fquarry-wire",
+   "crate:fquarry-core"
+  ],
+  "deps": [
+   "BD-003"
+  ],
+  "prereq": "",
+  "body": "BD-017.md",
+  "acceptance": "BD-017.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-018",
+  "title": "BD-018 Week-1 priority capture and corpus receipt",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-08",
+   "crate:fquarry-ingest",
+   "crate:fquarry-mirror",
+   "crate:fquarry-oracles"
+  ],
+  "deps": [],
+  "prereq": "none to start; BD-008 for adoption",
+  "body": "BD-018.md",
+  "acceptance": "BD-018.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-019",
+  "title": "BD-019 Ingest, licence disposition, quarantine and MVC-0",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-08",
+   "crate:fquarry-ingest",
+   "crate:fquarry-mirror",
+   "crate:fquarry-oracles"
+  ],
+  "deps": [
+   "BD-008",
+   "BD-018"
+  ],
+  "prereq": "",
+  "body": "BD-019.md",
+  "acceptance": "BD-019.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-020",
+  "title": "BD-020 Import and verify the Day-1 forecast tape",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-09",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-048",
+   "BD-009",
+   "BD-019"
+  ],
+  "prereq": "",
+  "body": "BD-020.md",
+  "acceptance": "BD-020.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021",
+  "title": "BD-021 M0 KA/KAT reference batteries and oracles",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013",
+   "BD-021.01",
+   "BD-021.02",
+   "BD-021.03",
+   "BD-021.04",
+   "BD-021.05",
+   "BD-021.06",
+   "BD-021.07",
+   "BD-021.08",
+   "BD-021.09",
+   "BD-021.10",
+   "BD-021.11",
+   "BD-021.12",
+   "BD-021.13",
+   "BD-021.14",
+   "BD-021.15"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.md",
+  "acceptance": "BD-021.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.01",
+  "title": "BD-021.01 GATE-ACCT-01 M0: KAT-AGG-01..15 and KAT-AGG-18 arithmetic and survey estimate-revision controls, 16/16",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.01.md",
+  "acceptance": "BD-021.01.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.02",
+  "title": "BD-021.02 GATE-CAP-01 M0: E020 finite-life DCF known answer and the day-zero capex mutation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.02.md",
+  "acceptance": "BD-021.02.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.03",
+  "title": "BD-021.03 GATE-DEP-01 M0: deterministic deposit known answers and mass closure; KA-AGG-07/21, legacy scenario …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.03.md",
+  "acceptance": "BD-021.03.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.04",
+  "title": "BD-021.04 GATE-BLAST-01 M0: deterministic PPV/Ds boundaries, KA-AGG-16 instrument negatives and extraction closure",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.04.md",
+  "acceptance": "BD-021.04.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.05",
+  "title": "BD-021.05 GATE-PLANT-01 M0: oracle fixtures, incl. LP Cases D and E and KA-AGG-14 crusher order; global conservation …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.05.md",
+  "acceptance": "BD-021.05.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.06",
+  "title": "BD-021.06 GATE-TALLY-01 M0: deterministic WLS, moisture, I ≥ 0 and shared-bias controls; the constrained empty-pile …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.06.md",
+  "acceptance": "BD-021.06.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.07",
+  "title": "BD-021.07 GATE-QUAL-01 M0: blend/basis, WSDOT PS-B-344, TxDOT 57/50/54 of 65, non-APL controls; KA-AGG-15 …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.07.md",
+  "acceptance": "BD-021.07.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.08",
+  "title": "BD-021.08 GATE-MATDB-01 M0: one lawful positive dual pack and 5/5 negatives before bulk authoring",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.08.md",
+  "acceptance": "BD-021.08.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.09",
+  "title": "BD-021.09 GATE-HAUL-01 M0: 24/24 legal-payload outcomes incl. FHWA table parity in both rounding directions",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.09.md",
+  "acceptance": "BD-021.09.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.10",
+  "title": "BD-021.10 GATE-DISP-01 M0: KA-AGG-10/12/13 re-derived and mutated",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.10.md",
+  "acceptance": "BD-021.10.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.11",
+  "title": "BD-021.11 GATE-MKT-02 M0: delivered and price-volume known answers",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.11.md",
+  "acceptance": "BD-021.11.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.12",
+  "title": "BD-021.12 GATE-LOGI-01 M0: landed-cost arithmetic on explicit payable bases and the annual yard break-even, …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.12.md",
+  "acceptance": "BD-021.12.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.13",
+  "title": "BD-021.13 GATE-LOGI-02 M0: 12/12 tiny integer-oracle families",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.13.md",
+  "acceptance": "BD-021.13.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.14",
+  "title": "BD-021.14 GATE-TWIN-01 M0: 15/15 cross-support semantic and decision controls, plus 5/5 `IssuerPropertyDisclosure` …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.14.md",
+  "acceptance": "BD-021.14.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-021.15",
+  "title": "BD-021.15 INT-NUM-001 M0: 50 frozen H-RAYON cases at 1/4/16 threads (150 outputs per oracle build); owned small LP …",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "battery",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-006",
+   "BD-013",
+   "BD-021.05",
+   "BD-021.06"
+  ],
+  "prereq": "approved source cuts",
+  "body": "BD-021.15.md",
+  "acceptance": "BD-021.15.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-022",
+  "title": "BD-022 Competition-wall boundary fixtures",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-10",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-006",
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-022.md",
+  "acceptance": "BD-022.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-023",
+  "title": "BD-023 PX harness and the first 20 planted exploits with positive controls",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-11",
+   "crate:fquarry-verify",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-012",
+   "BD-013"
+  ],
+  "prereq": "",
+  "body": "BD-023.md",
+  "acceptance": "BD-023.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-024",
+  "title": "BD-024 CLI forms and remedy validation",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-07",
+   "crate:fquarry-cli"
+  ],
+  "deps": [
+   "BD-002",
+   "BD-007"
+  ],
+  "prereq": "",
+  "body": "BD-024.md",
+  "acceptance": "BD-024.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-025",
+  "title": "BD-025 M0 milestone bundle",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01",
+   "wp-06",
+   "milestone-bundle",
+   "crate:xtask",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-004",
+   "BD-006",
+   "BD-008",
+   "BD-009",
+   "BD-010",
+   "BD-011",
+   "BD-012",
+   "BD-013",
+   "BD-014",
+   "BD-015",
+   "BD-016",
+   "BD-018",
+   "BD-019",
+   "BD-020",
+   "BD-021",
+   "BD-022",
+   "BD-023",
+   "BD-024",
+   "BD-048",
+   "BD-057",
+   "BD-058",
+   "BD-066",
+   "BD-067",
+   "BD-068"
+  ],
+  "prereq": "BD-067, BD-068 and other producers on M0 `exit` rows of §45.3",
+  "body": "BD-025.md",
+  "acceptance": "BD-025.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-026",
+  "title": "BD-026 M1 loader on the two-pack aggdb bundle",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-12",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-015",
+   "BD-019",
+   "BD-021.08"
+  ],
+  "prereq": "",
+  "body": "BD-026.md",
+  "acceptance": "BD-026.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-027",
+  "title": "BD-027 Material methods, specs, qualification and approvals",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-12",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-026",
+   "BD-021.07"
+  ],
+  "prereq": "",
+  "body": "BD-027.md",
+  "acceptance": "BD-027.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-028",
+  "title": "BD-028 `fquarry-tally` custody and `CustodyTransferEvent`",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-13",
+   "crate:fquarry-tally"
+  ],
+  "deps": [
+   "BD-008",
+   "BD-004"
+  ],
+  "prereq": "",
+  "body": "BD-028.md",
+  "acceptance": "BD-028.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-029",
+  "title": "BD-029 Nonlinear WLS with full covariance and I ≥ 0",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-13",
+   "crate:fquarry-tally"
+  ],
+  "deps": [
+   "BD-028",
+   "BD-021.06",
+   "BD-021.15"
+  ],
+  "prereq": "",
+  "body": "BD-029.md",
+  "acceptance": "BD-029.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-030",
+  "title": "BD-030 `fquarry-plant` parcels, T0 slates, deposit and blast normal paths",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-027",
+   "BD-028",
+   "BD-021.03",
+   "BD-021.04"
+  ],
+  "prereq": "",
+  "body": "BD-030.md",
+  "acceptance": "BD-030.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-031",
+  "title": "BD-031 Exact campaign LP with HiGHS oracle and degenerate-dual reporting",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-030",
+   "BD-021.05",
+   "BD-021.15"
+  ],
+  "prereq": "",
+  "body": "BD-031.md",
+  "acceptance": "BD-031.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-032",
+  "title": "BD-032 H-B2-D feasible sets with typed refusal and evidence purchase",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-030"
+  ],
+  "prereq": "",
+  "body": "BD-032.md",
+  "acceptance": "BD-032.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-033",
+  "title": "BD-033 T0 qualification, maintenance and tier microbenchmark",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-14",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-031",
+   "BD-032"
+  ],
+  "prereq": "",
+  "body": "BD-033.md",
+  "acceptance": "BD-033.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-034",
+  "title": "BD-034 Reach and legal-payload routing",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15",
+   "crate:fquarry-market"
+  ],
+  "deps": [
+   "BD-021.09"
+  ],
+  "prereq": "",
+  "body": "BD-034.md",
+  "acceptance": "BD-034.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-035",
+  "title": "BD-035 Reserve and fulfil through the shared cell",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15",
+   "crate:fquarry-market"
+  ],
+  "deps": [
+   "BD-027",
+   "BD-028",
+   "BD-034",
+   "BD-049",
+   "BD-061",
+   "BD-021.09",
+   "BD-021.10",
+   "BD-021.11"
+  ],
+  "prereq": "",
+  "body": "BD-035.md",
+  "acceptance": "BD-035.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-036",
+  "title": "BD-036 `fquarry-gym` Analog-Limestone-01 world in the sealer",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-012",
+   "BD-030"
+  ],
+  "prereq": "",
+  "body": "BD-036.md",
+  "acceptance": "BD-036.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-037",
+  "title": "BD-037 Dispatch and Campaign seasons and the baseline slate",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-033",
+   "BD-035",
+   "BD-036",
+   "BD-042"
+  ],
+  "prereq": "",
+  "body": "BD-037.md",
+  "acceptance": "BD-037.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-038",
+  "title": "BD-038 Wedge PX qualification per applicable case",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-023",
+   "BD-037",
+   "BD-060"
+  ],
+  "prereq": "",
+  "body": "BD-038.md",
+  "acceptance": "BD-038.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-039",
+  "title": "BD-039 Detector and null calibration arms",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-037"
+  ],
+  "prereq": "",
+  "body": "BD-039.md",
+  "acceptance": "BD-039.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-040",
+  "title": "BD-040 Stratified evidence purchase and compatible worlds",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-037",
+   "BD-032"
+  ],
+  "prereq": "",
+  "body": "BD-040.md",
+  "acceptance": "BD-040.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-041",
+  "title": "BD-041 Signed wedge trace and independent replay",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-17",
+   "crate:fquarry-gym",
+   "crate:fquarry-cli"
+  ],
+  "deps": [
+   "BD-013",
+   "BD-024",
+   "BD-029",
+   "BD-037",
+   "BD-049",
+   "BD-060",
+   "BD-061"
+  ],
+  "prereq": "",
+  "body": "BD-041.md",
+  "acceptance": "BD-041.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-042",
+  "title": "BD-042 Native FA spike and pure-Rust fold",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-18",
+   "crate:fquarry-runtime"
+  ],
+  "deps": [
+   "BD-005",
+   "BD-016",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-042.md",
+  "acceptance": "BD-042.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-043",
+  "title": "BD-043 Fresh-agent sessions",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-19",
+   "crate:fquarry-cli"
+  ],
+  "deps": [
+   "BD-024",
+   "BD-041"
+  ],
+  "prereq": "",
+  "body": "BD-043.md",
+  "acceptance": "BD-043.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-044",
+  "title": "BD-044 M1 milestone bundle",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "milestone-bundle"
+  ],
+  "deps": [
+   "BD-025",
+   "BD-026",
+   "BD-027",
+   "BD-029",
+   "BD-030",
+   "BD-031",
+   "BD-033",
+   "BD-034",
+   "BD-035",
+   "BD-037",
+   "BD-038",
+   "BD-039",
+   "BD-040",
+   "BD-041",
+   "BD-042",
+   "BD-043",
+   "BD-049",
+   "BD-051",
+   "BD-059",
+   "BD-060",
+   "BD-061",
+   "BD-062",
+   "BD-064",
+   "BD-065"
+  ],
+  "prereq": "BD-025, BD-064, BD-065 and other producers on `exit` rows claimed at M1 (M1 and M0–M1)",
+  "body": "BD-044.md",
+  "acceptance": "BD-044.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-045",
+  "title": "BD-045 M2 epic: tabular FA-5, FA-1/FA-2, Commercial, field, MCP, DecisionCards, operating loop, FP-1/2/4 and the integrated season",
+  "type": "epic",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-01",
+   "wp-06",
+   "wp-20",
+   "wp-21",
+   "wp-22",
+   "wp-23",
+   "wp-24",
+   "wp-33",
+   "wp-34",
+   "wp-35",
+   "epic",
+   "crate:xtask",
+   "crate:fquarry-verify",
+   "crate:fquarry-twin",
+   "crate:fquarry-geo",
+   "crate:fquarry-logistics",
+   "crate:fquarry-market",
+   "crate:fquarry-plant",
+   "crate:fquarry-gym",
+   "crate:fquarry-authz",
+   "crate:fquarry-field",
+   "crate:fquarry-mcp",
+   "crate:fquarry-decide",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-044",
+   "BD-050",
+   "BD-052",
+   "BD-053",
+   "BD-055",
+   "BD-056",
+   "BD-063",
+   "BD-045.01",
+   "BD-045.03",
+   "BD-045.05",
+   "BD-045.09",
+   "BD-045.10"
+  ],
+  "prereq": "",
+  "body": "BD-045.md",
+  "acceptance": "BD-045.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-045.01",
+  "title": "BD-045.01 M2 WP-20: DFW tabular FA-5 and publisher reconciliation; geo only with a qualified use (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-20",
+   "provisional",
+   "crate:fquarry-twin",
+   "crate:fquarry-geo"
+  ],
+  "deps": [
+   "BD-044",
+   "BD-053"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.01.md",
+  "acceptance": "BD-045.01.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.02",
+  "title": "BD-045.02 M2 WP-21: FA-1 and FA-2 acceptance; Commercial season with bounds; rail and yard … (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-21",
+   "provisional",
+   "crate:fquarry-logistics",
+   "crate:fquarry-market",
+   "crate:fquarry-plant",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-045.01",
+   "BD-045.05"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.02.md",
+  "acceptance": "BD-045.02.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.03",
+  "title": "BD-045.03 M2 WP-22: authz crate split, read-only field admission, MCP projection (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-22",
+   "provisional",
+   "crate:fquarry-authz",
+   "crate:fquarry-field",
+   "crate:fquarry-mcp"
+  ],
+  "deps": [
+   "BD-044",
+   "BD-056"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.03.md",
+  "acceptance": "BD-045.03.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.04",
+  "title": "BD-045.04 M2 WP-23: optional FA-1 Whiten and screen promotion (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-23",
+   "provisional",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-044"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.04.md",
+  "acceptance": "BD-045.04.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.05",
+  "title": "BD-045.05 M2 WP-24: unified DecisionCard, exact-Bayes EVSI, flip margins (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-24",
+   "provisional",
+   "crate:fquarry-decide"
+  ],
+  "deps": [
+   "BD-044",
+   "BD-063"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.05.md",
+  "acceptance": "BD-045.05.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.06",
+  "title": "BD-045.06 M2 WP-33: M2 operational loop: receivables, procurement and quality incidents on the … (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-33",
+   "provisional",
+   "crate:fquarry-market",
+   "crate:fquarry-plant",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-045.02"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.06.md",
+  "acceptance": "BD-045.06.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.07",
+  "title": "BD-045.07 M2 WP-34: tenant calibration and study platform: `TwinCalibration` compartments, grant … (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-34",
+   "provisional",
+   "crate:fquarry-field",
+   "crate:fquarry-decide"
+  ],
+  "deps": [
+   "BD-045.03",
+   "BD-045.05"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.07.md",
+  "acceptance": "BD-045.07.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.08",
+  "title": "BD-045.08 M2 WP-35: integrated acceptance season: twelve connected episodes (§6.4, §32) (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-35",
+   "provisional",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-045.06",
+   "BD-045.07"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.08.md",
+  "acceptance": "BD-045.08.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.09",
+  "title": "BD-045.09 M2 scope measurement on the finished M2 tree (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-01",
+   "provisional",
+   "milestone-collector",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-045.01",
+   "BD-045.03",
+   "BD-045.05"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.09.md",
+  "acceptance": "BD-045.09.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-045.10",
+  "title": "BD-045.10 M2 receipt collection and design lint (provisional)",
+  "type": "task",
+  "priority": 2,
+  "labels": [
+   "m2",
+   "wp-06",
+   "provisional",
+   "milestone-collector",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-045.09"
+  ],
+  "prereq": "deferred until the M2 split (end of M1)",
+  "body": "BD-045.10.md",
+  "acceptance": "BD-045.10.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046",
+  "title": "BD-046 M3 epic: FA-3, spatial FA-5, obligations, TUI, conditional Shadow evidence",
+  "type": "epic",
+  "priority": 2,
+  "labels": [
+   "m2-m3",
+   "wp-01",
+   "wp-06",
+   "wp-20",
+   "wp-25",
+   "wp-26",
+   "wp-34",
+   "wp-35",
+   "wp-36",
+   "wp-37",
+   "epic",
+   "crate:xtask",
+   "crate:fquarry-verify",
+   "crate:fquarry-twin",
+   "crate:fquarry-geo",
+   "crate:fquarry-wash",
+   "crate:fquarry-authz",
+   "crate:fquarry-tui",
+   "crate:fquarry-gym",
+   "crate:fquarry-field",
+   "crate:fquarry-tally",
+   "crate:fquarry-runtime",
+   "crate:fquarry-decide",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-045",
+   "BD-046.02",
+   "BD-046.08",
+   "BD-046.09",
+   "BD-045.02",
+   "BD-045.04",
+   "BD-045.06",
+   "BD-045.07",
+   "BD-045.08"
+  ],
+  "prereq": "",
+  "body": "BD-046.md",
+  "acceptance": "BD-046.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-046.01",
+  "title": "BD-046.01 M3 WP-20: DFW tabular FA-5 and publisher reconciliation; geo only with a qualified use (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-20",
+   "provisional",
+   "crate:fquarry-twin",
+   "crate:fquarry-geo"
+  ],
+  "deps": [
+   "BD-045.01"
+  ],
+  "prereq": "deferred until the split that opens its window (end of M1)",
+  "body": "BD-046.01.md",
+  "acceptance": "BD-046.01.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.02",
+  "title": "BD-046.02 M3 WP-25: FA-3 wash plant and ponds; spatial FA-5; added obligation packs; read-only TUI; … (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-25",
+   "provisional",
+   "crate:fquarry-wash",
+   "crate:fquarry-twin",
+   "crate:fquarry-authz",
+   "crate:fquarry-tui",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-045"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.02.md",
+  "acceptance": "BD-046.02.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.03",
+  "title": "BD-046.03 M3 WP-26: tenant-gated physical Shadow claim; held two-period close (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-26",
+   "provisional",
+   "crate:fquarry-field",
+   "crate:fquarry-tally",
+   "crate:fquarry-runtime"
+  ],
+  "deps": [
+   "BD-045.03"
+  ],
+  "prereq": "deferred until the split that opens its window (end of M1)",
+  "body": "BD-046.03.md",
+  "acceptance": "BD-046.03.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.04",
+  "title": "BD-046.04 M3 WP-34: tenant calibration and study platform: `TwinCalibration` compartments, grant … (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-34",
+   "provisional",
+   "crate:fquarry-field",
+   "crate:fquarry-decide"
+  ],
+  "deps": [
+   "BD-045",
+   "BD-045.07"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.04.md",
+  "acceptance": "BD-046.04.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.05",
+  "title": "BD-046.05 M3 WP-35: integrated acceptance season: twelve connected episodes (§6.4, §32) (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-35",
+   "provisional",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-045.08",
+   "BD-046.04",
+   "BD-046.02"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.05.md",
+  "acceptance": "BD-046.05.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.06",
+  "title": "BD-046.06 M3 WP-36: downstream performance contracts (FP-3) (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-36",
+   "provisional",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-045",
+   "BD-045.02"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.06.md",
+  "acceptance": "BD-046.06.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.07",
+  "title": "BD-046.07 M3 WP-37: model-in-loop evaluation (FP-6) and the fictional multi-firm research lane (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-37",
+   "provisional",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-046.05"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.07.md",
+  "acceptance": "BD-046.07.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.08",
+  "title": "BD-046.08 M3 scope measurement on the finished M3 tree (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-01",
+   "provisional",
+   "milestone-collector",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-046.02"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.08.md",
+  "acceptance": "BD-046.08.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-046.09",
+  "title": "BD-046.09 M3 receipt collection and design lint (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m3",
+   "wp-06",
+   "provisional",
+   "milestone-collector",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-046.08"
+  ],
+  "prereq": "deferred until the M3 split (end of M2)",
+  "body": "BD-046.09.md",
+  "acceptance": "BD-046.09.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047",
+  "title": "BD-047 M4 epic: company tier, capital and scoped FA book admission",
+  "type": "epic",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-01",
+   "wp-06",
+   "wp-27",
+   "wp-36",
+   "wp-37",
+   "wp-38",
+   "epic",
+   "crate:xtask",
+   "crate:fquarry-verify",
+   "crate:fquarry-capital",
+   "crate:fquarry-fa-bridge",
+   "crate:fquarry-materials",
+   "crate:fquarry-gym",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-046",
+   "BD-047.01",
+   "BD-047.05",
+   "BD-047.06",
+   "BD-046.01",
+   "BD-046.03",
+   "BD-046.04",
+   "BD-046.05",
+   "BD-046.06",
+   "BD-046.07",
+   "BD-047.02",
+   "BD-047.03",
+   "BD-047.04"
+  ],
+  "prereq": "",
+  "body": "BD-047.md",
+  "acceptance": "BD-047.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-047.01",
+  "title": "BD-047.01 M4 WP-27: FA-4 capital and company receipt; a distinct FA book admission (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-27",
+   "provisional",
+   "crate:fquarry-capital",
+   "crate:fquarry-fa-bridge"
+  ],
+  "deps": [
+   "BD-046",
+   "BD-046.03"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.01.md",
+  "acceptance": "BD-047.01.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047.02",
+  "title": "BD-047.02 M4 WP-36: downstream performance contracts (FP-3) (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-36",
+   "provisional",
+   "crate:fquarry-materials"
+  ],
+  "deps": [
+   "BD-046",
+   "BD-046.06",
+   "BD-046.03"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.02.md",
+  "acceptance": "BD-047.02.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047.03",
+  "title": "BD-047.03 M4 WP-37: model-in-loop evaluation (FP-6) and the fictional multi-firm research lane (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-37",
+   "provisional",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-046",
+   "BD-046.07"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.03.md",
+  "acceptance": "BD-047.03.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047.04",
+  "title": "BD-047.04 M4 WP-38: capital portfolio, plant topology and circular materials (FP-5, FP-7) (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-38",
+   "provisional",
+   "crate:fquarry-capital",
+   "crate:fquarry-plant"
+  ],
+  "deps": [
+   "BD-047.01"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.04.md",
+  "acceptance": "BD-047.04.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047.05",
+  "title": "BD-047.05 M4 scope measurement on the finished M4 tree (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-01",
+   "provisional",
+   "milestone-collector",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-047.01"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.05.md",
+  "acceptance": "BD-047.05.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-047.06",
+  "title": "BD-047.06 M4 receipt collection and design lint (provisional)",
+  "type": "task",
+  "priority": 3,
+  "labels": [
+   "m4",
+   "wp-06",
+   "provisional",
+   "milestone-collector",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-047.05"
+  ],
+  "prereq": "deferred until the M4 split (end of M3)",
+  "body": "BD-047.06.md",
+  "acceptance": "BD-047.06.acceptance.md",
+  "status": "deferred"
+ },
+ {
+  "id": "BD-048",
+  "title": "BD-048 Launch the Day-1 witnessed forecast roster",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-09",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [],
+  "prereq": "",
+  "body": "BD-048.md",
+  "acceptance": "BD-048.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-049",
+  "title": "BD-049 Shared cell and minimum obligation admission",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0-m1",
+   "wp-28",
+   "crate:fquarry-core",
+   "crate:fquarry-authz",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-006",
+   "BD-008",
+   "BD-009"
+  ],
+  "prereq": "",
+  "body": "BD-049.md",
+  "acceptance": "BD-049.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-050",
+  "title": "BD-050 M1 forecast-monitor qualification",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-09",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-020"
+  ],
+  "prereq": "",
+  "body": "BD-050.md",
+  "acceptance": "BD-050.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-051",
+  "title": "BD-051 M1 public identity and world controls",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-29",
+   "crate:fquarry-market",
+   "crate:fquarry-twin",
+   "crate:fquarry-ingest",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-019",
+   "BD-021.14",
+   "BD-036"
+  ],
+  "prereq": "",
+  "body": "BD-051.md",
+  "acceptance": "BD-051.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-052",
+  "title": "BD-052 Bounded geo oracle case",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-08",
+   "crate:fquarry-ingest",
+   "crate:fquarry-mirror",
+   "crate:fquarry-oracles"
+  ],
+  "deps": [
+   "BD-019"
+  ],
+  "prereq": "",
+  "body": "BD-052.md",
+  "acceptance": "BD-052.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-053",
+  "title": "BD-053 Bounded geo artifact on the ordinary routing consumer",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15",
+   "crate:fquarry-market"
+  ],
+  "deps": [
+   "BD-052",
+   "BD-034"
+  ],
+  "prereq": "",
+  "body": "BD-053.md",
+  "acceptance": "BD-053.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-054",
+  "title": "BD-054 M0 vertical slices on the verification runner",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-30",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-006",
+   "BD-008",
+   "BD-013",
+   "BD-017",
+   "BD-019",
+   "BD-021",
+   "BD-023",
+   "BD-024"
+  ],
+  "prereq": "",
+  "body": "BD-054.md",
+  "acceptance": "BD-054.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-055",
+  "title": "BD-055 M1 vertical slices on the wedge",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-30",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-054",
+   "BD-033",
+   "BD-040",
+   "BD-041"
+  ],
+  "prereq": "",
+  "body": "BD-055.md",
+  "acceptance": "BD-055.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-056",
+  "title": "BD-056 Operator data-access package (WP-31)",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0-m2",
+   "wp-31",
+   "crate:fquarry-ingest"
+  ],
+  "deps": [
+   "BD-019"
+  ],
+  "prereq": "",
+  "body": "BD-056.md",
+  "acceptance": "BD-056.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-057",
+  "title": "BD-057 `PlanEvidenceBundle` and clean-host reproduction",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-32",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-001",
+   "BD-013",
+   "BD-016",
+   "BD-021"
+  ],
+  "prereq": "",
+  "body": "BD-057.md",
+  "acceptance": "BD-057.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-058",
+  "title": "BD-058 Storage durability fault matrix",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-03",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-008"
+  ],
+  "prereq": "",
+  "body": "BD-058.md",
+  "acceptance": "BD-058.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-059",
+  "title": "BD-059 Durability profiles, checkpoint and retirement",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-03",
+   "crate:fquarry-ledger"
+  ],
+  "deps": [
+   "BD-058"
+  ],
+  "prereq": "",
+  "body": "BD-059.md",
+  "acceptance": "BD-059.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-060",
+  "title": "BD-060 Hiding commitments and authorized openings",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-16",
+   "crate:fquarry-gym"
+  ],
+  "deps": [
+   "BD-012",
+   "BD-023",
+   "BD-036"
+  ],
+  "prereq": "",
+  "body": "BD-060.md",
+  "acceptance": "BD-060.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-061",
+  "title": "BD-061 Driver-legal tour certificates",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-15",
+   "crate:fquarry-market"
+  ],
+  "deps": [
+   "BD-034"
+  ],
+  "prereq": "",
+  "body": "BD-061.md",
+  "acceptance": "BD-061.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-062",
+  "title": "BD-062 Independent accounting classification oracle",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-17",
+   "crate:fquarry-gym",
+   "crate:fquarry-cli"
+  ],
+  "deps": [
+   "BD-041",
+   "BD-042",
+   "BD-021.01"
+  ],
+  "prereq": "",
+  "body": "BD-062.md",
+  "acceptance": "BD-062.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-063",
+  "title": "BD-063 Cockpit v0",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-19",
+   "crate:fquarry-cli"
+  ],
+  "deps": [
+   "BD-024",
+   "BD-041",
+   "BD-059"
+  ],
+  "prereq": "",
+  "body": "BD-063.md",
+  "acceptance": "BD-063.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-064",
+  "title": "BD-064 M1 scope measurement",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-01",
+   "milestone-collector",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-025",
+   "BD-026",
+   "BD-027",
+   "BD-029",
+   "BD-030",
+   "BD-031",
+   "BD-033",
+   "BD-034",
+   "BD-035",
+   "BD-037",
+   "BD-038",
+   "BD-039",
+   "BD-040",
+   "BD-041",
+   "BD-042",
+   "BD-043",
+   "BD-049",
+   "BD-051",
+   "BD-059",
+   "BD-060",
+   "BD-061",
+   "BD-062"
+  ],
+  "prereq": "BD-025 and other producers on `exit` rows claimed at M1, except BD-044 and BD-065",
+  "body": "BD-064.md",
+  "acceptance": "BD-064.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-065",
+  "title": "BD-065 M1 receipt collection and design lint",
+  "type": "task",
+  "priority": 1,
+  "labels": [
+   "m1",
+   "wp-06",
+   "milestone-collector",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-025",
+   "BD-026",
+   "BD-027",
+   "BD-029",
+   "BD-030",
+   "BD-031",
+   "BD-033",
+   "BD-034",
+   "BD-035",
+   "BD-037",
+   "BD-038",
+   "BD-039",
+   "BD-040",
+   "BD-041",
+   "BD-042",
+   "BD-043",
+   "BD-049",
+   "BD-051",
+   "BD-059",
+   "BD-060",
+   "BD-061",
+   "BD-062",
+   "BD-064"
+  ],
+  "prereq": "BD-064 and non-collector producers on `exit` rows claimed at M1",
+  "body": "BD-065.md",
+  "acceptance": "BD-065.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-066",
+  "title": "BD-066 Live stack admission",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-04",
+   "crate:fquarry-runtime"
+  ],
+  "deps": [
+   "BD-001",
+   "BD-010",
+   "BD-011"
+  ],
+  "prereq": "",
+  "body": "BD-066.md",
+  "acceptance": "BD-066.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-067",
+  "title": "BD-067 M0 scope measurement",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-01",
+   "milestone-collector",
+   "crate:xtask"
+  ],
+  "deps": [
+   "BD-004",
+   "BD-006",
+   "BD-008",
+   "BD-009",
+   "BD-010",
+   "BD-011",
+   "BD-012",
+   "BD-013",
+   "BD-014",
+   "BD-015",
+   "BD-016",
+   "BD-018",
+   "BD-019",
+   "BD-020",
+   "BD-021",
+   "BD-022",
+   "BD-023",
+   "BD-024",
+   "BD-048",
+   "BD-057",
+   "BD-058",
+   "BD-066"
+  ],
+  "prereq": "non-collector producers on M0 `exit` rows of §45.3",
+  "body": "BD-067.md",
+  "acceptance": "BD-067.acceptance.md",
+  "status": "open"
+ },
+ {
+  "id": "BD-068",
+  "title": "BD-068 M0 receipt collection",
+  "type": "task",
+  "priority": 0,
+  "labels": [
+   "m0",
+   "wp-06",
+   "milestone-collector",
+   "crate:fquarry-verify"
+  ],
+  "deps": [
+   "BD-004",
+   "BD-006",
+   "BD-008",
+   "BD-009",
+   "BD-010",
+   "BD-011",
+   "BD-012",
+   "BD-013",
+   "BD-014",
+   "BD-015",
+   "BD-016",
+   "BD-018",
+   "BD-019",
+   "BD-020",
+   "BD-021",
+   "BD-022",
+   "BD-023",
+   "BD-024",
+   "BD-048",
+   "BD-057",
+   "BD-058",
+   "BD-066",
+   "BD-067"
+  ],
+  "prereq": "BD-067 and non-collector producers on M0 `exit` rows of §45.3",
+  "body": "BD-068.md",
+  "acceptance": "BD-068.acceptance.md",
+  "status": "open"
+ }
+]
