@@ -1841,7 +1841,11 @@ therefore state the verified portion and the evidence it depends on.
 
 **DESIGN.** **FMT-ENV-1** is `fquarry.envelope.v1`. Leaf crate `fquarry-wire` owns `Envelope<T>`,
 `RefusalView`, `NextAction`, `NoClaimFlags` and their wire DTO fields. It uses std and serde, is shareable across
-all four closures and has no dependency on `fquarry-core`. Producers project authorized domain values into DTOs
+all four closures and has no dependency on `fquarry-core`. It builds JCS bytes and signing preimages itself and
+carries signatures as opaque metadata. Signing, verification and the audited signature crate they need live only in
+the crates that sign or verify, such as `fquarry-sealer`, `fquarry-ledger` and `fquarry-verify`, each with its own
+use record. Beyond std and serde, the leaf crate takes only the audited `blake3` digest crate, with a use record,
+for the `steplog` hash link (BD-017). Producers project authorized domain values into DTOs
 before emission. Emit one versioned JSON object on stdout per request and use the same object through framed NDJSON
 in the optional MCP closure. Keep diagnostics bounded and policy-filtered on stderr. Partial results carry explicit
 reasons. A refusal includes a bounded, scope-safe `why`, with typed `next_actions` at envelope level. Carry
@@ -13718,6 +13722,24 @@ because its pinned-build records need the type first. BD-057 adds `PlanEvidenceB
 The `xtask` lock writer (BD-001.02) precedes the verifier and keeps a mirror with the same four variants, and BD-015's
 lock decoder refuses any other variant. *Why:* BD-001.02 and BD-015 use the type at M0, before WP-32's BD-057 exists.
 
+**DESIGN (`RunnerReceipt` owner and fields).** BD-013 defines `RunnerReceipt` in `fquarry-verify` with the other
+§40.5 types. The `xtask` `CleanBuildManifest` (BD-001.01) writes the same JSON shape before the verifier exists, and
+BD-013's decoder refuses any other shape.
+
+```rust
+pub struct RunnerReceipt {                    // INV-VERIFY-7
+    pub kind: RunnerKind,
+    pub host: String,                         // the registered rch worker or dsr host
+    pub toolchain: ToolchainDigest,
+    pub clean_input_manifest: Option<Digest>, // Some in a VerifyBundle; None inside a CleanBuildManifest
+}
+
+pub enum RunnerKind { RchWorker, DsrHost }    // never a hosted CI runner (zero .github/workflows)
+```
+
+A `VerifyBundle` whose runner names no manifest digest is `Ineligible` (INV-VERIFY-7). *Why:* every receipt must
+name its runner and clean-input manifest, but a manifest cannot carry its own digest.
+
 ### 40.6 Invariants
 
 - **INV-VERIFY-1.** Only an independent verifier may issue a qualifying `Pass`; a producer can report
@@ -13792,6 +13814,10 @@ and will be re-homed under `tools/oc/`):
 |---|---|---|
 | `fquarry-verify bundle --trust <root-ref> <bundle>` | coverage, discrepancies against the registered roster, scoped attestation, first failure | 0 pass · 4 pending · 5 I/O · 7 denied · 8 failed proof |
 | `fquarry gym verify --receipt <ref>` | an authorized gym receipt and its commitments (§32) | §12 envelope and refusal map |
+
+**DESIGN (`Ineligible` exit).** `fquarry-verify bundle` exits 8 on `Ineligible` as on a failed proof, and the
+envelope's `GateVerdict` tells the two apart. *Why:* exit 8 means "regenerate a qualified artifact" (§12), which is
+the remedy for an ineligible receipt; exit 4 stays reserved for a witnessed information shortfall (INV-VERIFY-2).
 
 Agents may inspect receipts in any world their grants allow (§§32–34). Sealed or tenant reruns use an independently
 authorized principal inside the admitted boundary. Agents may not write a verdict, re-label a claim or edit a bundle.

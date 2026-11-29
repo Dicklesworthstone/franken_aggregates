@@ -206,3 +206,8 @@ never touch its sessions).
   (`planning/review/I10_R8X_integration.md`): M1 exits no longer wait on the BD-035 capability children; M0 close
   sequence fixed (roster rows, own-cut checks, BD-067 adds no source); type owners for `OccurrenceId`, `BasisRef` and
   the §24.4 evaluation types; BD-001.01 bootstrap mode. 140 beads, no cycles, lint 0, capability violations 0.
+- 2026-11-29T22:40Z Repository published (github.com/Dicklesworthstone/franken_aggregates). Follow-up to I10:
+  §40.5 defines `RunnerReceipt`/`RunnerKind` (BD-013), §40.8 maps `Ineligible` to exit 8, §12.4 fixes the
+  `fquarry-wire` boundary (preimages only; `blake3` the one extra dependency, via BD-017). Beads BD-013, BD-001.01,
+  BD-003, BD-017, BD-004 and BD-008 updated. Plan 16,514 lines; all checks green. Stale line citations stay
+  (AGENTS rule).

@@ -37,6 +37,21 @@ parts before acting. Scripts: `fix_r8x.py`, `fix_r8x2.py`, `cap_reach.py` in the
 - BD-013: no exit code for `GateVerdict::Ineligible` and no `RunnerReceipt` in Creates (minor; the plan's §40.8 exit
   table has no Ineligible row, so this is a plan gap to settle when BD-013 starts).
 
+### Follow-up (2026-11-29, after the first public commit)
+
+Three of the four minor items are now settled. Lead only; script `fix_minor.py` in the session scratchpad.
+
+| Item | Plan change | Bead change |
+|---|---|---|
+| BD-013 `Ineligible` exit; `RunnerReceipt` undefined | §40.5 DESIGN: `RunnerReceipt` and `RunnerKind` owned by BD-013, with `clean_input_manifest: Option<Digest>` (`None` inside a `CleanBuildManifest`, which cannot carry its own digest; a `VerifyBundle` without it is `Ineligible`). §40.8 DESIGN: `Ineligible` exits 8 like a failed proof, and the verdict tells them apart. Both are new paragraphs, so the nine beads quoting the §40.8 row stay verbatim. | BD-013 Creates, step 6, a verbatim plan section and an `Ineligible`-controls AC; BD-001.01 records the `runner` JSON shape |
+| BD-003 "std and serde only" vs JCS and signatures | §12.4 DESIGN: `fquarry-wire` builds JCS bytes and signing preimages and carries signatures as opaque metadata. Signing and verification live in the crates that sign or verify. Its only dependency beyond std and serde is `blake3` for the `steplog` hash link (BD-017). | BD-003 step 3, a verbatim section and a dependency-boundary AC; BD-017 Creates the `blake3` use record |
+| BD-004/BD-008 list BD-017 while logging standalone | none | Consumes and Depends-on now say what is taken: the §40.3 record field names, not the library |
+
+The stale plan line numbers stay as they are, covered by the AGENTS.md rule.
+
+Checks after the follow-up: the plan reassembles (16,514 lines); registers, ADR, fallback and surface audits are
+clean; `br lint` 0; no cycles; capability violations 0; quote audit still the 4 known fragments.
+
 Checks after I10: `br dep cycles` none; `br lint` 0; `cap_reach.py` 0 violations; close-order clean; quote audit 4
 known non-matching fragments; depends-on audit 1 flag (BD-033.02, a false positive of the audit's "not wait" rule);
 gen_registers, ADR rationale, fallback and surface audits clean.

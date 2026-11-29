@@ -176,6 +176,24 @@ the verified ones were fixed:
 **Delivered capability:** [`planning/review/I10_R8X_integration.md`](planning/review/I10_R8X_integration.md) and
 `planning/review/R8X_*`.
 
+## I10 follow-up: verifier types and the wire boundary (after the first public commit)
+
+Three plan gaps left open by I10 were closed:
+
+- **`RunnerReceipt`:** §40.5 now defines `RunnerReceipt` and `RunnerKind`, owned by BD-013. Its
+  `clean_input_manifest` digest is empty inside a `CleanBuildManifest`, which cannot carry its own digest. A
+  `VerifyBundle` without that digest is `Ineligible`.
+- **`Ineligible` exit:** §40.8 maps `Ineligible` to exit 8, like a failed proof. The envelope's verdict tells the
+  two apart.
+- **`fquarry-wire` boundary:** §12.4 says `fquarry-wire` builds JCS bytes and signing preimages but never signs or
+  verifies. Its only dependency beyond std and serde is `blake3`, for the step-log hash link (BD-017).
+
+**Bead changes:** BD-013, BD-001.01, BD-003 and BD-017 were updated to match. BD-004 and BD-008 now say what they
+take from BD-017: the record field names, not the library.
+
+**Delivered capability:** the plan at 16,514 lines, with every check clean, and the "Follow-up" section of
+`planning/review/I10_R8X_integration.md`.
+
 ## Representative commits
 
 - [`a597fdf`](https://github.com/Dicklesworthstone/franken_aggregates/commit/a597fdf): the first public commit,
@@ -194,11 +212,6 @@ and R8X with I10. Open work lives in `.beads/issues.jsonl` (`br ready --json`).
 - **The plan is assembled.** Edit `planning/plan_parts/` and rebuild with `planning/tools/assemble_plan.py`.
 - **Citing the plan:** beads cite it by section and verbatim quote. Plan line numbers in bead text are hints that
   drift.
-- **Known open items (minor):**
-  - about 249 stale line citations in beads;
-  - BD-004 and BD-008 wording about BD-017;
-  - the BD-003 `fquarry-wire` dependency ruling;
-  - BD-013 has no exit code for `GateVerdict::Ineligible`, which is a plan gap in §40.8.
-
-  See `planning/review/I10_R8X_integration.md`, "Not changed".
+- **Known open item (minor):** about 249 stale plan line citations in bead text. They are covered by the rule
+  above. The other I10 minors were settled in the follow-up (see the next section).
 - **Do not rerun `planning/tools/apply_beads.py`.** It was a one-time importer.
