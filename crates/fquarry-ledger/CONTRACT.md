@@ -389,3 +389,37 @@ full parcel `CustodyMass` model, measured-opening reconciliation, automatic
 unit conversion, capacity scheduling, settlement or external accounting, grant
 authentication/attenuation, legal holds, or an action route. Resource feasibility
 does not authorize an effect. BD-049.01 and its independent gate remain open.
+
+### Replay and fenced admission
+
+`reservation_cell::replay_reservations` rebuilds resources from a
+`VerifiedJournal`, whose trusted context is now retained even for an empty
+prefix. Every record is checked against the supplied configuration, including
+refusals and aliases. Only successful originals change resource state, and each
+one is checked again for feasibility and current lifecycle state. A
+cryptographically well-formed but infeasible committed history is a verification
+failure, not a usable balance.
+
+`admit_reservation` is a side-effect-free callback for `CellWriter::commit`.
+It folds the freshly verified prefix under the existing publication lock and
+derives the requested transition on private state. A resource shortfall becomes
+a persisted Refused disposition; context, predecessor, representation and
+budget errors remain errors. The cell owns exact retry, fresh-occurrence aliases,
+fencing and recovery; this adapter introduces no second retry index or storage
+protocol. Callers must still check mandate, holds and receipt visibility,
+including retry paths.
+
+The independently supplied opening becomes bound by the first recorded request;
+an empty cell does not authenticate or persist a resource opening by itself.
+The adapter is scoped to a reservation journal and rejects unrelated semantic
+bodies instead of silently skipping them. A future mixed-domain dispatcher must
+explicitly route and validate every effect.
+
+`tests/reservation_cell.rs` covers actual filesystem reopen between partial
+shipments, correction and discharge; exact and alias correction retry; coupled
+resource admission/refusal; replayable zero and capacity refusals; later
+admission after a refused attempt; changed-payload and stale-revision conflicts;
+opening reinterpretation; and planted infeasible committed history.
+`examples/reservation_round_trip.rs` runs the same production reducer through
+real fenced cell publication and emits explicitly synthetic JSON. These are
+producer checks, not independent authority or durability qualification.

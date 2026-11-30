@@ -217,6 +217,7 @@ impl JournalEntry {
 /// No method mutates a company balance, activates a head or authenticates a grant.
 #[derive(Clone, Debug)]
 pub struct VerifiedJournal {
+    context: JournalContext,
     tip: Option<JournalTip>,
     entries: Vec<JournalEntry>,
     index: EffectIndex,
@@ -224,6 +225,11 @@ pub struct VerifiedJournal {
 }
 
 impl VerifiedJournal {
+    /// Independently supplied context, retained even for an empty prefix.
+    pub fn context(&self) -> &JournalContext {
+        &self.context
+    }
+
     pub fn tip(&self) -> Option<&JournalTip> {
         self.tip.as_ref()
     }
@@ -278,6 +284,7 @@ impl JournalStore {
         tip: Option<&JournalTip>,
     ) -> Result<VerifiedJournal, JournalError> {
         let mut verified = VerifiedJournal {
+            context: context.clone(),
             tip: tip.cloned(),
             entries: Vec::new(),
             index: EffectIndex::new(self.limits.max_frames, self.limits.max_frames),
