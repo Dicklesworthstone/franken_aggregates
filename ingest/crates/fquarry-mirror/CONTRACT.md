@@ -1,0 +1,92 @@
+# `fquarry-mirror` Contract
+
+> **Closure:** `ingest` (isolated Cargo workspace `ingest/Cargo.toml`, ADR-SUB-02, INV-SCOPE-1).
+> **Owning bead:** BD-018.01 (`WP-08`, M0).
+> **Safety:** `#![forbid(unsafe_code)]`.
+
+## Purpose and Ownership
+
+`fquarry-mirror` is the sole authorized non-agent public-data fetcher and raw CAS writer
+(`ADR-DATA-02`, `INV-DATA-3`). It owns:
+
+- The §38.4 mirror receipt types: `MirrorReceipt`, `MirrorOutcome`, `MirrorFailure`, and
+  `AdmittedSnapshot`.
+- The frozen Week-1 endpoint roster `registries/m0_week1_mirror.toml` (`FMT-DATASRC-1` bytes,
+  golden SHA-256 digest `5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4`),
+  which is shared unchanged with BD-019.02's strict decoder in `fquarry-core::data_contract`.
+- Raw mirror CAS writes (`mirror/cas/sha256/...`), terms capture receipts (`P04-C15`),
+  `health_body_canary` evaluation, the shared durable SEC EDGAR `≤ 10 req/s` token bucket,
+  bitemporal `RL-AGG-01..05` snapshot-lane archival (`ADR-DATA-07`), and the Week-2 producer
+  audit (`PassSelfVerified`).
+
+## Inputs
+
+- Frozen `FMT-DATASRC-1` TOML roster (`registries/m0_week1_mirror.toml`).
+- Owner-supplied `MirrorConfig` TOML (`--config` or `FQUARRY_MIRROR_CONFIG`) naming:
+  - `mirror_user`: owner-provisioned non-agent OS username (no default).
+  - `sec_user_agent`: owner-configured SEC EDGAR `User-Agent` contact string (no default;
+    never invented by an agent).
+  - `loopback_test_mode`: explicit boolean restricting fetches strictly to `127.0.0.1` / `[::1]`
+    during local test runs.
+- Optional snapshot-lane parameters (`--snapshot-lane RL-AGG-01..05`, half-open validity
+  interval, and optional independent `AvailabilityBound::Witnessed`).
+
+## Outputs
+
+- Content-addressed raw payload and terms blobs under `mirror/cas/sha256/<aa>/<sha256>`
+  written atomically (`write temp -> fsync -> rename -> chmod 0440`) with write-then-verify.
+- One `MirrorReceipt` JSON per attempted roster entry under `mirror/receipts/<source_id>.json`.
+- One `TermsReceipt` JSON per source under `mirror/terms/<source_id>.json`.
+- Non-overwriting `LaneSnapshotRecord` revisions under `mirror/lanes/<RL>/<source_id>_rev<NNNN>.json`.
+- `ProducerAuditReport` JSON reporting attempt coverage and usable-vintage coverage separately
+  under `ProducerAuditVerdict::PassSelfVerified` or `Fail`.
+
+## Invariants
+
+1. **INV-DATA-3 (Non-agent custody & zero stand-ins):** Only the configured non-agent OS user
+   (`id -un`) may fetch or write `mirror/`. Agent principals (`FQUARRY_PRINCIPAL=agent` or
+   agent environment markers) are unconditionally refused (`FQUARRY-REF-301`, exit 7). Loopback
+   test mode validates strict `http://127.0.0.1[:port]` or `http://[::1][:port]` authority with
+   zero userinfo (`@`), and HTTP redirects are disabled (`.redirects(0)`) everywhere so 3xx
+   responses never hop to an unchecked host. Missing or 1-byte tampered CAS blobs refuse
+   (`FQUARRY-REF-267`, exit 8).
+2. **Terms before payload (`P04-C15`):** `terms_sha256` is captured into CAS and verified
+   before admitting a source's first payload; missing/failed terms record
+   `MirrorOutcome::Unavailable { reason: MirrorFailure::TermsUnverified }`.
+3. **Body canaries (`ADR-DATA-02`):** Every HTTP 200 payload must pass its roster-declared
+   `health_body_canary` predicate and dialect format check before CAS admission. Soft-error
+   HTTP 200 bodies (FHWA `SERVER ERROR` HTML, HIFLD JSON `"status":404`, discontinued BLS PPIs,
+   stale EIA diesel `>= 14 d`, invalid OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA
+   `MINE_ID`) are recorded `Unavailable { reason: SoftError }` with zero CAS admission.
+4. **Shared SEC EDGAR rate ceiling (`ADR-DATA-02`):** All SEC workers share one durable
+   sliding-window log under an OS exclusive file lock (`≤ 10 req / 1,000 ms`) across workers
+   and process restarts, require owner-configured `sec_user_agent` (no default), and order bulk
+   archives (`companyfacts.zip`, `submissions.zip`) before targeted exhibit pulls.
+5. **No host-clock availability bounds (`ADR-DATA-07`, `INV-P4`):** Unwitnessed captures
+   record `AvailabilityBound::UnknownRetrospectiveOnly`; host wall-clock time never stands in
+   for an availability bound.
+6. **Zero invented URLs (App. E.1, §38.8):** Pattern-built or unreceipted freeze-time URLs
+   are refused by the strict roster loader; `sc.scdot_qpl2`, `ia.dot_t203`, and `atri.costs`
+   are absent from `registries/m0_week1_mirror.toml`.
+
+## Refusals and Exit Codes
+
+Exit 1 is never emitted.
+
+| Code | Exit | Condition |
+|---|---:|---|
+| `FQUARRY-REF-492` | 2 | Invalid CLI flags, roster schema violation, unknown field, or unreceipted URL |
+| `FQUARRY-REF-255` | 5 | Endpoint unreachable/404/403/timeout/too-large, body canary failed, SEC budget exhausted, or owner `sec_user_agent` missing |
+| `FQUARRY-REF-301` | 7 | Agent principal denied `mirror/` write or `fquarry-mirror fetch`, OS user mismatch, missing owner `mirror_user`, or `T4Banned` fetch |
+| `FQUARRY-REF-259` | 8 | Synthetic, `RealEntityAnalog`, or oracle `Transferred` stand-in offered for a real source |
+| `FQUARRY-REF-267` | 8 | Missing or tampered CAS blob, or post-freeze roster digest drift |
+
+## What This Crate Does Not Claim
+
+- **No independent gate verdict:** The Week-2 producer audit emits `PassSelfVerified` or
+  `Fail` only (`ADJ-R1-3`). Only `fquarry-verify` (BD-013 / BD-018) issues `GATE-DATA-02` `Pass`.
+- **No live capture in agent loopback tests:** Loopback fixture tests prove retry, timeout,
+  canary, custody, CAS, rate-limit, and receipt logic; real Week-1 capture requires the
+  owner-provisioned non-agent mirror OS user and SEC `User-Agent`.
+- **No licence clearance or operating-skill claims:** Capturing raw bytes under T1–T3 confers
+  zero export clearance (`BD-019.02`) and zero forecast skill (`ADJ-P-6`).

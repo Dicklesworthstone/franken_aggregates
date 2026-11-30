@@ -1,0 +1,1707 @@
+# Frozen M0 Week-1 Priority Mirror Endpoint Roster (FMT-DATASRC-1; §38.8, App. E, App. H.1).
+#
+# Ownership: created and frozen by BD-018.01 (WP-08); golden FMT-DATASRC-1 fixture shared with
+# BD-019.02's strict decoder in `fquarry-core::data_contract`.
+#
+# Rules enforced:
+# - App. E.1 rule (1): one `source_id`, one publisher, terms_url, dialect_id, cadence,
+#   `LicenceTier`, `EndpointStatus`, and non-empty `health_body_canary`.
+# - Zero invented URLs: every URL is verbatim from Appendix E or expanded strictly by the
+#   App. E.1 abbreviated `.../x` rule. Freeze-time index-resolved members and PA 2012-2024 stay
+#   `Unavailable` with empty `canonical_url` until resolved from the named page with a receipt.
+# - MVC-0 non-Week-1 sources (`sc.scdot_qpl2`, `ia.dot_t203`, `atri.costs`) are explicitly absent.
+
+schema_version = "FMT-DATASRC-1"
+roster_id = "m0-week1-priority-mirror"
+milestone = "M0"
+frozen_at_utc = "2026-11-29T00:00:00Z"
+catalog_verified_date = "2026-11-28"
+
+# ==============================================================================
+# Group 1: msha.core (USDOL MSHA, T1PublicDomain)
+# ==============================================================================
+
+[[sources]]
+source_id = "msha.index"
+priority_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+resolution_mode = "DirectAppE"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_index_html_v1"
+cadence = "Weekly Fri PM"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Header MINE_ID present on data zips; latin-1 pipe; coal prod ignored (E716-E726)"
+mor_case_refs = ["E716", "E282"]
+
+[[sources]]
+source_id = "msha.mines"
+priority_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/Mines.zip"
+resolution_mode = "DirectAppE"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Weekly Fri (2026-11-27)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "msha_mine_id_latin1_pipe"
+guard_rule = "Header MINE_ID present; latin-1 pipe; coal prod ignored (E716-E726)"
+mor_case_refs = ["E717", "E718", "E719", "E720", "E721", "E722", "E723", "E023"]
+
+[[sources]]
+source_id = "msha.ctrl_hist"
+priority_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/ControllerOperatorHistory.zip"
+resolution_mode = "DirectAppE"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Weekly Fri"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "msha_mine_id_latin1_pipe"
+guard_rule = "Header MINE_ID present; latin-1 pipe; coal prod ignored (E716-E726)"
+mor_case_refs = ["E744", "E745", "E746", "E747"]
+
+[[sources]]
+source_id = "msha.hours"
+priority_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/MinesProdYearly.zip"
+resolution_mode = "DirectAppE"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Weekly / qtrly (+~8 wk)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "msha_mine_id_latin1_pipe"
+guard_rule = "Header MINE_ID present; latin-1 pipe; coal prod ignored (E716-E726)"
+snapshot_lane = "RL-AGG-05"
+mor_case_refs = ["E724", "E725", "E726", "E727", "E728", "E729", "E730", "E731", "E282"]
+
+[[sources]]
+source_id = "msha.hours_def"
+priority_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/MineSProdYearly_Definition_File.txt"
+resolution_mode = "AbbreviatedExpansion"
+resolution_index_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/MinesProdYearly.zip"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_definition_text_v1"
+cadence = "Weekly / qtrly (+~8 wk)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "text_nonempty"
+guard_rule = "App. E.1 sibling expansion from msha.hours; definition text accompanies MinesProdYearly.zip"
+mor_case_refs = ["E724", "E282"]
+
+[[sources]]
+source_id = "msha.prod_quarterly"
+priority_group = "msha.core"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Quarterly (+~8 wk)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "msha_mine_id_latin1_pipe"
+guard_rule = "Resolve MinesProdQuarterly from msha.index at freeze with own receipt; Unavailable until resolved"
+snapshot_lane = "RL-AGG-05"
+mor_case_refs = ["E716", "E724"]
+
+# ==============================================================================
+# Group 2: usgs.mis_ts (USGS NMIC, T1PublicDomain)
+# ==============================================================================
+
+[[sources]]
+source_id = "usgs.mis_conagg"
+priority_group = "usgs.mis_ts"
+canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q2-conagg.pdf"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_mis_pdf_v1"
+cadence = "Quarterly (+~3 mo)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "T2 43 numeric states; EstimatorInput lineage edge to msha.hours on annual/base (E733-E740, P02-C01, ADJ-E1-21)"
+snapshot_lane = "RL-AGG-02"
+mor_case_refs = ["E739", "E740", "E741", "E945", "E946", "E947", "E966", "E976"]
+
+[[sources]]
+source_id = "usgs.mis_conagg_hub"
+priority_group = "usgs.mis_ts"
+canonical_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_hub_html_v1"
+cadence = "Quarterly (+~3 mo)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "USGS crushed stone hub used to resolve Q2 2026 MIS XLSX at freeze"
+mor_case_refs = ["E739", "E740"]
+
+[[sources]]
+source_id = "usgs.mis_conagg_xlsx"
+priority_group = "usgs.mis_ts"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_mis_xlsx_v1"
+cadence = "Quarterly (+~3 mo)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "usgs_t2_43_numeric_states"
+guard_rule = "Resolve Q2 2026 MIS XLSX from USGS hub with own receipt; T2 43 numeric states; EstimatorInput to msha.hours"
+snapshot_lane = "RL-AGG-02"
+mor_case_refs = ["E739", "E740", "E741"]
+
+[[sources]]
+source_id = "usgs.agg_ts"
+priority_group = "usgs.mis_ts"
+canonical_url = "https://www.usgs.gov/media/files/usgs-aggregates-time-series-data-state-type-and-end-use"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_agg_ts_xlsx_v1"
+cadence = "Annual (2025-04-03)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "EstimatorInput lineage edge to msha.hours on annual/base (E735-E738, ADJ-E1-21)"
+mor_case_refs = ["E190", "E283", "E735", "E736", "E737", "E738"]
+
+[[sources]]
+source_id = "usgs.mcs_stone"
+priority_group = "usgs.mis_ts"
+canonical_url = "https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-stone-crushed.pdf"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_mcs_pdf_v1"
+cadence = "Annual (Jan)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "MCS 2026 crushed stone; EstimatorInput lineage edge to msha.hours"
+mor_case_refs = ["E272", "E394", "E733", "E948", "E953"]
+
+[[sources]]
+source_id = "usgs.mcs_sg"
+priority_group = "usgs.mis_ts"
+canonical_url = "https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-sand-gravel.pdf"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_mcs_pdf_v1"
+cadence = "Annual (Jan)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "MCS 2026 construction sand and gravel; EstimatorInput lineage edge to msha.hours"
+mor_case_refs = ["E732", "E734", "E949", "E954", "E017"]
+
+# ==============================================================================
+# Group 3: pa.dep_im (PA DEP, T3IsolatedOrFactsOnly)
+# ==============================================================================
+
+[[sources]]
+source_id = "pa.dep_im"
+priority_group = "pa.dep_im"
+canonical_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsMines_ListedbyCounty.xlsx"
+resolution_mode = "DirectAppE"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Structural subtotal tag (not 'total' match); preserve 2k-t Potter delta & dup candidates (E905-E907)"
+mor_case_refs = ["E905", "E906", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2025_summary"
+priority_group = "pa.dep_im"
+canonical_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+resolution_mode = "DirectAppE"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_summary_pdf_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Preserve printed statewide 103,945,203 source-ton total beside 2k-t county worksheet delta (E905-E907)"
+mor_case_refs = ["E905", "E906", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2012"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2012)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2013"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2013)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2014"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2014)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2015"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2015)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2016"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2016)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2017"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2017)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2018"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2018)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2019"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2019)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2020"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2020)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2021"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2021)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2022"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2022)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2023"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2023)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+[[sources]]
+source_id = "pa.dep_im.2024"
+priority_group = "pa.dep_im"
+canonical_url = ""
+resolution_mode = "NoIndexPage"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual (2024)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "NoAppEUrlNeverPatternBuilt"
+health_body_canary = "xlsx_nonempty"
+guard_rule = "Unavailable until URL read from PA DEP page has its own receipt; never build from 2025 file name (§38.8)"
+mor_case_refs = ["E905", "E907"]
+
+# ==============================================================================
+# Group 4: va.dmm_prod (VA Energy DMM, T3IsolatedOrFactsOnly)
+# ==============================================================================
+
+[[sources]]
+source_id = "va.dmm"
+priority_group = "va.dmm_prod"
+canonical_url = "https://energy.virginia.gov/mineral-mining/documents/DATA/Production.xls"
+resolution_mode = "DirectAppE"
+publisher = "VA Energy DMM"
+terms_url = "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+dialect_id = "va_dmm_xls_biff8_v1"
+cadence = "Annual (saved 2026-04-08)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "va_biff8_ole2"
+guard_rule = "BIFF8 OLE2 parse; preserve native source tons (OPEN-TWIN-3, E911-E914)"
+mor_case_refs = ["E911", "E912", "E913", "E914"]
+
+[[sources]]
+source_id = "va.dmm.active_permits"
+priority_group = "va.dmm_prod"
+canonical_url = "https://energy.virginia.gov/mineral-mining/documents/DATA/ActivePermits.xls"
+resolution_mode = "DirectAppE"
+publisher = "VA Energy DMM"
+terms_url = "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+dialect_id = "va_dmm_xls_biff8_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "va_biff8_ole2"
+guard_rule = "BIFF8 OLE2 parse; preserve permit status and native fields (E911-E914)"
+mor_case_refs = ["E911", "E914"]
+
+[[sources]]
+source_id = "va.dmm.hub"
+priority_group = "va.dmm_prod"
+canonical_url = "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+resolution_mode = "DirectAppE"
+publisher = "VA Energy DMM"
+terms_url = "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+dialect_id = "va_dmm_hub_html_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "VA DMM portal page and terms context (E911-E914)"
+mor_case_refs = ["E911", "E914"]
+
+# ==============================================================================
+# Group 5: ok.dom_prod (OK DOM, T3IsolatedOrFactsOnly)
+# ==============================================================================
+
+[[sources]]
+source_id = "ok.dom"
+priority_group = "ok.dom_prod"
+canonical_url = "https://oklahoma.gov/content/dam/ok/en/mines/documents/mining-production-reports/2025%20Production%20Summary%207.9.26.pdf"
+resolution_mode = "DirectAppE"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_pdf_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Keep county margins separate from permit rows (E920-E921, P02-C02)"
+mor_case_refs = ["E920", "E921"]
+
+[[sources]]
+source_id = "ok.dom.2020_company"
+priority_group = "ok.dom_prod"
+canonical_url = "https://oklahoma.gov/content/dam/ok/en/mines/documents/mining-production-reports/2020_oklahoma_minerals_production_by_county_product_and_company.pdf"
+resolution_mode = "DirectAppE"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_pdf_v1"
+cadence = "Annual (2020)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Keep county margins separate from permit rows (E920-E921, P02-C02)"
+mor_case_refs = ["E920", "E921"]
+
+[[sources]]
+source_id = "ok.dom.index"
+priority_group = "ok.dom_prod"
+canonical_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+resolution_mode = "DirectAppE"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_index_html_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "OK DOM index used to resolve 2024 operator and 2021 revised PDFs at freeze"
+mor_case_refs = ["E920", "E921"]
+
+[[sources]]
+source_id = "ok.dom.2024_operator"
+priority_group = "ok.dom_prod"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_pdf_v1"
+cadence = "Annual (2024)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Resolve 2024 operator PDF from OK DOM index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E920", "E921"]
+
+[[sources]]
+source_id = "ok.dom.2021_revised"
+priority_group = "ok.dom_prod"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_pdf_v1"
+cadence = "Annual (2021 revised)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Resolve 2021 revised PDF from OK DOM index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E920", "E921"]
+
+# ==============================================================================
+# Group 6: txdot.rsqc (TxDOT MTD, T3IsolatedOrFactsOnly)
+# ==============================================================================
+
+[[sources]]
+source_id = "txdot.crsqc"
+priority_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/content/dam/docs/division/mtd/mpl/concrete-rated-source-quality-catalog.pdf"
+resolution_mode = "DirectAppE"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_rsqc_pdf_v1"
+cadence = "Semiannual (2026-06-30)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Mandatory agency_catalog_program axis (ADJ-X1-2); CoTE numeric refused (204); FactsOnly (E390, E700, E869-E870)"
+mor_case_refs = ["E390", "E700", "E870", "E871"]
+
+[[sources]]
+source_id = "txdot.mpl_hub"
+priority_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+resolution_mode = "DirectAppE"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_mpl_html_v1"
+cadence = "Semiannual (2026-06-30)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "TxDOT Material Producer List portal page"
+mor_case_refs = ["E700", "E870"]
+
+[[sources]]
+source_id = "txdot.brsqc"
+priority_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/content/dam/docs/division/mtd/mpl/bituminous-rated-source-quality-catalog.pdf"
+resolution_mode = "DirectAppE"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_rsqc_pdf_v1"
+cadence = "Semiannual (2026-06-30)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Mandatory agency_catalog_program axis (ADJ-X1-2); FactsOnly (E289, E390, E701, E869)"
+mor_case_refs = ["E289", "E390", "E701", "E869"]
+
+[[sources]]
+source_id = "txdot.brsqc_legacy_404"
+priority_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/content/dam/docs/division/mtd/mpl/brsqc.pdf"
+resolution_mode = "DirectAppE"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_rsqc_pdf_v1"
+cadence = "Retired (404)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Retired404"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Legacy brsqc.pdf 404 route; keeps explicit Unavailable receipt with FQUARRY-REF-255 (E700, App. E.5)"
+mor_case_refs = ["E700"]
+
+# ==============================================================================
+# Group 7: dot.lettings (WSDOT, ODOT/DOGAMI, TxDOT, T3IsolatedOrFactsOnly)
+# ==============================================================================
+
+[[sources]]
+source_id = "wa.wsdot"
+priority_group = "dot.lettings"
+canonical_url = "https://data.wsdot.wa.gov/arcgis/rest/services/Shared/GeotechData/FeatureServer/2"
+resolution_mode = "DirectAppE"
+publisher = "WSDOT"
+terms_url = "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+dialect_id = "wsdot_geotech_arcgis_json_v1"
+cadence = "Continuous / at award"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "Contract installed-bid measurand only; separate letting/award/pub clocks (ADJ-P-6, E889-E891)"
+mor_case_refs = ["E889", "E890", "E891"]
+
+[[sources]]
+source_id = "wa.wsdot.asa_sample"
+priority_group = "dot.lettings"
+canonical_url = "https://www.wsdot.wa.gov/biz/mats/ASA/ASAReport.cfm?prefix=B&pit_no=344"
+resolution_mode = "DirectAppE"
+publisher = "WSDOT"
+terms_url = "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+dialect_id = "wsdot_asa_html_v1"
+cadence = "Continuous"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "WSDOT ASA pit report (PS-B-344 reference); FactsOnly (E889-E891)"
+mor_case_refs = ["E889", "E890"]
+
+[[sources]]
+source_id = "wa.wsdot.uba"
+priority_group = "dot.lettings"
+canonical_url = "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+resolution_mode = "DirectAppE"
+publisher = "WSDOT"
+terms_url = "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+dialect_id = "wsdot_uba_html_v1"
+cadence = "At award"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Contract installed-bid measurand only; separate letting/award/pub clocks (ADJ-P-6, E891)"
+snapshot_lane = "RL-AGG-04"
+mor_case_refs = ["E891"]
+
+[[sources]]
+source_id = "or.odot_dogami"
+priority_group = "dot.lettings"
+canonical_url = "https://www.oregon.gov/odot/business/pages/average_bid_item_prices.aspx"
+resolution_mode = "DirectAppE"
+publisher = "ODOT"
+terms_url = "https://www.oregon.gov/odot/business/pages/average_bid_item_prices.aspx"
+dialect_id = "odot_bids_html_v1"
+cadence = "Monthly/annual (2026-09-16)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Contract installed-bid measurand only; separate letting/award/pub clocks (ADJ-P-6, E895)"
+snapshot_lane = "RL-AGG-04"
+mor_case_refs = ["E895"]
+
+[[sources]]
+source_id = "or.odot_dogami.dogami"
+priority_group = "dot.lettings"
+canonical_url = "https://www.oregon.gov/dogami/mlrr/Pages/surfacemining-report.aspx"
+resolution_mode = "DirectAppE"
+publisher = "Oregon DOGAMI"
+terms_url = "https://www.oregon.gov/dogami/mlrr/Pages/surfacemining-report.aspx"
+dialect_id = "dogami_mlrr_html_v1"
+cadence = "Annual (13-mo lag)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+coverage_annotation = "Partial"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "DOGAMI Div. 30 production report (13-mo lag, Partial; E896)"
+mor_case_refs = ["E896"]
+
+[[sources]]
+source_id = "txdot.bids"
+priority_group = "dot.lettings"
+canonical_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+resolution_mode = "DirectAppE"
+publisher = "TxDOT"
+terms_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+dialect_id = "txdot_bids_html_v1"
+cadence = "Daily 06:00 / hourly"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Contract installed-bid measurand only; separate letting/award/pub clocks (ADJ-P-6, E872-E873)"
+snapshot_lane = "RL-AGG-04"
+mor_case_refs = ["E872", "E873"]
+
+[[sources]]
+source_id = "txdot.bids_dashboard"
+priority_group = "dot.lettings"
+canonical_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-tabulations-dashboard.html"
+resolution_mode = "AbbreviatedExpansion"
+resolution_index_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+publisher = "TxDOT"
+terms_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+dialect_id = "txdot_bids_html_v1"
+cadence = "Daily 06:00 / hourly"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "App. E.1 abbreviated expansion from txdot.bids; Contract installed-bid measurand only (E872-E873)"
+snapshot_lane = "RL-AGG-04"
+mor_case_refs = ["E872", "E873"]
+
+# ==============================================================================
+# Group 8: bls.eia_macro (USDOL BLS & U.S. EIA, T1PublicDomain)
+# ==============================================================================
+
+[[sources]]
+source_id = "bls.ppi"
+priority_group = "bls.eia_macro"
+canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Monthly (Oct 2026p)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Active WPU1321/PCU212312/PCU212321 only; reject discontinued PPI IDs (E822-E823)"
+snapshot_lane = "RL-AGG-03"
+mor_case_refs = ["E822", "E823"]
+
+[[sources]]
+source_id = "bls.ppi_notice"
+priority_group = "bls.eia_macro"
+canonical_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_notice_html_v1"
+cadence = "Static (2025 notice)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "BLS PPI discontinuation notice (Oct 2025; E823)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.ppi_discontinued_21231"
+priority_group = "bls.eia_macro"
+canonical_url = ""
+resolution_mode = "DiscontinuedSeries"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Discontinued Oct 2025"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "Discontinued"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Discontinued BLS PPI 21231; explicit Unavailable receipt with FQUARRY-REF-255 (E823, App. E.5)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.ppi_discontinued_212311"
+priority_group = "bls.eia_macro"
+canonical_url = ""
+resolution_mode = "DiscontinuedSeries"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Discontinued Oct 2025"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "Discontinued"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Discontinued BLS PPI 212311; explicit Unavailable receipt with FQUARRY-REF-255 (E823, App. E.5)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.ppi_discontinued_212313"
+priority_group = "bls.eia_macro"
+canonical_url = ""
+resolution_mode = "DiscontinuedSeries"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Discontinued Oct 2025"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "Discontinued"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Discontinued BLS PPI 212313; explicit Unavailable receipt with FQUARRY-REF-255 (E823, App. E.5)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.ppi_discontinued_212319"
+priority_group = "bls.eia_macro"
+canonical_url = ""
+resolution_mode = "DiscontinuedSeries"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Discontinued Oct 2025"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "Discontinued"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Discontinued BLS PPI 212319; explicit Unavailable receipt with FQUARRY-REF-255 (E823, App. E.5)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.ppi_discontinued_132101213"
+priority_group = "bls.eia_macro"
+canonical_url = ""
+resolution_mode = "DiscontinuedSeries"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Discontinued Oct 2025"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "Discontinued"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Discontinued BLS PPI 132101213; explicit Unavailable receipt with FQUARRY-REF-255 (E823, App. E.5)"
+mor_case_refs = ["E823"]
+
+[[sources]]
+source_id = "bls.qcew"
+priority_group = "bls.eia_macro"
+canonical_url = "https://data.bls.gov/cew/data/api/2026/1/industry/212312.csv"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_qcew_csv_v1"
+cadence = "Quarterly (2026 Q1)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+guard_rule = "Preserve QCEW agency disclosure suppression codes; never coerce to 0 (E824)"
+confidentiality_predicates = ["AgencySuppression"]
+mor_case_refs = ["E824"]
+
+[[sources]]
+source_id = "bls.oews"
+priority_group = "bls.eia_macro"
+canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Annual (May 2025)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "json_nonempty_no_soft_error"
+guard_rule = "OEUN000000021230053303201/04 wages (E825)"
+mor_case_refs = ["E825"]
+
+[[sources]]
+source_id = "eia.diesel"
+priority_group = "bls.eia_macro"
+canonical_url = "https://www.eia.gov/petroleum/gasdiesel/"
+resolution_mode = "DirectAppE"
+publisher = "U.S. EIA"
+terms_url = "https://www.eia.gov/petroleum/gasdiesel/"
+dialect_id = "eia_diesel_html_v1"
+cadence = "Weekly (Mon)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "eia_diesel_fresh_14d"
+guard_rule = "EIA PADD retail diesel freshness strictly < 14 d (E826)"
+mor_case_refs = ["E826"]
+
+[[sources]]
+source_id = "eia.power"
+priority_group = "bls.eia_macro"
+canonical_url = "https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_6_a"
+resolution_mode = "DirectAppE"
+publisher = "U.S. EIA"
+terms_url = "https://www.eia.gov/electricity/data/eia861/"
+dialect_id = "eia_power_html_v1"
+cadence = "Monthly / annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "EIA EPM 5.6.A state industrial cents/kWh (E827)"
+mor_case_refs = ["E827"]
+
+[[sources]]
+source_id = "eia.power_861"
+priority_group = "bls.eia_macro"
+canonical_url = "https://www.eia.gov/electricity/data/eia861/"
+resolution_mode = "DirectAppE"
+publisher = "U.S. EIA"
+terms_url = "https://www.eia.gov/electricity/data/eia861/"
+dialect_id = "eia_power_html_v1"
+cadence = "Annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "EIA Form 861 utility annual reference (E827)"
+mor_case_refs = ["E827"]
+
+# ==============================================================================
+# Group 9: sec.edgar_agg (SEC / private filers, T3; shared <=10 req/s + owner UA)
+# ==============================================================================
+
+[[sources]]
+source_id = "sec.edgar"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+resolution_mode = "DirectAppE"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_index_html_v1"
+cadence = "Nightly bulk / continuous"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; bulk archives before targeted pulls (P04-C06/C09)"
+snapshot_lane = "RL-AGG-01"
+sec_bulk_first = false
+mor_case_refs = ["E018", "E772", "E776", "E777", "E830", "E832"]
+
+[[sources]]
+source_id = "sec.edgar.efts"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://efts.sec.gov/LATEST/search-index"
+resolution_mode = "DirectAppE"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_json_v1"
+cadence = "Continuous"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; run after bulk companyfacts/submissions (P04-C09)"
+snapshot_lane = "RL-AGG-01"
+sec_bulk_first = false
+mor_case_refs = ["E776", "E777", "E781"]
+
+[[sources]]
+source_id = "sec.edgar.rule_1304"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.ecfr.gov/current/title-17/section-229.1304"
+resolution_mode = "DirectAppE"
+publisher = "Office of the Federal Register (eCFR)"
+terms_url = "https://www.ecfr.gov/current/title-17/section-229.1304"
+dialect_id = "ecfr_html_v1"
+cadence = "Continuous"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "17 CFR 229.1304 federal regulation text governing S-K 1304 property disclosure (ADJ-E1-23)"
+mor_case_refs = ["E665", "E666", "E832"]
+
+[[sources]]
+source_id = "sec.edgar.companyfacts"
+priority_group = "sec.edgar_agg"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_bulk_zip_v1"
+cadence = "Nightly bulk"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Resolve companyfacts.zip from EDGAR API page with own receipt; bulk-first before targeted pulls (ADR-DATA-02)"
+snapshot_lane = "RL-AGG-01"
+sec_bulk_first = true
+mor_case_refs = ["E776", "E777"]
+
+[[sources]]
+source_id = "sec.edgar.submissions"
+priority_group = "sec.edgar_agg"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_bulk_zip_v1"
+cadence = "Nightly bulk"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Resolve submissions.zip from EDGAR API page with own receipt; bulk-first before targeted pulls (ADR-DATA-02)"
+snapshot_lane = "RL-AGG-01"
+sec_bulk_first = true
+mor_case_refs = ["E776", "E777"]
+
+# ==============================================================================
+# Group 10: doj_ftc.cis (10 App. E document URLs + FTC index + 4 FTC freeze cases)
+# ==============================================================================
+
+[[sources]]
+source_id = "doj_ftc.cases"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+resolution_mode = "DirectAppE"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_cases_html_v1"
+cadence = "Event-driven"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "FTC cases-proceedings index used to resolve C-4131, C-4014, C-4519, Docket 9402 (E783-E794)"
+mor_case_refs = ["E783", "E794"]
+
+[[sources]]
+source_id = "doj_ftc.doc_1999_2492"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/d9/atr/case-documents/attachments/1999/05/26/2492.pdf"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/d9/atr/case-documents/attachments/1999/05/26/2492.pdf"
+dialect_id = "doj_case_pdf_v1"
+cadence = "Static (1999)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Federal DOJ antitrust filing (T1); market definition fixture (E783-E794)"
+mor_case_refs = ["E783"]
+
+[[sources]]
+source_id = "doj_ftc.doc_cemex_rinker"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/case/us-v-cemex-and-rinker-group-ltd"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/case/us-v-cemex-and-rinker-group-ltd"
+dialect_id = "doj_case_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Federal DOJ case page (T1); market definition fixture (E783-E794)"
+mor_case_refs = ["E784"]
+
+[[sources]]
+source_id = "doj_ftc.doc_md_mlm"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/case/us-and-state-maryland-v-martin-marietta-materials-inc-et-al"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/case/us-and-state-maryland-v-martin-marietta-materials-inc-et-al"
+dialect_id = "doj_case_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Federal DOJ case page (T1); market definition fixture (E783-E794)"
+mor_case_refs = ["E785"]
+
+[[sources]]
+source_id = "doj_ftc.doc_vmc_flrock"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/case/us-v-vulcan-materials-co-and-florida-rock-industries-inc"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/case/us-v-vulcan-materials-co-and-florida-rock-industries-inc"
+dialect_id = "doj_case_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Federal DOJ case page (T1); market definition fixture (E783-E794)"
+mor_case_refs = ["E786"]
+
+[[sources]]
+source_id = "doj_ftc.doc_502356"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/case-document/file/502356/dl"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/case-document/file/502356/dl"
+dialect_id = "doj_case_pdf_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Federal DOJ filing (T1); market definition fixture (E783-E794)"
+mor_case_refs = ["E787"]
+
+[[sources]]
+source_id = "doj_ftc.doc_fr_2018_00578"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.govinfo.gov/content/pkg/FR-2018-01-16/html/2018-00578.htm"
+resolution_mode = "DirectAppE"
+publisher = "Federal Register / GovInfo"
+terms_url = "https://www.govinfo.gov/content/pkg/FR-2018-01-16/html/2018-00578.htm"
+dialect_id = "govinfo_fr_html_v1"
+cadence = "Static (2018-01-16)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Federal Register CIS notice (T1); market definition fixture (E788)"
+mor_case_refs = ["E788"]
+
+[[sources]]
+source_id = "doj_ftc.doc_fr_2018_14192"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.govinfo.gov/content/pkg/FR-2018-07-02/html/2018-14192.htm"
+resolution_mode = "DirectAppE"
+publisher = "Federal Register / GovInfo"
+terms_url = "https://www.govinfo.gov/content/pkg/FR-2018-07-02/html/2018-14192.htm"
+dialect_id = "govinfo_fr_html_v1"
+cadence = "Static (2018-07-02)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Federal Register CIS notice (T1); market definition fixture (E789)"
+mor_case_refs = ["E789"]
+
+[[sources]]
+source_id = "doj_ftc.doc_ftc_1710230_crh"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.ftc.gov/system/files/documents/cases/1710230_crh_plc_analysis.pdf"
+resolution_mode = "DirectAppE"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_case_pdf_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Federal FTC analysis document (T1); market definition fixture (E790)"
+mor_case_refs = ["E790"]
+
+[[sources]]
+source_id = "doj_ftc.doc_1453206"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/media/1453206/dl"
+resolution_mode = "DirectAppE"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/media/1453206/dl"
+dialect_id = "doj_case_pdf_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Federal DOJ filing (T1); market definition fixture (E792)"
+mor_case_refs = ["E792"]
+
+[[sources]]
+source_id = "doj_ftc.doc_nj_asphalt"
+priority_group = "doj_ftc.cis"
+canonical_url = "https://www.naag.org/wp-content/uploads/2026/11/NJ-Asphalt-Complaint.pdf"
+resolution_mode = "DirectAppE"
+publisher = "NAAG / NJ Attorney General"
+terms_url = "https://www.naag.org/wp-content/uploads/2026/11/NJ-Asphalt-Complaint.pdf"
+dialect_id = "state_ag_case_pdf_v1"
+cadence = "Static (2026-11)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "State AG complaint is T3 under §F.2 (E791); federal vs state documents resolved separately"
+mor_case_refs = ["E791"]
+
+[[sources]]
+source_id = "doj_ftc.ftc_c4131"
+priority_group = "doj_ftc.cis"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_cases_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Resolve FTC C-4131 from FTC cases-proceedings index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E783", "E794"]
+
+[[sources]]
+source_id = "doj_ftc.ftc_c4014"
+priority_group = "doj_ftc.cis"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_cases_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Resolve FTC C-4014 from FTC cases-proceedings index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E783", "E794"]
+
+[[sources]]
+source_id = "doj_ftc.ftc_c4519"
+priority_group = "doj_ftc.cis"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_cases_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Resolve FTC C-4519 from FTC cases-proceedings index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E783", "E794"]
+
+[[sources]]
+source_id = "doj_ftc.ftc_d9402"
+priority_group = "doj_ftc.cis"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+publisher = "FTC"
+terms_url = "https://www.ftc.gov/legal-library/browse/cases-proceedings"
+dialect_id = "ftc_cases_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Resolve FTC Docket 9402 from FTC cases-proceedings index at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E783", "E794"]
+
+# ==============================================================================
+# Group 11: net.ntad_usace (NTAD, USACE, FAF5/6, TCEQ APO, NC DEMLR)
+# ==============================================================================
+
+[[sources]]
+source_id = "dot.ntad"
+priority_group = "net.ntad_usace"
+canonical_url = "https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_North_American_Rail_Network_Lines/FeatureServer/0"
+resolution_mode = "DirectAppE"
+publisher = "USDOT BTS"
+terms_url = "https://geodata.bts.gov/"
+dialect_id = "ntad_arcgis_json_v1"
+cadence = "Quarterly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "Zero ODbL; body canary defeats JSON 404 (E805-E806)"
+mor_case_refs = ["E805", "E806"]
+
+[[sources]]
+source_id = "dot.ntad.hub"
+priority_group = "net.ntad_usace"
+canonical_url = "https://geodata.bts.gov/"
+resolution_mode = "DirectAppE"
+publisher = "USDOT BTS"
+terms_url = "https://geodata.bts.gov/"
+dialect_id = "ntad_hub_html_v1"
+cadence = "Quarterly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "NTAD hub used to resolve STAA road layer at freeze (E805-E806)"
+mor_case_refs = ["E805", "E806"]
+
+[[sources]]
+source_id = "dot.ntad.staa_roads"
+priority_group = "net.ntad_usace"
+canonical_url = ""
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://geodata.bts.gov/"
+publisher = "USDOT BTS"
+terms_url = "https://geodata.bts.gov/"
+dialect_id = "ntad_arcgis_json_v1"
+cadence = "Quarterly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "PendingIndexResolution"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "Resolve STAA road layer from dot.ntad hub at freeze with own receipt; Unavailable until resolved"
+mor_case_refs = ["E805", "E806"]
+
+[[sources]]
+source_id = "usace.water"
+priority_group = "net.ntad_usace"
+canonical_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
+resolution_mode = "DirectAppE"
+publisher = "USACE NDC"
+terms_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
+dialect_id = "usace_docks_arcgis_json_v1"
+cadence = "Continuous / annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+coverage_annotation = "Partial"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "USACE Docks (~12k features); JSON soft-404 canary (E803, E807)"
+mor_case_refs = ["E803", "E804", "E807"]
+
+[[sources]]
+source_id = "usace.water.wcsc_cargo"
+priority_group = "net.ntad_usace"
+canonical_url = "https://ndc.ops.usace.army.mil/wcsc/webpub/data/year/2024/region/1/location/398/report/fiveYearCargoReport.json"
+resolution_mode = "DirectAppE"
+publisher = "USACE NDC"
+terms_url = "https://ndc.ops.usace.army.mil/wcsc/webpub/data/year/2024/region/1/location/398/report/fiveYearCargoReport.json"
+dialect_id = "usace_wcsc_json_v1"
+cadence = "Annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+coverage_annotation = "Partial"
+health_body_canary = "json_nonempty_no_soft_error"
+guard_rule = "USACE WCSC 5-year port cargo report JSON (CY24 O-D partial; E803-E804)"
+mor_case_refs = ["E803", "E804"]
+
+[[sources]]
+source_id = "dot.faf5_6"
+priority_group = "net.ntad_usace"
+canonical_url = "https://faf.ornl.gov/faf5/dtt_total.aspx"
+resolution_mode = "DirectAppE"
+publisher = "FHWA / BTS / ORNL"
+terms_url = "https://faf.ornl.gov/faf5/dtt_total.aspx"
+dialect_id = "faf_html_v1"
+cadence = "Annual / 5-yr (2026-07-31)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Dual FAF5.7.1 + FAF6 vintage (E795-E796)"
+mor_case_refs = ["E795", "E796"]
+
+[[sources]]
+source_id = "dot.faf5_6.rosap"
+priority_group = "net.ntad_usace"
+canonical_url = "https://rosap.ntl.bts.gov/view/dot/92758"
+resolution_mode = "DirectAppE"
+publisher = "USDOT BTS / ROSA P"
+terms_url = "https://rosap.ntl.bts.gov/view/dot/92758"
+dialect_id = "faf_html_v1"
+cadence = "Annual / 5-yr"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "FAF documentation record in ROSA P (E795-E796)"
+mor_case_refs = ["E795", "E796"]
+
+[[sources]]
+source_id = "dot.faf5_6.faf6_guide"
+priority_group = "net.ntad_usace"
+canonical_url = "https://faf.ornl.gov/faf6/data/FAF6%20User%20Guide.pdf"
+resolution_mode = "DirectAppE"
+publisher = "FHWA / BTS / ORNL"
+terms_url = "https://faf.ornl.gov/faf5/dtt_total.aspx"
+dialect_id = "faf_guide_pdf_v1"
+cadence = "5-yr (2026-07-31)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "FAF6 user guide PDF; dual FAF5/FAF6 vintage (E795-E796)"
+mor_case_refs = ["E795", "E796"]
+
+[[sources]]
+source_id = "tceq.apo"
+priority_group = "net.ntad_usace"
+canonical_url = "https://data.texas.gov/api/views/9ixa-7k3m.json"
+resolution_mode = "DirectAppE"
+publisher = "TCEQ"
+terms_url = "https://www.tceq.texas.gov/goto/apo"
+dialect_id = "tceq_apo_socrata_json_v1"
+cadence = "Annual renewal (2026-11-27)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "json_nonempty_no_soft_error"
+guard_rule = "TCEQ APO registered sites JSON; MVC-0 included (E874-E876, P04-C14)"
+mor_case_refs = ["E874", "E875", "E876"]
+
+[[sources]]
+source_id = "tceq.apo.goto"
+priority_group = "net.ntad_usace"
+canonical_url = "https://www.tceq.texas.gov/goto/apo"
+resolution_mode = "DirectAppE"
+publisher = "TCEQ"
+terms_url = "https://www.tceq.texas.gov/goto/apo"
+dialect_id = "tceq_apo_html_v1"
+cadence = "Annual renewal"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "TCEQ APO program page and terms (E874)"
+mor_case_refs = ["E874"]
+
+[[sources]]
+source_id = "tceq.apo.permcrush"
+priority_group = "net.ntad_usace"
+canonical_url = "https://www.tceq.texas.gov/permitting/air/newsourcereview/mechanical/permcrush.html"
+resolution_mode = "DirectAppE"
+publisher = "TCEQ"
+terms_url = "https://www.tceq.texas.gov/goto/apo"
+dialect_id = "tceq_apo_html_v1"
+cadence = "Ongoing"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "TCEQ permanent rock crusher standard permit (<=200 tph; E875-E876)"
+mor_case_refs = ["E875", "E876"]
+
+[[sources]]
+source_id = "nc.deq_dot"
+priority_group = "net.ntad_usace"
+canonical_url = "https://services2.arcgis.com/kCu40SDxsCGcuUWO/arcgis/rest/services/NC_Mining_Permits/FeatureServer/0"
+resolution_mode = "DirectAppE"
+publisher = "NC DEQ DEMLR"
+terms_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+dialect_id = "nc_demlr_arcgis_json_v1"
+cadence = "Ongoing (2026-01-28)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "NC DEMLR mining permits FeatureServer; MVC-0 included (E916-E918)"
+mor_case_refs = ["E916", "E917", "E918"]
+
+[[sources]]
+source_id = "nc.deq_dot.suppliers_pdf"
+priority_group = "net.ntad_usace"
+canonical_url = "https://xfer.services.ncdot.gov/gisdot/Metadata/MaterialsTest/NC%20Materials%20Supplier%20Facilities.pdf"
+resolution_mode = "DirectAppE"
+publisher = "NCDOT"
+terms_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+dialect_id = "ncdot_suppliers_pdf_v1"
+cadence = "Ongoing"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "NCDOT Materials Supplier Facilities metadata PDF (E917-E918)"
+mor_case_refs = ["E917", "E918"]
+
+[[sources]]
+source_id = "nc.deq_dot.apl"
+priority_group = "net.ntad_usace"
+canonical_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+resolution_mode = "DirectAppE"
+publisher = "NCDOT"
+terms_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+dialect_id = "ncdot_apl_html_v1"
+cadence = "Daily"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "NCDOT Approved Products Producer registry (E918)"
+mor_case_refs = ["E918"]
+
+# ==============================================================================
+# Group 12: epa.ejscreen_pedp (ArchivedSubstitute for 404 epa.gov/ejscreen)
+# ==============================================================================
+
+[[sources]]
+source_id = "epa.ejscreen_pedp"
+priority_group = "epa.ejscreen_pedp"
+canonical_url = "https://pedp-ejscreen.azurewebsites.net/"
+archive_for_url = "https://www.epa.gov/ejscreen"
+resolution_mode = "DirectAppE"
+publisher = "PEDP (EPA 2024 mirror)"
+terms_url = "https://pedp-ejscreen.azurewebsites.net/"
+dialect_id = "pedp_ejscreen_html_v1"
+cadence = "Archived 2024"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "ArchivedSubstitute"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "Pin archive bytes (E767); original epa.gov/ejscreen is 404 (App. E.5)"
+mor_case_refs = ["E767"]
+
+# ==============================================================================
+# App. E.5 Explicit Unavailable / 404 / Soft-Error Routes (no silent skips)
+# ==============================================================================
+
+[[sources]]
+source_id = "epa.ejscreen_retired_404"
+priority_group = "app_e5.degraded"
+canonical_url = "https://www.epa.gov/ejscreen"
+resolution_mode = "DirectAppE"
+publisher = "U.S. EPA"
+terms_url = "https://pedp-ejscreen.azurewebsites.net/"
+dialect_id = "epa_ejscreen_html_v1"
+cadence = "Retired (404)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Retired404"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "App. E.5 404 route; explicit Unavailable receipt with FQUARRY-REF-255; substitute epa.ejscreen_pedp (E767)"
+mor_case_refs = ["E767"]
+
+[[sources]]
+source_id = "hifld.geoplatform_404"
+priority_group = "app_e5.degraded"
+canonical_url = "https://hifld-geoplatform.opendata.arcgis.com/"
+resolution_mode = "DirectAppE"
+publisher = "DHS HIFLD"
+terms_url = "https://geodata.bts.gov/"
+dialect_id = "hifld_arcgis_json_v1"
+cadence = "Retired (404 / JSON status:404)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Soft404"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "App. E.5 ArcGIS Hub JSON status:404 trap; canary refuses with FQUARRY-REF-255 (E769)"
+mor_case_refs = ["E769"]
+
+[[sources]]
+source_id = "wa.dnr_active_permits_404"
+priority_group = "app_e5.degraded"
+canonical_url = "https://gis.dnr.wa.gov/site1/rest/services/Public_Geology/Active_Surface_Mine_Permit_Sites/MapServer/0"
+resolution_mode = "DirectAppE"
+publisher = "WA DNR"
+terms_url = "https://gis.dnr.wa.gov/site1/rest/services/Public_Geology/Aggregate_Resources/MapServer"
+dialect_id = "wa_dnr_arcgis_json_v1"
+cadence = "Retired (404)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Retired404"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "App. E.5 404 route; explicit Unavailable receipt with FQUARRY-REF-255; substitute WA WGS DDS-31 (E893)"
+mor_case_refs = ["E893"]
+
+[[sources]]
+source_id = "mn.dot_aggregate_404"
+priority_group = "app_e5.degraded"
+canonical_url = "https://www.dot.state.mn.us/materials/aggregate.html"
+resolution_mode = "DirectAppE"
+publisher = "MnDOT"
+terms_url = "https://www.dnr.state.mn.us/lands_minerals/aggregate_maps/index.html"
+dialect_id = "mndot_html_v1"
+cadence = "Retired (404)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Retired404"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "App. E.5 404 route; explicit Unavailable receipt with FQUARRY-REF-255 (E942)"
+mor_case_refs = ["E942"]
+
+[[sources]]
+source_id = "ny.dot_approved_404"
+priority_group = "app_e5.degraded"
+canonical_url = "https://www.dot.ny.gov/divisions/engineering/technical-services/materials-bureau/approved-materials"
+resolution_mode = "DirectAppE"
+publisher = "NYSDOT"
+terms_url = "https://services6.arcgis.com/DZHaqZm9cxOD4CWM/arcgis/rest/services/Permitted_and_Reclaimed_Mines/FeatureServer/0"
+dialect_id = "nysdot_html_v1"
+cadence = "Retired (404)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Retired404"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "App. E.5 404 route; explicit Unavailable receipt with FQUARRY-REF-255 (E942)"
+mor_case_refs = ["E942"]
+
+[[sources]]
+source_id = "fhwa.producers_soft_error"
+priority_group = "app_e5.degraded"
+canonical_url = "https://www.fhwa.dot.gov/pavement/aggregates/producers.cfm"
+resolution_mode = "DirectAppE"
+publisher = "USDOT FHWA"
+terms_url = "https://www.fhwa.dot.gov/pavement/aggregates/producers.cfm"
+dialect_id = "fhwa_html_v1"
+cadence = "Degraded (HTTP 200 SERVER ERROR)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Unavailable"
+coverage_annotation = "AppE5Soft200"
+health_body_canary = "fhwa_html_no_server_error"
+guard_rule = "App. E.5 HTTP 200 SERVER ERROR HTML trap; body canary refuses with FQUARRY-REF-255 (E937)"
+mor_case_refs = ["E937"]
+
+# ==============================================================================
+# Selected At-Risk State & Canadian Feeds (App. E.3-E.4; exact terms & tiers)
+# ==============================================================================
+
+[[sources]]
+source_id = "ca.dmr_mines"
+priority_group = "at_risk.state_canadian"
+canonical_url = "https://gis.conservation.ca.gov/server/rest/services/MOL/MOLMinesNoAB/MapServer/0"
+resolution_mode = "DirectAppE"
+publisher = "CA DOC DMR"
+terms_url = "https://catalog.data.gov/dataset/dmr-all-mines"
+dialect_id = "ca_dmr_arcgis_json_v1"
+cadence = "Ongoing (2026-11-16)"
+licence = { tier = "T2OpenAttribution", licence_id = "CC-BY-4.0", required_notice = "Contains data from California Department of Conservation, Division of Mine Reclamation (DMR All Mines), licensed under CC BY 4.0.", change_note = true }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "T2 CC BY requires FMT-NOTICE-1 at export; CA SMARA statutory secrecy applies to production joins (E881, P04-C06)"
+confidentiality_predicates = ["CaPrc2207g"]
+mor_case_refs = ["E881"]
+
+[[sources]]
+source_id = "ca.cgs"
+priority_group = "at_risk.state_canadian"
+canonical_url = "https://www.conservation.ca.gov/cgs/Documents/Publications/Map-Sheets/MS_052-Aggregate-Sustainability-2026-Supplement-a11y.pdf"
+resolution_mode = "DirectAppE"
+publisher = "CA CGS"
+terms_url = "https://www.conservation.ca.gov/cgs/minerals/mineral-production"
+dialect_id = "ca_cgs_ms52_pdf_v1"
+cadence = "~6-yr (2026 ed.)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "All rights reserved; T3 FactsOnly no raw export (E884-E887, P04-C06)"
+mor_case_refs = ["E884", "E885", "E886", "E887"]
+
+[[sources]]
+source_id = "on.mnr_ara"
+priority_group = "at_risk.state_canadian"
+canonical_url = "https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open05/MapServer/17"
+resolution_mode = "DirectAppE"
+publisher = "Ontario MNR"
+terms_url = "https://open.canada.ca/data/dataset/69b95513-a28a-4d0c-b70c-483ea17882f3"
+dialect_id = "on_mnr_arcgis_json_v1"
+cadence = "Ongoing"
+licence = { tier = "T2OpenAttribution", licence_id = "OGL-Ontario", required_notice = "Contains information licensed under the Open Government Licence - Ontario (Ministry of Natural Resources Aggregate Resources Inventory).", change_note = false }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+guard_rule = "T2 OGL-Ontario requires FMT-NOTICE-1; Canada cross-border boundary lane only (NONGOAL-4, E843-E845)"
+mor_case_refs = ["E843", "E844", "E845"]
+
+[[sources]]
+source_id = "on.toarc"
+priority_group = "at_risk.state_canadian"
+canonical_url = "https://toarc.com/wp-content/uploads/2026/02/Stats_-2024_-Final.pdf"
+resolution_mode = "DirectAppE"
+publisher = "TOARC"
+terms_url = "https://toarc.com/production-statistics/"
+dialect_id = "on_toarc_pdf_v1"
+cadence = "Annual (2026-02)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "T3 'For internal use only' (OPEN-DATA-2); TOARC >=3 clients / >=2 reporting municipal grouping (E846-E849, P04-C07)"
+confidentiality_predicates = ["ToarcMunicipal"]
+mor_case_refs = ["E846", "E847", "E848", "E849"]
+
+[[sources]]
+source_id = "ca.npri"
+priority_group = "at_risk.state_canadian"
+canonical_url = "https://open.canada.ca/data/en/dataset/40e01423-7728-429c-ac9d-2954385ccdfb"
+resolution_mode = "DirectAppE"
+publisher = "ECCC"
+terms_url = "https://www.canada.ca/en/environment-climate-change/services/national-pollutant-release-inventory/report/pits-quarries-guide.html"
+dialect_id = "ca_npri_html_v1"
+cadence = "Annual (1993-2025, mod 2026-11-26)"
+licence = { tier = "T2OpenAttribution", licence_id = "OGL-Canada-2.0", required_notice = "Contains information licensed under the Open Government Licence - Canada (Environment and Climate Change Canada NPRI).", change_note = false }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "T2 OGL-Canada requires FMT-NOTICE-1; >=500 kt + substance trigger, no tonnage column (E833-E838)"
+mor_case_refs = ["E833", "E834", "E838"]

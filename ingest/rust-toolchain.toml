@@ -1,0 +1,4 @@
+# Ingest closure toolchain pin (ADR-SUB-02, ADR-SUB-03).
+# Matches the workspace stable Rust baseline.
+[toolchain]
+channel = "stable"

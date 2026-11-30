@@ -1,0 +1,21 @@
+[package]
+name = "fquarry-mirror"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Non-agent public-data mirror, raw CAS custody, body canaries, shared SEC rate budget, and Week-2 producer audit for FrankenAggregates (ingest closure)."
+
+[dependencies]
+fs2.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+ureq.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true

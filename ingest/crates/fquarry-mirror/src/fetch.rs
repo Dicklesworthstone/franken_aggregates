@@ -1,0 +1,643 @@
+//! Non-agent HTTP/HTTPS fetcher, terms-before-payload ordering (`P04-C15`), body canary
+//! admission, `ArchivedSubstitute` fallback with `original_failure`, and `RL-AGG-01..05`
+//! bitemporal snapshot-lane recording (`ADR-DATA-02`, `ADR-DATA-07`, `INV-DATA-3`).
+
+use crate::canary::evaluate_canary_and_schema;
+use crate::cas::MirrorCas;
+use crate::custody::{ExecutionPrincipal, MirrorConfig, enforce_mirror_custody};
+use crate::roster::{RosterEntry, is_sec_edgar_source};
+use crate::sec_budget::SharedSecRateLimiter;
+use crate::types::{
+    AdmittedSnapshot, AvailabilityBound, Digest, EndpointStatus, HalfOpenInterval,
+    LaneSnapshotRecord, LicenceTier, MAX_FETCH_BYTES, MirrorError, MirrorFailure, MirrorOutcome,
+    MirrorReceipt, RefusalCode, SnapshotLane, TermsReceipt, now_utc_secs,
+};
+use std::io::Read;
+use std::time::Duration;
+
+/// Generic non-personal User-Agent for non-SEC public fetches (AGENTS.md: never put a real
+/// person's name or email in a header; SEC uses the owner-configured `sec_user_agent`).
+const GENERIC_NON_SEC_USER_AGENT: &str = "fquarry-mirror/0.1";
+
+/// Options controlling a single `fquarry-mirror fetch` invocation.
+#[derive(Clone, Debug)]
+pub struct FetchOptions {
+    pub snapshot_lane: Option<SnapshotLane>,
+    pub validity: Option<HalfOpenInterval>,
+    pub availability_bound: AvailabilityBound,
+    pub vintage_tag: Option<String>,
+    /// If true, require a pre-existing verified `TermsReceipt` in CAS and refuse with
+    /// `MirrorFailure::TermsUnverified` when absent (proves strict terms-before-payload ordering).
+    pub require_preexisting_terms: bool,
+    pub sec_max_wait_ms: u64,
+    pub max_fetch_bytes: u64,
+    /// Optional explicit UTC timestamp for deterministic testing of time-sensitive canaries.
+    pub reference_utc_override: Option<i64>,
+}
+
+impl Default for FetchOptions {
+    fn default() -> Self {
+        Self {
+            snapshot_lane: None,
+            validity: None,
+            availability_bound: AvailabilityBound::UnknownRetrospectiveOnly,
+            vintage_tag: None,
+            require_preexisting_terms: false,
+            sec_max_wait_ms: 10_000,
+            max_fetch_bytes: MAX_FETCH_BYTES,
+            reference_utc_override: None,
+        }
+    }
+}
+
+/// Result of a fetch attempt, carrying the persisted `MirrorReceipt`, optional lane snapshot,
+/// and any typed refusal code (e.g., `FQUARRY-REF-255` exit 5 when `Unavailable`).
+#[derive(Clone, Debug)]
+pub struct FetchResult {
+    pub receipt: MirrorReceipt,
+    pub lane_snapshot: Option<LaneSnapshotRecord>,
+    pub refusal: Option<MirrorError>,
+}
+
+#[derive(Debug)]
+enum HttpFetchOutcome {
+    Ok {
+        status: u16,
+        body: Vec<u8>,
+    },
+    Failed {
+        status: Option<u16>,
+        failure: MirrorFailure,
+        detail: String,
+    },
+}
+
+/// Capture and persist `terms_url` into CAS BEFORE a source's first payload (`P04-C15`).
+pub fn capture_terms(
+    entry: &RosterEntry,
+    cas: &MirrorCas,
+    principal: &ExecutionPrincipal,
+    config: &MirrorConfig,
+    sec_max_wait_ms: u64,
+    reference_utc_override: Option<i64>,
+) -> Result<TermsReceipt, MirrorError> {
+    enforce_mirror_custody(principal, config, Some(&entry.terms_url))?;
+
+    let is_sec =
+        is_sec_edgar_source(entry) || entry.terms_url.to_ascii_lowercase().contains("sec.gov/");
+    let user_agent = if is_sec {
+        let ua = config.require_sec_user_agent()?;
+        let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
+        let _permit = limiter.acquire_blocking(sec_max_wait_ms)?;
+        ua
+    } else {
+        GENERIC_NON_SEC_USER_AGENT
+    };
+
+    let attempted_utc = reference_utc_override.unwrap_or_else(now_utc_secs);
+    match http_get_bounded(
+        &entry.terms_url,
+        user_agent,
+        config.effective_timeout_ms(),
+        MAX_FETCH_BYTES,
+    ) {
+        HttpFetchOutcome::Ok { status, body } => {
+            if body.is_empty() {
+                return Err(MirrorError::new(
+                    RefusalCode::EndpointOrCanaryUnavailable,
+                    format!(
+                        "terms snapshot for '{}' at '{}' returned empty body",
+                        entry.source_id, entry.terms_url
+                    ),
+                ));
+            }
+            let (digest, cas_uri) = cas.put_bytes_verified(&body, principal, config)?;
+            let receipt = TermsReceipt {
+                source_id: entry.source_id.clone(),
+                terms_url: entry.terms_url.clone(),
+                captured_utc: attempted_utc,
+                http_status: status,
+                raw_bytes: body.len() as u64,
+                terms_sha256: *digest.as_bytes(),
+                cas_uri,
+            };
+            cas.save_terms_receipt(&receipt, principal, config)?;
+            Ok(receipt)
+        }
+        HttpFetchOutcome::Failed {
+            status,
+            failure,
+            detail,
+        } => Err(MirrorError::new(
+            RefusalCode::EndpointOrCanaryUnavailable,
+            format!(
+                "failed to capture terms for '{}' from '{}' (status={status:?}, failure={failure:?}): {detail}",
+                entry.source_id, entry.terms_url
+            ),
+        )),
+    }
+}
+
+/// Fetch one roster entry under non-agent mirror custody, enforcing:
+/// 1. Non-agent mirror OS principal (`INV-DATA-3`, `FQUARRY-REF-301`, exit 7).
+/// 2. `T4Banned` never fetched.
+/// 3. SEC EDGAR owner-configured `User-Agent` (no default; `FQUARRY-REF-255`, exit 5) and
+///    shared durable `≤ 10 req/s` token bucket (`ADR-DATA-02`).
+/// 4. `terms_sha256` captured and verified in CAS BEFORE the first payload (`P04-C15`).
+/// 5. Explicit `EndpointStatus` (`Live`, `ArchivedSubstitute`, `Unavailable`), body canary,
+///    schema receipt, CAS write-then-verify, and zero admitted payload on `Unavailable`.
+/// 6. Optional bitemporal `RL-AGG-01..05` snapshot-lane archival (`ADR-DATA-07`).
+pub fn fetch_source(
+    entry: &RosterEntry,
+    cas: &MirrorCas,
+    principal: &ExecutionPrincipal,
+    config: &MirrorConfig,
+    opts: &FetchOptions,
+) -> Result<FetchResult, MirrorError> {
+    let target_url = if !entry.canonical_url.trim().is_empty() {
+        Some(entry.canonical_url.as_str())
+    } else {
+        entry.resolution_index_url.as_deref()
+    };
+    enforce_mirror_custody(principal, config, target_url)?;
+
+    if matches!(entry.licence, LicenceTier::T4Banned { .. }) {
+        return Err(MirrorError::new(
+            RefusalCode::CustodyPrincipalDenied,
+            format!(
+                "source '{}' is T4Banned and must never be fetched (App. E.1)",
+                entry.source_id
+            ),
+        ));
+    }
+
+    let attempted_utc = opts.reference_utc_override.unwrap_or_else(now_utc_secs);
+    let is_sec = is_sec_edgar_source(entry);
+
+    // SEC User-Agent check runs BEFORE any network request or token acquisition (ADR-DATA-02).
+    let sec_user_agent = if is_sec {
+        Some(config.require_sec_user_agent()?.to_string())
+    } else {
+        None
+    };
+
+    // Unresolved freeze-time member or discontinued series with no canonical_url:
+    // record explicit Unavailable receipt with zero admitted payload.
+    if entry.canonical_url.trim().is_empty() {
+        let requested = entry
+            .resolution_index_url
+            .clone()
+            .unwrap_or_else(|| format!("unresolved:{}", entry.source_id));
+        let receipt = MirrorReceipt {
+            source_id: entry.source_id.clone(),
+            requested_url: requested,
+            attempted_utc,
+            http_status: None,
+            outcome: MirrorOutcome::Unavailable {
+                reason: MirrorFailure::NotFound,
+            },
+        };
+        cas.save_mirror_receipt(&receipt, principal, config)?;
+        return Ok(FetchResult {
+            receipt,
+            lane_snapshot: None,
+            refusal: Some(MirrorError::new(
+                RefusalCode::EndpointOrCanaryUnavailable,
+                format!(
+                    "source '{}' has no resolved URL at roster freeze and remains Unavailable",
+                    entry.source_id
+                ),
+            )),
+        });
+    }
+
+    // Step 1 (P04-C15): Require verified terms snapshot BEFORE first payload.
+    let terms_receipt = match cas.load_verified_terms_receipt(&entry.source_id)? {
+        Some(existing) => existing,
+        None => {
+            if opts.require_preexisting_terms {
+                let receipt = MirrorReceipt {
+                    source_id: entry.source_id.clone(),
+                    requested_url: entry.canonical_url.clone(),
+                    attempted_utc,
+                    http_status: None,
+                    outcome: MirrorOutcome::Unavailable {
+                        reason: MirrorFailure::TermsUnverified,
+                    },
+                };
+                cas.save_mirror_receipt(&receipt, principal, config)?;
+                return Ok(FetchResult {
+                    receipt,
+                    lane_snapshot: None,
+                    refusal: Some(MirrorError::new(
+                        RefusalCode::EndpointOrCanaryUnavailable,
+                        format!(
+                            "source '{}': terms_sha256 must be captured before first payload (TermsUnverified, P04-C15)",
+                            entry.source_id
+                        ),
+                    )),
+                });
+            }
+            match capture_terms(
+                entry,
+                cas,
+                principal,
+                config,
+                opts.sec_max_wait_ms,
+                opts.reference_utc_override,
+            ) {
+                Ok(tr) => tr,
+                Err(err) => {
+                    let receipt = MirrorReceipt {
+                        source_id: entry.source_id.clone(),
+                        requested_url: entry.canonical_url.clone(),
+                        attempted_utc,
+                        http_status: None,
+                        outcome: MirrorOutcome::Unavailable {
+                            reason: MirrorFailure::TermsUnverified,
+                        },
+                    };
+                    cas.save_mirror_receipt(&receipt, principal, config)?;
+                    return Ok(FetchResult {
+                        receipt,
+                        lane_snapshot: None,
+                        refusal: Some(err),
+                    });
+                }
+            }
+        }
+    };
+
+    let user_agent = sec_user_agent
+        .as_deref()
+        .unwrap_or(GENERIC_NON_SEC_USER_AGENT);
+
+    // Step 2: Handle ArchivedSubstitute (verify original failure, then capture & admit archive).
+    if entry.expected_status == EndpointStatus::ArchivedSubstitute {
+        let orig_url = entry
+            .archive_for_url
+            .as_deref()
+            .unwrap_or(&entry.canonical_url);
+        enforce_mirror_custody(principal, config, Some(orig_url))?;
+        let original_failure = match http_get_bounded(
+            orig_url,
+            user_agent,
+            config.effective_timeout_ms(),
+            opts.max_fetch_bytes,
+        ) {
+            HttpFetchOutcome::Failed { failure, .. } => failure,
+            HttpFetchOutcome::Ok { body, .. } => {
+                // If original responded 200, check canary; if soft error -> SoftError, else
+                // still record archive substitute check cleanly.
+                match evaluate_canary_and_schema(
+                    &entry.source_id,
+                    &entry.health_body_canary,
+                    &entry.dialect_id,
+                    &body,
+                    attempted_utc,
+                ) {
+                    Err(_) => MirrorFailure::SoftError,
+                    Ok(_) => MirrorFailure::OtherStatus(200),
+                }
+            }
+        };
+
+        if is_sec {
+            let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
+            let _permit = limiter.acquire_blocking(opts.sec_max_wait_ms)?;
+        }
+
+        let (receipt, refusal) = match http_get_bounded(
+            &entry.canonical_url,
+            user_agent,
+            config.effective_timeout_ms(),
+            opts.max_fetch_bytes,
+        ) {
+            HttpFetchOutcome::Ok { status, body } => {
+                match evaluate_canary_and_schema(
+                    &entry.source_id,
+                    &entry.health_body_canary,
+                    &entry.dialect_id,
+                    &body,
+                    attempted_utc,
+                ) {
+                    Ok(eval) => {
+                        let (digest, cas_uri) = cas.put_bytes_verified(&body, principal, config)?;
+                        let snapshot = AdmittedSnapshot {
+                            retrieved_url: entry.canonical_url.clone(),
+                            retrieved_utc: attempted_utc,
+                            raw_bytes: body.len() as u64,
+                            content_sha256: *digest.as_bytes(),
+                            terms_sha256: terms_receipt.terms_sha256,
+                            cas_uri,
+                            canary_receipt: eval.canary_receipt,
+                            schema_receipt: eval.schema_receipt,
+                        };
+                        (
+                            MirrorReceipt {
+                                source_id: entry.source_id.clone(),
+                                requested_url: orig_url.to_string(),
+                                attempted_utc,
+                                http_status: Some(status),
+                                outcome: MirrorOutcome::ArchivedSubstitute {
+                                    original_failure,
+                                    archive: snapshot,
+                                },
+                            },
+                            None,
+                        )
+                    }
+                    Err(err) => (
+                        MirrorReceipt {
+                            source_id: entry.source_id.clone(),
+                            requested_url: entry.canonical_url.clone(),
+                            attempted_utc,
+                            http_status: Some(status),
+                            outcome: MirrorOutcome::Unavailable {
+                                reason: MirrorFailure::SoftError,
+                            },
+                        },
+                        Some(err),
+                    ),
+                }
+            }
+            HttpFetchOutcome::Failed {
+                status,
+                failure,
+                detail,
+            } => (
+                MirrorReceipt {
+                    source_id: entry.source_id.clone(),
+                    requested_url: entry.canonical_url.clone(),
+                    attempted_utc,
+                    http_status: status,
+                    outcome: MirrorOutcome::Unavailable { reason: failure },
+                },
+                Some(MirrorError::new(
+                    RefusalCode::EndpointOrCanaryUnavailable,
+                    format!(
+                        "archive substitute fetch failed for '{}' ({failure:?}): {detail}",
+                        entry.source_id
+                    ),
+                )),
+            ),
+        };
+
+        cas.save_mirror_receipt(&receipt, principal, config)?;
+        let lane_snapshot = maybe_record_lane_snapshot(
+            entry,
+            &receipt,
+            cas,
+            principal,
+            config,
+            opts,
+            attempted_utc,
+        )?;
+        return Ok(FetchResult {
+            receipt,
+            lane_snapshot,
+            refusal,
+        });
+    }
+
+    // Step 3: Standard fetch (Live or explicit Unavailable endpoint check).
+    if is_sec {
+        let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
+        let _permit = limiter.acquire_blocking(opts.sec_max_wait_ms)?;
+    }
+
+    let (receipt, refusal) = match http_get_bounded(
+        &entry.canonical_url,
+        user_agent,
+        config.effective_timeout_ms(),
+        opts.max_fetch_bytes,
+    ) {
+        HttpFetchOutcome::Ok { status, body } => {
+            match evaluate_canary_and_schema(
+                &entry.source_id,
+                &entry.health_body_canary,
+                &entry.dialect_id,
+                &body,
+                attempted_utc,
+            ) {
+                Ok(eval) => {
+                    let (digest, cas_uri) = cas.put_bytes_verified(&body, principal, config)?;
+                    let snapshot = AdmittedSnapshot {
+                        retrieved_url: entry.canonical_url.clone(),
+                        retrieved_utc: attempted_utc,
+                        raw_bytes: body.len() as u64,
+                        content_sha256: *digest.as_bytes(),
+                        terms_sha256: terms_receipt.terms_sha256,
+                        cas_uri,
+                        canary_receipt: eval.canary_receipt,
+                        schema_receipt: eval.schema_receipt,
+                    };
+                    (
+                        MirrorReceipt {
+                            source_id: entry.source_id.clone(),
+                            requested_url: entry.canonical_url.clone(),
+                            attempted_utc,
+                            http_status: Some(status),
+                            outcome: MirrorOutcome::Live(snapshot),
+                        },
+                        None,
+                    )
+                }
+                Err(err) => (
+                    MirrorReceipt {
+                        source_id: entry.source_id.clone(),
+                        requested_url: entry.canonical_url.clone(),
+                        attempted_utc,
+                        http_status: Some(status),
+                        outcome: MirrorOutcome::Unavailable {
+                            reason: MirrorFailure::SoftError,
+                        },
+                    },
+                    Some(err),
+                ),
+            }
+        }
+        HttpFetchOutcome::Failed {
+            status,
+            failure,
+            detail,
+        } => (
+            MirrorReceipt {
+                source_id: entry.source_id.clone(),
+                requested_url: entry.canonical_url.clone(),
+                attempted_utc,
+                http_status: status,
+                outcome: MirrorOutcome::Unavailable { reason: failure },
+            },
+            Some(MirrorError::new(
+                RefusalCode::EndpointOrCanaryUnavailable,
+                format!(
+                    "endpoint fetch unavailable for '{}' at '{}' (status={status:?}, failure={failure:?}): {detail}",
+                    entry.source_id, entry.canonical_url
+                ),
+            )),
+        ),
+    };
+
+    cas.save_mirror_receipt(&receipt, principal, config)?;
+    let lane_snapshot =
+        maybe_record_lane_snapshot(entry, &receipt, cas, principal, config, opts, attempted_utc)?;
+
+    Ok(FetchResult {
+        receipt,
+        lane_snapshot,
+        refusal,
+    })
+}
+
+fn maybe_record_lane_snapshot(
+    entry: &RosterEntry,
+    receipt: &MirrorReceipt,
+    cas: &MirrorCas,
+    principal: &ExecutionPrincipal,
+    config: &MirrorConfig,
+    opts: &FetchOptions,
+    recorded_utc: i64,
+) -> Result<Option<LaneSnapshotRecord>, MirrorError> {
+    let lane = match opts.snapshot_lane.or(entry.snapshot_lane) {
+        Some(l) => l,
+        None => return Ok(None),
+    };
+    let Some(snapshot) = receipt.admitted_snapshot() else {
+        // Unavailable attempts NEVER emit lane snapshots or calibration rows.
+        return Ok(None);
+    };
+
+    let validity = match opts.validity {
+        Some(v) => v,
+        None => HalfOpenInterval::new(recorded_utc, recorded_utc + 86_400)?,
+    };
+    let vintage_tag = opts
+        .vintage_tag
+        .clone()
+        .unwrap_or_else(|| format!("v-{}", recorded_utc));
+    let receipt_digest = receipt.receipt_digest()?;
+
+    let record = LaneSnapshotRecord {
+        lane,
+        source_id: entry.source_id.clone(),
+        vintage_tag,
+        validity,
+        first_available: opts.availability_bound.clone(),
+        recorded_utc,
+        revision_seq: 0,
+        snapshot: snapshot.clone(),
+        receipt_digest,
+    };
+    let (saved, _path) = cas.append_lane_snapshot(record, principal, config)?;
+    Ok(Some(saved))
+}
+
+/// Bounded HTTP/HTTPS GET using `ureq 2.12`.
+///
+/// Redirects are strictly disabled (`.redirects(0)`) so neither loopback test servers nor
+/// external endpoints can redirect a fetch to an unchecked or non-loopback host (`ADR-DATA-02`).
+/// Any HTTP 3xx status is recorded as a typed `MirrorFailure::OtherStatus(code)` failure.
+fn http_get_bounded(
+    url: &str,
+    user_agent: &str,
+    timeout_ms: u64,
+    max_bytes: u64,
+) -> HttpFetchOutcome {
+    let timeout = Duration::from_millis(timeout_ms);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(timeout)
+        .timeout_read(timeout)
+        .timeout_write(timeout)
+        .redirects(0)
+        .build();
+
+    let call_res = agent.get(url).set("User-Agent", user_agent).call();
+    match call_res {
+        Ok(resp) => {
+            let status = resp.status();
+            if status != 200 {
+                return HttpFetchOutcome::Failed {
+                    status: Some(status),
+                    failure: MirrorFailure::from_http_status(status),
+                    detail: format!("non-200 HTTP status {status}"),
+                };
+            }
+            let mut buf = Vec::new();
+            let limit = max_bytes.saturating_add(1);
+            match resp.into_reader().take(limit).read_to_end(&mut buf) {
+                Ok(_) => {
+                    if (buf.len() as u64) > max_bytes {
+                        HttpFetchOutcome::Failed {
+                            status: Some(status),
+                            failure: MirrorFailure::TooLarge,
+                            detail: format!("response exceeded max_fetch_bytes ({max_bytes})"),
+                        }
+                    } else {
+                        HttpFetchOutcome::Ok { status, body: buf }
+                    }
+                }
+                Err(e) => HttpFetchOutcome::Failed {
+                    status: Some(status),
+                    failure: MirrorFailure::Timeout,
+                    detail: format!("body read failed / timed out: {e}"),
+                },
+            }
+        }
+        Err(ureq::Error::Status(code, _)) => HttpFetchOutcome::Failed {
+            status: Some(code),
+            failure: MirrorFailure::from_http_status(code),
+            detail: format!("HTTP status {code}"),
+        },
+        Err(ureq::Error::Transport(t)) => HttpFetchOutcome::Failed {
+            status: None,
+            failure: MirrorFailure::Timeout,
+            detail: format!("transport failure / timeout: {t}"),
+        },
+    }
+}
+
+/// Helper to execute a single SEC-budgeted loopback probe GET (used by `sec-budget-probe` CLI
+/// and concurrency tests to verify shared multi-worker SEC throttling end-to-end).
+pub fn sec_budgeted_probe_get(
+    url: &str,
+    cas: &MirrorCas,
+    principal: &ExecutionPrincipal,
+    config: &MirrorConfig,
+    max_wait_ms: u64,
+    window_ms_override: Option<u64>,
+) -> Result<(u16, crate::sec_budget::SecPermit), MirrorError> {
+    enforce_mirror_custody(principal, config, Some(url))?;
+    let ua = config.require_sec_user_agent()?;
+    let limiter = match window_ms_override {
+        Some(w) => SharedSecRateLimiter::with_params(
+            cas.state_dir(),
+            crate::sec_budget::SEC_MAX_REQUESTS_PER_WINDOW,
+            w,
+        )?,
+        None => SharedSecRateLimiter::new(cas.state_dir())?,
+    };
+    let permit = limiter.acquire_blocking(max_wait_ms)?;
+    match http_get_bounded(url, ua, config.effective_timeout_ms(), 1024 * 1024) {
+        HttpFetchOutcome::Ok { status, .. } => Ok((status, permit)),
+        HttpFetchOutcome::Failed {
+            status,
+            failure,
+            detail,
+        } => Err(MirrorError::new(
+            RefusalCode::EndpointOrCanaryUnavailable,
+            format!("SEC probe GET failed (status={status:?}, failure={failure:?}): {detail}"),
+        )),
+    }
+}
+
+/// Compute SHA-256 digest of a file on disk for e2e output-digest accounting.
+pub fn sha256_file(path: &std::path::Path) -> Result<Digest, MirrorError> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        MirrorError::new(
+            RefusalCode::CasIntegrityFailed,
+            format!("failed reading '{}' for digest: {e}", path.display()),
+        )
+    })?;
+    Ok(Digest::sha256(&bytes))
+}
