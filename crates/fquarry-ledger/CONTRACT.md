@@ -1,9 +1,11 @@
-# fquarry-ledger: immutable exchange storage
+# fquarry-ledger: immutable artifacts and prepared journals
 
-This crate implements the filesystem CAS and FMT-EXCHANGE-1 portion of BD-008
-(plan §§13.3–13.4). It stores and reloads actual bytes. It does not yet implement
-the journal, effect index, mutable company-cell head, writer fence or replay
-witnesses required to complete BD-008.
+This crate implements filesystem CAS, FMT-EXCHANGE-1, the effect identity index,
+FMT-LEDGER-1 frames, immutable journal preparation and bounded prefix replay for
+BD-008 (plan §§13.3–13.4 and 33.5). It stores and reloads actual bytes. A prepared
+tip is not an activated business head: the mutable company-cell head, writer
+fence, publication recovery and independent replay witnesses remain required to
+complete BD-008.
 
 ## Inputs and outputs
 
@@ -124,3 +126,128 @@ execution separately, then independently checks the persisted fixture and contex
 These local controls are implementation checks. They do not establish
 GATE-LEDGER-01, GATE-LEDGER-03, a qualified StorageProfile, witness authenticity,
 full population coverage or BD-008 completion.
+
+## Occurrence and business-transition identity
+
+DESIGN (ADR-LEDGER-01, INV-LEDGER-2): `effect::EffectRequest` binds the core
+occurrence, domain-effect and transition IDs to a phase, optional predecessor
+and bounded canonical semantic JSON. Its BLAKE3 fingerprint covers a versioned
+domain tag, length-delimited identity binding and canonical body. Occurrence,
+transport spelling, writer epoch and expected head do not alter that fingerprint.
+The domain adapter must include units, scope and authoritative event/revision in
+the body and resolve business identity before constructing the request.
+
+`EffectIndex::preflight` distinguishes a new request, an exact occurrence retry
+and a fresh occurrence for an existing transition. Changed semantic content at
+either occupied key refuses with FQUARRY-REF-306 (exit 6). Exact retries return
+the stored disposition, including a prior refusal. A refused attempt binds its
+occurrence without reserving the business transition, so a newly admitted attempt
+under a fresh occurrence can later succeed.
+
+`record` indexes a new original disposition; `record_alias` binds a fresh
+occurrence directly to the original successful receipt without applying another
+effect. The caller must durably record the alias before acknowledging it. Merely
+returning an old receipt would leave the new occurrence available for reuse.
+Replaying originals and aliases through these same methods rebuilds the index.
+Duplicate originals, unknown or mismatched alias receipts, and inconsistent
+phase/disposition combinations fail integrity with 232 (exit 8).
+
+Successful predecessors must already exist and belong to the same effect;
+missing, foreign or self predecessors refuse with 231 (exit 6). Corrections need
+a predecessor and a `Compensated` disposition. Refusals may retain an unresolved
+predecessor without admitting it. All fallible checks precede index mutation.
+Explicit occurrence/transition limits refuse with 236 (exit 8), never evict old
+identities. Receipt sequence numbers serialize as canonical decimal strings.
+
+The index must be built from a verified committed prefix, or validated on a
+private copy before publishing that prefix. It neither authenticates authority
+or receipt access nor checks available stock, reservation residuals, economic
+caps, phase-specific admission or the correctness of an authorized correction.
+Those belong to the domain reducer and authority boundary. No index call writes
+storage or establishes a durable business commit.
+
+`tests/effect_identity.rs` covers the protocol preimage independently spelled
+from the candidate serializer, semantic/transport identity, changed-payload
+conflicts, refusal recovery, durable-alias replay semantics, corrections,
+predecessor isolation, strict codecs and atomic budget refusal. Its synthetic
+index replay is not a process-crash or power-loss qualification.
+
+## Framed journal records
+
+DESIGN (FMT-LEDGER-1, ADR-LEDGER-02): `frame::JournalFrame` binds cell, full typed
+world, evidence cut, writer epoch, sequence, explicit previous head, body digest
+and byte length, disposition and optional effect identity. The canonical JCS
+payload is prefixed by `FQRY`, a big-endian u16 version (1), and a big-endian u64
+payload length. A big-endian u32 CRC-32/ISO-HDLC trailer covers the header and
+payload. The CRC detects damaged framing; full BLAKE3 addresses establish content
+integrity. Neither supplies signer authentication.
+
+All counters use exact decimal strings and fit u64; epochs start at 1 and
+sequences at 0. Sequence zero requires an explicit genesis parent. The codec
+checks compensation/predecessor shape, supported schema/version, exact framing
+length, canonical JSON and its unique serialized wire shape. Truncations,
+trailing bytes, altered CRCs, duplicate/unknown fields and malformed counters
+refuse with 232 (exit 8). Encoded, decoded, nesting and key limits refuse with
+236 (exit 8). Caller field strings, including JSON escape expansion, are bounded
+before serialization; declared frame lengths are bounded before decoding.
+
+`tests/journal_frames.rs` carries a literal 295-byte canonical payload whose
+313-byte frame has CRC `bf811e0c`, independently derived with Python zlib. The
+standard CRC check string `123456789` yields `cbf43926`. These are framing known
+answers, not evidence of witness authenticity or storage durability.
+
+## Immutable preparation and bounded prefix replay
+
+`journal::JournalStore` uses the existing private CAS. Its raw-object seam is
+crate-private; external exchange consumers still supply `ExchangeExpectation`.
+`JournalContext` is supplied independently and fixes cell, Sim run/world and
+evidence cut for the entire prefix. `JournalTip` supplies the expected full frame
+digest and terminal sequence. An explicit absent tip selects genesis, regardless
+of other unreferenced objects in storage. The store never guesses a current head.
+
+`verify` re-reads every referenced frame and body, recomputes their full digests,
+checks lengths, context, contiguous sequence and monotone writer epochs, and
+reconstructs the effect index from genesis. Semantic JSON is retained canonically
+in the versioned payload; replay rebuilds its fingerprint. An alias must name the
+exact prior original digest, sequence and disposition. Missing/corrupt records,
+duplicate original effects, forged aliases and invalid effect history refuse
+with 232 (exit 8); a consumer context mismatch retains 231 (exit 6).
+
+Replay bounds frame count, per-frame and per-payload bytes, semantic structure,
+and cumulative frame/payload bytes. Read limits apply before file allocation,
+including the remaining cumulative budget. A declared body length mismatch is
+an integrity refusal, even when it is caught by the bounded reader. No partial
+history or index is returned after failure.
+
+`prepare` verifies the selected base afresh, resolves idempotency, validates a
+private index, and persists the payload before the framed candidate tip. Exact
+retries return the original disposition without appending. A fresh occurrence
+retry persists an alias record and returns the original result. Changed content
+refuses with 306 (exit 6); an append epoch below the selected prefix refuses with
+231 (exit 6). The supplied admission disposition cannot overwrite a retry's
+original result. An existing candidate is fully verified before reuse, so retry
+does not silently recreate its missing referenced body. `JournalEntry::applies_effect`
+excludes aliases and refusals from a domain fold. Stock, reservation residuals
+and authority remain the domain adapter's responsibility.
+
+The returned `PreparedAppend` explicitly retains its base. A future fenced
+publisher must compare that base, activate the tip atomically, establish the
+required barriers, and recover ambiguous publication before acknowledging a
+business effect. Epoch monotonicity here is not a writer fence. Immutable files
+left by failed/discarded preparation do not change any selected prior prefix.
+There is no current-head, business-commit or exit-9 recovery API in this slice.
+
+`tests/journal_history.rs` exercises actual file storage and fresh-handle replay,
+the hand-derived 100−60=40 st reservation/fulfilment case, a duplicated 20-st
+ticket retaining 80 st, exact and alias retries, refusal then admission, discarded
+suffixes, context mismatches, budgets, missing/corrupt objects, and validly
+rechecksummed but inconsistent sequence/epoch/alias records. The executable
+`examples/journal_round_trip.rs` performs the 60-st case with two reopen cycles
+and emits explicitly synthetic JSON. `tests/e2e/bd-008.sh` independently checks
+its persisted framing, links, aliases and arithmetic alongside the exchange case.
+
+These are producer checks of immutable preparation and replay. They do not
+complete the live-head interruption/lost-ack cases of GATE-LEDGER-01, qualify
+GATE-LEDGER-03, or close BD-008. Integrity establishes what the supplied prefix
+contains; independent coverage, source correctness, current-head freshness and
+authority remain separate.

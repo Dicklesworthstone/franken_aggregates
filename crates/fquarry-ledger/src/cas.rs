@@ -215,6 +215,33 @@ impl CasStore {
         Ok(LoadedExchange { manifest, body })
     }
 
+    /// Journal records carry their own verified schema and context. Keep this raw
+    /// seam crate-private so exchange callers cannot bypass their expectations.
+    pub(crate) fn put_journal_object(&self, bytes: &[u8]) -> Result<WireDigest, CasError> {
+        let reference = digest(bytes)?;
+        self.backend
+            .publish_body(&reference, bytes, self.limits.body.max_encoded_bytes)?;
+        Ok(reference)
+    }
+
+    pub(crate) fn has_journal_object(&self, reference: &WireDigest) -> Result<bool, CasError> {
+        self.backend.has_body(reference)
+    }
+
+    pub(crate) fn read_journal_object(
+        &self,
+        reference: &WireDigest,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, CasError> {
+        let bytes = self
+            .backend
+            .read_body(reference, max_bytes.min(self.limits.body.max_encoded_bytes))?;
+        if digest(&bytes)? != *reference {
+            return Err(CasError::Integrity("journal object digest mismatch"));
+        }
+        Ok(bytes)
+    }
+
     fn check_body(&self, body: &[u8], manifest: &ExchangeManifest) -> Result<(), CasError> {
         if body.len() > self.limits.body.max_encoded_bytes {
             return Err(CasError::BudgetExceeded(

@@ -10,7 +10,7 @@ RUN_ID="${BD008_RUN_ID:-bd-008-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT_DIR="${BD008_OUT_DIR:-${REPO_ROOT}/runs/bd-008/${RUN_ID}}"
 TARGET_DIR="${BD008_TARGET_DIR:-${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry_bd008}"
 python3 -I - "${RUN_ID}" "${OUT_DIR}" "${TARGET_DIR}" <<'PY'
-import json, pathlib, shlex, subprocess, sys, time
+import json, pathlib, shlex, subprocess, sys, time, zlib
 run_id, destination, target_arg = sys.argv[1:]
 out, target = pathlib.Path(destination).resolve(), pathlib.Path(target_arg).resolve()
 try:
@@ -23,7 +23,7 @@ def encoded(value):
 def digest(data):
     return subprocess.run(["b3sum", "--no-names"], input=data, capture_output=True, check=True).stdout.decode().strip()
 body = b'{"mass_short_tons":"25","ticket":"fixture-001"}'
-inputs = digest(encoded({"source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "body": digest(body)}))
+inputs = digest(encoded({"source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "journal_source": digest(pathlib.Path("crates/fquarry-ledger/examples/journal_round_trip.rs").read_bytes()), "body": digest(body)}))
 def execute(step, argv):
     started = time.monotonic_ns()
     try:
@@ -50,10 +50,10 @@ def log(step, argv, process, duration, expected, errors):
     with (out / "smoke_log.jsonl").open("ab") as stream:
         stream.write(encoded(record) + b"\n")
 build = ["rch", "--no-self-healing", "exec", "--", "env", f"CARGO_TARGET_DIR={target}",
-         "cargo", "build", "--quiet", "--locked", "-p", "fquarry-ledger", "--example", "exchange_round_trip"]
-process, duration = execute("build-exchange-example", build)
+         "cargo", "build", "--quiet", "--locked", "-p", "fquarry-ledger", "--example", "exchange_round_trip", "--example", "journal_round_trip"]
+process, duration = execute("build-ledger-examples", build)
 errors = [] if process.returncode == 0 else [f"build exit {process.returncode}"]
-log("build-exchange-example", build, process, duration, {"exit_code": 0}, errors)
+log("build-ledger-examples", build, process, duration, {"exit_code": 0}, errors)
 if errors:
     print(f"BD-008: {errors[0]}; build log: {out / 'smoke_log.jsonl'}")
     raise SystemExit(8)
@@ -82,6 +82,66 @@ try:
 except (AssertionError, ValueError, KeyError, TypeError, OSError) as error:
     errors.append(str(error))
 log("exchange-round-trip", argv, process, duration, expected, errors)
-print(f"BD-008: {'matched persisted bytes and context' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
+if errors:
+    print(f"BD-008: {'; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
+    raise SystemExit(8)
+argv = [str(target / "debug/examples/journal_round_trip"), str(out / "journal-store")]
+process, duration = execute("journal-round-trip", argv)
+expected = {"stock_dry_short_tons": "40", "reserved_dry_short_tons": "0", "free_dry_short_tons": "40",
+            "entries": 3, "original_effects": 2, "tip_sequence": "2"}
+errors = []
+try:
+    assert process.returncode == 0, f"journal example exit {process.returncode}"
+    value = json.loads(process.stdout)
+    assert value["schema"] == "fquarry.example.journal-round-trip.v1" and value["synthetic"] is True, "journal synthetic schema"
+    assert value["surface"] == "standalone-example-not-a-registered-command", "journal example surface"
+    assert value["scope"] == "immutable-preparation-not-activated", "prepared journal scope"
+    assert value["status"] == "ok" and value["exit_code"] == 0 and value["refusal_code"] is None, "journal disposition"
+    assert value["opening_dry_short_tons"] == "100" and all(value[k] == v for k, v in expected.items()), "journal known answer"
+    assert all(value[k] is True for k in ["reopened", "alias_original_matched", "exact_retry_unchanged"]), "journal reopen and retries"
+    cursor, records = value["tip_digest"], []
+    objects = out / "journal-store/objects"
+    for sequence in [2, 1, 0]:
+        raw = (objects / cursor).read_bytes()
+        assert digest(raw) == cursor and raw[:6] == b"FQRY\x00\x01", "frame identity and header"
+        length = int.from_bytes(raw[6:14], "big")
+        assert len(raw) == length + 18, "frame exact length"
+        assert zlib.crc32(raw[:-4]) == int.from_bytes(raw[-4:], "big"), "independent frame CRC"
+        frame = json.loads(raw[14:-4])
+        assert raw[14:-4] == encoded(frame) and frame["schema"] == "fquarry.journal-frame.v1", "canonical frame"
+        assert frame["sequence"] == str(sequence) and frame["epoch"] == "1", "frame sequence and epoch"
+        assert frame["cell"] == "synthetic-company-001" and frame["cut"] == "synthetic-cut-001", "frame context"
+        assert frame["world"] == {"Sim": ["synthetic-run-001", "synthetic-world-001"]}, "frame world"
+        body = (objects / frame["body"]).read_bytes()
+        assert len(body) == int(frame["body_bytes"]) and digest(body) == frame["body"], "journal body integrity"
+        payload = json.loads(body)
+        assert body == encoded(payload) and payload["schema"] == "fquarry.journal-effect.v1", "canonical journal payload"
+        records.append((cursor, frame, payload))
+        if sequence:
+            assert frame["previous"]["kind"] == "head", "frame parent"
+            cursor = frame["previous"]["digest"]
+        else:
+            assert frame["previous"] == {"kind": "genesis"}, "explicit journal genesis"
+    stock, reserved, originals = 100, 0, []
+    for digest_value, frame, payload in reversed(records):
+        if payload["original"] is not None:
+            assert payload["original"] == originals[-1], "alias binds exact original receipt"
+            continue
+        semantic = json.loads(payload["semantics"])
+        assert semantic["unit"] == "dry-short-ton" and semantic["synthetic"] is True, "synthetic mass basis"
+        assert semantic["event"] == frame["identity"]["transition"], "authoritative event identity"
+        assert frame["disposition"] == "Committed" and semantic["quantity"] == "60", "original effect"
+        if frame["identity"]["phase"] == "Reserved":
+            reserved += 60
+        else:
+            assert frame["identity"]["phase"] == "Fulfilled", "fulfilment phase"
+            reserved -= 60
+            stock -= 60
+        originals.append({"frame": digest_value, "sequence": frame["sequence"], "disposition": "Committed"})
+    assert (stock, reserved, stock - reserved) == (40, 0, 40), "independent 100 minus 60 arithmetic"
+except (AssertionError, ValueError, KeyError, TypeError, OSError, IndexError) as error:
+    errors.append(str(error))
+log("journal-round-trip", argv, process, duration, expected, errors)
+print(f"BD-008: {'matched exchange and prepared journal bytes' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
 raise SystemExit(8 if errors else 0)
 PY

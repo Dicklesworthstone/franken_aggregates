@@ -9,6 +9,7 @@ publish.workspace = true
 blake3.workspace = true
 fquarry-core = { path = "../fquarry-core" }
 fquarry-wire = { path = "../fquarry-wire" }
+serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

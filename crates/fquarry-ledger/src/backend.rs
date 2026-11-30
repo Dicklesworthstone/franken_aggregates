@@ -45,6 +45,15 @@ impl LocalFs {
         }
     }
 
+    pub(crate) fn has_body(&self, digest: &WireDigest) -> Result<bool, CasError> {
+        let path = self.namespace("objects")?.join(digest.as_str());
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(CasError::io("inspect journal object", error)),
+        }
+    }
+
     pub(crate) fn read_body(&self, digest: &WireDigest, limit: usize) -> Result<Vec<u8>, CasError> {
         self.read("objects", digest, limit)
     }

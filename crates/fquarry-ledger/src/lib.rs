@@ -1,12 +1,16 @@
 #![forbid(unsafe_code)]
-//! Immutable, context-bound local artifact storage (BD-008's CAS slice).
+//! Immutable artifacts, effect identity and prepared journals (BD-008).
 //!
 //! A successful put acknowledges synced immutable files and namespaces. It is not
-//! a journal disposition, a mutable authority head, or a qualified durable business
-//! commit. See CONTRACT.md for the storage and access admission boundary.
+//! a mutable authority head or a qualified durable business commit. Journal replay
+//! verifies a selected immutable prefix; prepared tips still need a fenced
+//! publisher. See CONTRACT.md for storage and access admission boundaries.
 
 mod backend;
 pub mod cas;
+pub mod effect;
+pub mod frame;
+pub mod journal;
 
 use std::fmt;
 use std::io;
