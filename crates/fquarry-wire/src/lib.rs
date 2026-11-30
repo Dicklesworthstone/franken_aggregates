@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
-//! `fquarry-wire` — leaf wire interchange crate for FrankenAggregates (WP-02 / BD-003, BD-017).
+//! `fquarry-wire` — leaf wire interchange crate (BD-003, BD-008, BD-017).
 //!
 //! Owns `FMT-ENV-1` (`envelope`), `NoClaimFlags` (`noclaim`), `FMT-FAINTENT-1` v1
 //! (`fa_intent`), the exact decimal-string & reduced-ratio codec (`exact`), the
 //! strict bounded JSON / RFC 8785 JCS / `SignedJsonPayload` preimage codec (`canonical`),
 //! and the hash-linked e2e step-log writer and offline checker (`steplog`, BD-017).
+//! `exchange` owns the context-bound `FMT-EXCHANGE-1` manifest DTO and canonical decoder.
 //!
 //! Boundary (§12.4, §36.4):
 //! - Depends solely on `std`, `serde`, `serde_json`, and `blake3` (no `fquarry-core`,
@@ -15,6 +16,7 @@
 pub mod canonical;
 pub mod envelope;
 pub mod exact;
+pub mod exchange;
 pub mod fa_intent;
 pub mod noclaim;
 pub mod steplog;

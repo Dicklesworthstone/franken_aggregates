@@ -11,6 +11,7 @@ members = [
     "crates/xtask",
     "crates/fquarry-wire",
     "crates/fquarry-core",
+    "crates/fquarry-ledger",
     "crates/fquarry-runtime",
 ]
 exclude = [

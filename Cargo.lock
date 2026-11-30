@@ -588,6 +588,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fquarry-ledger"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "fquarry-core",
+ "fquarry-wire",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fquarry-runtime"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,262 @@
+//! Local immutable-file mechanics. No mutable head, authority fence or effect index.
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+use fquarry_wire::WireDigest;
+
+use crate::CasError;
+
+static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+pub(crate) struct LocalFs {
+    root: PathBuf,
+}
+
+impl LocalFs {
+    pub(crate) fn open(root: &Path) -> Result<Self, CasError> {
+        make_directory(root)?;
+        let root =
+            fs::canonicalize(root).map_err(|e| CasError::io("resolve store directory", e))?;
+        for name in ["objects", "exchanges"] {
+            let path = root.join(name);
+            make_directory(&path)?;
+            sync_directory(&path)?;
+        }
+        sync_directory(&root)?;
+        if let Some(parent) = root.parent() {
+            sync_directory(parent)?;
+        }
+        Ok(Self { root })
+    }
+
+    pub(crate) fn has_manifest(&self, digest: &WireDigest) -> Result<bool, CasError> {
+        let path = self.namespace("exchanges")?.join(digest.as_str());
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(CasError::io("inspect exchange manifest", error)),
+        }
+    }
+
+    pub(crate) fn read_body(&self, digest: &WireDigest, limit: usize) -> Result<Vec<u8>, CasError> {
+        self.read("objects", digest, limit)
+    }
+
+    pub(crate) fn read_manifest(
+        &self,
+        digest: &WireDigest,
+        limit: usize,
+    ) -> Result<Vec<u8>, CasError> {
+        self.read("exchanges", digest, limit)
+    }
+
+    pub(crate) fn publish_body(
+        &self,
+        digest: &WireDigest,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<(), CasError> {
+        self.publish("objects", digest, bytes, limit)
+    }
+
+    pub(crate) fn publish_manifest(
+        &self,
+        digest: &WireDigest,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<(), CasError> {
+        self.publish("exchanges", digest, bytes, limit)
+    }
+
+    fn namespace(&self, name: &str) -> Result<PathBuf, CasError> {
+        check_directory(&self.root)?;
+        let path = self.root.join(name);
+        check_directory(&path)?;
+        Ok(path)
+    }
+
+    fn read(
+        &self,
+        namespace: &str,
+        digest: &WireDigest,
+        limit: usize,
+    ) -> Result<Vec<u8>, CasError> {
+        let path = self.namespace(namespace)?.join(digest.as_str());
+        Ok(read_bounded(&path, limit)?.1)
+    }
+
+    fn publish(
+        &self,
+        namespace: &str,
+        digest: &WireDigest,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<(), CasError> {
+        if bytes.len() > limit {
+            return Err(CasError::BudgetExceeded("object exceeds its byte budget"));
+        }
+        let directory = self.namespace(namespace)?;
+        let destination = directory.join(digest.as_str());
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => {
+                verify_and_sync(&destination, bytes, limit)?;
+                return sync_directory(&directory);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CasError::io("inspect immutable destination", error)),
+        }
+
+        let (stage, mut file) = create_stage(&directory, digest)?;
+        file.write_all(bytes)
+            .map_err(|e| CasError::io("write staged artifact", e))?;
+        file.sync_all()
+            .map_err(|e| CasError::io("sync staged artifact", e))?;
+        drop(file);
+
+        // A hard link atomically installs the final name without replacing any
+        // existing object. Both names are in one directory on the same filesystem.
+        match fs::hard_link(&stage.0, &destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(CasError::io("promote immutable artifact", error)),
+        }
+        // The competing writer's object, or a prior interrupted put, must contain
+        // the exact expected bytes. Never overwrite or repair a corrupt object.
+        verify_and_sync(&destination, bytes, limit)?;
+        drop(stage);
+        sync_directory(&directory)
+    }
+}
+
+/// Only an owned staging filename is cleaned up; final names are never removed.
+struct StagedFile(PathBuf);
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        // Cleanup is best effort. A crash or cleanup failure may leave a staging
+        // name, which readers ignore; it is never treated as a published artifact.
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn create_stage(directory: &Path, digest: &WireDigest) -> Result<(StagedFile, File), CasError> {
+    for _ in 0..128 {
+        let sequence = STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!(
+            ".{}.{}.{}.part",
+            digest.as_str(),
+            std::process::id(),
+            sequence
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.open(&path) {
+            Ok(file) => return Ok((StagedFile(path), file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(CasError::io("create staged artifact", error)),
+        }
+    }
+    Err(CasError::InvalidConfiguration(
+        "staging filename attempts exhausted",
+    ))
+}
+
+fn verify_and_sync(path: &Path, expected: &[u8], limit: usize) -> Result<(), CasError> {
+    let (file, actual) = read_bounded(path, limit)?;
+    if actual != expected {
+        return Err(CasError::Integrity(
+            "existing immutable artifact differs from expected bytes",
+        ));
+    }
+    file.sync_all()
+        .map_err(|e| CasError::io("sync immutable artifact", e))
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Result<(File, Vec<u8>), CasError> {
+    let metadata = fs::symlink_metadata(path).map_err(read_error)?;
+    if !metadata.file_type().is_file() {
+        return Err(CasError::Integrity("storage entry is not a regular file"));
+    }
+    let mut file = File::open(path).map_err(read_error)?;
+    let metadata = file
+        .metadata()
+        .map_err(|e| CasError::io("inspect open artifact", e))?;
+    if !metadata.is_file() {
+        return Err(CasError::Integrity(
+            "open storage entry is not a regular file",
+        ));
+    }
+    let limit_u64 = u64::try_from(limit)
+        .ok()
+        .and_then(|value| value.checked_add(1))
+        .ok_or(CasError::InvalidConfiguration(
+            "read budget cannot be represented",
+        ))?;
+    if metadata.len() >= limit_u64 {
+        return Err(CasError::BudgetExceeded(
+            "stored artifact exceeds its byte budget",
+        ));
+    }
+    // The size check precedes allocation. take also bounds a file that grows after
+    // metadata was read; a hostile writer still lies outside the custody profile.
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    Read::by_ref(&mut file)
+        .take(limit_u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| CasError::io("read immutable artifact", e))?;
+    if bytes.len() > limit {
+        return Err(CasError::BudgetExceeded(
+            "stored artifact grew beyond its byte budget",
+        ));
+    }
+    Ok((file, bytes))
+}
+
+fn read_error(error: io::Error) -> CasError {
+    if error.kind() == io::ErrorKind::NotFound {
+        CasError::Integrity("referenced immutable artifact is missing")
+    } else {
+        CasError::io("read immutable artifact", error)
+    }
+}
+
+fn make_directory(path: &Path) -> Result<(), CasError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => return check_directory(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(CasError::io("inspect storage directory", error)),
+    }
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    match builder.create(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => check_directory(path),
+        Err(error) => Err(CasError::io("create storage directory", error)),
+    }
+}
+
+fn check_directory(path: &Path) -> Result<(), CasError> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|e| CasError::io("inspect storage directory", e))?;
+    if !metadata.file_type().is_dir() {
+        return Err(CasError::Integrity("storage namespace is not a directory"));
+    }
+    Ok(())
+}
+
+fn sync_directory(path: &Path) -> Result<(), CasError> {
+    check_directory(path)?;
+    File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| CasError::io("sync storage namespace", e))
+}

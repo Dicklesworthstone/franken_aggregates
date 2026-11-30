@@ -1,6 +1,6 @@
 # CONTRACT — `fquarry-wire` (`crates/fquarry-wire`)
 
-Status: BD-003 committed (`43509b9`), BD-017 `steplog` added (WP-02, M0). Not `Implemented` in the plan §0.4 sense until GATE-SURF-02 and GATE-VERIFY-01 carry independent `fquarry-verify` `Pass` verdicts at BD-024/BD-068.
+Status: BD-003 committed (`43509b9`), BD-017 `steplog` and BD-008 `exchange` added (M0). Not `Implemented` in the plan §0.4 sense until the applicable gates carry independent verification receipts.
 
 ## Purpose and Dependency Boundary
 
@@ -11,7 +11,7 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
   or any other local workspace crate (`G-SCOPE-1`, §36.4).
 - **Production dependencies (BD-003 + BD-017):** `std`, the `serde` family (`serde`, `serde_json`),
   and audited `blake3` (added by BD-017 solely for `fquarry-wire::steplog` hash links, §12.4 DESIGN).
-  (`BD-008` later adds `fquarry-wire::exchange`.)
+  BD-008 adds `fquarry-wire::exchange` without adding dependencies or storage effects.
 - **Preimage-only signing boundary (§12.4 DESIGN):** `SignedJsonPayload<T>` builds canonical RFC 8785
   JCS UTF-8 bytes and protocol-domain-tagged signing preimages (`be_u64(tag.len()) || tag || jcs_bytes`)
   and carries signatures only as opaque metadata. This crate NEVER signs or verifies cryptographic
@@ -29,6 +29,7 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 | `envelope` | `FMT-ENV-1` (`fquarry.envelope.v1`) | `Envelope<T>`, `RefusalView`, `NextAction`, `ExitCode` (`0`, `2..=9`; never `1`), `Status`, `WorldRef`, `WireDigest`, G-ENV-1 status/exit & companion-field validation |
 | `fa_intent` | `FMT-FAINTENT-1` v1 (§39.4) | `FaIntentEnvelope` and `PostSlotKey` wire DTOs with `world`/`site` wire projections and decimal-string exact counters (`generation`) |
 | `steplog` | §40.3, ADR-VERIFY-05/06 (BD-017) | Hash-linked JSONL `StepRecord` (10 BD-001.01 snake_case fields + `seq` + `prev`), `StepRoster`, `StepLogWriter`, offline `check_log` + `LogDefect` (exit 8 on defect), and bootstrap field-name parity check |
+| `exchange` | `FMT-EXCHANGE-1` (`fquarry.exchange.v1`, BD-008) | Context-bound `ExchangeManifest`, explicit `ExpectedParent`, `BodyEncoding`, and strict canonical manifest decoder |
 
 ## Inputs
 
@@ -89,6 +90,19 @@ Example envelopes may carry `FQUARRY-REF-492` and other Appendix I.3 codes purel
 - **Verifier independence (ADR-VERIFY-06):** `fquarry-verify` (BD-013) MUST NEVER link `check_log`.
   The independent verifier implements its own step-log verification against its own verifier-owned
   step roster (tested by GATE-SCOPE-01 negative control N12).
+
+## Exchange Manifest Contract (BD-008, §13.4)
+
+`ExchangeManifest` retains schema, exact decimal-string byte count (within u64), full body digest,
+purpose, evidence-cut reference, explicit parent, producer and source-access references. `body_encoding`
+distinguishes opaque original bytes from already canonical JSON. The codec checks identifiers, version,
+required fields and budgets without resolving sources or performing I/O.
+
+`decode_exchange_manifest` requires both canonical JSON and exact equality with the validated DTO's
+canonical reserialization. Positional arrays and alternate unit-variant payloads cannot give one manifest
+multiple content addresses. Storage consumers separately verify the body's hash/length and compare every
+context field against an independently supplied expectation. The local CAS and its filesystem controls
+live in `fquarry-ledger`; this codec supplies neither access authorization nor a durability receipt.
 
 ## What `fquarry-wire` Does Not Claim (§12.6)
 
