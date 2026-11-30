@@ -1,6 +1,6 @@
 # fquarry-core — pure domain foundations
 
-DESIGN: WP-02 / BD-004 and BD-005, ADR-CORE-01–03, plan §§9.1–9.6 and 25.4. This M0 package is admitted by
+DESIGN: WP-02 / BD-004–006, ADR-CORE-01–03 and ADR-CLAIM-01–03, plan §§8–9 and 25.4. This M0 package is admitted by
 `registries/scope.toml`. It owns domain values and pure checked operations; it performs no I/O or business
 effects and has no runtime dependency.
 
@@ -108,3 +108,47 @@ and `AggTime` sequence cannot change an exogenous counter identity.
 These are validated descriptors, not an RNG, Philox mapping, compute-budget charging engine or admitted
 parallel implementation. Referenced receipts require resolution by runtime admission. BD-004 and its
 independent gate remain open until their complete acceptance evidence exists.
+
+## Checked mass claims and absence
+
+`ClaimScope` binds exact world identity, measurand, family/operator or rule/comparator, method edition,
+support, evidence cut, counted flow and physical basis. `PopulationManifest::resolve` verifies canonical
+member content against the expected digest supplied by the evidence reader. It rejects empty populations,
+duplicate activity and self-superseding revisions. Activity identifiers must already be resolved business
+identities at the cut; arbitrary document/permit labels cannot establish disjoint activity.
+
+`QuantityClaim::numeric` accepts nonnegative exact mass with a resolved population. `without_value` keeps
+unknown, unobservable, conflicted, stale, suppressed, inapplicable, indeterminate or absence states without a
+dummy quantity. Claims have private content and no unchecked deserialization or direct serialization path.
+`aggregate_quantities` requires compatible scope, grain and basis and disjoint counted activity. Overlapping
+revisions refuse with 101 (exit 3). Missing or censored operands refuse the complete numeric sum with 201
+(exit 3), stale/conflicted operands with 203 (exit 6), and suppressed operands with 307 (exit 7). Physical and
+arithmetic failures retain 102/104. A complete sum never silently drops an unavailable input.
+
+All parents, ancestry and restrictions survive aggregation, including an observed zero contribution. The
+evidence classes have no universal ordering: measured/derived inputs produce Derived, identical other
+classes retain their class, and incomparable mixtures conservatively produce Assertion. A recipe can only
+constrain that result. `project_at_cut` checks the requested scope and resolved cut/world and derives its
+instant from that cut. Without all required grants, the projection is opaque Redacted: no identity, amount,
+evidence class or absence details. Publisher suppression remains withheld even with grants.
+For an authorized projection, partial/unknown cut completeness refuses with 309 (exit 4), and an unknown
+knowledge cutoff refuses with 205 (exit 8). A partial source roster cannot become an apparently complete sum.
+
+A2 requires a digest-resolved search record with matching scope, coverage/effort references, positive exact
+effort and unit, sensitivity in (0,1], and a nonempty half-open validity interval. Outside the interval its
+effective treatment is A1. A0/A1/A4 contribute no likelihood. A3 retains a native-basis censored interval
+`[lower, upper)` and threshold reference, never an exact zero. Invalid witness content/digests refuse with
+234 (exit 8). Historical claims are immutable; a later cut requires a new resolved projection.
+
+The claim controls independently specify 25 + 25 = 50 st, a linked replacement giving 23 + 25 = 48 st,
+and refusal of the original-plus-replacement 73-st double count. They cover all twelve world/family pairs,
+every scope/basis axis, all evidence-class pairs, missing states, confidentiality through nested sums,
+observed zero, A2 expiry, A3 censorship, digest mutation, and input-order invariance.
+The synthetic `claim_rollup` example and `tests/e2e/bd-006.sh` execute the 50/48/revision-refusal workflow,
+opaque suppression and cut-bound A2 expiry through the production API.
+
+The caller authenticates sources, expected digests, recipe admission and grants and selects temporally
+eligible records. Cut-bound projection does not replace `EvidenceCut::eligibility`. This slice has no global
+revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, cancellation
+proofs, joint uncertainty root, DecisionClaim, authority schema, claim storage or registered CLI. BD-006 and
+GATE-CLAIM-01 remain open; these operations do not supply independent verification or operational authority.

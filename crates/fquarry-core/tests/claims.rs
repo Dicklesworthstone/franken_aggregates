@@ -1,0 +1,775 @@
+//! Synthetic, independently stated claim known answers from plan §8.7. These
+//! exercise production operations; they are not an independent gate receipt.
+
+use std::collections::BTreeSet;
+
+use fquarry_core::contract::*;
+use fquarry_core::ids::*;
+use fquarry_core::money::ExactRatio;
+use fquarry_core::time::{
+    AvailabilityBound, CutCompleteness, EvidenceCut, EvidenceCutFields, HalfOpenInterval,
+};
+use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
+use fquarry_wire::WireDigest;
+use fquarry_wire::exact::PosixNanos;
+use proptest::prelude::*;
+
+fn scope() -> ClaimScope {
+    let world = WorldRef::Sim(
+        SimRunId::new("run-1").unwrap(),
+        SimWorldId::new("world-1").unwrap(),
+    );
+    ClaimScope {
+        cut: cut(&world, 15).id().clone(),
+        world,
+        measurand: MeasurandId::new("net-custody-mass").unwrap(),
+        family: MeasurandFamily::World {
+            operator: ObservationOperatorId::new("scale-v1").unwrap(),
+        },
+        method_edition: MethodEditionId::new("net-weight-method-v1").unwrap(),
+        support: SupportId::new("gate-1:hour-1").unwrap(),
+        counted_flow: CountedFlowId::new("external-shipped-flow").unwrap(),
+        basis: QtyBasis {
+            unit: TonUnit::Short,
+            state: MassState::AsWeighedWet,
+            denominator: TonDenominator::ShippedExternal,
+        },
+    }
+}
+fn cut(world: &WorldRef, valid_at: i128) -> EvidenceCut {
+    EvidenceCut::new(EvidenceCutFields {
+        world: world.clone(),
+        valid_at: PosixNanos(valid_at),
+        known_at: AvailabilityBound::Witnessed {
+            at: PosixNanos(40),
+            witness: WitnessRef::new("known-at-witness").unwrap(),
+        },
+        recorded_head: WireDigest::parse_hex(&"1".repeat(64)).unwrap(),
+        calendar: SiteCalendarId::new("calendar-v1").unwrap(),
+        source_cut: WireDigest::parse_hex(&"2".repeat(64)).unwrap(),
+        completeness: CutCompleteness::Verified {
+            witness: WitnessRef::new("coverage-witness").unwrap(),
+        },
+    })
+    .unwrap()
+}
+fn qty(value: i128, scope: &ClaimScope) -> Qty {
+    Qty::with_basis(ExactRatio::from_integer(value), scope.basis)
+}
+fn member(activity: &str, revision: &str) -> CountedMember {
+    CountedMember {
+        activity: CountedActivityId::new(activity).unwrap(),
+        revision: RevisionId::new(revision).unwrap(),
+        supersedes: None,
+    }
+}
+fn evidence(record: &str, class: EvidenceClass) -> SourceEvidence {
+    SourceEvidence {
+        record: SourceRecordId::new(record).unwrap(),
+        class,
+        restrictions: BTreeSet::new(),
+    }
+}
+fn numeric(
+    s: &ClaimScope,
+    amount: i128,
+    members: Vec<CountedMember>,
+    source: SourceEvidence,
+) -> QuantityClaim {
+    let manifest = PopulationManifest {
+        scope: s.clone(),
+        grain: PopulationGrain::CustodyEvent,
+        members,
+    };
+    let hash = manifest.digest().unwrap();
+    QuantityClaim::numeric(
+        s.clone(),
+        qty(amount, s),
+        manifest.resolve(&hash).unwrap(),
+        source,
+        ValueState::Known,
+    )
+    .unwrap()
+}
+fn ticket(s: &ClaimScope, amount: i128, name: &str) -> QuantityClaim {
+    numeric(
+        s,
+        amount,
+        vec![member(name, "v1")],
+        evidence(name, EvidenceClass::Measured),
+    )
+}
+fn recipe(s: &ClaimScope) -> SumRecipe {
+    SumRecipe {
+        id: DerivationRecipeId::new("sum-disjoint-mass-v1").unwrap(),
+        scope: s.clone(),
+        evidence_ceiling: EvidenceClass::Derived,
+    }
+}
+fn amount(claim: &QuantityClaim) -> i128 {
+    amount_at(claim, &cut(&claim.scope().world, 15))
+}
+fn amount_at(claim: &QuantityClaim, at_cut: &EvidenceCut) -> i128 {
+    let projection = claim
+        .project_at_cut(claim.scope(), at_cut, claim.restrictions())
+        .unwrap();
+    let ratio = projection.value.unwrap().amount();
+    assert_eq!(ratio.den(), 1);
+    ratio.num()
+}
+fn assert_refusal(error: ClaimError, code: &str, exit: u8) {
+    assert_eq!(error.code(), code);
+    assert_eq!(error.exit_code(), exit);
+}
+
+#[test]
+fn counted_activity_known_answers_fifty_forty_eight_and_no_seventy_three() {
+    let first = scope();
+    let a = ticket(&first, 25, "custody-A");
+    let b = ticket(&first, 25, "custody-B");
+    assert_eq!(
+        amount(&aggregate_quantities(&recipe(&first), &[&a, &b]).unwrap()),
+        50
+    );
+
+    let mut later = first.clone();
+    let later_cut = cut(&later.world, 16);
+    later.cut = later_cut.id().clone();
+    let mut replacement = member("custody-A", "v2");
+    replacement.supersedes = Some(RevisionId::new("v1").unwrap());
+    let a2 = numeric(
+        &later,
+        23,
+        vec![replacement],
+        evidence("corrected-ticket-A", EvidenceClass::Measured),
+    );
+    let b2 = ticket(&later, 25, "custody-B");
+    assert_eq!(
+        amount_at(
+            &aggregate_quantities(&recipe(&later), &[&a2, &b2]).unwrap(),
+            &later_cut
+        ),
+        48
+    );
+
+    // A source trying to include both revisions at the same cut is inconsistent,
+    // even when different documents or permits label them differently.
+    let original_at_later_cut = numeric(
+        &later,
+        25,
+        vec![member("custody-A", "v1")],
+        evidence("old-ticket-under-another-permit", EvidenceClass::Measured),
+    );
+    assert_refusal(
+        aggregate_quantities(&recipe(&later), &[&original_at_later_cut, &a2, &b2]).unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    assert_refusal(
+        aggregate_quantities(&recipe(&first), &[&a, &a]).unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    assert_refusal(
+        aggregate_quantities(&recipe(&later), &[&a, &b2]).unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+}
+
+#[test]
+fn every_world_family_combination_has_a_positive_sum_and_distinct_identity() {
+    let worlds = [
+        scope().world,
+        WorldRef::Replay(LedgerCutRef::new("replay-1").unwrap()),
+        WorldRef::Shadow(
+            TenantId::new("tenant-1").unwrap(),
+            DataGrantId::new("grant-1").unwrap(),
+        ),
+        WorldRef::Reality(PublicCutRef::new("public-1").unwrap()),
+    ];
+    let families = [
+        scope().family,
+        MeasurandFamily::Contract {
+            rule: RuleEditionId::new("pay-rule-v1").unwrap(),
+        },
+        MeasurandFamily::Counterfactual {
+            comparator: ComparisonSpecId::new("extra-shift-v1").unwrap(),
+        },
+    ];
+    let mut ids = BTreeSet::new();
+    for world in worlds {
+        for family in &families {
+            let s = ClaimScope {
+                world: world.clone(),
+                cut: cut(&world, 15).id().clone(),
+                family: family.clone(),
+                ..scope()
+            };
+            let a = ticket(&s, 2, "custody-A");
+            let b = ticket(&s, 3, "custody-B");
+            let sum = aggregate_quantities(&recipe(&s), &[&a, &b]).unwrap();
+            assert_eq!(amount(&sum), 5);
+            ids.insert(sum.id().clone());
+        }
+    }
+    assert_eq!(ids.len(), 12);
+}
+
+#[test]
+fn incompatible_scope_axes_and_basis_never_combine() {
+    let s = scope();
+    let a = ticket(&s, 25, "A");
+    let mut variants = Vec::new();
+    let mut v = s.clone();
+    v.world = WorldRef::Sim(
+        SimRunId::new("other-run").unwrap(),
+        SimWorldId::new("world-1").unwrap(),
+    );
+    variants.push(v);
+    let mut v = s.clone();
+    v.world = WorldRef::Reality(PublicCutRef::new("public-1").unwrap());
+    variants.push(v);
+    let mut v = s.clone();
+    v.family = MeasurandFamily::World {
+        operator: ObservationOperatorId::new("scale-v2").unwrap(),
+    };
+    variants.push(v);
+    let mut v = s.clone();
+    v.family = MeasurandFamily::Contract {
+        rule: RuleEditionId::new("rule-1").unwrap(),
+    };
+    variants.push(v);
+    let mut v = s.clone();
+    v.measurand = MeasurandId::new("gross-custody-mass").unwrap();
+    variants.push(v);
+    let mut v = s.clone();
+    v.method_edition = MethodEditionId::new("net-weight-method-v2").unwrap();
+    variants.push(v);
+    let mut v = s.clone();
+    v.support = SupportId::new("other-gate").unwrap();
+    variants.push(v);
+    let mut v = s.clone();
+    v.cut = EvidenceCutId::new("other-cut").unwrap();
+    variants.push(v);
+    let mut v = s.clone();
+    v.counted_flow = CountedFlowId::new("other-flow").unwrap();
+    variants.push(v);
+    for changed in variants {
+        let b = ticket(&changed, 25, "B");
+        assert_refusal(
+            aggregate_quantities(&recipe(&s), &[&a, &b]).unwrap_err(),
+            FQUARRY_REF_101,
+            3,
+        );
+        assert_refusal(
+            a.project_at_cut(&changed, &cut(&changed.world, 15), &BTreeSet::new())
+                .unwrap_err(),
+            FQUARRY_REF_101,
+            3,
+        );
+    }
+    let mut bases = Vec::new();
+    let mut basis = s.basis;
+    basis.unit = TonUnit::Metric;
+    bases.push(basis);
+    let mut basis = s.basis;
+    basis.state = MassState::OvenDry;
+    bases.push(basis);
+    let mut basis = s.basis;
+    basis.denominator = TonDenominator::SaleableProduced;
+    bases.push(basis);
+    for basis in bases {
+        let changed = ClaimScope { basis, ..s.clone() };
+        let b = ticket(&changed, 25, "B");
+        assert_refusal(
+            aggregate_quantities(&recipe(&s), &[&a, &b]).unwrap_err(),
+            "FQUARRY-REF-102",
+            3,
+        );
+    }
+}
+
+#[test]
+fn evidence_never_promotes_and_all_ancestry_and_restrictions_survive() {
+    let s = scope();
+    let classes = [
+        EvidenceClass::Measured,
+        EvidenceClass::Derived,
+        EvidenceClass::ModelledCalibrated,
+        EvidenceClass::ModelledUncalibrated,
+        EvidenceClass::Transferred,
+        EvidenceClass::Elicited,
+        EvidenceClass::Assumed,
+        EvidenceClass::Assertion,
+    ];
+    for (i, class_a) in classes.iter().enumerate() {
+        for (j, class_b) in classes.iter().enumerate() {
+            let a = numeric(&s, 1, vec![member("A", "v1")], evidence("A", *class_a));
+            let b = numeric(&s, 2, vec![member("B", "v1")], evidence("B", *class_b));
+            let sum = aggregate_quantities(&recipe(&s), &[&a, &b]).unwrap();
+            let expected = if i < 2 && j < 2 {
+                EvidenceClass::Derived
+            } else if i == j {
+                *class_a
+            } else {
+                EvidenceClass::Assertion
+            };
+            assert_eq!(sum.evidence_class(), expected);
+        }
+    }
+    let restricted = RestrictionId::new("tenant-confidential").unwrap();
+    let a = ticket(&s, 25, "A");
+    let mut source = evidence("restricted-explicit-zero", EvidenceClass::Assumed);
+    source.restrictions.insert(restricted.clone());
+    let zero = numeric(&s, 0, vec![member("zero-activity", "v1")], source);
+    let first = aggregate_quantities(&recipe(&s), &[&a, &zero]).unwrap();
+    let b = ticket(&s, 5, "B");
+    let second = aggregate_quantities(&recipe(&s), &[&first, &b]).unwrap();
+    assert_eq!(amount(&second), 30);
+    assert_eq!(second.evidence_class(), EvidenceClass::Assertion);
+    for original in [&a, &zero, &first, &b] {
+        assert!(second.ancestry().contains(original.id()));
+    }
+    assert!(second.restrictions().contains(&restricted));
+    let hidden = second
+        .project_at_cut(&s, &cut(&s.world, 15), &BTreeSet::new())
+        .unwrap();
+    assert_eq!(hidden.state, KnowledgeState::Redacted);
+    assert!(
+        hidden.id.is_none()
+            && hidden.value.is_none()
+            && hidden.evidence.is_none()
+            && hidden.absence.is_none()
+    );
+    assert!(
+        !serde_json::to_string(&hidden)
+            .unwrap()
+            .contains(second.id().as_str())
+    );
+    let mut stricter = recipe(&s);
+    stricter.evidence_ceiling = EvidenceClass::Assertion;
+    assert_eq!(
+        aggregate_quantities(&stricter, &[&a, &b])
+            .unwrap()
+            .evidence_class(),
+        EvidenceClass::Assertion
+    );
+}
+
+#[test]
+fn missing_suppressed_and_conflicted_records_are_never_zero_or_silently_omitted() {
+    let s = scope();
+    assert_eq!(amount(&ticket(&s, 0, "reported-zero")), 0);
+    let cases = [
+        (
+            MissingValue::Unknown,
+            KnowledgeState::Unknown,
+            FQUARRY_REF_201,
+            3,
+        ),
+        (
+            MissingValue::NotObservable,
+            KnowledgeState::NotObservable,
+            FQUARRY_REF_201,
+            3,
+        ),
+        (
+            MissingValue::Conflicted,
+            KnowledgeState::Conflicted,
+            FQUARRY_REF_203,
+            6,
+        ),
+        (
+            MissingValue::Stale,
+            KnowledgeState::Stale,
+            FQUARRY_REF_203,
+            6,
+        ),
+        (
+            MissingValue::Suppressed,
+            KnowledgeState::Redacted,
+            FQUARRY_REF_307,
+            7,
+        ),
+        (
+            MissingValue::NotApplicable,
+            KnowledgeState::NotApplicable,
+            FQUARRY_REF_201,
+            3,
+        ),
+        (
+            MissingValue::Indeterminate,
+            KnowledgeState::Indeterminate,
+            FQUARRY_REF_201,
+            3,
+        ),
+    ];
+    let a = ticket(&s, 25, "A");
+    for (missing, state, code, exit) in cases {
+        let claim = QuantityClaim::without_value(
+            s.clone(),
+            missing,
+            evidence("missing-source", EvidenceClass::Assertion),
+        )
+        .unwrap();
+        let view = claim
+            .project_at_cut(&s, &cut(&s.world, 15), &BTreeSet::new())
+            .unwrap();
+        assert!(view.value.is_none());
+        assert_eq!(view.state, state);
+        assert_refusal(
+            aggregate_quantities(&recipe(&s), &[&a, &claim]).unwrap_err(),
+            code,
+            exit,
+        );
+    }
+    assert_refusal(
+        aggregate_quantities(&recipe(&s), &[]).unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    let huge = ticket(&s, i128::MAX, "huge");
+    let one = ticket(&s, 1, "one");
+    assert_refusal(
+        aggregate_quantities(&recipe(&s), &[&huge, &one]).unwrap_err(),
+        "FQUARRY-REF-104",
+        3,
+    );
+}
+
+fn search(s: &ClaimScope) -> SearchRecord {
+    SearchRecord {
+        scope: s.clone(),
+        coverage_record: SourceRecordId::new("coverage-1").unwrap(),
+        effort_record: SourceRecordId::new("effort-1").unwrap(),
+        effort: ExactRatio::from_integer(12),
+        effort_unit: UnitId::new("observation-hours").unwrap(),
+        sensitivity: ExactRatio::new(4, 5).unwrap(),
+        valid: HalfOpenInterval::new(PosixNanos(10), PosixNanos(20)).unwrap(),
+    }
+}
+
+#[test]
+fn absence_a0_a1_a4_have_no_likelihood_and_a2_needs_resolved_current_search() {
+    let s = scope();
+    for class in [AbsenceClass::A0, AbsenceClass::A1, AbsenceClass::A4] {
+        let absence = AbsenceRecord::uninformative(s.clone(), class).unwrap();
+        assert_eq!(
+            absence.treatment_at(PosixNanos(15)),
+            AbsenceTreatment::NoLikelihood {
+                effective_class: class
+            }
+        );
+        let claim = QuantityClaim::without_value(
+            s.clone(),
+            MissingValue::absence(absence),
+            evidence("search-result", EvidenceClass::Measured),
+        )
+        .unwrap();
+        let view = claim
+            .project_at_cut(&s, &cut(&s.world, 15), &BTreeSet::new())
+            .unwrap();
+        assert!(view.value.is_none());
+        assert_eq!(
+            view.state,
+            if class == AbsenceClass::A4 {
+                KnowledgeState::Unknown
+            } else {
+                KnowledgeState::NotObservable
+            }
+        );
+    }
+    for class in [AbsenceClass::A2, AbsenceClass::A3] {
+        assert_refusal(
+            AbsenceRecord::uninformative(s.clone(), class).unwrap_err(),
+            FQUARRY_REF_234,
+            8,
+        );
+    }
+    let original_record = search(&s);
+    let original_digest = original_record.digest().unwrap();
+    let original_absence = AbsenceRecord::sensitive_nondetection(
+        s.clone(),
+        original_record.resolve(&original_digest).unwrap(),
+    )
+    .unwrap();
+    let original_claim = QuantityClaim::without_value(
+        s.clone(),
+        MissingValue::absence(original_absence),
+        evidence("nondetection", EvidenceClass::Measured),
+    )
+    .unwrap();
+    for at in [9, 10, 15, 19, 20, 30] {
+        let query_cut = cut(&s.world, at);
+        let query_scope = ClaimScope {
+            cut: query_cut.id().clone(),
+            ..s.clone()
+        };
+        let record = search(&query_scope);
+        let expected = record.digest().unwrap();
+        let absence = AbsenceRecord::sensitive_nondetection(
+            query_scope.clone(),
+            record.resolve(&expected).unwrap(),
+        )
+        .unwrap();
+        let claim = QuantityClaim::without_value(
+            query_scope.clone(),
+            MissingValue::absence(absence),
+            evidence("nondetection", EvidenceClass::Measured),
+        )
+        .unwrap();
+        let view = claim
+            .project_at_cut(&query_scope, &query_cut, &BTreeSet::new())
+            .unwrap();
+        assert!(view.value.is_none());
+        if (10..20).contains(&at) {
+            assert!(
+                matches!(view.absence, Some(AbsenceTreatment::ConditionalNegative { effort, sensitivity, .. })
+                if effort == ExactRatio::from_integer(12) && sensitivity == ExactRatio::new(4, 5).unwrap())
+            );
+        } else {
+            assert_eq!(view.state, KnowledgeState::NotObservable);
+            assert_eq!(
+                view.absence,
+                Some(AbsenceTreatment::NoLikelihood {
+                    effective_class: AbsenceClass::A1
+                })
+            );
+        }
+    }
+    // Re-evaluating a source at a later cut does not mutate its historical claim.
+    assert!(matches!(
+        original_claim
+            .project_at_cut(&s, &cut(&s.world, 15), &BTreeSet::new())
+            .unwrap()
+            .absence,
+        Some(AbsenceTreatment::ConditionalNegative { .. })
+    ));
+    assert_refusal(
+        original_claim
+            .project_at_cut(&s, &cut(&s.world, 30), &BTreeSet::new())
+            .unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    assert_refusal(
+        aggregate_quantities(&recipe(&s), &[&original_claim]).unwrap_err(),
+        FQUARRY_REF_201,
+        3,
+    );
+}
+
+#[test]
+fn bad_search_effort_sensitivity_digest_and_scope_never_admit_a2() {
+    let s = scope();
+    for effort in [0, -1] {
+        let mut invalid = search(&s);
+        invalid.effort = ExactRatio::from_integer(effort);
+        assert_refusal(invalid.digest().unwrap_err(), FQUARRY_REF_234, 8);
+    }
+    for sensitivity in [
+        ExactRatio::from_integer(0),
+        ExactRatio::new(101, 100).unwrap(),
+    ] {
+        let mut invalid = search(&s);
+        invalid.sensitivity = sensitivity;
+        assert_refusal(invalid.digest().unwrap_err(), FQUARRY_REF_234, 8);
+    }
+    let record = search(&s);
+    let expected = record.digest().unwrap();
+    let mut changed = record.clone();
+    changed.effort = ExactRatio::from_integer(13);
+    assert_refusal(changed.resolve(&expected).unwrap_err(), FQUARRY_REF_234, 8);
+    let mut changed_scope = s.clone();
+    changed_scope.support = SupportId::new("other-support").unwrap();
+    assert_refusal(
+        AbsenceRecord::sensitive_nondetection(changed_scope, record.resolve(&expected).unwrap())
+            .unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    let mut encoded = serde_json::to_value(search(&s)).unwrap();
+    encoded["valid"]["end"] = serde_json::json!("10");
+    assert!(serde_json::from_value::<SearchRecord>(encoded).is_err());
+}
+
+#[test]
+fn a3_retains_native_censored_interval_and_never_becomes_exact_zero() {
+    let s = scope();
+    let threshold = SourceRecordId::new("registered-threshold-v1").unwrap();
+    let absence =
+        AbsenceRecord::below_threshold(s.clone(), qty(1, &s), qty(5, &s), threshold.clone())
+            .unwrap();
+    let claim = QuantityClaim::without_value(
+        s.clone(),
+        MissingValue::absence(absence),
+        evidence("below-threshold-report", EvidenceClass::Measured),
+    )
+    .unwrap();
+    let view = claim
+        .project_at_cut(&s, &cut(&s.world, 15), &BTreeSet::new())
+        .unwrap();
+    assert!(view.value.is_none());
+    assert_eq!(view.state, KnowledgeState::Estimated);
+    assert_eq!(
+        view.absence,
+        Some(AbsenceTreatment::CensoredInterval {
+            lower: qty(1, &s),
+            upper: qty(5, &s),
+            threshold: threshold.clone()
+        })
+    );
+    for (lower, upper) in [(0, 0), (5, 1), (-1, 5)] {
+        assert_refusal(
+            AbsenceRecord::below_threshold(
+                s.clone(),
+                qty(lower, &s),
+                qty(upper, &s),
+                threshold.clone(),
+            )
+            .unwrap_err(),
+            FQUARRY_REF_234,
+            8,
+        );
+    }
+    let mut different = s.clone();
+    different.basis.state = MassState::OvenDry;
+    assert_refusal(
+        AbsenceRecord::below_threshold(s.clone(), qty(0, &s), qty(5, &different), threshold)
+            .unwrap_err(),
+        "FQUARRY-REF-102",
+        3,
+    );
+}
+
+#[test]
+fn population_resolution_checks_bytes_identity_revision_and_scope() {
+    let s = scope();
+    let manifest = PopulationManifest {
+        scope: s.clone(),
+        grain: PopulationGrain::CustodyEvent,
+        members: vec![member("B", "v1"), member("A", "v1")],
+    };
+    let expected = manifest.digest().unwrap();
+    let resolved = manifest.clone().resolve(&expected).unwrap();
+    assert_eq!(resolved.members()[0].activity.as_str(), "A");
+    assert_eq!(resolved.members_digest(), &expected);
+    let mut reordered = manifest.clone();
+    reordered.members.reverse();
+    assert_eq!(reordered.digest().unwrap(), expected);
+    let mut changed = manifest.clone();
+    changed.members[0].revision = RevisionId::new("v2").unwrap();
+    assert_refusal(changed.resolve(&expected).unwrap_err(), FQUARRY_REF_234, 8);
+    let mut duplicate = manifest.clone();
+    duplicate.members.push(member("A", "v2"));
+    assert_refusal(duplicate.digest().unwrap_err(), FQUARRY_REF_101, 3);
+    let mut cyclic = manifest.clone();
+    cyclic.members[0].supersedes = Some(RevisionId::new("v1").unwrap());
+    assert_refusal(cyclic.digest().unwrap_err(), FQUARRY_REF_234, 8);
+    let mut empty = manifest.clone();
+    empty.members.clear();
+    assert_refusal(empty.digest().unwrap_err(), FQUARRY_REF_101, 3);
+    let mut changed_scope = s.clone();
+    changed_scope.cut = EvidenceCutId::new("later-cut").unwrap();
+    assert_refusal(
+        QuantityClaim::numeric(
+            changed_scope,
+            qty(50, &s),
+            resolved,
+            evidence("report", EvidenceClass::Measured),
+            ValueState::Known,
+        )
+        .unwrap_err(),
+        FQUARRY_REF_101,
+        3,
+    );
+    assert!(serde_json::from_str::<ObservationOperatorId>("\"\"").is_err());
+    assert!(serde_json::from_str::<CountedActivityId>("\"activity with spaces\"").is_err());
+    assert!(
+        manifest
+            .resolve(&WireDigest::parse_hex(&"0".repeat(64)).unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn complete_numeric_projection_requires_complete_coverage_and_known_cutoff() {
+    let s = scope();
+    let admitted_cut = cut(&s.world, 15);
+    for completeness in [
+        CutCompleteness::Partial {
+            gaps: GapSetRef::new("missing-source-roster").unwrap(),
+        },
+        CutCompleteness::Unknown,
+    ] {
+        let mut fields = admitted_cut.fields().clone();
+        fields.completeness = completeness;
+        let incomplete = EvidenceCut::new(fields).unwrap();
+        let scoped = ClaimScope {
+            cut: incomplete.id().clone(),
+            ..s.clone()
+        };
+        let a = ticket(&scoped, 25, "A");
+        let b = ticket(&scoped, 25, "B");
+        let sum = aggregate_quantities(&recipe(&scoped), &[&a, &b]).unwrap();
+        assert_refusal(
+            sum.project_at_cut(&scoped, &incomplete, &BTreeSet::new())
+                .unwrap_err(),
+            "FQUARRY-REF-309",
+            4,
+        );
+    }
+
+    let mut fields = admitted_cut.fields().clone();
+    fields.known_at = AvailabilityBound::Unknown;
+    let unknown = EvidenceCut::new(fields).unwrap();
+    let scoped = ClaimScope {
+        cut: unknown.id().clone(),
+        ..s.clone()
+    };
+    let claim = ticket(&scoped, 25, "A");
+    assert_refusal(
+        claim
+            .project_at_cut(&scoped, &unknown, &BTreeSet::new())
+            .unwrap_err(),
+        "FQUARRY-REF-205",
+        8,
+    );
+
+    let mut source = evidence("restricted-source", EvidenceClass::Measured);
+    source
+        .restrictions
+        .insert(RestrictionId::new("tenant-only").unwrap());
+    let restricted = numeric(&s, 25, vec![member("B", "v1")], source);
+    // Authorization remains first: an inaccessible object reveals no mismatch,
+    // unknown-cutoff error, ID, quantity, evidence class or absence detail.
+    let hidden = restricted
+        .project_at_cut(&scoped, &unknown, &BTreeSet::new())
+        .unwrap();
+    assert_eq!(
+        hidden,
+        QuantityProjection {
+            id: None,
+            value: None,
+            state: KnowledgeState::Redacted,
+            evidence: None,
+            absence: None
+        }
+    );
+}
+
+proptest! {
+    #[test]
+    fn sums_and_claim_identity_are_invariant_to_input_order(values in prop::collection::vec(0i128..1_000_000, 1..32)) {
+        let s = scope();
+        let claims: Vec<_> = values.iter().enumerate().map(|(i, value)| ticket(&s, *value, &format!("activity-{i}"))).collect();
+        let forward: Vec<_> = claims.iter().collect();
+        let reverse: Vec<_> = claims.iter().rev().collect();
+        let left = aggregate_quantities(&recipe(&s), &forward).unwrap();
+        let right = aggregate_quantities(&recipe(&s), &reverse).unwrap();
+        prop_assert_eq!(amount(&left), values.iter().sum::<i128>());
+        prop_assert_eq!(left.id(), right.id());
+        prop_assert_eq!(&left, &right);
+    }
+}
