@@ -19,7 +19,6 @@ pub struct XtaskCommandSpec {
 /// Canonical allowlist of active `xtask` subcommands at the current tree state.
 ///
 /// Later beads add their own subcommands here when implemented:
-/// - `check-stack-use` (BD-001.02)
 /// - `gen-verbs` (BD-002)
 /// - `e2e-log` (BD-017)
 /// - `check-rider` (BD-019.01)
@@ -31,6 +30,13 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         consumer: "BD-001, BD-067, BD-064, verification-runner",
         gate: "GATE-SCOPE-01",
         kill_criterion: "Retire only if superseded by an admitted verifier-native scope checker with parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "check-stack-use",
+        owner: "WP-01/BD-001.02",
+        consumer: "BD-001, BD-066, BD-057, BD-067, verification-runner",
+        gate: "GATE-STACK-USE-01",
+        kill_criterion: "Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts.",
     },
     XtaskCommandSpec {
         name: "forecast-day1",

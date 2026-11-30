@@ -1,0 +1,42 @@
+schema_version = "fquarry.stack_lock.v1"
+
+[[records]]
+consumer = "fquarry-runtime"
+posture = "Consume"
+closure = "main"
+source_digest = "d8463f62b30e774a34cdda652b0ce09c21489263be675a018328b69910fe0558"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "asupersync =0.7.0 slim-runtime-profile + process (default-features=false)"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#asupersync"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Bounded std supervisor"
+kill_ref = "KILL-SUB-RUNTIME"
+
+[[records]]
+consumer = "fquarry-tally"
+posture = "Lift"
+closure = "main"
+source_digest = "62fc96fe81e9f3070eeccf33a46334869e9066a54182701b29943966960797ec"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "short commit prefix forbidden by INV-SUB-4"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/franken_mining.git"
+commit_or_version = "f3134cb2"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "HEAD"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned algorithms"

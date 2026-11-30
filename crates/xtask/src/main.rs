@@ -22,6 +22,11 @@ use xtask::scope::{
     NEXT_ACTION_SCOPE_DIVERGENCE, REFUSAL_CLI_USAGE, REFUSAL_SCOPE_DIVERGENCE, ScopeCheckOptions,
     TargetTriple, run_scope_check,
 };
+use xtask::stack_use::{
+    CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED, REFUSAL_STACK_USE_FAILED,
+    StackCheckOptions, build_candidate_receipt_with_options, parse_candidate_build_status,
+    run_all_stack_negative_controls, run_stack_negative_control, run_stack_use_check,
+};
 
 #[derive(Serialize)]
 struct CliRefusalEnvelope<'a> {
@@ -76,6 +81,7 @@ fn run() -> i32 {
 
     match subcmd {
         "check-allowlist" => run_check_allowlist_cmd(&args[1..]),
+        "check-stack-use" => run_check_stack_use_cmd(&args[1..]),
         "forecast-day1" => xtask::forecast_day1::run_cli(&args[1..]),
         other => {
             emit_refusal(
@@ -350,7 +356,296 @@ fn run_check_allowlist_cmd(args: &[String]) -> i32 {
     report.exit_code
 }
 
+fn run_check_stack_use_cmd(args: &[String]) -> i32 {
+    let env_map: BTreeMap<String, String> = env::vars().collect();
+    let default_target = env_map
+        .get("FQUARRY_TARGET")
+        .cloned()
+        .unwrap_or_else(|| "x86_64-unknown-linux-gnu".to_string());
+    let mut opts =
+        StackCheckOptions::for_repo(PathBuf::from("."), TargetTriple(default_target), env_map);
+    let mut explicit_lock_path: Option<PathBuf> = None;
+    let mut output_path: Option<PathBuf> = None;
+    let mut controls_dir = PathBuf::from("crates/xtask/tests/fixtures/stack_use_controls");
+    let mut single_control: Option<String> = None;
+    let mut run_controls = false;
+    let mut candidate_receipt = false;
+    let mut build_status_raw: Option<String> = None;
+
+    let mut idx = 0usize;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--help" | "-h" => {
+                print_help();
+                return EXIT_OK;
+            }
+            "--root" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--root`");
+                };
+                opts.root = PathBuf::from(val);
+                idx += 2;
+            }
+            "--lock" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--lock`");
+                };
+                explicit_lock_path = Some(PathBuf::from(val));
+                idx += 2;
+            }
+            "--target" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--target`");
+                };
+                opts.target = TargetTriple(val.clone());
+                idx += 2;
+            }
+            "--runner-kind" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--runner-kind`");
+                };
+                opts.runner_kind_raw = val.clone();
+                idx += 2;
+            }
+            "--runner-host" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--runner-host`");
+                };
+                opts.runner_host = val.clone();
+                idx += 2;
+            }
+            "--metadata-json" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--metadata-json`");
+                };
+                opts.metadata_json_path = Some(PathBuf::from(val));
+                idx += 2;
+            }
+            "--controls-dir" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--controls-dir`");
+                };
+                controls_dir = PathBuf::from(val);
+                idx += 2;
+            }
+            "--control" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--control`");
+                };
+                single_control = Some(val.clone());
+                idx += 2;
+            }
+            "--run-controls" => {
+                run_controls = true;
+                idx += 1;
+            }
+            "--candidate-receipt" => {
+                candidate_receipt = true;
+                idx += 1;
+            }
+            "--build-status" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--build-status`");
+                };
+                build_status_raw = Some(val.clone());
+                idx += 2;
+            }
+            "--allow-fallback-nightly" => {
+                opts.allow_fallback_nightly = true;
+                idx += 1;
+            }
+            "--output" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--output`");
+                };
+                output_path = Some(PathBuf::from(val));
+                idx += 2;
+            }
+            unknown => {
+                return usage_error(&format!("unknown flag `{unknown}` for `check-stack-use`"));
+            }
+        }
+    }
+
+    opts.lock_path = explicit_lock_path.unwrap_or_else(|| opts.root.join("franken-stack.lock"));
+
+    if run_controls {
+        return match run_all_stack_negative_controls(&opts.root, &controls_dir) {
+            Ok(controls) => {
+                let all_passed = controls.iter().all(|c| c.passed);
+                #[derive(Serialize)]
+                struct StackControlSuiteOutput {
+                    all_passed: bool,
+                    controls: Vec<xtask::stack_use::StackNegativeControlExecution>,
+                }
+                let out = StackControlSuiteOutput {
+                    all_passed,
+                    controls,
+                };
+                let json = match to_canonical_json_string(&out) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        emit_refusal(
+                            REFUSAL_STACK_USE_FAILED,
+                            EXIT_VERIFY_FAILURE,
+                            e,
+                            NEXT_ACTION_STACK_USE_FAILED,
+                        );
+                        return EXIT_VERIFY_FAILURE;
+                    }
+                };
+                if let Err(code) = write_optional_file_with_refusal(
+                    output_path.as_ref(),
+                    &json,
+                    REFUSAL_STACK_USE_FAILED,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                ) {
+                    return code;
+                }
+                println!("{json}");
+                if all_passed {
+                    EXIT_OK
+                } else {
+                    EXIT_VERIFY_FAILURE
+                }
+            }
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    e,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                EXIT_VERIFY_FAILURE
+            }
+        };
+    }
+
+    if let Some(cid) = single_control {
+        return match run_stack_negative_control(&opts.root, &controls_dir, &cid) {
+            Ok(exec) => {
+                let json = match to_canonical_json_string(&exec) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        emit_refusal(
+                            REFUSAL_STACK_USE_FAILED,
+                            EXIT_VERIFY_FAILURE,
+                            e,
+                            NEXT_ACTION_STACK_USE_FAILED,
+                        );
+                        return EXIT_VERIFY_FAILURE;
+                    }
+                };
+                if let Err(code) = write_optional_file_with_refusal(
+                    output_path.as_ref(),
+                    &json,
+                    REFUSAL_STACK_USE_FAILED,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                ) {
+                    return code;
+                }
+                println!("{json}");
+                exec.report.exit_code
+            }
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    e,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                EXIT_VERIFY_FAILURE
+            }
+        };
+    }
+
+    if candidate_receipt {
+        let status = match build_status_raw.as_deref() {
+            Some(raw) => match parse_candidate_build_status(raw) {
+                Ok(s) => s,
+                Err(e) => return usage_error(&e),
+            },
+            None => CandidateBuildStatus::PendingRunnerBuild {
+                why: "candidate receipt generated without `--build-status`".to_string(),
+            },
+        };
+        return match build_candidate_receipt_with_options(&opts, status) {
+            Ok(receipt) => {
+                let json = match to_canonical_json_string(&receipt) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        emit_refusal(
+                            REFUSAL_STACK_USE_FAILED,
+                            EXIT_VERIFY_FAILURE,
+                            e,
+                            NEXT_ACTION_STACK_USE_FAILED,
+                        );
+                        return EXIT_VERIFY_FAILURE;
+                    }
+                };
+                if let Err(code) = write_optional_file_with_refusal(
+                    output_path.as_ref(),
+                    &json,
+                    REFUSAL_STACK_USE_FAILED,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                ) {
+                    return code;
+                }
+                println!("{json}");
+                EXIT_OK
+            }
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    e,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                EXIT_VERIFY_FAILURE
+            }
+        };
+    }
+
+    let report = run_stack_use_check(&opts);
+    let json = match to_canonical_json_string(&report) {
+        Ok(j) => j,
+        Err(e) => {
+            emit_refusal(
+                REFUSAL_STACK_USE_FAILED,
+                EXIT_VERIFY_FAILURE,
+                e,
+                NEXT_ACTION_STACK_USE_FAILED,
+            );
+            return EXIT_VERIFY_FAILURE;
+        }
+    };
+    if let Err(code) = write_optional_file_with_refusal(
+        output_path.as_ref(),
+        &json,
+        REFUSAL_STACK_USE_FAILED,
+        NEXT_ACTION_STACK_USE_FAILED,
+    ) {
+        return code;
+    }
+    println!("{json}");
+    report.exit_code
+}
+
 fn write_optional_file(path: Option<&PathBuf>, content: &str) -> Result<(), i32> {
+    write_optional_file_with_refusal(
+        path,
+        content,
+        REFUSAL_SCOPE_DIVERGENCE,
+        NEXT_ACTION_SCOPE_DIVERGENCE,
+    )
+}
+
+fn write_optional_file_with_refusal(
+    path: Option<&PathBuf>,
+    content: &str,
+    refusal_code: &str,
+    next_action: &str,
+) -> Result<(), i32> {
     let Some(p) = path else {
         return Ok(());
     };
@@ -359,19 +654,19 @@ fn write_optional_file(path: Option<&PathBuf>, content: &str) -> Result<(), i32>
         && let Err(e) = fs::create_dir_all(parent)
     {
         emit_refusal(
-            REFUSAL_SCOPE_DIVERGENCE,
+            refusal_code,
             EXIT_VERIFY_FAILURE,
             format!("failed creating output parent `{}`: {e}", parent.display()),
-            NEXT_ACTION_SCOPE_DIVERGENCE,
+            next_action,
         );
         return Err(EXIT_VERIFY_FAILURE);
     }
     if let Err(e) = fs::write(p, content) {
         emit_refusal(
-            REFUSAL_SCOPE_DIVERGENCE,
+            refusal_code,
             EXIT_VERIFY_FAILURE,
             format!("failed writing `{}`: {e}", p.display()),
-            NEXT_ACTION_SCOPE_DIVERGENCE,
+            next_action,
         );
         return Err(EXIT_VERIFY_FAILURE);
     }
@@ -423,6 +718,16 @@ fn print_help() {
     );
     println!(
         "                        [--controls-dir <dir>] [--control <P1|N1..N12>] [--run-controls]"
+    );
+    println!("  xtask check-stack-use [--root <dir>] [--lock <path>] [--target <triple>]");
+    println!(
+        "                        [--runner-kind <rch|dsr>] [--runner-host <host>] [--metadata-json <path>]"
+    );
+    println!(
+        "                        [--candidate-receipt --build-status <succeeded|failed:...|pending:...>]"
+    );
+    println!(
+        "                        [--controls-dir <dir>] [--control <NC1..NC6>] [--run-controls] [--output <path>]"
     );
     println!(
         "  xtask forecast-day1   <check-lanes|freeze-roster|write-commitment|check-witness|record-disposition|seal-tape> [args...]"

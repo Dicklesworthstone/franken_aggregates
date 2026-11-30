@@ -1,0 +1,7 @@
+control_id = "NC4_unreachable_checked_pin"
+description = "Pin with no reachable remote locator and no archive_bundle digest falsely marked CheckedAtPinnedSource (INV-SUB-4)"
+expected_refusal = "FQUARRY-REF-530"
+expected_exit = 8
+expected_violation = "UnreachablePinMarkedChecked"
+lock_file = "lock.toml"
+graph_file = "graph.json"

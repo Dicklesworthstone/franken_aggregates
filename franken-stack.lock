@@ -1,0 +1,300 @@
+# FrankenAggregates M0 candidate substrate lock (plan §35.4, §35.7, Appendix F.1, BD-001.02).
+#
+# Rules enforced by `xtask check-stack-use` (G-SUB-1, FQUARRY-REF-530, exit 8):
+# - One `StackUseRecord` per M0 use; never short commits or HEAD-tracking refs (INV-SUB-4).
+# - Every M0 row carries `plan_evidence_bundle = None` (omitted until BD-057 assembles
+#   `PlanEvidenceBundle`) and `admission_witness = None` (BD-066 decides admission against
+#   the matching INT-AS-001 witness; nothing in this lock claims admission).
+# - `licence_digest` pins the exact BLAKE3-256 of the verified root `LICENSE` bytes
+#   (`MIT License (with OpenAI/Anthropic Rider)`, SHA-256 32a82e0a..., BLAKE3 1a54e768...).
+# - `franken_accounting @ 455fd0fd...` is absent from remote branches (`OPEN-PROG-3`), so it
+#   is honestly recorded as `NotReproducedHere` until BD-057 supplies its `archive_bundle`.
+
+schema_version = "fquarry.stack_lock.v1"
+
+# === Consume candidates (M0: asupersync Required; franken-kernel/evidence/decision & fsqlite Optional) ===
+
+[[records]]
+consumer = "fquarry-runtime"
+posture = "Consume"
+closure = "main"
+source_digest = "d8463f62b30e774a34cdda652b0ce09c21489263be675a018328b69910fe0558"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "asupersync =0.7.0 slim-runtime-profile + process (default-features=false); sole main runtime owner"
+call_site = "crates/fquarry-runtime/src/lib.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#asupersync"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Bounded std threads/sockets supervisor with owned obligation and recovery contract"
+kill_ref = "KILL-SUB-RUNTIME"
+
+[[records]]
+consumer = "fquarry-core"
+posture = "Consume"
+closure = "main"
+source_digest = "c00c21129a233e57bb932be97f2ef6969ced36ea2b4f4f420505ddea2f0a2df9"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken-kernel =0.7.0 admitted contract call site (E500)"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#franken-kernel"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned core contract types in fquarry-core::contract"
+
+[[records]]
+consumer = "fquarry-core"
+posture = "Consume"
+closure = "main"
+source_digest = "0e2867f72024b2bf84f1c03b9492e0e3ab13462c50fc31607290a99106d3a7bd"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken-evidence =0.7.0 candidate evidence ledger primitives (E500-E502)"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#franken-evidence"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned contract types in fquarry-core::contract"
+
+[[records]]
+consumer = "fquarry-core"
+posture = "Consume"
+closure = "main"
+source_digest = "16782d459fe24965b93f9c700a553906cfd5e07b3c5268e127aad7bb826ce48c"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken-decision =0.7.0 candidate decision-card contract primitives (E500-E502)"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#franken-decision"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned contract types in fquarry-core::contract"
+
+[[records]]
+consumer = "fquarry-ingest"
+posture = "Consume"
+closure = "ingest"
+source_digest = "fcecddb3da97f6e9f79dd2f4a77df8bd8f2d7d1d6ac35d912ea31a5567188c9b"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "fsqlite =0.5.1 isolated ingest staging only (never in main, INV-SUB-1)"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#fsqlite"
+commit_or_version = "=0.5.1"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "545c4ebfd84a3105f634f6ddeac1df51d03381a0"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "CAS and rebuildable local indexes"
+
+# === Lift, Data, Worker, Oracle and Pattern pins consumed by M0 beads & BD-057 (App. F.1) ===
+
+[[records]]
+consumer = "fquarry-materials"
+posture = "Lift"
+closure = "main"
+source_digest = "ae719b6cf6ec7489baa10344eb501360bf08eed8382b2bda13c7a88bd383a23f"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "FrankenSim audited leaf-file lifts (fs-ivl, fs_math::eft, fs-rand Philox); never linked (INV-P7)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/frankensim.git"
+commit_or_version = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Local cards and owned kernels"
+
+[[records]]
+consumer = "fquarry-oracles"
+posture = "Data"
+closure = "oracle"
+source_digest = "ae719b6cf6ec7489baa10344eb501360bf08eed8382b2bda13c7a88bd383a23f"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "FrankenSim seed matdb manifests and mineral cards (redistribution == permitted; Estimated ceiling)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/frankensim.git"
+commit_or_version = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Local cards and owned kernels"
+
+[[records]]
+consumer = "fquarry-oracles"
+posture = "Oracle"
+closure = "oracle"
+source_digest = "ae719b6cf6ec7489baa10344eb501360bf08eed8382b2bda13c7a88bd383a23f"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "FrankenSim xtask matdb-pack verification-runner parity oracle (never linked)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/frankensim.git"
+commit_or_version = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Local cards and owned kernels"
+
+[[records]]
+consumer = "fquarry-runtime::fa_bridge"
+posture = "Worker"
+closure = "main"
+source_digest = "8741b1e683c5cf2abedde249117e19beb31b88112f8b591f0aae63f993eec8d0"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken_accounting subprocess fa --json via FMT-FAINTENT-1 only (never linked, INV-P7)"
+targets = []
+
+[records.pin]
+locator = "local-unpushed://franken_accounting"
+commit_or_version = "455fd0fd5f3a4b512f54685e96249924362e4385"
+
+[records.pin.evidence_status.NotReproducedHere]
+why = "OPEN-PROG-3: commit 455fd0fd5f3a4b512f54685e96249924362e4385 resolves locally in sibling repo with verified LICENSE BLAKE3 1a54e768..., but is absent from remote branches; awaiting BD-057 PlanEvidenceBundle archive_bundle"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Signed outbox and NotBookedInFA workpapers"
+kill_ref = "KILL-FA-BRIDGE"
+
+[[records]]
+consumer = "fquarry-tally"
+posture = "Lift"
+closure = "main"
+source_digest = "62fc96fe81e9f3070eeccf33a46334869e9066a54182701b29943966960797ec"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken_mining audited reconciliation, flow and certificate lifts (App. F.1)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/franken_mining.git"
+commit_or_version = "f3134cb295a874e7118b36f50a57fecc2605e91e"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "f3134cb295a874e7118b36f50a57fecc2605e91e"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned reconciliation and flow algorithms"
+
+[[records]]
+consumer = "fquarry-core"
+posture = "Pattern"
+closure = "main"
+source_digest = "62fc96fe81e9f3070eeccf33a46334869e9066a54182701b29943966960797ec"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken_mining architecture, exit-code and test-precedent pattern reference (§7, App. F.1)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/franken_mining.git"
+commit_or_version = "f3134cb295a874e7118b36f50a57fecc2605e91e"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "f3134cb295a874e7118b36f50a57fecc2605e91e"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned architecture and test patterns"
+
+[[records]]
+consumer = "fquarry-oracles"
+posture = "Oracle"
+closure = "oracle"
+source_digest = "7454981ddb4f7917366c5e2b8ce71c261c039e61d4086922b175305b36407aee"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "frankenscipy =0.5.1 dev-only oracle closure (stats, linalg, spatial, interpolate, opt; nightly portable_simd isolated)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/frankenscipy.git"
+commit_or_version = "=0.5.1"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "3056a0dbf7649af593e1787547837eae1bd00edd"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned kernels and SciPy/HiGHS"
+
+[[records]]
+consumer = "fquarry-oracles"
+posture = "Oracle"
+closure = "oracle"
+source_digest = "e2c363fc7b29b451df4a4c3f2dc839e125ba6e925d8e9982a7384178f64085c1"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken_networkx =0.4.1 dev-only network oracle closure (ADJ R4)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/franken_networkx.git"
+commit_or_version = "=0.4.1"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "9b566128fc0feedc18b610b77cf5029d84f974fd"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned min-cost flow and NetworkX"
+
+[[records]]
+consumer = "fquarry-market"
+posture = "Lift"
+closure = "main"
+source_digest = "e2c363fc7b29b451df4a4c3f2dc839e125ba6e925d8e9982a7384178f64085c1"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "franken_networkx simplex lift at full commit 16d42659c99c5dca6112ca64de8dd6a3c0365a6f (App. F.1)"
+targets = []
+
+[records.pin]
+locator = "https://github.com/Dicklesworthstone/franken_networkx.git"
+commit_or_version = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f"
+
+[records.fallback]
+row_class = "Optional"
+fallback = "Owned min-cost flow"

@@ -1,0 +1,7 @@
+control_id = "NC1_transitive_sqlite"
+description = "Transitive dependency enables banned `sqlite` feature on `asupersync` in `main` (§35.4)"
+expected_refusal = "FQUARRY-REF-530"
+expected_exit = 8
+expected_violation = "BannedAsupersyncFeature"
+lock_file = "lock.toml"
+graph_file = "graph.json"

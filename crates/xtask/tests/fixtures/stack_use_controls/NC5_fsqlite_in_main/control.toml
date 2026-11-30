@@ -1,0 +1,7 @@
+control_id = "NC5_fsqlite_in_main"
+description = "An `fsqlite` dependency edge inside the `main` closure violates INV-SUB-1"
+expected_refusal = "FQUARRY-REF-530"
+expected_exit = 8
+expected_violation = "BannedStackEdge"
+lock_file = "lock.toml"
+graph_file = "graph.json"

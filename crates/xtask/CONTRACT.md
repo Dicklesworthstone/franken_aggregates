@@ -1,7 +1,7 @@
 # CONTRACT — `xtask` (`crates/xtask`)
 
-Status: scaffolded at BD-001.01 (WP-01, M0). Not `Implemented` in the plan §0.4 sense until GATE-SCOPE-01
-carries an independent `fquarry-verify` `Pass` verdict at BD-067/BD-068.
+Status: scaffolded at BD-001.01 / BD-001.02 (WP-01, M0). Not `Implemented` in the plan §0.4 sense until
+GATE-SCOPE-01 and GATE-STACK-USE-01 carry independent `fquarry-verify` `Pass` verdicts at BD-066/BD-067/BD-068.
 
 ## Purpose and Scope
 
@@ -18,10 +18,10 @@ Unregistered subcommands are refused with exit code 2 (`FQUARRY-REF-492`).
 | Subcommand | Owner | Consumer | Gate | Kill / Retirement Criterion |
 |---|---|---|---|---|
 | `check-allowlist` | BD-001.01 (WP-01) | BD-001, BD-067, BD-064, verification runner | GATE-SCOPE-01 | Retire only if superseded by an admitted verifier-native scope checker with parity receipts. |
+| `check-stack-use` | BD-001.02 (WP-01) | BD-001, BD-066, BD-057, BD-067, verification runner | GATE-STACK-USE-01 | Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts. |
 | `forecast-day1` | BD-048 (WP-09) | BD-048, BD-020, BD-068 | GATE-FCST-01 | Retire once `fquarry-ledger::forecast_registry` (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt. |
 
 Later beads add and register their own subcommands in `crates/xtask/src/allowlist.rs` and this table:
-- `check-stack-use` (BD-001.02)
 - `gen-verbs` (BD-002)
 - `e2e-log` (BD-017)
 - `check-rider` (BD-019.01)
@@ -97,3 +97,79 @@ Later beads add and register their own subcommands in `crates/xtask/src/allowlis
   (`KAT-AGG-17`), or operational skill (`GATE-GYM-*`).
 - A passing bootstrap check on an incomplete tree does not claim exact M0 membership (`--milestone M0` at
   BD-067 checks exact membership on the finished tree).
+
+---
+
+## Contract Section: `xtask check-stack-use`
+
+### Inputs
+
+- Repository root (`--root <path>`, default `.`) containing `franken-stack.lock` (or `--lock <path>`),
+  root `Cargo.toml`, `rust-toolchain.toml`, optional `Cargo.lock`, and `crates/fquarry-runtime`.
+- Graph resolution input:
+  - `--metadata-json <path>`: real `cargo metadata --format-version 1 --filter-platform <triple>` JSON
+    output for `--target <triple>` (`aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`); or
+  - Default offline workspace extraction from `Cargo.toml`/`Cargo.lock` (expanding `asupersync` v0.7.0
+    `slim-runtime-profile` to `runtime-core` + `native-runtime`, E508).
+- Runner & mode flags:
+  - `--runner-kind <rch|dsr|RchWorker|DsrHost>` and `--runner-host <host>` (binds `RunnerReceipt`,
+    never hosted CI, zero `.github/workflows` paths).
+  - `--candidate-receipt --build-status <succeeded|failed:<reason>|pending:<why>>`: assembles a
+    canonical `CandidateBuildReceipt` for `BD-066` with `admitted: false`, pairing `CleanBuildManifest`
+    and `TargetGraph` (fails closed with `FQUARRY-REF-530` if the stack check has any violation).
+  - `--control <NC1..NC6>` / `--controls-dir <path>` / `--run-controls`: executes one or all six frozen
+    `BD-001.02` negative controls (`NC1_transitive_sqlite`, `NC2_duplicate_asupersync`,
+    `NC3_short_or_head_commit`, `NC4_unreachable_checked_pin`, `NC5_fsqlite_in_main`,
+    `NC6_feature_union_digest_drift`).
+  - `--allow-fallback-nightly`: permits `nightly-2026-08-31` in `rust-toolchain.toml` per ADR-SUB-03
+    only when explicitly opted in.
+  - `--output <path>`: writes canonical UTF-8 JSON to disk in addition to stdout.
+
+### Outputs
+
+- Canonical UTF-8 JSON (RFC 8785 JCS key order, deterministic BLAKE3-256 digests) on stdout:
+  - On pass (exit `0`): `StackCheckReport` carrying `verdict: PassSelfVerified`, `admission_state`
+    (`CandidateOnly` while any `admission_witness` is `None`), `lock_digest`, `target_graphs`
+    (`TargetGraph` with `target`, `toolchain`, `runner`, `lock_digest`, `graph_digest`,
+    `runtime_package_ids`, `feature_union`, `feature_union_digest`, `exceptions`), and empty `violations`.
+  - In `--candidate-receipt` mode (exit `0`): `CandidateBuildReceipt` carrying `target`, `profile`,
+    `toolchain`, `runner` (with `clean_input_manifest = Some(digest(build_manifest))`), `build_manifest`
+    (with `runner.clean_input_manifest = None`), `target_graph`, `status`, and `admitted: false`.
+  - On violation (exit `8`): structured refusal carrying `FQUARRY-REF-530`, exit `8`, next action
+    `fquarry doctor --json`, and the typed `violations` list.
+  - On CLI usage error (exit `2`): structured refusal carrying `FQUARRY-REF-492`, exit `2`, next action
+    `fquarry robot-docs tour`.
+  - Exit code `1` is never emitted.
+
+### Invariants Enforced
+
+- **INV-SUB-1**: `main` carries zero `franken_accounting`/`fa`, linked `FrankenSim`, or `fsqlite` edges;
+  `frankensearch` and `frankengraphdb` are refused in every closure.
+- **INV-SUB-4**: every `StackUseRecord` carries a full 40-hex commit or exact `=X.Y.Z` pin (never a short
+  SHA or `HEAD`), an explicit §40.5 four-variant `EvidenceStatus` mirror (`CheckedAtPinnedSource`,
+  `ObservedWorkingTree`, `ReportedInCompanion`, `NotReproducedHere`; any other variant refused), and
+  pin reachability via a remote locator or `SourcePin.archive_bundle` before `CheckedAtPinnedSource` is
+  accepted. `plan_evidence_bundle` stays `None` until `BD-057`.
+- **INV-RT-1**: `main` resolves exactly one `asupersync` package ID per target; banned `asupersync`
+  features (`sqlite`, `service-protocols`, `simd-intrinsics`, `nightly-outcome-try`, `default`,
+  `full-runtime`, `ci-cross-platform`) are refused anywhere in the resolved `main` feature union.
+- **G-SUB-1**: `graph_digest` and `feature_union_digest` are pure canonical functions invariant under
+  manifest/node/feature reordering; recorded `TargetGraph` feature-union digests in `franken-stack.lock`
+  must match the resolved graph; runner identity must be `rch`/`dsr` with zero `.github/workflows` paths.
+
+### Refusals
+
+| Code | Exit | Trigger | Next Action |
+|---|---:|---|---|
+| `FQUARRY-REF-530` | 8 | Lock schema, pin reachability, feature union, duplicate runtime ID, banned edge, digest drift, or runner check fails | `fquarry doctor --json` |
+| `FQUARRY-REF-492` | 2 | Invalid CLI flags or unregistered `xtask` subcommand | `fquarry robot-docs tour` |
+
+### What `xtask check-stack-use` Does Not Claim
+
+- Produces candidate graph/build evidence and at most `PassSelfVerified` (`CandidateOnly` while
+  `admission_witness` is `None`); never claims `GATE-SUB-STABLE-01`, `GATE-STACK-USE-01`, or
+  `INT-AS-001` admission (`BD-066` decides admission after `BD-010`/`BD-011`).
+- Offline workspace extraction does not substitute for live native candidate builds on both
+  `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` through `rch`.
+- Does not verify `PlanEvidenceBundle` archive assembly (`BD-057` / `GATE-VERIFY-04`) or independent
+  verifier custody (`fquarry-verify`, `BD-013`).

@@ -1,0 +1,45 @@
+schema_version = "fquarry.stack_lock.v1"
+
+[[records]]
+consumer = "fquarry-runtime"
+posture = "Consume"
+closure = "main"
+source_digest = "d8463f62b30e774a34cdda652b0ce09c21489263be675a018328b69910fe0558"
+licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+use_scope = "asupersync =0.7.0 slim-runtime-profile + process (default-features=false)"
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#asupersync"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Bounded std supervisor"
+kill_ref = "KILL-SUB-RUNTIME"
+
+[[records.targets]]
+target = "x86_64-unknown-linux-gnu"
+lock_digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+graph_digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+runtime_package_ids = ["registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0"]
+feature_union_digest = "0000000000000000000000000000000000000000000000000000000000000000"
+exceptions = []
+
+[records.targets.toolchain]
+channel = "stable"
+digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+[records.targets.runner]
+kind = "RchWorker"
+host = "rch-stack-control-01"
+
+[records.targets.runner.toolchain]
+channel = "stable"
+digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+[records.targets.feature_union]
+asupersync = ["native-runtime", "process", "runtime-core", "slim-runtime-profile"]
+fquarry-runtime = []

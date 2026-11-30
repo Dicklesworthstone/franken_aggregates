@@ -1,0 +1,34 @@
+{
+  "closure": "main",
+  "target": "x86_64-unknown-linux-gnu",
+  "lock_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "nodes": [
+    {
+      "id": "path+local/fquarry-runtime@0.1.0",
+      "name": "fquarry-runtime",
+      "version": "0.1.0",
+      "source": null,
+      "features": [],
+      "dependencies": [
+        "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0",
+        "registry+https://github.com/rust-lang/crates.io-index#fsqlite@0.5.1"
+      ]
+    },
+    {
+      "id": "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0",
+      "name": "asupersync",
+      "version": "0.7.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "features": ["slim-runtime-profile", "process", "runtime-core", "native-runtime"],
+      "dependencies": []
+    },
+    {
+      "id": "registry+https://github.com/rust-lang/crates.io-index#fsqlite@0.5.1",
+      "name": "fsqlite",
+      "version": "0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "features": ["default"],
+      "dependencies": []
+    }
+  ]
+}

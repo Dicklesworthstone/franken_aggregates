@@ -1,0 +1,12 @@
+# Thin M0 candidate skeleton for `fquarry-runtime` (BD-001.02, plan §35.4, §35.7).
+# Publishes the exact pinned `asupersync =0.7.0` slim+process candidate dependency set
+# for BD-066 admission evaluation without claiming admission. BD-010 adds native `Cx` intake.
+[package]
+name = "fquarry-runtime"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }

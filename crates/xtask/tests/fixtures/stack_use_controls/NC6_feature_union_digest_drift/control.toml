@@ -1,0 +1,7 @@
+control_id = "NC6_feature_union_digest_drift"
+description = "Lock records a TargetGraph feature_union_digest that differs from the resolved graph"
+expected_refusal = "FQUARRY-REF-530"
+expected_exit = 8
+expected_violation = "FeatureUnionDigestDrift"
+lock_file = "lock.toml"
+graph_file = "graph.json"
