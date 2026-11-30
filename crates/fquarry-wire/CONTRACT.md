@@ -1,0 +1,77 @@
+# CONTRACT — `fquarry-wire` (`crates/fquarry-wire`)
+
+Status: scaffolded at BD-003 (WP-02, M0). Not `Implemented` in the plan §0.4 sense until GATE-SURF-02
+carries an independent `fquarry-verify` `Pass` verdict at BD-024/BD-068.
+
+## Purpose and Dependency Boundary
+
+`fquarry-wire` is the leaf interchange crate compiled from the same local source into all four Cargo
+closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
+
+- **No core or runtime edge:** `fquarry-wire` has ZERO dependency on `fquarry-core`, `fquarry-runtime`,
+  or any other local workspace crate (`G-SCOPE-1`, §36.4).
+- **Production dependencies at BD-003:** `std` and the `serde` family (`serde`, `serde_json`) only.
+  (`BD-017` later adds audited `blake3` for `fquarry-wire::steplog`; `BD-008` later adds
+  `fquarry-wire::exchange`.)
+- **Preimage-only signing boundary (§12.4 DESIGN):** `SignedJsonPayload<T>` builds canonical RFC 8785
+  JCS UTF-8 bytes and protocol-domain-tagged signing preimages (`be_u64(tag.len()) || tag || jcs_bytes`)
+  and carries signatures only as opaque metadata. This crate NEVER signs or verifies cryptographic
+  signatures; signing and verification live solely in `fquarry-sealer`, `fquarry-ledger`, and
+  `fquarry-verify`.
+- **Unsafe code:** `#![forbid(unsafe_code)]`.
+
+## Modules and Owned Contracts
+
+| Module | Format / Standard | Owns |
+|---|---|---|
+| `exact` | §12.4 decimal-string & ratio codec | `ExactI128`, `ExactU128`, `ExactRatio`, `PosixNanos`, `BoundedCounter` (`±(2^53-1)`), exact `gcd_u128` |
+| `canonical` | RFC 8259 / RFC 8785 JCS (§12.4) | `DecodeBudget` (§13.4 bounds), strict bounded JSON parser (rejects duplicate/escaped-duplicate keys at every nesting depth before building maps, rejects negative zero before canonicalization, rejects unpaired surrogates, preserves Unicode scalars), JCS UTF-8 serializer, `SignedJsonPayload<T>`, opaque signature metadata |
+| `noclaim` | ADR-SURF-02, L14, OPEN-SURF-1 | Zero-sized false-only `NoClaimFlags` (`size_of == 0`, no setter, no bool constructor), custom strict codec refusing `true`/missing/duplicate/non-bool values, and L14 literal-ban linter |
+| `envelope` | `FMT-ENV-1` (`fquarry.envelope.v1`) | `Envelope<T>`, `RefusalView`, `NextAction`, `ExitCode` (`0`, `2..=9`; never `1`), `Status`, `WorldRef`, `WireDigest`, G-ENV-1 status/exit & companion-field validation |
+| `fa_intent` | `FMT-FAINTENT-1` v1 (§39.4) | `FaIntentEnvelope` and `PostSlotKey` wire DTOs with `world`/`site` wire projections and decimal-string exact counters (`generation`) |
+
+## Inputs
+
+- Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
+  (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
+- Typed DTOs (`Envelope<T>`, `FaIntentEnvelope`, `PostSlotKey`, `SignedJsonPayload<T>`, `ExactI128`,
+  `ExactU128`, `ExactRatio`, `PosixNanos`, `NoClaimFlags`) constructed by producers.
+
+## Outputs
+
+- Strict validated DTOs and compact canonical RFC 8785 JCS UTF-8 byte vectors.
+- Domain-separated signing preimage bytes (`be_u64(tag.len()) || tag || jcs_bytes`) for external
+  signers/verifiers.
+- Typed `WireError` values carrying `FQUARRY-REF-491` (exit `8`) on every wire validation failure.
+
+## Invariants and Guards Enforced
+
+- **INV-SURF-1 / G-ENV-1 (§12.5):** Every admitted `Envelope<T>` satisfies `schema == "fquarry.envelope.v1"`,
+  valid `NoClaimFlags` (all required false-only flags present and `false`), valid `ExitCode` (`0` or
+  `2..=9`; `1` is unrepresentable), exact `Status`-to-`ExitCode` agreement (`CommittedSim` restricted to
+  `WorldRef::Sim`), and valid companion fields (`refusal` absent on exit `0`, present on refused exits,
+  non-empty `next_actions` on exit `9`).
+- **ADR-SURF-02 / Lesson L14:** `NoClaimFlags` is zero-sized (`size_of == 0`) with no setter or value
+  constructor; the six flag names appear as string literals solely inside `crates/fquarry-wire/src/noclaim.rs`.
+- **ADR-SURF-04 (§12.4):** Exact `i128`/`u128`/ratio/POSIX-ns integers travel strictly as canonical
+  base-10 strings; `ExactRatio` enforces `den > 0`, canonical `0/1`, and `gcd(|num|, den) == 1`;
+  duplicate keys (including escaped forms) at any nesting depth, unpaired surrogates, numeric negative
+  zero, unknown fields, and budget overflows fail before map construction.
+
+## Refusals
+
+| Code | Exit | Trigger | Next Action |
+|---|---:|---|---|
+| `FQUARRY-REF-491` | 8 | Wire validation failure: malformed JSON, duplicate key, negative zero, invalid decimal string or non-canonical ratio, bad timestamp, unknown field/version, invalid `NoClaimFlags`, exit `1`, status/exit mismatch, or budget exceeded | `fquarry robot-docs refusal FQUARRY-REF-491` |
+
+`FQUARRY-REF-492` (exit `2`, CLI usage) is NOT owned here; `BD-002` emits it and `BD-007` registers it.
+Example envelopes may carry `FQUARRY-REF-492` and other Appendix I.3 codes purely as envelope data.
+
+## What `fquarry-wire` Does Not Claim (§12.6)
+
+- A schema-valid envelope certifies its shape and disposition only.
+- Authority, mandates, evidence sufficiency, real-world clearance, cryptographic signature validity,
+  and receipt completeness are properties of their own verified contracts outside `fquarry-wire`.
+- All six no-claim flags render `false` unconditionally; no `fquarry-wire` payload ever authorizes
+  execution or asserts regulatory compliance, reserve disclosure, geotechnical sign-off, source
+  qualification, or competition-law clearance.

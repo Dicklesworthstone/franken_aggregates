@@ -18,7 +18,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$REPO_ROOT"
+cd "$REPO_ROOT" || exit 5
 
 CONTROLS_DIR="${CONTROLS_DIR:-crates/xtask/tests/scope_controls}"
 SMOKE_LOG_PATH="${SMOKE_LOG_PATH:-out/bd-001.01.smoke.jsonl}"
@@ -178,6 +178,8 @@ now_ms() {
 }
 
 P1_MANIFEST_DIGEST=""
+FAILURES_FILE="$WORKDIR/failures.txt"
+: > "$FAILURES_FILE"
 
 record_step() {
   local step_name="$1"
@@ -207,15 +209,17 @@ record_step() {
   local stdout_digest
   stdout_digest="$(blake3_file "$out_file")"
 
-  # Parse canonical JSON output, verify expectations, and append one §40.3 JSONL line.
+  # Parse canonical JSON output, record one §40.3 JSONL line, and keep going on mismatch
+  # so a single log captures every failing step with its report violations.
   local parsed_p1_manifest
-  parsed_p1_manifest="$(python3 - "$SMOKE_LOG_PATH" "$RUN_ID" "$step_name" "$cmd_str" "$argv_digest" \
-    "$actual_exit" "$expected_exit" "$expected_refusal" "$require_manifest_delta" \
+  parsed_p1_manifest="$(python3 - "$SMOKE_LOG_PATH" "$FAILURES_FILE" "$RUN_ID" "$step_name" "$cmd_str" \
+    "$argv_digest" "$actual_exit" "$expected_exit" "$expected_refusal" "$require_manifest_delta" \
     "$P1_MANIFEST_DIGEST" "$duration_ms" "$stdout_digest" "$out_file" "$err_file" <<'PY'
 import json, sys
 
 (
     smoke_log_path,
+    failures_file,
     run_id,
     step_name,
     cmd_str,
@@ -229,7 +233,7 @@ import json, sys
     stdout_digest,
     out_file,
     err_file,
-) = sys.argv[1:15]
+) = sys.argv[1:16]
 
 actual_exit = int(actual_exit_s)
 expected_exit = int(expected_exit_s)
@@ -237,18 +241,77 @@ duration_ms = int(duration_ms_s)
 
 raw = open(out_file, "r", encoding="utf-8").read().strip()
 err_text = open(err_file, "r", encoding="utf-8").read().strip()
-if not raw:
-    raise SystemExit(f"step `{step_name}` produced empty stdout (exit={actual_exit}, stderr={err_text})")
 
-doc = json.loads(raw)
-report = doc.get("report", doc)
+doc = {}
+parse_error = None
+if not raw:
+    parse_error = f"empty stdout (exit={actual_exit})"
+else:
+    try:
+        doc = json.loads(raw)
+    except Exception as exc:
+        parse_error = f"invalid JSON stdout: {exc}"
+
+report = doc.get("report", doc) if isinstance(doc, dict) else {}
+if not isinstance(report, dict):
+    report = {}
 observed_refusal = report.get("refusal_code")
-build_manifest_digest = doc.get("build_manifest_digest")
-scope_evidence_digest = doc.get("scope_evidence_digest")
-fixture_digest = doc.get("fixture_digest")
+build_manifest_digest = doc.get("build_manifest_digest") if isinstance(doc, dict) else None
+scope_evidence_digest = doc.get("scope_evidence_digest") if isinstance(doc, dict) else None
+fixture_digest = doc.get("fixture_digest") if isinstance(doc, dict) else None
 if fixture_digest is None:
     ev = report.get("evidence") or {}
-    fixture_digest = (ev.get("build_manifest") or {}).get("source_tree")
+    if isinstance(ev, dict):
+        bm = ev.get("build_manifest") or {}
+        if isinstance(bm, dict):
+            fixture_digest = bm.get("source_tree")
+
+exp_ref = None if expected_refusal == "NONE" else expected_refusal
+mismatches = []
+if parse_error:
+    mismatches.append(parse_error)
+if actual_exit == 1:
+    mismatches.append("emitted forbidden exit code 1")
+if actual_exit != expected_exit:
+    mismatches.append(f"exit mismatch: expected {expected_exit}, got {actual_exit}")
+if observed_refusal != exp_ref:
+    mismatches.append(f"refusal mismatch: expected {exp_ref!r}, got {observed_refusal!r}")
+if not build_manifest_digest or not scope_evidence_digest or not fixture_digest:
+    mismatches.append(
+        f"missing required digest(s): fixture={fixture_digest} manifest={build_manifest_digest} evidence={scope_evidence_digest}"
+    )
+if require_delta == "true":
+    if not p1_manifest_digest or build_manifest_digest == p1_manifest_digest:
+        mismatches.append(
+            f"did not change build_manifest_digest vs P1 ({p1_manifest_digest})"
+        )
+
+detail = {
+    "fixture_digest": fixture_digest,
+    "build_manifest_digest": build_manifest_digest,
+    "scope_evidence_digest": scope_evidence_digest,
+    "manifest_digest_changed_from_p1": doc.get("manifest_digest_changed_from_p1")
+    if isinstance(doc, dict)
+    else None,
+}
+
+if mismatches:
+    raw_violations = report.get("violations")
+    if isinstance(raw_violations, list):
+        detail["violations"] = [
+            {"kind": v.get("kind"), "detail": v.get("detail")}
+            for v in raw_violations
+            if isinstance(v, dict)
+        ]
+    else:
+        detail["violations"] = []
+    detail["mismatch_reasons"] = mismatches
+    if err_text:
+        detail["stderr"] = err_text[:2000]
+    with open(failures_file, "a", encoding="utf-8") as ff:
+        ff.write(
+            f"step `{step_name}` FAILED: {'; '.join(mismatches)} | violations={json.dumps(detail['violations'], sort_keys=True)}\n"
+        )
 
 record = {
     "run_id": run_id,
@@ -262,39 +325,13 @@ record = {
     "output_digests": {
         "stdout": stdout_digest,
     },
-    "detail": {
-        "fixture_digest": fixture_digest,
-        "build_manifest_digest": build_manifest_digest,
-        "scope_evidence_digest": scope_evidence_digest,
-        "manifest_digest_changed_from_p1": doc.get("manifest_digest_changed_from_p1"),
-    },
+    "detail": detail,
 }
 
 with open(smoke_log_path, "a", encoding="utf-8") as f:
     f.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
 
-if actual_exit == 1:
-    raise SystemExit(f"step `{step_name}` emitted forbidden exit code 1")
-if actual_exit != expected_exit:
-    raise SystemExit(
-        f"step `{step_name}` exit mismatch: expected {expected_exit}, got {actual_exit} (stderr={err_text})"
-    )
-exp_ref = None if expected_refusal == "NONE" else expected_refusal
-if observed_refusal != exp_ref:
-    raise SystemExit(
-        f"step `{step_name}` refusal mismatch: expected {exp_ref!r}, got {observed_refusal!r}"
-    )
-if not build_manifest_digest or not scope_evidence_digest or not fixture_digest:
-    raise SystemExit(
-        f"step `{step_name}` missing required digest(s): fixture={fixture_digest} manifest={build_manifest_digest} evidence={scope_evidence_digest}"
-    )
-if require_delta == "true":
-    if not p1_manifest_digest or build_manifest_digest == p1_manifest_digest:
-        raise SystemExit(
-            f"step `{step_name}` did not change build_manifest_digest vs P1 ({p1_manifest_digest})"
-        )
-
-if step_name == "positive-control":
+if step_name == "positive-control" and build_manifest_digest:
     print(build_manifest_digest)
 PY
 )"
@@ -324,9 +361,12 @@ for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
     check-allowlist --controls-dir "$CONTROLS_DIR" --control "N${n}" "${extra_args[@]}"
 done
 
-# Self-validate that all 14 preregistered steps were logged cleanly with §40.3 fields.
-python3 - "$SMOKE_LOG_PATH" <<'PY'
+# Self-validate that all 14 preregistered steps were logged cleanly with §40.3 fields,
+# and fail overall with exit 8 if any step mismatched expectations.
+python3 - "$SMOKE_LOG_PATH" "$FAILURES_FILE" <<'PY'
 import json, sys
+
+smoke_log_path, failures_file = sys.argv[1], sys.argv[2]
 
 expected_steps = [
     "check-tree",
@@ -346,24 +386,35 @@ required_keys = {
     "detail",
 }
 
-lines = [l for l in open(sys.argv[1], "r", encoding="utf-8").read().splitlines() if l.strip()]
+lines = [l for l in open(smoke_log_path, "r", encoding="utf-8").read().splitlines() if l.strip()]
 if len(lines) != len(expected_steps):
-    raise SystemExit(f"expected {len(expected_steps)} smoke-log records, found {len(lines)}")
+    sys.stderr.write(f"ERROR: expected {len(expected_steps)} smoke-log records, found {len(lines)}\n")
+    sys.exit(8)
 
 seen = []
+schema_errors = []
 for idx, line in enumerate(lines):
     obj = json.loads(line)
     missing = required_keys - set(obj.keys())
     if missing:
-        raise SystemExit(f"record {idx} missing §40.3 fields: {sorted(missing)}")
+        schema_errors.append(f"record {idx} missing §40.3 fields: {sorted(missing)}")
     detail = obj["detail"]
     for dk in ("fixture_digest", "build_manifest_digest", "scope_evidence_digest"):
         if not detail.get(dk):
-            raise SystemExit(f"record {idx} (`{obj['step']}`) missing detail.{dk}")
+            schema_errors.append(f"record {idx} (`{obj['step']}`) missing detail.{dk}")
     seen.append(obj["step"])
 
 if seen != expected_steps:
-    raise SystemExit(f"step order mismatch: expected {expected_steps}, got {seen}")
+    schema_errors.append(f"step order mismatch: expected {expected_steps}, got {seen}")
 
-print(f"OK: BD-001.01 standalone smoke log verified ({len(lines)}/14 steps) -> {sys.argv[1]}")
+failures = [l for l in open(failures_file, "r", encoding="utf-8").read().splitlines() if l.strip()]
+if schema_errors or failures:
+    for err in schema_errors:
+        sys.stderr.write(f"SCHEMA ERROR: {err}\n")
+    for fail in failures:
+        sys.stderr.write(f"STEP FAILURE: {fail}\n")
+    sys.stderr.write(f"FAIL: BD-001.01 smoke log has {len(failures)} step failure(s) and {len(schema_errors)} schema error(s) -> {smoke_log_path}\n")
+    sys.exit(8)
+
+print(f"OK: BD-001.01 standalone smoke log verified ({len(lines)}/14 steps) -> {smoke_log_path}")
 PY

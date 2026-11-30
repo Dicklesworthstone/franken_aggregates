@@ -1,0 +1,505 @@
+{
+  "exit_class_envelopes": [
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "doctor",
+      "world": "Reality",
+      "status": "Ok",
+      "exit": 0,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "complete"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": { "healthy": true },
+      "claims": [],
+      "effect": null,
+      "refusal": null,
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "action simulate",
+      "world": "Reality",
+      "status": "UsageRefused",
+      "exit": 2,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "complete"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-492",
+        "kind": "usage",
+        "why": "Unknown or unactivated verb `action simulate` at M0",
+        "evidence": [],
+        "scope": "public",
+        "reason": "unknown_verb",
+        "retry": "fix_input_and_retry",
+        "hint": "Inspect active M0 routes via robot-docs tour",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-492"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "robot-docs", "tour"],
+          "requires": "public_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "unit explain",
+      "world": "Sim",
+      "status": "DomainRefused",
+      "exit": 3,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "complete"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-102",
+        "kind": "domain_law",
+        "why": "Missing or unregistered quantity basis on ton input",
+        "evidence": ["claim-0001"],
+        "scope": "sim",
+        "reason": "missing_quantity_basis",
+        "retry": "fix_input_and_retry",
+        "hint": "Declare short_ton vs metric_tonne and moisture basis explicitly",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-102"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "unit", "explain", "--claim", "claim-0001"],
+          "requires": "scoped_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "forecast lanes",
+      "world": "Reality",
+      "status": "Degraded",
+      "exit": 4,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 50,
+        "completeness": "partial"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": { "lanes": ["RL-AGG-01", "RL-AGG-02", "RL-AGG-03", "RL-AGG-04", "RL-AGG-05"] },
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-223",
+        "kind": "evidence",
+        "why": "Forecast promotion information target not yet reached",
+        "evidence": ["RL-AGG-04"],
+        "scope": "public",
+        "reason": "information_target_pending",
+        "retry": "never_blind_retry",
+        "hint": "Inspect lane power targets with --show-power",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-223"
+      },
+      "warnings": [
+        {
+          "code": "FQUARRY-REF-223",
+          "summary": "RL-AGG-04 remains monitor-only pending information target"
+        }
+      ],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "forecast", "lanes", "--show-power"],
+          "requires": "public_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "ledger verify",
+      "world": "Sim",
+      "status": "FoundationIoFailed",
+      "exit": 5,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "unavailable"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-235",
+        "kind": "evidence",
+        "why": "Pre-publication storage barrier I/O failure with zero committed effect",
+        "evidence": ["journal-seg-0001"],
+        "scope": "sim",
+        "reason": "pre_publication_io_error",
+        "retry": "transient_after_backoff",
+        "hint": "Check storage durability health via doctor",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-235"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "doctor", "--json"],
+          "requires": "public_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "claim trace",
+      "world": "Replay",
+      "status": "ConflictOrStale",
+      "exit": 6,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 1200,
+        "completeness": "stale"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-203",
+        "kind": "evidence",
+        "why": "Eligible observations conflict or basis head is stale",
+        "evidence": ["claim-0002"],
+        "scope": "replay",
+        "reason": "stale_observation_basis",
+        "retry": "refresh_cut_and_retry",
+        "hint": "Trace claim lineage at the latest known cut",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-203"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "claim", "trace", "--id", "claim-0002", "--known-at", "1796083200000000000"],
+          "requires": "scoped_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "action prepare",
+      "world": "Reality",
+      "status": "AuthorizationDenied",
+      "exit": 7,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "complete"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-301",
+        "kind": "authority",
+        "why": "Reality world disallows modeled business effects; only Sim commits under a mandate",
+        "evidence": [],
+        "scope": "public",
+        "reason": "world_disallows_effect",
+        "retry": "never_blind_retry",
+        "hint": "Switch to Sim world with an active mandate",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-301"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "robot-docs", "tour"],
+          "requires": "public_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "ledger verify",
+      "world": "Replay",
+      "status": "VerificationFailed",
+      "exit": 8,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 0,
+        "completeness": "complete"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-491",
+        "kind": "wire_validation",
+        "why": "Inbound wire envelope failed canonical validation",
+        "evidence": ["envelope-input"],
+        "scope": "replay",
+        "reason": "wire_validation_failed",
+        "retry": "never_blind_retry",
+        "hint": "Regenerate canonical FMT-ENV-1 payload",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-491"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-491"],
+          "requires": "public_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    },
+    {
+      "schema": "fquarry.envelope.v1",
+      "verb": "action status",
+      "world": "Sim",
+      "status": "OutcomeUnknown",
+      "exit": 9,
+      "as_of": {
+        "cut_id": "cut-m0-0001",
+        "committed_head": "head-00000001",
+        "valid_at": "1796083200000000000",
+        "known_at": "1796083200000000000",
+        "freshness_lag_ms": 250,
+        "completeness": "unknown"
+      },
+      "build": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "mandate": null,
+      "data": null,
+      "claims": [],
+      "effect": null,
+      "refusal": {
+        "code": "FQUARRY-REF-310",
+        "kind": "authority",
+        "why": "Sim-local commit outcome unknown after possible publication; never retry blindly",
+        "evidence": ["occ-0001"],
+        "scope": "sim",
+        "reason": "durable_outcome_unknown",
+        "retry": "reconcile_original_identity",
+        "hint": "Query action status on the original occurrence ID",
+        "docs": "fquarry robot-docs refusal FQUARRY-REF-310"
+      },
+      "warnings": [],
+      "certificate": null,
+      "receipts": [],
+      "notices": [],
+      "licence_ceiling": "T1PublicDomain",
+      "synthetic": true,
+      "next_actions": [
+        {
+          "argv": ["fquarry", "action", "status", "--occurrence", "occ-0001"],
+          "requires": "scoped_read"
+        }
+      ],
+      "flags": {
+        "competition_law_clearance_claim": false,
+        "execution_authorized": false,
+        "geotechnical_signoff": false,
+        "regulatory_compliance_claim": false,
+        "reserve_disclosure_claim": false,
+        "source_qualification_claim": false
+      }
+    }
+  ],
+  "exact_round_trips": {
+    "two_pow_53_plus_1": "9007199254740993",
+    "i128_min": "-170141183460469231731687303715884105728",
+    "one_over_u128_max": {
+      "num": "1",
+      "den": "340282366920938463463374607431768211455"
+    }
+  },
+  "decoder_negatives_14": [
+    { "id": "N01_plus_one", "target": "exact_i128", "raw_json": "\"+1\"" },
+    { "id": "N02_leading_zero", "target": "exact_i128", "raw_json": "\"01\"" },
+    { "id": "N03_neg_zero_str", "target": "exact_i128", "raw_json": "\"-0\"" },
+    { "id": "N04_fraction_str", "target": "exact_i128", "raw_json": "\"1.5\"" },
+    { "id": "N05_exponent_str", "target": "exact_i128", "raw_json": "\"1e3\"" },
+    { "id": "N06_leading_space", "target": "exact_i128", "raw_json": "\" 1\"" },
+    { "id": "N07_json_number_token", "target": "exact_i128", "raw_json": "9007199254740993" },
+    { "id": "N08_i128_max_plus_1", "target": "exact_i128", "raw_json": "\"170141183460469231731687303715884105728\"" },
+    { "id": "N09_i128_min_minus_1", "target": "exact_i128", "raw_json": "\"-170141183460469231731687303715884105729\"" },
+    { "id": "N10_neg_one_as_u128", "target": "exact_u128", "raw_json": "\"-1\"" },
+    { "id": "N11_u128_max_plus_1", "target": "exact_u128", "raw_json": "\"340282366920938463463374607431768211456\"" },
+    { "id": "N12_ratio_den_zero", "target": "exact_ratio", "raw_json": "{\"num\":\"1\",\"den\":\"0\"}" },
+    { "id": "N13_ratio_non_reduced", "target": "exact_ratio", "raw_json": "{\"num\":\"2\",\"den\":\"4\"}" },
+    { "id": "N14_ratio_non_canonical_zero", "target": "exact_ratio", "raw_json": "{\"num\":\"0\",\"den\":\"2\"}" }
+  ],
+  "signed_parity_values_6": [
+    { "name": "two_pow_53_minus_1", "kind": "exact_i128", "value": "9007199254740991" },
+    { "name": "two_pow_53_plus_1", "kind": "exact_i128", "value": "9007199254740993" },
+    { "name": "i128_min", "kind": "exact_i128", "value": "-170141183460469231731687303715884105728" },
+    { "name": "i128_max", "kind": "exact_i128", "value": "170141183460469231731687303715884105727" },
+    { "name": "u128_max", "kind": "exact_u128", "value": "340282366920938463463374607431768211455" },
+    { "name": "synthetic_posix_ns", "kind": "posix_nanos", "value": "9007199254740993" }
+  ],
+  "sample_fa_intent": {
+    "schema": "fquarry.fa_intent.v1",
+    "key": {
+      "book": "analog-limestone-01-book",
+      "branch": "TRUNK",
+      "owner": "entity-analog-01",
+      "site": "site-analog-limestone-01",
+      "family": "aggregates_dispatch_revenue",
+      "period": "2026-Q4",
+      "generation": "1",
+      "part": "part-0001"
+    },
+    "world": "Sim",
+    "cutoff": "cut-m0-slice-002",
+    "policy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_root": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "effects": "roster-int-slice-002",
+    "gross_fold": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "intent_body": "cas:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  }
+}

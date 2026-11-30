@@ -57,9 +57,10 @@ impl Digest {
         }
         let mut bytes = [0u8; 32];
         let raw = s.as_bytes();
-        for (slot, pair) in bytes.iter_mut().zip(raw.chunks_exact(2)) {
-            let hi = decode_lower_hex(pair[0])?;
-            let lo = decode_lower_hex(pair[1])?;
+        // `s.len() == 64` above guarantees `raw[2 * i + 1]` is in bounds for every `i < 32`.
+        for (i, slot) in bytes.iter_mut().enumerate() {
+            let hi = decode_lower_hex(raw[2 * i])?;
+            let lo = decode_lower_hex(raw[2 * i + 1])?;
             *slot = (hi << 4) | lo;
         }
         Ok(Self(bytes))

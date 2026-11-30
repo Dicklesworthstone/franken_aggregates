@@ -9,6 +9,7 @@
 resolver = "2"
 members = [
     "crates/xtask",
+    "crates/fquarry-wire",
 ]
 exclude = [
     "ingest",
