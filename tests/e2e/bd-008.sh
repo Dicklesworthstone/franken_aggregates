@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic persisted-artifact smoke; no registered command or ledger gate Pass.
+# Synthetic artifact, journal and local-cell smoke; no independent gate Pass.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
@@ -23,7 +23,7 @@ def encoded(value):
 def digest(data):
     return subprocess.run(["b3sum", "--no-names"], input=data, capture_output=True, check=True).stdout.decode().strip()
 body = b'{"mass_short_tons":"25","ticket":"fixture-001"}'
-inputs = digest(encoded({"source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "journal_source": digest(pathlib.Path("crates/fquarry-ledger/examples/journal_round_trip.rs").read_bytes()), "body": digest(body)}))
+inputs = digest(encoded({"source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "journal_source": digest(pathlib.Path("crates/fquarry-ledger/examples/journal_round_trip.rs").read_bytes()), "cell_source": digest(pathlib.Path("crates/fquarry-ledger/examples/cell_round_trip.rs").read_bytes()), "body": digest(body)}))
 def execute(step, argv):
     started = time.monotonic_ns()
     try:
@@ -50,7 +50,7 @@ def log(step, argv, process, duration, expected, errors):
     with (out / "smoke_log.jsonl").open("ab") as stream:
         stream.write(encoded(record) + b"\n")
 build = ["rch", "--no-self-healing", "exec", "--", "env", f"CARGO_TARGET_DIR={target}",
-         "cargo", "build", "--quiet", "--locked", "-p", "fquarry-ledger", "--example", "exchange_round_trip", "--example", "journal_round_trip"]
+         "cargo", "build", "--quiet", "--locked", "-p", "fquarry-ledger", "--example", "exchange_round_trip", "--example", "journal_round_trip", "--example", "cell_round_trip"]
 process, duration = execute("build-ledger-examples", build)
 errors = [] if process.returncode == 0 else [f"build exit {process.returncode}"]
 log("build-ledger-examples", build, process, duration, {"exit_code": 0}, errors)
@@ -142,6 +142,94 @@ try:
 except (AssertionError, ValueError, KeyError, TypeError, OSError, IndexError) as error:
     errors.append(str(error))
 log("journal-round-trip", argv, process, duration, expected, errors)
-print(f"BD-008: {'matched exchange and prepared journal bytes' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
+if errors:
+    print(f"BD-008: {'; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
+    raise SystemExit(8)
+argv = [str(target / "debug/examples/cell_round_trip"), str(out / "active-cell")]
+process, duration = execute("cell-round-trip", argv)
+expected = {"stock_dry_short_tons": "40", "reserved_dry_short_tons": "0", "free_dry_short_tons": "40",
+            "entries": 4, "original_effects": 2, "aliases": 1, "refused_requests": 1, "tip_sequence": "3"}
+errors = []
+try:
+    assert process.returncode == 0, f"cell example exit {process.returncode}"
+    value = json.loads(process.stdout)
+    assert value["schema"] == "fquarry.example.cell-round-trip.v1" and value["synthetic"] is True, "cell synthetic schema"
+    assert value["surface"] == "standalone-example-not-a-registered-command", "cell example surface"
+    assert value["scope"] == "local-fenced-publication-candidate", "local cell candidate scope"
+    assert value["status"] == "ok" and value["exit_code"] == 0 and value["refusal_code"] is None, "cell disposition"
+    assert value["opening_dry_short_tons"] == "100" and all(value[k] == v for k, v in expected.items()), "cell known answer"
+    assert all(value[k] is True for k in ["reopened", "alias_original_matched", "exact_retry_unchanged", "shared_balance_refused"]), "cell reopen, retry and admission"
+    cell_root = out / "active-cell"
+    head_raw = (cell_root / "HEAD").read_bytes()
+    head = json.loads(head_raw)
+    assert head_raw == encoded(head), "canonical active head"
+    assert head == {"schema": "fquarry.cell-head.v1", "tip": {"digest": value["tip_digest"], "sequence": "3"}}, "actual active head matches report"
+    context_raw = (cell_root / "CONTEXT").read_bytes()
+    context = json.loads(context_raw)
+    assert context_raw == encoded(context), "canonical durable context"
+    assert context == {"schema": "fquarry.cell-context.v1", "cell": "synthetic-company-001",
+                       "world": {"Sim": ["synthetic-run-001", "synthetic-world-001"]}, "cut": "synthetic-cut-001"}, "empty and active cell context"
+    fence_raw = (cell_root / "FENCE").read_bytes()
+    fence = json.loads(fence_raw)
+    assert fence_raw == encoded(fence) and fence["schema"] == "fquarry.cell-fence.v1", "canonical writer fence"
+    assert int(fence["epoch"]) >= 1 and (cell_root / "LOCK").is_file(), "permanent writer lock and epoch"
+    assert not (cell_root / "RECOVERY").exists(), "publication cleanup complete"
+    cursor, records = head["tip"]["digest"], []
+    objects = cell_root / "objects"
+    for sequence in [3, 2, 1, 0]:
+        raw = (objects / cursor).read_bytes()
+        assert digest(raw) == cursor and raw[:6] == b"FQRY\x00\x01", "active frame identity"
+        assert len(raw) == int.from_bytes(raw[6:14], "big") + 18, "active frame exact length"
+        assert zlib.crc32(raw[:-4]) == int.from_bytes(raw[-4:], "big"), "active frame independent CRC"
+        frame = json.loads(raw[14:-4])
+        assert raw[14:-4] == encoded(frame) and frame["schema"] == "fquarry.journal-frame.v1", "active canonical frame"
+        assert frame["sequence"] == str(sequence) and 1 <= int(frame["epoch"]) <= int(fence["epoch"]), "active sequence and fenced epoch"
+        assert all(frame[k] == context[k] for k in ["cell", "world", "cut"]), "active frame context"
+        body = (objects / frame["body"]).read_bytes()
+        assert len(body) == int(frame["body_bytes"]) and digest(body) == frame["body"], "active body integrity"
+        payload = json.loads(body)
+        assert body == encoded(payload) and payload["schema"] == "fquarry.journal-effect.v1", "active canonical payload"
+        records.append((cursor, frame, payload))
+        if sequence:
+            assert frame["previous"]["kind"] == "head", "active predecessor"
+            cursor = frame["previous"]["digest"]
+        else:
+            assert frame["previous"] == {"kind": "genesis"}, "active explicit genesis"
+    stock, reserved, aliases, refusals, last_epoch = 100, 0, 0, 0, 0
+    originals, occurrences = {}, set()
+    for digest_value, frame, payload in reversed(records):
+        assert int(frame["epoch"]) >= last_epoch, "active epochs do not regress"
+        last_epoch = int(frame["epoch"])
+        identity = frame["identity"]
+        assert identity["occurrence"] not in occurrences, "unique durable occurrences"
+        occurrences.add(identity["occurrence"])
+        semantic = json.loads(payload["semantics"])
+        assert semantic["event"] == identity["transition"] and semantic["unit"] == "dry-short-ton" and semantic["synthetic"] is True, "active semantic basis"
+        assert semantic["quantity"] == "60", "fixture quantity"
+        if payload["original"] is not None:
+            original, original_identity, original_semantic = originals[payload["original"]["frame"]]
+            assert payload["original"] == original, "active alias exact receipt"
+            assert {k: v for k, v in identity.items() if k != "occurrence"} == {k: v for k, v in original_identity.items() if k != "occurrence"}, "active alias business identity"
+            assert semantic == original_semantic, "active alias semantics"
+            aliases += 1
+            continue
+        if frame["disposition"] == "Refused":
+            assert identity["phase"] == "Reserved" and stock - reserved < 60, "refused reservation exceeds free stock"
+            refusals += 1
+            continue
+        assert frame["disposition"] == "Committed", "active original disposition"
+        if identity["phase"] == "Reserved":
+            assert stock - reserved >= 60, "admitted reservation fits"
+            reserved += 60
+        else:
+            assert identity["phase"] == "Fulfilled" and reserved >= 60, "admitted fulfilment fits residual"
+            reserved -= 60
+            stock -= 60
+        originals[digest_value] = ({"frame": digest_value, "sequence": frame["sequence"], "disposition": "Committed"}, identity, semantic)
+    assert (stock, reserved, stock - reserved, len(originals), aliases, refusals) == (40, 0, 40, 2, 1, 1), "independent active stock and disposition fold"
+except (AssertionError, ValueError, KeyError, TypeError, OSError, IndexError) as error:
+    errors.append(str(error))
+log("cell-round-trip", argv, process, duration, expected, errors)
+print(f"BD-008: {'matched exchange, journal and fenced cell bytes' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
 raise SystemExit(8 if errors else 0)
 PY

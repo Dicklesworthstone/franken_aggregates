@@ -1,13 +1,14 @@
 #![forbid(unsafe_code)]
-//! Immutable artifacts, effect identity and prepared journals (BD-008).
+//! Immutable artifacts, effect identity, journals and fenced local cells (BD-008).
 //!
 //! A successful put acknowledges synced immutable files and namespaces. It is not
-//! a mutable authority head or a qualified durable business commit. Journal replay
-//! verifies a selected immutable prefix; prepared tips still need a fenced
-//! publisher. See CONTRACT.md for storage and access admission boundaries.
+//! an authority grant or a qualified durable business commit. Journal replay
+//! verifies a selected immutable prefix; the local cell adds fenced publication
+//! and recovery. See CONTRACT.md for storage and access admission boundaries.
 
 mod backend;
 pub mod cas;
+pub mod cell;
 pub mod effect;
 pub mod frame;
 pub mod journal;
