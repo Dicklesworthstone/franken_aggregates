@@ -12,6 +12,7 @@ pub mod cell;
 pub mod effect;
 pub mod frame;
 pub mod journal;
+pub mod reservation;
 
 use std::fmt;
 use std::io;

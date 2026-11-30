@@ -339,3 +339,53 @@ root, independent head witness or platform durability qualification is supplied.
 **Integrity establishes what was committed under a named cut. Coverage, correct
 source measurements, numerical validity, and the authority to act all require
 separately witnessed predicates.**
+
+## Coupled resource reservations and current-ticket corrections
+
+DESIGN (BD-049.01, ADR-AUTH-03, §33.5): `reservation` provides a pure bounded
+resource reducer for the existing company cell. It accepts a separately supplied
+`ReservationConfig` binding the full cell, Sim world and evidence cut, asset,
+support, effective interval, and at most 64 physical resource definitions. Each
+definition names its ID, unit, registered integer quantum and exact opening.
+Sorted canonical configuration bytes have a domain-separated full BLAKE3 digest;
+every request carries that digest. Changing an opening, scope or interpretation
+cannot reinterpret an existing request. The configuration is not authenticated
+evidence that the opening was measured or complete.
+
+`ReservationConfig::request` produces a bounded canonical effect request with
+the authoritative transition identity, effective time and operation. Every
+configured resource axis is explicit, including zeros; missing dimensions are
+not treated as free capacity. Decimal integer wire encoding is checked. The
+request operation and effect phase must agree, and all operations after Reserve
+name a predecessor.
+
+`ReservationState::apply_new` consumes distinct successful transitions after
+the existing effect index resolves retries. Reserve charges all requested
+resources jointly, Fulfil converts part of a reservation into a physical debit,
+Correct replaces the current revision of an original ticket, and Release
+discharges only outstanding promise. All checks and checked integer arithmetic
+precede installation of the new state. A failed axis leaves every other axis
+unchanged. The state retains completed reservations and ticket revisions and has
+explicit reservation/ticket budgets. A new transition ID cannot reopen an
+already reserved business effect.
+
+A correction adjusts only the net debit and restores the corresponding promise:
+reserve 60 of 100 dry st, ship 20 then 40, and correct the second ticket to 35.
+The physical/reserved/free triples are 100/60/40, 80/40/40, 40/0/40 and 45/5/40.
+Releasing the remaining five changes the last triple to 45/0/45. These are
+hand-derived synthetic known answers from §33.9. A release does not undo a
+completed movement. Corrections after any discharge are conservatively withheld
+until an explicit amendment/adjustment path exists; discharged promises cannot
+be silently recreated. A zero-valued request remains structurally readable and
+receives a resource refusal without changing balances.
+
+Resource shortfalls and inadmissible lifecycle acts return FQUARRY-REF-304
+(exit 6); changed context or predecessor returns 231 (exit 6); invalid
+representation returns 232 (exit 8); exhausted bounded state returns 236
+(exit 8). Existing effect and wire errors retain their applicable classifications.
+
+This is the resource admission slice of BD-049.01. It does not implement the
+full parcel `CustodyMass` model, measured-opening reconciliation, automatic
+unit conversion, capacity scheduling, settlement or external accounting, grant
+authentication/attenuation, legal holds, or an action route. Resource feasibility
+does not authorize an effect. BD-049.01 and its independent gate remain open.
