@@ -1,0 +1,5 @@
+control_id = "P1"
+description = "Known-good M0 scope: 7 main + xtask, 2 ingest, 1 oracle, clean build manifest, valid verbs/aliases/remedies, real input, independent claims, passing boundary oracle"
+exact_milestone = "M0"
+expect_pass = true
+expected_exit = 0

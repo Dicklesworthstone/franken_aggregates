@@ -1,0 +1,7 @@
+[package]
+name = "fquarry-oracles"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-wire = { path = "../../crates/fquarry-wire" }

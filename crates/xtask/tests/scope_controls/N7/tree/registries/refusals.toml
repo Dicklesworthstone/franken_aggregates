@@ -1,0 +1,4 @@
+[[refusals]]
+code = "FQUARRY-REF-534"
+exit = 8
+remedy = "fquarry doctor --json --bad-unclosed \"quote"

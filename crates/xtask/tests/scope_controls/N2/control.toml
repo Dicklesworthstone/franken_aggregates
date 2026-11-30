@@ -1,0 +1,8 @@
+control_id = "N2"
+description = "Out-of-milestone verb active at M0 (plant.optimize unlocks at M1 and is absent from M0 scope.toml)"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "OutOfMilestoneVerb"

@@ -1,0 +1,8 @@
+control_id = "N7"
+description = "Unparseable refusal remedy: malformed unclosed quote and undeclared flag in registries/refusals.toml"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "UnparseableRefusalRemedy"

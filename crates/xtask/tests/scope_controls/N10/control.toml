@@ -1,0 +1,9 @@
+control_id = "N10"
+description = "Ambient non-allowlisted build env input (RUSTFLAGS) fails and changes CleanBuildManifest digest (INV-SCOPE-2)"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "AmbientEnvBuildInput"
+require_manifest_digest_change_from_p1 = true

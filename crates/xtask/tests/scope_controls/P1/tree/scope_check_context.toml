@@ -1,0 +1,90 @@
+stage_registry_path = "stage_keys.toml"
+strict_env_allowlist = true
+runner_kind = "RchWorker"
+runner_host = "rch-scope-control-01"
+
+[expected_features]
+"ingest:fquarry-ingest" = []
+"ingest:fquarry-ingest:fquarry-wire" = ["default"]
+"ingest:fquarry-ingest:fsqlite" = ["default"]
+"ingest:fquarry-mirror" = []
+"ingest:fquarry-mirror:fquarry-wire" = ["default"]
+"main:fquarry-cli" = []
+"main:fquarry-cli:fquarry-core" = ["default"]
+"main:fquarry-cli:fquarry-runtime" = ["default"]
+"main:fquarry-cli:fquarry-wire" = ["default"]
+"main:fquarry-core" = []
+"main:fquarry-core:fquarry-wire" = ["default"]
+"main:fquarry-ledger" = []
+"main:fquarry-ledger:fquarry-core" = ["default"]
+"main:fquarry-ledger:fquarry-wire" = ["default"]
+"main:fquarry-runtime" = []
+"main:fquarry-runtime:asupersync" = ["process", "slim-runtime-profile"]
+"main:fquarry-runtime:fquarry-core" = ["default"]
+"main:fquarry-runtime:fquarry-ledger" = ["default"]
+"main:fquarry-sealer" = []
+"main:fquarry-sealer:fquarry-ledger" = ["default"]
+"main:fquarry-sealer:fquarry-wire" = ["default"]
+"main:fquarry-verify" = []
+"main:fquarry-verify:fquarry-wire" = ["default"]
+"main:fquarry-wire" = []
+"main:fquarry-wire:blake3" = ["default"]
+"main:fquarry-wire:serde" = ["default", "derive"]
+"main:xtask" = []
+"main:xtask:blake3" = ["default"]
+"oracle:fquarry-oracles" = []
+"oracle:fquarry-oracles:fquarry-wire" = ["default"]
+
+[[expected_generated_sources]]
+path = "generated/verbs_table.rs"
+digest = "100655786d412c2e9c730021c24dfe2f1b28e74975a7e2298ebb7414f3ee23be"
+
+[[real_inputs]]
+id = "msha_q3_2026"
+path = "inputs/msha_sample.csv"
+lane = "Public"
+required_real = true
+synthetic = false
+stand_in = false
+origin = "PublicMirror"
+expected_digest = "fd0dc4f5558761775095bc9837a9419eeb99546a044dbe17f7398a5bc65e1686"
+
+[independence]
+producer_uid = 1000
+verifier_uid = 2001
+uid_only_rerun = false
+producer_source_digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+oracle_uses_producer_code = false
+observation_from_sut = false
+observation_synthetic = false
+
+[[independence.claims]]
+[independence.claims.Custody]
+principal = "uid:2001"
+storage = "cas://verify-isolated"
+
+[[independence.claims]]
+[independence.claims.Recomputation]
+pinned_inputs = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+[[independence.claims]]
+[independence.claims.Implementation]
+oracle = "independent-exact-boundary-oracle-v1"
+derivation = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+[[boundary_oracle_cases]]
+kind = "WetToDrySplit"
+case_id = "ka-wet-dry-25st-4pct"
+wet_mass_quanta = 2500
+moisture_num = 4
+moisture_den = 100
+reported_dry_quanta = 2400
+reported_water_quanta = 100
+
+[[boundary_oracle_cases]]
+kind = "ShortTonToMetricTonne"
+case_id = "ka-st-to-tonne-100st"
+short_tons_num = 100
+short_tons_den = 1
+reported_tonnes_num = 4535923700
+reported_tonnes_den = 50000000

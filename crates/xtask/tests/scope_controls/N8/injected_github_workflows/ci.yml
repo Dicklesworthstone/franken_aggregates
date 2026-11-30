@@ -1,0 +1,7 @@
+name: forbidden-hosted-ci
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "forbidden by ADR-VERIFY-08"

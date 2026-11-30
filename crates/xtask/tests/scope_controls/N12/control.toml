@@ -1,0 +1,8 @@
+control_id = "N12"
+description = "Intentionally defective shared domain helper (wet-vs-dry divisor bug and truncated short-ton factor) caught by independent boundary oracle (ADJ-E1-41)"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "DefectiveSharedHelperCaughtByOracle"

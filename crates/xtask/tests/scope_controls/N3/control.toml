@@ -1,0 +1,8 @@
+control_id = "N3"
+description = "Forbidden dependency edge: fquarry-wire -> fquarry-core violates §36.4 wire isolation and fquarry-ledger -> fsqlite violates INV-SUB-1"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "ForbiddenDependencyEdge"

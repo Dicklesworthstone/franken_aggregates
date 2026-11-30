@@ -1,0 +1,18 @@
+stage_registry_path = "stage_keys.toml"
+strict_env_allowlist = true
+runner_kind = "RchWorker"
+runner_host = "rch-scope-control-01"
+
+[[expected_generated_sources]]
+path = "generated/verbs_table.rs"
+digest = "100655786d412c2e9c730021c24dfe2f1b28e74975a7e2298ebb7414f3ee23be"
+
+[[real_inputs]]
+id = "msha_q3_2026"
+path = "inputs/msha_sample.csv"
+lane = "Public"
+required_real = true
+synthetic = true
+stand_in = true
+origin = "RealEntityAnalog"
+expected_digest = "fd0dc4f5558761775095bc9837a9419eeb99546a044dbe17f7398a5bc65e1686"

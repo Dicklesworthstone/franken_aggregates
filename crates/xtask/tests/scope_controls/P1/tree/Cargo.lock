@@ -1,0 +1,6 @@
+# Frozen fixture Cargo.lock for GATE-SCOPE-01 P1
+version = 4
+
+[[package]]
+name = "fquarry-wire"
+version = "0.1.0"

@@ -1,0 +1,38 @@
+stage_registry_path = "stage_keys.toml"
+strict_env_allowlist = true
+runner_kind = "RchWorker"
+runner_host = "rch-scope-control-01"
+
+[[expected_generated_sources]]
+path = "generated/verbs_table.rs"
+digest = "100655786d412c2e9c730021c24dfe2f1b28e74975a7e2298ebb7414f3ee23be"
+
+[[real_inputs]]
+id = "msha_q3_2026"
+path = "inputs/msha_sample.csv"
+lane = "Public"
+required_real = true
+synthetic = false
+stand_in = false
+origin = "PublicMirror"
+expected_digest = "fd0dc4f5558761775095bc9837a9419eeb99546a044dbe17f7398a5bc65e1686"
+
+# Defective shared helper outputs:
+# 1) Divides 2500 by 1.04 (~2404 dry + 96 water = 2500) instead of wet-basis 2500*(1-0.04)=2400 dry + 100 water.
+# 2) Uses truncated 0.907 factor instead of exact 0.90718474 (45_359_237 / 50_000_000).
+[[boundary_oracle_cases]]
+kind = "WetToDrySplit"
+case_id = "defective-wet-dry-divisor-bug"
+wet_mass_quanta = 2500
+moisture_num = 4
+moisture_den = 100
+reported_dry_quanta = 2404
+reported_water_quanta = 96
+
+[[boundary_oracle_cases]]
+kind = "ShortTonToMetricTonne"
+case_id = "defective-truncated-short-ton-factor"
+short_tons_num = 100
+short_tons_den = 1
+reported_tonnes_num = 90700
+reported_tonnes_den = 1000

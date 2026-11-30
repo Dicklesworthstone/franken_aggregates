@@ -1,0 +1,7 @@
+[package]
+name = "fquarry-logistics"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-core = { path = "../fquarry-core" }

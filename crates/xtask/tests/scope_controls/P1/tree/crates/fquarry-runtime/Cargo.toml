@@ -1,0 +1,9 @@
+[package]
+name = "fquarry-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-core = { path = "../fquarry-core" }
+fquarry-ledger = { path = "../fquarry-ledger" }
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }

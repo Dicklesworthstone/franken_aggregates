@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fquarry-wire",
+    "crates/fquarry-core",
+    "crates/fquarry-ledger",
+    "crates/fquarry-runtime",
+    "crates/fquarry-sealer",
+    "crates/fquarry-verify",
+    "crates/fquarry-cli",
+    "crates/xtask",
+]
+exclude = [
+    "ingest",
+    "mcp",
+    "oracle",
+]

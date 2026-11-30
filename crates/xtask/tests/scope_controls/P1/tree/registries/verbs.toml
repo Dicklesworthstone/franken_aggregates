@@ -1,0 +1,31 @@
+[[verbs]]
+id = "doctor"
+command = "doctor"
+unlock_milestone = "M0"
+active = true
+owner = "WP-07/BD-024"
+proof = "GATE-SURF-01"
+flags = ["--json"]
+
+[[verbs]]
+id = "robot-docs.tour"
+command = "robot-docs tour"
+unlock_milestone = "M0"
+active = true
+owner = "WP-07/BD-024"
+proof = "GATE-SURF-01"
+flags = ["--json"]
+
+[[verbs]]
+id = "robot-docs.refusal"
+command = "robot-docs refusal"
+unlock_milestone = "M0"
+active = true
+owner = "WP-07/BD-024"
+proof = "GATE-SURF-01"
+flags = ["--json"]
+
+[[aliases]]
+alias = "doc-tour"
+target_verb = "robot-docs.tour"
+active = true

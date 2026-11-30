@@ -1,0 +1,8 @@
+control_id = "N1"
+description = "Unscheduled local crate: 13th counted main member (fquarry-logistics early split) breaching the M1 12-crate ceiling"
+base = "P1"
+exact_milestone = "M1"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "UnscheduledLocalCrate"

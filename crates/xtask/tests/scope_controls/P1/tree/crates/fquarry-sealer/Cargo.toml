@@ -1,0 +1,8 @@
+[package]
+name = "fquarry-sealer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-wire = { path = "../fquarry-wire" }
+fquarry-ledger = { path = "../fquarry-ledger" }

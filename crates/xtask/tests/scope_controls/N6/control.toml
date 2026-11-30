@@ -1,0 +1,8 @@
+control_id = "N6"
+description = "Active alias `slate` points to an unavailable M1 route `plant.slate` at M0"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "ActiveAliasToUnavailableRoute"

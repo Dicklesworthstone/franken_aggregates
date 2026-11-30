@@ -1,0 +1,118 @@
+# Milestone-locked crate, module and verb allowlist (ADR-SCOPE-02, §36.3–§36.4, App. H.1).
+#
+# Ownership:
+# - File, schema and package entries: BD-001.01 (WP-01).
+# - M0 verb-roster rows: added by BD-002 (§34.7).
+# - M0 required_exit_stages: written by BD-068.01 before BD-067 measures GATE-SCOPE-01 (§36.4).
+# - M1 additions: added by M1 owning beads and measured by BD-064 (§34.7, §36.4).
+
+milestone = "M0"
+edition = "2026.11.29-m0"
+approved_change = "ADR-SCOPE-02"
+required_exit_stages = []
+verbs = []
+
+# --- main closure (7 counted M0 packages + xtask uncounted; INV-SCOPE-1) ---
+
+[[packages]]
+name = "fquarry-wire"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-02/BD-003"
+consumer = "main,ingest,mcp,oracle"
+required_evidence = "GATE-SURF-02"
+
+[[packages]]
+name = "fquarry-core"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-02/BD-004"
+consumer = "fquarry-ledger,fquarry-runtime,fquarry-cli"
+required_evidence = "GATE-CORE-01,GATE-CLAIM-01"
+
+[[packages]]
+name = "fquarry-ledger"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-03/BD-008"
+consumer = "fquarry-runtime,fquarry-cli"
+required_evidence = "GATE-LEDGER-01,GATE-LEDGER-03"
+
+[[packages]]
+name = "fquarry-runtime"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-04/BD-010"
+consumer = "fquarry-cli"
+required_evidence = "INT-AS-001,GATE-SUB-STABLE-01,GATE-STACK-USE-01"
+
+[[packages]]
+name = "fquarry-sealer"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-05/BD-012"
+consumer = "fquarry-verify"
+required_evidence = "GATE-SEAL-01"
+
+[[packages]]
+name = "fquarry-verify"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-06/BD-013"
+consumer = "verification-runner"
+required_evidence = "GATE-VERIFY-01"
+
+[[packages]]
+name = "fquarry-cli"
+closure = "main"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-07/BD-024"
+consumer = "agents-and-operators"
+required_evidence = "GATE-SURF-01,GATE-SURF-02"
+
+[[packages]]
+name = "xtask"
+closure = "main"
+unlock_milestone = "M0"
+counted = false
+owner = "WP-01/BD-001"
+consumer = "workspace-build-and-gates"
+required_evidence = "GATE-SCOPE-01"
+
+# --- ingest closure (<= 2 through M1; INV-SCOPE-1) ---
+
+[[packages]]
+name = "fquarry-mirror"
+closure = "ingest"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-08/BD-018"
+consumer = "fquarry-ingest"
+required_evidence = "GATE-DATA-02"
+
+[[packages]]
+name = "fquarry-ingest"
+closure = "ingest"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-08/BD-019"
+consumer = "exchange/FMT-CORPUS-1"
+required_evidence = "GATE-DATA-01,GATE-DATA-03,GATE-LIC-01"
+
+# --- oracle closure (dev-only; §36.4) ---
+
+[[packages]]
+name = "fquarry-oracles"
+closure = "oracle"
+unlock_milestone = "M0"
+counted = true
+owner = "WP-10/BD-021"
+consumer = "verification-runner"
+required_evidence = "INT-NUM-001"

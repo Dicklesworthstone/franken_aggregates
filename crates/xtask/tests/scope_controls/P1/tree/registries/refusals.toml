@@ -1,0 +1,14 @@
+[[refusals]]
+code = "FQUARRY-REF-534"
+exit = 8
+remedy = "fquarry doctor --json"
+
+[[refusals]]
+code = "FQUARRY-REF-492"
+exit = 2
+remedy = "fquarry robot-docs tour"
+
+[[refusals]]
+code = "FQUARRY-REF-533"
+exit = 4
+remedy = "fquarry robot-docs refusal FQUARRY-REF-533"

@@ -1,0 +1,9 @@
+[package]
+name = "fquarry-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-wire = { path = "../fquarry-wire" }
+fquarry-core = { path = "../fquarry-core" }
+fquarry-runtime = { path = "../fquarry-runtime" }

@@ -99,3 +99,6 @@ flamegraph.svg
 /runs/
 /out/
 /ws/
+
+# bv (beads viewer) local config and caches
+.bv/

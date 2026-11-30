@@ -1,0 +1,8 @@
+[package]
+name = "fquarry-ingest"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fquarry-wire = { path = "../../crates/fquarry-wire" }
+fsqlite = "=0.5.1"

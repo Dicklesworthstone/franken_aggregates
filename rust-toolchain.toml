@@ -1,0 +1,5 @@
+# Main closure toolchain pin (ADR-SUB-03, OPEN-SUB-1).
+# Main targets stable Rust (GATE-SUB-STABLE-01).
+# Recorded M0 fallback for the same feature set: nightly-2026-08-31.
+[toolchain]
+channel = "stable"

@@ -1,0 +1,9 @@
+control_id = "N9"
+description = "Mutated and untracked generated source fails and changes CleanBuildManifest digest (INV-SCOPE-2, ADJ-E1-41)"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "MutatedUntrackedGeneratedSource"
+require_manifest_digest_change_from_p1 = true

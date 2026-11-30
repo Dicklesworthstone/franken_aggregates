@@ -1,0 +1,12 @@
+control_id = "N8"
+description = "Injected .github/workflows/ci.yml file rejected at any depth (INV-SCOPE-1, ADR-VERIFY-08)"
+base = "P1"
+exact_milestone = "M0"
+expect_pass = false
+expected_refusal = "FQUARRY-REF-534"
+expected_exit = 8
+expected_violation = "GithubWorkflowsPathDetected"
+
+[[inject_files]]
+source_rel = "injected_github_workflows/ci.yml"
+target_rel = ".github/workflows/ci.yml"

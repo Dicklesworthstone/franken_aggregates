@@ -1,0 +1,97 @@
+# Registered public-release forecast monitor lanes (RL-AGG-01..05).
+#
+# Owner: BD-048 (WP-09, Day 1; plan §11.4, §46.3, App. H.1).
+# Readers: BD-020 (exact-byte tape import & resolver), BD-024.02 (`fquarry forecast lanes`),
+#          BD-050 (GATE-FCST-02 sizing).
+#
+# Claim ceiling (ADJ-P-6, §11.7): Day-1 tapes are public-publication monitors only.
+# No public lane supports an operating-skill or management-skill claim.
+
+schema_version = "fquarry.forecast_lanes.v1"
+operating_skill_claim = false
+claim_ceiling = "PublicMonitorLaneOnly"
+
+[[lanes]]
+id = "RL-AGG-01"
+name = "Issuer quarterly"
+publisher = "SEC EDGAR / U.S. public construction aggregates issuers"
+source_group = "sec.edgar_agg"
+measurand_family = "Contract"
+role = "monitor"
+target = "Named issuer quarterly aggregates metric (shipments volume, ASP or gross profit) on declared reporting perimeter"
+unit = "Declared source ton unit (short_ton or metric_tonne) and USD per declared source ton on exact reported, organic or freight-adjusted ASP basis"
+cutoff_strict_foresight = "Witness upper time bound strictly before reference fiscal quarter start (00:00:00Z)"
+cutoff_registered_nowcast = "Witness upper time bound strictly before earliest eligible earnings release, Form 10-Q or Form 8-K disclosure lower bound"
+vintage_rule = "First-filed quarterly earnings release or Form 10-Q/10-K print for the named quarter; retain definition breaks, restatements and missing values as distinct later vintages without overwriting the initial target (E018, E195, E1018)"
+missingness_policy = "Retain omitted, delayed, restated or definition-broken issuer rows with explicit typed disposition; never backfill or substitute a peer perimeter"
+claim_limit = "Issuer-reported financial perimeter monitor only; never certifies quarry-level operating skill or site FOB pricing"
+power_status = "Pending"
+power_sensitivity = "Quarterly issuer panel; cluster dependence and minimum detectable effect pending empirical measurement (OPEN-FCST-2)"
+
+[[lanes]]
+id = "RL-AGG-02"
+name = "USGS quarterly"
+publisher = "U.S. Geological Survey (USGS) National Minerals Information Center"
+source_group = "usgs.mis_ts"
+measurand_family = "World"
+role = "monitor"
+target = "State x commodity (crushed stone or construction sand and gravel) quarterly sold-or-used estimate by named MIS table and column"
+unit = "Publisher native mass unit as published in the named USGS MIS table and column (metric_tonne or short_ton; no implicit conversion)"
+cutoff_strict_foresight = "Witness upper time bound strictly before reference calendar quarter start (00:00:00Z)"
+cutoff_registered_nowcast = "Witness upper time bound strictly before earliest eligible USGS quarterly Mineral Industry Surveys publication lower bound"
+vintage_rule = "First-published quarterly MIS release for the named quarter; keep state, census-division and national aggregates separate, preserve publication masks and withheld (W) cells as typed absences rather than zero, and store later revisions as separate vintages (E740, E974)"
+missingness_policy = "Out-of-frame states and withheld (W) cells remain typed dispositions (out-of-frame or suppressed), never zero-imputed"
+claim_limit = "Publisher voluntary-panel survey monitor only; annual USGS series uses MSHA hours for nonresponse estimation (E735), so agreement never validates site quarry tonnage or operating skill"
+power_status = "Pending"
+power_sensitivity = "Planning sensitivity (C087-C090): 38-state panel gives 152 state-quarter rows/yr; at assumed within-quarter ICC rho=0.30 and AR(1) lag-1=0.30, ~6.76 independent equivalents/yr (empirical dependence pending OPEN-FCST-2)"
+
+[[lanes]]
+id = "RL-AGG-03"
+name = "BLS WPU1321"
+publisher = "U.S. Bureau of Labor Statistics (BLS) Producer Price Index"
+source_group = "bls.eia_macro"
+measurand_family = "Contract"
+role = "monitor"
+target = "Monthly preliminary PPI print for commodity series WPU1321 (Construction sand, gravel, and crushed stone) with registered base period and seasonal-adjustment flag"
+unit = "BLS PPI index points on registered base period (unadjusted unless explicitly bound in the opportunity)"
+cutoff_strict_foresight = "Witness upper time bound strictly before reference calendar month start (00:00:00Z)"
+cutoff_registered_nowcast = "Witness upper time bound strictly before earliest eligible BLS monthly PPI preliminary release lower bound"
+vintage_rule = "First-published monthly preliminary index print only; any subsequent 4-month revised or final BLS print is a distinct target vintage and never overwrites the preliminary target (E194, E822-E823)"
+missingness_policy = "Delayed or unavailable preliminary monthly print stays unresolved or withheld under typed disposition; never substitute a later revised print for a missed preliminary target"
+claim_limit = "National producer price index monitor only; never certifies local site FOB pricing or quarry operating skill"
+power_status = "Pending"
+power_sensitivity = "Monthly single-series serial index; serial dependence and MDE pending empirical measurement (OPEN-FCST-2)"
+
+[[lanes]]
+id = "RL-AGG-04"
+name = "DOT let item"
+publisher = "State Departments of Transportation (DOT) contract lettings"
+source_group = "dot.lettings"
+measurand_family = "Contract"
+role = "monitor"
+target = "Contract letting monitor at authority x project x letting x item x native_unit grain for predeclared quantity or installed bid/award price metric"
+unit = "Publisher native DOT contract item unit (e.g. USD/short_ton, USD/cubic_yard, short_ton, cubic_yard as bound per authority item)"
+cutoff_strict_foresight = "Witness upper time bound strictly before letting period or advertisement window start"
+cutoff_registered_nowcast = "Witness upper time bound strictly before earliest eligible bid opening and letting disclosure lower bound"
+vintage_rule = "Earliest official bid-tabulation or award disclosure at the frozen authority x project x letting x item grain; later addenda, re-lets or post-award adjustments are distinct vintages and never overwrite initial resolution (E872-E873, ADR-DATA-07)"
+missingness_policy = "Cancelled lettings, no-bid items, redactions or missing first-disclosure archives remain explicit dispositions (withheld/unresolved); never substitute post-hoc award revisions"
+claim_limit = "Installed-item contract monitor only; installed bid prices bundle haul, placement and margin and never support a quarry-FOB price or operating-skill claim (E872-E873, ADJ-P-6)"
+power_status = "Pending"
+power_sensitivity = "Provisional sensitivity (ADJ-P-6, GATE-FCST-03): 341 effective observations over 24 months requires >=47 qualifying items/month at assumed within-month ICC rho=0.05 (150-340 effective planning band; stays descriptive under KILL-FCST-1 until audited information target is met)"
+
+[[lanes]]
+id = "RL-AGG-05"
+name = "MSHA hours"
+publisher = "U.S. Mine Safety and Health Administration (MSHA) Open Government Data"
+source_group = "msha.core"
+measurand_family = "World"
+role = "monitor"
+target = "New quarterly employee hours vintage by registered MSHA mine/subunit and operator/contractor frame"
+unit = "Employee hours per calendar quarter on the bound mine/subunit and operator/contractor frame"
+cutoff_strict_foresight = "Witness upper time bound strictly before reference calendar quarter start (00:00:00Z)"
+cutoff_registered_nowcast = "Witness upper time bound strictly before earliest eligible MSHA quarterly Open Government Data publication lower bound"
+vintage_rule = "First qualifying quarterly MSHA snapshot at the bound mine/subunit and operator/contractor frame; weekly MSHA dataset refreshes can retroactively revise prior quarters and are preserved as separate vintages without overwriting the initial resolution target (E716, E724-E726, ADJ-X6-3)"
+missingness_policy = "Inactive, delinquent or unposted mine/subunit quarters retain explicit typed dispositions; never zero-fill missing regulatory reports"
+claim_limit = "Regulatory labor-hours monitor only; never certifies quarry tonnage, productivity or management operating skill (ADJ-P-6)"
+power_status = "Pending"
+power_sensitivity = "Quarterly mine/subunit panel; cross-mine and temporal dependence pending empirical measurement (OPEN-FCST-2)"

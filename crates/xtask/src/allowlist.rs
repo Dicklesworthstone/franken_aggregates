@@ -1,0 +1,75 @@
+//! In-tree `xtask` command allowlist with explicit kill criteria (Lesson L18).
+//!
+//! Every `xtask` subcommand must be registered here with an owner, consumer,
+//! enforcing gate, and retirement/kill criterion. Unregistered subcommands are
+//! refused with `FQUARRY-REF-492` (exit 2).
+
+use serde::Serialize;
+
+/// Registered entry in the `xtask` command allowlist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct XtaskCommandSpec {
+    pub name: &'static str,
+    pub owner: &'static str,
+    pub consumer: &'static str,
+    pub gate: &'static str,
+    pub kill_criterion: &'static str,
+}
+
+/// Canonical allowlist of active `xtask` subcommands at the current tree state.
+///
+/// Later beads add their own subcommands here when implemented:
+/// - `check-stack-use` (BD-001.02)
+/// - `gen-verbs` (BD-002)
+/// - `e2e-log` (BD-017)
+/// - `check-rider` (BD-019.01)
+/// - `check-lifts`, `check-lift-drift` (BD-026)
+pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
+    XtaskCommandSpec {
+        name: "check-allowlist",
+        owner: "WP-01/BD-001.01",
+        consumer: "BD-001, BD-067, BD-064, verification-runner",
+        gate: "GATE-SCOPE-01",
+        kill_criterion: "Retire only if superseded by an admitted verifier-native scope checker with parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "forecast-day1",
+        owner: "WP-09/BD-048",
+        consumer: "BD-048, BD-020, BD-068",
+        gate: "GATE-FCST-01",
+        kill_criterion: "Retire once fquarry-ledger::forecast_registry (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt.",
+    },
+];
+
+/// Look up a command name in the `xtask` allowlist.
+pub fn lookup_command(name: &str) -> Option<&'static XtaskCommandSpec> {
+    ALLOWED_XTASK_COMMANDS.iter().find(|spec| spec.name == name)
+}
+
+/// Validate that every entry in the static command allowlist is well-formed
+/// and unique (non-empty metadata, no duplicate command names).
+pub fn validate_command_allowlist() -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for spec in ALLOWED_XTASK_COMMANDS {
+        if spec.name.trim().is_empty() {
+            return Err("xtask command allowlist contains an empty command name".to_string());
+        }
+        if !seen.insert(spec.name) {
+            return Err(format!(
+                "xtask command allowlist contains duplicate command `{}`",
+                spec.name
+            ));
+        }
+        if spec.owner.trim().is_empty()
+            || spec.consumer.trim().is_empty()
+            || spec.gate.trim().is_empty()
+            || spec.kill_criterion.trim().is_empty()
+        {
+            return Err(format!(
+                "xtask command `{}` is missing required owner/consumer/gate/kill_criterion",
+                spec.name
+            ));
+        }
+    }
+    Ok(())
+}

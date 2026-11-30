@@ -686,9 +686,10 @@ The directory holds:
 - the planning record in `planning/`: the spine, research, Brenner passes and rulings, the idea wizard, reviews and
   the generator tools in `planning/tools/`.
 
-It is not yet a git repository. `planning/brenner/` has its own `.git` and its own beads (prefix `bb`, Brenner
-hypotheses, not work items); leave both alone. Nothing is *implemented* in the plan §0.4 sense: every capability
-is DESIGN or TARGET until its gate records an independent `Pass`.
+It is a public git repository (`github.com/Dicklesworthstone/franken_aggregates`; `main`, mirrored to `master`).
+`planning/brenner/` has its own `.git` and its own beads (prefix `bb`, Brenner hypotheses, not work items). Its files
+are tracked by the outer repository; leave its `.git` and beads alone. Nothing is *implemented* in the plan §0.4
+sense: every capability is DESIGN or TARGET until its gate records an independent `Pass`.
 
 ---
 
