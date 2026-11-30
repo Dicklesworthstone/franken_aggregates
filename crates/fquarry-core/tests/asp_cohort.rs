@@ -1,0 +1,395 @@
+//! C111 (§9.4): a synthetic cohort changes mix while both product prices decline.
+//! Expected dollars and ratios below are independently specified by the plan's
+//! arithmetic, rather than regenerated from candidate output.
+
+use std::collections::BTreeSet;
+
+use fquarry_core::money::{
+    Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
+    MixConvention, MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis, UnitRate,
+};
+use fquarry_core::units::{
+    MassState, Qty, QtyBasis, TonDenominator, TonUnit, UnitsError, sum_priced_quantities,
+};
+use fquarry_wire::exact::PosixNanos;
+
+fn ratio(num: i128, den: u128) -> ExactRatio {
+    ExactRatio::new(num, den).unwrap()
+}
+
+fn quantity_basis() -> QtyBasis {
+    QtyBasis {
+        unit: TonUnit::Short,
+        state: MassState::OvenDry,
+        denominator: TonDenominator::ShippedExternal,
+    }
+}
+
+fn price_basis() -> PriceBasis {
+    PriceBasis {
+        freight: FreightResponsibility::FobPlant,
+        freight_adjustment: FreightAdjustment::Unadjusted,
+        perimeter: PricePerimeter::Reported,
+        mix: MixConvention::Observed,
+        rebates: RebateBasis::Net,
+        tax: TaxBasis::Exclusive,
+    }
+}
+
+fn money_basis(price: PriceBasis) -> MoneyBasis {
+    // Both illustrative scenarios use the same comparison price period. These
+    // fixtures are neither a historical price index nor FA-posted transactions.
+    MoneyBasis::new(
+        FaUnitRef::new("USD.cent", "synthetic-v1").unwrap(),
+        Currency::new("USD").unwrap(),
+        2,
+        PosixNanos(0),
+        "C111-synthetic-common-price-period",
+        price,
+    )
+    .unwrap()
+}
+
+#[derive(Clone)]
+struct SaleLine {
+    quantity: Qty,
+    price: UnitRate,
+    variable_cost: UnitRate,
+}
+
+fn line(tons: i128, price: i128, variable_cost: i128) -> SaleLine {
+    let basis = quantity_basis();
+    SaleLine {
+        quantity: Qty::with_basis(ratio(tons, 1), basis),
+        price: UnitRate::new(
+            ratio(price, 1),
+            money_basis(price_basis()),
+            basis.id().unwrap(),
+        ),
+        variable_cost: UnitRate::new(
+            ratio(variable_cost, 1),
+            money_basis(price_basis()),
+            basis.id().unwrap(),
+        ),
+    }
+}
+
+fn cohorts() -> ([SaleLine; 2], [SaleLine; 2]) {
+    // Product identity is fixed explicitly by the two array positions. Inferring
+    // matched SKUs or comparability from source data is not part of this fixture.
+    (
+        [line(80_000, 15, 10), line(20_000, 25, 23)],
+        [line(20_000, 14, 10), line(80_000, 24, 23)],
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CohortTotals {
+    quantity: Qty,
+    revenue: ExactMoney,
+    contribution: ExactMoney,
+    asp: UnitRate,
+}
+
+fn totals(lines: &[SaleLine]) -> Result<CohortTotals, UnitsError> {
+    let (quantity, revenue) =
+        sum_priced_quantities(lines.iter().map(|line| (&line.quantity, &line.price)))?;
+    let (_, variable_cost) = sum_priced_quantities(
+        lines
+            .iter()
+            .map(|line| (&line.quantity, &line.variable_cost)),
+    )?;
+    let contribution = revenue.checked_sub(&variable_cost)?;
+    let asp = UnitRate::new(
+        revenue.amount().checked_div(quantity.amount())?,
+        revenue.basis().clone(),
+        quantity.basis().id()?,
+    );
+    Ok(CohortTotals {
+        quantity,
+        revenue,
+        contribution,
+        asp,
+    })
+}
+
+#[test]
+fn c111_asp_and_contribution_known_answers() {
+    let (original, changed) = cohorts();
+    let before = totals(&original).unwrap();
+    let after = totals(&changed).unwrap();
+    // (80000*15 + 20000*25)/100000 = $17/st.
+    // (20000*14 + 80000*24)/100000 = $22/st.
+    assert_eq!(before.asp.amount(), ratio(17, 1));
+    assert_eq!(after.asp.amount(), ratio(22, 1));
+    assert_eq!(before.quantity.amount(), ratio(100_000, 1));
+    assert_eq!(after.quantity, before.quantity);
+    assert_eq!(before.revenue.amount(), ratio(1_700_000, 1));
+    assert_eq!(after.revenue.amount(), ratio(2_200_000, 1));
+
+    // Original weights applied to the two $1 decreases: 0.8*(-1)+0.2*(-1)=-1.
+    let (_, original_mix_at_changed_prices) = sum_priced_quantities([
+        (&original[0].quantity, &changed[0].price),
+        (&original[1].quantity, &changed[1].price),
+    ])
+    .unwrap();
+    let matched_price_change = original_mix_at_changed_prices
+        .checked_sub(&before.revenue)
+        .unwrap()
+        .amount()
+        .checked_div(before.quantity.amount())
+        .unwrap();
+    assert_eq!(matched_price_change, ratio(-1, 1));
+
+    // 80000*(15-10)+20000*(25-23)=$440000.
+    // 20000*(14-10)+80000*(24-23)=$160000, a $280000 decrease.
+    assert_eq!(before.contribution.amount(), ratio(440_000, 1));
+    assert_eq!(after.contribution.amount(), ratio(160_000, 1));
+    assert_eq!(
+        after
+            .contribution
+            .checked_sub(&before.contribution)
+            .unwrap()
+            .amount(),
+        ratio(-280_000, 1)
+    );
+    assert_eq!(
+        before.contribution.post().unwrap().money.minor_units(),
+        44_000_000
+    );
+    assert_eq!(
+        after.contribution.post().unwrap().money.minor_units(),
+        16_000_000
+    );
+}
+
+#[test]
+fn ton_restatement_changes_price_denominator_and_preserves_money() {
+    let (original, changed) = cohorts();
+    for (cohort, expected_metric_asp) in [
+        (original, ratio(850_000_000, 45_359_237)),
+        (changed, ratio(1_100_000_000, 45_359_237)),
+    ] {
+        let native = totals(&cohort).unwrap();
+        let metric: Vec<_> = cohort
+            .iter()
+            .map(|line| SaleLine {
+                quantity: line.quantity.convert_unit(TonUnit::Metric).unwrap(),
+                price: line
+                    .quantity
+                    .basis()
+                    .convert_rate_unit(&line.price, TonUnit::Metric)
+                    .unwrap(),
+                variable_cost: line
+                    .quantity
+                    .basis()
+                    .convert_rate_unit(&line.variable_cost, TonUnit::Metric)
+                    .unwrap(),
+            })
+            .collect();
+        let restated = totals(&metric).unwrap();
+        // 100000 st * 0.90718474 = 90718.474 t exactly.
+        assert_eq!(restated.quantity.amount(), ratio(45_359_237, 500));
+        assert_eq!(restated.asp.amount(), expected_metric_asp);
+        assert_eq!(restated.revenue, native.revenue);
+        assert_eq!(restated.contribution, native.contribution);
+        assert_eq!(
+            restated.contribution.post().unwrap(),
+            native.contribution.post().unwrap()
+        );
+        assert_eq!(
+            restated
+                .quantity
+                .basis()
+                .convert_rate_unit(&restated.asp, TonUnit::Short)
+                .unwrap(),
+            native.asp
+        );
+    }
+}
+
+#[test]
+fn ticket_reordering_and_exact_lot_splitting_preserve_settlement() {
+    let (original, changed) = cohorts();
+    for cohort in [original, changed] {
+        let unsplit = totals(&cohort).unwrap();
+        assert_eq!(
+            totals(&[cohort[1].clone(), cohort[0].clone()]).unwrap(),
+            unsplit
+        );
+        let mut split = Vec::new();
+        for line in &cohort {
+            let first_quantity = Qty::with_basis(
+                line.quantity.amount().checked_mul(ratio(1, 3)).unwrap(),
+                line.quantity.basis(),
+            );
+            let second_quantity = line.quantity.checked_sub(first_quantity).unwrap();
+            split.push(SaleLine {
+                quantity: first_quantity,
+                ..line.clone()
+            });
+            split.push(SaleLine {
+                quantity: second_quantity,
+                ..line.clone()
+            });
+        }
+        // Thirds create fractional-cent line amounts in the changed cohort.
+        // Production sums the exact money before its one posting rounding.
+        let split_totals = totals(&split).unwrap();
+        assert_eq!(split_totals, unsplit);
+        assert_eq!(
+            split_totals.revenue.post().unwrap(),
+            unsplit.revenue.post().unwrap()
+        );
+        split.reverse();
+        assert_eq!(totals(&split).unwrap(), unsplit);
+    }
+}
+
+#[test]
+fn actual_quantity_basis_controls_rate_charging() {
+    let row = line(25, 15, 10);
+    for changed in [
+        QtyBasis {
+            unit: TonUnit::Metric,
+            ..row.quantity.basis()
+        },
+        QtyBasis {
+            state: MassState::AsWeighedWet,
+            ..row.quantity.basis()
+        },
+        QtyBasis {
+            denominator: TonDenominator::ShippedInternal,
+            ..row.quantity.basis()
+        },
+    ] {
+        let wrongly_based = Qty::with_basis(row.quantity.amount(), changed);
+        let refusal = wrongly_based.charge(&row.price).unwrap_err();
+        assert_eq!(refusal.code(), "FQUARRY-REF-102");
+        assert_eq!(refusal.exit_code(), 3);
+        assert_eq!(
+            changed
+                .convert_rate_unit(&row.price, TonUnit::Metric)
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-102"
+        );
+    }
+    let same_rate = row
+        .quantity
+        .basis()
+        .convert_rate_unit(&row.price, TonUnit::Short)
+        .unwrap();
+    assert_eq!(same_rate, row.price);
+    assert_eq!(
+        row.quantity.charge(&same_rate).unwrap().amount(),
+        ratio(375, 1)
+    );
+}
+
+#[test]
+fn cohort_refuses_fob_delivered_and_all_other_price_axis_mixes() {
+    for changed in [
+        PriceBasis {
+            freight: FreightResponsibility::Delivered,
+            ..price_basis()
+        },
+        PriceBasis {
+            freight_adjustment: FreightAdjustment::FreightSeparated,
+            ..price_basis()
+        },
+        PriceBasis {
+            perimeter: PricePerimeter::Organic,
+            ..price_basis()
+        },
+        PriceBasis {
+            mix: MixConvention::MatchedCohort,
+            ..price_basis()
+        },
+        PriceBasis {
+            rebates: RebateBasis::Gross,
+            ..price_basis()
+        },
+        PriceBasis {
+            tax: TaxBasis::Inclusive,
+            ..price_basis()
+        },
+    ] {
+        let (mut cohort, _) = cohorts();
+        cohort[1].price = UnitRate::new(
+            cohort[1].price.amount(),
+            money_basis(changed),
+            cohort[1].quantity.basis().id().unwrap(),
+        );
+        let refusal = totals(&cohort).unwrap_err();
+        assert_eq!(refusal.code(), "FQUARRY-REF-102");
+        assert_eq!(refusal.exit_code(), 3);
+    }
+}
+
+#[test]
+fn money_basis_conflicts_keep_money_refusal_and_empty_basis_is_not_invented() {
+    let (mut cohort, _) = cohorts();
+    let changed_currency = MoneyBasis::new(
+        FaUnitRef::new("EUR.cent", "synthetic-v1").unwrap(),
+        Currency::new("EUR").unwrap(),
+        2,
+        PosixNanos(0),
+        "C111-synthetic-common-price-period",
+        price_basis(),
+    )
+    .unwrap();
+    cohort[1].price = UnitRate::new(
+        cohort[1].price.amount(),
+        changed_currency,
+        cohort[1].quantity.basis().id().unwrap(),
+    );
+    assert_eq!(totals(&cohort).unwrap_err().code(), "FQUARRY-REF-104");
+    assert_eq!(totals(&[]).unwrap_err().code(), "FQUARRY-REF-102");
+    // Missing counted-flow denominator is the independent missing-basis ASP control.
+    let refusal = Qty::new(
+        ratio(100_000, 1),
+        Some(TonUnit::Short),
+        Some(MassState::OvenDry),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code(), "FQUARRY-REF-102");
+    assert_eq!(refusal.exit_code(), 3);
+}
+
+#[test]
+fn canonical_quantity_basis_ids_cover_all_axes_without_collisions() {
+    assert_eq!(
+        quantity_basis().id().unwrap().as_str(),
+        "fquarry.qty-basis.v1/short-ton/oven-dry/shipped-external"
+    );
+    let mut ids = BTreeSet::new();
+    for unit in [TonUnit::Short, TonUnit::Metric] {
+        for state in [MassState::AsWeighedWet, MassState::OvenDry, MassState::Ssd] {
+            for denominator in [
+                TonDenominator::Extracted,
+                TonDenominator::RawFeed,
+                TonDenominator::SaleableProduced,
+                TonDenominator::ShippedExternal,
+                TonDenominator::ShippedInternal,
+                TonDenominator::Consumed,
+            ] {
+                assert!(
+                    ids.insert(
+                        QtyBasis {
+                            unit,
+                            state,
+                            denominator
+                        }
+                        .id()
+                        .unwrap()
+                        .as_str()
+                        .to_owned()
+                    )
+                );
+            }
+        }
+    }
+    assert_eq!(ids.len(), 36);
+}

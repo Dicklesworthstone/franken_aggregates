@@ -1,0 +1,770 @@
+//! Effective time, knowledge time, and recorded membership are separate axes
+//! (BD-004, ADR-CORE-03). No function reads or advances a host clock.
+//! Witness identifiers and calendar offsets are supplied evidence. This module
+//! checks consistency, not signatures or the truth of a time-zone database.
+//! BD-009 owns authenticated journal membership and replay receipts.
+
+use crate::ids::{EvidenceCutId, GapSetRef, SiteCalendarId, WitnessRef, WorldRef};
+use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
+use fquarry_wire::exact::{ExactU128, PosixNanos};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+pub const FQUARRY_REF_205: &str = "FQUARRY-REF-205";
+pub const FQUARRY_REF_309: &str = "FQUARRY-REF-309";
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimeError {
+    Unverified(&'static str),
+    Invalid(String),
+    Incomplete,
+}
+impl TimeError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Incomplete => FQUARRY_REF_309,
+            _ => FQUARRY_REF_205,
+        }
+    }
+    pub const fn exit_code(&self) -> u8 {
+        match self {
+            Self::Incomplete => 4,
+            _ => 8,
+        }
+    }
+}
+impl fmt::Display for TimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.code())?;
+        match self {
+            Self::Unverified(reason) => f.write_str(reason),
+            Self::Invalid(reason) => f.write_str(reason),
+            Self::Incomplete => f.write_str("the requested source cut is incomplete"),
+        }
+    }
+}
+impl std::error::Error for TimeError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "IntervalFields")]
+pub struct HalfOpenInterval {
+    start: PosixNanos,
+    end: PosixNanos,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IntervalFields {
+    start: PosixNanos,
+    end: PosixNanos,
+}
+impl TryFrom<IntervalFields> for HalfOpenInterval {
+    type Error = TimeError;
+    fn try_from(value: IntervalFields) -> Result<Self, Self::Error> {
+        Self::new(value.start, value.end)
+    }
+}
+impl HalfOpenInterval {
+    pub fn new(start: PosixNanos, end: PosixNanos) -> Result<Self, TimeError> {
+        if start >= end {
+            return Err(TimeError::Invalid("interval must have start < end".into()));
+        }
+        Ok(Self { start, end })
+    }
+    pub const fn start(self) -> PosixNanos {
+        self.start
+    }
+    pub const fn end(self) -> PosixNanos {
+        self.end
+    }
+    pub fn contains(self, instant: PosixNanos) -> bool {
+        self.start <= instant && instant < self.end
+    }
+}
+pub type TimeWindow = HalfOpenInterval;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AggClock {
+    Event,
+    Hour,
+    Day,
+    Week,
+    Quarter,
+    Year,
+}
+/// Declaration order is logical cut order in section 9.4, never host task order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum EventPhase {
+    Matured,
+    Observation,
+    EvidenceCut,
+    Admission,
+    Commit,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggTime {
+    pub tick: ExactU128,
+    pub phase: EventPhase,
+    pub sequence: ExactU128,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum AvailabilityBound {
+    Witnessed { at: PosixNanos, witness: WitnessRef },
+    Unknown,
+}
+impl AvailabilityBound {
+    pub fn instant(&self) -> Result<PosixNanos, TimeError> {
+        match self {
+            Self::Witnessed { at, .. } => Ok(*at),
+            Self::Unknown => Err(TimeError::Unverified("first availability is unknown")),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JournalPosition {
+    pub sequence: ExactU128,
+    pub frame: WireDigest,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemporalStamp {
+    pub valid: HalfOpenInterval,
+    pub observed_at: PosixNanos,
+    pub first_available: AvailabilityBound,
+    pub recorded_at: JournalPosition,
+}
+/// Caller-supplied membership avoids sequence-only inclusion of a journal fork.
+/// BD-009 must authenticate the head and frames before supplying this projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedMembership {
+    head: WireDigest,
+    frames: BTreeMap<ExactU128, WireDigest>,
+}
+impl RecordedMembership {
+    pub fn new(
+        head: WireDigest,
+        positions: impl IntoIterator<Item = JournalPosition>,
+    ) -> Result<Self, TimeError> {
+        let mut frames = BTreeMap::new();
+        let mut digests = BTreeSet::new();
+        for position in positions {
+            if !digests.insert(position.frame.clone())
+                || frames.insert(position.sequence, position.frame).is_some()
+            {
+                return Err(TimeError::Invalid("duplicate journal membership".into()));
+            }
+        }
+        if frames.last_key_value().map(|(_, digest)| digest) != Some(&head) {
+            return Err(TimeError::Unverified(
+                "recorded head is not the final member",
+            ));
+        }
+        Ok(Self { head, frames })
+    }
+    pub fn head(&self) -> &WireDigest {
+        &self.head
+    }
+    pub fn contains(&self, position: &JournalPosition) -> bool {
+        self.frames.get(&position.sequence) == Some(&position.frame)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum CutCompleteness {
+    Verified { witness: WitnessRef },
+    Partial { gaps: GapSetRef },
+    Unknown,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceCutFields {
+    pub world: WorldRef,
+    pub valid_at: PosixNanos,
+    pub known_at: AvailabilityBound,
+    pub recorded_head: WireDigest,
+    pub calendar: SiteCalendarId,
+    pub source_cut: WireDigest,
+    pub completeness: CutCompleteness,
+}
+/// The digest binds every field, including world and completeness; it upgrades no evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CutRecord")]
+pub struct EvidenceCut {
+    id: EvidenceCutId,
+    fields: EvidenceCutFields,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CutRecord {
+    id: EvidenceCutId,
+    fields: EvidenceCutFields,
+}
+impl TryFrom<CutRecord> for EvidenceCut {
+    type Error = TimeError;
+    fn try_from(record: CutRecord) -> Result<Self, Self::Error> {
+        let cut = Self::new(record.fields)?;
+        if cut.id != record.id {
+            return Err(TimeError::Unverified(
+                "cut identity does not match its fields",
+            ));
+        }
+        Ok(cut)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExclusionReason {
+    OutsideValidInterval,
+    NotYetAvailable,
+    NotRecordedAtHead,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Eligibility {
+    Included,
+    Excluded(ExclusionReason),
+}
+impl EvidenceCut {
+    pub fn new(fields: EvidenceCutFields) -> Result<Self, TimeError> {
+        let canonical = to_jcs_bytes(&fields, DecodeBudget::standard())
+            .map_err(|error| TimeError::Invalid(error.to_string()))?;
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"fquarry.evidence-cut.v1\0");
+        hash.update(&canonical);
+        let id = EvidenceCutId::new(hash.finalize().to_hex().as_ref())
+            .map_err(|error| TimeError::Invalid(error.to_string()))?;
+        Ok(Self { id, fields })
+    }
+    pub fn id(&self) -> &EvidenceCutId {
+        &self.id
+    }
+    pub fn fields(&self) -> &EvidenceCutFields {
+        &self.fields
+    }
+    /// Individual eligibility can be reported on partial cuts; exhaustive consumers use this guard.
+    pub fn require_complete(&self) -> Result<(), TimeError> {
+        match &self.fields.completeness {
+            CutCompleteness::Verified { .. } => Ok(()),
+            CutCompleteness::Partial { .. } | CutCompleteness::Unknown => {
+                Err(TimeError::Incomplete)
+            }
+        }
+    }
+    pub fn eligibility(
+        &self,
+        stamp: &TemporalStamp,
+        membership: &RecordedMembership,
+    ) -> Result<Eligibility, TimeError> {
+        if membership.head() != &self.fields.recorded_head {
+            return Err(TimeError::Unverified(
+                "membership belongs to a different head",
+            ));
+        }
+        let known_at = self.fields.known_at.instant()?;
+        if !stamp.valid.contains(self.fields.valid_at) {
+            return Ok(Eligibility::Excluded(ExclusionReason::OutsideValidInterval));
+        }
+        let first_available = stamp.first_available.instant()?;
+        if first_available < stamp.observed_at {
+            return Err(TimeError::Unverified(
+                "availability precedes the observation",
+            ));
+        }
+        if first_available > known_at {
+            return Ok(Eligibility::Excluded(ExclusionReason::NotYetAvailable));
+        }
+        if !membership.contains(&stamp.recorded_at) {
+            return Ok(Eligibility::Excluded(ExclusionReason::NotRecordedAtHead));
+        }
+        Ok(Eligibility::Included)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DstFold {
+    First,
+    Second,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OffsetPeriod {
+    pub utc: HalfOpenInterval,
+    pub offset_seconds: i32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarFields {
+    pub id: SiteCalendarId,
+    pub zone: String,
+    pub tz_revision: String,
+    pub witness: Option<WitnessRef>,
+    pub offsets: Vec<OffsetPeriod>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CalendarFields", into = "CalendarFields")]
+pub struct SiteCalendar(CalendarFields);
+impl From<SiteCalendar> for CalendarFields {
+    fn from(calendar: SiteCalendar) -> Self {
+        calendar.0
+    }
+}
+impl TryFrom<CalendarFields> for SiteCalendar {
+    type Error = TimeError;
+    fn try_from(fields: CalendarFields) -> Result<Self, Self::Error> {
+        Self::new(fields)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarMapping {
+    pub utc: PosixNanos,
+    pub calendar: SiteCalendarId,
+    pub tz_revision: String,
+    pub offset_seconds: i32,
+    pub fold: Option<DstFold>,
+}
+impl SiteCalendar {
+    pub fn new(fields: CalendarFields) -> Result<Self, TimeError> {
+        if fields.zone.trim().is_empty() || fields.tz_revision.trim().is_empty() {
+            return Err(TimeError::Unverified(
+                "calendar zone and revision are required",
+            ));
+        }
+        if fields.offsets.is_empty() {
+            return Err(TimeError::Unverified("calendar has no pinned UTC mapping"));
+        }
+        for period in &fields.offsets {
+            if !(-86_400..=86_400).contains(&period.offset_seconds) {
+                return Err(TimeError::Invalid("UTC offset exceeds one day".into()));
+            }
+        }
+        for adjacent in fields.offsets.windows(2) {
+            if adjacent[0].utc.end != adjacent[1].utc.start {
+                return Err(TimeError::Unverified(
+                    "calendar mappings overlap or have gaps",
+                ));
+            }
+        }
+        Ok(Self(fields))
+    }
+    pub fn fields(&self) -> &CalendarFields {
+        &self.0
+    }
+    /// Local is a civil nanosecond coordinate; the offset and fold become evidence.
+    pub fn map_local(
+        &self,
+        local: PosixNanos,
+        fold: Option<DstFold>,
+    ) -> Result<CalendarMapping, TimeError> {
+        if self.0.witness.is_none() {
+            return Err(TimeError::Unverified("calendar mapping has no witness"));
+        }
+        let mut candidates = Vec::new();
+        for period in &self.0.offsets {
+            let offset = i128::from(period.offset_seconds) * NANOS_PER_SECOND;
+            let utc = local
+                .0
+                .checked_sub(offset)
+                .map(PosixNanos)
+                .ok_or_else(|| TimeError::Invalid("UTC mapping overflow".into()))?;
+            if period.utc.contains(utc) {
+                candidates.push((utc, period.offset_seconds));
+            }
+        }
+        candidates.sort_unstable();
+        let (candidate, resolved_fold) = match candidates.as_slice() {
+            [only] if fold != Some(DstFold::Second) => (*only, None),
+            [first, _] if fold == Some(DstFold::First) => (*first, fold),
+            [_, second] if fold == Some(DstFold::Second) => (*second, fold),
+            [] => {
+                return Err(TimeError::Unverified(
+                    "local time is outside coverage or in a DST gap",
+                ));
+            }
+            _ => {
+                return Err(TimeError::Unverified(
+                    "local time needs an unambiguous DST fold",
+                ));
+            }
+        };
+        Ok(CalendarMapping {
+            utc: candidate.0,
+            calendar: self.0.id.clone(),
+            tz_revision: self.0.tz_revision.clone(),
+            offset_seconds: candidate.1,
+            fold: resolved_fold,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::PublicCutRef;
+    use proptest::prelude::*;
+    fn digest(character: char) -> WireDigest {
+        WireDigest::parse_hex(&character.to_string().repeat(64)).unwrap()
+    }
+    fn interval(start: i128, end: i128) -> HalfOpenInterval {
+        HalfOpenInterval::new(PosixNanos(start), PosixNanos(end)).unwrap()
+    }
+    fn witnessed(at: i128) -> AvailabilityBound {
+        AvailabilityBound::Witnessed {
+            at: PosixNanos(at),
+            witness: WitnessRef::new("synthetic-time-witness").unwrap(),
+        }
+    }
+    fn position(sequence: u128, frame: char) -> JournalPosition {
+        JournalPosition {
+            sequence: ExactU128(sequence),
+            frame: digest(frame),
+        }
+    }
+    fn membership() -> RecordedMembership {
+        RecordedMembership::new(digest('b'), [position(1, 'a'), position(2, 'b')]).unwrap()
+    }
+    fn fields() -> EvidenceCutFields {
+        EvidenceCutFields {
+            world: WorldRef::Reality(PublicCutRef::new("synthetic-public-cut").unwrap()),
+            valid_at: PosixNanos(50),
+            known_at: witnessed(10),
+            recorded_head: digest('b'),
+            calendar: SiteCalendarId::new("synthetic-calendar-v1").unwrap(),
+            source_cut: digest('c'),
+            completeness: CutCompleteness::Verified {
+                witness: WitnessRef::new("synthetic-roster-witness").unwrap(),
+            },
+        }
+    }
+    fn stamp() -> TemporalStamp {
+        TemporalStamp {
+            valid: interval(0, 100),
+            observed_at: PosixNanos(5),
+            first_available: witnessed(10),
+            recorded_at: position(1, 'a'),
+        }
+    }
+    #[test]
+    fn intervals_are_half_open_and_invalid_wire_intervals_refuse() {
+        let range = interval(10, 20);
+        assert!(!range.contains(PosixNanos(9)));
+        assert!(range.contains(PosixNanos(10)));
+        assert!(range.contains(PosixNanos(19)));
+        assert!(!range.contains(PosixNanos(20)));
+        for raw in [
+            r#"{"start":"10","end":"10"}"#,
+            r#"{"start":"20","end":"10"}"#,
+            r#"{"start":10,"end":"20"}"#,
+        ] {
+            assert!(serde_json::from_str::<HalfOpenInterval>(raw).is_err());
+        }
+        let raw = serde_json::to_string(&range).unwrap();
+        assert_eq!(serde_json::from_str::<TimeWindow>(&raw).unwrap(), range);
+    }
+    #[test]
+    fn late_recovery_needs_both_a_later_knowledge_cut_and_recorded_membership() {
+        // Valid at 50; observed at 5; available at 20; recovered into frame b.
+        let mut recovered = stamp();
+        recovered.first_available = witnessed(20);
+        recovered.recorded_at = position(2, 'b');
+        let prospective = EvidenceCut::new(fields()).unwrap();
+        assert_eq!(
+            prospective.eligibility(&recovered, &membership()).unwrap(),
+            Eligibility::Excluded(ExclusionReason::NotYetAvailable)
+        );
+        let mut old_head = fields();
+        old_head.known_at = witnessed(20);
+        old_head.recorded_head = digest('a');
+        let old_members = RecordedMembership::new(digest('a'), [position(1, 'a')]).unwrap();
+        assert_eq!(
+            EvidenceCut::new(old_head)
+                .unwrap()
+                .eligibility(&recovered, &old_members)
+                .unwrap(),
+            Eligibility::Excluded(ExclusionReason::NotRecordedAtHead)
+        );
+        let mut retrospective = fields();
+        retrospective.known_at = witnessed(20);
+        let retrospective = EvidenceCut::new(retrospective).unwrap();
+        assert_eq!(
+            retrospective
+                .eligibility(&recovered, &membership())
+                .unwrap(),
+            Eligibility::Included
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                EvidenceCut::new(prospective.fields().clone()).unwrap(),
+                prospective
+            );
+            assert_eq!(
+                EvidenceCut::new(retrospective.fields().clone()).unwrap(),
+                retrospective
+            );
+        }
+    }
+    #[test]
+    fn superseded_approval_keeps_its_predecessor_queryable() {
+        // Predecessor applies [0,50); successor applies [50,100).
+        let mut predecessor = stamp();
+        predecessor.valid = interval(0, 50);
+        let mut successor = stamp();
+        successor.valid = interval(50, 100);
+        successor.recorded_at = position(2, 'b');
+        let after = EvidenceCut::new(fields()).unwrap();
+        assert_eq!(
+            after.eligibility(&predecessor, &membership()).unwrap(),
+            Eligibility::Excluded(ExclusionReason::OutsideValidInterval)
+        );
+        assert_eq!(
+            after.eligibility(&successor, &membership()).unwrap(),
+            Eligibility::Included
+        );
+        let mut before = fields();
+        before.valid_at = PosixNanos(49);
+        let before = EvidenceCut::new(before).unwrap();
+        assert_eq!(
+            before.eligibility(&predecessor, &membership()).unwrap(),
+            Eligibility::Included
+        );
+        assert_eq!(
+            before.eligibility(&successor, &membership()).unwrap(),
+            Eligibility::Excluded(ExclusionReason::OutsideValidInterval)
+        );
+    }
+    #[test]
+    fn same_sequence_on_another_fork_is_not_recorded_membership() {
+        let mut other_fork = stamp();
+        other_fork.recorded_at.frame = digest('f');
+        let cut = EvidenceCut::new(fields()).unwrap();
+        assert_eq!(
+            cut.eligibility(&other_fork, &membership()).unwrap(),
+            Eligibility::Excluded(ExclusionReason::NotRecordedAtHead)
+        );
+        let wrong_head = RecordedMembership::new(digest('f'), [position(2, 'f')]).unwrap();
+        assert_eq!(
+            cut.eligibility(&stamp(), &wrong_head).unwrap_err().code(),
+            FQUARRY_REF_205
+        );
+        assert!(
+            RecordedMembership::new(digest('b'), [position(1, 'a'), position(1, 'b')]).is_err()
+        );
+        assert!(
+            RecordedMembership::new(digest('b'), [position(1, 'a'), position(2, 'a')]).is_err()
+        );
+        assert!(RecordedMembership::new(digest('b'), [position(1, 'a')]).is_err());
+    }
+    #[test]
+    fn unknown_or_inconsistent_availability_never_becomes_visible() {
+        let cut = EvidenceCut::new(fields()).unwrap();
+        let mut unknown = stamp();
+        unknown.first_available = AvailabilityBound::Unknown;
+        let error = cut.eligibility(&unknown, &membership()).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_205, 8));
+        unknown.first_available = witnessed(4);
+        assert!(cut.eligibility(&unknown, &membership()).is_err());
+        let mut unknown_cut = fields();
+        unknown_cut.known_at = AvailabilityBound::Unknown;
+        assert!(
+            EvidenceCut::new(unknown_cut)
+                .unwrap()
+                .eligibility(&stamp(), &membership())
+                .is_err()
+        );
+    }
+    #[test]
+    fn incomplete_cut_retains_disposition_and_requires_degraded_exit() {
+        for completeness in [
+            CutCompleteness::Unknown,
+            CutCompleteness::Partial {
+                gaps: GapSetRef::new("synthetic-missing-source").unwrap(),
+            },
+        ] {
+            let mut data = fields();
+            data.completeness = completeness.clone();
+            let cut = EvidenceCut::new(data).unwrap();
+            assert_eq!(&cut.fields().completeness, &completeness);
+            let error = cut.require_complete().unwrap_err();
+            assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_309, 4));
+            assert_eq!(
+                cut.eligibility(&stamp(), &membership()).unwrap(),
+                Eligibility::Included
+            );
+        }
+        assert!(
+            EvidenceCut::new(fields())
+                .unwrap()
+                .require_complete()
+                .is_ok()
+        );
+    }
+    #[test]
+    fn cut_identity_binds_every_axis_and_decode_detects_tampering() {
+        let base = EvidenceCut::new(fields()).unwrap();
+        let mut variants = Vec::new();
+        let mut data = fields();
+        data.world = WorldRef::Replay(crate::ids::LedgerCutRef::new("synthetic-replay").unwrap());
+        variants.push(data);
+        let mut data = fields();
+        data.valid_at = PosixNanos(51);
+        variants.push(data);
+        let mut data = fields();
+        data.known_at = witnessed(11);
+        variants.push(data);
+        let mut data = fields();
+        data.recorded_head = digest('d');
+        variants.push(data);
+        let mut data = fields();
+        data.calendar = SiteCalendarId::new("v2").unwrap();
+        variants.push(data);
+        let mut data = fields();
+        data.source_cut = digest('d');
+        variants.push(data);
+        let mut data = fields();
+        data.completeness = CutCompleteness::Unknown;
+        variants.push(data);
+        for variant in variants {
+            assert_ne!(base.id(), EvidenceCut::new(variant).unwrap().id());
+        }
+        let raw = serde_json::to_string(&base).unwrap();
+        assert_eq!(serde_json::from_str::<EvidenceCut>(&raw).unwrap(), base);
+        let mut altered = serde_json::to_value(&base).unwrap();
+        altered["fields"]["valid_at"] = serde_json::json!("51");
+        assert!(serde_json::from_value::<EvidenceCut>(altered).is_err());
+    }
+    fn fallback_calendar() -> SiteCalendar {
+        // Synthetic hand-pinned 2026 fall-back: 06:00Z changes -04:00 to -05:00.
+        SiteCalendar::new(CalendarFields {
+            id: SiteCalendarId::new("synthetic-fall-back-2026").unwrap(),
+            zone: "America/New_York".into(),
+            tz_revision: "synthetic-fixture-v1".into(),
+            witness: Some(WitnessRef::new("synthetic-calendar-witness").unwrap()),
+            offsets: vec![
+                OffsetPeriod {
+                    utc: interval(1_793_404_800_000_000_000, 1_793_512_800_000_000_000),
+                    offset_seconds: -14_400,
+                },
+                OffsetPeriod {
+                    utc: interval(1_793_512_800_000_000_000, 1_793_577_600_000_000_000),
+                    offset_seconds: -18_000,
+                },
+            ],
+        })
+        .unwrap()
+    }
+    #[test]
+    fn two_dst_occurrences_have_independently_specified_cuts_on_replay() {
+        let calendar = fallback_calendar();
+        let local = PosixNanos(1_793_496_600_000_000_000);
+        assert!(calendar.map_local(local, None).is_err());
+        for (fold, utc) in [
+            (DstFold::First, 1_793_511_000_000_000_000),
+            (DstFold::Second, 1_793_514_600_000_000_000),
+        ] {
+            let mapped = calendar.map_local(local, Some(fold)).unwrap();
+            assert_eq!(mapped.utc, PosixNanos(utc));
+            assert_eq!(mapped.fold, Some(fold));
+            let mut data = fields();
+            data.valid_at = mapped.utc;
+            data.calendar = mapped.calendar.clone();
+            let cut = EvidenceCut::new(data).unwrap();
+            let mut observation = stamp();
+            observation.valid = interval(utc, utc + 1);
+            for _ in 0..2 {
+                let replay_mapping = calendar.map_local(local, Some(fold)).unwrap();
+                let mut replay_fields = fields();
+                replay_fields.valid_at = replay_mapping.utc;
+                replay_fields.calendar = replay_mapping.calendar;
+                let replay = EvidenceCut::new(replay_fields).unwrap();
+                assert_eq!(replay.id(), cut.id());
+                assert_eq!(
+                    replay.eligibility(&observation, &membership()).unwrap(),
+                    Eligibility::Included
+                );
+            }
+        }
+    }
+    #[test]
+    fn spring_gap_unwitnessed_and_invalid_calendar_mappings_refuse() {
+        let mut data = fallback_calendar().fields().clone();
+        data.offsets = vec![
+            OffsetPeriod {
+                utc: interval(1_772_928_000_000_000_000, 1_772_953_200_000_000_000),
+                offset_seconds: -18_000,
+            },
+            OffsetPeriod {
+                utc: interval(1_772_953_200_000_000_000, 1_773_014_400_000_000_000),
+                offset_seconds: -14_400,
+            },
+        ];
+        let spring = SiteCalendar::new(data).unwrap();
+        let gap = PosixNanos(1_772_937_000_000_000_000);
+        for fold in [None, Some(DstFold::First), Some(DstFold::Second)] {
+            assert_eq!(
+                spring.map_local(gap, fold).unwrap_err().code(),
+                FQUARRY_REF_205
+            );
+        }
+        let mut unwitnessed = fallback_calendar().fields().clone();
+        unwitnessed.witness = None;
+        assert!(
+            SiteCalendar::new(unwitnessed)
+                .unwrap()
+                .map_local(PosixNanos(1_793_496_600_000_000_000), Some(DstFold::First))
+                .is_err()
+        );
+        let mut overlap = fallback_calendar().fields().clone();
+        overlap.offsets[1].utc = overlap.offsets[0].utc;
+        assert!(SiteCalendar::new(overlap.clone()).is_err());
+        assert!(
+            serde_json::from_value::<SiteCalendar>(serde_json::to_value(overlap).unwrap()).is_err()
+        );
+        let mut excessive = fallback_calendar().fields().clone();
+        excessive.offsets[0].offset_seconds = 86_401;
+        assert!(
+            serde_json::from_value::<SiteCalendar>(serde_json::to_value(excessive).unwrap())
+                .is_err()
+        );
+        let raw = serde_json::to_string(&spring).unwrap();
+        assert_eq!(serde_json::from_str::<SiteCalendar>(&raw).unwrap(), spring);
+    }
+    #[test]
+    fn event_order_is_logical_and_canonical_not_a_host_timeout() {
+        let phases = [
+            EventPhase::Matured,
+            EventPhase::Observation,
+            EventPhase::EvidenceCut,
+            EventPhase::Admission,
+            EventPhase::Commit,
+        ];
+        let times: Vec<_> = phases
+            .iter()
+            .map(|&phase| AggTime {
+                tick: ExactU128(1),
+                phase,
+                sequence: ExactU128(0),
+            })
+            .collect();
+        assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+        let raw = serde_json::to_string(&times[2]).unwrap();
+        assert!(raw.contains("\"tick\":\"1\""));
+        assert_eq!(serde_json::from_str::<AggTime>(&raw).unwrap(), times[2]);
+        assert!(
+            serde_json::from_str::<AggTime>(r#"{"tick":1,"phase":"Matured","sequence":"0"}"#)
+                .is_err()
+        );
+    }
+    proptest! {
+        #[test]
+        fn display_zone_shift_preserves_the_utc_selection(offset in -43_200i32..50_400, seconds in -1_000_000i64..1_000_000) {
+            let utc = i128::from(seconds) * NANOS_PER_SECOND;
+            let local = PosixNanos(utc + i128::from(offset) * NANOS_PER_SECOND);
+            let mut data = fallback_calendar().fields().clone();
+            data.offsets = vec![OffsetPeriod { utc: interval(-10_000_000_000_000_000, 10_000_000_000_000_000), offset_seconds: offset }];
+            let calendar = SiteCalendar::new(data).unwrap();
+            prop_assert_eq!(calendar.map_local(local, None).unwrap().utc, PosixNanos(utc));
+        }
+    }
+}
