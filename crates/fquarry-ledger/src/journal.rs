@@ -54,6 +54,18 @@ impl JournalContext {
         })
     }
 
+    pub fn cell(&self) -> &str {
+        &self.cell
+    }
+
+    pub fn world(&self) -> &WorldRef {
+        &self.world
+    }
+
+    pub fn cut(&self) -> &EvidenceCutId {
+        &self.cut
+    }
+
     fn check(&self, frame: &JournalFrame) -> Result<(), CasError> {
         if frame.cell != self.cell {
             return Err(CasError::ContextMismatch("journal cell"));
@@ -388,6 +400,28 @@ impl JournalStore {
                     .record(&entry.request, &entry.recorded_at)
                     .map_err(replay_error)?,
             }
+        }
+        Ok(verified)
+    }
+
+    /// Re-establish file and namespace barriers for an already valid prefix.
+    /// Recovery never reconstructs missing evidence or adopts an unselected tip.
+    pub(crate) fn resync(
+        &self,
+        context: &JournalContext,
+        tip: Option<&JournalTip>,
+    ) -> Result<VerifiedJournal, JournalError> {
+        let verified = self.verify(context, tip)?;
+        for entry in &verified.entries {
+            let body = self
+                .cas
+                .read_journal_object(&entry.frame.body, self.limits.payload.max_encoded_bytes)?;
+            self.cas.put_journal_object(&body)?;
+            let frame = self.cas.read_journal_object(
+                &entry.recorded_at.frame,
+                self.limits.frame.max_encoded_bytes,
+            )?;
+            self.cas.put_journal_object(&frame)?;
         }
         Ok(verified)
     }

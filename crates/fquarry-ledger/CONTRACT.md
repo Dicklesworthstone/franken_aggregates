@@ -1,11 +1,12 @@
-# fquarry-ledger: immutable artifacts and prepared journals
+# fquarry-ledger: immutable artifacts, journals and fenced cells
 
 This crate implements filesystem CAS, FMT-EXCHANGE-1, the effect identity index,
-FMT-LEDGER-1 frames, immutable journal preparation and bounded prefix replay for
-BD-008 (plan §§13.3–13.4 and 33.5). It stores and reloads actual bytes. A prepared
-tip is not an activated business head: the mutable company-cell head, writer
-fence, publication recovery and independent replay witnesses remain required to
-complete BD-008.
+FMT-LEDGER-1 frames, immutable journal preparation, bounded prefix replay and
+fenced local-cell publication for BD-008 (plan §§13.3–13.4 and 33.5). It stores
+and reloads actual bytes. A prepared tip is not an activated head; `cell::Cell`
+adds explicit head selection, writer fencing and publication recovery. Storage
+profile qualification, independent witnesses and the runtime authority boundary
+remain required. This implementation does not close BD-008 or an independent gate.
 
 ## Inputs and outputs
 
@@ -87,9 +88,8 @@ document's business meaning.
 The backend uses std file and directory sync_all and same-filesystem hard links.
 Its usable barrier support depends on the platform. This is a local storage
 candidate, not an admitted StorageProfile or evidence of power-loss durability.
-The macOS device-cache barriers, independent fault matrix, backup and restore,
-retention, journal framing, fences and authority publication remain their planned
-owners' work.
+The macOS device-cache barriers, independent fault matrix, authenticated backup
+and restore, retention and authority admission remain their planned owners' work.
 
 A put acknowledges immutable storage only. A manifest can become readable before
 the final directory sync completes; its mere presence is not a business commit
@@ -230,12 +230,11 @@ does not silently recreate its missing referenced body. `JournalEntry::applies_e
 excludes aliases and refusals from a domain fold. Stock, reservation residuals
 and authority remain the domain adapter's responsibility.
 
-The returned `PreparedAppend` explicitly retains its base. A future fenced
-publisher must compare that base, activate the tip atomically, establish the
-required barriers, and recover ambiguous publication before acknowledging a
-business effect. Epoch monotonicity here is not a writer fence. Immutable files
-left by failed/discarded preparation do not change any selected prior prefix.
-There is no current-head, business-commit or exit-9 recovery API in this slice.
+The returned `PreparedAppend` explicitly retains its base. `Cell` supplies the
+local fenced publisher described below. Calling `JournalStore::prepare` alone
+never activates the tip. Epoch monotonicity in an immutable prefix is not itself
+a writer fence. Immutable files left by failed/discarded preparation do not change
+any selected prior prefix.
 
 `tests/journal_history.rs` exercises actual file storage and fresh-handle replay,
 the hand-derived 100−60=40 st reservation/fulfilment case, a duplicated 20-st
@@ -247,7 +246,96 @@ and emits explicitly synthetic JSON. `tests/e2e/bd-008.sh` independently checks
 its persisted framing, links, aliases and arithmetic alongside the exchange case.
 
 These are producer checks of immutable preparation and replay. They do not
-complete the live-head interruption/lost-ack cases of GATE-LEDGER-01, qualify
-GATE-LEDGER-03, or close BD-008. Integrity establishes what the supplied prefix
-contains; independent coverage, source correctness, current-head freshness and
-authority remain separate.
+qualify GATE-LEDGER-03 or close BD-008. Integrity establishes what the supplied
+prefix contains; independent coverage, source correctness, current-head freshness
+and authority remain separate.
+
+## Fenced local-cell publication and recovery
+
+DESIGN (INV-LEDGER-1, G-HEAD-1, G-DURABILITY-1): `cell::Cell::open` binds a
+dedicated private directory to an independently supplied `JournalContext` and
+`JournalLimits`. Context is retained even at explicit genesis; an empty cell
+cannot be reopened under another company, Sim world or evidence cut. Persisted
+controls use bounded canonical encoding. Missing or malformed initialized
+controls fail closed instead of resetting the journal. Genesis requires this
+opener to create the permanent lock and find an empty object store. An abandoned
+partial initialization is not automatically repaired; retained committed or
+prepared objects cannot silently acquire a new genesis after control loss.
+
+A permanent regular-file lock inode serializes all publication and recovery.
+Readers hold its shared OS lock while selecting and verifying the served prefix;
+writers hold its exclusive lock through admission and publication. Writer claims
+durably advance a monotonic epoch. Every commit rechecks the token, so a newly
+claimed writer fences previous tokens. The implementation never replaces or
+unlinks the lock inode. These mechanics require the private filesystem custody
+described above; they do not resist an administrator rewriting the whole store.
+
+`Cell::read` verifies the actual selected head. `Cell::claim_writer` returns a
+writer token. `CellWriter::commit` accepts the caller's expected head, an
+`EffectRequest`, and an admission callback over the freshly verified prefix and
+request. A new request requires the expected head and a current writer epoch;
+stale ledger heads and tokens refuse with 231 (exit 6). The runtime action layer
+remains responsible for its distinct stale-basis 302 projection.
+
+Occurrence and transition identity are resolved before new-resource admission.
+An exact retry returns its original disposition without appending, even when the
+original expected head is now old. A fresh occurrence for an identical successful
+transition appends an alias and returns that same original receipt. Neither retry
+runs the new-resource callback. Conflicting bytes retain 306 (exit 6). The caller
+must check current receipt visibility on all paths, including retries.
+
+The admission callback runs under the same exclusive lock as publication. It
+must derive its result from the supplied prefix and exact request, validate
+resource residuals and any authority predicates required by its caller, and
+return `Committed`, `Refused` or `Compensated`. It must be side-effect-free and
+must not recursively call the cell: the append is the sole state change, and a
+failed publication must leave no external resource mutation. A refused record
+binds its occurrence while applying no resource delta. Ledger identity checks
+do not replace the domain's quantity, reservation, cap or correction rules.
+
+Publication prepares and syncs immutable bodies and frames first. It then
+durably records the old head, candidate head and occurrence in a recovery marker,
+flushes a staged head, and atomically replaces the live head. The successful
+head-file and head-namespace barriers establish the local commit boundary.
+The exclusive lock withholds reader visibility and acknowledgement until that
+boundary. An error known to precede head replacement leaves the old head and
+returns 235 (exit 5). An error after possible replacement but before the commit
+barrier returns 310 (exit 9), suspends that writer and retains the recovery
+marker. Other handles cannot treat a pending head as a committed read or start
+another writer before recovery.
+
+`Cell::recover` takes the exclusive lock, compares the actual head with the
+marker's old and candidate heads, verifies the selected reachable prefix and
+re-establishes its file and namespace barriers. Selecting the candidate also
+requires the exact marked occurrence and immediate predecessor relationship.
+Recovery returns the selected head and, when present, that occurrence's original
+disposition. It never reapplies a resource delta or guesses a third head. The
+suspended token remains unusable; a fresh writer claim is required.
+
+Marker cleanup follows the successful head barrier. If cleanup fails after that
+barrier, `cleanup_pending` reports housekeeping still needed alongside the known
+successful result. This is not an unknown business disposition: a live absent
+marker cannot expose an unsynced head. A retained or crash-reappearing marker is
+resolved by the same recovery operation. Failure to clear a marker can withhold
+availability even when its selected head is already valid.
+
+`tests/cell_commits.rs` exercises persisted active heads, fresh-handle reads,
+exact and alias retries, competing writers, stale heads and epochs, checked
+synthetic stock/reservation admission, and corrupt controls. Cell unit tests
+inject failures on either side of head replacement and check old/new recovery,
+reader blocking and suspended writers. These are direct implementation checks,
+not power-loss experiments or an independent storage qualification. The
+standalone `examples/cell_round_trip.rs` exercises the actual fenced 60-st
+reservation/fulfilment path with reopen and replay; its output identifies the
+synthetic fixture and local storage candidate scope. It also persists a fresh
+occurrence alias and refuses a second 60-st reservation against the remaining
+40 st. A same-directory rerun returns the original dispositions without adding
+frames. `tests/e2e/bd-008.sh` independently checks the active control files, frame
+chain, CRCs, full digests, aliases and resource fold alongside the immutable cases.
+
+The only admitted world at this boundary is Sim. No actuator, external book
+posting, authenticated mandate, public receipt projection, backup/restore trust
+root, independent head witness or platform durability qualification is supplied.
+**Integrity establishes what was committed under a named cut. Coverage, correct
+source measurements, numerical validity, and the authority to act all require
+separately witnessed predicates.**
