@@ -10,6 +10,7 @@ resolver = "2"
 members = [
     "crates/xtask",
     "crates/fquarry-wire",
+    "crates/fquarry-core",
     "crates/fquarry-runtime",
 ]
 exclude = [
