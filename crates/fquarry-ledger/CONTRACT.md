@@ -1,9 +1,10 @@
 # fquarry-ledger: immutable exchange storage
 
-This crate implements the filesystem CAS and FMT-EXCHANGE-1 portion of BD-008
-(plan §§13.3–13.4). It stores and reloads actual bytes. It does not yet implement
-the journal, effect index, mutable company-cell head, writer fence or replay
-witnesses required to complete BD-008.
+This crate implements the filesystem CAS, FMT-EXCHANGE-1 and the pure effect
+identity index portions of BD-008 (plan §§13.3–13.4 and 33.5). It stores and
+reloads actual artifact bytes. The effect index is a bounded projection; its
+durable journal, mutable company-cell head, writer fence and independent replay
+witnesses remain required to complete BD-008.
 
 ## Inputs and outputs
 
@@ -124,3 +125,48 @@ execution separately, then independently checks the persisted fixture and contex
 These local controls are implementation checks. They do not establish
 GATE-LEDGER-01, GATE-LEDGER-03, a qualified StorageProfile, witness authenticity,
 full population coverage or BD-008 completion.
+
+## Occurrence and business-transition identity
+
+DESIGN (ADR-LEDGER-01, INV-LEDGER-2): `effect::EffectRequest` binds the core
+occurrence, domain-effect and transition IDs to a phase, optional predecessor
+and bounded canonical semantic JSON. Its BLAKE3 fingerprint covers a versioned
+domain tag, length-delimited identity binding and canonical body. Occurrence,
+transport spelling, writer epoch and expected head do not alter that fingerprint.
+The domain adapter must include units, scope and authoritative event/revision in
+the body and resolve business identity before constructing the request.
+
+`EffectIndex::preflight` distinguishes a new request, an exact occurrence retry
+and a fresh occurrence for an existing transition. Changed semantic content at
+either occupied key refuses with FQUARRY-REF-306 (exit 6). Exact retries return
+the stored disposition, including a prior refusal. A refused attempt binds its
+occurrence without reserving the business transition, so a newly admitted attempt
+under a fresh occurrence can later succeed.
+
+`record` indexes a new original disposition; `record_alias` binds a fresh
+occurrence directly to the original successful receipt without applying another
+effect. The caller must durably record the alias before acknowledging it. Merely
+returning an old receipt would leave the new occurrence available for reuse.
+Replaying originals and aliases through these same methods rebuilds the index.
+Duplicate originals, unknown or mismatched alias receipts, and inconsistent
+phase/disposition combinations fail integrity with 232 (exit 8).
+
+Successful predecessors must already exist and belong to the same effect;
+missing, foreign or self predecessors refuse with 231 (exit 6). Corrections need
+a predecessor and a `Compensated` disposition. Refusals may retain an unresolved
+predecessor without admitting it. All fallible checks precede index mutation.
+Explicit occurrence/transition limits refuse with 236 (exit 8), never evict old
+identities. Receipt sequence numbers serialize as canonical decimal strings.
+
+The index must be built from a verified committed prefix, or validated on a
+private copy before publishing that prefix. It neither authenticates authority
+or receipt access nor checks available stock, reservation residuals, economic
+caps, phase-specific admission or the correctness of an authorized correction.
+Those belong to the domain reducer and authority boundary. No index call writes
+storage or establishes a durable business commit.
+
+`tests/effect_identity.rs` covers the protocol preimage independently spelled
+from the candidate serializer, semantic/transport identity, changed-payload
+conflicts, refusal recovery, durable-alias replay semantics, corrections,
+predecessor isolation, strict codecs and atomic budget refusal. Its synthetic
+index replay is not a process-crash or power-loss qualification.

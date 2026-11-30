@@ -594,6 +594,7 @@ dependencies = [
  "blake3",
  "fquarry-core",
  "fquarry-wire",
+ "serde",
  "serde_json",
  "tempfile",
 ]
