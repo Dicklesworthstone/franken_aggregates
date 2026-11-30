@@ -19,11 +19,11 @@ Unregistered subcommands are refused with exit code 2 (`FQUARRY-REF-492`).
 |---|---|---|---|---|
 | `check-allowlist` | BD-001.01 (WP-01) | BD-001, BD-067, BD-064, verification runner | GATE-SCOPE-01 | Retire only if superseded by an admitted verifier-native scope checker with parity receipts. |
 | `check-stack-use` | BD-001.02 (WP-01) | BD-001, BD-066, BD-057, BD-067, verification runner | GATE-STACK-USE-01 | Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts. |
+| `e2e-log` | WP-02/BD-017 | BD-017, non-bootstrap `tests/e2e/bd-*.sh`, BD-013, BD-068 | `GATE-VERIFY-01` | Retire only if superseded by a first-class `fquarry` subcommand emitting byte-identical §40.3 hash-linked step logs. |
 | `forecast-day1` | BD-048 (WP-09) | BD-048, BD-020, BD-068 | GATE-FCST-01 | Retire once `fquarry-ledger::forecast_registry` (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt. |
 
 Later beads add and register their own subcommands in `crates/xtask/src/allowlist.rs` and this table:
 - `gen-verbs` (BD-002)
-- `e2e-log` (BD-017)
 - `check-rider` (BD-019.01)
 - `check-lifts`, `check-lift-drift` (BD-026)
 
@@ -132,9 +132,12 @@ Later beads add and register their own subcommands in `crates/xtask/src/allowlis
     (`CandidateOnly` while any `admission_witness` is `None`), `lock_digest`, `target_graphs`
     (`TargetGraph` with `target`, `toolchain`, `runner`, `lock_digest`, `graph_digest`,
     `runtime_package_ids`, `feature_union`, `feature_union_digest`, `exceptions`), and empty `violations`.
-  - In `--candidate-receipt` mode (exit `0`): `CandidateBuildReceipt` carrying `target`, `profile`,
-    `toolchain`, `runner` (with `clean_input_manifest = Some(digest(build_manifest))`), `build_manifest`
-    (with `runner.clean_input_manifest = None`), `target_graph`, `status`, and `admitted: false`.
+  - In `--candidate-receipt` mode: emits `CandidateBuildReport` wrapping `CandidateBuildReceipt`
+    (`target`, `profile`, `toolchain`, `runner` with `clean_input_manifest = Some(digest(build_manifest))`,
+    `build_manifest` with `runner.clean_input_manifest = None`, `target_graph`, `status`, and
+    `admitted: false`). Exits `0` (`PassSelfVerified`) ONLY when `status == Succeeded`; any `Failed`
+    or `PendingRunnerBuild` status exits `8` with `FQUARRY-REF-530` and an explicit typed violation
+    (`CandidateBuildFailed` / `CandidateBuildPending`) so failed or unmet builds never pass silently.
   - On violation (exit `8`): structured refusal carrying `FQUARRY-REF-530`, exit `8`, next action
     `fquarry doctor --json`, and the typed `violations` list.
   - On CLI usage error (exit `2`): structured refusal carrying `FQUARRY-REF-492`, exit `2`, next action

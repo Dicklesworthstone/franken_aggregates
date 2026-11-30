@@ -1,14 +1,21 @@
-//! Canonical JSON (RFC 8785 JCS-compatible) and BLAKE3-256 digest helpers.
+//! Canonical JSON (RFC 8785 JCS) and BLAKE3-256 digest helpers.
 //!
-//! All `Digest` values serialize as 64 lowercase hexadecimal characters.
-//! Canonical JSON sorts object keys by UTF-16 code units, emits compact UTF-8,
-//! and rejects non-finite numbers and negative zero.
+//! JCS canonicalization delegates directly to `fquarry_wire::canonical` (single shared
+//! RFC 8785 JCS codec across the workspace, BD-003/BD-017) with zero duplicated JSON
+//! canonicalization logic. All `Digest` values serialize as 64 lowercase hexadecimal chars.
 
 use std::fmt;
 use std::str::FromStr;
 
+pub use fquarry_wire::canonical::{
+    CANONICAL_JSON_V1, DEFAULT_PROTOCOL_DOMAIN_TAG, DecodeBudget, SignedJsonPayload,
+    StrictJsonValue, canonicalize_jcs, from_strict_json, parse_strict_json, to_jcs_bytes,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+
+/// Bounded decode/canonicalization budget for `xtask` evidence manifests and reports.
+pub const XTASK_CANONICAL_BUDGET: DecodeBudget =
+    DecodeBudget::new(16 * 1024 * 1024, 32 * 1024 * 1024, 64, 131_072);
 
 /// 32-byte BLAKE3-256 digest rendered as 64 lowercase hexadecimal characters.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,15 +117,14 @@ impl<'de> Deserialize<'de> for Digest {
     }
 }
 
-/// Encode any `Serialize` value into compact deterministic RFC 8785 JCS UTF-8 JSON bytes.
+/// Encode any `Serialize` value into compact deterministic RFC 8785 JCS UTF-8 JSON bytes
+/// via `fquarry_wire::canonical::to_jcs_bytes`.
 pub fn to_canonical_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    let val = serde_json::to_value(value).map_err(|e| format!("json serialize error: {e}"))?;
-    let mut buf = Vec::new();
-    write_canonical_value(&val, &mut buf)?;
-    Ok(buf)
+    to_jcs_bytes(value, XTASK_CANONICAL_BUDGET).map_err(|e| e.to_string())
 }
 
-/// Encode any `Serialize` value into compact deterministic RFC 8785 JCS UTF-8 JSON string.
+/// Encode any `Serialize` value into compact deterministic RFC 8785 JCS UTF-8 JSON string
+/// via `fquarry_wire::canonical::to_jcs_bytes`.
 pub fn to_canonical_json_string<T: Serialize>(value: &T) -> Result<String, String> {
     let bytes = to_canonical_json_bytes(value)?;
     String::from_utf8(bytes).map_err(|e| format!("utf8 encode error: {e}"))
@@ -128,64 +134,4 @@ pub fn to_canonical_json_string<T: Serialize>(value: &T) -> Result<String, Strin
 pub fn canonical_json_digest<T: Serialize>(value: &T) -> Result<Digest, String> {
     let bytes = to_canonical_json_bytes(value)?;
     Ok(Digest::of_bytes(&bytes))
-}
-
-fn write_canonical_value(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
-    match value {
-        Value::Null => out.extend_from_slice(b"null"),
-        Value::Bool(true) => out.extend_from_slice(b"true"),
-        Value::Bool(false) => out.extend_from_slice(b"false"),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                out.extend_from_slice(i.to_string().as_bytes());
-            } else if let Some(u) = n.as_u64() {
-                out.extend_from_slice(u.to_string().as_bytes());
-            } else if let Some(f) = n.as_f64() {
-                if !f.is_finite() {
-                    return Err("non-finite float rejected in canonical JSON".to_string());
-                }
-                if f == 0.0 && f.is_sign_negative() {
-                    return Err("negative zero rejected in canonical JSON".to_string());
-                }
-                let s = serde_json::to_string(n)
-                    .map_err(|e| format!("number serialization failed: {e}"))?;
-                out.extend_from_slice(s.as_bytes());
-            } else {
-                return Err(format!("unsupported JSON number: {n}"));
-            }
-        }
-        Value::String(s) => {
-            let encoded =
-                serde_json::to_string(s).map_err(|e| format!("string encode failed: {e}"))?;
-            out.extend_from_slice(encoded.as_bytes());
-        }
-        Value::Array(items) => {
-            out.push(b'[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(b',');
-                }
-                write_canonical_value(item, out)?;
-            }
-            out.push(b']');
-        }
-        Value::Object(map) => {
-            // RFC 8785 JCS §3.2.3: sort property names by UTF-16 code units.
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-            out.push(b'{');
-            for (idx, (k, v)) in entries.iter().enumerate() {
-                if idx > 0 {
-                    out.push(b',');
-                }
-                let key_encoded =
-                    serde_json::to_string(k).map_err(|e| format!("key encode failed: {e}"))?;
-                out.extend_from_slice(key_encoded.as_bytes());
-                out.push(b':');
-                write_canonical_value(v, out)?;
-            }
-            out.push(b'}');
-        }
-    }
-    Ok(())
 }

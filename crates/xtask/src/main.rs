@@ -24,8 +24,9 @@ use xtask::scope::{
 };
 use xtask::stack_use::{
     CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED, REFUSAL_STACK_USE_FAILED,
-    StackCheckOptions, build_candidate_receipt_with_options, parse_candidate_build_status,
-    run_all_stack_negative_controls, run_stack_negative_control, run_stack_use_check,
+    StackCheckOptions, build_candidate_receipt_with_options, evaluate_candidate_receipt,
+    parse_candidate_build_status, run_all_stack_negative_controls, run_stack_negative_control,
+    run_stack_use_check,
 };
 
 #[derive(Serialize)]
@@ -82,6 +83,7 @@ fn run() -> i32 {
     match subcmd {
         "check-allowlist" => run_check_allowlist_cmd(&args[1..]),
         "check-stack-use" => run_check_stack_use_cmd(&args[1..]),
+        "e2e-log" => xtask::e2e_log::run_cli(&args[1..]),
         "forecast-day1" => xtask::forecast_day1::run_cli(&args[1..]),
         other => {
             emit_refusal(
@@ -571,7 +573,8 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
         };
         return match build_candidate_receipt_with_options(&opts, status) {
             Ok(receipt) => {
-                let json = match to_canonical_json_string(&receipt) {
+                let report = evaluate_candidate_receipt(receipt);
+                let json = match to_canonical_json_string(&report) {
                     Ok(j) => j,
                     Err(e) => {
                         emit_refusal(
@@ -592,7 +595,7 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                     return code;
                 }
                 println!("{json}");
-                EXIT_OK
+                report.exit_code
             }
             Err(e) => {
                 emit_refusal(
@@ -729,6 +732,7 @@ fn print_help() {
     println!(
         "                        [--controls-dir <dir>] [--control <NC1..NC6>] [--run-controls] [--output <path>]"
     );
+    println!("  xtask e2e-log         <begin|step|check> [--log <path>] --roster <path> [args...]");
     println!(
         "  xtask forecast-day1   <check-lanes|freeze-roster|write-commitment|check-witness|record-disposition|seal-tape> [args...]"
     );

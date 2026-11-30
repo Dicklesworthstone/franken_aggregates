@@ -20,7 +20,6 @@ pub struct XtaskCommandSpec {
 ///
 /// Later beads add their own subcommands here when implemented:
 /// - `gen-verbs` (BD-002)
-/// - `e2e-log` (BD-017)
 /// - `check-rider` (BD-019.01)
 /// - `check-lifts`, `check-lift-drift` (BD-026)
 pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
@@ -37,6 +36,13 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         consumer: "BD-001, BD-066, BD-057, BD-067, verification-runner",
         gate: "GATE-STACK-USE-01",
         kill_criterion: "Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "e2e-log",
+        owner: "WP-02/BD-017",
+        consumer: "BD-017, non-bootstrap tests/e2e/bd-*.sh, BD-013, BD-068",
+        gate: "GATE-VERIFY-01",
+        kill_criterion: "Retire only if superseded by a first-class `fquarry` subcommand emitting byte-identical §40.3 hash-linked step logs.",
     },
     XtaskCommandSpec {
         name: "forecast-day1",

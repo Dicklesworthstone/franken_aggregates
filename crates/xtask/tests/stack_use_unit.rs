@@ -5,22 +5,24 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use xtask::allowlist::lookup_command;
-use xtask::canonical::{Digest, canonical_json_digest};
+use xtask::canonical::{Digest, canonical_json_digest, to_canonical_json_bytes};
 use xtask::scope::{
     ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, ProducerVerdict, RunnerKind, RunnerReceipt,
     TargetTriple, ToolchainDigest,
 };
 use xtask::stack_use::{
-    BANNED_ASUPERSYNC_FEATURES, CandidateBuildStatus, CommitId, ConsumerId, DispositionRef,
-    EvidenceStatus, FullCommitOrVersion, Posture, REFUSAL_STACK_USE_FAILED, RepoOrRegistryLocator,
-    ResolvedGraphInput, ResolvedGraphNode, RowClass, STACK_LOCK_SCHEMA_VERSION,
-    STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3, SourcePin, StackAdmissionState,
-    StackCheckOptions, StackLockFile, StackUseRecord, StackViolationKind, UseScopeRef,
-    build_candidate_receipt, extract_target_graph, parse_and_validate_stack_lock,
-    parse_candidate_build_status, parse_cargo_metadata_json, run_all_stack_negative_controls,
-    run_stack_use_check, validate_resolved_graph,
+    BANNED_ASUPERSYNC_FEATURES, BLAKE3_CC0_LICENSE_BLAKE3, CandidateBuildStatus, CommitId,
+    ConsumerId, DispositionRef, EvidenceStatus, FullCommitOrVersion, Posture,
+    REFUSAL_STACK_USE_FAILED, RepoOrRegistryLocator, ResolvedGraphInput, ResolvedGraphNode,
+    RowClass, STACK_LOCK_SCHEMA_VERSION, STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3,
+    SourcePin, StackAdmissionState, StackCheckOptions, StackLockFile, StackUseRecord,
+    StackViolationKind, UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt,
+    extract_target_graph, parse_and_validate_stack_lock, parse_candidate_build_status,
+    parse_cargo_metadata_json, run_all_stack_negative_controls, run_stack_use_check,
+    validate_resolved_graph,
 };
 
 fn repo_root() -> PathBuf {
@@ -145,8 +147,26 @@ fn live_franken_stack_lock_contains_verified_mining_and_networkx_lift_commits_an
     for rec in &lock.records {
         assert_eq!(rec.plan_evidence_bundle, None);
         assert_eq!(rec.admission_witness, None);
-        assert_eq!(rec.licence_digest.to_hex(), SUITE_LICENSE_BLAKE3);
+        if rec.pin.locator.0.ends_with("#blake3") {
+            assert_eq!(rec.licence_digest.to_hex(), BLAKE3_CC0_LICENSE_BLAKE3);
+        } else {
+            assert_eq!(rec.licence_digest.to_hex(), SUITE_LICENSE_BLAKE3);
+        }
     }
+
+    // Verify BD-017 `blake3 =1.8.8` use record for `fquarry-wire`.
+    let blake3_row = lock
+        .records
+        .iter()
+        .find(|r| r.consumer.0 == "fquarry-wire" && r.pin.locator.0.ends_with("#blake3"))
+        .expect("blake3 =1.8.8 row present for fquarry-wire");
+    assert_eq!(blake3_row.posture, Posture::Consume);
+    assert_eq!(blake3_row.closure, ClosureId::Main);
+    assert_eq!(blake3_row.pin.commit_or_version.0, "=1.8.8");
+    assert_eq!(
+        blake3_row.source_digest.to_hex(),
+        "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
+    );
 
     // AC #9: verify exact full 40-hex commits for mining and networkx lifts (App. F.1).
     let mining_lift = lock
@@ -730,4 +750,198 @@ fn check_stack_use_is_registered_in_allowlist_and_parses_build_status_variants()
     assert!(parse_candidate_build_status("failed:").is_err());
     assert!(parse_candidate_build_status("pending:   ").is_err());
     assert!(parse_candidate_build_status("admitted").is_err());
+
+    // BD-017 `e2e-log` is registered in the xtask command allowlist with GATE-VERIFY-01.
+    let e2e = lookup_command("e2e-log").expect("e2e-log registered");
+    assert_eq!(e2e.gate, "GATE-VERIFY-01");
+    assert!(!e2e.kill_criterion.is_empty());
+}
+
+#[test]
+fn canonical_json_delegates_to_fquarry_wire_jcs_codec_byte_identically() {
+    let sample = serde_json::json!({"z": 7, "a": {"b": true, "a": "caf\u{00e9}"}, "m": [1, 2, 3]});
+    let via_xtask = to_canonical_json_bytes(&sample).expect("xtask canonical bytes");
+    let via_wire = fquarry_wire::canonical::to_jcs_bytes(
+        &sample,
+        fquarry_wire::canonical::DecodeBudget::standard(),
+    )
+    .expect("wire canonical bytes");
+    assert_eq!(via_xtask, via_wire);
+}
+
+#[test]
+fn candidate_build_report_exits_0_only_on_succeeded_and_refuses_failed_or_pending() {
+    let ok_receipt = build_candidate_receipt(
+        &repo_root(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        "RchWorker",
+        "rch-unit-01",
+        clean_env(),
+        None,
+        CandidateBuildStatus::Succeeded,
+    )
+    .expect("succeeded receipt");
+    let ok_report = evaluate_candidate_receipt(ok_receipt);
+    assert_eq!(ok_report.exit_code, EXIT_OK);
+    assert_eq!(ok_report.refusal_code, None);
+    assert!(ok_report.violations.is_empty());
+    assert!(!ok_report.receipt.admitted);
+
+    let failed_receipt = build_candidate_receipt(
+        &repo_root(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        "RchWorker",
+        "rch-unit-01",
+        clean_env(),
+        None,
+        CandidateBuildStatus::Failed {
+            reason: "planted compiler error E0433".to_string(),
+        },
+    )
+    .expect("failed receipt");
+    let failed_report = evaluate_candidate_receipt(failed_receipt);
+    assert_eq!(failed_report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        failed_report.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        failed_report
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::CandidateBuildFailed)
+    );
+
+    let pending_receipt = build_candidate_receipt(
+        &repo_root(),
+        TargetTriple("aarch64-apple-darwin".to_string()),
+        "RchWorker",
+        "rch-unit-01",
+        clean_env(),
+        None,
+        CandidateBuildStatus::PendingRunnerBuild {
+            why: "cross-os target unmet on Linux runner".to_string(),
+        },
+    )
+    .expect("pending receipt");
+    let pending_report = evaluate_candidate_receipt(pending_receipt);
+    assert_eq!(pending_report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        pending_report.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        pending_report
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::CandidateBuildPending)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = repo_root();
+    let base = {
+        let cand = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        if cand.starts_with(&root) {
+            PathBuf::from("/tmp")
+        } else {
+            cand
+        }
+    };
+    let tmp = tempfile::tempdir_in(&base).expect("tempdir outside repo_root");
+    assert!(!tmp.path().starts_with(&root));
+
+    let fake_cargo = tmp.path().join("planted_failing_cargo.sh");
+    fs::write(
+        &fake_cargo,
+        "#!/usr/bin/env bash\n\
+         echo 'error[E0433]: planted candidate build failure for negative control' >&2\n\
+         exit 101\n",
+    )
+    .expect("write fake cargo");
+    let mut perms = fs::metadata(&fake_cargo).expect("stat").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_cargo, perms).expect("chmod +x fake cargo");
+
+    let smoke_log = tmp.path().join("planted_bd00102.jsonl");
+    let xtask_bin = env!("CARGO_BIN_EXE_xtask");
+    let output = Command::new("bash")
+        .arg(root.join("tests/e2e/bd-001.02.sh"))
+        .current_dir(&root)
+        .env_remove("CARGO_PROFILE_DEV_DEBUG")
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", xtask_bin)
+        .env("SMOKE_LOG_PATH", &smoke_log)
+        .env("BD00102_CARGO_BIN", &fake_cargo)
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .env("FQUARRY_RUNNER_KIND", "RchWorker")
+        .env("FQUARRY_RUNNER_HOST", "rch-planted-test-01")
+        .output()
+        .expect("run bd-001.02.sh with planted failing build");
+
+    assert_eq!(
+        output.status.code(),
+        Some(EXIT_VERIFY_FAILURE),
+        "planted build failure must fail smoke run with exit 8; stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let log_text = fs::read_to_string(&smoke_log).expect("read smoke log");
+    let records: Vec<serde_json::Value> = log_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid jsonl line"))
+        .collect();
+    // Script continues through all 11 preregistered steps before failing overall.
+    assert_eq!(records.len(), 11);
+
+    let native_step = if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        "build-aarch64"
+    } else {
+        "build-x86_64"
+    };
+    let native_rec = records
+        .iter()
+        .find(|r| r.get("step").and_then(serde_json::Value::as_str) == Some(native_step))
+        .expect("native build step record present");
+    assert_eq!(
+        native_rec
+            .get("exit_code")
+            .and_then(serde_json::Value::as_i64),
+        Some(i64::from(EXIT_VERIFY_FAILURE))
+    );
+    assert_eq!(
+        native_rec
+            .get("refusal_code")
+            .and_then(serde_json::Value::as_str),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    let detail = native_rec.get("detail").expect("detail object");
+    let stderr_excerpt = detail
+        .get("stderr")
+        .and_then(serde_json::Value::as_str)
+        .expect("bounded cargo stderr captured in detail.stderr");
+    assert!(
+        stderr_excerpt.contains("planted candidate build failure"),
+        "expected planted error in detail.stderr, got: {stderr_excerpt}"
+    );
+    let violations = detail
+        .get("violations")
+        .and_then(serde_json::Value::as_array)
+        .expect("detail.violations populated");
+    assert!(violations.iter().any(|v| {
+        v.get("kind").and_then(serde_json::Value::as_str) == Some("CandidateBuildFailed")
+    }));
+    let persisted_log = tmp
+        .path()
+        .join(format!("planted_bd00102.{native_step}.cargo.log"));
+    let persisted_text = fs::read_to_string(&persisted_log)
+        .expect("bounded cargo log persisted beside SMOKE_LOG_PATH");
+    assert!(persisted_text.contains("planted candidate build failure"));
 }

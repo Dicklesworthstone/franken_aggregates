@@ -1968,6 +1968,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "fquarry-wire",
  "proptest",
  "serde",
  "serde_json",

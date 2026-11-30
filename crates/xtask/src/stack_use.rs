@@ -29,6 +29,10 @@ pub const STACK_LOCK_SCHEMA_VERSION: &str = "fquarry.stack_lock.v1";
 pub const SUITE_LICENSE_BLAKE3: &str =
     "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d";
 
+/// Verified BLAKE3-256 digest of `blake3 =1.8.8`'s `LICENSE_CC0` (CC0-1.0, no rider; BD-017).
+pub const BLAKE3_CC0_LICENSE_BLAKE3: &str =
+    "b7a6a1ef44aa3647db780392b4fa023c613fd9fa482678bb7a729e5fe385ca00";
+
 /// Features banned from `asupersync` in the `main` closure profile (§35.4).
 pub const BANNED_ASUPERSYNC_FEATURES: &[&str] = &[
     "sqlite",
@@ -300,6 +304,18 @@ pub struct CandidateBuildReceipt {
     pub admitted: bool,
 }
 
+/// Evaluation envelope around `CandidateBuildReceipt`: exits 0 ONLY on `Succeeded`;
+/// fails with `FQUARRY-REF-530` (exit 8) and explicit violations on `Failed` or `PendingRunnerBuild`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateBuildReport {
+    pub verdict: ProducerVerdict,
+    pub refusal_code: Option<String>,
+    pub exit_code: i32,
+    pub next_action: Option<String>,
+    pub violations: Vec<StackViolation>,
+    pub receipt: CandidateBuildReceipt,
+}
+
 /// Explicit admission state reported by `xtask check-stack-use` (G-SUB-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StackAdmissionState {
@@ -323,6 +339,8 @@ pub enum StackViolationKind {
     InvalidRunnerIdentity,
     GithubWorkflowsPathDetected,
     MissingRequiredM0Row,
+    CandidateBuildFailed,
+    CandidateBuildPending,
 }
 
 /// Concrete stack-use check violation.
@@ -426,6 +444,12 @@ impl StackCheckOptions {
 /// Check whether `s` is a valid full 40-character lowercase hexadecimal Git commit SHA.
 pub fn is_full_40_hex_commit(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Check whether `s` is a valid 64-character lowercase hexadecimal immutable package checksum
+/// (e.g. `Cargo.lock` SHA-256 checksum for a crates.io registry source, plan §35.4).
+pub fn is_immutable_64_hex_checksum(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Check whether `s` is an exact Cargo version pin `=MAJOR.MINOR.PATCH` (with optional pre-release).
@@ -563,11 +587,14 @@ pub fn validate_stack_lock(lock: &StackLockFile, violations: &mut Vec<StackViola
         // EvidenceStatus validation (INV-SUB-4, INV-VERIFY-8).
         match &rec.pin.evidence_status {
             EvidenceStatus::CheckedAtPinnedSource { pin, archive } => {
-                if !is_full_40_hex_commit(&pin.0) {
+                let is_registry = rec.pin.locator.0.trim().starts_with("registry+");
+                let valid_pin = is_full_40_hex_commit(&pin.0)
+                    || (is_registry && is_immutable_64_hex_checksum(&pin.0));
+                if !valid_pin {
                     violations.push(StackViolation::new(
                         StackViolationKind::ShortOrHeadCommitPin,
                         format!(
-                            "{row_label}: CheckedAtPinnedSource.pin `{}` must be a full 40-hex commit",
+                            "{row_label}: CheckedAtPinnedSource.pin `{}` must be a full 40-hex commit (or 64-hex immutable registry package checksum)",
                             pin.0
                         ),
                     ));
@@ -1442,6 +1469,67 @@ pub fn build_candidate_receipt(
     stack_opts.runner_host = runner_host.to_string();
     stack_opts.metadata_json_path = metadata_json_path.map(Path::to_path_buf);
     build_candidate_receipt_with_options(&stack_opts, status)
+}
+
+/// Evaluate a `CandidateBuildReceipt` into a fail-closed `CandidateBuildReport`:
+/// exits `0` (`PassSelfVerified`) ONLY when `status == CandidateBuildStatus::Succeeded`;
+/// any `Failed` or `PendingRunnerBuild` status emits `FQUARRY-REF-530` (exit `8`) with an
+/// explicit typed violation so a failed or unmet build can never pass silently.
+pub fn evaluate_candidate_receipt(receipt: CandidateBuildReceipt) -> CandidateBuildReport {
+    match &receipt.status {
+        CandidateBuildStatus::Succeeded => {
+            let evidence = canonical_json_digest(&receipt)
+                .unwrap_or_else(|_| Digest::of_domain_bytes("fquarry.candidate_receipt.ev", b""));
+            CandidateBuildReport {
+                verdict: ProducerVerdict::PassSelfVerified { evidence },
+                refusal_code: None,
+                exit_code: EXIT_OK,
+                next_action: None,
+                violations: Vec::new(),
+                receipt,
+            }
+        }
+        CandidateBuildStatus::Failed { reason } => {
+            let violation = StackViolation::new(
+                StackViolationKind::CandidateBuildFailed,
+                format!(
+                    "candidate build failed for `{}`: {reason}",
+                    receipt.target.0
+                ),
+            );
+            CandidateBuildReport {
+                verdict: ProducerVerdict::Fail {
+                    refusal_code: REFUSAL_STACK_USE_FAILED.to_string(),
+                    exit_code: EXIT_VERIFY_FAILURE,
+                },
+                refusal_code: Some(REFUSAL_STACK_USE_FAILED.to_string()),
+                exit_code: EXIT_VERIFY_FAILURE,
+                next_action: Some(NEXT_ACTION_STACK_USE_FAILED.to_string()),
+                violations: vec![violation],
+                receipt,
+            }
+        }
+        CandidateBuildStatus::PendingRunnerBuild { why } => {
+            let violation = StackViolation::new(
+                StackViolationKind::CandidateBuildPending,
+                format!(
+                    "candidate build not executed on `{}` (AC #2 unmet on this runner): {why}",
+                    receipt.target.0
+                ),
+            );
+            CandidateBuildReport {
+                verdict: ProducerVerdict::Fail {
+                    refusal_code: REFUSAL_STACK_USE_FAILED.to_string(),
+                    exit_code: EXIT_VERIFY_FAILURE,
+                },
+                refusal_code: Some(REFUSAL_STACK_USE_FAILED.to_string()),
+                exit_code: EXIT_VERIFY_FAILURE,
+                next_action: Some(NEXT_ACTION_STACK_USE_FAILED.to_string()),
+                violations: vec![violation],
+                receipt,
+            }
+        }
+    }
 }
 
 /// Execute one frozen BD-001.02 negative control (`NC1`..`NC6`, AC #5).

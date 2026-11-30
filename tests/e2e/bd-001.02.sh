@@ -26,9 +26,12 @@ cd "$REPO_ROOT" || exit 5
 
 CONTROLS_DIR="${CONTROLS_DIR:-crates/xtask/tests/fixtures/stack_use_controls}"
 SMOKE_LOG_PATH="${SMOKE_LOG_PATH:-out/bd-001.02.smoke.jsonl}"
+SMOKE_LOG_DIR="$(dirname "$SMOKE_LOG_PATH")"
+SMOKE_LOG_BASE="$(basename "$SMOKE_LOG_PATH" .jsonl)"
 RUN_ID="${RUN_ID:-bd-001.02-$(date -u +%Y%m%dT%H%M%SZ)}"
 RUNNER_KIND="${FQUARRY_RUNNER_KIND:-RchWorker}"
 RUNNER_HOST="${FQUARRY_RUNNER_HOST:-rch-bd-001-02}"
+CARGO_BIN="${BD00102_CARGO_BIN:-cargo}"
 
 if [[ -n "${XTASK_BIN:-}" ]]; then
   XTASK_CMD=("$XTASK_BIN")
@@ -36,7 +39,7 @@ else
   XTASK_CMD=(cargo run --quiet -p xtask --)
 fi
 
-mkdir -p "$(dirname "$SMOKE_LOG_PATH")"
+mkdir -p "$SMOKE_LOG_DIR"
 : > "$SMOKE_LOG_PATH"
 
 # Keep temporary staging strictly outside $REPO_ROOT.
@@ -202,8 +205,10 @@ record_xtask_step() {
   local step_name="$1"
   local expected_exit="$2"
   local expected_refusal="$3"
-  local target_triple="$4"
-  shift 4
+  local expected_build_status="$4"
+  local target_triple="$5"
+  local build_log_path="$6"
+  shift 6
 
   local out_file="$WORKDIR/${step_name}.stdout.json"
   local err_file="$WORKDIR/${step_name}.stderr.log"
@@ -223,13 +228,17 @@ record_xtask_step() {
     duration_ms=0
   fi
 
-  local stdout_digest
+  local stdout_digest build_log_digest="NONE"
   stdout_digest="$(blake3_file "$out_file")"
+  if [[ "$build_log_path" != "NONE" && -f "$build_log_path" ]]; then
+    build_log_digest="$(blake3_file "$build_log_path")"
+  fi
 
   python3 - "$SMOKE_LOG_PATH" "$FAILURES_FILE" "$RUN_ID" "$step_name" "$cmd_str" \
     "$argv_digest" "$actual_exit" "$expected_exit" "$expected_refusal" \
-    "$target_triple" "$duration_ms" "$stdout_digest" "$out_file" "$err_file" <<'PY'
-import json, sys
+    "$expected_build_status" "$target_triple" "$duration_ms" "$stdout_digest" \
+    "$out_file" "$err_file" "$build_log_path" "$build_log_digest" <<'PY'
+import json, os, sys
 
 (
     smoke_log_path,
@@ -241,19 +250,25 @@ import json, sys
     actual_exit_s,
     expected_exit_s,
     expected_refusal,
+    expected_build_status,
     target_triple,
     duration_ms_s,
     stdout_digest,
     out_file,
     err_file,
-) = sys.argv[1:15]
+    build_log_path,
+    build_log_digest,
+) = sys.argv[1:18]
 
 actual_exit = int(actual_exit_s)
 expected_exit = int(expected_exit_s)
 duration_ms = int(duration_ms_s)
 
-raw = open(out_file, "r", encoding="utf-8").read().strip()
-err_text = open(err_file, "r", encoding="utf-8").read().strip()
+raw = open(out_file, "r", encoding="utf-8", errors="replace").read().strip()
+err_text = open(err_file, "r", encoding="utf-8", errors="replace").read().strip()
+build_log_text = ""
+if build_log_path != "NONE" and os.path.isfile(build_log_path):
+    build_log_text = open(build_log_path, "r", encoding="utf-8", errors="replace").read().strip()
 
 doc = {}
 parse_error = None
@@ -268,17 +283,24 @@ else:
 report = doc.get("report", doc) if isinstance(doc, dict) else {}
 if not isinstance(report, dict):
     report = {}
+receipt = doc.get("receipt") if isinstance(doc, dict) else None
+if not isinstance(receipt, dict):
+    receipt = {}
 
 observed_refusal = report.get("refusal_code")
 lock_digest = report.get("lock_digest") or doc.get("lock_digest")
 target_graphs = report.get("target_graphs") or []
-tg = target_graphs[0] if target_graphs else (doc.get("target_graph") or {})
+tg = (
+    target_graphs[0]
+    if target_graphs
+    else (receipt.get("target_graph") or doc.get("target_graph") or {})
+)
 if not isinstance(tg, dict):
     tg = {}
 
-tc = tg.get("toolchain") or doc.get("toolchain") or {}
+tc = tg.get("toolchain") or receipt.get("toolchain") or doc.get("toolchain") or {}
 toolchain_identity = f"{tc.get('channel')}:{tc.get('digest')}" if isinstance(tc, dict) and tc.get("channel") else None
-runner = tg.get("runner") or doc.get("runner") or {}
+runner = tg.get("runner") or receipt.get("runner") or doc.get("runner") or {}
 runner_receipt_id = (
     f"{runner.get('kind')}@{runner.get('host')}"
     if isinstance(runner, dict) and runner.get("kind")
@@ -288,6 +310,9 @@ graph_digest = tg.get("graph_digest")
 feature_union_digest = tg.get("feature_union_digest")
 if lock_digest is None:
     lock_digest = tg.get("lock_digest")
+
+build_status = receipt.get("status") if "status" in receipt else doc.get("status")
+admitted = receipt.get("admitted", doc.get("admitted", False))
 
 exp_ref = None if expected_refusal == "NONE" else expected_refusal
 mismatches = []
@@ -299,6 +324,10 @@ if actual_exit != expected_exit:
     mismatches.append(f"exit mismatch: expected {expected_exit}, got {actual_exit}")
 if observed_refusal != exp_ref:
     mismatches.append(f"refusal mismatch: expected {exp_ref!r}, got {observed_refusal!r}")
+if expected_build_status != "NONE" and build_status != expected_build_status:
+    mismatches.append(
+        f"build_status mismatch: expected {expected_build_status!r}, got {build_status!r}"
+    )
 for field_name, val in (
     ("lock_digest", lock_digest),
     ("toolchain_identity", toolchain_identity),
@@ -317,9 +346,11 @@ detail = {
     "feature_union_digest": feature_union_digest,
     "runner_receipt_id": runner_receipt_id,
     "fixture_digest": doc.get("fixture_digest"),
-    "build_status": doc.get("status"),
-    "admitted": doc.get("admitted", False),
+    "build_status": build_status,
+    "admitted": admitted,
 }
+if build_log_path != "NONE" and os.path.isfile(build_log_path):
+    detail["build_log_file"] = os.path.basename(build_log_path)
 
 if mismatches:
     raw_violations = report.get("violations")
@@ -332,12 +363,26 @@ if mismatches:
     else:
         detail["violations"] = []
     detail["mismatch_reasons"] = mismatches
+    combined_stderr = []
     if err_text:
-        detail["stderr"] = err_text[:2000]
+        combined_stderr.append(err_text[:1500])
+    if build_log_text:
+        if len(build_log_text) <= 4000:
+            combined_stderr.append(build_log_text)
+        else:
+            combined_stderr.append(
+                build_log_text[:2000] + "\n... [truncated] ...\n" + build_log_text[-2000:]
+            )
+    if combined_stderr:
+        detail["stderr"] = "\n---\n".join(combined_stderr)
     with open(failures_file, "a", encoding="utf-8") as ff:
         ff.write(
             f"step `{step_name}` FAILED: {'; '.join(mismatches)} | violations={json.dumps(detail['violations'], sort_keys=True)}\n"
         )
+
+output_digests = {"stdout": stdout_digest}
+if build_log_digest != "NONE":
+    output_digests["cargo_log"] = build_log_digest
 
 record = {
     "run_id": run_id,
@@ -348,9 +393,7 @@ record = {
     "exit_code": actual_exit,
     "refusal_code": observed_refusal,
     "duration_ms": duration_ms,
-    "output_digests": {
-        "stdout": stdout_digest,
-    },
+    "output_digests": output_digests,
     "detail": detail,
 }
 
@@ -362,52 +405,91 @@ PY
 # Optionally capture real `cargo metadata` JSON per target when cargo is available and not offline.
 META_AARCH64_ARGS=()
 META_X86_64_ARGS=()
-if [[ "${BD00102_OFFLINE:-0}" != "1" ]] && command -v cargo >/dev/null 2>&1; then
-  if cargo metadata --format-version 1 --filter-platform aarch64-apple-darwin >"$WORKDIR/meta_aarch64.json" 2>"$WORKDIR/meta_aarch64.err"; then
+if [[ "${BD00102_OFFLINE:-0}" != "1" && "${BD00102_SKIP_METADATA:-0}" != "1" ]] && command -v "$CARGO_BIN" >/dev/null 2>&1; then
+  if "$CARGO_BIN" metadata --format-version 1 --filter-platform aarch64-apple-darwin >"$WORKDIR/meta_aarch64.json" 2>"$WORKDIR/meta_aarch64.err"; then
     META_AARCH64_ARGS=(--metadata-json "$WORKDIR/meta_aarch64.json")
   fi
-  if cargo metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu >"$WORKDIR/meta_x86_64.json" 2>"$WORKDIR/meta_x86_64.err"; then
+  if "$CARGO_BIN" metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu >"$WORKDIR/meta_x86_64.json" 2>"$WORKDIR/meta_x86_64.err"; then
     META_X86_64_ARGS=(--metadata-json "$WORKDIR/meta_x86_64.json")
   fi
 fi
 
 # Step 1: lock-check (`xtask check-stack-use`, exit 0).
-record_xtask_step "lock-check" 0 "NONE" "$HOST_TARGET" \
+record_xtask_step "lock-check" 0 "NONE" "NONE" "$HOST_TARGET" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target "$HOST_TARGET" \
   --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST"
 
 # Step 2: graph-aarch64 (`TargetGraph` extraction for `aarch64-apple-darwin`).
-record_xtask_step "graph-aarch64" 0 "NONE" "aarch64-apple-darwin" \
+record_xtask_step "graph-aarch64" 0 "NONE" "NONE" "aarch64-apple-darwin" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target aarch64-apple-darwin \
   --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
   ${META_AARCH64_ARGS[@]+"${META_AARCH64_ARGS[@]}"}
 
 # Step 3: graph-x86_64 (`TargetGraph` extraction for `x86_64-unknown-linux-gnu`).
-record_xtask_step "graph-x86_64" 0 "NONE" "x86_64-unknown-linux-gnu" \
+record_xtask_step "graph-x86_64" 0 "NONE" "NONE" "x86_64-unknown-linux-gnu" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target x86_64-unknown-linux-gnu \
   --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
   ${META_X86_64_ARGS[@]+"${META_X86_64_ARGS[@]}"}
 
 # Steps 4 & 5: candidate build receipts for aarch64-apple-darwin and x86_64-unknown-linux-gnu.
-# Native target runs real `cargo build -p fquarry-runtime`; non-native OS target records honest
-# PendingRunnerBuild without fabricating a cross-OS receipt.
+# Native target runs real `cargo build -p fquarry-runtime` (with RCH_CARGO_WRAPPER_BYPASS=1 on the
+# child cargo command only, so `env -i` on an rch worker never triggers recursive rch shim offload)
+# and copies a bounded log beside SMOKE_LOG_PATH. Any build_status other than `Succeeded` (including
+# `Failed` and `PendingRunnerBuild`) fails the step (exit 8, FQUARRY-REF-530) and the overall run.
 run_candidate_build_step() {
   local step_name="$1"
   local target_triple="$2"
   shift 2
   local meta_args=("$@")
 
+  local persisted_log="NONE"
   local status_arg="pending:cross-os target ${target_triple} requires native ${target_triple} runner (current host ${HOST_TARGET})"
-  if [[ "$HOST_TARGET" == "$target_triple" && "${BD00102_OFFLINE:-0}" != "1" ]] && command -v cargo >/dev/null 2>&1; then
-    local build_log="$WORKDIR/${step_name}.cargo.log"
-    if cargo build -p fquarry-runtime >"$build_log" 2>&1; then
+  if [[ "$HOST_TARGET" == "$target_triple" && "${BD00102_OFFLINE:-0}" != "1" ]] && command -v "$CARGO_BIN" >/dev/null 2>&1; then
+    local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
+    persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.cargo.log"
+    local build_rc=0
+    set +e
+    RCH_CARGO_WRAPPER_BYPASS=1 "$CARGO_BIN" build -p fquarry-runtime >"$raw_build_log" 2>&1
+    build_rc=$?
+    set -e
+    python3 - "$raw_build_log" "$persisted_log" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+limit = 8192
+if len(data) <= limit:
+    out = data
+else:
+    half = limit // 2
+    dropped = len(data) - limit
+    marker = f"\n... [truncated {dropped} bytes] ...\n".encode("ascii")
+    out = data[:half] + marker + data[-half:]
+with open(dst, "wb") as f:
+    f.write(out)
+PY
+    if (( build_rc == 0 )); then
       status_arg="succeeded"
     else
-      status_arg="failed:stable build failed (see ${build_log}); nightly-2026-08-31 candidate required per ADR-SUB-03"
+      local first_err
+      first_err="$(python3 - "$persisted_log" <<'PY'
+import sys
+lines = [
+    line.strip()
+    for line in open(sys.argv[1], "r", encoding="utf-8", errors="replace").read().splitlines()
+    if line.strip()
+]
+chosen = next(
+    (line for line in lines if "error" in line.lower() or "[rch]" in line.lower()),
+    lines[0] if lines else "no compiler output",
+)
+print(chosen[:240].replace("\n", " "))
+PY
+      )"
+      status_arg="failed:cargo build -p fquarry-runtime exited ${build_rc} (log: $(basename "$persisted_log")): ${first_err}"
     fi
   fi
 
-  record_xtask_step "$step_name" 0 "NONE" "$target_triple" \
+  record_xtask_step "$step_name" 0 "NONE" "Succeeded" "$target_triple" "$persisted_log" \
     check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
     --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
     --candidate-receipt --build-status "$status_arg" \
@@ -430,7 +512,8 @@ CONTROLS=(
 )
 idx=1
 for cid in "${CONTROLS[@]}"; do
-  record_xtask_step "negative-control-NC${idx}" 8 "FQUARRY-REF-530" "x86_64-unknown-linux-gnu" \
+  record_xtask_step "negative-control-NC${idx}" 8 "FQUARRY-REF-530" "NONE" \
+    "x86_64-unknown-linux-gnu" "NONE" \
     check-stack-use --root "$REPO_ROOT" --controls-dir "$CONTROLS_DIR" --control "$cid"
   idx=$((idx + 1))
 done
@@ -486,6 +569,11 @@ for idx, line in enumerate(lines):
     for dk in required_detail_keys:
         if not detail.get(dk):
             schema_errors.append(f"record {idx} (`{obj['step']}`) missing detail.{dk}")
+    if obj["step"] in ("build-aarch64", "build-x86_64"):
+        if obj.get("exit_code") != 0 or detail.get("build_status") != "Succeeded":
+            schema_errors.append(
+                f"record {idx} (`{obj['step']}`) candidate build not Succeeded (exit={obj.get('exit_code')}, build_status={detail.get('build_status')!r})"
+            )
     seen.append(obj["step"])
 
 if seen != expected_steps:
