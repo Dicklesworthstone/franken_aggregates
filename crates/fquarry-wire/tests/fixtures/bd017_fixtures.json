@@ -1,0 +1,243 @@
+{
+  "derivation_tool": "b3sum (external reference BLAKE3-256 CLI outside fquarry-wire)",
+  "run_id": "bd-017-fixture-run-001",
+  "roster": {
+    "schema": "fquarry.step_roster.v1",
+    "roster_id": "bd-017-fixture-four-step",
+    "steps": [
+      {
+        "step": "step-0-prepare",
+        "world": "Reality",
+        "required_detail_fields": [
+          "inputs_digest",
+          "recorded_at_ns"
+        ]
+      },
+      {
+        "step": "step-1-execute",
+        "world": "Sim",
+        "required_detail_fields": [
+          "inputs_digest",
+          "recorded_at_ns"
+        ]
+      },
+      {
+        "step": "step-2-verify",
+        "world": "Replay",
+        "required_detail_fields": [
+          "inputs_digest",
+          "recorded_at_ns"
+        ]
+      },
+      {
+        "step": "step-3-seal",
+        "world": "Reality",
+        "required_detail_fields": [
+          "inputs_digest",
+          "recorded_at_ns"
+        ]
+      }
+    ]
+  },
+  "roster_jcs": "{\"roster_id\":\"bd-017-fixture-four-step\",\"schema\":\"fquarry.step_roster.v1\",\"steps\":[{\"required_detail_fields\":[\"inputs_digest\",\"recorded_at_ns\"],\"step\":\"step-0-prepare\",\"world\":\"Reality\"},{\"required_detail_fields\":[\"inputs_digest\",\"recorded_at_ns\"],\"step\":\"step-1-execute\",\"world\":\"Sim\"},{\"required_detail_fields\":[\"inputs_digest\",\"recorded_at_ns\"],\"step\":\"step-2-verify\",\"world\":\"Replay\"},{\"required_detail_fields\":[\"inputs_digest\",\"recorded_at_ns\"],\"step\":\"step-3-seal\",\"world\":\"Reality\"}]}",
+  "roster_digest": "b6af13ec1c3962539f83076f872ecbc71bfe489b005c16405de54567d84484d7",
+  "genesis_jcs": "{\"roster_digest\":\"b6af13ec1c3962539f83076f872ecbc71bfe489b005c16405de54567d84484d7\",\"run_id\":\"bd-017-fixture-run-001\",\"schema\":\"fquarry.steplog.genesis.v1\"}",
+  "genesis_digest": "22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637",
+  "valid_records": [
+    {
+      "run_id": "bd-017-fixture-run-001",
+      "step": "step-0-prepare",
+      "world": "Reality",
+      "command": "fquarry fixture prepare --cut cut-001",
+      "argv_digest": "ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f",
+      "exit_code": 0,
+      "refusal_code": null,
+      "duration_ms": "12",
+      "output_digests": {
+        "stdout": "693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7"
+      },
+      "detail": {
+        "inputs_digest": "00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344",
+        "note": "note-step-0",
+        "recorded_at_ns": "1796083200000000000"
+      },
+      "seq": "0",
+      "prev": "22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637"
+    },
+    {
+      "run_id": "bd-017-fixture-run-001",
+      "step": "step-1-execute",
+      "world": "Sim",
+      "command": "fquarry fixture execute --cut cut-001",
+      "argv_digest": "ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b",
+      "exit_code": 0,
+      "refusal_code": null,
+      "duration_ms": "35",
+      "output_digests": {
+        "stdout": "f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab"
+      },
+      "detail": {
+        "inputs_digest": "8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e",
+        "note": "note-step-1",
+        "recorded_at_ns": "1796083201000000000"
+      },
+      "seq": "1",
+      "prev": "511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0"
+    },
+    {
+      "run_id": "bd-017-fixture-run-001",
+      "step": "step-2-verify",
+      "world": "Replay",
+      "command": "fquarry fixture verify --cut cut-001",
+      "argv_digest": "222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881",
+      "exit_code": 0,
+      "refusal_code": null,
+      "duration_ms": "18",
+      "output_digests": {
+        "stdout": "8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f"
+      },
+      "detail": {
+        "inputs_digest": "a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476",
+        "note": "note-step-2",
+        "recorded_at_ns": "1796083202000000000"
+      },
+      "seq": "2",
+      "prev": "e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2"
+    },
+    {
+      "run_id": "bd-017-fixture-run-001",
+      "step": "step-3-seal",
+      "world": "Reality",
+      "command": "fquarry fixture seal --cut cut-001",
+      "argv_digest": "3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44",
+      "exit_code": 0,
+      "refusal_code": null,
+      "duration_ms": "9",
+      "output_digests": {
+        "stdout": "b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b"
+      },
+      "detail": {
+        "inputs_digest": "db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e",
+        "note": "note-step-3",
+        "recorded_at_ns": "1796083203000000000"
+      },
+      "seq": "3",
+      "prev": "ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2"
+    }
+  ],
+  "valid_record_jcs_lines": [
+    "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+    "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+    "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+    "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+  ],
+  "valid_record_digests": [
+    "511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0",
+    "e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2",
+    "ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2",
+    "3dc09ccefd5890bfa68a4d0e15e7481895a9fe139c40e6b8363bae81f4e728c4"
+  ],
+  "negative_controls": [
+    {
+      "id": "gap",
+      "expected_defect": "Gap",
+      "expected_seq": "2",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+      ]
+    },
+    {
+      "id": "reorder",
+      "expected_defect": "Reorder",
+      "expected_seq": "1",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+      ]
+    },
+    {
+      "id": "duplicate",
+      "expected_defect": "Duplicate",
+      "expected_seq": "2",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+      ]
+    },
+    {
+      "id": "broken-link",
+      "expected_defect": "BrokenLink",
+      "expected_seq": "2",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-X\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+      ]
+    },
+    {
+      "id": "truncated",
+      "expected_defect": "Truncated",
+      "expected_seq": "3",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}"
+      ]
+    },
+    {
+      "id": "extra-step",
+      "expected_defect": "ExtraStep",
+      "expected_seq": "4",
+      "expected_refusal": null,
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":\"35\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"9d73edd05d9c726e564d16879257c4e10d4b12e317ca4442836b5b557fd1dfb3\",\"command\":\"fquarry fixture extra --cut cut-001\",\"detail\":{\"inputs_digest\":\"1a0ceb46c225a3c6be57bc909d4736c9477585f7ceb38ff8044742b870de9019\",\"note\":\"note-step-4\",\"recorded_at_ns\":\"1796083204000000000\"},\"duration_ms\":\"5\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"9dc18c9563c9eaf00a84feabb1f19718874f8938e87dc5a1219945f955adfd54\"},\"prev\":\"3dc09ccefd5890bfa68a4d0e15e7481895a9fe139c40e6b8363bae81f4e728c4\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"4\",\"step\":\"step-4-undeclared\",\"world\":\"Reality\"}"
+      ]
+    },
+    {
+      "id": "non-canonical-encoding",
+      "expected_defect": "NonCanonicalEncoding",
+      "expected_seq": "1",
+      "expected_refusal": "FQUARRY-REF-491",
+      "lines": [
+        "{\"argv_digest\":\"ad335e6d410161b870a5f6a793ed0b2d8b2a2fb7d655ef21adf06f243df7af4f\",\"command\":\"fquarry fixture prepare --cut cut-001\",\"detail\":{\"inputs_digest\":\"00436c0148d8ba7ff610e85bcf40c0da74eb3613a6110aa43296a7fbcd6a8344\",\"note\":\"note-step-0\",\"recorded_at_ns\":\"1796083200000000000\"},\"duration_ms\":\"12\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"693bc032dc84aefaf79b0a0ac75003275d30bf96271d18f30f78ee970d6527f7\"},\"prev\":\"22d041c07b8e992a4c94c931d8b88347d9cf81d7d6adf9f98166416deee2a637\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"0\",\"step\":\"step-0-prepare\",\"world\":\"Reality\"}",
+        "{\"argv_digest\":\"ea951523e6dbd359b357fde598318e25e8185b3254bf9be0f2b8a0e2f9e0b01b\",\"command\":\"fquarry fixture execute --cut cut-001\",\"detail\":{\"inputs_digest\":\"8bab4995cca13004e84ff33201392fabfda4836e4cc9060f17d4d40d104eff1e\",\"note\":\"note-step-1\",\"recorded_at_ns\":\"1796083201000000000\"},\"duration_ms\":35,\"exit_code\":0,\"output_digests\":{\"stdout\":\"f0370bb6dc217cce332147ca3080cfcaef06332302c07e32e42b90937b8128ab\"},\"prev\":\"511f6a07d19a5b8877eda483c6198852d1f5d486c0aa099379334aa640908ef0\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"1\",\"step\":\"step-1-execute\",\"world\":\"Sim\"}",
+        "{\"argv_digest\":\"222da66db1141e17d2302035e04836c512142e859402a959f4adb3ec291ce881\",\"command\":\"fquarry fixture verify --cut cut-001\",\"detail\":{\"inputs_digest\":\"a33e7fbd304f7eb445121b5b1787a95ce5e51456b414aebbd37041d1ea142476\",\"note\":\"note-step-2\",\"recorded_at_ns\":\"1796083202000000000\"},\"duration_ms\":\"18\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"8a260fc4dfe16ba89a39ea1d11a307a0700b60439e0700c39f51f0002330493f\"},\"prev\":\"e8fb57fe562bc782990878d7ec2a70ba9f10469035d0ba4bef7ae67f08d65ae2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"2\",\"step\":\"step-2-verify\",\"world\":\"Replay\"}",
+        "{\"argv_digest\":\"3da1429d888a6b9a6c00b39d057cf19a176ef922211736f09b4042201c488a44\",\"command\":\"fquarry fixture seal --cut cut-001\",\"detail\":{\"inputs_digest\":\"db6ab19cf51c15cf8fe4761ae678c1cf124226fdfa5d08bf91ae2d3d4d19d41e\",\"note\":\"note-step-3\",\"recorded_at_ns\":\"1796083203000000000\"},\"duration_ms\":\"9\",\"exit_code\":0,\"output_digests\":{\"stdout\":\"b2b3cffd00ce228321e26e2f216412a9bef7fafd4086fdf51e608834ff5bf77b\"},\"prev\":\"ae324a44227cbeb127e354b07794d204fab2248fb004c0c7e867eb3856edf2d2\",\"refusal_code\":null,\"run_id\":\"bd-017-fixture-run-001\",\"seq\":\"3\",\"step\":\"step-3-seal\",\"world\":\"Reality\"}"
+      ]
+    }
+  ],
+  "bootstrap_smoke_record": {
+    "argv_digest": "7353d5cf0ed8ad56f1a2c7c67189317c136b559b6175f073b5a2d852cbb4b67d",
+    "command": "xtask check-allowlist --root .",
+    "detail": {
+      "build_manifest_digest": "8ee5a7d9fa1ea0fc5ef89abecb7191d137c3b4ffcaadd95fd241676be4001fe5",
+      "fixture_digest": "b7af9e16c0e3af219f3112ea432c16dce45a794639e7fb1d9dbd7970ffc4e425"
+    },
+    "duration_ms": 62,
+    "exit_code": 0,
+    "output_digests": {
+      "stdout": "a33c6c89b6fd422fb11b386e6e6112484e4ae8bf635a7a28767ce1d297ab7936"
+    },
+    "refusal_code": null,
+    "run_id": "bd-001.01-parity-fixture",
+    "step": "check-tree",
+    "world": "Sim"
+  }
+}

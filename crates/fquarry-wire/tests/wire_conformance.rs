@@ -691,10 +691,11 @@ fn fa_intent_v1_roundtrip_unknown_field_numeric_generation_and_dependency_bounda
     assert!(bad_key.validate().is_ok());
 
     // Dependency boundary check: production `[dependencies]` of crates/fquarry-wire/Cargo.toml
-    // contains ONLY the serde family (zero fquarry-core, zero fquarry-runtime, zero crypto/blake3).
+    // contains ONLY the serde family plus audited `blake3` (added by BD-017 for `steplog`, §12.4 DESIGN);
+    // zero fquarry-core, zero fquarry-runtime, zero signing/verification cryptography.
     let manifest_text = fs::read_to_string(crate_root().join("Cargo.toml")).unwrap();
     check_wire_prod_dependencies(&manifest_text)
-        .expect("fquarry-wire prod deps must be std+serde only");
+        .expect("fquarry-wire prod deps must be std + serde family + blake3 only");
 
     // Negative control: a planted fquarry-core or fquarry-runtime edge fails the dependency check.
     let planted_core =
@@ -756,9 +757,9 @@ fn check_wire_prod_dependencies(cargo_toml: &str) -> Result<(), String> {
         }
     }
     for name in deps.keys() {
-        if !matches!(name.as_str(), "serde" | "serde_json") {
+        if !matches!(name.as_str(), "serde" | "serde_json" | "blake3") {
             return Err(format!(
-                "forbidden production dependency `{name}` in fquarry-wire at BD-003"
+                "forbidden production dependency `{name}` in fquarry-wire (admitted: serde, serde_json, blake3)"
             ));
         }
     }

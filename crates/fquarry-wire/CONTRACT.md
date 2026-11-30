@@ -1,7 +1,6 @@
 # CONTRACT — `fquarry-wire` (`crates/fquarry-wire`)
 
-Status: scaffolded at BD-003 (WP-02, M0). Not `Implemented` in the plan §0.4 sense until GATE-SURF-02
-carries an independent `fquarry-verify` `Pass` verdict at BD-024/BD-068.
+Status: BD-003 committed (`43509b9`), BD-017 `steplog` added (WP-02, M0). Not `Implemented` in the plan §0.4 sense until GATE-SURF-02 and GATE-VERIFY-01 carry independent `fquarry-verify` `Pass` verdicts at BD-024/BD-068.
 
 ## Purpose and Dependency Boundary
 
@@ -10,9 +9,9 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 
 - **No core or runtime edge:** `fquarry-wire` has ZERO dependency on `fquarry-core`, `fquarry-runtime`,
   or any other local workspace crate (`G-SCOPE-1`, §36.4).
-- **Production dependencies at BD-003:** `std` and the `serde` family (`serde`, `serde_json`) only.
-  (`BD-017` later adds audited `blake3` for `fquarry-wire::steplog`; `BD-008` later adds
-  `fquarry-wire::exchange`.)
+- **Production dependencies (BD-003 + BD-017):** `std`, the `serde` family (`serde`, `serde_json`),
+  and audited `blake3` (added by BD-017 solely for `fquarry-wire::steplog` hash links, §12.4 DESIGN).
+  (`BD-008` later adds `fquarry-wire::exchange`.)
 - **Preimage-only signing boundary (§12.4 DESIGN):** `SignedJsonPayload<T>` builds canonical RFC 8785
   JCS UTF-8 bytes and protocol-domain-tagged signing preimages (`be_u64(tag.len()) || tag || jcs_bytes`)
   and carries signatures only as opaque metadata. This crate NEVER signs or verifies cryptographic
@@ -29,6 +28,7 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 | `noclaim` | ADR-SURF-02, L14, OPEN-SURF-1 | Zero-sized false-only `NoClaimFlags` (`size_of == 0`, no setter, no bool constructor), custom strict codec refusing `true`/missing/duplicate/non-bool values, and L14 literal-ban linter |
 | `envelope` | `FMT-ENV-1` (`fquarry.envelope.v1`) | `Envelope<T>`, `RefusalView`, `NextAction`, `ExitCode` (`0`, `2..=9`; never `1`), `Status`, `WorldRef`, `WireDigest`, G-ENV-1 status/exit & companion-field validation |
 | `fa_intent` | `FMT-FAINTENT-1` v1 (§39.4) | `FaIntentEnvelope` and `PostSlotKey` wire DTOs with `world`/`site` wire projections and decimal-string exact counters (`generation`) |
+| `steplog` | §40.3, ADR-VERIFY-05/06 (BD-017) | Hash-linked JSONL `StepRecord` (10 BD-001.01 snake_case fields + `seq` + `prev`), `StepRoster`, `StepLogWriter`, offline `check_log` + `LogDefect` (exit 8 on defect), and bootstrap field-name parity check |
 
 ## Inputs
 
@@ -66,6 +66,29 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 
 `FQUARRY-REF-492` (exit `2`, CLI usage) is NOT owned here; `BD-002` emits it and `BD-007` registers it.
 Example envelopes may carry `FQUARRY-REF-492` and other Appendix I.3 codes purely as envelope data.
+
+## Step-Log Contract (BD-017, §40.3, ADR-VERIFY-05/06)
+
+- **Schema & bootstrap field-name parity:** Every `StepRecord` serializes the exact 10 snake_case
+  bootstrap smoke-log fields established by BD-001.01 (`run_id`, `step`, `world`, `command`,
+  `argv_digest`, `exit_code`, `refusal_code`, `duration_ms`, `output_digests`, `detail`) plus `seq`
+  (contiguous canonical base-10 string starting at `"0"`) and `prev` (64-lowercase-hex BLAKE3-256).
+  Unknown top-level fields, duplicate keys, exit code `1`, and exact integers encoded as JSON number
+  tokens are refused with `FQUARRY-REF-491` (exit `8`).
+- **Hash-link chain & genesis:** `prev` on record `seq = k > 0` equals BLAKE3-256 over the RFC 8785
+  JCS UTF-8 bytes of record `k - 1`. Record `seq = 0` links to `genesis_prev(run_id, roster_digest)`,
+  which is BLAKE3-256 over the compact RFC 8785 JCS object
+  `{"roster_digest":"<64-hex>","run_id":"<run_id>","schema":"fquarry.steplog.genesis.v1"}` where
+  `roster_digest` is BLAKE3-256 over the declared `StepRoster`'s canonical RFC 8785 JCS UTF-8 bytes.
+- **Writer guarantees:** `StepLogWriter` assigns contiguous `seq` from `0`, refuses undeclared or
+  out-of-order steps before writing bytes, encodes each record to canonical RFC 8785 JCS JSONL, and
+  flushes after every record.
+- **Offline checker & exit code:** `check_log` detects `Gap`, `Reorder`, `Duplicate`, `BrokenLink`,
+  `Truncated`, `ExtraStep`, and `NonCanonicalEncoding` with the first failing `seq`; the CLI checker
+  exits `0` on a valid log and `8` on any defect.
+- **Verifier independence (ADR-VERIFY-06):** `fquarry-verify` (BD-013) MUST NEVER link `check_log`.
+  The independent verifier implements its own step-log verification against its own verifier-owned
+  step roster (tested by GATE-SCOPE-01 negative control N12).
 
 ## What `fquarry-wire` Does Not Claim (§12.6)
 

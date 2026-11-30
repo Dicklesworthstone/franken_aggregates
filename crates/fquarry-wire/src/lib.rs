@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
-//! `fquarry-wire` — leaf wire interchange crate for FrankenAggregates (WP-02 / BD-003).
+//! `fquarry-wire` — leaf wire interchange crate for FrankenAggregates (WP-02 / BD-003, BD-017).
 //!
 //! Owns `FMT-ENV-1` (`envelope`), `NoClaimFlags` (`noclaim`), `FMT-FAINTENT-1` v1
-//! (`fa_intent`), the exact decimal-string & reduced-ratio codec (`exact`), and the
-//! strict bounded JSON / RFC 8785 JCS / `SignedJsonPayload` preimage codec (`canonical`).
+//! (`fa_intent`), the exact decimal-string & reduced-ratio codec (`exact`), the
+//! strict bounded JSON / RFC 8785 JCS / `SignedJsonPayload` preimage codec (`canonical`),
+//! and the hash-linked e2e step-log writer and offline checker (`steplog`, BD-017).
 //!
 //! Boundary (§12.4, §36.4):
-//! - Depends solely on `std`, `serde`, and `serde_json` at BD-003 (no `fquarry-core`,
+//! - Depends solely on `std`, `serde`, `serde_json`, and `blake3` (no `fquarry-core`,
 //!   no `fquarry-runtime`, no signing/verification cryptography).
 //! - Never signs or verifies signatures; builds JCS bytes and signing preimages and
 //!   carries signature material strictly as opaque metadata.
@@ -16,6 +17,7 @@ pub mod envelope;
 pub mod exact;
 pub mod fa_intent;
 pub mod noclaim;
+pub mod steplog;
 
 use std::fmt;
 use std::str::FromStr;
