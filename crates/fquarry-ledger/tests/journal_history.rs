@@ -906,3 +906,117 @@ fn well_hashed_alias_payloads_cannot_reapply_or_retarget_an_effect() {
         );
     }
 }
+
+#[test]
+fn evidence_cuts_use_recorded_positions_including_aliases_and_exclude_other_forks() {
+    use fquarry_core::ids::{SiteCalendarId, WitnessRef};
+    use fquarry_core::time::{
+        AvailabilityBound, CutCompleteness, Eligibility, EvidenceCut, EvidenceCutFields,
+        ExclusionReason, HalfOpenInterval, JournalPosition, TemporalStamp,
+    };
+    use fquarry_wire::exact::PosixNanos;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("journal"));
+    let ctx = context();
+    let original = store
+        .prepare(
+            &ctx,
+            None,
+            1,
+            &reservation("one", 60),
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    let alias = store
+        .prepare(
+            &ctx,
+            Some(&original.tip),
+            1,
+            &reservation("retry", 60),
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    let fork = store
+        .prepare(
+            &ctx,
+            Some(&original.tip),
+            1,
+            &fulfilment("ship", 60),
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    assert_eq!(alias.tip.sequence(), fork.tip.sequence());
+    assert_ne!(alias.tip.digest(), fork.tip.digest());
+    let verified = store.verify(&ctx, Some(&alias.tip)).unwrap();
+    let witnessed = |t| AvailabilityBound::Witnessed {
+        at: PosixNanos(t),
+        witness: WitnessRef::new("w").unwrap(),
+    };
+    let fields = EvidenceCutFields {
+        world: ctx.world().clone(),
+        valid_at: PosixNanos(10),
+        known_at: witnessed(20),
+        recorded_head: alias.tip.digest().clone(),
+        calendar: SiteCalendarId::new("fixture-calendar").unwrap(),
+        source_cut: WireDigest::parse_hex(&"3".repeat(64)).unwrap(),
+        completeness: CutCompleteness::Unknown,
+    };
+    let cut = EvidenceCut::new(fields.clone()).unwrap();
+    let view = verified.bind_evidence_cut(&cut).unwrap();
+    let stamp = |tip: &JournalTip| TemporalStamp {
+        valid: HalfOpenInterval::new(PosixNanos(10), PosixNanos(11)).unwrap(),
+        observed_at: PosixNanos(9),
+        first_available: witnessed(20),
+        recorded_at: JournalPosition {
+            sequence: ExactU128(u128::from(tip.sequence())),
+            frame: tip.digest().clone(),
+        },
+    };
+    for tip in [&original.tip, &alias.tip] {
+        assert_eq!(
+            view.eligibility(&stamp(tip)).unwrap(),
+            Eligibility::Included
+        );
+    }
+    assert_eq!(
+        view.eligibility(&stamp(&fork.tip)).unwrap(),
+        Eligibility::Excluded(ExclusionReason::NotRecordedAtHead)
+    );
+    let late = TemporalStamp {
+        first_available: witnessed(21),
+        ..stamp(&alias.tip)
+    };
+    assert_eq!(
+        view.eligibility(&late).unwrap(),
+        Eligibility::Excluded(ExclusionReason::NotYetAvailable)
+    );
+    assert_eq!(
+        cut.require_complete().unwrap_err().code(),
+        "FQUARRY-REF-309"
+    );
+    let foreign = EvidenceCut::new(EvidenceCutFields {
+        world: context_with(
+            "company:fixture",
+            "other-run",
+            "world:synthetic",
+            "cut:fixture",
+        )
+        .world()
+        .clone(),
+        ..fields.clone()
+    })
+    .unwrap();
+    let wrong_head = EvidenceCut::new(EvidenceCutFields {
+        recorded_head: fork.tip.digest().clone(),
+        ..fields
+    })
+    .unwrap();
+    for invalid in [&foreign, &wrong_head] {
+        assert!(
+            matches!(verified.bind_evidence_cut(invalid), Err(e) if e.code() == "FQUARRY-REF-205")
+        );
+    }
+    let empty = store.verify(&ctx, None).unwrap();
+    assert!(matches!(empty.bind_evidence_cut(&cut), Err(e) if e.code() == "FQUARRY-REF-205"));
+}

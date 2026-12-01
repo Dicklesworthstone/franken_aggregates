@@ -441,3 +441,10 @@ coverage gaps and exceeded thresholds withhold the current-decision projection.
 Reports contain private internal head and support identities. This API supplies
 local snapshot consistency; source witness authentication, public projection
 and measured workload objectives belong to their respective owners.
+
+`VerifiedJournal::bind_evidence_cut` resolves recorded membership from the verified prefix.
+It checks the query world and recorded head, then indexes each frame at its own sequence,
+including retry aliases. Its `eligibility` method checks valid time, witnessed availability,
+and membership together. A sibling branch at the same sequence cannot supply an observation.
+An empty prefix has no recorded head to bind. Exhaustive callers still require a complete
+source roster. Source timestamp attestation remains the caller's responsibility.
