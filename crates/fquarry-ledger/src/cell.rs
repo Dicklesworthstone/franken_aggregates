@@ -30,6 +30,8 @@ use crate::journal::{
     VerifiedJournal,
 };
 
+use crate::read_cut::{CutSelector, HeadObservations, ReadCutRequest, ReadSnapshot};
+
 pub const FQUARRY_REF_310: &str = "FQUARRY-REF-310";
 const CONTEXT_SCHEMA: &str = "fquarry.cell-context.v1";
 const HEAD_SCHEMA: &str = "fquarry.cell-head.v1";
@@ -293,6 +295,41 @@ impl Cell {
     pub fn read(&self) -> Result<VerifiedJournal, CellError> {
         let _guard = self.lock(false)?;
         Ok(self.active_locked()?.2)
+    }
+
+    /// Select a committed projection under the same shared lock as its active
+    /// head. A prepared fork cannot be served as a committed historical read.
+    pub fn read_cut(
+        &self,
+        request: &ReadCutRequest,
+        observations: Option<&HeadObservations>,
+    ) -> Result<ReadSnapshot, CellError> {
+        let (active, _, mut journal) = {
+            let _guard = self.lock(false)?;
+            self.active_locked()?
+        };
+        if let CutSelector::At(selected) = &request.selector
+            && selected != &active
+        {
+            if let Some(head) = selected {
+                let entry = usize::try_from(head.sequence())
+                    .ok()
+                    .and_then(|index| journal.entries().get(index));
+                if entry.map(|e| &e.recorded_at().frame) != Some(head.digest()) {
+                    return Err(CasError::ContextMismatch(
+                        "requested head is outside the committed prefix",
+                    )
+                    .into());
+                }
+            }
+            journal = self.journal.verify(&self.context, selected.as_ref())?;
+        }
+        Ok(ReadSnapshot::assess(
+            journal,
+            active.as_ref(),
+            request,
+            observations,
+        ))
     }
 
     /// Claim a fresh monotonic epoch. This invalidates older writer handles.

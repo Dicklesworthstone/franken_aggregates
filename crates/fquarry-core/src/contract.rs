@@ -18,7 +18,7 @@ use crate::ids::{
     ClaimId, CountedFlowId, EvidenceCutId, IdError, MethodEditionId, RevisionId, SupportId, UnitId,
     WorldRef,
 };
-use crate::money::ExactRatio;
+use crate::money::{ExactRatio, MoneyError};
 use crate::time::{EvidenceCut, HalfOpenInterval, TimeError};
 use crate::units::{Qty, QtyBasis, UnitsError};
 
@@ -797,6 +797,11 @@ impl std::error::Error for ClaimError {}
 impl From<UnitsError> for ClaimError {
     fn from(error: UnitsError) -> Self {
         Self::Units(error)
+    }
+}
+impl From<MoneyError> for ClaimError {
+    fn from(error: MoneyError) -> Self {
+        Self::Units(error.into())
     }
 }
 impl From<TimeError> for ClaimError {

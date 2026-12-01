@@ -516,6 +516,12 @@ impl MoneyBasis {
         self.rounding
     }
 
+    pub(crate) fn with_matched_mix(&self) -> Self {
+        let mut matched = self.clone();
+        matched.price.mix = MixConvention::MatchedCohort;
+        matched
+    }
+
     fn scale(&self) -> ExactRatio {
         // The constructor bounds the exponent to 38; 10^38 fits i128.
         ExactRatio::from_integer(10_i128.pow(u32::from(self.decimal_places)))

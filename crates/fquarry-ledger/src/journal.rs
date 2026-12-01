@@ -9,6 +9,9 @@ use std::fmt;
 use std::path::Path;
 
 use fquarry_core::ids::{EvidenceCutId, SimRunId, SimWorldId, WorldRef};
+use fquarry_core::time::{
+    Eligibility, EvidenceCut, JournalPosition, RecordedMembership, TemporalStamp, TimeError,
+};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::exchange::ExpectedParent;
@@ -217,6 +220,7 @@ impl JournalEntry {
 /// No method mutates a company balance, activates a head or authenticates a grant.
 #[derive(Clone, Debug)]
 pub struct VerifiedJournal {
+    context: JournalContext,
     tip: Option<JournalTip>,
     entries: Vec<JournalEntry>,
     index: EffectIndex,
@@ -224,6 +228,11 @@ pub struct VerifiedJournal {
 }
 
 impl VerifiedJournal {
+    /// Independently supplied context, retained even for an empty prefix.
+    pub fn context(&self) -> &JournalContext {
+        &self.context
+    }
+
     pub fn tip(&self) -> Option<&JournalTip> {
         self.tip.as_ref()
     }
@@ -232,8 +241,53 @@ impl VerifiedJournal {
         &self.entries
     }
 
+    /// Bind core bitemporal selection to the frames verified for this exact
+    /// world and read head. The journal context's cut records the input to
+    /// business effects; the query cut can look back at their resulting head.
+    pub fn bind_evidence_cut<'a>(
+        &self,
+        cut: &'a EvidenceCut,
+    ) -> Result<JournalEvidenceView<'a>, TimeError> {
+        if self.context.world() != &cut.fields().world {
+            return Err(TimeError::Unverified(
+                "evidence cut belongs to a different world",
+            ));
+        }
+        let tip = self
+            .tip()
+            .ok_or(TimeError::Unverified("journal has no recorded head"))?;
+        if tip.digest() != &cut.fields().recorded_head {
+            return Err(TimeError::Unverified(
+                "evidence cut selects a different journal head",
+            ));
+        }
+        let positions = self.entries().iter().map(|entry| {
+            let record = entry.recorded_at();
+            JournalPosition {
+                sequence: ExactU128(u128::from(record.sequence)),
+                frame: record.frame.clone(),
+            }
+        });
+        let membership = RecordedMembership::new(tip.digest().clone(), positions)?;
+        Ok(JournalEvidenceView { cut, membership })
+    }
+
     pub fn effect_index(&self) -> &EffectIndex {
         &self.index
+    }
+}
+
+/// A cut-bound view for selecting temporal observations over a verified prefix.
+pub struct JournalEvidenceView<'a> {
+    cut: &'a EvidenceCut,
+    membership: RecordedMembership,
+}
+
+impl JournalEvidenceView<'_> {
+    /// Individual eligibility is available on partial cuts. An exhaustive
+    /// consumer must also require source completeness on its EvidenceCut.
+    pub fn eligibility(&self, stamp: &TemporalStamp) -> Result<Eligibility, TimeError> {
+        self.cut.eligibility(stamp, &self.membership)
     }
 }
 
@@ -278,6 +332,7 @@ impl JournalStore {
         tip: Option<&JournalTip>,
     ) -> Result<VerifiedJournal, JournalError> {
         let mut verified = VerifiedJournal {
+            context: context.clone(),
             tip: tip.cloned(),
             entries: Vec::new(),
             index: EffectIndex::new(self.limits.max_frames, self.limits.max_frames),

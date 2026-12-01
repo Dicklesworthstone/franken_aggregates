@@ -152,3 +152,16 @@ eligible records. Cut-bound projection does not replace `EvidenceCut::eligibilit
 revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, cancellation
 proofs, joint uncertainty root, DecisionClaim, authority schema, claim storage or registered CLI. BD-006 and
 GATE-CLAIM-01 remain open; these operations do not supply independent verification or operational authority.
+
+### Comparing sales cohorts (C111)
+
+`units::sales::SalesCohort::from_lines` accepts individually identified external shipment
+lines with observed prices and variable costs on a common settlement basis. Duplicate activity IDs
+within a cohort refuse with 101. Missing strata remain in the raw totals. `SalesCohort::compare`
+reports exact quantity-weighted ASP, revenue and contribution for each supplied population.
+It computes within-stratum ASPs from summed revenue and mass, then weights their changes by
+original matched tons. Both periods report matched tons as a share of their own total.
+A stratum needs positive volume on both sides to earn credit. With zero overlap the matched
+change is absent. Its price basis is explicitly MatchedCohort whenever a value exists.
+A zero-volume cohort cannot supply an ASP (201). The caller establishes comparable strata,
+source completeness and common price-date evidence. These are prepared amounts (NotBookedInFA).

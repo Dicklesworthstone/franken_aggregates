@@ -1043,6 +1043,162 @@ fn test_terms_captured_strictly_before_payload_loopback() {
 }
 
 #[test]
+fn terms_follow_the_frozen_source_and_url_across_captures() {
+    let ok = |bytes: &[u8]| MockRoute::Ok {
+        content_type: "text/plain",
+        body: bytes.to_vec(),
+    };
+    let server = LoopbackServer::start(BTreeMap::from([
+        ("/old-terms".into(), ok(b"edition 1")),
+        ("/new-terms".into(), ok(b"edition 2")),
+        ("/data".into(), ok(b"aggregate readings")),
+    ]));
+    let tmp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(tmp.path());
+    let (principal, config) = mirror_principal();
+    let mut entry = base_entry("source", &server.url("/data"), &server.url("/old-terms"));
+    let fetch = |e: &RosterEntry, strict| {
+        fetch_source(
+            e,
+            &cas,
+            &principal,
+            &config,
+            &FetchOptions {
+                require_preexisting_terms: strict,
+                ..FetchOptions::default()
+            },
+        )
+    };
+    let first = fetch(&entry, false).unwrap();
+    let old_digest = first.receipt.admitted_snapshot().unwrap().terms_sha256;
+    entry.terms_url = server.url("/new-terms");
+    let roster = MirrorRoster {
+        schema_version: FMT_DATASRC_1.into(),
+        roster_id: "terms-test".into(),
+        milestone: "M0".into(),
+        frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+        catalog_verified_date: "2026-11-28".into(),
+        sources: vec![entry.clone()],
+    };
+    let frozen =
+        MirrorRoster::from_toml_bytes(roster.to_toml_string().unwrap().as_bytes()).unwrap();
+    let audit = || run_producer_audit(&frozen, &cas, frozen.raw_digest);
+    assert_eq!(audit().usable_vintage_numerator, 0);
+    assert_eq!(audit().verdict, ProducerAuditVerdict::Fail);
+
+    let refused = fetch(&entry, true).unwrap();
+    assert!(matches!(
+        refused.receipt.outcome,
+        MirrorOutcome::Unavailable {
+            reason: MirrorFailure::TermsUnverified
+        }
+    ));
+    assert_eq!(server.recorded_requests().len(), 2);
+    let mut fresh = fetch(&entry, false).unwrap().receipt;
+    assert_eq!(
+        fresh.admitted_snapshot().unwrap().terms_sha256,
+        Digest::sha256(b"edition 2").0
+    );
+    let paths: Vec<_> = server.recorded_requests().into_iter().map(|r| r.0).collect();
+    assert_eq!(paths, ["/old-terms", "/data", "/new-terms", "/data"]);
+    assert_eq!(audit().verdict, ProducerAuditVerdict::PassSelfVerified);
+
+    // Both editions still have valid CAS payloads. Only the newly bound digest is admissible.
+    let MirrorOutcome::Live(snap) = &mut fresh.outcome else {
+        panic!("expected live source")
+    };
+    snap.terms_sha256 = old_digest;
+    cas.save_mirror_receipt(&fresh, &principal, &config).unwrap();
+    assert_eq!(audit().verdict, ProducerAuditVerdict::Fail);
+    let mut wrong = cas.load_verified_terms_receipt("source").unwrap().unwrap();
+    wrong.source_id = "unrelated".into();
+    fs::write(
+        cas.terms_receipt_path("source"),
+        serde_json::to_vec(&wrong).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fetch(&entry, false).unwrap_err().kind,
+        Some(RefusalCode::CasIntegrityFailed)
+    );
+    assert_eq!(server.recorded_requests().len(), 4);
+}
+
+#[test]
+fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
+    let ok = |bytes: &[u8]| MockRoute::Ok {
+        content_type: "text/plain",
+        body: bytes.to_vec(),
+    };
+    let server = LoopbackServer::start(BTreeMap::from([
+        ("/terms".into(), ok(b"fixture terms")),
+        ("/original".into(), ok(b"restored original")),
+        ("/archive".into(), ok(b"frozen archived version")),
+        ("/gone".into(), MockRoute::Status(404, vec![])),
+    ]));
+    let tmp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(tmp.path());
+    let (principal, mut config) = mirror_principal();
+    config.sec_user_agent = Some("loopback fixture".into());
+    let mut entry = base_entry("archive", &server.url("/archive"), &server.url("/terms"));
+    entry.expected_status = EndpointStatus::ArchivedSubstitute;
+    entry.priority_group = "sec.edgar_agg".into();
+    entry.archive_for_url = Some(server.url("/original"));
+    entry.snapshot_lane = Some(SnapshotLane::RlAgg01);
+    let fetch = |e: &RosterEntry| fetch_source(e, &cas, &principal, &config, &FetchOptions::default());
+    let recovered = fetch(&entry).unwrap();
+    assert!(matches!(
+        recovered.receipt.outcome,
+        MirrorOutcome::Unavailable { reason: MirrorFailure::OriginalAvailable }
+    ));
+    assert_eq!(recovered.receipt.http_status, Some(200));
+    assert_eq!(recovered.receipt.requested_url, server.url("/original"));
+    assert!(recovered.lane_snapshot.is_none());
+    let paths: Vec<_> = server.recorded_requests().into_iter().map(|r| r.0).collect();
+    assert_eq!(paths, ["/terms", "/original"]);
+    let limiter = SharedSecRateLimiter::new(cas.state_dir()).unwrap();
+    assert_eq!(limiter.inspect_state().unwrap().total_grants, 2);
+
+    entry.archive_for_url = Some(server.url("/gone"));
+    let admitted = fetch(&entry).unwrap().receipt;
+    assert!(matches!(
+        admitted.outcome,
+        MirrorOutcome::ArchivedSubstitute {
+            original_failure: MirrorFailure::NotFound,
+            ..
+        }
+    ));
+    assert_eq!(limiter.inspect_state().unwrap().total_grants, 4);
+    let roster = MirrorRoster {
+        schema_version: FMT_DATASRC_1.into(),
+        roster_id: "archive-fixture".into(),
+        milestone: "M0".into(),
+        frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+        catalog_verified_date: "2026-11-28".into(),
+        sources: vec![entry],
+    };
+    let frozen = MirrorRoster::from_toml_bytes(roster.to_toml_string().unwrap().as_bytes()).unwrap();
+    let audit = || run_producer_audit(&frozen, &cas, frozen.raw_digest);
+    assert_eq!(audit().verdict, ProducerAuditVerdict::PassSelfVerified);
+    let mut wrong_original = admitted.clone();
+    wrong_original.requested_url = server.url("/elsewhere");
+    let mut wrong_archive = admitted.clone();
+    if let MirrorOutcome::ArchivedSubstitute { archive, .. } = &mut wrong_archive.outcome {
+        archive.retrieved_url = server.url("/elsewhere");
+    }
+    let mut legacy = admitted;
+    if let MirrorOutcome::ArchivedSubstitute { original_failure, .. } = &mut legacy.outcome {
+        *original_failure = MirrorFailure::OtherStatus(200);
+    }
+    for receipt in [wrong_original, wrong_archive, legacy] {
+        cas.save_mirror_receipt(&receipt, &principal, &config).unwrap();
+        let report = audit();
+        assert_eq!(report.verdict, ProducerAuditVerdict::Fail);
+        assert_eq!(report.usable_vintage_numerator, 0);
+    }
+}
+
+#[test]
 fn test_four_gate_data_02_outcomes_loopback() {
     let mut routes = BTreeMap::new();
     routes.insert(
@@ -1820,6 +1976,92 @@ fn test_week2_producer_audit_coverage_reverification_and_tamper_detection() {
     assert_eq!(
         err_t4.code(),
         RefusalCode::CustodyPrincipalDenied.code_str()
+    );
+}
+
+#[test]
+fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
+    let ok = MockRoute::Ok {
+        content_type: "text/plain",
+        body: b"fixture".to_vec(),
+    };
+    let server = LoopbackServer::start(BTreeMap::from([
+        ("/terms".to_string(), ok.clone()),
+        ("/bulk".to_string(), ok.clone()),
+        ("/filing".to_string(), ok),
+        ("/missing".to_string(), MockRoute::Status(404, vec![])),
+    ]));
+    let entry = |id, path| base_entry(id, &server.url(path), &server.url("/terms"));
+    let mut filing = entry("sec.filing", "/filing");
+    filing.priority_group = "sec.edgar_agg".into();
+    let mut bulk = entry("sec.companyfacts", "/bulk");
+    bulk.priority_group = "sec.edgar_agg".into();
+    let roster = MirrorRoster {
+        schema_version: FMT_DATASRC_1.into(),
+        roster_id: "loopback-capture".into(),
+        milestone: "M0".into(),
+        frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+        catalog_verified_date: "2026-11-28".into(),
+        sources: vec![filing, entry("other.missing", "/missing"), bulk],
+    };
+    let tmp = TempDir::new().unwrap();
+    let manifest = tmp.path().join("roster.toml");
+    let config = tmp.path().join("config.toml");
+    let mirror = tmp.path().join("mirror");
+    let raw = roster.to_toml_string().unwrap();
+    fs::write(&manifest, &raw).unwrap();
+    let owner_config = MirrorConfig {
+        mirror_user: Some(detect_os_username().unwrap()),
+        sec_user_agent: Some("fixture local".into()),
+        loopback_test_mode: true,
+        timeout_ms: Some(5000),
+    };
+    fs::write(&config, toml::to_string(&owner_config).unwrap()).unwrap();
+    let run = |digest: Digest| {
+        Command::new(env!("CARGO_BIN_EXE_fquarry-mirror"))
+            .env_remove("FQUARRY_PRINCIPAL")
+            .args(["fetch-roster", "--manifest"])
+            .arg(&manifest)
+            .arg("--mirror-dir")
+            .arg(&mirror)
+            .arg("--config")
+            .arg(&config)
+            .arg("--frozen-digest")
+            .arg(digest.to_hex())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run(Digest::sha256(b"changed")).status.code(), Some(8));
+    assert!(server.recorded_requests().is_empty());
+    assert!(!mirror.exists());
+
+    let output = run(Digest::sha256(raw.as_bytes()));
+    assert_eq!(output.status.code(), Some(5));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["attempted"], 3);
+    assert_eq!(report["admitted"], 2);
+    assert_eq!(report["unavailable"], 1);
+    let cas = MirrorCas::new(mirror);
+    for (row, id) in report["attempts"].as_array().unwrap().iter().zip([
+        "other.missing",
+        "sec.companyfacts",
+        "sec.filing",
+    ]) {
+        let receipt = cas.load_mirror_receipt(id).unwrap().unwrap();
+        assert_eq!(row["source_id"], id);
+        assert_eq!(
+            row["receipt_id"],
+            receipt.receipt_digest().unwrap().to_hex()
+        );
+    }
+    let paths: Vec<_> = server
+        .recorded_requests()
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        paths,
+        ["/terms", "/missing", "/terms", "/bulk", "/terms", "/filing"]
     );
 }
 

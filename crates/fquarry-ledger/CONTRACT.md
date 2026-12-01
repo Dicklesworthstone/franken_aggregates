@@ -339,3 +339,112 @@ root, independent head witness or platform durability qualification is supplied.
 **Integrity establishes what was committed under a named cut. Coverage, correct
 source measurements, numerical validity, and the authority to act all require
 separately witnessed predicates.**
+
+## Coupled resource reservations and current-ticket corrections
+
+DESIGN (BD-049.01, ADR-AUTH-03, §33.5): `reservation` provides a pure bounded
+resource reducer for the existing company cell. It accepts a separately supplied
+`ReservationConfig` binding the full cell, Sim world and evidence cut, asset,
+support, effective interval, and at most 64 physical resource definitions. Each
+definition names its ID, unit, registered integer quantum and exact opening.
+Sorted canonical configuration bytes have a domain-separated full BLAKE3 digest;
+every request carries that digest. Changing an opening, scope or interpretation
+cannot reinterpret an existing request. The configuration is not authenticated
+evidence that the opening was measured or complete.
+
+`ReservationConfig::request` produces a bounded canonical effect request with
+the authoritative transition identity, effective time and operation. Every
+configured resource axis is explicit, including zeros; missing dimensions are
+not treated as free capacity. Decimal integer wire encoding is checked. The
+request operation and effect phase must agree, and all operations after Reserve
+name a predecessor.
+
+`ReservationState::apply_new` consumes distinct successful transitions after
+the existing effect index resolves retries. Reserve charges all requested
+resources jointly, Fulfil converts part of a reservation into a physical debit,
+Correct replaces the current revision of an original ticket, and Release
+discharges only outstanding promise. All checks and checked integer arithmetic
+precede installation of the new state. A failed axis leaves every other axis
+unchanged. The state retains completed reservations and ticket revisions and has
+explicit reservation/ticket budgets. A new transition ID cannot reopen an
+already reserved business effect.
+
+A correction adjusts only the net debit and restores the corresponding promise:
+reserve 60 of 100 dry st, ship 20 then 40, and correct the second ticket to 35.
+The physical/reserved/free triples are 100/60/40, 80/40/40, 40/0/40 and 45/5/40.
+Releasing the remaining five changes the last triple to 45/0/45. These are
+hand-derived synthetic known answers from §33.9. A release does not undo a
+completed movement. Corrections after any discharge are conservatively withheld
+until an explicit amendment/adjustment path exists; discharged promises cannot
+be silently recreated. A zero-valued request remains structurally readable and
+receives a resource refusal without changing balances.
+
+Resource shortfalls and inadmissible lifecycle acts return FQUARRY-REF-304
+(exit 6); changed context or predecessor returns 231 (exit 6); invalid
+representation returns 232 (exit 8); exhausted bounded state returns 236
+(exit 8). Existing effect and wire errors retain their applicable classifications.
+
+This is the resource admission slice of BD-049.01. It does not implement the
+full parcel `CustodyMass` model, measured-opening reconciliation, automatic
+unit conversion, capacity scheduling, settlement or external accounting, grant
+authentication/attenuation, legal holds, or an action route. Resource feasibility
+does not authorize an effect. BD-049.01 and its independent gate remain open.
+
+### Replay and fenced admission
+
+`reservation_cell::replay_reservations` rebuilds resources from a
+`VerifiedJournal`, whose trusted context is now retained even for an empty
+prefix. Every record is checked against the supplied configuration, including
+refusals and aliases. Only successful originals change resource state, and each
+one is checked again for feasibility and current lifecycle state. A
+cryptographically well-formed but infeasible committed history is a verification
+failure, not a usable balance.
+
+`admit_reservation` is a side-effect-free callback for `CellWriter::commit`.
+It folds the freshly verified prefix under the existing publication lock and
+derives the requested transition on private state. A resource shortfall becomes
+a persisted Refused disposition; context, predecessor, representation and
+budget errors remain errors. The cell owns exact retry, fresh-occurrence aliases,
+fencing and recovery; this adapter introduces no second retry index or storage
+protocol. Callers must still check mandate, holds and receipt visibility,
+including retry paths.
+
+The independently supplied opening becomes bound by the first recorded request;
+an empty cell does not authenticate or persist a resource opening by itself.
+The adapter is scoped to a reservation journal and rejects unrelated semantic
+bodies instead of silently skipping them. A future mixed-domain dispatcher must
+explicitly route and validate every effect.
+
+`tests/reservation_cell.rs` covers actual filesystem reopen between partial
+shipments, correction and discharge; exact and alias correction retry; coupled
+resource admission/refusal; replayable zero and capacity refusals; later
+admission after a refused attempt; changed-payload and stale-revision conflicts;
+opening reinterpretation; and planted infeasible committed history.
+`examples/reservation_round_trip.rs` runs the same production reducer through
+real fenced cell publication and emits explicitly synthetic JSON. These are
+producer checks, not independent authority or durability qualification.
+
+## Scoped current and historical reads
+
+`Cell::read_cut` (BD-009, §13.4) selects a verified journal and its active head
+under one reader lock. A named prior head must lie on that committed chain.
+Historical queries keep their historical label. A current-purpose query backed
+by an older committed head retains that prefix for inspection and returns
+FQUARRY-REF-238 (exit 4) from `ReadSnapshot::current_journal`.
+
+The caller supplies a trusted workload roster, witnessed evaluation time and
+source observations bound to the full cell/world/cut and exact served head.
+For each required support the read reports age since observation and availability
+to admission lag in nanoseconds, its coverage and thresholds. Equality at a
+deadline is eligible. Missing timing, coverage or limits, inconsistent times,
+coverage gaps and exceeded thresholds withhold the current-decision projection.
+Reports contain private internal head and support identities. This API supplies
+local snapshot consistency; source witness authentication, public projection
+and measured workload objectives belong to their respective owners.
+
+`VerifiedJournal::bind_evidence_cut` resolves recorded membership from the verified prefix.
+It checks the query world and recorded head, then indexes each frame at its own sequence,
+including retry aliases. Its `eligibility` method checks valid time, witnessed availability,
+and membership together. A sibling branch at the same sequence cannot supply an observation.
+An empty prefix has no recorded head to bind. Exhaustive callers still require a complete
+source roster. Source timestamp attestation remains the caller's responsibility.
