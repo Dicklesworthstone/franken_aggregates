@@ -1824,6 +1824,92 @@ fn test_week2_producer_audit_coverage_reverification_and_tamper_detection() {
 }
 
 #[test]
+fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
+    let ok = MockRoute::Ok {
+        content_type: "text/plain",
+        body: b"fixture".to_vec(),
+    };
+    let server = LoopbackServer::start(BTreeMap::from([
+        ("/terms".to_string(), ok.clone()),
+        ("/bulk".to_string(), ok.clone()),
+        ("/filing".to_string(), ok),
+        ("/missing".to_string(), MockRoute::Status(404, vec![])),
+    ]));
+    let entry = |id, path| base_entry(id, &server.url(path), &server.url("/terms"));
+    let mut filing = entry("sec.filing", "/filing");
+    filing.priority_group = "sec.edgar_agg".into();
+    let mut bulk = entry("sec.companyfacts", "/bulk");
+    bulk.priority_group = "sec.edgar_agg".into();
+    let roster = MirrorRoster {
+        schema_version: FMT_DATASRC_1.into(),
+        roster_id: "loopback-capture".into(),
+        milestone: "M0".into(),
+        frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+        catalog_verified_date: "2026-11-28".into(),
+        sources: vec![filing, entry("other.missing", "/missing"), bulk],
+    };
+    let tmp = TempDir::new().unwrap();
+    let manifest = tmp.path().join("roster.toml");
+    let config = tmp.path().join("config.toml");
+    let mirror = tmp.path().join("mirror");
+    let raw = roster.to_toml_string().unwrap();
+    fs::write(&manifest, &raw).unwrap();
+    let owner_config = MirrorConfig {
+        mirror_user: Some(detect_os_username().unwrap()),
+        sec_user_agent: Some("fixture local".into()),
+        loopback_test_mode: true,
+        timeout_ms: Some(5000),
+    };
+    fs::write(&config, toml::to_string(&owner_config).unwrap()).unwrap();
+    let run = |digest: Digest| {
+        Command::new(env!("CARGO_BIN_EXE_fquarry-mirror"))
+            .env_remove("FQUARRY_PRINCIPAL")
+            .args(["fetch-roster", "--manifest"])
+            .arg(&manifest)
+            .arg("--mirror-dir")
+            .arg(&mirror)
+            .arg("--config")
+            .arg(&config)
+            .arg("--frozen-digest")
+            .arg(digest.to_hex())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run(Digest::sha256(b"changed")).status.code(), Some(8));
+    assert!(server.recorded_requests().is_empty());
+    assert!(!mirror.exists());
+
+    let output = run(Digest::sha256(raw.as_bytes()));
+    assert_eq!(output.status.code(), Some(5));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["attempted"], 3);
+    assert_eq!(report["admitted"], 2);
+    assert_eq!(report["unavailable"], 1);
+    let cas = MirrorCas::new(mirror);
+    for (row, id) in report["attempts"].as_array().unwrap().iter().zip([
+        "other.missing",
+        "sec.companyfacts",
+        "sec.filing",
+    ]) {
+        let receipt = cas.load_mirror_receipt(id).unwrap().unwrap();
+        assert_eq!(row["source_id"], id);
+        assert_eq!(
+            row["receipt_id"],
+            receipt.receipt_digest().unwrap().to_hex()
+        );
+    }
+    let paths: Vec<_> = server
+        .recorded_requests()
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        paths,
+        ["/terms", "/missing", "/terms", "/bulk", "/terms", "/filing"]
+    );
+}
+
+#[test]
 fn test_cli_subcommands_and_e2e_flag_contracts() {
     let bin = env!("CARGO_BIN_EXE_fquarry-mirror");
     let mut routes = BTreeMap::new();

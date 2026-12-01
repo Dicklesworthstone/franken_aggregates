@@ -42,6 +42,7 @@ fn main() -> ExitCode {
     let result = match args[0].as_str() {
         "roster-freeze" => cmd_roster_freeze(&args[1..]),
         "fetch" => cmd_fetch(&args[1..]),
+        "fetch-roster" => cmd_fetch_roster(&args[1..]),
         "verify-cas" => cmd_verify_cas(&args[1..]),
         "check-standin" => cmd_check_standin(&args[1..]),
         "audit" => cmd_audit(&args[1..]),
@@ -67,6 +68,7 @@ fn print_help() {
          \n\
          Subcommands:\n\
            roster-freeze     --manifest <toml> [--out <json>]\n\
+           fetch-roster      --manifest <toml> --frozen-digest <hex> [--mirror-dir <dir>] [--config <toml>]\n\
            fetch             --manifest <toml> --source <id> [--snapshot-lane <RL>]\n\
                              [--mirror-dir <dir>] [--config <toml>] [--terms-only]\n\
                              [--require-preexisting-terms]\n\
@@ -183,6 +185,92 @@ fn cmd_roster_freeze(args: &[String]) -> Result<i32, MirrorError> {
 
     emit_json(&summary)?;
     Ok(0)
+}
+
+/// Capture every member of the exact roster the operator froze. Source-level failures
+/// keep their receipts and do not prevent later endpoints from being attempted.
+fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
+    let mut manifest = None;
+    let mut expected_digest = None;
+    let mut mirror_dir = PathBuf::from("mirror");
+    let mut config_path = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--manifest" => manifest = Some(PathBuf::from(next_flag_val(args, &mut i, flag)?)),
+            "--frozen-digest" => {
+                expected_digest = Some(Digest::from_hex(next_flag_val(args, &mut i, flag)?)?)
+            }
+            "--mirror-dir" => mirror_dir = PathBuf::from(next_flag_val(args, &mut i, flag)?),
+            "--config" => config_path = Some(PathBuf::from(next_flag_val(args, &mut i, flag)?)),
+            _ => {
+                return Err(MirrorError::new(
+                    RefusalCode::UsageError,
+                    format!("unknown flag '{flag}' for fetch-roster"),
+                ));
+            }
+        }
+        i += 1;
+    }
+    let (Some(manifest), Some(expected_digest)) = (manifest, expected_digest) else {
+        return Err(MirrorError::new(
+            RefusalCode::UsageError,
+            "fetch-roster requires --manifest and --frozen-digest",
+        ));
+    };
+    let frozen = MirrorRoster::load_file(&manifest)?;
+    if frozen.raw_digest != expected_digest {
+        return Err(MirrorError::new(
+            RefusalCode::CasIntegrityFailed,
+            "manifest differs from the supplied frozen roster digest",
+        ));
+    }
+    let config = load_config(config_path.as_ref())?;
+    let principal = detect_current_principal(config.loopback_test_mode)?;
+    fquarry_mirror::enforce_mirror_custody(&principal, &config, None)?;
+    let sources = &frozen.roster.sources;
+    let sec_sources = fquarry_mirror::order_sec_sources_bulk_first(sources);
+    if !sec_sources.is_empty() {
+        config.require_sec_user_agent()?;
+    }
+    let non_sec_sources = sources
+        .iter()
+        .filter(|s| !fquarry_mirror::is_sec_edgar_source(s));
+    let cas = MirrorCas::new(mirror_dir);
+    let mut attempts = Vec::with_capacity(sources.len());
+    let mut admitted = 0;
+    for entry in non_sec_sources.chain(sec_sources) {
+        let result = fetch_source(entry, &cas, &principal, &config, &FetchOptions::default())?;
+        if let Some(error) = &result.refusal
+            && error.kind != Some(RefusalCode::EndpointOrCanaryUnavailable)
+        {
+            return Err(error.clone());
+        }
+        if result.receipt.admitted_snapshot().is_some() {
+            admitted += 1;
+        }
+        attempts.push(serde_json::json!({
+            "source_id": entry.source_id,
+            "receipt_id": result.receipt.receipt_digest()?,
+            "endpoint_status": result.receipt.endpoint_status(),
+            "refusal": result.refusal,
+        }));
+    }
+    let unavailable = attempts.len() - admitted;
+    emit_json(&serde_json::json!({
+        "roster_digest": frozen.raw_digest,
+        "roster_entries": sources.len(),
+        "attempted": attempts.len(),
+        "admitted": admitted,
+        "unavailable": unavailable,
+        "attempts": attempts,
+    }))?;
+    Ok(if unavailable == 0 {
+        0
+    } else {
+        RefusalCode::EndpointOrCanaryUnavailable.exit_code()
+    })
 }
 
 fn cmd_fetch(args: &[String]) -> Result<i32, MirrorError> {
