@@ -19,7 +19,6 @@ pub struct XtaskCommandSpec {
 /// Canonical allowlist of active `xtask` subcommands at the current tree state.
 ///
 /// Later beads add their own subcommands here when implemented:
-/// - `gen-verbs` (BD-002)
 /// - `check-rider` (BD-019.01)
 /// - `check-lifts`, `check-lift-drift` (BD-026)
 pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
@@ -50,6 +49,20 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         consumer: "BD-048, BD-020, BD-068",
         gate: "GATE-FCST-01",
         kill_criterion: "Retire once fquarry-ledger::forecast_registry (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt.",
+    },
+    XtaskCommandSpec {
+        name: "gen-verbs",
+        owner: "WP-01/BD-002",
+        consumer: "BD-002, BD-010, BD-019, BD-020, BD-024, BD-064, BD-067",
+        gate: "GATE-SCOPE-01",
+        kill_criterion: "Retire only if superseded by a verified registry compiler producing byte-identical `fquarry-cli` verb tables with parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "check-rider",
+        owner: "WP-08/BD-019.01",
+        consumer: "BD-019.01, BD-019, BD-013, BD-068, verification-runner",
+        gate: "GATE-LIC-01",
+        kill_criterion: "Retire only if superseded by an admitted verifier-native rider checker with parity receipts.",
     },
 ];
 

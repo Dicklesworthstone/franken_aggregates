@@ -6,6 +6,7 @@
 //! to their respective consumers.
 
 pub mod contract;
+pub mod data_contract;
 pub mod ids;
 pub mod kernelctl;
 pub mod money;

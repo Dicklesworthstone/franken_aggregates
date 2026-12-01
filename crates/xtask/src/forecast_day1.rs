@@ -3,8 +3,9 @@
 //! disposition coverage audit, and Day-1 tape sealer (WP-09, plan §11.4–§11.7).
 //!
 //! Design boundaries:
-//! - Self-contained (`std`, `blake3`, `serde`, `serde_json`, `toml`) so it runs
-//!   before WP-03 (`fquarry-ledger`) exists and recomputes identically in BD-020.
+//! - Self-contained (`std`, `blake3`, `serde`, `serde_json`, `toml`, and verify-only
+//!   `ed25519-dalek`) so it runs before WP-03 (`fquarry-ledger`) exists and
+//!   recomputes identically in BD-020.
 //! - Implements strict RFC 8785 JCS UTF-8 canonicalization and strict RFC 8259
 //!   decoding: rejects duplicate keys at every nesting level (including escaped
 //!   duplicates), rejects numeric negative zero before canonicalization, rejects
@@ -15,6 +16,10 @@
 //!   configuration is read from external owner configuration and verified only.
 //!   When absent, live intake refuses with `FQUARRY-REF-308` (exit 8) and marks
 //!   the tape retrospective-only / pending per OPEN-FCST-1's fail-closed default.
+//! - A live (non-synthetic) trust root admits a witness only on an Ed25519
+//!   signature that passes `VerifyingKey::verify_strict` over
+//!   [`witness_signing_preimage`]. Synthetic fixture trust roots are checked on
+//!   metadata only and can admit commitments only on a synthetic-labelled roster.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -22,6 +27,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 // ---------------------------------------------------------------------------
@@ -35,8 +41,15 @@ pub const FORECAST_TAPE_HEADER_SCHEMA: &str = "fquarry.day1_forecast_tape.v1";
 
 pub const CODEC_VERSION: &str = "rfc8785-jcs-v1";
 pub const DIGEST_ALGORITHM: &str = "blake3-256";
-pub const COMMITMENT_SIGNING_DOMAIN_TAG: &str = "fquarry.forecast_commitment.v1";
 pub const COMMITMENT_SIGNING_PURPOSE: &str = "forecast_intake_witness";
+/// Schema of the §12.4 `SignedJsonPayload` an independent intake witness signs.
+pub const INTAKE_WITNESS_SCHEMA: &str = "fquarry.forecast_intake_witness.v1";
+/// Protocol domain tag prefixed to the intake-witness signing preimage (§12.4, ADR-SURF-04).
+pub const INTAKE_WITNESS_SIGNING_DOMAIN_TAG: &str = "fquarry.forecast.intake_witness.sig.v1";
+/// The only accepted witness signature algorithm.
+pub const WITNESS_SIGNATURE_ALGORITHM_ED25519: &str = "ed25519";
+/// Required prefix of a live `verification_endpoint_or_key`: `ed25519:<64 lowercase hex>`.
+pub const WITNESS_KEY_PREFIX_ED25519: &str = "ed25519:";
 pub const CLAIM_CEILING_PUBLIC_MONITOR: &str = "PublicMonitorLaneOnly";
 pub const WITNESS_CONFIG_ENV_VAR: &str = "FQUARRY_FORECAST_WITNESS_CONFIG";
 
@@ -1468,22 +1481,113 @@ pub fn decode_commitment_strict(
     Ok((commitment, canonical_bytes, digest))
 }
 
-/// Construct the domain-separated witness signing preimage over a commitment digest
-/// and forecast purpose (§11.4, §12.4 `SignedJsonPayload` rule).
+/// Signed body: every `IntakeWitnessRecord` field except the signature itself.
+#[derive(Serialize)]
+struct IntakeWitnessSigningBody<'a> {
+    witness_id: &'a str,
+    witness_principal: &'a str,
+    trust_root_id: &'a str,
+    commitment_digest: Digest,
+    purpose: &'a str,
+    time_proof_source: TimeProofSource,
+    upper_time_bound_ns: Option<ObservationTime>,
+    proof_digest: Digest,
+}
+
+/// §12.4 `SignedJsonPayload` shape (`codec`, `schema`, `purpose`, `body`).
+#[derive(Serialize)]
+struct IntakeWitnessSignedPayload<'a> {
+    codec: &'static str,
+    schema: &'static str,
+    purpose: &'static str,
+    body: IntakeWitnessSigningBody<'a>,
+}
+
+/// Construct the domain-separated Ed25519 signing preimage of an intake witness record
+/// (§11.4, §12.4 `SignedJsonPayload` rule, ADR-SURF-04).
 ///
-/// Format: `be_u64(tag.len()) || tag || commitment_digest[32] || be_u64(purpose.len()) || purpose`.
-/// Note: this constructs the preimage to *verify* against an external witness;
-/// this module NEVER produces witness signatures.
-pub fn witness_signing_preimage(commitment_digest: Digest) -> Vec<u8> {
-    let tag = COMMITMENT_SIGNING_DOMAIN_TAG.as_bytes();
-    let purpose = COMMITMENT_SIGNING_PURPOSE.as_bytes();
-    let mut out = Vec::with_capacity(8 + tag.len() + 32 + 8 + purpose.len());
+/// Format: `be_u64(tag.len()) || tag || jcs`, where `tag` is
+/// [`INTAKE_WITNESS_SIGNING_DOMAIN_TAG`] and `jcs` is the RFC 8785 JCS encoding of
+/// `{"body":{..},"codec":"rfc8785-jcs-v1","purpose":"forecast_intake_witness",
+/// "schema":"fquarry.forecast_intake_witness.v1"}`. The body binds every record field a
+/// forger could alter (commitment digest, upper time bound, witness id, principal, trust
+/// root, purpose, time-proof source and proof digest), so a genuine signature cannot be
+/// replayed onto a backdated or re-identified record. Only `signature` is excluded.
+///
+/// This constructs the preimage to *verify* against an external witness; this module
+/// NEVER produces witness signatures.
+pub fn witness_signing_preimage(witness: &IntakeWitnessRecord) -> Result<Vec<u8>, ForecastError> {
+    // Exhaustive destructuring: adding a record field fails to compile until it is bound here.
+    let IntakeWitnessRecord {
+        witness_id,
+        witness_principal,
+        trust_root_id,
+        commitment_digest,
+        purpose,
+        time_proof_source,
+        upper_time_bound_ns,
+        proof_digest,
+        signature: _,
+    } = witness;
+    let payload = IntakeWitnessSignedPayload {
+        codec: CODEC_VERSION,
+        schema: INTAKE_WITNESS_SCHEMA,
+        purpose: COMMITMENT_SIGNING_PURPOSE,
+        body: IntakeWitnessSigningBody {
+            witness_id,
+            witness_principal,
+            trust_root_id,
+            commitment_digest: *commitment_digest,
+            purpose,
+            time_proof_source: *time_proof_source,
+            upper_time_bound_ns: *upper_time_bound_ns,
+            proof_digest: *proof_digest,
+        },
+    };
+    let (jcs, _) = encode_jcs_and_digest(&payload)?;
+    let tag = INTAKE_WITNESS_SIGNING_DOMAIN_TAG.as_bytes();
+    let mut out = Vec::with_capacity(8 + tag.len() + jcs.len());
     out.extend_from_slice(&(tag.len() as u64).to_be_bytes());
     out.extend_from_slice(tag);
-    out.extend_from_slice(commitment_digest.as_bytes());
-    out.extend_from_slice(&(purpose.len() as u64).to_be_bytes());
-    out.extend_from_slice(purpose);
-    out
+    out.extend_from_slice(&jcs);
+    Ok(out)
+}
+
+/// Decode exactly `2 * N` lowercase hex characters into `N` bytes; `None` on any deviation
+/// (wrong length, uppercase, whitespace or non-hex byte).
+fn decode_lower_hex_array<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let raw = s.as_bytes();
+    if raw.len() != 2 * N {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let (pairs, _) = raw.as_chunks::<2>();
+    for (slot, &[hi, lo]) in out.iter_mut().zip(pairs) {
+        *slot = (decode_lower_hex(hi).ok()? << 4) | decode_lower_hex(lo).ok()?;
+    }
+    Some(out)
+}
+
+/// Parse a live witness verification key, accepted only as `ed25519:<64 lowercase hex>`
+/// encoding a valid compressed Edwards point. Anything else (an endpoint URL, a placeholder,
+/// another algorithm, uppercase hex, surrounding whitespace) fails closed with
+/// `FQUARRY-REF-308` (exit 8). Small-order keys parse here and are refused by `verify_strict`.
+pub fn parse_ed25519_verification_key(s: &str) -> Result<VerifyingKey, ForecastError> {
+    let hex = s.strip_prefix(WITNESS_KEY_PREFIX_ED25519).ok_or_else(|| {
+        ForecastError::unwitnessed_or_late(format!(
+            "witness verification key must be `{WITNESS_KEY_PREFIX_ED25519}<64 lowercase hex>` (OPEN-FCST-1)"
+        ))
+    })?;
+    let bytes = decode_lower_hex_array::<32>(hex).ok_or_else(|| {
+        ForecastError::unwitnessed_or_late(
+            "witness verification key must carry exactly 64 lowercase hex characters after `ed25519:`",
+        )
+    })?;
+    VerifyingKey::from_bytes(&bytes).map_err(|e| {
+        ForecastError::unwitnessed_or_late(format!(
+            "witness verification key is not a valid Ed25519 point: {e}"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1525,6 +1629,10 @@ impl WitnessTrustConfig {
                 "synthetic fixture witness configuration cannot satisfy live Day-1 capture (OPEN-FCST-1)",
             ));
         }
+        if !self.synthetic_fixture_only {
+            // A live trust root must name a usable verification key; placeholders fail closed.
+            parse_ed25519_verification_key(&self.verification_endpoint_or_key)?;
+        }
         Ok(())
     }
 }
@@ -1559,7 +1667,23 @@ pub fn load_witness_trust_config(
     Ok(cfg)
 }
 
+/// Detached witness signature carried on an `IntakeWitnessRecord`.
+///
+/// `algorithm` must be exactly `"ed25519"` and `signature_hex` exactly 128 lowercase hex
+/// characters (the 64-byte `R || S` encoding). Both are checked at verification time so
+/// every malformed signature refuses with `FQUARRY-REF-308` (exit 8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WitnessSignature {
+    pub algorithm: String,
+    pub signature_hex: String,
+}
+
 /// Externally supplied intake witness record kept strictly outside `ForecastCommitment`.
+///
+/// `signature` is the independent witness's Ed25519 signature over
+/// [`witness_signing_preimage`]. A live (non-synthetic) trust root requires it; a
+/// `synthetic_fixture_only` trust root ignores it and only checks metadata.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntakeWitnessRecord {
@@ -1571,6 +1695,7 @@ pub struct IntakeWitnessRecord {
     pub time_proof_source: TimeProofSource,
     pub upper_time_bound_ns: Option<ObservationTime>,
     pub proof_digest: Digest,
+    pub signature: Option<WitnessSignature>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1687,8 +1812,48 @@ pub fn evaluate_chronology(
     }
 }
 
+/// Strictly verify the witness's Ed25519 signature over [`witness_signing_preimage`]
+/// against the live trust root's key. Every failure is `FQUARRY-REF-308` (exit 8).
+fn verify_witness_signature(
+    witness: &IntakeWitnessRecord,
+    trust_config: &WitnessTrustConfig,
+) -> Result<(), ForecastError> {
+    let key = parse_ed25519_verification_key(&trust_config.verification_endpoint_or_key)?;
+    let sig = witness.signature.as_ref().ok_or_else(|| {
+        ForecastError::unwitnessed_or_late(format!(
+            "witness `{}` carries no signature; a live trust root admits only signed witnesses (OPEN-FCST-1)",
+            witness.witness_id
+        ))
+    })?;
+    if sig.algorithm != WITNESS_SIGNATURE_ALGORITHM_ED25519 {
+        return Err(ForecastError::unwitnessed_or_late(format!(
+            "witness signature algorithm `{}` must be `{WITNESS_SIGNATURE_ALGORITHM_ED25519}`",
+            sig.algorithm
+        )));
+    }
+    let sig_bytes = decode_lower_hex_array::<64>(&sig.signature_hex).ok_or_else(|| {
+        ForecastError::unwitnessed_or_late(
+            "witness signature_hex must be exactly 128 lowercase hex characters",
+        )
+    })?;
+    let preimage = witness_signing_preimage(witness)?;
+    key.verify_strict(&preimage, &Signature::from_bytes(&sig_bytes))
+        .map_err(|e| {
+            ForecastError::unwitnessed_or_late(format!(
+                "witness `{}` Ed25519 verify_strict failed: {e}",
+                witness.witness_id
+            ))
+        })
+}
+
 /// Verify an externally provided `IntakeWitnessRecord` against its trust config,
 /// commitment digest, and roster row time bounds. Never produces a witness.
+///
+/// Under a live trust root (`synthetic_fixture_only == false`) the record must also carry
+/// an Ed25519 signature that passes `verify_strict` over [`witness_signing_preimage`]
+/// with the key parsed from `verification_endpoint_or_key`; otherwise it refuses with
+/// `FQUARRY-REF-308` (exit 8) before any chronology is judged. A synthetic fixture trust
+/// root checks metadata only.
 pub fn verify_intake_witness(
     witness: &IntakeWitnessRecord,
     trust_config: &WitnessTrustConfig,
@@ -1725,6 +1890,9 @@ pub fn verify_intake_witness(
             witness.purpose
         )));
     }
+    if !trust_config.synthetic_fixture_only {
+        verify_witness_signature(witness, trust_config)?;
+    }
     Ok(evaluate_chronology(
         witness.upper_time_bound_ns.map(|t| t.0),
         row.intake_deadline_ns.0,
@@ -1733,6 +1901,28 @@ pub fn verify_intake_witness(
         &commitment.author,
         &witness.witness_principal,
     ))
+}
+
+/// [`verify_intake_witness`] in the context of the frozen roster the commitment binds.
+///
+/// A `synthetic_fixture_only` trust root verifies metadata only, so it may admit a
+/// commitment only on a roster that is itself labelled synthetic; on a non-synthetic
+/// roster it refuses with `FQUARRY-REF-308` (exit 8) instead of admitting an unsigned witness.
+fn verify_intake_witness_for_roster(
+    roster: &OpportunityRoster,
+    witness: &IntakeWitnessRecord,
+    trust_config: &WitnessTrustConfig,
+    commitment: &ForecastCommitment,
+    commitment_digest: Digest,
+    row: &OpportunityRow,
+) -> Result<ChronologyVerdict, ForecastError> {
+    if trust_config.synthetic_fixture_only && !roster.synthetic {
+        return Err(ForecastError::unwitnessed_or_late(format!(
+            "synthetic fixture witness configuration cannot admit commitment `{}` on non-synthetic roster `{}` (OPEN-FCST-1)",
+            commitment.opportunity, roster.roster_id
+        )));
+    }
+    verify_intake_witness(witness, trust_config, commitment, commitment_digest, row)
 }
 
 // ---------------------------------------------------------------------------
@@ -1864,6 +2054,21 @@ pub enum TapeTrustStatus {
     OwnerWitnessProvisioned,
     RetrospectiveOnlyOwnerWitnessAbsent,
     SyntheticFixtureOnly,
+}
+
+impl TapeTrustStatus {
+    /// The trust status a tape over a roster with `roster_synthetic` earns under
+    /// `witness_config`. Sealing writes it and verification recomputes it, so a header
+    /// can never claim more trust than the supplied configuration supports.
+    fn for_roster(roster_synthetic: bool, witness_config: Option<&WitnessTrustConfig>) -> Self {
+        match (roster_synthetic, witness_config) {
+            (true, _) => TapeTrustStatus::SyntheticFixtureOnly,
+            (false, Some(cfg)) if !cfg.synthetic_fixture_only => {
+                TapeTrustStatus::OwnerWitnessProvisioned
+            }
+            (false, _) => TapeTrustStatus::RetrospectiveOnlyOwnerWitnessAbsent,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2018,14 +2223,11 @@ pub fn seal_day1_tape(
             "synthetic fixture roster requires explicit allow_synthetic mode",
         ));
     }
+    if let Some(cfg) = witness_config {
+        cfg.validate(allow_synthetic)?;
+    }
 
-    let trust_status = match (roster.synthetic, witness_config) {
-        (true, _) => TapeTrustStatus::SyntheticFixtureOnly,
-        (false, Some(cfg)) if !cfg.synthetic_fixture_only => {
-            TapeTrustStatus::OwnerWitnessProvisioned
-        }
-        (false, _) => TapeTrustStatus::RetrospectiveOnlyOwnerWitnessAbsent,
-    };
+    let trust_status = TapeTrustStatus::for_roster(roster.synthetic, witness_config);
 
     let mut entries = Vec::new();
     let mut committed_opps = Vec::new();
@@ -2109,8 +2311,14 @@ pub fn seal_day1_tape(
                     serde_json::from_slice(&wit_jcs).map_err(|e| {
                         ForecastError::unwitnessed_or_late(format!("invalid witness record: {e}"))
                     })?;
-                let verdict =
-                    verify_intake_witness(&witness, cfg, &commitment, comm_digest, matched_row)?;
+                let verdict = verify_intake_witness_for_roster(
+                    &roster,
+                    &witness,
+                    cfg,
+                    &commitment,
+                    comm_digest,
+                    matched_row,
+                )?;
                 if !verdict.is_eligible() {
                     return Err(ForecastError::unwitnessed_or_late(format!(
                         "commitment `{}` failed chronology verification: {:?}",
@@ -2210,7 +2418,9 @@ pub fn seal_day1_tape(
 /// Independently verify an already-sealed Day-1 tape on disk by reading
 /// `tape_header.json`, recomputing every digest from raw bytes, and confirming
 /// exact byte/digest agreement for lanes, roster, commitments, streams, witnesses
-/// and dispositions.
+/// and dispositions. The header's `trust_status` is recomputed from
+/// `(roster.synthetic, witness_config)` exactly as sealing computes it; any mismatch
+/// refuses with `FQUARRY-REF-222` (exit 8), so a returned header carries a verified status.
 pub fn verify_day1_tape(
     lanes_path: &Path,
     tape_dir: &Path,
@@ -2259,6 +2469,17 @@ pub fn verify_day1_tape(
         return Err(ForecastError::chronology_or_roster(
             "synthetic fixture tape requires explicit allow_synthetic mode",
         ));
+    }
+    if let Some(cfg) = witness_config {
+        cfg.validate(allow_synthetic)?;
+    }
+    // The stored trust_status is a claim; recompute it exactly as sealing does.
+    let expected_trust_status = TapeTrustStatus::for_roster(roster.synthetic, witness_config);
+    if stored_header.trust_status != expected_trust_status {
+        return Err(ForecastError::chronology_or_roster(format!(
+            "tape header trust_status {:?} != recomputed {:?} for roster synthetic={} under the supplied witness trust configuration",
+            stored_header.trust_status, expected_trust_status, roster.synthetic
+        )));
     }
 
     let mut committed_opps = Vec::new();
@@ -2327,7 +2548,14 @@ pub fn verify_day1_tape(
                     serde_json::from_slice(&wit_jcs).map_err(|e| {
                         ForecastError::unwitnessed_or_late(format!("invalid witness record: {e}"))
                     })?;
-                let verdict = verify_intake_witness(&witness, cfg, &comm, comm_digest, row)?;
+                let verdict = verify_intake_witness_for_roster(
+                    &roster,
+                    &witness,
+                    cfg,
+                    &comm,
+                    comm_digest,
+                    row,
+                )?;
                 if !verdict.is_eligible() {
                     return Err(ForecastError::unwitnessed_or_late(format!(
                         "witness chronology failed on verify for `{}`",
@@ -2649,8 +2877,14 @@ fn run_cli_inner(args: &[String]) -> Result<i32, ForecastError> {
                 ForecastError::unwitnessed_or_late(format!("invalid witness record: {e}"))
             })?;
 
-            let verdict =
-                verify_intake_witness(&witness, &trust_cfg, &commitment, comm_digest, row)?;
+            let verdict = verify_intake_witness_for_roster(
+                &roster,
+                &witness,
+                &trust_cfg,
+                &commitment,
+                comm_digest,
+                row,
+            )?;
             match verdict {
                 ChronologyVerdict::Eligible {
                     witness_upper_bound_ns,
@@ -2838,6 +3072,7 @@ fn run_cli_inner(args: &[String]) -> Result<i32, ForecastError> {
                 digest_algorithm: header.digest_algorithm,
                 lanes_file_digest: header.lanes_file_digest,
                 roster_digest: header.roster_digest,
+                // verify_day1_tape refused unless this equals the recomputed status.
                 trust_status: header.trust_status,
                 due_rows: header.due_rows,
                 committed_rows: header.committed_rows,

@@ -33,6 +33,14 @@ pub const SUITE_LICENSE_BLAKE3: &str =
 pub const BLAKE3_CC0_LICENSE_BLAKE3: &str =
     "b7a6a1ef44aa3647db780392b4fa023c613fd9fa482678bb7a729e5fe385ca00";
 
+/// Verified BLAKE3-256 digest of `sha2 =0.10.9`'s `LICENSE-MIT` (MIT OR Apache-2.0, no rider; BD-019.01).
+pub const SHA2_MIT_LICENSE_BLAKE3: &str =
+    "432c228268bdb80713bd4274eeba18b3cae84ee367505915e67f800c68be5fa0";
+
+/// Verified BLAKE3-256 digest of `ed25519-dalek =2.2.0`'s `LICENSE` (BSD-3-Clause, no rider; BD-019.01).
+pub const ED25519_DALEK_BSD3_LICENSE_BLAKE3: &str =
+    "34d2b5e4af35ec357da5ec0dadf5c8c5eb87b52be8a9e4c49651c9abee836950";
+
 /// Features banned from `asupersync` in the `main` closure profile (§35.4).
 pub const BANNED_ASUPERSYNC_FEATURES: &[&str] = &[
     "sqlite",

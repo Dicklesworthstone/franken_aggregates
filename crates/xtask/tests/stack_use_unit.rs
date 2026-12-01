@@ -15,15 +15,70 @@ use xtask::scope::{
 };
 use xtask::stack_use::{
     BANNED_ASUPERSYNC_FEATURES, BLAKE3_CC0_LICENSE_BLAKE3, CandidateBuildStatus, CommitId,
-    ConsumerId, DispositionRef, EvidenceStatus, FullCommitOrVersion, Posture,
-    REFUSAL_STACK_USE_FAILED, RepoOrRegistryLocator, ResolvedGraphInput, ResolvedGraphNode,
-    RowClass, STACK_LOCK_SCHEMA_VERSION, STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3,
-    SourcePin, StackAdmissionState, StackCheckOptions, StackLockFile, StackUseRecord,
-    StackViolationKind, UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt,
-    extract_target_graph, parse_and_validate_stack_lock, parse_candidate_build_status,
-    parse_cargo_metadata_json, run_all_stack_negative_controls, run_stack_use_check,
-    validate_resolved_graph,
+    ConsumerId, DispositionRef, ED25519_DALEK_BSD3_LICENSE_BLAKE3, EvidenceStatus,
+    FullCommitOrVersion, Posture, REFUSAL_STACK_USE_FAILED, RepoOrRegistryLocator,
+    ResolvedGraphInput, ResolvedGraphNode, RowClass, SHA2_MIT_LICENSE_BLAKE3,
+    STACK_LOCK_SCHEMA_VERSION, STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3, SourcePin,
+    StackAdmissionState, StackCheckOptions, StackLockFile, StackUseRecord, StackViolationKind,
+    UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt, extract_target_graph,
+    parse_and_validate_stack_lock, parse_candidate_build_status, parse_cargo_metadata_json,
+    run_all_stack_negative_controls, run_stack_use_check, validate_resolved_graph,
 };
+
+/// Exact reviewed `registry+...` locator -> expected LICENSE BLAKE3-256 digest table.
+///
+/// Any `registry+...` row absent from this table panics in `expected_licence_digest_for_locator`
+/// so an unreviewed registry dependency can never slip past GATE-STACK-USE-01.
+const EXPECTED_REGISTRY_LICENSE_DIGESTS: &[(&str, &str)] = &[
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#asupersync",
+        SUITE_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#franken-kernel",
+        SUITE_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#franken-evidence",
+        SUITE_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#franken-decision",
+        SUITE_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#fsqlite",
+        SUITE_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#blake3",
+        BLAKE3_CC0_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#sha2",
+        SHA2_MIT_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek",
+        ED25519_DALEK_BSD3_LICENSE_BLAKE3,
+    ),
+];
+
+fn expected_licence_digest_for_locator(locator: &str, consumer: &str) -> &'static str {
+    if locator.starts_with("registry+") {
+        EXPECTED_REGISTRY_LICENSE_DIGESTS
+            .iter()
+            .find(|(loc, _)| *loc == locator)
+            .map(|(_, digest)| *digest)
+            .unwrap_or_else(|| {
+                panic!(
+                    "unreviewed registry locator `{locator}` (consumer `{consumer}`) has no pinned expected licence digest constant"
+                )
+            })
+    } else {
+        SUITE_LICENSE_BLAKE3
+    }
+}
 
 fn repo_root() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -147,11 +202,15 @@ fn live_franken_stack_lock_contains_verified_mining_and_networkx_lift_commits_an
     for rec in &lock.records {
         assert_eq!(rec.plan_evidence_bundle, None);
         assert_eq!(rec.admission_witness, None);
-        if rec.pin.locator.0.ends_with("#blake3") {
-            assert_eq!(rec.licence_digest.to_hex(), BLAKE3_CC0_LICENSE_BLAKE3);
-        } else {
-            assert_eq!(rec.licence_digest.to_hex(), SUITE_LICENSE_BLAKE3);
-        }
+        let expected_licence =
+            expected_licence_digest_for_locator(&rec.pin.locator.0, &rec.consumer.0);
+        assert_eq!(
+            rec.licence_digest.to_hex(),
+            expected_licence,
+            "licence_digest mismatch for consumer `{}` locator `{}`",
+            rec.consumer.0,
+            rec.pin.locator.0
+        );
     }
 
     // Verify BD-017 `blake3 =1.8.8` use record for `fquarry-wire`.
@@ -166,6 +225,38 @@ fn live_franken_stack_lock_contains_verified_mining_and_networkx_lift_commits_an
     assert_eq!(
         blake3_row.source_digest.to_hex(),
         "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
+    );
+
+    // Verify BD-019.01 `sha2 =0.10.9` and `ed25519-dalek =2.2.0` use records for `xtask`.
+    let sha2_row = lock
+        .records
+        .iter()
+        .find(|r| r.consumer.0 == "xtask" && r.pin.locator.0.ends_with("#sha2"))
+        .expect("sha2 =0.10.9 row present for xtask");
+    assert_eq!(sha2_row.posture, Posture::Consume);
+    assert_eq!(sha2_row.closure, ClosureId::Main);
+    assert_eq!(sha2_row.pin.commit_or_version.0, "=0.10.9");
+    assert_eq!(
+        sha2_row.source_digest.to_hex(),
+        "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+    );
+    assert_eq!(sha2_row.licence_digest.to_hex(), SHA2_MIT_LICENSE_BLAKE3);
+
+    let ed25519_row = lock
+        .records
+        .iter()
+        .find(|r| r.consumer.0 == "xtask" && r.pin.locator.0.ends_with("#ed25519-dalek"))
+        .expect("ed25519-dalek =2.2.0 row present for xtask");
+    assert_eq!(ed25519_row.posture, Posture::Consume);
+    assert_eq!(ed25519_row.closure, ClosureId::Main);
+    assert_eq!(ed25519_row.pin.commit_or_version.0, "=2.2.0");
+    assert_eq!(
+        ed25519_row.source_digest.to_hex(),
+        "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+    );
+    assert_eq!(
+        ed25519_row.licence_digest.to_hex(),
+        ED25519_DALEK_BSD3_LICENSE_BLAKE3
     );
 
     // AC #9: verify exact full 40-hex commits for mining and networkx lifts (App. F.1).
@@ -221,6 +312,15 @@ fn live_franken_stack_lock_contains_verified_mining_and_networkx_lift_commits_an
             "future crate `{future_crate}` must not appear in M0 franken-stack.lock"
         );
     }
+}
+
+#[test]
+#[should_panic(expected = "unreviewed registry locator")]
+fn unreviewed_registry_locator_panics_in_licence_table_lookup() {
+    let _ = expected_licence_digest_for_locator(
+        "registry+https://github.com/rust-lang/crates.io-index#unreviewed-crate",
+        "xtask",
+    );
 }
 
 #[test]

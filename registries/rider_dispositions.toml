@@ -1,0 +1,404 @@
+# FrankenAggregates workflow licence-rider clearance inventory (FMT-RIDER-1, GATE-LIC-01).
+#
+# Plan anchors: §38.3 (ADR-LIC-01), §38.4 (FMT-RIDER-1), §38.5 (INV-LIC-1, G-LIC-RIDER),
+# §38.6 (FQUARRY-REF-269, exit 7), §38.10 (OPEN-LIC-1), Appendix F.1 & F.4, Appendix H.1.
+#
+# Honesty & fail-closed guarantees:
+# - Classification is derived strictly from resolved LICENSE bytes (SHA-256 32a82e0a...,
+#   BLAKE3 1a54e768..., 3939 bytes), NEVER from Cargo.toml `license` SPDX fields (E261, E579).
+# - OPEN-LIC-1 is owner/licensor-gated and UNRESOLVED: `licensor_permission` is omitted on
+#   every row, and any Restricted-Party-hosted model evaluation or external harness access
+#   refuses FQUARRY-REF-269 (exit 7) even behind subprocess or HTTP API wrappers.
+# - Real owner review signatures are owner-gated: NO agent signs a real disposition.
+#   Every row below carries `status = "pending_owner_review"` until signed by the owner's
+#   trusted review identity; G-LIC-RIDER refuses unsigned rows until owner-signed.
+# - Every pin is a full 40-hex commit (short 8/9/10-hex prefixes are refused by G-LIC-RIDER).
+# - Release tags and inspected HEAD revisions are distinct typed identities (App. F.1).
+# - fastmcp-rust (M2) and frankentui (M3) are absent from M0 closures and omitted here.
+
+schema_version = "FMT-RIDER-1"
+milestone = "M0"
+open_lic_1_status = "unresolved_fail_closed"
+open_lic_1_refusal_code = "FQUARRY-REF-269"
+open_lic_1_remedy = "fquarry policy rider-status --show-open OPEN-LIC-1"
+suite_rider_license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+suite_rider_license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+suite_rider_license_byte_len = 3939
+current_revocation_epoch = "m0-epoch-0001"
+
+# ==============================================================================
+# Pinned M0 Franken-suite targets (App. F.1, aligned with franken-stack.lock)
+# ==============================================================================
+
+[[targets]]
+target_key = "asupersync"
+component = "asupersync"
+closure = "main"
+posture = "Consume"
+pin_commit = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+identity_kind = "release_tag"
+release_tag = "v0.7.0"
+source_locator = "registry+https://github.com/rust-lang/crates.io-index#asupersync"
+manifest_spdx_claim = "LicenseRef-MIT-OpenAI-Anthropic-Rider"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken-kernel"
+component = "franken-kernel"
+closure = "main"
+posture = "Consume"
+pin_commit = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+identity_kind = "release_tag"
+release_tag = "v0.7.0"
+source_locator = "registry+https://github.com/rust-lang/crates.io-index#franken-kernel"
+manifest_spdx_claim = "LicenseRef-MIT-OpenAI-Anthropic-Rider"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken-evidence"
+component = "franken-evidence"
+closure = "main"
+posture = "Consume"
+pin_commit = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+identity_kind = "release_tag"
+release_tag = "v0.7.0"
+source_locator = "registry+https://github.com/rust-lang/crates.io-index#franken-evidence"
+manifest_spdx_claim = "LicenseRef-MIT-OpenAI-Anthropic-Rider"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken-decision"
+component = "franken-decision"
+closure = "main"
+posture = "Consume"
+pin_commit = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+identity_kind = "release_tag"
+release_tag = "v0.7.0"
+source_locator = "registry+https://github.com/rust-lang/crates.io-index#franken-decision"
+manifest_spdx_claim = "LicenseRef-MIT-OpenAI-Anthropic-Rider"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken_mining_lift"
+component = "franken_mining"
+closure = "main"
+posture = "Lift"
+pin_commit = "f3134cb295a874e7118b36f50a57fecc2605e91e"
+identity_kind = "inspected_head"
+source_locator = "https://github.com/Dicklesworthstone/franken_mining.git"
+manifest_spdx_claim = "MIT"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken_networkx_lift"
+component = "franken_networkx"
+closure = "main"
+posture = "Lift"
+pin_commit = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f"
+identity_kind = "inspected_head"
+source_locator = "https://github.com/Dicklesworthstone/franken_networkx.git"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "frankensim_lift"
+component = "frankensim"
+closure = "main"
+posture = "Lift"
+pin_commit = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+identity_kind = "inspected_head"
+source_locator = "https://github.com/Dicklesworthstone/frankensim.git"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "frankensqlite_ingest"
+component = "frankensqlite"
+closure = "ingest"
+posture = "Consume"
+pin_commit = "545c4ebfd84a3105f634f6ddeac1df51d03381a0"
+identity_kind = "release_tag"
+release_tag = "v0.5.1"
+source_locator = "registry+https://github.com/rust-lang/crates.io-index#fsqlite"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "frankenscipy_oracle"
+component = "frankenscipy"
+closure = "oracle"
+posture = "Oracle"
+pin_commit = "3056a0dbf7649af593e1787547837eae1bd00edd"
+identity_kind = "release_tag"
+release_tag = "v0.5.1"
+source_locator = "https://github.com/Dicklesworthstone/frankenscipy.git"
+manifest_spdx_claim = "MIT"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken_networkx_oracle"
+component = "franken_networkx"
+closure = "oracle"
+posture = "Oracle"
+pin_commit = "9b566128fc0feedc18b610b77cf5029d84f974fd"
+identity_kind = "release_tag"
+release_tag = "v0.4.1"
+source_locator = "https://github.com/Dicklesworthstone/franken_networkx.git"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "frankensim_data"
+component = "frankensim"
+closure = "oracle"
+posture = "Data"
+pin_commit = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+identity_kind = "inspected_head"
+source_locator = "https://github.com/Dicklesworthstone/frankensim.git"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "frankensim_oracle"
+component = "frankensim"
+closure = "oracle"
+posture = "Oracle"
+pin_commit = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+identity_kind = "inspected_head"
+source_locator = "https://github.com/Dicklesworthstone/frankensim.git"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+[[targets]]
+target_key = "franken_accounting_worker"
+component = "franken_accounting"
+closure = "main"
+posture = "Worker"
+pin_commit = "455fd0fd5f3a4b512f54685e96249924362e4385"
+identity_kind = "inspected_head"
+source_locator = "local-unpushed://franken_accounting"
+license_sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+license_blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+license_byte_len = 3939
+classification = "mit_with_openai_anthropic_rider"
+
+# ==============================================================================
+# M0 workflow dispositions (FMT-RIDER-1 — all 10 fields; pending owner signature)
+# ==============================================================================
+
+[[dispositions]]
+workflow = "m0.main_build"
+closure = "main"
+target_keys = ["asupersync", "franken-kernel", "franken-evidence", "franken-decision", "franken_mining_lift", "franken_networkx_lift", "frankensim_lift"]
+resolved_dependency_manifest = "de14ef434e200c76983b577bdf8f07f25b593709127d25941fc54b4dc897eba7"
+actors = ["owner:local-build"]
+beneficiaries = ["owner:internal-research"]
+access_plan = "c1001848e48c8fc3e183d7213560bce42d89690a5ef3ed11dc84408179e131d6"
+artifact_allowlist = "b7cf4597376e4c8799d21e21dd025a3e83ff0a5961056b0fc00b24e0d201079d"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "none"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_build_and_test"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["fquarry-core.rlib", "fquarry-runtime.rlib", "fquarry-sealer.bin", "fquarry-verify.bin", "fquarry.bin", "xtask.bin"]
+
+[[dispositions]]
+workflow = "m0.ingest_closure"
+closure = "ingest"
+target_keys = ["frankensqlite_ingest"]
+resolved_dependency_manifest = "a7981ddbcd08189fb14024b2d37f379e43cbcbef3e902bccbb8f467789612c72"
+actors = ["owner:non-agent-mirror-svc"]
+beneficiaries = ["owner:internal-research"]
+access_plan = "fe387dc9aea97fa40bad5d89a9af897bceb72f4ee56928ece18071bd06919f23"
+artifact_allowlist = "cdcb288d2b6bff7b79f6b9b0f17b483f2f2a3aac8b737d0a7d26a29c57b365f2"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "public_mirror_only"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_build_and_test"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["exchange/FMT-CORPUS-1", "fquarry-ingest.bin", "fquarry-mirror.bin"]
+
+[[dispositions]]
+workflow = "m0.oracle_closure"
+closure = "oracle"
+target_keys = ["frankenscipy_oracle", "franken_networkx_oracle", "frankensim_data", "frankensim_oracle"]
+resolved_dependency_manifest = "5a407a5185f92df646cee1995c9177c3e018f6a1e079f4a2f964b37a16922ee4"
+actors = ["owner:verification-runner"]
+beneficiaries = ["owner:internal-verification"]
+access_plan = "564613f7bc98ad64ef169e8dc6339c44af44054a5b05fe6c19eecd76d021e637"
+artifact_allowlist = "84da02eb20e1f1355646372f72e8279b7032d07a0ea6b34253f194d3efa6b067"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "none"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_deterministic"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["oracle/FMT-GEO-1.transferred", "oracle/int-num-001.receipt", "oracle/kat-reference.receipt"]
+
+[[dispositions]]
+workflow = "m0.frankensim_lifts"
+closure = "main"
+target_keys = ["frankensim_lift"]
+resolved_dependency_manifest = "002d6de2570381d8b5358c184c2b27b55206a18766ab0e5dcf7fc04c4c8c42c7"
+actors = ["owner:local-build"]
+beneficiaries = ["owner:internal-research"]
+access_plan = "c1001848e48c8fc3e183d7213560bce42d89690a5ef3ed11dc84408179e131d6"
+artifact_allowlist = "66a67306e0691abfcb322ae7d721c322fc590efdaf18955fee1152e73d6c8842"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "none"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_build_and_test"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["fquarry-materials/fs_ivl.rs", "fquarry-materials/fs_math_eft.rs", "fquarry-materials/fs_rand_philox.rs"]
+
+[[dispositions]]
+workflow = "m0.fa_subprocess_fixtures"
+closure = "main"
+target_keys = ["franken_accounting_worker"]
+resolved_dependency_manifest = "8f698ef79885527a9a863fad5b6f13cfd2e817ef56976ae0909c3480b94f1a29"
+actors = ["owner:local-deterministic-runner"]
+beneficiaries = ["owner:internal-verification"]
+access_plan = "c1ad7e85115ebf5037d578f062f91d1e7b51ed6e55725678323abf94bb5233bb"
+artifact_allowlist = "02f00872c9eac1813b15b0c0a440344618a199a83247889e1eb5eff78564627c"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "none"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_subprocess_fixture"
+binary = "fa"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["bd-016/kat-agg-01..18.receipts", "exchange/FMT-FAINTENT-1"]
+
+[[dispositions]]
+workflow = "m0.local_deterministic_eval"
+closure = "main"
+target_keys = ["asupersync", "franken_mining_lift", "franken_networkx_lift", "frankensim_lift"]
+resolved_dependency_manifest = "043fa7b9afd94467605ebf317c6a132c3c7e6efcc924985b196b2f77b289e661"
+actors = ["owner:local-eval-operator"]
+beneficiaries = ["owner:internal-research"]
+access_plan = "f006414474ce8198bce9721353b0968ccf401c24be4ebbebc609f3e9a3957dea"
+artifact_allowlist = "959b2c3ad2152efd085d1614dc43421ec2af29593d5140517af8c6bdf0975fb5"
+revocation_epoch = "m0-epoch-0001"
+
+[dispositions.validity]
+start_utc = 1795910400
+end_utc = 1827446400
+
+[dispositions.review_signature]
+status = "pending_owner_review"
+key_id = "owner-review-identity-pending"
+algorithm = "ed25519"
+signature_hex = ""
+
+[dispositions.access_plan_spec]
+external_harness_access = false
+network_egress = "none"
+
+[dispositions.access_plan_spec.access_path]
+kind = "local_owner_scripted"
+
+[dispositions.artifact_allowlist_spec]
+artifacts = ["gym/local-deterministic-baseline.scores", "gym/local-scripted-baseline.scores"]

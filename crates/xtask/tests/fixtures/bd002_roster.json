@@ -1,0 +1,87 @@
+{
+  "roster_id": "bd-002.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "gen",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "regen",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "env-varied",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "check-clean",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "check-mutated",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "unknown-verb",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "above-milestone",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "registered",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "effective_version_hash",
+        "generated_table_digest",
+        "registry_digest"
+      ],
+      "step": "scope-roster",
+      "world": "Reality"
+    }
+  ]
+}

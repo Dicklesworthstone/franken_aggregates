@@ -3,20 +3,21 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use proptest::prelude::*;
 use tempfile::TempDir;
 use xtask::forecast_day1::{
     AvailabilityBound, ByteManifestDigest, CLAIM_CEILING_PUBLIC_MONITOR, CODEC_VERSION,
-    COMMITMENT_SIGNING_PURPOSE, ChronologyVerdict, DIGEST_ALGORITHM, Digest, DispositionKind,
-    EXPECTED_LANE_IDS, FORBIDDEN_PREIMAGE_FIELDS, FORECAST_COMMITMENT_SCHEMA,
+    COMMITMENT_SIGNING_PURPOSE, ChronologyVerdict, DIGEST_ALGORITHM, Day1TapeHeader, Digest,
+    DispositionKind, EXPECTED_LANE_IDS, FORBIDDEN_PREIMAGE_FIELDS, FORECAST_COMMITMENT_SCHEMA,
     FORECAST_LANES_SCHEMA, FORECAST_ROSTER_SCHEMA, FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment,
-    FrozenScoringBaseline, IntakeWitnessRecord, LeadClass, MeasurandFamily, ObservationTime,
-    OpportunityRoster, OpportunityRow, REF_COVERAGE_OR_INFO_MISSING,
+    ForecastError, FrozenScoringBaseline, IntakeWitnessRecord, LeadClass, MeasurandFamily,
+    ObservationTime, OpportunityRoster, OpportunityRow, REF_COVERAGE_OR_INFO_MISSING,
     REF_EDITION_ROSTER_OR_CHRONOLOGY, REF_INTAKE_UNWITNESSED_OR_LATE,
     REF_OPPORTUNITY_OR_BASELINE_CONFLICT, REF_WIRE_VALIDATION, RowDispositionRecord, StreamRole,
-    TapeTrustStatus, TimeProofSource, WitnessTrustConfig, audit_roster_coverage,
+    TapeTrustStatus, TimeProofSource, WitnessSignature, WitnessTrustConfig, audit_roster_coverage,
     canonicalize_strict_json_bytes, decode_commitment_strict, decode_roster_strict,
     encode_jcs_and_digest, evaluate_chronology, load_witness_trust_config, parse_strict_json,
     run_cli, seal_day1_tape, validate_forecast_lanes_toml, validate_safe_opportunity_id,
@@ -154,8 +155,9 @@ fn sample_trust_config(synthetic_fixture_only: bool) -> WitnessTrustConfig {
     }
 }
 
+/// Synthetic fixture witness: unsigned, so it is admissible only under a
+/// `synthetic_fixture_only` trust root (metadata-only checks) on a synthetic roster.
 fn sample_witness(commitment_digest: Digest, upper_bound_ns: Option<i128>) -> IntakeWitnessRecord {
-    let preimage = witness_signing_preimage(commitment_digest);
     IntakeWitnessRecord {
         witness_id: "wit-0001".to_string(),
         witness_principal: "external-timestamp-authority".to_string(),
@@ -164,7 +166,8 @@ fn sample_witness(commitment_digest: Digest, upper_bound_ns: Option<i128>) -> In
         purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
         time_proof_source: TimeProofSource::IndependentWitness,
         upper_time_bound_ns: upper_bound_ns.map(ObservationTime),
-        proof_digest: Digest::of_bytes(&preimage),
+        proof_digest: Digest::of_bytes(b"synthetic-fixture-time-proof"),
+        signature: None,
     }
 }
 
@@ -862,6 +865,851 @@ fn opportunity_id_and_tape_paths_reject_traversal_and_stray_files() {
     fs::write(tape_dir.join("dispositions/stray-unlisted-opp.json"), b"{}").unwrap();
     let err = seal_day1_tape(&lanes_path(), &tape_dir, None, false).unwrap_err();
     assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.exit_code, 8);
+}
+
+fn encode_test_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn test_live_witness_config_for_seed(seed: [u8; 32]) -> (SigningKey, WitnessTrustConfig) {
+    let signing_key = SigningKey::from_bytes(&seed);
+    let pk_hex = encode_test_hex(signing_key.verifying_key().as_bytes());
+    let cfg = WitnessTrustConfig {
+        trust_root_id: "test-owner-trust-root-01".to_string(),
+        witness_principal: "external-timestamp-authority".to_string(),
+        verification_endpoint_or_key: format!("ed25519:{pk_hex}"),
+        synthetic_fixture_only: false,
+    };
+    (signing_key, cfg)
+}
+
+#[test]
+fn forged_self_authored_witness_refused_in_non_synthetic_mode() {
+    // SWEEP finding 1 reproduction: with synthetic_fixture_only = false, a self-authored
+    // IndependentWitness record with an unverified proof_digest (and no valid Ed25519 signature
+    // over witness_signing_preimage(commitment_digest)) must be refused with FQUARRY-REF-308 (exit 8)
+    // and must NEVER seal as OwnerWitnessProvisioned (OPEN-FCST-1).
+    let roster = sample_roster(false);
+    let (roster_jcs, roster_digest) = roster
+        .canonical_bytes_and_digest(Some(lanes_digest()))
+        .unwrap();
+    let commitment = sample_commitment(roster_digest);
+    let (dist, base, inp) = sample_streams();
+
+    let dir = TempDir::new().unwrap();
+    let tape_dir = dir.path().join("forged_live_tape");
+    fs::create_dir_all(tape_dir.join("witnesses")).unwrap();
+    fs::create_dir_all(tape_dir.join("dispositions")).unwrap();
+    fs::write(tape_dir.join("roster.json"), &roster_jcs).unwrap();
+    let (_, comm_digest) =
+        write_commitment_artifacts(&tape_dir, &commitment, &dist, &base, &inp).unwrap();
+
+    // Case A: non-synthetic config with placeholder non-key endpoint + self-authored witness.
+    let placeholder_live_cfg = sample_trust_config(false);
+    let forged_placeholder_witness = IntakeWitnessRecord {
+        witness_id: "forged-wit-0001".to_string(),
+        witness_principal: placeholder_live_cfg.witness_principal.clone(),
+        trust_root_id: placeholder_live_cfg.trust_root_id.clone(),
+        commitment_digest: comm_digest,
+        purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        upper_time_bound_ns: Some(ObservationTime(1_795_996_800_000_000_000)),
+        proof_digest: Digest::of_bytes(b"self-authored-unverified-proof"),
+        signature: None,
+    };
+    let err = verify_intake_witness(
+        &forged_placeholder_witness,
+        &placeholder_live_cfg,
+        &commitment,
+        comm_digest,
+        &roster.rows[0],
+    )
+    .expect_err("forged witness against placeholder live key must fail closed");
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+
+    // Case B: non-synthetic config with a real test Ed25519 verifying key, but forged unsigned witness.
+    let (_sk, live_cfg) = test_live_witness_config_for_seed([0x11; 32]);
+    let forged_live_witness = IntakeWitnessRecord {
+        witness_id: "forged-wit-0002".to_string(),
+        witness_principal: live_cfg.witness_principal.clone(),
+        trust_root_id: live_cfg.trust_root_id.clone(),
+        commitment_digest: comm_digest,
+        purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        upper_time_bound_ns: Some(ObservationTime(1_795_996_800_000_000_000)),
+        proof_digest: Digest::of_bytes(b"forged-without-signing-key"),
+        signature: None,
+    };
+    let err = verify_intake_witness(
+        &forged_live_witness,
+        &live_cfg,
+        &commitment,
+        comm_digest,
+        &roster.rows[0],
+    )
+    .expect_err("forged unsigned witness in non-synthetic mode must fail closed");
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+
+    // Sealing a live tape with the forged witness must also refuse with FQUARRY-REF-308 (exit 8)
+    // and never emit OwnerWitnessProvisioned.
+    let (wit_jcs, _) = encode_jcs_and_digest(&forged_live_witness).unwrap();
+    fs::write(tape_dir.join("witnesses/opp-rl03-2026m12.json"), &wit_jcs).unwrap();
+    let disp = RowDispositionRecord {
+        opportunity: "opp-rl04-txdot-2026m12".to_string(),
+        kind: DispositionKind::Declined,
+        evidence_summary: "declined in forged-witness repro".to_string(),
+        evidence_digest: None,
+        refusal_code: None,
+    };
+    let (disp_jcs, _) = encode_jcs_and_digest(&disp).unwrap();
+    fs::write(
+        tape_dir.join("dispositions/opp-rl04-txdot-2026m12.json"),
+        &disp_jcs,
+    )
+    .unwrap();
+
+    let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&live_cfg), false).expect_err(
+        "seal_day1_tape must refuse forged witness and never seal OwnerWitnessProvisioned",
+    );
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+}
+
+#[test]
+fn hand_edited_tape_header_trust_status_refused_by_verify_day1_tape() {
+    // SWEEP finding 2 reproduction: verify_day1_tape must recompute expected trust_status from
+    // (roster.synthetic, witness_config) and refuse hand-edited tape_header.json claiming
+    // `owner_witness_provisioned` with FQUARRY-REF-222 (exit 8).
+    let dir = TempDir::new().unwrap();
+
+    // Case A: non-synthetic retrospective-only tape (witness_config = None), hand-edited to
+    // trust_status = owner_witness_provisioned.
+    let live_dir = dir.path().join("retro_forged_header");
+    fs::create_dir_all(live_dir.join("dispositions")).unwrap();
+    let live_roster = sample_roster(false);
+    let (live_jcs, _) = live_roster
+        .canonical_bytes_and_digest(Some(lanes_digest()))
+        .unwrap();
+    fs::write(live_dir.join("roster.json"), &live_jcs).unwrap();
+    for row in &live_roster.rows {
+        let d = RowDispositionRecord {
+            opportunity: row.opportunity.clone(),
+            kind: DispositionKind::Retrospective,
+            evidence_summary: "owner witness absent (OPEN-FCST-1)".to_string(),
+            evidence_digest: None,
+            refusal_code: Some(REF_INTAKE_UNWITNESSED_OR_LATE.to_string()),
+        };
+        let (dj, _) = encode_jcs_and_digest(&d).unwrap();
+        fs::write(
+            live_dir.join(format!("dispositions/{}.json", row.opportunity)),
+            &dj,
+        )
+        .unwrap();
+    }
+    let (mut forged_header, _, _) = seal_day1_tape(&lanes_path(), &live_dir, None, false).unwrap();
+    assert_eq!(
+        forged_header.trust_status,
+        TapeTrustStatus::RetrospectiveOnlyOwnerWitnessAbsent
+    );
+    forged_header.trust_status = TapeTrustStatus::OwnerWitnessProvisioned;
+    let (forged_bytes, _) = encode_jcs_and_digest(&forged_header).unwrap();
+    fs::write(live_dir.join("tape_header.json"), &forged_bytes).unwrap();
+
+    let err = verify_day1_tape(&lanes_path(), &live_dir, None, false)
+        .expect_err("hand-edited trust_status = owner_witness_provisioned must be refused");
+    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.exit_code, 8);
+
+    // Case B: synthetic fixture tape, hand-edited to trust_status = owner_witness_provisioned.
+    let synth_dir = dir.path().join("synth_forged_header");
+    fs::create_dir_all(synth_dir.join("witnesses")).unwrap();
+    fs::create_dir_all(synth_dir.join("dispositions")).unwrap();
+    let synth_roster = sample_roster(true);
+    let (synth_jcs, synth_roster_digest) = synth_roster
+        .canonical_bytes_and_digest(Some(lanes_digest()))
+        .unwrap();
+    fs::write(synth_dir.join("roster.json"), &synth_jcs).unwrap();
+    let comm = sample_commitment(synth_roster_digest);
+    let (dist, base, inp) = sample_streams();
+    let (_, comm_digest) =
+        write_commitment_artifacts(&synth_dir, &comm, &dist, &base, &inp).unwrap();
+    let synth_cfg = sample_trust_config(true);
+    let synth_wit = sample_witness(comm_digest, Some(1_795_996_800_000_000_000));
+    let (wit_jcs, _) = encode_jcs_and_digest(&synth_wit).unwrap();
+    fs::write(synth_dir.join("witnesses/opp-rl03-2026m12.json"), &wit_jcs).unwrap();
+    let disp = RowDispositionRecord {
+        opportunity: "opp-rl04-txdot-2026m12".to_string(),
+        kind: DispositionKind::Declined,
+        evidence_summary: "declined in synthetic repro".to_string(),
+        evidence_digest: None,
+        refusal_code: None,
+    };
+    let (disp_jcs, _) = encode_jcs_and_digest(&disp).unwrap();
+    fs::write(
+        synth_dir.join("dispositions/opp-rl04-txdot-2026m12.json"),
+        &disp_jcs,
+    )
+    .unwrap();
+
+    let (mut synth_header, _, _) =
+        seal_day1_tape(&lanes_path(), &synth_dir, Some(&synth_cfg), true).unwrap();
+    assert_eq!(
+        synth_header.trust_status,
+        TapeTrustStatus::SyntheticFixtureOnly
+    );
+    synth_header.trust_status = TapeTrustStatus::OwnerWitnessProvisioned;
+    let (forged_synth_bytes, _) = encode_jcs_and_digest(&synth_header).unwrap();
+    fs::write(synth_dir.join("tape_header.json"), &forged_synth_bytes).unwrap();
+
+    // Ensure the tampered header actually deserializes as Day1TapeHeader with forged trust_status.
+    let decoded: Day1TapeHeader = serde_json::from_slice(&forged_synth_bytes).unwrap();
+    assert_eq!(
+        decoded.trust_status,
+        TapeTrustStatus::OwnerWitnessProvisioned
+    );
+
+    let err = verify_day1_tape(&lanes_path(), &synth_dir, Some(&synth_cfg), true)
+        .expect_err("synthetic tape hand-edited to owner_witness_provisioned must be refused");
+    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.exit_code, 8);
+}
+
+// ---------------------------------------------------------------------------
+// 5b. Live witness signatures: Ed25519 verify_strict over the bound preimage
+// ---------------------------------------------------------------------------
+
+/// Fixed test-only seeds. These are never real witness keys or trust roots.
+const LIVE_WITNESS_SEED: [u8; 32] = [0x5a; 32];
+const OTHER_WITNESS_SEED: [u8; 32] = [0xa5; 32];
+/// 2026-11-30T00:00:00Z: strictly before row 0's intake deadline (2026-12-01T00:00:00Z)
+/// and its earliest disclosure lower bound (2027-01-15T00:00:00Z).
+const LIVE_UPPER_BOUND_NS: i128 = 1_795_996_800_000_000_000;
+/// 2026-12-02T00:00:00Z: one day after row 0's intake deadline.
+const LATE_UPPER_BOUND_NS: i128 = 1_796_169_600_000_000_000;
+/// Ed25519 group order L = 2^252 + 27742317777372353535851937790883648493, little-endian.
+const ED25519_L_LE: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+];
+
+/// Non-synthetic roster, its canonical bytes, the row-0 commitment and its digest.
+fn live_commitment_fixture() -> (OpportunityRoster, Vec<u8>, ForecastCommitment, Digest) {
+    let roster = sample_roster(false);
+    let (roster_jcs, roster_digest) = roster
+        .canonical_bytes_and_digest(Some(lanes_digest()))
+        .unwrap();
+    let commitment = sample_commitment(roster_digest);
+    let (_, comm_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    (roster, roster_jcs, commitment, comm_digest)
+}
+
+fn unsigned_live_witness(
+    cfg: &WitnessTrustConfig,
+    commitment_digest: Digest,
+    upper_bound_ns: i128,
+) -> IntakeWitnessRecord {
+    IntakeWitnessRecord {
+        witness_id: "wit-live-0001".to_string(),
+        witness_principal: cfg.witness_principal.clone(),
+        trust_root_id: cfg.trust_root_id.clone(),
+        commitment_digest,
+        purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        upper_time_bound_ns: Some(ObservationTime(upper_bound_ns)),
+        proof_digest: Digest::of_bytes(b"test-witness-time-proof-0001"),
+        signature: None,
+    }
+}
+
+/// Independent known-answer construction of the §12.4 witness signing preimage:
+/// `be_u64(tag.len()) || tag || JCS(SignedJsonPayload)` with keys sorted by hand.
+/// Fixture strings are plain ASCII without quotes or backslashes, so no escaping applies.
+fn expected_witness_preimage(w: &IntakeWitnessRecord) -> Vec<u8> {
+    let upper = match w.upper_time_bound_ns {
+        Some(t) => format!("\"{}\"", t.0),
+        None => "null".to_string(),
+    };
+    let source = match w.time_proof_source {
+        TimeProofSource::IndependentWitness => "independent_witness",
+        TimeProofSource::HostClock => "host_clock",
+    };
+    let jcs = format!(
+        concat!(
+            "{{\"body\":{{\"commitment_digest\":\"{}\",\"proof_digest\":\"{}\",\"purpose\":\"{}\",",
+            "\"time_proof_source\":\"{}\",\"trust_root_id\":\"{}\",\"upper_time_bound_ns\":{},",
+            "\"witness_id\":\"{}\",\"witness_principal\":\"{}\"}},\"codec\":\"rfc8785-jcs-v1\",",
+            "\"purpose\":\"forecast_intake_witness\",\"schema\":\"fquarry.forecast_intake_witness.v1\"}}"
+        ),
+        encode_test_hex(w.commitment_digest.as_bytes()),
+        encode_test_hex(w.proof_digest.as_bytes()),
+        w.purpose,
+        source,
+        w.trust_root_id,
+        upper,
+        w.witness_id,
+        w.witness_principal,
+    );
+    let tag = b"fquarry.forecast.intake_witness.sig.v1";
+    let mut out = Vec::new();
+    out.extend_from_slice(&(tag.len() as u64).to_be_bytes());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(jcs.as_bytes());
+    out
+}
+
+/// Sign the record's preimage as the implementation builds it. The preimage bytes are
+/// pinned independently by `witness_signing_preimage_known_answer_binds_every_field_but_signature`
+/// and the positive test; signing the implementation's bytes here makes each replay negative
+/// fail at its own assertion when the corresponding field binding is removed.
+fn raw_witness_signature(signing_key: &SigningKey, unsigned: &IntakeWitnessRecord) -> [u8; 64] {
+    signing_key
+        .sign(&witness_signing_preimage(unsigned).unwrap())
+        .to_bytes()
+}
+
+fn with_signature(
+    record: &IntakeWitnessRecord,
+    algorithm: &str,
+    hex: String,
+) -> IntakeWitnessRecord {
+    let mut out = record.clone();
+    out.signature = Some(WitnessSignature {
+        algorithm: algorithm.to_string(),
+        signature_hex: hex,
+    });
+    out
+}
+
+fn sign_witness(signing_key: &SigningKey, unsigned: &IntakeWitnessRecord) -> IntakeWitnessRecord {
+    let sig = raw_witness_signature(signing_key, unsigned);
+    with_signature(unsigned, "ed25519", encode_test_hex(&sig))
+}
+
+fn assert_refused_308(result: Result<ChronologyVerdict, ForecastError>, what: &str) {
+    let err = result.expect_err(what);
+    assert_eq!(
+        err.code.as_deref(),
+        Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+        "{what}: {err}"
+    );
+    assert_eq!(err.exit_code, 8, "{what}");
+}
+
+fn write_declined_disposition(tape_dir: &Path, opportunity: &str) {
+    let disp = RowDispositionRecord {
+        opportunity: opportunity.to_string(),
+        kind: DispositionKind::Declined,
+        evidence_summary: "declined in live-witness fixture".to_string(),
+        evidence_digest: None,
+        refusal_code: None,
+    };
+    let (disp_jcs, _) = encode_jcs_and_digest(&disp).unwrap();
+    fs::create_dir_all(tape_dir.join("dispositions")).unwrap();
+    fs::write(
+        tape_dir.join(format!("dispositions/{opportunity}.json")),
+        &disp_jcs,
+    )
+    .unwrap();
+}
+
+/// Lay out a non-synthetic tape: frozen roster, the row-0 commitment with its pinned
+/// streams and `witness`, and a declined disposition for row 1.
+fn write_live_tape(
+    root: &Path,
+    name: &str,
+    roster_jcs: &[u8],
+    commitment: &ForecastCommitment,
+    witness: &IntakeWitnessRecord,
+) -> PathBuf {
+    let tape_dir = root.join(name);
+    fs::create_dir_all(tape_dir.join("witnesses")).unwrap();
+    fs::write(tape_dir.join("roster.json"), roster_jcs).unwrap();
+    let (dist, base, inp) = sample_streams();
+    write_commitment_artifacts(&tape_dir, commitment, &dist, &base, &inp).unwrap();
+    let (wit_jcs, _) = encode_jcs_and_digest(witness).unwrap();
+    fs::write(
+        tape_dir.join(format!("witnesses/{}.json", commitment.opportunity)),
+        &wit_jcs,
+    )
+    .unwrap();
+    write_declined_disposition(&tape_dir, "opp-rl04-txdot-2026m12");
+    tape_dir
+}
+
+#[test]
+fn witness_signing_preimage_known_answer_binds_every_field_but_signature() {
+    let (_, _, _, comm_digest) = live_commitment_fixture();
+    let (_, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let base = unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS);
+    let preimage = witness_signing_preimage(&base).unwrap();
+    assert_eq!(preimage, expected_witness_preimage(&base));
+
+    let mut no_upper = base.clone();
+    no_upper.upper_time_bound_ns = None;
+    assert_eq!(
+        witness_signing_preimage(&no_upper).unwrap(),
+        expected_witness_preimage(&no_upper)
+    );
+
+    let mut mutations: Vec<(&str, IntakeWitnessRecord)> = Vec::new();
+    let mut m = base.clone();
+    m.witness_id = "wit-live-0002".to_string();
+    mutations.push(("witness_id", m));
+    let mut m = base.clone();
+    m.witness_principal = "other-timestamp-authority".to_string();
+    mutations.push(("witness_principal", m));
+    let mut m = base.clone();
+    m.trust_root_id = "test-owner-trust-root-02".to_string();
+    mutations.push(("trust_root_id", m));
+    let mut m = base.clone();
+    m.commitment_digest = Digest::of_bytes(b"other-commitment");
+    mutations.push(("commitment_digest", m));
+    let mut m = base.clone();
+    m.purpose = "other_purpose".to_string();
+    mutations.push(("purpose", m));
+    let mut m = base.clone();
+    m.time_proof_source = TimeProofSource::HostClock;
+    mutations.push(("time_proof_source", m));
+    let mut m = base.clone();
+    m.upper_time_bound_ns = Some(ObservationTime(LIVE_UPPER_BOUND_NS - 1));
+    mutations.push(("upper_time_bound_ns", m));
+    mutations.push(("upper_time_bound_ns=None", no_upper));
+    let mut m = base.clone();
+    m.proof_digest = Digest::of_bytes(b"other-time-proof");
+    mutations.push(("proof_digest", m));
+    for (field, mutated) in mutations {
+        assert_ne!(
+            witness_signing_preimage(&mutated).unwrap(),
+            preimage,
+            "`{field}` must be bound by the witness signing preimage"
+        );
+    }
+
+    // The signature is the only field outside its own preimage.
+    let signed = with_signature(&base, "ed25519", "00".repeat(64));
+    assert_eq!(witness_signing_preimage(&signed).unwrap(), preimage);
+}
+
+#[test]
+fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() {
+    let (roster, roster_jcs, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    // An independent signer signs the hand-built known-answer preimage, not the
+    // implementation's bytes.
+    let unsigned = unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS);
+    let independent_preimage = expected_witness_preimage(&unsigned);
+    assert_eq!(
+        witness_signing_preimage(&unsigned).unwrap(),
+        independent_preimage
+    );
+    let witness = with_signature(
+        &unsigned,
+        "ed25519",
+        encode_test_hex(&sk.sign(&independent_preimage).to_bytes()),
+    );
+
+    let verdict =
+        verify_intake_witness(&witness, &cfg, &commitment, comm_digest, &roster.rows[0]).unwrap();
+    assert_eq!(
+        verdict,
+        ChronologyVerdict::Eligible {
+            witness_upper_bound_ns: ObservationTime(LIVE_UPPER_BOUND_NS),
+            intake_deadline_ns: ObservationTime(1_796_083_200_000_000_000),
+            earliest_disclosure_lower_bound_ns: ObservationTime(1_799_971_200_000_000_000),
+        }
+    );
+
+    let dir = TempDir::new().unwrap();
+    let tape_dir = write_live_tape(
+        dir.path(),
+        "live_signed",
+        &roster_jcs,
+        &commitment,
+        &witness,
+    );
+    let (header, _, seal_digest) =
+        seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap();
+    assert!(!header.synthetic);
+    assert_eq!(
+        header.trust_status,
+        TapeTrustStatus::OwnerWitnessProvisioned
+    );
+    assert_eq!(header.due_rows, 2);
+    assert_eq!(header.committed_rows, 1);
+    assert_eq!(header.disposition_rows, 1);
+    assert_eq!(header.open_rows, 0);
+
+    let (verified, verified_digest) =
+        verify_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap();
+    assert_eq!(verified, header);
+    assert_eq!(verified_digest, seal_digest);
+
+    // The CLI verify-tape path accepts the same tape under the same live trust root file.
+    let cfg_path = dir.path().join("live_witness_cfg.json");
+    fs::write(&cfg_path, encode_jcs_and_digest(&cfg).unwrap().0).unwrap();
+    let verify_args = [
+        "verify-tape".to_string(),
+        "--lanes".to_string(),
+        lanes_path().display().to_string(),
+        "--tape-dir".to_string(),
+        tape_dir.display().to_string(),
+        "--witness-config".to_string(),
+        cfg_path.display().to_string(),
+    ];
+    assert_eq!(run_cli(&verify_args), 0);
+
+    // Any hand edit of trust_status, including a downgrade, disagrees with the recomputed
+    // status and is refused by both the library and the CLI (FQUARRY-REF-222, exit 8).
+    let mut edited = header.clone();
+    edited.trust_status = TapeTrustStatus::RetrospectiveOnlyOwnerWitnessAbsent;
+    fs::write(
+        tape_dir.join("tape_header.json"),
+        encode_jcs_and_digest(&edited).unwrap().0,
+    )
+    .unwrap();
+    let err = verify_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.exit_code, 8);
+    assert_eq!(run_cli(&verify_args), 8);
+}
+
+#[test]
+fn signed_witness_replayed_with_backdated_upper_bound_refused() {
+    let (roster, roster_jcs, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+
+    // A genuine witness attested a late upper bound: authentic, but not prospective.
+    let late = sign_witness(
+        &sk,
+        &unsigned_live_witness(&cfg, comm_digest, LATE_UPPER_BOUND_NS),
+    );
+    let verdict =
+        verify_intake_witness(&late, &cfg, &commitment, comm_digest, &roster.rows[0]).unwrap();
+    assert!(matches!(
+        verdict,
+        ChronologyVerdict::Withheld {
+            disposition: DispositionKind::Late,
+            ..
+        }
+    ));
+
+    // Backdating the bound under the same signature is refused before chronology is judged.
+    let mut backdated = late.clone();
+    backdated.upper_time_bound_ns = Some(ObservationTime(LIVE_UPPER_BOUND_NS));
+    assert_refused_308(
+        verify_intake_witness(&backdated, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "backdated upper_time_bound_ns under a replayed signature",
+    );
+
+    let dir = TempDir::new().unwrap();
+    let tape_dir = write_live_tape(
+        dir.path(),
+        "backdated",
+        &roster_jcs,
+        &commitment,
+        &backdated,
+    );
+    let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+}
+
+#[test]
+fn signed_witness_replayed_with_changed_witness_id_refused() {
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let signed = sign_witness(
+        &sk,
+        &unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    assert!(
+        verify_intake_witness(&signed, &cfg, &commitment, comm_digest, &roster.rows[0])
+            .unwrap()
+            .is_eligible()
+    );
+
+    let mut renamed = signed.clone();
+    renamed.witness_id = "wit-live-0002".to_string();
+    assert_refused_308(
+        verify_intake_witness(&renamed, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "witness_id changed under a replayed signature",
+    );
+}
+
+#[test]
+fn signed_witness_replayed_with_upgraded_time_source_or_swapped_proof_refused() {
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+
+    // The witness signed a host-clock attestation, which is never a time proof (E136).
+    let mut host_clock = unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS);
+    host_clock.time_proof_source = TimeProofSource::HostClock;
+    let host_clock = sign_witness(&sk, &host_clock);
+    let verdict =
+        verify_intake_witness(&host_clock, &cfg, &commitment, comm_digest, &roster.rows[0])
+            .unwrap();
+    assert!(!verdict.is_eligible());
+
+    let mut upgraded = host_clock.clone();
+    upgraded.time_proof_source = TimeProofSource::IndependentWitness;
+    assert_refused_308(
+        verify_intake_witness(&upgraded, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "time_proof_source upgraded under a replayed signature",
+    );
+
+    let signed = sign_witness(
+        &sk,
+        &unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    let mut swapped = signed.clone();
+    swapped.proof_digest = Digest::of_bytes(b"substituted-time-proof");
+    assert_refused_308(
+        verify_intake_witness(&swapped, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "proof_digest swapped under a replayed signature",
+    );
+}
+
+#[test]
+fn witness_signature_by_a_different_key_refused() {
+    let (roster, roster_jcs, commitment, comm_digest) = live_commitment_fixture();
+    let (_, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let (other_sk, _) = test_live_witness_config_for_seed(OTHER_WITNESS_SEED);
+    let forged = sign_witness(
+        &other_sk,
+        &unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    assert_refused_308(
+        verify_intake_witness(&forged, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "signature by a key other than the trust root's",
+    );
+
+    let dir = TempDir::new().unwrap();
+    let tape_dir = write_live_tape(dir.path(), "other_key", &roster_jcs, &commitment, &forged);
+    let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+}
+
+#[test]
+fn malformed_ed25519_verification_keys_refused() {
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let signed = sign_witness(
+        &sk,
+        &unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    // Control: the well-formed key admits this exact signed record.
+    assert!(
+        verify_intake_witness(&signed, &cfg, &commitment, comm_digest, &roster.rows[0])
+            .unwrap()
+            .is_eligible()
+    );
+
+    let pk_hex = encode_test_hex(sk.verifying_key().as_bytes());
+    assert_ne!(
+        pk_hex.to_uppercase(),
+        pk_hex,
+        "fixture key must contain a-f digits"
+    );
+    let off_curve = (2u8..=u8::MAX)
+        .map(|b| {
+            let mut bytes = [0u8; 32];
+            bytes[0] = b;
+            bytes
+        })
+        .find(|bytes| VerifyingKey::from_bytes(bytes).is_err())
+        .expect("some small y-coordinate encodes no curve point");
+
+    let malformed = [
+        format!("ED25519:{pk_hex}"),
+        pk_hex.clone(),
+        format!("ed25519:{}", pk_hex.to_uppercase()),
+        format!("ed25519: {pk_hex}"),
+        format!(" ed25519:{pk_hex}"),
+        format!("ed25519:{pk_hex}\n"),
+        format!("ed25519:{pk_hex}00"),
+        format!("ed25519:{}", &pk_hex[..62]),
+        format!("ed25519:{}g", &pk_hex[..63]),
+        "ed25519:".to_string(),
+        format!("ed448:{pk_hex}"),
+        "ed25519:fixture-public-key-not-agent-owned".to_string(),
+        format!("ed25519:{}", encode_test_hex(&off_curve)),
+    ];
+    for key in malformed {
+        let mut bad_cfg = cfg.clone();
+        bad_cfg.verification_endpoint_or_key = key.clone();
+        assert_refused_308(
+            verify_intake_witness(&signed, &bad_cfg, &commitment, comm_digest, &roster.rows[0]),
+            &format!("malformed key {key:?}"),
+        );
+        // The trust-config validator used by the loader, seal and verify refuses it too.
+        let err = bad_cfg.validate(false).unwrap_err();
+        assert_eq!(
+            err.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+            "validate {key:?}"
+        );
+        assert_eq!(err.exit_code, 8);
+    }
+}
+
+#[test]
+fn non_canonical_wrong_length_or_mislabelled_signatures_refused() {
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let unsigned = unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS);
+    let sig = raw_witness_signature(&sk, &unsigned);
+    let sig_hex = encode_test_hex(&sig);
+    // Control: the canonical signature verifies.
+    assert!(
+        verify_intake_witness(
+            &with_signature(&unsigned, "ed25519", sig_hex.clone()),
+            &cfg,
+            &commitment,
+            comm_digest,
+            &roster.rows[0]
+        )
+        .unwrap()
+        .is_eligible()
+    );
+
+    // S' = S + L encodes the same scalar mod L: the classic malleated, non-canonical S.
+    let mut malleated = sig;
+    let mut carry = 0u16;
+    for (i, l) in ED25519_L_LE.iter().enumerate() {
+        let sum = u16::from(sig[32 + i]) + u16::from(*l) + carry;
+        malleated[32 + i] = (sum & 0xff) as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0, "S + L must fit in 32 bytes");
+    assert_ne!(malleated, sig);
+    let mut flipped_r = sig;
+    flipped_r[0] ^= 0x01;
+    assert_ne!(
+        sig_hex.to_uppercase(),
+        sig_hex,
+        "signature must contain a-f digits"
+    );
+
+    let bad: [(&str, IntakeWitnessRecord); 9] = [
+        ("unsigned", unsigned.clone()),
+        (
+            "non-canonical S + L",
+            with_signature(&unsigned, "ed25519", encode_test_hex(&malleated)),
+        ),
+        (
+            "R bit flipped",
+            with_signature(&unsigned, "ed25519", encode_test_hex(&flipped_r)),
+        ),
+        (
+            "63-byte signature",
+            with_signature(&unsigned, "ed25519", sig_hex[..126].to_string()),
+        ),
+        (
+            "65-byte signature",
+            with_signature(&unsigned, "ed25519", format!("{sig_hex}00")),
+        ),
+        (
+            "uppercase hex",
+            with_signature(&unsigned, "ed25519", sig_hex.to_uppercase()),
+        ),
+        (
+            "non-hex character",
+            with_signature(&unsigned, "ed25519", format!("{}z", &sig_hex[..127])),
+        ),
+        (
+            "algorithm label case",
+            with_signature(&unsigned, "Ed25519", sig_hex.clone()),
+        ),
+        (
+            "other algorithm",
+            with_signature(&unsigned, "ed448", sig_hex.clone()),
+        ),
+    ];
+    for (what, record) in bad {
+        assert_refused_308(
+            verify_intake_witness(&record, &cfg, &commitment, comm_digest, &roster.rows[0]),
+            what,
+        );
+    }
+}
+
+#[test]
+fn small_order_key_universal_forgery_refused_by_verify_strict() {
+    // With the identity point as key and R = identity, S = 0, the cofactorless equation
+    // [S]B = R + [k]A holds for every message: non-strict verification is fooled.
+    let mut identity = [0u8; 32];
+    identity[0] = 0x01;
+    let weak_key = VerifyingKey::from_bytes(&identity).expect("identity point decodes");
+    let mut forged_sig = [0u8; 64];
+    forged_sig[0] = 0x01;
+
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (_, mut cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    cfg.verification_endpoint_or_key = format!("ed25519:{}", encode_test_hex(&identity));
+    let forged = with_signature(
+        &unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+        "ed25519",
+        encode_test_hex(&forged_sig),
+    );
+    assert!(
+        weak_key
+            .verify(
+                &expected_witness_preimage(&forged),
+                &Signature::from_bytes(&forged_sig)
+            )
+            .is_ok(),
+        "precondition: non-strict Ed25519 verification accepts the small-order forgery"
+    );
+    assert_refused_308(
+        verify_intake_witness(&forged, &cfg, &commitment, comm_digest, &roster.rows[0]),
+        "small-order key forgery",
+    );
+}
+
+#[test]
+fn synthetic_witness_config_cannot_admit_commitment_on_live_roster() {
+    // Metadata-only synthetic checks must not admit an unsigned witness on a roster that is
+    // not itself labelled synthetic, even in explicit allow_synthetic mode.
+    let (_, roster_jcs, commitment, comm_digest) = live_commitment_fixture();
+    let synth_cfg = sample_trust_config(true);
+    let witness = sample_witness(comm_digest, Some(LIVE_UPPER_BOUND_NS));
+    let dir = TempDir::new().unwrap();
+    let tape_dir = write_live_tape(
+        dir.path(),
+        "synthetic_cfg_live_roster",
+        &roster_jcs,
+        &commitment,
+        &witness,
+    );
+    let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&synth_cfg), true).unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert_eq!(err.exit_code, 8);
+}
+
+#[test]
+fn live_trust_root_with_placeholder_key_cannot_seal_owner_witness_provisioned() {
+    // Even a disposition-only tape must not earn `owner_witness_provisioned` from a live
+    // trust configuration whose key is a placeholder rather than `ed25519:<64 hex>`.
+    let (_, roster_jcs, _, _) = live_commitment_fixture();
+    let dir = TempDir::new().unwrap();
+    let tape_dir = dir.path().join("placeholder_key_dispositions_only");
+    fs::create_dir_all(&tape_dir).unwrap();
+    fs::write(tape_dir.join("roster.json"), &roster_jcs).unwrap();
+    write_declined_disposition(&tape_dir, "opp-rl03-2026m12");
+    write_declined_disposition(&tape_dir, "opp-rl04-txdot-2026m12");
+    let placeholder_cfg = sample_trust_config(false);
+    let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&placeholder_cfg), false).unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
     assert_eq!(err.exit_code, 8);
 }
 

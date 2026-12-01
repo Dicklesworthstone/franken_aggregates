@@ -85,6 +85,8 @@ fn run() -> i32 {
         "check-stack-use" => run_check_stack_use_cmd(&args[1..]),
         "e2e-log" => xtask::e2e_log::run_cli(&args[1..]),
         "forecast-day1" => xtask::forecast_day1::run_cli(&args[1..]),
+        "gen-verbs" => xtask::gen_verbs::run_gen_verbs_cli(&args[1..]),
+        "check-rider" => xtask::rider::run_cli(&args[1..]),
         other => {
             emit_refusal(
                 REFUSAL_CLI_USAGE,
@@ -736,4 +738,8 @@ fn print_help() {
     println!(
         "  xtask forecast-day1   <check-lanes|freeze-roster|write-commitment|check-witness|record-disposition|seal-tape> [args...]"
     );
+    println!(
+        "  xtask gen-verbs       [--root <dir>] [--verbs <path>] [--scope <path>] [--out <path>]"
+    );
+    println!("                        [--check] [--check-roster] [--output <path>]");
 }

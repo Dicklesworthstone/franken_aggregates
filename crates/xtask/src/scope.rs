@@ -2382,6 +2382,12 @@ fn hash_lockfiles(
     Digest::of_domain_bytes("fquarry.clean_build.lock_checksums.v1", &payload)
 }
 
+#[derive(Clone, Debug)]
+struct ActiveFlagConstraint {
+    takes_value: bool,
+    allowed_values: Option<BTreeSet<String>>,
+}
+
 fn check_routes_and_remedies(
     root: &Path,
     scope: Option<&MilestoneScope>,
@@ -2391,83 +2397,330 @@ fn check_routes_and_remedies(
     let refusals_path = root.join("registries/refusals.toml");
 
     let mut active_verbs: BTreeMap<String, VerbEntry> = BTreeMap::new();
+    let mut active_flag_constraints: BTreeMap<String, BTreeMap<String, ActiveFlagConstraint>> =
+        BTreeMap::new();
     let mut active_aliases: BTreeMap<String, String> = BTreeMap::new();
     let mut parsed_remedies: BTreeMap<String, String> = BTreeMap::new();
 
     if verbs_path.exists() {
         match fs::read_to_string(&verbs_path) {
-            Ok(text) => match toml::from_str::<VerbsRegistryFixture>(&text) {
-                Ok(reg) => {
-                    let allowed_verbs: BTreeSet<&str> = scope
-                        .map(|s| s.verbs.iter().map(|v| v.0.as_str()).collect())
-                        .unwrap_or_default();
-                    let active_milestone = scope.map(|s| s.milestone).unwrap_or(Milestone::M0);
+            Ok(text) => {
+                let is_fmt_verbs_v1 = toml::from_str::<toml::Value>(&text)
+                    .ok()
+                    .and_then(|v| v.as_table().map(|t| t.contains_key("schema_version")))
+                    .unwrap_or(false);
+                if is_fmt_verbs_v1 {
+                    match crate::gen_verbs::parse_and_validate_verbs_registry(&text) {
+                        Ok(reg) => {
+                            let allowed_verbs: BTreeSet<&str> = scope
+                                .map(|s| s.verbs.iter().map(|v| v.0.as_str()).collect())
+                                .unwrap_or_default();
+                            let active_milestone =
+                                scope.map(|s| s.milestone).unwrap_or(Milestone::M0);
 
-                    let mut verbs_by_id: BTreeMap<String, &VerbEntry> = BTreeMap::new();
-                    for v in &reg.verbs {
-                        verbs_by_id.insert(v.id.clone(), v);
-                        if v.active {
-                            if v.unlock_milestone > active_milestone {
-                                violations.push(ScopeViolation::new(
-                                    ViolationKind::OutOfMilestoneVerb,
-                                    format!(
-                                        "active verb `{}` unlocks at {}, not admitted at {active_milestone}",
-                                        v.id, v.unlock_milestone
-                                    ),
-                                ));
+                            let mut verbs_by_id: BTreeMap<&str, &crate::gen_verbs::VerbSpec> =
+                                BTreeMap::new();
+                            for v in &reg.verbs {
+                                verbs_by_id.insert(v.id.0.as_str(), v);
                             }
-                            if !allowed_verbs.contains(v.id.as_str()) {
-                                violations.push(ScopeViolation::new(
-                                    ViolationKind::OutOfMilestoneVerb,
-                                    format!(
-                                        "active verb `{}` is absent from registries/scope.toml `verbs` allowlist",
-                                        v.id
-                                    ),
-                                ));
+
+                            for v in &reg.verbs {
+                                let in_scope_allowlist = allowed_verbs.contains(v.id.0.as_str());
+                                if in_scope_allowlist && v.milestone > active_milestone {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::OutOfMilestoneVerb,
+                                        format!(
+                                            "scope.toml binds verb `{}` whose milestone {} exceeds active milestone {active_milestone}",
+                                            v.id.0, v.milestone
+                                        ),
+                                    ));
+                                    continue;
+                                }
+                                let admitted =
+                                    v.milestone <= active_milestone && in_scope_allowlist;
+                                if !admitted {
+                                    continue;
+                                }
+
+                                let aliases: Vec<String> =
+                                    v.aliases.iter().map(|a| a.display_spaced()).collect();
+
+                                // Only `fquarry` binary verbs enter `active_verbs` for `fquarry ...`
+                                // refusal-remedy validation; non-`fquarry` binaries (e.g. `fquarry-verify`)
+                                // must never validate as `fquarry <subcommand>` remedies.
+                                if v.binary != crate::gen_verbs::PRIMARY_CLI_BINARY {
+                                    for a in aliases {
+                                        active_aliases
+                                            .insert(format!("{} {a}", v.binary), v.id.0.clone());
+                                    }
+                                    continue;
+                                }
+
+                                let mut flags: Vec<String> = Vec::new();
+                                let mut constraints: BTreeMap<String, ActiveFlagConstraint> =
+                                    BTreeMap::new();
+                                for f in &v.flags {
+                                    let eff_flag_ms = f.milestone.unwrap_or(v.milestone);
+                                    if eff_flag_ms > active_milestone {
+                                        continue;
+                                    }
+                                    let allowed_values = if f.allowed_values.is_empty() {
+                                        None
+                                    } else {
+                                        let vals: BTreeSet<String> = f
+                                            .allowed_values
+                                            .iter()
+                                            .filter(|opt| {
+                                                opt.milestone.unwrap_or(eff_flag_ms)
+                                                    <= active_milestone
+                                            })
+                                            .map(|opt| opt.value.clone())
+                                            .collect();
+                                        if vals.is_empty() {
+                                            // Match gen_verbs: omit flags whose declared allowed_values
+                                            // all exceed active_milestone.
+                                            continue;
+                                        }
+                                        Some(vals)
+                                    };
+                                    flags.push(f.name.clone());
+                                    constraints.insert(
+                                        f.name.clone(),
+                                        ActiveFlagConstraint {
+                                            takes_value: f.takes_value,
+                                            allowed_values,
+                                        },
+                                    );
+                                }
+
+                                flags.push("--json".to_string());
+                                constraints.insert(
+                                    "--json".to_string(),
+                                    ActiveFlagConstraint {
+                                        takes_value: false,
+                                        allowed_values: None,
+                                    },
+                                );
+
+                                let mut world_vals = BTreeSet::new();
+                                if v.worlds.sim {
+                                    world_vals.insert("Sim".to_string());
+                                }
+                                if v.worlds.replay {
+                                    world_vals.insert("Replay".to_string());
+                                }
+                                if v.worlds.shadow {
+                                    world_vals.insert("Shadow".to_string());
+                                }
+                                if v.worlds.reality {
+                                    world_vals.insert("Reality".to_string());
+                                }
+                                flags.push("--world".to_string());
+                                constraints.insert(
+                                    "--world".to_string(),
+                                    ActiveFlagConstraint {
+                                        takes_value: true,
+                                        allowed_values: Some(world_vals),
+                                    },
+                                );
+
+                                flags.sort();
+                                flags.dedup();
+
+                                let entry = VerbEntry {
+                                    id: v.id.0.clone(),
+                                    command: v.name.display_spaced(),
+                                    unlock_milestone: v.milestone,
+                                    active: true,
+                                    owner: v.owner.clone(),
+                                    proof: v.proof.clone(),
+                                    flags,
+                                    aliases: aliases.clone(),
+                                };
+                                for a in aliases {
+                                    active_aliases.insert(a, v.id.0.clone());
+                                }
+                                active_flag_constraints.insert(v.id.0.clone(), constraints);
+                                active_verbs.insert(v.id.0.clone(), entry);
                             }
-                            if v.owner.trim().is_empty() || v.proof.trim().is_empty() {
-                                violations.push(ScopeViolation::new(
-                                    ViolationKind::OutOfMilestoneVerb,
-                                    format!(
-                                        "active verb `{}` is missing required owner or proof binding (G-SCOPE-1)",
-                                        v.id
-                                    ),
-                                ));
+
+                            for alias in &reg.aliases {
+                                let target_opt =
+                                    verbs_by_id.get(alias.target_verb.0.as_str()).copied();
+                                // Match gen_verbs: an alias with omitted milestone inherits its target's milestone.
+                                let alias_ms = alias
+                                    .milestone
+                                    .or_else(|| target_opt.map(|t| t.milestone))
+                                    .unwrap_or(Milestone::M0);
+                                if alias_ms > active_milestone {
+                                    continue;
+                                }
+                                let target_admitted = target_opt.is_some_and(|t| {
+                                    t.milestone <= active_milestone
+                                        && allowed_verbs.contains(t.id.0.as_str())
+                                        && t.binary == alias.binary
+                                });
+                                if target_admitted {
+                                    let alias_key = if alias.binary
+                                        == crate::gen_verbs::PRIMARY_CLI_BINARY
+                                    {
+                                        alias.alias.display_spaced()
+                                    } else {
+                                        format!("{} {}", alias.binary, alias.alias.display_spaced())
+                                    };
+                                    active_aliases.insert(alias_key, alias.target_verb.0.clone());
+                                } else {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::ActiveAliasToUnavailableRoute,
+                                        format!(
+                                            "active alias `{}` (binary `{}`) points to unavailable route `{}` at {active_milestone}",
+                                            alias.alias.display_spaced(),
+                                            alias.binary,
+                                            alias.target_verb.0
+                                        ),
+                                    ));
+                                }
                             }
-                            active_verbs.insert(v.id.clone(), v.clone());
-                            for alias in &v.aliases {
-                                active_aliases.insert(alias.clone(), v.id.clone());
+
+                            // Verify `crates/fquarry-cli/src/generated/verbs.rs` matches `xtask gen-verbs`
+                            // byte-for-byte whenever the CLI crate or generated table is present in the tree.
+                            if let Some(scope_ref) = scope {
+                                let generated_rel = "crates/fquarry-cli/src/generated/verbs.rs";
+                                let generated_path = root.join(generated_rel);
+                                let cli_manifest_path = root.join("crates/fquarry-cli/Cargo.toml");
+                                if generated_path.exists() || cli_manifest_path.exists() {
+                                    let reg_digest = Digest::of_bytes(text.as_bytes());
+                                    let scope_digest = fs::read(root.join("registries/scope.toml"))
+                                        .map(|b| Digest::of_bytes(&b))
+                                        .unwrap_or_else(|_| {
+                                            canonical_json_digest(scope_ref).unwrap_or_else(|_| {
+                                                Digest::of_domain_bytes(
+                                                    "fquarry.scope.invalid",
+                                                    b"",
+                                                )
+                                            })
+                                        });
+                                    let proj = crate::gen_verbs::join_verbs_with_scope(
+                                        &reg,
+                                        scope_ref,
+                                        reg_digest,
+                                        scope_digest,
+                                    );
+                                    let expected_src =
+                                        crate::gen_verbs::generate_verbs_module_source(&proj);
+                                    match fs::read(&generated_path) {
+                                        Ok(actual_bytes) => {
+                                            if actual_bytes != expected_src.as_bytes() {
+                                                let expected_digest =
+                                                    Digest::of_bytes(expected_src.as_bytes());
+                                                let actual_digest = Digest::of_bytes(&actual_bytes);
+                                                violations.push(ScopeViolation::new(
+                                                    ViolationKind::MutatedUntrackedGeneratedSource,
+                                                    format!(
+                                                        "generated CLI verb table `{generated_rel}` drifted from `xtask gen-verbs` output (expected {expected_digest}, found {actual_digest})"
+                                                    ),
+                                                ));
+                                            }
+                                        }
+                                        Err(e) => {
+                                            violations.push(ScopeViolation::new(
+                                                ViolationKind::MutatedUntrackedGeneratedSource,
+                                                format!(
+                                                    "missing or unreadable generated CLI verb table `{generated_rel}`: {e}"
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Err(errs) => {
+                            for err in errs {
+                                violations.push(ScopeViolation::new(
+                                    ViolationKind::InvalidScopeSchema,
+                                    format!("invalid `registries/verbs.toml` (FMT-VERBS-1): {err}"),
+                                ));
                             }
                         }
                     }
+                } else {
+                    match toml::from_str::<VerbsRegistryFixture>(&text) {
+                        Ok(reg) => {
+                            let allowed_verbs: BTreeSet<&str> = scope
+                                .map(|s| s.verbs.iter().map(|v| v.0.as_str()).collect())
+                                .unwrap_or_default();
+                            let active_milestone =
+                                scope.map(|s| s.milestone).unwrap_or(Milestone::M0);
 
-                    for alias in &reg.aliases {
-                        if !alias.active {
-                            continue;
+                            let mut verbs_by_id: BTreeMap<String, &VerbEntry> = BTreeMap::new();
+                            for v in &reg.verbs {
+                                verbs_by_id.insert(v.id.clone(), v);
+                                if v.active {
+                                    if v.unlock_milestone > active_milestone {
+                                        violations.push(ScopeViolation::new(
+                                            ViolationKind::OutOfMilestoneVerb,
+                                            format!(
+                                                "active verb `{}` unlocks at {}, not admitted at {active_milestone}",
+                                                v.id, v.unlock_milestone
+                                            ),
+                                        ));
+                                    }
+                                    if !allowed_verbs.contains(v.id.as_str()) {
+                                        violations.push(ScopeViolation::new(
+                                            ViolationKind::OutOfMilestoneVerb,
+                                            format!(
+                                                "active verb `{}` is absent from registries/scope.toml `verbs` allowlist",
+                                                v.id
+                                            ),
+                                        ));
+                                    }
+                                    if v.owner.trim().is_empty() || v.proof.trim().is_empty() {
+                                        violations.push(ScopeViolation::new(
+                                            ViolationKind::OutOfMilestoneVerb,
+                                            format!(
+                                                "active verb `{}` is missing required owner or proof binding (G-SCOPE-1)",
+                                                v.id
+                                            ),
+                                        ));
+                                    }
+                                    active_verbs.insert(v.id.clone(), v.clone());
+                                    for alias in &v.aliases {
+                                        active_aliases.insert(alias.clone(), v.id.clone());
+                                    }
+                                }
+                            }
+
+                            for alias in &reg.aliases {
+                                if !alias.active {
+                                    continue;
+                                }
+                                let valid_target =
+                                    verbs_by_id.get(&alias.target_verb).is_some_and(|tv| {
+                                        tv.active
+                                            && tv.unlock_milestone <= active_milestone
+                                            && allowed_verbs.contains(tv.id.as_str())
+                                    });
+                                if !valid_target {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::ActiveAliasToUnavailableRoute,
+                                        format!(
+                                            "active alias `{}` points to unavailable route `{}` at {active_milestone}",
+                                            alias.alias, alias.target_verb
+                                        ),
+                                    ));
+                                } else {
+                                    active_aliases
+                                        .insert(alias.alias.clone(), alias.target_verb.clone());
+                                }
+                            }
                         }
-                        let valid_target = verbs_by_id.get(&alias.target_verb).is_some_and(|tv| {
-                            tv.active
-                                && tv.unlock_milestone <= active_milestone
-                                && allowed_verbs.contains(tv.id.as_str())
-                        });
-                        if !valid_target {
-                            violations.push(ScopeViolation::new(
-                                ViolationKind::ActiveAliasToUnavailableRoute,
-                                format!(
-                                    "active alias `{}` points to unavailable route `{}` at {active_milestone}",
-                                    alias.alias, alias.target_verb
-                                ),
-                            ));
-                        } else {
-                            active_aliases.insert(alias.alias.clone(), alias.target_verb.clone());
-                        }
+                        Err(e) => violations.push(ScopeViolation::new(
+                            ViolationKind::InvalidScopeSchema,
+                            format!("invalid `registries/verbs.toml`: {e}"),
+                        )),
                     }
                 }
-                Err(e) => violations.push(ScopeViolation::new(
-                    ViolationKind::InvalidScopeSchema,
-                    format!("invalid `registries/verbs.toml`: {e}"),
-                )),
-            },
+            }
             Err(e) => violations.push(ScopeViolation::new(
                 ViolationKind::InvalidScopeSchema,
                 format!("cannot read `registries/verbs.toml`: {e}"),
@@ -2486,8 +2739,12 @@ fn check_routes_and_remedies(
                                 format!("refusal `{}` uses forbidden exit code 1", entry.code),
                             ));
                         }
-                        if let Err(reason) = parse_and_validate_remedy(&entry.remedy, &active_verbs)
-                        {
+                        if let Err(reason) = parse_and_validate_remedy_with_constraints(
+                            &entry.remedy,
+                            &active_verbs,
+                            (!active_flag_constraints.is_empty())
+                                .then_some(&active_flag_constraints),
+                        ) {
                             violations.push(ScopeViolation::new(
                                 ViolationKind::UnparseableRefusalRemedy,
                                 format!(
@@ -2533,6 +2790,14 @@ pub fn parse_and_validate_remedy(
     remedy: &str,
     active_verbs: &BTreeMap<String, VerbEntry>,
 ) -> Result<(), String> {
+    parse_and_validate_remedy_with_constraints(remedy, active_verbs, None)
+}
+
+fn parse_and_validate_remedy_with_constraints(
+    remedy: &str,
+    active_verbs: &BTreeMap<String, VerbEntry>,
+    flag_constraints: Option<&BTreeMap<String, BTreeMap<String, ActiveFlagConstraint>>>,
+) -> Result<(), String> {
     let tokens = tokenize_remedy_command(remedy)?;
     if tokens.len() < 2 {
         return Err("remedy must invoke `fquarry <route>...`".to_string());
@@ -2570,15 +2835,65 @@ pub fn parse_and_validate_remedy(
     };
 
     let allowed_flags: BTreeSet<&str> = verb.flags.iter().map(String::as_str).collect();
-    for tok in &tokens[1 + consumed..] {
-        if tok.starts_with('-') {
-            let flag_name = tok.split('=').next().unwrap_or(tok.as_str());
+    let verb_constraints = flag_constraints.and_then(|all| all.get(&verb.id));
+    let rest = &tokens[1 + consumed..];
+    let mut idx = 0usize;
+    while idx < rest.len() {
+        let tok = rest[idx].as_str();
+        if tok == "--" {
+            break;
+        }
+        if tok.starts_with('-') && tok != "-" {
+            let (flag_name, inline_val) = match tok.split_once('=') {
+                Some((name, val)) => (name, Some(val)),
+                None => (tok, None),
+            };
             if !allowed_flags.contains(flag_name) {
                 return Err(format!(
                     "flag `{flag_name}` is not declared for active verb `{}`",
                     verb.id
                 ));
             }
+            if let Some(constraint) = verb_constraints.and_then(|m| m.get(flag_name)) {
+                if !constraint.takes_value {
+                    if inline_val.is_some() {
+                        return Err(format!(
+                            "boolean flag `{flag_name}` on active verb `{}` does not accept a value",
+                            verb.id
+                        ));
+                    }
+                    idx += 1;
+                } else {
+                    let val = match inline_val {
+                        Some(v) => {
+                            idx += 1;
+                            v
+                        }
+                        None => {
+                            let Some(next) = rest.get(idx + 1) else {
+                                return Err(format!(
+                                    "flag `{flag_name}` on active verb `{}` requires a value",
+                                    verb.id
+                                ));
+                            };
+                            idx += 2;
+                            next.as_str()
+                        }
+                    };
+                    if let Some(ref allowed_vals) = constraint.allowed_values
+                        && !allowed_vals.contains(val)
+                    {
+                        return Err(format!(
+                            "value `{val}` is not admitted for flag `{flag_name}` on active verb `{}`",
+                            verb.id
+                        ));
+                    }
+                }
+            } else {
+                idx += 1;
+            }
+        } else {
+            idx += 1;
         }
     }
     Ok(())

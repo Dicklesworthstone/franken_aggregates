@@ -10,7 +10,56 @@ milestone = "M0"
 edition = "2026.11.29-m0"
 approved_change = "ADR-SCOPE-02"
 required_exit_stages = []
-verbs = []
+# Exact §34.7 M0 verb roster (39 IDs; ADR-SCOPE-02, registered by BD-002).
+# Out-of-roster verbs (`site.cockpit`, `action.simulate`, `geo.*`, `market.*`) stay absent at M0.
+verbs = [
+    # §34.7 entry points wired by BD-024.03 (rows written by BD-002)
+    "triage",
+    "next",
+    "capabilities",
+    "robot-docs.tour",
+    "robot-docs.verb",
+    "robot-docs.refusal",
+    "robot-docs.schemas",
+    "doctor",
+    # Verifier binary entry point wired by BD-013 (row written by BD-002)
+    "verify.bundle",
+    # §§8.6, 9.6, 13.6 and `forecast lanes` routes wired by BD-024.02 (rows written by BD-024.02)
+    "claim.show",
+    "claim.explain",
+    "claim.trace",
+    "claim.absence",
+    "unit.explain",
+    "time.cut",
+    "ledger.show",
+    "ledger.trace",
+    "ledger.verify",
+    "ledger.replay",
+    "forecast.lanes",
+    # §11.6 remaining forecast routes wired by BD-020 (rows written by BD-020)
+    "forecast.register",
+    "forecast.due",
+    "forecast.show",
+    "forecast.score",
+    "forecast.resolve",
+    "forecast.audit",
+    # §38.6 data, corpus and policy routes wired by BD-019's children (rows written by BD-019)
+    "data.catalog",
+    "data.dialect.list",
+    "data.export",
+    "data.license-check",
+    "data.notice",
+    "data.quarantine",
+    "data.verify",
+    "corpus.audit",
+    "corpus.build",
+    "policy.rider-status",
+    # BD-010 ordinary Sim intake fixture (DESIGN id `action.intake`) and recovery read `action.status`
+    "action.intake",
+    "action.status",
+    # Ingest closure mirror fetch wired by BD-018.01
+    "mirror.fetch",
+]
 
 # --- main closure (7 counted M0 packages + xtask uncounted; INV-SCOPE-1) ---
 
