@@ -5,13 +5,15 @@
 //! qualifies a material for sale. Method cards remain evidence inputs; arithmetic
 //! does not establish the truth of the supplied moisture observation.
 
+pub mod sales;
+
 use std::fmt;
 
 use fquarry_wire::exact::PosixNanos;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SupportId};
-use crate::money::{ExactMoney, ExactRatio, MoneyError, QtyBasisId, UnitRate};
+use crate::money::{ExactMoney, ExactRatio, MoneyBasis, MoneyError, QtyBasisId, UnitRate};
 use crate::time::HalfOpenInterval;
 
 pub const FQUARRY_REF_102: &str = "FQUARRY-REF-102";
@@ -248,6 +250,18 @@ impl Qty {
     }
 }
 
+fn require_comparable_prices(left: &MoneyBasis, right: &MoneyBasis) -> Result<(), UnitsError> {
+    if left.price_basis() != right.price_basis() {
+        return Err(UnitsError::IncompatibleBasis(
+            "freight, adjustment, perimeter, mix, rebate, and tax axes must match before comparing prices",
+        ));
+    }
+    if left != right {
+        return Err(MoneyError::IncompatibleBasis.into());
+    }
+    Ok(())
+}
+
 /// Same-basis quantity and unrounded revenue totals for ASP and contribution
 /// calculations. The caller supplies the cohort; this does not certify coverage
 /// or deduplicate tickets. An empty cohort supplies no basis and is refused.
@@ -261,14 +275,7 @@ pub fn sum_priced_quantities<'a>(
     let mut quantity = *first_quantity;
     let mut amount = quantity.charge(first_rate)?;
     for (next_quantity, rate) in lines {
-        if rate.money_basis().price_basis() != first_rate.money_basis().price_basis() {
-            return Err(UnitsError::IncompatibleBasis(
-                "freight, adjustment, perimeter, mix, rebate, and tax axes must match before summing prices",
-            ));
-        }
-        if rate.money_basis() != first_rate.money_basis() {
-            return Err(MoneyError::IncompatibleBasis.into());
-        }
+        require_comparable_prices(first_rate.money_basis(), rate.money_basis())?;
         quantity = quantity.checked_add(*next_quantity)?;
         amount = amount.checked_add(&next_quantity.charge(rate)?)?;
     }

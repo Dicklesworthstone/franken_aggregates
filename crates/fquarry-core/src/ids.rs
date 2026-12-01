@@ -102,6 +102,8 @@ macro_rules! opaque_ids {
 }
 
 opaque_ids! {
+    /// A comparable sales stratum resolved by the caller across both populations.
+    SalesStratumId,
     /// Registered dimensional unit and edition.
     UnitId,
     /// Registered conversion or measurement card.

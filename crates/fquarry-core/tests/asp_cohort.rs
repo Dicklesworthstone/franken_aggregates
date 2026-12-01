@@ -4,13 +4,14 @@
 
 use std::collections::BTreeSet;
 
+use fquarry_core::contract::{ClaimError, CountedActivityId};
+use fquarry_core::ids::SalesStratumId;
 use fquarry_core::money::{
-    Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
-    MixConvention, MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis, UnitRate,
+    Currency, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility, MixConvention,
+    MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis, UnitRate,
 };
-use fquarry_core::units::{
-    MassState, Qty, QtyBasis, TonDenominator, TonUnit, UnitsError, sum_priced_quantities,
-};
+use fquarry_core::units::sales::{SaleLine as CountedSale, SalesCohort, SalesTotals};
+use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_wire::exact::PosixNanos;
 
 fn ratio(num: i128, den: u128) -> ExactRatio {
@@ -83,41 +84,38 @@ fn cohorts() -> ([SaleLine; 2], [SaleLine; 2]) {
     )
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct CohortTotals {
-    quantity: Qty,
-    revenue: ExactMoney,
-    contribution: ExactMoney,
-    asp: UnitRate,
+fn counted(row: &SaleLine, id: &str, stratum: Option<&str>) -> CountedSale {
+    CountedSale {
+        activity: CountedActivityId::new(id).unwrap(),
+        comparable_stratum: stratum.map(|v| SalesStratumId::new(v).unwrap()),
+        quantity: row.quantity,
+        price: row.price.clone(),
+        variable_cost: row.variable_cost.clone(),
+    }
 }
 
-fn totals(lines: &[SaleLine]) -> Result<CohortTotals, UnitsError> {
-    let (quantity, revenue) =
-        sum_priced_quantities(lines.iter().map(|line| (&line.quantity, &line.price)))?;
-    let (_, variable_cost) = sum_priced_quantities(
-        lines
-            .iter()
-            .map(|line| (&line.quantity, &line.variable_cost)),
-    )?;
-    let contribution = revenue.checked_sub(&variable_cost)?;
-    let asp = UnitRate::new(
-        revenue.amount().checked_div(quantity.amount())?,
-        revenue.basis().clone(),
-        quantity.basis().id()?,
-    );
-    Ok(CohortTotals {
-        quantity,
-        revenue,
-        contribution,
-        asp,
-    })
+fn totals(lines: &[SaleLine]) -> Result<SalesTotals, ClaimError> {
+    let tickets = lines
+        .iter()
+        .enumerate()
+        .map(|(i, row)| counted(row, &format!("ticket-{i}"), None))
+        .collect::<Vec<_>>();
+    Ok(SalesCohort::from_lines(&tickets)?.totals().clone())
 }
 
 #[test]
 fn c111_asp_and_contribution_known_answers() {
     let (original, changed) = cohorts();
-    let before = totals(&original).unwrap();
-    let after = totals(&changed).unwrap();
+    let build = |rows: &[SaleLine; 2]| {
+        SalesCohort::from_lines(&[
+            counted(&rows[0], "a", Some("stone")),
+            counted(&rows[1], "b", Some("sand")),
+        ])
+        .unwrap()
+    };
+    let comparison = build(&original).compare(&build(&changed)).unwrap();
+    let before = comparison.original;
+    let after = comparison.current;
     // (80000*15 + 20000*25)/100000 = $17/st.
     // (20000*14 + 80000*24)/100000 = $22/st.
     assert_eq!(before.asp.amount(), ratio(17, 1));
@@ -128,18 +126,15 @@ fn c111_asp_and_contribution_known_answers() {
     assert_eq!(after.revenue.amount(), ratio(2_200_000, 1));
 
     // Original weights applied to the two $1 decreases: 0.8*(-1)+0.2*(-1)=-1.
-    let (_, original_mix_at_changed_prices) = sum_priced_quantities([
-        (&original[0].quantity, &changed[0].price),
-        (&original[1].quantity, &changed[1].price),
-    ])
-    .unwrap();
-    let matched_price_change = original_mix_at_changed_prices
-        .checked_sub(&before.revenue)
-        .unwrap()
-        .amount()
-        .checked_div(before.quantity.amount())
-        .unwrap();
-    assert_eq!(matched_price_change, ratio(-1, 1));
+    let matched = comparison.matched_price_change.unwrap();
+    assert_eq!(matched.amount(), ratio(-1, 1));
+    assert_eq!(
+        matched.money_basis().price_basis().mix,
+        MixConvention::MatchedCohort
+    );
+    assert_eq!(comparison.original_matched_share, ratio(1, 1));
+    assert_eq!(comparison.current_matched_share, ratio(1, 1));
+    assert_eq!(comparison.contribution_change.amount(), ratio(-280_000, 1));
 
     // 80000*(15-10)+20000*(25-23)=$440000.
     // 20000*(14-10)+80000*(24-23)=$160000, a $280000 decrease.
@@ -392,4 +387,89 @@ fn canonical_quantity_basis_ids_cover_all_axes_without_collisions() {
         }
     }
     assert_eq!(ids.len(), 36);
+}
+
+#[test]
+fn partial_matching_weights_tickets_and_reports_both_mass_denominators() {
+    let original = [
+        counted(&line(12, 5, 2), "old-a", Some("a")),
+        counted(&line(4, 10, 2), "old-b", Some("b")),
+        counted(&line(4, 12, 2), "old-c", Some("retired")),
+    ];
+    let current = [
+        counted(&line(1, 4, 2), "new-a1", Some("a")),
+        counted(&line(3, 8, 2), "new-a2", Some("a")),
+        counted(&line(6, 9, 2), "new-b", Some("b")),
+        counted(&line(10, 90, 2), "unmatched", None),
+    ];
+    let old = SalesCohort::from_lines(&original).unwrap();
+    let result = old
+        .compare(&SalesCohort::from_lines(&current).unwrap())
+        .unwrap();
+    // A's current ASP is (1*4+3*8)/4=7. At old weights the matched change
+    // is (12*(7-5)+4*(9-10))/16 = 5/4 per ton.
+    assert_eq!(result.matched_price_change.unwrap().amount(), ratio(5, 4));
+    assert_eq!(result.original_matched_share, ratio(4, 5));
+    assert_eq!(result.current_matched_share, ratio(1, 2));
+    assert_eq!(result.current.revenue.amount(), ratio(982, 1));
+}
+
+#[test]
+fn unsupported_and_zero_volume_matches_keep_raw_results_without_price_credit() {
+    let original = SalesCohort::from_lines(&[counted(&line(2, 3, 1), "one", Some("a"))]).unwrap();
+    let current = SalesCohort::from_lines(&[
+        counted(&line(0, 300, 1), "zero", Some("a")),
+        counted(&line(3, 15, 2), "other", None),
+    ])
+    .unwrap();
+    let report = original.compare(&current).unwrap();
+    assert_eq!(report.current.asp.amount(), ratio(15, 1));
+    assert!(report.matched_price_change.is_none());
+    assert_eq!(report.original_matched_share, ratio(0, 1));
+    assert_eq!(report.current_matched_share, ratio(0, 1));
+    let repeated = counted(&line(2, 3, 1), "one", Some("a"));
+    assert!(matches!(
+        SalesCohort::from_lines(&[repeated.clone(), repeated]),
+        Err(ClaimError::DuplicateActivity)
+    ));
+    assert!(matches!(
+        SalesCohort::from_lines(&[counted(&line(0, 2, 1), "zero", None)]),
+        Err(ClaimError::NoNumericRepresentation)
+    ));
+}
+
+#[test]
+fn incompatible_periods_and_freight_cannot_hide_behind_zero_match_coverage() {
+    let a = counted(&line(2, 10, 3), "original", None);
+    let original = SalesCohort::from_lines(std::slice::from_ref(&a)).unwrap();
+    for (basis, code) in [
+        (
+            money_basis(PriceBasis {
+                freight: FreightResponsibility::Delivered,
+                ..price_basis()
+            }),
+            "FQUARRY-REF-102",
+        ),
+        (
+            MoneyBasis::new(
+                FaUnitRef::new("USD.cent", "synthetic-v1").unwrap(),
+                Currency::new("USD").unwrap(),
+                2,
+                PosixNanos(0),
+                "different-price-period",
+                price_basis(),
+            )
+            .unwrap(),
+            "FQUARRY-REF-104",
+        ),
+    ] {
+        let mut b = a.clone();
+        let reprice = |rate: &UnitRate| {
+            UnitRate::new(rate.amount(), basis.clone(), rate.quantity_basis().clone())
+        };
+        b.price = reprice(&a.price);
+        b.variable_cost = reprice(&a.variable_cost);
+        let current = SalesCohort::from_lines(&[b]).unwrap();
+        assert_eq!(original.compare(&current).unwrap_err().code(), code);
+    }
 }
