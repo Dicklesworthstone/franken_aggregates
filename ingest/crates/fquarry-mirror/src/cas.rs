@@ -265,7 +265,19 @@ impl MirrorCas {
                 format!("corrupt terms receipt '{}': {e}", path.display()),
             )
         })?;
-        let _ = self.read_verified(&receipt.cas_uri, &Digest(receipt.terms_sha256))?;
+        if receipt.source_id != source_id || receipt.http_status != 200 || receipt.raw_bytes == 0 {
+            return Err(MirrorError::new(
+                RefusalCode::CasIntegrityFailed,
+                format!("terms receipt for '{source_id}' has inconsistent source, status or size"),
+            ));
+        }
+        let bytes = self.read_verified(&receipt.cas_uri, &Digest(receipt.terms_sha256))?;
+        if bytes.len() as u64 != receipt.raw_bytes {
+            return Err(MirrorError::new(
+                RefusalCode::CasIntegrityFailed,
+                format!("terms byte length differs from the receipt for '{source_id}'"),
+            ));
+        }
         Ok(Some(receipt))
     }
 
@@ -309,6 +321,12 @@ impl MirrorCas {
                 format!("corrupt mirror receipt '{}': {e}", path.display()),
             )
         })?;
+        if receipt.source_id != source_id {
+            return Err(MirrorError::new(
+                RefusalCode::CasIntegrityFailed,
+                format!("mirror receipt source does not match '{source_id}'"),
+            ));
+        }
         Ok(Some(receipt))
     }
 

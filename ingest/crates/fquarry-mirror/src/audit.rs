@@ -191,15 +191,27 @@ fn reverify_admitted_snapshot(
         }
     };
 
-    // 2. Re-verify terms CAS blob and terms_sha256 (P04-C15, INV-DATA-3).
-    let terms_uri = MirrorCas::uri_for_digest(&Digest(snap.terms_sha256));
-    if let Err(err) = cas.read_verified(&terms_uri, &Digest(snap.terms_sha256)) {
-        findings.push(AuditFinding {
-            source_id: entry.source_id.clone(),
-            refusal_code: err.refusal_code,
-            detail: format!("CAS terms verification failed: {}", err.message),
-        });
-        ok = false;
+    // A valid terms blob alone does not establish which endpoint's terms it represents.
+    match cas.load_verified_terms_receipt(&entry.source_id) {
+        Ok(Some(terms))
+            if terms.terms_url == entry.terms_url && terms.terms_sha256 == snap.terms_sha256 => {}
+        Ok(_) => {
+            findings.push(AuditFinding {
+                source_id: entry.source_id.clone(),
+                refusal_code: RefusalCode::CasIntegrityFailed.code_str().to_string(),
+                detail: "missing terms receipt or terms URL/digest differs from roster and snapshot"
+                    .to_string(),
+            });
+            ok = false;
+        }
+        Err(err) => {
+            findings.push(AuditFinding {
+                source_id: entry.source_id.clone(),
+                refusal_code: err.refusal_code,
+                detail: format!("terms receipt verification failed: {}", err.message),
+            });
+            ok = false;
+        }
     }
 
     // 3. Re-verify body canary and dialect schema against exact admitted bytes & capture time.

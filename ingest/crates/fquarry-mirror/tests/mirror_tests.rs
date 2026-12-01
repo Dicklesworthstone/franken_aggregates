@@ -1043,6 +1043,88 @@ fn test_terms_captured_strictly_before_payload_loopback() {
 }
 
 #[test]
+fn terms_follow_the_frozen_source_and_url_across_captures() {
+    let ok = |bytes: &[u8]| MockRoute::Ok {
+        content_type: "text/plain",
+        body: bytes.to_vec(),
+    };
+    let server = LoopbackServer::start(BTreeMap::from([
+        ("/old-terms".into(), ok(b"edition 1")),
+        ("/new-terms".into(), ok(b"edition 2")),
+        ("/data".into(), ok(b"aggregate readings")),
+    ]));
+    let tmp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(tmp.path());
+    let (principal, config) = mirror_principal();
+    let mut entry = base_entry("source", &server.url("/data"), &server.url("/old-terms"));
+    let fetch = |e: &RosterEntry, strict| {
+        fetch_source(
+            e,
+            &cas,
+            &principal,
+            &config,
+            &FetchOptions {
+                require_preexisting_terms: strict,
+                ..FetchOptions::default()
+            },
+        )
+    };
+    let first = fetch(&entry, false).unwrap();
+    let old_digest = first.receipt.admitted_snapshot().unwrap().terms_sha256;
+    entry.terms_url = server.url("/new-terms");
+    let roster = MirrorRoster {
+        schema_version: FMT_DATASRC_1.into(),
+        roster_id: "terms-test".into(),
+        milestone: "M0".into(),
+        frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+        catalog_verified_date: "2026-11-28".into(),
+        sources: vec![entry.clone()],
+    };
+    let frozen =
+        MirrorRoster::from_toml_bytes(roster.to_toml_string().unwrap().as_bytes()).unwrap();
+    let audit = || run_producer_audit(&frozen, &cas, frozen.raw_digest);
+    assert_eq!(audit().usable_vintage_numerator, 0);
+    assert_eq!(audit().verdict, ProducerAuditVerdict::Fail);
+
+    let refused = fetch(&entry, true).unwrap();
+    assert!(matches!(
+        refused.receipt.outcome,
+        MirrorOutcome::Unavailable {
+            reason: MirrorFailure::TermsUnverified
+        }
+    ));
+    assert_eq!(server.recorded_requests().len(), 2);
+    let mut fresh = fetch(&entry, false).unwrap().receipt;
+    assert_eq!(
+        fresh.admitted_snapshot().unwrap().terms_sha256,
+        Digest::sha256(b"edition 2").0
+    );
+    let paths: Vec<_> = server.recorded_requests().into_iter().map(|r| r.0).collect();
+    assert_eq!(paths, ["/old-terms", "/data", "/new-terms", "/data"]);
+    assert_eq!(audit().verdict, ProducerAuditVerdict::PassSelfVerified);
+
+    // Both editions still have valid CAS payloads. Only the newly bound digest is admissible.
+    let MirrorOutcome::Live(snap) = &mut fresh.outcome else {
+        panic!("expected live source")
+    };
+    snap.terms_sha256 = old_digest;
+    cas.save_mirror_receipt(&fresh, &principal, &config).unwrap();
+    assert_eq!(audit().verdict, ProducerAuditVerdict::Fail);
+    let mut wrong = cas.load_verified_terms_receipt("source").unwrap().unwrap();
+    wrong.source_id = "unrelated".into();
+    fs::write(
+        cas.terms_receipt_path("source"),
+        serde_json::to_vec(&wrong).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fetch(&entry, false).unwrap_err().kind,
+        Some(RefusalCode::CasIntegrityFailed)
+    );
+    assert_eq!(server.recorded_requests().len(), 4);
+}
+
+#[test]
 fn test_four_gate_data_02_outcomes_loopback() {
     let mut routes = BTreeMap::new();
     routes.insert(

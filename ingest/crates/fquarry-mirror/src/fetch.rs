@@ -212,7 +212,10 @@ pub fn fetch_source(
     }
 
     // Step 1 (P04-C15): Require verified terms snapshot BEFORE first payload.
-    let terms_receipt = match cas.load_verified_terms_receipt(&entry.source_id)? {
+    let terms_receipt = match cas
+        .load_verified_terms_receipt(&entry.source_id)?
+        .filter(|terms| terms.terms_url == entry.terms_url)
+    {
         Some(existing) => existing,
         None => {
             if opts.require_preexisting_terms {
