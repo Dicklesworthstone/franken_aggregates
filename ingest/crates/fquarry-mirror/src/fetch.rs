@@ -175,11 +175,9 @@ pub fn fetch_source(
     let is_sec = is_sec_edgar_source(entry);
 
     // SEC User-Agent check runs BEFORE any network request or token acquisition (ADR-DATA-02).
-    let sec_user_agent = if is_sec {
-        Some(config.require_sec_user_agent()?.to_string())
-    } else {
-        None
-    };
+    if is_sec {
+        config.require_sec_user_agent()?;
+    }
 
     // Unresolved freeze-time member or discontinued series with no canonical_url:
     // record explicit Unavailable receipt with zero admitted payload.
@@ -271,9 +269,26 @@ pub fn fetch_source(
         }
     };
 
-    let user_agent = sec_user_agent
-        .as_deref()
-        .unwrap_or(GENERIC_NON_SEC_USER_AGENT);
+    let fetch_payload = |url: &str| -> Result<HttpFetchOutcome, MirrorError> {
+        // The original can be on SEC even when the registered archive is elsewhere.
+        let requires_sec_permit = is_sec || ureq::get(url).request_url().is_ok_and(|parsed| {
+            let host = parsed.host().trim_end_matches('.');
+            host == "sec.gov" || host.ends_with(".sec.gov")
+        });
+        let user_agent = if requires_sec_permit {
+            let ua = config.require_sec_user_agent()?;
+            SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(opts.sec_max_wait_ms)?;
+            ua
+        } else {
+            GENERIC_NON_SEC_USER_AGENT
+        };
+        Ok(http_get_bounded(
+            url,
+            user_agent,
+            config.effective_timeout_ms(),
+            opts.max_fetch_bytes,
+        ))
+    };
 
     // Step 2: Handle ArchivedSubstitute (verify original failure, then capture & admit archive).
     if entry.expected_status == EndpointStatus::ArchivedSubstitute {
@@ -282,16 +297,9 @@ pub fn fetch_source(
             .as_deref()
             .unwrap_or(&entry.canonical_url);
         enforce_mirror_custody(principal, config, Some(orig_url))?;
-        let original_failure = match http_get_bounded(
-            orig_url,
-            user_agent,
-            config.effective_timeout_ms(),
-            opts.max_fetch_bytes,
-        ) {
+        let original_failure = match fetch_payload(orig_url)? {
             HttpFetchOutcome::Failed { failure, .. } => failure,
-            HttpFetchOutcome::Ok { body, .. } => {
-                // If original responded 200, check canary; if soft error -> SoftError, else
-                // still record archive substitute check cleanly.
+            HttpFetchOutcome::Ok { status, body } => {
                 match evaluate_canary_and_schema(
                     &entry.source_id,
                     &entry.health_body_canary,
@@ -300,22 +308,32 @@ pub fn fetch_source(
                     attempted_utc,
                 ) {
                     Err(_) => MirrorFailure::SoftError,
-                    Ok(_) => MirrorFailure::OtherStatus(200),
+                    Ok(_) => {
+                        // This roster row licenses the archive, not the recovered original.
+                        let receipt = MirrorReceipt {
+                            source_id: entry.source_id.clone(),
+                            requested_url: orig_url.to_string(),
+                            attempted_utc,
+                            http_status: Some(status),
+                            outcome: MirrorOutcome::Unavailable {
+                                reason: MirrorFailure::OriginalAvailable,
+                            },
+                        };
+                        cas.save_mirror_receipt(&receipt, principal, config)?;
+                        return Ok(FetchResult {
+                            receipt,
+                            lane_snapshot: None,
+                            refusal: Some(MirrorError::new(
+                                RefusalCode::EndpointOrCanaryUnavailable,
+                                format!("original for '{}' passed its canary; register the recovered endpoint and its terms before admission", entry.source_id),
+                            )),
+                        });
+                    }
                 }
             }
         };
 
-        if is_sec {
-            let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
-            let _permit = limiter.acquire_blocking(opts.sec_max_wait_ms)?;
-        }
-
-        let (receipt, refusal) = match http_get_bounded(
-            &entry.canonical_url,
-            user_agent,
-            config.effective_timeout_ms(),
-            opts.max_fetch_bytes,
-        ) {
+        let (receipt, refusal) = match fetch_payload(&entry.canonical_url)? {
             HttpFetchOutcome::Ok { status, body } => {
                 match evaluate_canary_and_schema(
                     &entry.source_id,
@@ -404,17 +422,8 @@ pub fn fetch_source(
     }
 
     // Step 3: Standard fetch (Live or explicit Unavailable endpoint check).
-    if is_sec {
-        let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
-        let _permit = limiter.acquire_blocking(opts.sec_max_wait_ms)?;
-    }
 
-    let (receipt, refusal) = match http_get_bounded(
-        &entry.canonical_url,
-        user_agent,
-        config.effective_timeout_ms(),
-        opts.max_fetch_bytes,
-    ) {
+    let (receipt, refusal) = match fetch_payload(&entry.canonical_url)? {
         HttpFetchOutcome::Ok { status, body } => {
             match evaluate_canary_and_schema(
                 &entry.source_id,

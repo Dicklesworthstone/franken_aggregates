@@ -14,7 +14,7 @@
 use crate::canary::evaluate_canary_and_schema;
 use crate::cas::MirrorCas;
 use crate::roster::FrozenRoster;
-use crate::types::{Digest, MirrorOutcome, RefusalCode};
+use crate::types::{Digest, EndpointStatus, MirrorFailure, MirrorOutcome, RefusalCode};
 use serde::{Deserialize, Serialize};
 
 /// Producer audit verdict. Intentionally has NO `Pass` variant: only `fquarry-verify`
@@ -118,23 +118,49 @@ pub fn run_producer_audit(
 
         receipts_present += 1;
 
-        match &receipt.outcome {
+        let (snapshot, route_matches) = match &receipt.outcome {
             MirrorOutcome::Live(snap) => {
                 live_count += 1;
-                if reverify_admitted_snapshot(entry, snap, cas, &mut findings) {
-                    admitted_reverified_count += 1;
-                }
+                (
+                    snap,
+                    entry.expected_status != EndpointStatus::ArchivedSubstitute
+                        && receipt.requested_url == entry.canonical_url,
+                )
             }
-            MirrorOutcome::ArchivedSubstitute { archive, .. } => {
+            MirrorOutcome::ArchivedSubstitute {
+                original_failure,
+                archive,
+            } => {
                 archived_substitute_count += 1;
-                if reverify_admitted_snapshot(entry, archive, cas, &mut findings) {
-                    admitted_reverified_count += 1;
-                }
+                (
+                    archive,
+                    entry.expected_status == EndpointStatus::ArchivedSubstitute
+                        && entry.archive_for_url.as_deref() == Some(receipt.requested_url.as_str())
+                        && !matches!(
+                            original_failure,
+                            MirrorFailure::OtherStatus(200)
+                                | MirrorFailure::OriginalAvailable
+                                | MirrorFailure::TermsUnverified
+                        ),
+                )
             }
             MirrorOutcome::Unavailable { .. } => {
                 unavailable_count += 1;
                 pending_targets.push(entry.source_id.clone());
+                continue;
             }
+        };
+        if !route_matches
+            || snapshot.retrieved_url != entry.canonical_url
+            || receipt.http_status != Some(200)
+        {
+            findings.push(AuditFinding {
+                source_id: entry.source_id.clone(),
+                refusal_code: RefusalCode::CasIntegrityFailed.code_str().to_string(),
+                detail: "admitted receipt does not match the frozen endpoint and original-failure requirements".into(),
+            });
+        } else if reverify_admitted_snapshot(entry, snapshot, cas, &mut findings) {
+            admitted_reverified_count += 1;
         }
     }
 

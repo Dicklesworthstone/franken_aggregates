@@ -234,6 +234,8 @@ pub enum MirrorFailure {
     Timeout,
     OtherStatus(u16),
     TermsUnverified,
+    /// The original passed the canary, invalidating the frozen archive substitution.
+    OriginalAvailable,
 }
 
 impl MirrorFailure {

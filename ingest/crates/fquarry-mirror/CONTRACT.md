@@ -65,6 +65,9 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
    HTTP 200 bodies (FHWA `SERVER ERROR` HTML, HIFLD JSON `"status":404`, discontinued BLS PPIs,
    stale EIA diesel `>= 14 d`, invalid OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA
    `MINE_ID`) are recorded `Unavailable { reason: SoftError }` with zero CAS admission.
+   Archive substitution requires an observed failure of the registered original URL. If it returns HTTP
+   200 and passes the checks, the frozen archive row records `Unavailable { reason: OriginalAvailable }`.
+   The mirror can admit the restored original once it has a registered source and terms of its own.
 4. **Shared SEC EDGAR rate ceiling (`ADR-DATA-02`):** All SEC workers share one durable
    sliding-window log under an OS exclusive file lock (`≤ 10 req / 1,000 ms`) across workers
    and process restarts, require owner-configured `sec_user_agent` (no default), and order bulk
