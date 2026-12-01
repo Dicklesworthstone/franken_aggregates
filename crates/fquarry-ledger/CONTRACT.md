@@ -423,3 +423,21 @@ opening reinterpretation; and planted infeasible committed history.
 `examples/reservation_round_trip.rs` runs the same production reducer through
 real fenced cell publication and emits explicitly synthetic JSON. These are
 producer checks, not independent authority or durability qualification.
+
+## Scoped current and historical reads
+
+`Cell::read_cut` (BD-009, §13.4) selects a verified journal and its active head
+under one reader lock. A named prior head must lie on that committed chain.
+Historical queries keep their historical label. A current-purpose query backed
+by an older committed head retains that prefix for inspection and returns
+FQUARRY-REF-238 (exit 4) from `ReadSnapshot::current_journal`.
+
+The caller supplies a trusted workload roster, witnessed evaluation time and
+source observations bound to the full cell/world/cut and exact served head.
+For each required support the read reports age since observation and availability
+to admission lag in nanoseconds, its coverage and thresholds. Equality at a
+deadline is eligible. Missing timing, coverage or limits, inconsistent times,
+coverage gaps and exceeded thresholds withhold the current-decision projection.
+Reports contain private internal head and support identities. This API supplies
+local snapshot consistency; source witness authentication, public projection
+and measured workload objectives belong to their respective owners.

@@ -727,3 +727,220 @@ fn partial_fulfilments_share_the_residual_and_retries_never_consume_it_again() {
     assert_eq!(journal.effect_index().transition_count(), 3);
     assert_eq!(summary(&cell), (40, 0, 40));
 }
+
+mod read_cuts {
+    use super::*;
+    use fquarry_core::ids::{GapSetRef, SupportId, WitnessRef};
+    use fquarry_core::time::{AvailabilityBound, CutCompleteness};
+    use fquarry_ledger::read_cut::{
+        CutSelector, FreshnessLimits, HeadObservations, ObservationFreshness, ReadCutRequest,
+        ReadDegradation, ReadPurpose, SupportObservation,
+    };
+    use fquarry_wire::exact::PosixNanos;
+
+    fn witnessed(ns: i128) -> AvailabilityBound {
+        AvailabilityBound::Witnessed {
+            at: PosixNanos(ns),
+            witness: WitnessRef::new("synthetic:clock").unwrap(),
+        }
+    }
+
+    fn inputs(tip: Option<JournalTip>) -> (ReadCutRequest, HeadObservations, SupportId) {
+        let id = SupportId::new("synthetic:scale").unwrap();
+        let request = ReadCutRequest {
+            selector: CutSelector::Active,
+            purpose: ReadPurpose::CurrentDecision,
+            required: BTreeMap::from([(
+                id.clone(),
+                Some(FreshnessLimits {
+                    max_age_ns: 12,
+                    max_processing_lag_ns: 3,
+                }),
+            )]),
+            evaluated_at: witnessed(20),
+        };
+        let observations = HeadObservations {
+            context: context(),
+            head: tip,
+            supports: BTreeMap::from([(
+                id.clone(),
+                SupportObservation {
+                    observed_through: witnessed(8),
+                    available_at: witnessed(13),
+                    admitted_at: witnessed(16),
+                    completeness: CutCompleteness::Verified {
+                        witness: WitnessRef::new("synthetic:coverage").unwrap(),
+                    },
+                },
+            )]),
+        };
+        (request, observations, id)
+    }
+
+    #[test]
+    fn current_reads_check_each_support_and_measure_age_separately_from_ingest_lag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cell = open(tmp.path());
+        let tip = cell
+            .claim_writer()
+            .unwrap()
+            .commit(None, &reserve("r1", 60), admit)
+            .unwrap()
+            .tip;
+        let (mut query, mut watermarks, id) = inputs(Some(tip.clone()));
+        let read = cell.read_cut(&query, Some(&watermarks)).unwrap();
+        assert_eq!(read.current_journal().unwrap().tip(), Some(&tip));
+        let evidence = &read.evidence().supports()[&id];
+        assert_eq!(
+            (evidence.age_ns, evidence.processing_lag_ns),
+            (Some(12), Some(3))
+        );
+        assert_eq!(read.evidence().freshness(), ObservationFreshness::Current);
+
+        let check = |query: &ReadCutRequest, watermarks: &HeadObservations, reason, freshness| {
+            let read = cell.read_cut(query, Some(watermarks)).unwrap();
+            assert_eq!(read.journal().tip(), Some(&tip));
+            let refusal = read.current_journal().unwrap_err();
+            assert_eq!(
+                (refusal.code(), refusal.exit_code(), refusal.0),
+                ("FQUARRY-REF-238", 4, reason)
+            );
+            assert_eq!(read.evidence().freshness(), freshness);
+        };
+        query.evaluated_at = witnessed(21);
+        check(
+            &query,
+            &watermarks,
+            ReadDegradation::TooOld,
+            ObservationFreshness::Stale,
+        );
+        query.evaluated_at = witnessed(20);
+        watermarks.supports.get_mut(&id).unwrap().admitted_at = witnessed(17);
+        check(
+            &query,
+            &watermarks,
+            ReadDegradation::ProcessingLag,
+            ObservationFreshness::Stale,
+        );
+        watermarks.supports.get_mut(&id).unwrap().admitted_at = witnessed(21);
+        check(
+            &query,
+            &watermarks,
+            ReadDegradation::InconsistentTiming,
+            ObservationFreshness::Unknown,
+        );
+        watermarks.supports.get_mut(&id).unwrap().admitted_at = witnessed(16);
+        let absent = SupportId::new("synthetic:lab").unwrap();
+        query.required.insert(absent.clone(), query.required[&id]);
+        check(
+            &query,
+            &watermarks,
+            ReadDegradation::MissingSupport,
+            ObservationFreshness::Unknown,
+        );
+        query.required.remove(&absent);
+        watermarks.supports.get_mut(&id).unwrap().completeness = CutCompleteness::Partial {
+            gaps: GapSetRef::new("synthetic:missed").unwrap(),
+        };
+        check(
+            &query,
+            &watermarks,
+            ReadDegradation::CoverageGap,
+            ObservationFreshness::Stale,
+        );
+    }
+
+    #[test]
+    fn cached_and_historical_reads_can_only_serve_actual_ancestors_with_their_own_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cell = open(tmp.path());
+        let mut writer = cell.claim_writer().unwrap();
+        let first = writer.commit(None, &reserve("r1", 60), admit).unwrap().tip;
+        let latest = writer
+            .commit(Some(&first), &fulfil("f1", 60), admit)
+            .unwrap()
+            .tip;
+        let (mut query, watermarks, id) = inputs(Some(first.clone()));
+        let changed = cell.read_cut(&query, Some(&watermarks)).unwrap();
+        assert_eq!(changed.journal().tip(), Some(&latest));
+        assert_eq!(
+            changed.current_journal().unwrap_err().0,
+            ReadDegradation::MissingHeadEvidence
+        );
+        assert!(changed.evidence().supports()[&id].observation.is_none());
+
+        query.selector = CutSelector::At(Some(first.clone()));
+        let cached = cell.read_cut(&query, Some(&watermarks)).unwrap();
+        assert_eq!(cached.evidence().committed_head(), Some(&first));
+        assert_eq!(cached.journal().entries().len(), 1);
+        assert_eq!(
+            cached.current_journal().unwrap_err().0,
+            ReadDegradation::SupersededHead
+        );
+        query.purpose = ReadPurpose::Historical;
+        let history = cell.read_cut(&query, Some(&watermarks)).unwrap();
+        assert_eq!(
+            history.evidence().freshness(),
+            ObservationFreshness::Historical
+        );
+        assert_eq!(
+            history.current_journal().unwrap_err().0,
+            ReadDegradation::HistoricalRequest
+        );
+
+        query.selector = CutSelector::At(Some(JournalTip::new(
+            latest.digest().clone(),
+            first.sequence(),
+        )));
+        assert_eq!(
+            cell.read_cut(&query, None).unwrap_err().code(),
+            "FQUARRY-REF-231"
+        );
+        query.selector = CutSelector::At(None);
+        assert!(
+            cell.read_cut(&query, None)
+                .unwrap()
+                .journal()
+                .entries()
+                .is_empty()
+        );
+        assert_eq!(cell.read().unwrap().tip(), Some(&latest));
+    }
+
+    #[test]
+    fn genesis_cannot_rebind_other_cell_evidence_or_omit_the_required_time_basis() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cell = open(tmp.path());
+        let (mut query, mut watermarks, id) = inputs(None);
+        watermarks.context = JournalContext::new(
+            "other-cell",
+            SimRunId::new("run:fixture").unwrap(),
+            SimWorldId::new("world:fixture").unwrap(),
+            EvidenceCutId::new("cut:fixture").unwrap(),
+        )
+        .unwrap();
+        let check = |q: &ReadCutRequest, w: &HeadObservations, why| {
+            let read = cell.read_cut(q, Some(w)).unwrap();
+            assert_eq!(read.current_journal().unwrap_err().0, why);
+        };
+        check(&query, &watermarks, ReadDegradation::MissingHeadEvidence);
+        watermarks.context = context();
+        query.evaluated_at = AvailabilityBound::Unknown;
+        check(&query, &watermarks, ReadDegradation::UnknownTiming);
+        query.evaluated_at = witnessed(i128::MAX);
+        let rollup = watermarks.supports.get_mut(&id).unwrap();
+        rollup.observed_through = witnessed(i128::MIN);
+        rollup.available_at = witnessed(i128::MIN);
+        rollup.admitted_at = witnessed(i128::MAX);
+        let read = cell.read_cut(&query, Some(&watermarks)).unwrap();
+        assert_eq!(read.evidence().supports()[&id].age_ns, Some(u128::MAX));
+        assert_eq!(
+            read.evidence().supports()[&id].processing_lag_ns,
+            Some(u128::MAX)
+        );
+        query.required.insert(id, None);
+        check(&query, &watermarks, ReadDegradation::MissingLimits);
+        query.required.clear();
+        check(&query, &watermarks, ReadDegradation::MissingRoster);
+    }
+}
