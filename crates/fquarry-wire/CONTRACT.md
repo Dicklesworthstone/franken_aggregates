@@ -112,3 +112,17 @@ live in `fquarry-ledger`; this codec supplies neither access authorization nor a
 - All six no-claim flags render `false` unconditionally; no `fquarry-wire` payload ever authorizes
   execution or asserts regulatory compliance, reserve disclosure, geotechnical sign-off, source
   qualification, or competition-law clearance.
+
+## Explicit unavailable read metadata (BD-024.01)
+
+DESIGN (ADR-SURF-15, INV-SURF-13): `EvidenceCutView` keeps the six existing JSON keys,
+with nullable identifiers, timestamps and lag. A metadata-only command or a failure before
+a read emits `completeness = "Unavailable"` and five explicit nulls. It must not invent an
+epoch, source watermark or zero freshness lag. A served cut requires both its identifier
+and the actual committed head; individual time/lag fields may remain unknown.
+
+Existing concrete FMT-ENV-1 values retain their exact JSON encoding and remain readable.
+Missing keys, empty supplied identifiers and an unavailable cut carrying any attested field
+are refused with FQUARRY-REF-491. The boundary tests are
+`tests/read_cut_absence.rs`; these tests assert wire compatibility and absence semantics,
+not source authentication or independent completeness.

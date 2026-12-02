@@ -236,23 +236,71 @@ pub enum LicenceTierWire {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceCutView {
-    pub cut_id: String,
-    pub committed_head: String,
-    pub valid_at: PosixNanos,
-    pub known_at: PosixNanos,
-    pub freshness_lag_ms: BoundedCounter,
+    #[serde(deserialize_with = "required_option")]
+    pub cut_id: Option<String>,
+    #[serde(deserialize_with = "required_option")]
+    pub committed_head: Option<String>,
+    #[serde(deserialize_with = "required_option")]
+    pub valid_at: Option<PosixNanos>,
+    #[serde(deserialize_with = "required_option")]
+    pub known_at: Option<PosixNanos>,
+    #[serde(deserialize_with = "required_option")]
+    pub freshness_lag_ms: Option<BoundedCounter>,
     pub completeness: String,
 }
 
+// An explicit null is absence. Omitting a required projection field is malformed.
+fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}
+
 impl EvidenceCutView {
+    /// Metadata commands and pre-read failures cannot attest a head or time.
+    /// Nulls retain that absence without inventing an epoch, watermark or zero lag.
+    pub fn unavailable() -> Self {
+        Self {
+            cut_id: None,
+            committed_head: None,
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
+            completeness: "Unavailable".to_owned(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), WireError> {
-        if self.cut_id.trim().is_empty()
-            || self.committed_head.trim().is_empty()
+        if self.cut_id.as_ref().is_some_and(|id| id.trim().is_empty())
+            || self
+                .committed_head
+                .as_ref()
+                .is_some_and(|id| id.trim().is_empty())
             || self.completeness.trim().is_empty()
         {
             return Err(WireError::new(
                 WireErrorKind::EnvelopeContractViolation,
-                "EvidenceCutView requires non-empty cut_id, committed_head, and completeness",
+                "EvidenceCutView requires non-empty supplied identifiers and completeness",
+            ));
+        }
+        if self.completeness == "Unavailable" {
+            if self.cut_id.is_some()
+                || self.committed_head.is_some()
+                || self.valid_at.is_some()
+                || self.known_at.is_some()
+                || self.freshness_lag_ms.is_some()
+            {
+                return Err(WireError::new(
+                    WireErrorKind::EnvelopeContractViolation,
+                    "an unavailable cut must not attest a head, time or freshness lag",
+                ));
+            }
+        } else if self.cut_id.is_none() || self.committed_head.is_none() {
+            return Err(WireError::new(
+                WireErrorKind::EnvelopeContractViolation,
+                "a served cut requires its identifier and actual committed head",
             ));
         }
         Ok(())

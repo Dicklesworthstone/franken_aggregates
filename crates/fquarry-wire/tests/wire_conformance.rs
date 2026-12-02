@@ -836,11 +836,11 @@ fn l14_lint_passes_on_fquarry_wire_and_catches_every_planted_flag_literal() {
 
     // Quick sanity check on EvidenceCutView validation
     let bad_cut = EvidenceCutView {
-        cut_id: "".to_string(),
-        committed_head: "h1".to_string(),
-        valid_at: PosixNanos(0),
-        known_at: PosixNanos(0),
-        freshness_lag_ms: BoundedCounter::new(0).unwrap(),
+        cut_id: Some("".to_string()),
+        committed_head: Some("h1".to_string()),
+        valid_at: Some(PosixNanos(0)),
+        known_at: Some(PosixNanos(0)),
+        freshness_lag_ms: Some(BoundedCounter::new(0).unwrap()),
         completeness: "complete".to_string(),
     };
     assert_eq!(bad_cut.validate().unwrap_err().code, FQUARRY_REF_491);

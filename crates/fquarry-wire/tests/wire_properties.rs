@@ -447,11 +447,11 @@ proptest! {
             status,
             exit,
             as_of: EvidenceCutView {
-                cut_id: "cut-prop-1".to_string(),
-                committed_head: "head-1".to_string(),
-                valid_at: PosixNanos(1_796_083_200_000_000_000),
-                known_at: PosixNanos(1_796_083_200_000_000_000),
-                freshness_lag_ms: BoundedCounter::new(0).unwrap(),
+                cut_id: Some("cut-prop-1".to_string()),
+                committed_head: Some("head-1".to_string()),
+                valid_at: Some(PosixNanos(1_796_083_200_000_000_000)),
+                known_at: Some(PosixNanos(1_796_083_200_000_000_000)),
+                freshness_lag_ms: Some(BoundedCounter::new(0).unwrap()),
                 completeness: "complete".to_string(),
             },
             build: WireDigest::parse_hex(
