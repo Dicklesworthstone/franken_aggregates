@@ -10,6 +10,7 @@ pub mod dep;
 pub mod haul;
 pub mod logi;
 pub mod logi_int;
+pub mod mkt;
 pub mod tally;
 pub use logi_int as logi02;
 

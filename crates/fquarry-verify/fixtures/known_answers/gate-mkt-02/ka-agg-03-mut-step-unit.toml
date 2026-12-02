@@ -1,0 +1,28 @@
+schema = "fquarry.gate_mkt_02.fixture.v1"
+synthetic = true
+case_id = "KA-AGG-03-MUT-STEP-UNIT"
+step_id = "ka-agg-03-mut-step-unit"
+kind = "ebitda_mutation_control"
+source_anchor = "Plan §21.8 lines 5873-5875, §9.6 FQUARRY-REF-102 (exit 3), §25.6 FQUARRY-REF-439 (exit 8), ADJ-X2-3; BD-021.11 fq-93y"
+derivation = "Two structural negative controls on KA-AGG-03: (1) dropping the $800,000 stranded shift step on the with-step path yields $5,340,000 instead of $4,540,000 (refused FQUARRY-REF-439 exit 8); (2) converting volume one-sidedly from payable short tons to metric tonnes (factor 45359237/50000000) while leaving price/variable cost in $/short-ton is refused by the basis guard with FQUARRY-REF-102 (exit 3)."
+
+[inputs]
+unit_basis = "payable_short_ton"
+mismatched_volume_unit_basis = "payable_metric_tonne"
+currency = "USD"
+repriced_volume_num = "900000"
+repriced_volume_den = "1"
+repriced_price_num = "108"
+repriced_price_den = "5"
+var_cost_num = "9"
+var_cost_den = "1"
+fixed_cost_num = "6000000"
+fixed_cost_den = "1"
+stranded_step_num = "800000"
+stranded_step_den = "1"
+
+[expected]
+dropped_step_refusal_code = "FQUARRY-REF-439"
+dropped_step_refusal_exit = 8
+one_sided_unit_refusal_code = "FQUARRY-REF-102"
+one_sided_unit_refusal_exit = 3

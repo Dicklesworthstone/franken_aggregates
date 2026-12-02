@@ -1,0 +1,65 @@
+schema = "fquarry.gate_mkt_02.fixture.v1"
+synthetic = true
+case_id = "KA-AGG-01-MUT-EXPIRY"
+step_id = "ka-agg-01-mut-expiry"
+kind = "delivered_race"
+source_anchor = "Plan §21.8 lines 5870-5871, §18.6 FQUARRY-REF-870 (exit 3), ADR-MKT-01; BD-021.11 fq-93y"
+derivation = "Mutation of KA-AGG-01: source A's approval expired on 20260531 before ship_day 20260615. Qualification refuses A with FQUARRY-REF-870 (exit 3); A leaves the qualified race and B survives alone at 128/5 = $25.60/st (2560 c/st), never A's $24.72/st."
+
+[inputs]
+product_use = "dot-concrete-coarse-57"
+ship_day = 20260615
+truck_rate_num = "120"
+truck_rate_den = "1"
+payload_num = "25"
+payload_den = "1"
+unit_basis = "payable_short_ton"
+currency = "USD"
+
+[[inputs.candidates]]
+source_id = "A"
+gate_num = "18"
+gate_den = "1"
+cycle_h_num = "7"
+cycle_h_den = "5"
+approval_program = "DOT-QPL-V1"
+approval_use = "dot-concrete-coarse-57"
+approval_valid_from = 20260101
+approval_valid_to = 20260531
+approval_suspended = false
+slot_state = "bound_available"
+slot_id = "SLOT-A-01"
+
+[[inputs.candidates]]
+source_id = "B"
+gate_num = "16"
+gate_den = "1"
+cycle_h_num = "2"
+cycle_h_den = "1"
+approval_program = "DOT-QPL-V1"
+approval_use = "dot-concrete-coarse-57"
+approval_valid_from = 20260101
+approval_valid_to = 20261231
+approval_suspended = false
+slot_state = "bound_available"
+slot_id = "SLOT-B-01"
+
+[expected]
+firm_ranking = true
+winner = "B"
+qualified_count = 1
+spread_num = "0"
+spread_den = "1"
+spread_cents = "0"
+freight_delta_num = "0"
+freight_delta_den = "1"
+refusal_code = "FQUARRY-REF-870"
+refusal_exit = 3
+
+[[expected.candidates]]
+source_id = "B"
+delivered_num = "128"
+delivered_den = "5"
+delivered_cents = "2560"
+freight_num = "48"
+freight_den = "5"

@@ -1,0 +1,39 @@
+schema = "fquarry.gate_mkt_02.fixture.v1"
+synthetic = true
+case_id = "KA-AGG-01-MUT-CYCLE"
+step_id = "ka-agg-01-mut-cycle"
+kind = "delivered_cycle_metamorphic"
+source_anchor = "DESIGN/DERIVATION cycle metamorphic on KA-AGG-01 (DR1:332, plan §21.8); BD-021.11 fq-93y"
+derivation = "B ties A at cycle = (618/25 - 16)*25/120 = 109/60 h (1 h 49 min), yielding 618/25 = $24.72/st and Tie. At 1.80 h (9/5 h), B costs 16 + 120*(9/5)/25 = 616/25 = $24.64/st (2464 c/st) and wins by 2/25 = $0.08/st. Adding a common gate shift (+$5/st) and rescaling payable short tons <-> metric tonnes (45359237/50000000) both leave the race ranking invariant."
+
+[inputs]
+a_gate_num = "18"
+a_gate_den = "1"
+a_cycle_h_num = "7"
+a_cycle_h_den = "5"
+b_gate_num = "16"
+b_gate_den = "1"
+b_fast_cycle_h_num = "9"
+b_fast_cycle_h_den = "5"
+truck_rate_num = "120"
+truck_rate_den = "1"
+payload_num = "25"
+payload_den = "1"
+gate_shift_num = "5"
+gate_shift_den = "1"
+unit_basis = "payable_short_ton"
+currency = "USD"
+
+[expected]
+tie_cycle_h_num = "109"
+tie_cycle_h_den = "60"
+tie_delivered_num = "618"
+tie_delivered_den = "25"
+b_fast_delivered_num = "616"
+b_fast_delivered_den = "25"
+b_fast_delivered_cents = "2464"
+b_fast_winner = "B"
+b_fast_spread_num = "2"
+b_fast_spread_den = "25"
+shift_invariant = true
+unit_rescale_invariant = true
