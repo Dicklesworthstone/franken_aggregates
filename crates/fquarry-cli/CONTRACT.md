@@ -44,6 +44,22 @@ handlers require explicitly synthetic Sim inputs; the masks do not widen that ad
 - The effective registry digest binds typed metadata and scope. Comments and row order are
   digest-neutral.
 
+## Licence rider status (BD-019.01)
+
+`fquarry policy rider-status [--show-open OPEN-LIC-1] [--workflow ID]` reports the compiled-in
+`registries/rider_dispositions.toml` through `fquarry-core::data_contract::rider` (§38.7). It is
+the registered remedy of FQUARRY-REF-269, so it parses and executes at M0 (INV-SURF-11).
+
+- The binary loads no owner review trust root and no licensor grant: every disposition is
+  reported `UnsignedOrPending` under the OPEN-LIC-1 fail-closed default, and every workflow
+  carries its FQUARRY-REF-269 refusal. The route never reports a workflow as admitted.
+- The served cut is that registry: `cut_id` names the evaluation second and `committed_head` is
+  the BLAKE3 digest of the compiled-in registry bytes. Evaluation uses the host UTC clock.
+- An unknown `--show-open` item, an unknown workflow, or a registry the kernel refuses returns
+  FQUARRY-REF-269, exit 7. A registry that does not decode strictly returns FQUARRY-REF-534, exit 8.
+- Owner-signed dispositions, a licensor OPEN-LIC-1 grant and independent GATE-LIC-01
+  verification remain owner-gated and pending.
+
 Use `fquarry capabilities --json`, `fquarry robot-docs tour` and
 `fquarry robot-docs verb <command path>` to inspect the current surface. Handler availability
 is separate from independent gate admission.

@@ -665,12 +665,15 @@ proof = "GATE-SURF-01"
 summary = "Report the recorded licence rider disposition."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "show-open", value_name = "ID", required = false }]
+options = [
+    { name = "show-open", value_name = "ID", required = false },
+    { name = "workflow", value_name = "ID", required = false },
+]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []

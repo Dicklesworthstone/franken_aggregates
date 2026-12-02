@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod parser;
 pub mod queries;
 pub mod registry;
+pub mod rider_status;
 
 use std::fs::File;
 use std::io::Read;
@@ -267,6 +268,10 @@ fn execute(
             output.world = WorldRef::Reality;
             Ok(output)
         }
+        "policy rider-status" => rider_status::rider_status(
+            command.options.get("show-open").map(String::as_str),
+            command.options.get("workflow").map(String::as_str),
+        ),
         path if path.starts_with("claim ") => {
             queries::query_claim(path, &local_input(command, provenance)?)
         }
