@@ -7,6 +7,7 @@
 //! It exposes no DecisionClaim: joint uncertainty admission remains separate.
 
 pub mod authority;
+pub mod obligation;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

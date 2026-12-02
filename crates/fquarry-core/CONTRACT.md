@@ -217,3 +217,23 @@ staleness, read recovery, reserved signatories, exact encoding and occurrence in
 plan's codes and exits: 301/7 world; 302/6 stale basis; 303/7 unavailable mandate; 304/6 shared ceiling;
 305/7 obligation; 307/7 unavailable scope. These operations do not supply an independent gate receipt,
 cryptographic custody, external execution authority, a public CLI or complete BD-006/BD-049.01 acceptance.
+
+## Scoped obligation evidence
+
+`contract::obligation` resolves a bounded, complete scope/requirement/assessment roster against an
+independently supplied content digest. Each modeled release binds company, Sim world, evidence cut,
+exact asset/support, admission instant and the whole action interval. Instrument revision, operator,
+site and predicate kind match separately. Effective document status, actual coverage, active holds,
+applicability, witnessed availability, source evidence and reviewer presence compose.
+
+Missing scopes, records or witnesses remain `Unknown`; known violations remain `Held`. A known hold
+dominates an unknown companion predicate. Both block new release, while unaffected declared scopes
+remain clear. Administrative continuance needs its matching coverage state; enforcement discretion
+creates no coverage. The digest includes the complete roster, so dropping a required row changes the
+binding. Historical resolved evidence remains immutable.
+
+Synthetic tests cover the eight base held cases with unaffected positive controls, all six predicate
+kinds, requirement omission, digest mutation, source-time gaps, continuance and scope/window changes.
+These are source-consistency controls, not source authentication, regulatory compliance, complete
+jurisdiction/training-regime resolution, water-limit arithmetic, duty/repair lifecycle or persisted
+assessment history. BD-049.03 and independent GATE-AUTH-03 qualification remain open.
