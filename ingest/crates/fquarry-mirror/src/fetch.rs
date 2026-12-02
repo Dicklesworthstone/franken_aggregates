@@ -56,6 +56,8 @@ impl Default for FetchOptions {
 pub struct FetchResult {
     pub receipt: MirrorReceipt,
     pub lane_snapshot: Option<LaneSnapshotRecord>,
+    /// Pins the complete archive, including its source contract, terms and time bounds.
+    pub lane_snapshot_digest: Option<Digest>,
     pub refusal: Option<MirrorError>,
 }
 
@@ -199,6 +201,7 @@ pub fn fetch_source(
         return Ok(FetchResult {
             receipt,
             lane_snapshot: None,
+            lane_snapshot_digest: None,
             refusal: Some(MirrorError::new(
                 RefusalCode::EndpointOrCanaryUnavailable,
                 format!(
@@ -230,6 +233,7 @@ pub fn fetch_source(
                 return Ok(FetchResult {
                     receipt,
                     lane_snapshot: None,
+                    lane_snapshot_digest: None,
                     refusal: Some(MirrorError::new(
                         RefusalCode::EndpointOrCanaryUnavailable,
                         format!(
@@ -262,6 +266,7 @@ pub fn fetch_source(
                     return Ok(FetchResult {
                         receipt,
                         lane_snapshot: None,
+                        lane_snapshot_digest: None,
                         refusal: Some(err),
                     });
                 }
@@ -271,10 +276,11 @@ pub fn fetch_source(
 
     let fetch_payload = |url: &str| -> Result<HttpFetchOutcome, MirrorError> {
         // The original can be on SEC even when the registered archive is elsewhere.
-        let requires_sec_permit = is_sec || ureq::get(url).request_url().is_ok_and(|parsed| {
-            let host = parsed.host().trim_end_matches('.');
-            host == "sec.gov" || host.ends_with(".sec.gov")
-        });
+        let requires_sec_permit = is_sec
+            || ureq::get(url).request_url().is_ok_and(|parsed| {
+                let host = parsed.host().trim_end_matches('.');
+                host == "sec.gov" || host.ends_with(".sec.gov")
+            });
         let user_agent = if requires_sec_permit {
             let ua = config.require_sec_user_agent()?;
             SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(opts.sec_max_wait_ms)?;
@@ -323,9 +329,13 @@ pub fn fetch_source(
                         return Ok(FetchResult {
                             receipt,
                             lane_snapshot: None,
+                            lane_snapshot_digest: None,
                             refusal: Some(MirrorError::new(
                                 RefusalCode::EndpointOrCanaryUnavailable,
-                                format!("original for '{}' passed its canary; register the recovered endpoint and its terms before admission", entry.source_id),
+                                format!(
+                                    "original for '{}' passed its canary; register the recovered endpoint and its terms before admission",
+                                    entry.source_id
+                                ),
                             )),
                         });
                     }
@@ -405,18 +415,19 @@ pub fn fetch_source(
         };
 
         cas.save_mirror_receipt(&receipt, principal, config)?;
-        let lane_snapshot = maybe_record_lane_snapshot(
+        let (lane_snapshot, lane_snapshot_digest) = maybe_record_lane_snapshot(
             entry,
             &receipt,
             cas,
             principal,
             config,
             opts,
-            attempted_utc,
+            &terms_receipt,
         )?;
         return Ok(FetchResult {
             receipt,
             lane_snapshot,
+            lane_snapshot_digest,
             refusal,
         });
     }
@@ -492,12 +503,20 @@ pub fn fetch_source(
     };
 
     cas.save_mirror_receipt(&receipt, principal, config)?;
-    let lane_snapshot =
-        maybe_record_lane_snapshot(entry, &receipt, cas, principal, config, opts, attempted_utc)?;
+    let (lane_snapshot, lane_snapshot_digest) = maybe_record_lane_snapshot(
+        entry,
+        &receipt,
+        cas,
+        principal,
+        config,
+        opts,
+        &terms_receipt,
+    )?;
 
     Ok(FetchResult {
         receipt,
         lane_snapshot,
+        lane_snapshot_digest,
         refusal,
     })
 }
@@ -509,20 +528,26 @@ fn maybe_record_lane_snapshot(
     principal: &ExecutionPrincipal,
     config: &MirrorConfig,
     opts: &FetchOptions,
-    recorded_utc: i64,
-) -> Result<Option<LaneSnapshotRecord>, MirrorError> {
+    terms: &TermsReceipt,
+) -> Result<(Option<LaneSnapshotRecord>, Option<Digest>), MirrorError> {
+    let recorded_utc = receipt.attempted_utc;
     let lane = match opts.snapshot_lane.or(entry.snapshot_lane) {
         Some(l) => l,
-        None => return Ok(None),
+        None => return Ok((None, None)),
     };
     let Some(snapshot) = receipt.admitted_snapshot() else {
         // Unavailable attempts NEVER emit lane snapshots or calibration rows.
-        return Ok(None);
+        return Ok((None, None));
     };
 
     let validity = match opts.validity {
         Some(v) => v,
-        None => HalfOpenInterval::new(recorded_utc, recorded_utc + 86_400)?,
+        None => HalfOpenInterval::new(
+            recorded_utc,
+            recorded_utc.checked_add(86_400).ok_or_else(|| {
+                MirrorError::new(RefusalCode::UsageError, "capture interval overflows UTC")
+            })?,
+        )?,
     };
     let vintage_tag = opts
         .vintage_tag
@@ -541,8 +566,8 @@ fn maybe_record_lane_snapshot(
         snapshot: snapshot.clone(),
         receipt_digest,
     };
-    let (saved, _path) = cas.append_lane_snapshot(record, principal, config)?;
-    Ok(Some(saved))
+    let (saved, digest) = cas.append_lane_snapshot(record, entry, terms, principal, config)?;
+    Ok((Some(saved), Some(digest)))
 }
 
 /// Bounded HTTP/HTTPS GET using `ureq 2.12`.

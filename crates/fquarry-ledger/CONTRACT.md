@@ -514,3 +514,65 @@ and `tests/e2e/bd-049.01.sh` cover the partial/correction/discharge arithmetic,
 55-st final exposure, held receipt recovery and revoked receipt denial using
 explicitly synthetic authenticated-input fixtures. These are producer checks,
 not an independent authority, custody or durability receipt.
+
+## Non-creating read entry points
+
+DESIGN (BD-024.02, ADR-SURF-11 and INV-LEDGER-4): `CasStore::open_existing`,
+`JournalStore::open_existing` and `Cell::open_existing` inspect already initialized
+storage without creating directories, lock files, controls or immutable objects.
+They perform no synchronization barrier and never run recovery. Missing or corrupt
+state remains a typed error; these readers do not repair it. The cell constructor
+checks the supplied context and verifies the active prefix under a shared lock.
+Shared locks open their permanent lock file without write access.
+
+These entry points retain the ordinary local custody assumptions. They are
+non-creating constructors, not authority tokens or restricted handle types; callers
+must still refrain from invoking writer methods on a returned handle. They establish
+neither independent completeness nor current source freshness.
+
+The direct regression roster in `tests/read_only_open.rs` checks complete-prefix
+reads, namespace and byte preservation, missing initialization, wrong contexts,
+corrupt frames, pending recovery and Unix symlink/read-permission boundaries.
+
+## Obligation checks at the publication fence
+
+`commit_obligation_checked_reservation` extends the authorized reservation path with a resolved
+scope/requirement/assessment roster. The trusted resolver supplies both current authority and
+obligation evidence under the same cell lock. New transitions require the `reservation-obligations`
+digest in both the original action's read set and the current read set. Missing or changed bindings
+refuse with 302; missing evidence, unknown assessments or held scope refuse with 305. The evaluator
+derives its world, company, asset/support, cut, instant and whole action interval from the actual
+reservation configuration and current authority. It never replaces an independent current hold.
+
+All obligation checks precede resource publication. Exact retries and committed transition aliases
+recover their existing disposition without reassessing old effects against amended obligations;
+current receipt access remains mandatory, including when obligation evidence is unavailable. A later
+amendment therefore blocks new fulfilment without duplicating or hiding an already committed effect.
+The content binding survives journal replay; historical source/witness authentication still belongs
+to the independent evidence consumer. The lower-level `commit_authorized_reservation` API retains its
+caller-resolved hold contract. Neither path supplies a registered runtime route or gate qualification.
+
+Filesystem integration tests specify a 60-st reservation followed by 20-st fulfilment, reopening at
+80 physical/40 reserved/40 free st while authority exposure stays 60 st, plus unchanged-head refusals,
+missing read bindings, held amendments, exact/alias recovery and revoked receipt access.
+The existing `reservation_round_trip` example and `tests/e2e/bd-049.01.sh` also exercise the checked
+path through reserve, partial fulfilment, correction and discharge. They verify that a later held
+assessment and unavailable evidence reject a fresh affordable commitment without publishing a
+frame, while authorized receipt recovery preserves the original effect and 55-st final exposure.
+
+## Cancellation before publication (BD-010)
+
+The checkpoint-bearing `CellWriter` and authorized reservation entrypoints run one caller-owned,
+non-reentrant checkpoint after admission and immutable staging, before RECOVERY/HEAD publication.
+FQUARRY-REF-532 (exit 5) at this boundary leaves the active head and occurrence index unchanged,
+installs no recovery marker, and keeps the fenced writer usable. Unreachable immutable candidate
+objects may remain. A retry can use the same occurrence and original request.
+
+Exact retries return the stored disposition without the final publication checkpoint. Current
+receipt access is still checked first. A fresh-occurrence alias must pass its publication checkpoint
+and cannot create a second resource debit or authority exposure.
+
+Once publication is allowed, the synchronous operation owns its barrier and retains its committed
+result or FQUARRY-REF-310 (exit 9) uncertain outcome. A later cancellation must not replace that
+disposition. This boundary does not make filesystem locks or fsync interruptible, and it supplies
+no independent durability admission. The runtime owns native context/deadline observation.

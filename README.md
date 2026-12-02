@@ -5,10 +5,48 @@ end to end. It also includes a national and metro digital twin built from free p
 built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
 FrankenSim and its materials database.
 
-> **Status: plan complete, implementation not started.** The repository holds the design plan, the evidence it
-> rests on, the review record and a polished bead graph of 140 beads. There is no code yet. Work starts from
-> `br ready`: BD-001.01 (workspace and scope tooling), BD-048 (the Day-1 forecast roster) and BD-018.01 (the
-> Week-1 public-data capture).
+> **Status: M0 candidate Rust code and a read-only CLI are present; milestone gates remain pending.**
+> The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
+> and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
+> The CLI exposes synthetic local calculations and bounded reads of existing Sim cells. Live runtime intake,
+> independent verification and the complete simulator/gym remain unfinished. Candidate source is not a claim
+> that the plan's implementation or milestone gates have passed.
+
+## Try the candidate CLI
+
+Use RCH for Cargo work, as required by [AGENTS.md](AGENTS.md). These commands inspect the available surface,
+the five public forecast lanes and the local input contracts:
+
+~~~bash
+rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
+  cargo run -p fquarry-cli -- capabilities --json
+
+rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
+  cargo run -p fquarry-cli -- forecast lanes --show-power --json
+
+rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
+  cargo run -p fquarry-cli -- robot-docs schemas --json
+~~~
+
+With the built `fquarry` binary on `PATH`, its published synthetic unit fixture can be used directly:
+
+~~~bash
+fquarry robot-docs schemas --json |
+  python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["data"]["unit_example"], sys.stdout)' |
+  fquarry unit explain --input - --show-card --json
+~~~
+
+The example starts with 25 short tons as weighed and 4% water by wet mass. The expected arithmetic is
+24 dry short tons plus 1 short ton of water; the dry quantity is exactly 21.77243376 metric tonnes.
+This evaluates an explicitly supplied synthetic conversion without creating stock or cash.
+
+Other candidate reads include `time cut`, `claim show|explain|trace|absence`, and
+`ledger show|trace|verify|replay`. Use `fquarry robot-docs verb <command path>` or a route's `--help`
+for its arguments. JSON inputs are bounded local files or standard input; reference-only resolution
+and other unfinished integrations return an explicit unavailable result.
+
+The [CLI contract](crates/fquarry-cli/CONTRACT.md) documents the exact input families, required ledger
+head selection, synthetic-input restrictions, degradation, and the limits of prefix verification.
 
 ## Why aggregates
 

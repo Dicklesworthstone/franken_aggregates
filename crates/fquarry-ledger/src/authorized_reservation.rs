@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 
 use fquarry_core::contract::authority::{
     ActionClass, ActionIntent, ActionIntentFields, AuthorityError, AuthorityScope, AuthorityUsage,
-    BasisRef, Charter, CurrentAuthority, LimitAmounts, LimitId, Mandate, Permission, PrincipalId,
-    PurposeId, ReadSetKey, ReceiptQuery, UsageAccount, WorkloadId, authorize, authorize_receipt,
-    validate_recorded,
+    BasisRef, Charter, CurrentAuthority, HoldState, LimitAmounts, LimitId, Mandate, Permission,
+    PrincipalId, PurposeId, ReadSetKey, ReceiptQuery, UsageAccount, WorkloadId, authorize,
+    authorize_receipt, validate_recorded,
 };
+use fquarry_core::contract::obligation::{ObligationContext, ResolvedObligations};
 use fquarry_core::ids::{DomainEffectKey, EntityId};
 use fquarry_core::time::AggClock;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -33,6 +34,7 @@ use crate::reservation::{
 
 const SCHEMA: &str = "fquarry.authorized-reservation.v1";
 pub const CONFIGURATION_READ: &str = "reservation-configuration";
+pub const OBLIGATIONS_READ: &str = "reservation-obligations";
 
 /// Caller-selected action context. Physical scope, time, permission, payload and
 /// exposure are derived from the resource command, never supplied a second time.
@@ -53,6 +55,15 @@ pub struct AuthoritySnapshot {
     pub charter: Charter,
     pub path: Vec<Mandate>,
     pub current: CurrentAuthority,
+}
+
+/// The obligation roster and assessments are resolved by the same trusted
+/// consumer as authority, under the company-cell fence. Missing evidence may
+/// recover an existing receipt but cannot admit a new business transition.
+#[derive(Clone, Debug)]
+pub struct ObligationAuthoritySnapshot {
+    pub authority: AuthoritySnapshot,
+    pub obligations: Option<ResolvedObligations>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,20 +428,168 @@ pub fn commit_authorized_reservation<R>(
 where
     R: FnOnce(&VerifiedJournal) -> Result<AuthoritySnapshot, CellError>,
 {
+    commit_authorized_reservation_with_checkpoint(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        resolve,
+        || Ok(()),
+    )
+}
+
+/// Current-authority and resource admission with a final checkpoint after
+/// immutable preparation and before the cell publishes RECOVERY or HEAD.
+/// A proven pre-effect interruption may return CellError::PrePublicationAborted.
+/// Exact retries return their stored result; publication has no later checkpoint.
+pub fn commit_authorized_reservation_with_checkpoint<R, P>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    before_publish: P,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<AuthoritySnapshot, CellError>,
+    P: FnOnce() -> Result<(), CellError>,
+{
+    commit_with_evidence(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        (
+            |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
+            |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
+        ),
+        before_publish,
+    )
+}
+
+/// Re-evaluate instrument evidence against the actual resource scope and time
+/// under the publication fence. Both the prepared action and current authority
+/// must bind the complete resolved obligation digest. This path never turns a
+/// supplied clear-hold flag into permission to skip a missing assessment.
+///
+/// Exact retries and transition aliases only recover their recorded outcome;
+/// they still require current receipt visibility but do not re-release resources
+/// or re-evaluate a past decision against a later obligation revision.
+pub fn commit_obligation_checked_reservation<R>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
+{
+    commit_obligation_checked_reservation_with_checkpoint(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        resolve,
+        || Ok(()),
+    )
+}
+
+/// Obligation-checked admission with the same pre-publication checkpoint as
+/// commit_authorized_reservation_with_checkpoint. All obligation evaluation and
+/// evidence-digest checks complete before the final publication checkpoint.
+pub fn commit_obligation_checked_reservation_with_checkpoint<R, P>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    before_publish: P,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
+    P: FnOnce() -> Result<(), CellError>,
+{
+    commit_with_evidence(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        (
+            |journal: &VerifiedJournal| {
+                resolve(journal).map(|value| (value.authority, value.obligations))
+            },
+            |intent: &ActionIntent,
+             authority: &AuthoritySnapshot,
+             obligations: Option<ResolvedObligations>| {
+                let obligations = obligations.ok_or(AuthorityError::ObligationEvidenceRequired)?;
+                let key = ReadSetKey::new(OBLIGATIONS_READ)?;
+                if intent.fields().basis.read_versions.get(&key) != Some(obligations.digest())
+                    || authority.current.basis.read_versions.get(&key) != Some(obligations.digest())
+                {
+                    return Err(AuthorityError::StaleBasis(
+                        "the action does not bind its current obligation evidence",
+                    )
+                    .into());
+                }
+                let decision = obligations.evaluate(&ObligationContext {
+                    company: EntityId::new(config.context().cell())
+                        .map_err(|_| AuthorityError::ScopeUnavailable)?,
+                    world: config.context().world().clone(),
+                    scope: AuthorityScope::new(
+                        config.scope().asset.clone(),
+                        config.scope().support.clone(),
+                    )?,
+                    evidence_cut: config.context().cut().clone(),
+                    at: authority.current.at,
+                    interval: config.scope().interval,
+                })?;
+                if decision.hold() != HoldState::Clear {
+                    return Err(AuthorityError::ObligationEvidenceRequired.into());
+                }
+                Ok(())
+            },
+        ),
+        before_publish,
+    )
+}
+
+fn commit_with_evidence<R, E, G, P>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    checks: (R, G),
+    before_publish: P,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<(AuthoritySnapshot, E), CellError>,
+    G: FnOnce(&ActionIntent, &AuthoritySnapshot, E) -> Result<(), CellError>,
+    P: FnOnce() -> Result<(), CellError>,
+{
+    let (resolve, guard) = checks;
     let decoded = decode_request(config, request, budget)?;
     let snapshot = RefCell::new(None);
-    writer.commit_scoped(
+    writer.commit_scoped_with_checkpoint(
         request,
         |journal, _| {
-            let current = resolve(journal)?;
+            let (current, evidence) = resolve(journal)?;
             let query = receipt_query(&decoded, &current)?;
             authorize_receipt(&current.charter, &current.path, &query, &current.current)?;
             check_receipt_scope(config, journal, budget)?;
-            snapshot.replace(Some(current));
+            snapshot.replace(Some((current, evidence)));
             Ok(())
         },
         |journal, _| {
-            let current = snapshot
+            let (current, evidence) = snapshot
                 .borrow_mut()
                 .take()
                 .ok_or(CasError::Integrity("current authority snapshot is missing"))?;
@@ -440,6 +599,7 @@ where
                 )
                 .into());
             }
+            guard(&decoded.intent, &current, evidence)?;
             let state = replay_authorized_reservations(config, journal, limits, budget)?;
             let mut usage = state.usage_for(config, &decoded)?;
             let mut resources = state.resources;
@@ -463,6 +623,7 @@ where
                 Err(error) => Err(error.into()),
             }
         },
+        before_publish,
     )
 }
 

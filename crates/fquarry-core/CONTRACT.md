@@ -149,9 +149,10 @@ opaque suppression and cut-bound A2 expiry through the production API.
 
 The caller authenticates sources, expected digests, recipe admission and grants and selects temporally
 eligible records. Cut-bound projection does not replace `EvidenceCut::eligibility`. This slice has no global
-revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, cancellation
-proofs, joint uncertainty root, DecisionClaim, claim storage or registered CLI. BD-006 and
-GATE-CLAIM-01 remain open; these operations do not supply independent verification or operational authority.
+revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, general
+cancellation proofs, claim storage or registered CLI. Finite joint uncertainty and decision admission are
+described below. BD-006 and GATE-CLAIM-01 remain open; these operations do not supply independent
+verification or operational authority.
 
 ### Comparing sales cohorts (C111)
 
@@ -217,3 +218,61 @@ staleness, read recovery, reserved signatories, exact encoding and occurrence in
 plan's codes and exits: 301/7 world; 302/6 stale basis; 303/7 unavailable mandate; 304/6 shared ceiling;
 305/7 obligation; 307/7 unavailable scope. These operations do not supply an independent gate receipt,
 cryptographic custody, external execution authority, a public CLI or complete BD-006/BD-049.01 acceptance.
+
+## Scoped obligation evidence
+
+`contract::obligation` resolves a bounded, complete scope/requirement/assessment roster against an
+independently supplied content digest. Each modeled release binds company, Sim world, evidence cut,
+exact asset/support, admission instant and the whole action interval. Instrument revision, operator,
+site and predicate kind match separately. Effective document status, actual coverage, active holds,
+applicability, witnessed availability, source evidence and reviewer presence compose.
+
+Missing scopes, records or witnesses remain `Unknown`; known violations remain `Held`. A known hold
+dominates an unknown companion predicate. Both block new release, while unaffected declared scopes
+remain clear. Administrative continuance needs its matching coverage state; enforcement discretion
+creates no coverage. The digest includes the complete roster, so dropping a required row changes the
+binding. Historical resolved evidence remains immutable.
+
+Synthetic tests cover the eight base held cases with unaffected positive controls, all six predicate
+kinds, requirement omission, digest mutation, source-time gaps, continuance and scope/window changes.
+These are source-consistency controls, not source authentication, regulatory compliance, complete
+jurisdiction/training-regime resolution, water-limit arithmetic, duty/repair lifecycle or persisted
+assessment history. BD-049.03 and independent GATE-AUTH-03 qualification remain open.
+
+## Finite joint uncertainty and decision claims
+
+`contract::uncertainty` resolves a canonical uncertainty root against an independently supplied digest,
+full claim scope, material-input/shared-latent bindings, structural-variant roster and model evidence.
+Components perturb checked nonnegative source quantities about a named anchor. Exact affine evaluation
+uses the explicitly supplied joint assignments; it never constructs a Cartesian product, assumes
+independence, or supplies uniform probability weights. Input and world ordering do not change identity.
+The bounded graph admits at most 64 components, 16 latent factors, 4096 worlds and 64 structural variants,
+subject also to the canonical codec's byte and structure budgets.
+
+`DecisionClaim::admit` requires exactly one resolved root binding the target claim's identity, complete
+physical scope and nominal anchor value. All material source ancestry, model restrictions and source
+restrictions survive zero coefficients and shared-input cancellation. Neither admitted roots nor decision
+claims have unchecked deserialization or direct serialization paths; their debug views are opaque.
+
+`project_at_cut` checks visibility before scope, numerical and time errors, then applies the existing
+complete evidence-cut guard. The authorized projection returns exact finite-set threshold-difference
+extrema and world witnesses, strict direction, equality, or opposite numeric signs. A boundary-touching
+range cannot become strict dominance. The result always reports `ConditionalOnDeclaredWorlds`;
+opposite signs do not establish paired operational feasibility. A complete, explicitly admitted joint
+law can supply exact probabilities. Unquantified, contamination and catch-all residuals retain
+`Indeterminate` and withhold those probabilities. Even an independently admitted zero-sensitivity
+reference leaves the projection `Estimated`, never an upgrade to empirical certainty.
+
+The consumer authenticates model/source evidence, complete input and variant rosters, grants, probability
+laws and zero-sensitivity proofs for the exact scope and cut. These operations do not verify those
+external proofs, certify continuum or target coverage, infer calibrated probabilities, or authorize an
+action. Root inconsistencies use FQUARRY-REF-202 (exit 3); expected-digest failures retain 234 (exit 8).
+Existing claim, cut and exact-arithmetic errors keep their codes.
+
+`tests/uncertainty.rs` states finite counterparts of the §8.7 arithmetic: threshold minima +40, -20 and
++20; shared Bernoulli negative mass 1/10 versus 1/100 under a separately admitted independent law;
+shared-input cancellation to 3 versus the independent-input range [1,5]. It also exercises missing and
+duplicate roots, scope/basis and latent mutations, residual/probability withholding, restricted cancelled
+ancestry, exact anchor binding, cut completeness, unknown knowledge time, arithmetic overflow and
+transport-order invariance. These are synthetic producer controls; full BD-006, continuous-domain
+KA-AGG-36 qualification and independent GATE-CLAIM-01 remain open.

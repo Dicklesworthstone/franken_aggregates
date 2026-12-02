@@ -146,6 +146,16 @@ pub struct CasStore {
 }
 
 impl CasStore {
+    /// Inspect a previously initialized store without creating directories or
+    /// syncing storage. A missing namespace remains an error, never a repair.
+    pub fn open_existing(root: impl AsRef<Path>, limits: StoreLimits) -> Result<Self, CasError> {
+        limits.validate()?;
+        Ok(Self {
+            backend: LocalFs::open_existing(root.as_ref())?,
+            limits,
+        })
+    }
+
     /// Create or reopen a dedicated store. Its parent directory must already exist.
     ///
     /// The caller controls this directory and its ancestors. Concurrent puts from

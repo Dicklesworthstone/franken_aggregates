@@ -44,6 +44,7 @@ fn main() -> ExitCode {
         "fetch" => cmd_fetch(&args[1..]),
         "fetch-roster" => cmd_fetch_roster(&args[1..]),
         "verify-cas" => cmd_verify_cas(&args[1..]),
+        "snapshot-read" => cmd_snapshot_read(&args[1..]),
         "check-standin" => cmd_check_standin(&args[1..]),
         "audit" => cmd_audit(&args[1..]),
         "sec-budget-probe" => cmd_sec_budget_probe(&args[1..]),
@@ -73,9 +74,12 @@ fn print_help() {
                              [--mirror-dir <dir>] [--config <toml>] [--terms-only]\n\
                              [--require-preexisting-terms]\n\
                              [--validity-start <i64> --validity-end <i64>]\n\
+                             [--vintage-tag <edition>]\n\
                              [--witness-id <id> --witness-earliest <i64> --witness-latest <i64>]\n\
                              [--reference-utc <i64>]\n\
            verify-cas        --mirror-dir <dir> --cas-uri <uri> --expected-sha256 <hex>\n\
+           snapshot-read     --mirror-dir <dir> --lane <RL> --source <id> --vintage-tag <edition>\n\
+                             --revision <u64> --snapshot-digest <hex>\n\
            check-standin     --source <id> --kind <real|synthetic|real_entity_analog|oracle_transferred>\n\
                              [--synthetic <true|false>]\n\
            audit             --manifest <toml> --mirror-dir <dir> --frozen-digest <hex> [--out <json>]\n\
@@ -432,6 +436,8 @@ fn cmd_fetch(args: &[String]) -> Result<i32, MirrorError> {
         #[serde(skip_serializing_if = "Option::is_none")]
         lane_snapshot: Option<&'a fquarry_mirror::LaneSnapshotRecord>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        lane_snapshot_digest: Option<Digest>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         refusal_code: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         refusal_message: Option<&'a str>,
@@ -444,6 +450,7 @@ fn cmd_fetch(args: &[String]) -> Result<i32, MirrorError> {
         endpoint_status: res.receipt.endpoint_status().as_str(),
         receipt: &res.receipt,
         lane_snapshot: res.lane_snapshot.as_ref(),
+        lane_snapshot_digest: res.lane_snapshot_digest,
         refusal_code: res.refusal.as_ref().map(|e| e.refusal_code.as_str()),
         refusal_message: res.refusal.as_ref().map(|e| e.message.as_str()),
     };
@@ -455,6 +462,56 @@ fn cmd_fetch(args: &[String]) -> Result<i32, MirrorError> {
     } else {
         Ok(0)
     }
+}
+
+fn cmd_snapshot_read(args: &[String]) -> Result<i32, MirrorError> {
+    let mut mirror_dir = PathBuf::from("mirror");
+    let mut lane = None;
+    let mut source = None;
+    let mut vintage = None;
+    let mut revision = None;
+    let mut digest = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--mirror-dir" => mirror_dir = PathBuf::from(next_flag_val(args, &mut i, flag)?),
+            "--lane" => lane = Some(SnapshotLane::parse(next_flag_val(args, &mut i, flag)?)?),
+            "--source" => source = Some(next_flag_val(args, &mut i, flag)?.to_string()),
+            "--vintage-tag" => vintage = Some(next_flag_val(args, &mut i, flag)?.to_string()),
+            "--revision" => {
+                revision = Some(next_flag_val(args, &mut i, flag)?.parse::<u64>().map_err(
+                    |_| MirrorError::new(RefusalCode::UsageError, "invalid --revision"),
+                )?);
+            }
+            "--snapshot-digest" => {
+                digest = Some(Digest::from_hex(next_flag_val(args, &mut i, flag)?)?);
+            }
+            _ => {
+                return Err(MirrorError::new(
+                    RefusalCode::UsageError,
+                    format!("unknown flag '{flag}' for snapshot-read"),
+                ));
+            }
+        }
+        i += 1;
+    }
+    let (Some(lane), Some(source), Some(vintage), Some(revision), Some(digest)) =
+        (lane, source, vintage, revision, digest)
+    else {
+        return Err(MirrorError::new(
+            RefusalCode::UsageError,
+            "snapshot-read requires --lane, --source, --vintage-tag, --revision and --snapshot-digest",
+        ));
+    };
+    let record = MirrorCas::new(mirror_dir)
+        .read_lane_snapshot(lane, &source, &vintage, revision, &digest)?;
+    emit_json(&serde_json::json!({
+        "snapshot_digest": digest,
+        "snapshot": record,
+        "claim_ceiling": "Capture integrity only; publication witness and prospective eligibility require independent verification.",
+    }))?;
+    Ok(0)
 }
 
 fn cmd_verify_cas(args: &[String]) -> Result<i32, MirrorError> {

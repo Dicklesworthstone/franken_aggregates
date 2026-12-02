@@ -1,7 +1,3 @@
-# Agent and operator CLI crate (WP-01/BD-002 minimal entry point; WP-07/BD-024 full surface).
-# Boundary (§34, §36.4): drivers layer -> depends strictly on `fquarry-wire` at BD-002
-# (zero `asupersync`, `fsqlite`, `franken_accounting`, or `FrankenSim` edges).
-
 [package]
 name = "fquarry-cli"
 version.workspace = true
@@ -14,9 +10,17 @@ name = "fquarry"
 path = "src/main.rs"
 
 [dependencies]
+blake3.workspace = true
+fquarry-core = { path = "../fquarry-core" }
+fquarry-ledger = { path = "../fquarry-ledger" }
 fquarry-wire = { path = "../fquarry-wire" }
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
+
+[build-dependencies]
+blake3.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
