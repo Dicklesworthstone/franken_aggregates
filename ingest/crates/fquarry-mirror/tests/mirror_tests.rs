@@ -9,12 +9,13 @@
 use fquarry_mirror::{
     AdmittedSnapshot, ArtifactOriginKind, AvailabilityBound, BanReason, Digest, EndpointStatus,
     ExecutionPrincipal, FMT_DATASRC_1, FetchOptions, HalfOpenInterval, IsolationBoundary,
-    LicenceTier, MirrorCas, MirrorConfig, MirrorFailure, MirrorOutcome, MirrorReceipt,
-    MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, ProducerAuditVerdict, RefusalCode, ResolutionMode,
-    RosterEntry, SharedSecRateLimiter, SnapshotLane, capture_terms, detect_os_username,
-    enforce_mirror_custody, enforce_no_silent_stand_in, evaluate_canary_and_schema,
-    expand_abbreviated_url, fetch_source, is_loopback_url, max_requests_in_any_window,
-    order_sec_sources_bulk_first, run_canary_predicate, run_producer_audit,
+    LaneSnapshotRecord, LicenceTier, MirrorCas, MirrorConfig, MirrorFailure, MirrorOutcome,
+    MirrorReceipt, MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, ProducerAuditVerdict, RefusalCode,
+    ResolutionMode, RosterEntry, SharedSecRateLimiter, SnapshotLane, TermsReceipt, capture_terms,
+    detect_os_username, enforce_mirror_custody, enforce_no_silent_stand_in,
+    evaluate_canary_and_schema, expand_abbreviated_url, fetch_source, is_loopback_url,
+    max_requests_in_any_window, order_sec_sources_bulk_first, run_canary_predicate,
+    run_producer_audit,
 };
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -1099,7 +1100,11 @@ fn terms_follow_the_frozen_source_and_url_across_captures() {
         fresh.admitted_snapshot().unwrap().terms_sha256,
         Digest::sha256(b"edition 2").0
     );
-    let paths: Vec<_> = server.recorded_requests().into_iter().map(|r| r.0).collect();
+    let paths: Vec<_> = server
+        .recorded_requests()
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
     assert_eq!(paths, ["/old-terms", "/data", "/new-terms", "/data"]);
     assert_eq!(audit().verdict, ProducerAuditVerdict::PassSelfVerified);
 
@@ -1108,7 +1113,8 @@ fn terms_follow_the_frozen_source_and_url_across_captures() {
         panic!("expected live source")
     };
     snap.terms_sha256 = old_digest;
-    cas.save_mirror_receipt(&fresh, &principal, &config).unwrap();
+    cas.save_mirror_receipt(&fresh, &principal, &config)
+        .unwrap();
     assert_eq!(audit().verdict, ProducerAuditVerdict::Fail);
     let mut wrong = cas.load_verified_terms_receipt("source").unwrap().unwrap();
     wrong.source_id = "unrelated".into();
@@ -1145,16 +1151,23 @@ fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
     entry.priority_group = "sec.edgar_agg".into();
     entry.archive_for_url = Some(server.url("/original"));
     entry.snapshot_lane = Some(SnapshotLane::RlAgg01);
-    let fetch = |e: &RosterEntry| fetch_source(e, &cas, &principal, &config, &FetchOptions::default());
+    let fetch =
+        |e: &RosterEntry| fetch_source(e, &cas, &principal, &config, &FetchOptions::default());
     let recovered = fetch(&entry).unwrap();
     assert!(matches!(
         recovered.receipt.outcome,
-        MirrorOutcome::Unavailable { reason: MirrorFailure::OriginalAvailable }
+        MirrorOutcome::Unavailable {
+            reason: MirrorFailure::OriginalAvailable
+        }
     ));
     assert_eq!(recovered.receipt.http_status, Some(200));
     assert_eq!(recovered.receipt.requested_url, server.url("/original"));
     assert!(recovered.lane_snapshot.is_none());
-    let paths: Vec<_> = server.recorded_requests().into_iter().map(|r| r.0).collect();
+    let paths: Vec<_> = server
+        .recorded_requests()
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
     assert_eq!(paths, ["/terms", "/original"]);
     let limiter = SharedSecRateLimiter::new(cas.state_dir()).unwrap();
     assert_eq!(limiter.inspect_state().unwrap().total_grants, 2);
@@ -1177,7 +1190,8 @@ fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
         catalog_verified_date: "2026-11-28".into(),
         sources: vec![entry],
     };
-    let frozen = MirrorRoster::from_toml_bytes(roster.to_toml_string().unwrap().as_bytes()).unwrap();
+    let frozen =
+        MirrorRoster::from_toml_bytes(roster.to_toml_string().unwrap().as_bytes()).unwrap();
     let audit = || run_producer_audit(&frozen, &cas, frozen.raw_digest);
     assert_eq!(audit().verdict, ProducerAuditVerdict::PassSelfVerified);
     let mut wrong_original = admitted.clone();
@@ -1187,11 +1201,15 @@ fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
         archive.retrieved_url = server.url("/elsewhere");
     }
     let mut legacy = admitted;
-    if let MirrorOutcome::ArchivedSubstitute { original_failure, .. } = &mut legacy.outcome {
+    if let MirrorOutcome::ArchivedSubstitute {
+        original_failure, ..
+    } = &mut legacy.outcome
+    {
         *original_failure = MirrorFailure::OtherStatus(200);
     }
     for receipt in [wrong_original, wrong_archive, legacy] {
-        cas.save_mirror_receipt(&receipt, &principal, &config).unwrap();
+        cas.save_mirror_receipt(&receipt, &principal, &config)
+            .unwrap();
         let report = audit();
         assert_eq!(report.verdict, ProducerAuditVerdict::Fail);
         assert_eq!(report.usable_vintage_numerator, 0);
@@ -1776,6 +1794,13 @@ fn test_snapshot_lanes_rl_agg_01_to_05_and_no_host_clock_bound() {
         },
     );
     routes.insert(
+        "/terms-v2".to_string(),
+        MockRoute::Ok {
+            content_type: "text/plain",
+            body: b"Revised terms".to_vec(),
+        },
+    );
+    routes.insert(
         "/lane-v1".to_string(),
         MockRoute::Ok {
             content_type: "text/plain",
@@ -1802,6 +1827,7 @@ fn test_snapshot_lanes_rl_agg_01_to_05_and_no_host_clock_bound() {
         SnapshotLane::RlAgg05,
     ];
 
+    let mut initial_capture = None;
     for lane in all_lanes {
         let src_id = format!("lane.test.{}", lane.as_str());
         let entry = base_entry(&src_id, &server.url("/lane-v1"), &server.url("/terms"));
@@ -1821,13 +1847,16 @@ fn test_snapshot_lanes_rl_agg_01_to_05_and_no_host_clock_bound() {
             snap.first_available,
             AvailabilityBound::UnknownRetrospectiveOnly
         );
+        if lane == SnapshotLane::RlAgg02 {
+            initial_capture = Some((snap, res.lane_snapshot_digest.unwrap()));
+        }
     }
 
     // Second revision on RL-AGG-02 with explicit independent witness appends rev 2 without overwriting rev 1.
     let entry_v2 = base_entry(
         "lane.test.RL-AGG-02",
         &server.url("/lane-v2"),
-        &server.url("/terms"),
+        &server.url("/terms-v2"),
     );
     let opts_v2 = FetchOptions {
         snapshot_lane: Some(SnapshotLane::RlAgg02),
@@ -1851,6 +1880,512 @@ fn test_snapshot_lanes_rl_agg_01_to_05_and_no_host_clock_bound() {
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].vintage_tag, "2026Q2-initial");
     assert_eq!(history[1].vintage_tag, "2026Q2-rev1");
+
+    // A different endpoint and new terms cannot erase the first print's receipt.
+    let (first, digest) = initial_capture.unwrap();
+    assert_ne!(first.snapshot.terms_sha256, snap2.snapshot.terms_sha256);
+    assert_eq!(
+        cas.read_lane_snapshot(
+            SnapshotLane::RlAgg02,
+            &first.source_id,
+            "2026Q2-initial",
+            1,
+            &digest
+        )
+        .unwrap(),
+        first
+    );
+    let original_receipt = cas
+        .load_mirror_receipt_by_digest(&first.source_id, &first.receipt_digest)
+        .unwrap();
+    assert_eq!(original_receipt.admitted_snapshot(), Some(&first.snapshot));
+    assert_ne!(
+        cas.load_mirror_receipt(&first.source_id).unwrap().unwrap(),
+        original_receipt
+    );
+    assert_eq!(
+        cas.read_lane_snapshot(
+            SnapshotLane::RlAgg02,
+            &first.source_id,
+            "2026Q2-rev1",
+            1,
+            &digest
+        )
+        .unwrap_err()
+        .code(),
+        "FQUARRY-REF-267"
+    );
+}
+
+struct ArchiveFixture {
+    _temp: TempDir,
+    cas: MirrorCas,
+    source: RosterEntry,
+    terms: TermsReceipt,
+    record: LaneSnapshotRecord,
+    digest: Digest,
+    principal: ExecutionPrincipal,
+    config: MirrorConfig,
+}
+
+fn archive_fixture() -> ArchiveFixture {
+    let temp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(temp.path().join("mirror"));
+    let (principal, config) = mirror_principal();
+    let mut source = base_entry(
+        "archive.source",
+        "http://127.0.0.1/data",
+        "http://127.0.0.1/terms",
+    );
+    source.snapshot_lane = Some(SnapshotLane::RlAgg03);
+    let payload = b"First publication: 98";
+    let (content, cas_uri) = cas
+        .put_bytes_verified(payload, &principal, &config)
+        .unwrap();
+    let (terms_digest, terms_uri) = cas
+        .put_bytes_verified(b"Terms", &principal, &config)
+        .unwrap();
+    let terms = TermsReceipt {
+        source_id: source.source_id.clone(),
+        terms_url: source.terms_url.clone(),
+        captured_utc: 90,
+        http_status: 200,
+        raw_bytes: 5,
+        terms_sha256: terms_digest.0,
+        cas_uri: terms_uri,
+    };
+    cas.save_terms_receipt(&terms, &principal, &config).unwrap();
+    let eval = evaluate_canary_and_schema(
+        &source.source_id,
+        &source.health_body_canary,
+        &source.dialect_id,
+        payload,
+        100,
+    )
+    .unwrap();
+    let snapshot = AdmittedSnapshot {
+        retrieved_url: source.canonical_url.clone(),
+        retrieved_utc: 100,
+        raw_bytes: payload.len() as u64,
+        content_sha256: content.0,
+        terms_sha256: terms_digest.0,
+        cas_uri,
+        canary_receipt: eval.canary_receipt,
+        schema_receipt: eval.schema_receipt,
+    };
+    let receipt = MirrorReceipt {
+        source_id: source.source_id.clone(),
+        requested_url: source.canonical_url.clone(),
+        attempted_utc: 100,
+        http_status: Some(200),
+        outcome: MirrorOutcome::Live(snapshot.clone()),
+    };
+    cas.save_mirror_receipt(&receipt, &principal, &config)
+        .unwrap();
+    let record = LaneSnapshotRecord {
+        lane: SnapshotLane::RlAgg03,
+        source_id: source.source_id.clone(),
+        vintage_tag: "initial".into(),
+        validity: HalfOpenInterval::new(0, 90).unwrap(),
+        first_available: AvailabilityBound::UnknownRetrospectiveOnly,
+        recorded_utc: 100,
+        revision_seq: 0,
+        snapshot,
+        receipt_digest: receipt.receipt_digest().unwrap(),
+    };
+    let (record, digest) = cas
+        .append_lane_snapshot(record, &source, &terms, &principal, &config)
+        .unwrap();
+    ArchiveFixture {
+        _temp: temp,
+        cas,
+        source,
+        terms,
+        record,
+        digest,
+        principal,
+        config,
+    }
+}
+
+#[test]
+fn archived_snapshots_reject_tampered_metadata_receipts_payloads_and_terms() {
+    for part in ["metadata", "receipt", "payload", "terms"] {
+        let fixture = archive_fixture();
+        let target = match part {
+            "metadata" => fixture.digest,
+            "receipt" => fixture.record.receipt_digest,
+            "payload" => Digest(fixture.record.snapshot.content_sha256),
+            "terms" => Digest(fixture.record.snapshot.terms_sha256),
+            _ => unreachable!(),
+        };
+        let (path, _) = fixture
+            .cas
+            .path_for_uri(&MirrorCas::uri_for_digest(&target))
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        fs::write(&path, bytes).unwrap();
+        let error = fixture
+            .cas
+            .read_lane_snapshot(
+                fixture.record.lane,
+                &fixture.record.source_id,
+                "initial",
+                1,
+                &fixture.digest,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code),
+            ("FQUARRY-REF-267", 8),
+            "{part}"
+        );
+        assert!(
+            fixture
+                .cas
+                .list_lane_snapshots(fixture.record.lane, &fixture.record.source_id)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn archived_snapshots_bind_identity_vintage_source_and_time_semantics() {
+    let fixture = archive_fixture();
+    for mutation in [
+        "source",
+        "lane",
+        "validity",
+        "bounds",
+        "receipt",
+        "capture_time",
+        "source_url",
+        "terms_url",
+    ] {
+        let mut record = fixture.record.clone();
+        let mut source = fixture.source.clone();
+        match mutation {
+            "source" => record.source_id = "other.source".into(),
+            "lane" => record.lane = SnapshotLane::RlAgg02,
+            "validity" => record.validity.end_utc = record.validity.start_utc,
+            "bounds" => {
+                record.first_available = AvailabilityBound::Witnessed {
+                    earliest_utc: 101,
+                    latest_utc: 99,
+                    witness_id: "fixture-witness".into(),
+                }
+            }
+            "receipt" => record.receipt_digest = Digest::sha256(b"unavailable receipt"),
+            "capture_time" => record.recorded_utc = 101,
+            "source_url" => source.canonical_url = "http://127.0.0.1/other".into(),
+            "terms_url" => source.terms_url = "http://127.0.0.1/other-terms".into(),
+            _ => unreachable!(),
+        }
+        let error = fixture
+            .cas
+            .append_lane_snapshot(
+                record,
+                &source,
+                &fixture.terms,
+                &fixture.principal,
+                &fixture.config,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code),
+            ("FQUARRY-REF-267", 8),
+            "{mutation}"
+        );
+    }
+    assert_eq!(
+        fixture
+            .cas
+            .list_lane_snapshots(fixture.record.lane, &fixture.record.source_id)
+            .unwrap(),
+        vec![fixture.record.clone()]
+    );
+    assert!(
+        fixture
+            .cas
+            .read_lane_snapshot(
+                SnapshotLane::RlAgg01,
+                &fixture.record.source_id,
+                "initial",
+                1,
+                &fixture.digest,
+            )
+            .is_err()
+    );
+    assert!(
+        fixture
+            .cas
+            .read_lane_snapshot(
+                fixture.record.lane,
+                "other.source",
+                "initial",
+                1,
+                &fixture.digest,
+            )
+            .is_err()
+    );
+    assert!(
+        fixture
+            .cas
+            .read_lane_snapshot(
+                fixture.record.lane,
+                &fixture.record.source_id,
+                "revision",
+                1,
+                &fixture.digest,
+            )
+            .is_err()
+    );
+    assert!(
+        fixture
+            .cas
+            .read_lane_snapshot(
+                fixture.record.lane,
+                &fixture.record.source_id,
+                "initial",
+                2,
+                &fixture.digest,
+            )
+            .is_err()
+    );
+
+    // A concurrent refresh may replace the latest terms while a prior fetch is
+    // still in flight. Its original terms remain the archive's inputs.
+    let (new_terms_digest, new_terms_uri) = fixture
+        .cas
+        .put_bytes_verified(b"Changed terms", &fixture.principal, &fixture.config)
+        .unwrap();
+    let refreshed_terms = TermsReceipt {
+        terms_url: "http://127.0.0.1/terms-new".into(),
+        raw_bytes: 13,
+        terms_sha256: new_terms_digest.0,
+        cas_uri: new_terms_uri,
+        ..fixture.terms.clone()
+    };
+    fixture
+        .cas
+        .save_terms_receipt(&refreshed_terms, &fixture.principal, &fixture.config)
+        .unwrap();
+    let (delayed, digest) = fixture
+        .cas
+        .append_lane_snapshot(
+            fixture.record.clone(),
+            &fixture.source,
+            &fixture.terms,
+            &fixture.principal,
+            &fixture.config,
+        )
+        .unwrap();
+    assert_eq!(delayed.revision_seq, 2);
+    assert_eq!(
+        fixture
+            .cas
+            .read_lane_snapshot(delayed.lane, &delayed.source_id, "initial", 2, &digest,)
+            .unwrap(),
+        delayed
+    );
+}
+
+#[test]
+fn lane_revision_allocation_isolated_from_source_ids_containing_rev() {
+    let server = LoopbackServer::start(BTreeMap::from([
+        (
+            "/terms".into(),
+            MockRoute::Ok {
+                content_type: "text/plain",
+                body: b"Fixture terms".to_vec(),
+            },
+        ),
+        (
+            "/payload".into(),
+            MockRoute::Ok {
+                content_type: "text/plain",
+                body: b"Fixture publication".to_vec(),
+            },
+        ),
+    ]));
+    let temp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(temp.path().join("mirror"));
+    let (principal, config) = mirror_principal();
+    let lane = SnapshotLane::RlAgg03;
+    let options = FetchOptions {
+        snapshot_lane: Some(lane),
+        vintage_tag: Some("initial".into()),
+        reference_utc_override: Some(100),
+        ..FetchOptions::default()
+    };
+    for (source_id, expected_revision) in [
+        ("prefix_rev10", 1),
+        ("prefix", 1),
+        ("prefix_rev10", 2),
+        ("prefix", 2),
+    ] {
+        let source = base_entry(source_id, &server.url("/payload"), &server.url("/terms"));
+        let result = fetch_source(&source, &cas, &principal, &config, &options).unwrap();
+        let record = result.lane_snapshot.unwrap();
+        let digest = result.lane_snapshot_digest.unwrap();
+        assert_eq!(record.revision_seq, expected_revision, "{source_id}");
+        assert_eq!(
+            cas.read_lane_snapshot(lane, source_id, "initial", expected_revision, &digest)
+                .unwrap(),
+            record,
+        );
+    }
+    for source_id in ["prefix", "prefix_rev10"] {
+        let records = cas.list_lane_snapshots(lane, source_id).unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.revision_seq)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(records.iter().all(|record| record.source_id == source_id));
+    }
+}
+
+#[test]
+fn concurrent_snapshot_appends_preserve_every_complete_revision() {
+    let fixture = archive_fixture();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    thread::scope(|scope| {
+        for _ in 0..8 {
+            let fixture = &fixture;
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                fixture
+                    .cas
+                    .append_lane_snapshot(
+                        fixture.record.clone(),
+                        &fixture.source,
+                        &fixture.terms,
+                        &fixture.principal,
+                        &fixture.config,
+                    )
+                    .unwrap();
+            });
+        }
+    });
+    let records = fixture
+        .cas
+        .list_lane_snapshots(fixture.record.lane, &fixture.record.source_id)
+        .unwrap();
+    assert_eq!(records.len(), 9);
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.revision_seq)
+            .collect::<Vec<_>>(),
+        (1..=9).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn legacy_lane_records_are_preserved_without_silent_verification() {
+    let fixture = archive_fixture();
+    let mut legacy = fixture.record.clone();
+    legacy.revision_seq = 2;
+    let path = fixture
+        .cas
+        .root()
+        .join("lanes/RL-AGG-03/archive.source_rev0002.json");
+    let original_bytes = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&path, &original_bytes).unwrap();
+    assert_eq!(
+        fixture
+            .cas
+            .list_lane_snapshots(fixture.record.lane, &fixture.record.source_id)
+            .unwrap_err()
+            .code(),
+        "FQUARRY-REF-267"
+    );
+    let (new, _) = fixture
+        .cas
+        .append_lane_snapshot(
+            fixture.record.clone(),
+            &fixture.source,
+            &fixture.terms,
+            &fixture.principal,
+            &fixture.config,
+        )
+        .unwrap();
+    assert_eq!(new.revision_seq, 3);
+    assert_eq!(fs::read(path).unwrap(), original_bytes);
+    assert_eq!(
+        fixture
+            .cas
+            .read_lane_snapshot(
+                fixture.record.lane,
+                &fixture.record.source_id,
+                "initial",
+                1,
+                &fixture.digest,
+            )
+            .unwrap(),
+        fixture.record
+    );
+}
+
+#[test]
+fn refreshing_legacy_latest_receipt_preserves_its_exact_digest() {
+    let fixture = archive_fixture();
+    let mut old = fixture
+        .cas
+        .load_mirror_receipt("archive.source")
+        .unwrap()
+        .unwrap();
+    old.source_id = "legacy.source".into();
+    let old_digest = old.receipt_digest().unwrap();
+    fs::write(
+        fixture.cas.mirror_receipt_path(&old.source_id),
+        serde_json::to_vec_pretty(&old).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .cas
+            .load_mirror_receipt_by_digest(&old.source_id, &old_digest)
+            .is_err()
+    );
+    let newer = MirrorReceipt {
+        source_id: old.source_id.clone(),
+        requested_url: old.requested_url.clone(),
+        attempted_utc: 200,
+        http_status: Some(404),
+        outcome: MirrorOutcome::Unavailable {
+            reason: MirrorFailure::NotFound,
+        },
+    };
+    fixture
+        .cas
+        .save_mirror_receipt(&newer, &fixture.principal, &fixture.config)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .cas
+            .load_mirror_receipt_by_digest(&old.source_id, &old_digest)
+            .unwrap(),
+        old
+    );
+    assert_eq!(
+        fixture
+            .cas
+            .load_mirror_receipt(&old.source_id)
+            .unwrap()
+            .unwrap(),
+        newer
+    );
 }
 
 #[test]
@@ -2315,6 +2850,49 @@ fn test_cli_subcommands_and_e2e_flag_contracts() {
     assert_eq!(code, 0);
     assert_eq!(lane_val["endpoint_status"], "Live");
     assert_eq!(lane_val["lane_snapshot"]["lane"], "RL-AGG-05");
+
+    let snapshot_digest = lane_val["lane_snapshot_digest"].as_str().unwrap();
+    let vintage = lane_val["lane_snapshot"]["vintage_tag"].as_str().unwrap();
+    let (code, replay) = run_cli(
+        &[
+            "snapshot-read",
+            "--mirror-dir",
+            mirror_s,
+            "--lane",
+            "RL-AGG-05",
+            "--source",
+            "cli.lane",
+            "--vintage-tag",
+            vintage,
+            "--revision",
+            "1",
+            "--snapshot-digest",
+            snapshot_digest,
+        ],
+        false,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(replay["snapshot"], lane_val["lane_snapshot"]);
+    let (code, wrong_vintage) = run_cli(
+        &[
+            "snapshot-read",
+            "--mirror-dir",
+            mirror_s,
+            "--lane",
+            "RL-AGG-05",
+            "--source",
+            "cli.lane",
+            "--vintage-tag",
+            "different-print",
+            "--revision",
+            "1",
+            "--snapshot-digest",
+            snapshot_digest,
+        ],
+        false,
+    );
+    assert_eq!(code, 8);
+    assert_eq!(wrong_vintage["refusal_code"], "FQUARRY-REF-267");
 
     // 5. fetch soft-200 error -> exit 5, FQUARRY-REF-255, Unavailable receipt persisted
     let (code, _) = run_cli(

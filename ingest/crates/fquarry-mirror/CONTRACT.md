@@ -42,9 +42,17 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
 
 - Content-addressed raw payload and terms blobs under `mirror/cas/sha256/<aa>/<sha256>`
   written atomically (`write temp -> fsync -> rename -> chmod 0440`) with write-then-verify.
-- One `MirrorReceipt` JSON per attempted roster entry under `mirror/receipts/<source_id>.json`.
+- Every `MirrorReceipt` in immutable SHA-256 CAS at its `receipt_digest`, with the latest-source view
+  under `mirror/receipts/<source_id>.json`. Refresh preserves the previous latest receipt, including an
+  existing legacy receipt, before replacing that view.
 - One `TermsReceipt` JSON per source under `mirror/terms/<source_id>.json`.
-- Non-overwriting `LaneSnapshotRecord` revisions under `mirror/lanes/<RL>/<source_id>_rev<NNNN>.json`.
+- Non-overwriting lane archives under
+  `mirror/lanes/<RL>/<source_id>_rev<NNNN>_<archive_digest>.json`. The versioned archive binds the
+  `LaneSnapshotRecord`, the source contract at capture and that capture's `TermsReceipt`. The record
+  retains its original receipt digest; later endpoint or terms changes cannot retarget it.
+- `fetch` emits `lane_snapshot_digest` for a captured lane. The operator can replay that exact capture with
+  `fquarry-mirror snapshot-read --mirror-dir <dir> --lane <RL> --source <id> --vintage-tag <edition>
+  --revision <N> --snapshot-digest <digest>`. No latest-vintage or live-URL fallback exists.
 - `ProducerAuditReport` JSON reporting attempt coverage and usable-vintage coverage separately
   under `ProducerAuditVerdict::PassSelfVerified` or `Fail`.
 
@@ -75,6 +83,14 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
 5. **No host-clock availability bounds (`ADR-DATA-07`, `INV-P4`):** Unwitnessed captures
    record `AvailabilityBound::UnknownRetrospectiveOnly`; host wall-clock time never stands in
    for an availability bound.
+   Archive reads check the complete archive digest, source/lane/vintage/revision identity, validity and
+   witness-bound structure, exact original receipt, capture times, source and terms URLs, raw byte lengths,
+   payload and terms hashes, and the frozen canary/schema. They preserve unknown availability. These
+   integrity checks do not authenticate a publication witness or establish forecast eligibility.
+   Revision allocation is serialized per source and lane; only a complete CAS object is published.
+   The writer uses the terms receipt captured by that fetch, even if a concurrent refresh changes the
+   latest terms view. A full-history read refuses missing, duplicate or legacy unbound revisions.
+   Legacy bytes remain intact; no read manufactures a missing frozen archive or substitutes a newer capture.
 6. **Zero invented URLs (App. E.1, §38.8):** Pattern-built or unreceipted freeze-time URLs
    are refused by the strict roster loader; `sc.scdot_qpl2`, `ia.dot_t203`, and `atri.costs`
    are absent from `registries/m0_week1_mirror.toml`.

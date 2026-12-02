@@ -1,16 +1,34 @@
 //! Content-addressed raw mirror store (`mirror/`), write-then-verify atomic writes,
 //! and strict SHA-256 readback verification (`INV-DATA-3`, `FQUARRY-REF-267`).
 
+use crate::canary::evaluate_canary_and_schema;
 use crate::custody::{ExecutionPrincipal, MirrorConfig, enforce_mirror_custody};
+use crate::roster::RosterEntry;
 use crate::types::{
-    Digest, LaneSnapshotRecord, MirrorError, MirrorReceipt, RefusalCode, SnapshotLane, TermsReceipt,
+    AvailabilityBound, Digest, EndpointStatus, LaneSnapshotRecord, MirrorError, MirrorFailure,
+    MirrorOutcome, MirrorReceipt, RefusalCode, SnapshotLane, TermsReceipt,
 };
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const LANE_ARCHIVE_SCHEMA: &str = "fquarry.mirror_lane_archive.v1";
+
+/// Bind the source contract and terms that held at capture, even after either changes.
+/// The archive digest also covers the lane, vintage and all supplied time bounds.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneArchive {
+    schema: String,
+    record: LaneSnapshotRecord,
+    source: RosterEntry,
+    terms: TermsReceipt,
+}
 
 fn next_tmp_suffix() -> String {
     let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -281,7 +299,9 @@ impl MirrorCas {
         Ok(Some(receipt))
     }
 
-    /// Persist a `MirrorReceipt` atomically under `<root>/receipts/<sanitized_source_id>.json`.
+    /// Archive each receipt under its digest before replacing the latest-source view.
+    /// An existing legacy latest receipt is retained too; preserving its canonical
+    /// encoding does not prove chronology or reconstruct missing capture history.
     pub fn save_mirror_receipt(
         &self,
         receipt: &MirrorReceipt,
@@ -289,6 +309,10 @@ impl MirrorCas {
         config: &MirrorConfig,
     ) -> Result<PathBuf, MirrorError> {
         self.ensure_dirs(principal, config)?;
+        if let Some(previous) = self.load_mirror_receipt(&receipt.source_id)? {
+            self.archive_mirror_receipt(&previous, principal, config)?;
+        }
+        self.archive_mirror_receipt(receipt, principal, config)?;
         let path = self.mirror_receipt_path(&receipt.source_id);
         let bytes = serde_json::to_vec_pretty(receipt).map_err(|e| {
             MirrorError::new(
@@ -298,6 +322,35 @@ impl MirrorCas {
         })?;
         atomic_write_json(&path, &bytes)?;
         Ok(path)
+    }
+
+    fn archive_mirror_receipt(
+        &self,
+        receipt: &MirrorReceipt,
+        principal: &ExecutionPrincipal,
+        config: &MirrorConfig,
+    ) -> Result<(), MirrorError> {
+        let bytes =
+            serde_json::to_vec(receipt).map_err(|e| integrity(format!("receipt encoding: {e}")))?;
+        self.put_bytes_verified(&bytes, principal, config)?;
+        Ok(())
+    }
+
+    /// Read the exact capture receipt. Never substitute the current source receipt.
+    pub fn load_mirror_receipt_by_digest(
+        &self,
+        source_id: &str,
+        digest: &Digest,
+    ) -> Result<MirrorReceipt, MirrorError> {
+        let bytes = self.read_verified(&Self::uri_for_digest(digest), digest)?;
+        let receipt: MirrorReceipt = serde_json::from_slice(&bytes)
+            .map_err(|e| integrity(format!("archived receipt encoding: {e}")))?;
+        if receipt.source_id != source_id || receipt.receipt_digest()? != *digest {
+            return Err(integrity(
+                "archived receipt source or canonical digest mismatch",
+            ));
+        }
+        Ok(receipt)
     }
 
     /// Load a persisted `MirrorReceipt` for `source_id`.
@@ -330,16 +383,19 @@ impl MirrorCas {
         Ok(Some(receipt))
     }
 
-    /// Append a non-overwriting bitemporal snapshot-lane record (`ADR-DATA-07`).
-    /// Never overwrites earlier vintages: allocates the next monotonic `revision_seq` under
-    /// `<root>/lanes/<RL>/<sanitized_source_id>_rev<NNNN>.json`.
+    /// Append an immutable capture with the source and terms used by that fetch.
+    /// The source lock serializes revision allocation. Linking a complete CAS object
+    /// publishes no partial JSON; mutable latest-source views are never read here.
     pub fn append_lane_snapshot(
         &self,
         mut record: LaneSnapshotRecord,
+        source: &RosterEntry,
+        terms: &TermsReceipt,
         principal: &ExecutionPrincipal,
         config: &MirrorConfig,
-    ) -> Result<(LaneSnapshotRecord, PathBuf), MirrorError> {
+    ) -> Result<(LaneSnapshotRecord, Digest), MirrorError> {
         self.ensure_dirs(principal, config)?;
+        validate_source_key(&record.source_id)?;
         let lane_dir = self.lanes_dir().join(record.lane.as_str());
         fs::create_dir_all(&lane_dir).map_err(|e| {
             MirrorError::new(
@@ -348,94 +404,242 @@ impl MirrorCas {
             )
         })?;
         set_dir_mode_restricted(&lane_dir);
-
-        let safe_id = sanitize_source_id(&record.source_id);
-        let mut next_seq: u64 = 1;
-        loop {
-            let candidate = lane_dir.join(format!("{safe_id}_rev{next_seq:04}.json"));
-            if !candidate.exists() {
-                record.revision_seq = next_seq;
-                let bytes = serde_json::to_vec_pretty(&record).map_err(|e| {
-                    MirrorError::new(
-                        RefusalCode::CasIntegrityFailed,
-                        format!("failed to serialize LaneSnapshotRecord: {e}"),
-                    )
-                })?;
-                // Use create_new so an existing vintage can never be clobbered.
-                let mut f = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&candidate)
-                    .map_err(|e| {
-                        MirrorError::new(
-                            RefusalCode::EndpointOrCanaryUnavailable,
-                            format!(
-                                "failed to create lane snapshot '{}': {e}",
-                                candidate.display()
-                            ),
-                        )
-                    })?;
-                f.write_all(&bytes).map_err(|e| {
-                    MirrorError::new(
-                        RefusalCode::EndpointOrCanaryUnavailable,
-                        format!("failed to write lane snapshot: {e}"),
-                    )
-                })?;
-                f.sync_all().map_err(|e| {
-                    MirrorError::new(
-                        RefusalCode::EndpointOrCanaryUnavailable,
-                        format!("failed to fsync lane snapshot: {e}"),
-                    )
-                })?;
-                return Ok((record, candidate));
+        let lock_path = self.state_dir().join(format!(
+            "{}-{}.lock",
+            record.lane.as_str(),
+            record.source_id
+        ));
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)
+            .map_err(|e| integrity(format!("open lane lock: {e}")))?;
+        lock.lock_exclusive()
+            .map_err(|e| integrity(format!("lock lane: {e}")))?;
+        let mut last_seq = 0;
+        for entry in fs::read_dir(&lane_dir).map_err(|e| integrity(format!("scan lane: {e}")))? {
+            let entry = entry.map_err(|e| integrity(format!("read lane entry: {e}")))?;
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| integrity("invalid lane filename"))?;
+            if let Some(suffix) = lane_revision_suffix(name, &record.source_id) {
+                // Legacy records keep their occupied revision. Reading them never
+                // manufactures the missing frozen source/time commitment.
+                let revision = suffix
+                    .split('_')
+                    .next()
+                    .unwrap_or("")
+                    .parse::<u64>()
+                    .map_err(|_| integrity("invalid lane revision filename"))?;
+                last_seq = last_seq.max(revision);
             }
-            next_seq = next_seq.saturating_add(1);
         }
+        record.revision_seq = last_seq
+            .checked_add(1)
+            .ok_or_else(|| integrity("lane revision exhausted"))?;
+        let archive = LaneArchive {
+            schema: LANE_ARCHIVE_SCHEMA.to_string(),
+            record,
+            source: source.clone(),
+            terms: terms.clone(),
+        };
+        self.verify_lane_archive(&archive)?;
+        let bytes =
+            serde_json::to_vec(&archive).map_err(|e| integrity(format!("lane encoding: {e}")))?;
+        let (digest, uri) = self.put_bytes_verified(&bytes, principal, config)?;
+        let (blob_path, _) = self.path_for_uri(&uri)?;
+        let candidate = lane_dir.join(format!(
+            "{}_rev{:04}_{}.json",
+            archive.record.source_id, archive.record.revision_seq, digest
+        ));
+        fs::hard_link(blob_path, &candidate)
+            .map_err(|e| integrity(format!("publish lane: {e}")))?;
+        fs::File::open(&lane_dir)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| integrity(format!("sync lane: {e}")))?;
+        Ok((archive.record, digest))
     }
 
-    /// List all archived revisions for `(lane, source_id)` in revision order.
+    /// Verify every archived revision in order. Missing, duplicate and legacy
+    /// unbound revisions make the history incomplete; no later capture replaces one.
     pub fn list_lane_snapshots(
         &self,
         lane: SnapshotLane,
         source_id: &str,
     ) -> Result<Vec<LaneSnapshotRecord>, MirrorError> {
+        validate_source_key(source_id)?;
         let lane_dir = self.lanes_dir().join(lane.as_str());
         if !lane_dir.exists() {
             return Ok(Vec::new());
         }
-        let prefix = format!("{}_rev", sanitize_source_id(source_id));
         let mut entries = Vec::new();
-        for dir_entry in fs::read_dir(&lane_dir).map_err(|e| {
-            MirrorError::new(
-                RefusalCode::CasIntegrityFailed,
-                format!("failed to scan lane dir '{}': {e}", lane_dir.display()),
-            )
-        })? {
-            let dir_entry = dir_entry.map_err(|e| {
-                MirrorError::new(
-                    RefusalCode::CasIntegrityFailed,
-                    format!("failed to read lane entry: {e}"),
-                )
-            })?;
+        for dir_entry in fs::read_dir(&lane_dir)
+            .map_err(|e| integrity(format!("scan lane '{}': {e}", lane_dir.display())))?
+        {
+            let dir_entry = dir_entry.map_err(|e| integrity(format!("read lane entry: {e}")))?;
             let fname = dir_entry.file_name().to_string_lossy().to_string();
-            if fname.starts_with(&prefix) && fname.ends_with(".json") {
-                let raw = fs::read(dir_entry.path()).map_err(|e| {
-                    MirrorError::new(
-                        RefusalCode::CasIntegrityFailed,
-                        format!("failed to read lane snapshot '{}': {e}", fname),
-                    )
-                })?;
-                let rec: LaneSnapshotRecord = serde_json::from_slice(&raw).map_err(|e| {
-                    MirrorError::new(
-                        RefusalCode::CasIntegrityFailed,
-                        format!("corrupt lane snapshot '{}': {e}", fname),
-                    )
-                })?;
-                entries.push(rec);
+            if let Some(suffix) = lane_revision_suffix(&fname, source_id) {
+                let (revision, hex) = suffix
+                    .split_once('_')
+                    .ok_or_else(|| integrity("legacy lane record has no frozen archive digest"))?;
+                let revision = revision
+                    .parse::<u64>()
+                    .map_err(|_| integrity("invalid lane revision"))?;
+                let digest = Digest::from_hex(hex)?;
+                entries.push(self.read_lane_archive(lane, source_id, revision, &digest)?);
             }
         }
         entries.sort_by_key(|r| r.revision_seq);
+        for (index, record) in entries.iter().enumerate() {
+            if record.revision_seq != index as u64 + 1 {
+                return Err(integrity(
+                    "missing or duplicate lane revision; history is incomplete",
+                ));
+            }
+        }
         Ok(entries)
+    }
+
+    /// Read a named vintage and capture, pinned by the digest returned at capture.
+    /// Integrity verification does not authenticate a publication witness or award
+    /// prospective eligibility. Unknown availability remains retrospective only.
+    pub fn read_lane_snapshot(
+        &self,
+        lane: SnapshotLane,
+        source_id: &str,
+        vintage_tag: &str,
+        revision: u64,
+        digest: &Digest,
+    ) -> Result<LaneSnapshotRecord, MirrorError> {
+        let record = self.read_lane_archive(lane, source_id, revision, digest)?;
+        if record.vintage_tag != vintage_tag {
+            return Err(integrity(
+                "archive does not match the requested outcome vintage",
+            ));
+        }
+        Ok(record)
+    }
+
+    fn read_lane_archive(
+        &self,
+        lane: SnapshotLane,
+        source_id: &str,
+        revision: u64,
+        digest: &Digest,
+    ) -> Result<LaneSnapshotRecord, MirrorError> {
+        validate_source_key(source_id)?;
+        let path = self
+            .lanes_dir()
+            .join(lane.as_str())
+            .join(format!("{source_id}_rev{revision:04}_{digest}.json"));
+        let raw =
+            fs::read(&path).map_err(|e| integrity(format!("read pinned lane archive: {e}")))?;
+        if Digest::sha256(&raw) != *digest {
+            return Err(integrity("lane archive digest mismatch"));
+        }
+        self.read_verified(&Self::uri_for_digest(digest), digest)?;
+        let archive: LaneArchive = serde_json::from_slice(&raw)
+            .map_err(|e| integrity(format!("invalid lane archive: {e}")))?;
+        if archive.record.source_id != source_id
+            || archive.record.lane != lane
+            || archive.record.revision_seq != revision
+        {
+            return Err(integrity("lane archive source, lane or revision mismatch"));
+        }
+        self.verify_lane_archive(&archive)?;
+        Ok(archive.record)
+    }
+
+    fn verify_lane_archive(&self, archive: &LaneArchive) -> Result<(), MirrorError> {
+        let record = &archive.record;
+        let source = &archive.source;
+        let snapshot = &record.snapshot;
+        let terms = &archive.terms;
+        if archive.schema != LANE_ARCHIVE_SCHEMA
+            || record.revision_seq == 0
+            || record.source_id != source.source_id
+            || record.vintage_tag.trim().is_empty()
+            || record.validity.start_utc >= record.validity.end_utc
+            || source.snapshot_lane.is_some_and(|lane| lane != record.lane)
+        {
+            return Err(integrity(
+                "invalid frozen lane identity, vintage or validity interval",
+            ));
+        }
+        if let AvailabilityBound::Witnessed {
+            earliest_utc,
+            latest_utc,
+            witness_id,
+        } = &record.first_available
+            && (earliest_utc > latest_utc || witness_id.trim().is_empty())
+        {
+            return Err(integrity("invalid frozen publication witness bounds"));
+        }
+        let receipt =
+            self.load_mirror_receipt_by_digest(&record.source_id, &record.receipt_digest)?;
+        let route_matches = match &receipt.outcome {
+            MirrorOutcome::Live(_) => {
+                source.expected_status != EndpointStatus::ArchivedSubstitute
+                    && receipt.requested_url == source.canonical_url
+            }
+            MirrorOutcome::ArchivedSubstitute {
+                original_failure, ..
+            } => {
+                source.expected_status == EndpointStatus::ArchivedSubstitute
+                    && source.archive_for_url.as_deref() == Some(receipt.requested_url.as_str())
+                    && !matches!(
+                        original_failure,
+                        MirrorFailure::OtherStatus(200)
+                            | MirrorFailure::OriginalAvailable
+                            | MirrorFailure::TermsUnverified
+                    )
+            }
+            MirrorOutcome::Unavailable { .. } => false,
+        };
+        if !route_matches
+            || receipt.http_status != Some(200)
+            || receipt.admitted_snapshot() != Some(snapshot)
+            || snapshot.retrieved_url != source.canonical_url
+            || record.recorded_utc != receipt.attempted_utc
+            || snapshot.retrieved_utc != receipt.attempted_utc
+        {
+            return Err(integrity(
+                "lane snapshot differs from its exact capture receipt and source",
+            ));
+        }
+        if terms.source_id != record.source_id
+            || terms.terms_url != source.terms_url
+            || terms.http_status != 200
+            || terms.raw_bytes == 0
+            || terms.terms_sha256 != snapshot.terms_sha256
+        {
+            return Err(integrity(
+                "lane terms differ from the frozen source and capture",
+            ));
+        }
+        let payload = self.read_verified(&snapshot.cas_uri, &Digest(snapshot.content_sha256))?;
+        let terms_bytes = self.read_verified(&terms.cas_uri, &Digest(terms.terms_sha256))?;
+        if payload.len() as u64 != snapshot.raw_bytes || terms_bytes.len() as u64 != terms.raw_bytes
+        {
+            return Err(integrity("archived payload or terms byte length mismatch"));
+        }
+        let evaluation = evaluate_canary_and_schema(
+            &source.source_id,
+            &source.health_body_canary,
+            &source.dialect_id,
+            &payload,
+            snapshot.retrieved_utc,
+        )
+        .map_err(|e| integrity(format!("archived canary/schema failed: {}", e.message)))?;
+        if evaluation.canary_receipt != snapshot.canary_receipt
+            || evaluation.schema_receipt != snapshot.schema_receipt
+        {
+            return Err(integrity("archived canary/schema receipt mismatch"));
+        }
+        Ok(())
     }
 
     pub fn terms_receipt_path(&self, source_id: &str) -> PathBuf {
@@ -447,6 +651,26 @@ impl MirrorCas {
         self.receipts_dir()
             .join(format!("{}.json", sanitize_source_id(source_id)))
     }
+}
+
+fn integrity(message: impl Into<String>) -> MirrorError {
+    MirrorError::new(RefusalCode::CasIntegrityFailed, message)
+}
+
+/// Source IDs can contain `_rev`; only the final separator starts the revision.
+/// Match the entire source ID so `source_rev10` never occupies `source`'s history.
+fn lane_revision_suffix<'a>(filename: &'a str, source_id: &str) -> Option<&'a str> {
+    let (file_source, revision) = filename.strip_suffix(".json")?.rsplit_once("_rev")?;
+    (file_source == source_id).then_some(revision)
+}
+
+fn validate_source_key(source_id: &str) -> Result<(), MirrorError> {
+    if source_id.is_empty() || source_id != sanitize_source_id(source_id) {
+        return Err(integrity(
+            "source id cannot be represented without a filename collision",
+        ));
+    }
+    Ok(())
 }
 
 fn sanitize_source_id(source_id: &str) -> String {
