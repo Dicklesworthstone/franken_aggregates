@@ -1,0 +1,40 @@
+{
+  "schema": "fquarry.gate_cap_01.oracle_outputs.v1",
+  "gate": "GATE-CAP-01",
+  "milestone": "M0",
+  "derivation_rule": "ADR-VERIFY-04 / ADR-VERIFY-06 IndependenceClaim::Implementation; recorded from isolated python3 -I copies outside the Brenner tree",
+  "oracles": [
+    {
+      "id": "b8-money-checks-py-dcf",
+      "source_path": "planning/brenner/deliverables/scripts/b8_money_checks.py",
+      "script_lines": "141-148, 167-183",
+      "script_blake3": "0dfd2cefaf03011ddfa2c7a5f0de2574e038068ce0b77aae542a79065f2a5a76",
+      "full_stdout_blake3": "94170edeb351befbc9ca1cae550b5506e324c6e2f2e249f2d433c7cd621231f3",
+      "dcf_line": "DCF (USD M) 104.07 | 109.85 | 114.07\n",
+      "dcf_line_blake3": "4129b6d3a233e7c84e3c70331c2b029032e4eca87ccf84524dc9f427f93511cf",
+      "capital_options_line": "CAPITAL OPTIONS (USD M) 0.00 | 3.54 | 0.88 | 0.08 | 2.75 | 2.77\n",
+      "capital_options_line_blake3": "c4399fb307b84d63a06b7e9f5ece02572a0ba6d0212d5cb00b47886c6fc17869",
+      "expansion_vs_rail_line": "EXPANSION VS RAIL (USD M) 0.77\n",
+      "expansion_vs_rail_line_blake3": "4557cce804f327f1683f77e2fa70c7bf49701e9162e6794ff694cd207700665a",
+      "notes": [
+        "DCF (USD M) prints E020 DCF ($104.07M), Land variant ($109.85M), and labelled day-zero omission mutation diagnostic ($114.07M; ADJ-X2-3).",
+        "CAPITAL OPTIONS (USD M) prints raw 10% NPV across unequal horizons (Expand 6yr $3.54M, Terminal 5yr $2.75M, Rail yard 7yr $2.77M); ranking without common service/closure/repeatability basis refuses FQUARRY-REF-440 (exit 4) per X7 §2.4 and ADJ-X7-6."
+      ]
+    },
+    {
+      "id": "x7-agy2-b8-audit-s2-5-capital-options",
+      "source_path": "planning/brenner/deliverables/scripts/x7_agy2_b8_audit.py",
+      "script_lines": "297-325",
+      "script_blake3": "5ca18003ac5e08b4a753acc6659d9ba6571a80070e7c5a4d0a15e97ab3297694",
+      "capital_options_block_blake3": "7de97fb81a0e335dc4f94b27f1b01256cd99817685155199a5240bb867a5df3b",
+      "lines": [
+        "CAPITAL OPTIONS unequal-life check:",
+        "  Expand (Y6)      NPV=$ +3.54M  EAA=$+0.812M/yr  NPV/Capex=+0.295",
+        "  Acquire (Y5)     NPV=$ +0.88M  EAA=$+0.233M/yr  NPV/Capex=+0.044",
+        "  Terminal (Y5)    NPV=$ +2.75M  EAA=$+0.726M/yr  NPV/Capex=+0.344",
+        "  Rail yard (Y7)   NPV=$ +2.77M  EAA=$+0.569M/yr  NPV/Capex=+0.185",
+        "  Greenfield (Y8)  E[NPV]=$ +0.08M (succ=+2.14, fail=-3.00)  EAA=$+0.016M/yr"
+      ]
+    }
+  ]
+}

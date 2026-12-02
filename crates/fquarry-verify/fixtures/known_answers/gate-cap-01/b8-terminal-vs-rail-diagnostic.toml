@@ -1,0 +1,100 @@
+schema = "fquarry.gate_cap_01.fixture.v1"
+case_id = "B8-TERMINAL-VS-RAIL-DIAGNOSTIC"
+step_id = "b8-terminal-vs-rail-diagnostic"
+kind = "ranking_diagnostic"
+title = "B8 rail-yard vs terminal unequal-life raw-NPV rank reversal under annualization"
+synthetic = true
+is_mutation_diagnostic = true
+money_currency = "USD"
+money_unit = "USD_MILLIONS"
+money_minor_scale = 2
+display_decimals = 2
+rounding_policy = "ADR-CORE-02/half-even"
+discount_convention = "EndYear"
+discount_rate = "1/10"
+growth_basis = "ExplicitDatedCashFlows"
+taxes_and_working_capital = "ExcludedByStatedBasis"
+m4_external_cash_mapping = "CapitalCandidate.external_cash (DatedCashFlowRef, §26.4)"
+m4_terminal_mapping = "CapitalCandidate.terminal (ClosureAndLandDispositionRef, §26.4)"
+derivation = """Synthetic uneven-life ranking diagnostic (X7 §2.4 item 11, ADJ-X7-6, §26.6, §26.8, b8_money_checks.py CAPITAL OPTIONS):
+- End-of-year cash vectors in $M discounted at 10% (factor 11/10); EAA = NPV / ((1 - (1 + r)^(-N)) / r).
+- Terminal (5 yr, capex $8M): [-8, 3, 3, 3, 3, 2]
+  raw NPV = 443122/161051 ($2.75M; $2,751,438.99), EAA = 221561/305255 ($0.7258M/yr), NPV/capex = 221561/644204 (0.3439).
+- Rail yard (7 yr, capex $15M): [-15, 0, 0, 6, 6, 6, 6, 4]
+  raw NPV = 53998435/19487171 ($2.77M; $2,770,973.53), EAA = 10799687/18974342 ($0.5692M/yr), NPV/capex = 10799687/58461513 (0.1847).
+- Expand (6 yr, capex $12M, comparison only): [-12, 0, 5, 5, 5, 5, 2]
+  raw NPV = 6266768/1771561 ($3.54M; $3,537,427.16), EAA = 3133384/3857805 ($0.8122M/yr), NPV/capex = 1566692/5314683 (0.2948).
+- Raw NPV favors Rail yard over Terminal by 380673/19487171 ($0.02M) solely via its two extra years.
+- Under EAA the rank reverses: Terminal leads Rail yard by 907315732677/3296658455185 (27.5223% -> 27.5% exact; X7 printed +27.6% from rounded figures).
+- Disposition: record diagnostic metrics and refuse project ranking with FQUARRY-REF-440 (exit 4) until common service, closure and repeatability basis is supplied (G-CAP-1, INV-CAP-1)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.8 (GATE-CAP-01)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.6 (FQUARRY-REF-440 exit 4)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.5 (INV-CAP-1, G-CAP-1)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§2.4 item 11)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md (ADJ-X7-6)",
+    "planning/brenner/deliverables/scripts/b8_money_checks.py:167-183",
+    "planning/brenner/deliverables/scripts/x7_agy2_b8_audit.py:297-325",
+]
+
+[inputs]
+discount_rate = "1/10"
+common_service_basis_supplied = false
+closure_basis_supplied = false
+repeatability_basis_supplied = false
+
+[[options]]
+option_id = "terminal"
+label = "Terminal"
+life_years = 5
+initial_capex_m = "8/1"
+comparison_only = false
+cash_flows_m = ["-8/1", "3/1", "3/1", "3/1", "3/1", "2/1"]
+expected_npv_exact_ratio = "443122/161051"
+expected_npv_display_m = "2.75"
+expected_npv_cents = "275143899"
+expected_eaa_exact_ratio = "221561/305255"
+expected_eaa_display_4dp = "0.7258"
+expected_npv_over_capex_exact_ratio = "221561/644204"
+expected_npv_over_capex_display_4dp = "0.3439"
+
+[[options]]
+option_id = "rail_yard"
+label = "Rail yard"
+life_years = 7
+initial_capex_m = "15/1"
+comparison_only = false
+cash_flows_m = ["-15/1", "0/1", "0/1", "6/1", "6/1", "6/1", "6/1", "4/1"]
+expected_npv_exact_ratio = "53998435/19487171"
+expected_npv_display_m = "2.77"
+expected_npv_cents = "277097353"
+expected_eaa_exact_ratio = "10799687/18974342"
+expected_eaa_display_4dp = "0.5692"
+expected_npv_over_capex_exact_ratio = "10799687/58461513"
+expected_npv_over_capex_display_4dp = "0.1847"
+
+[[options]]
+option_id = "expand"
+label = "Expand (comparison only)"
+life_years = 6
+initial_capex_m = "12/1"
+comparison_only = true
+cash_flows_m = ["-12/1", "0/1", "5/1", "5/1", "5/1", "5/1", "2/1"]
+expected_npv_exact_ratio = "6266768/1771561"
+expected_npv_display_m = "3.54"
+expected_npv_cents = "353742716"
+expected_eaa_exact_ratio = "3133384/3857805"
+expected_eaa_display_4dp = "0.8122"
+expected_npv_over_capex_exact_ratio = "1566692/5314683"
+expected_npv_over_capex_display_4dp = "0.2948"
+
+[expected]
+raw_npv_leader = "rail_yard"
+eaa_leader = "terminal"
+rank_reverses_under_eaa = true
+rail_minus_terminal_raw_npv_exact_ratio = "380673/19487171"
+rail_minus_terminal_raw_npv_display_m = "0.02"
+terminal_eaa_lead_exact_ratio = "907315732677/3296658455185"
+terminal_eaa_lead_pct_1dp = "27.5"
+ranking_refusal_code = "FQUARRY-REF-440"
+ranking_refusal_exit = 4

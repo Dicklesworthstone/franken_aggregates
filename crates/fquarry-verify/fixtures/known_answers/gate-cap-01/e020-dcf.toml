@@ -1,0 +1,159 @@
+schema = "fquarry.gate_cap_01.fixture.v1"
+case_id = "E020-DCF"
+step_id = "e020-dcf"
+kind = "e020_dcf"
+title = "E020 finite-life quarry DCF with day-zero development and year-10 closure"
+synthetic = true
+is_mutation_diagnostic = false
+money_currency = "USD"
+money_unit = "USD_MILLIONS"
+money_minor_scale = 2
+display_decimals = 2
+rounding_policy = "ADR-CORE-02/half-even"
+discount_convention = "EndYear"
+discount_rate = "1/10"
+growth_basis = "AnnualCompoundedFromYear1Base"
+taxes_and_working_capital = "ExcludedByStatedBasis"
+m4_external_cash_mapping = "CapitalCandidate.external_cash (DatedCashFlowRef, §26.4)"
+m4_terminal_mapping = "CapitalCandidate.terminal (ClosureAndLandDispositionRef, §26.4)"
+derivation = """Synthetic stated basis (§26.8, E020, B8 §3.4, ADJ-X2-3):
+- Volume: 2 Mst/yr for years 1..=10.
+- Initial cash price $22/st growing 2%/yr (factor 51/50); initial operating cost $12/st growing 2.5%/yr (factor 41/40).
+- Sustaining capital $2M/yr for years 1..=10; no explicit taxes or working-capital flows.
+- Day-zero development cash flow: -$10M at year 0; closure cash flow: -$8M at year 10.
+- End-of-year cash flows discounted at 10% (factor 11/10):
+  CF_y = 2 * (22 * (51/50)^(y-1) - 12 * (41/40)^(y-1)) - 2 - 8 * 1[y=10] ($M).
+- Exact year cash flows ($M):
+  y=1: 18/1 (18.000000)
+  y=2: 457/25 (18.280000)
+  y=3: 92813/5000 (18.562600)
+  y=4: 18847777/1000000 (18.847777)
+  y=5: 3827101133/200000000 (19.135506)
+  y=6: 777030329257/40000000000 (19.425758)
+  y=7: 157748035284053/8000000000000 (19.718504)
+  y=8: 32021938061649937/1600000000000000 (20.013711)
+  y=9: 6499629831635727773/320000000000000000 (20.311343)
+  y=10: 807127151400812293817/64000000000000000000 (12.611362)
+- NPV = -10 + sum_{y=1..=10} CF_y / (11/10)^y = 17275431370605957218677/165999517446400000000 $M
+  = 104.069166202... $M -> $104.07M (2dp half-even once); $104,069,166.20 (10406916620 cents).
+- Mutated controls (INV-CAP-1, distinct from $104.07M):
+  1. Dropping year-10 closure (+8 / (11/10)^10 = 3.084346...) -> 17787431370605957218677/165999517446400000000 = $107.15M ($107,153,512.52).
+  2. Moving -$10M from year 0 to year 1 (+10 - 10/(11/10)) -> 17426340022829957218677/165999517446400000000 = $104.98M ($104,978,257.11)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.8 (GATE-CAP-01)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.4 (CapitalCandidate)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.5 (INV-CAP-1, G-CAP-1)",
+    "MOR_CASE.md:1365 (E020 corrected DR1:343)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:159-164 (B8 §3.4)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md (ADJ-X2-3)",
+    "planning/brenner/deliverables/scripts/b8_money_checks.py:141-148",
+]
+
+[inputs]
+horizon_years = 10
+annual_volume_mst = "2/1"
+initial_price_usd_per_st = "22/1"
+price_growth_rate = "1/50"
+price_growth_factor = "51/50"
+initial_opex_usd_per_st = "12/1"
+opex_growth_rate = "1/40"
+opex_growth_factor = "41/40"
+annual_sustaining_capex_m = "2/1"
+day_zero_development_m = "-10/1"
+year_10_closure_m = "-8/1"
+year_10_land_cash_m = "0/1"
+discount_rate = "1/10"
+omits_day_zero_development = false
+
+[[dated_cash_flows]]
+year = 0
+scope = "DayZeroDevelopment"
+amount_m = "-10/1"
+display_6dp = "-10.000000"
+
+[[dated_cash_flows]]
+year = 1
+scope = "OperatingAndSustaining"
+amount_m = "18/1"
+display_6dp = "18.000000"
+
+[[dated_cash_flows]]
+year = 2
+scope = "OperatingAndSustaining"
+amount_m = "457/25"
+display_6dp = "18.280000"
+
+[[dated_cash_flows]]
+year = 3
+scope = "OperatingAndSustaining"
+amount_m = "92813/5000"
+display_6dp = "18.562600"
+
+[[dated_cash_flows]]
+year = 4
+scope = "OperatingAndSustaining"
+amount_m = "18847777/1000000"
+display_6dp = "18.847777"
+
+[[dated_cash_flows]]
+year = 5
+scope = "OperatingAndSustaining"
+amount_m = "3827101133/200000000"
+display_6dp = "19.135506"
+
+[[dated_cash_flows]]
+year = 6
+scope = "OperatingAndSustaining"
+amount_m = "777030329257/40000000000"
+display_6dp = "19.425758"
+
+[[dated_cash_flows]]
+year = 7
+scope = "OperatingAndSustaining"
+amount_m = "157748035284053/8000000000000"
+display_6dp = "19.718504"
+
+[[dated_cash_flows]]
+year = 8
+scope = "OperatingAndSustaining"
+amount_m = "32021938061649937/1600000000000000"
+display_6dp = "20.013711"
+
+[[dated_cash_flows]]
+year = 9
+scope = "OperatingAndSustaining"
+amount_m = "6499629831635727773/320000000000000000"
+display_6dp = "20.311343"
+
+[[dated_cash_flows]]
+year = 10
+scope = "OperatingSustainingAndClosure"
+amount_m = "807127151400812293817/64000000000000000000"
+display_6dp = "12.611362"
+
+[expected]
+npv_exact_ratio = "17275431370605957218677/165999517446400000000"
+npv_num = "17275431370605957218677"
+npv_den = "165999517446400000000"
+npv_display_m = "104.07"
+npv_display_4dp = "104.0692"
+npv_display_6dp = "104.069166"
+npv_cents = "10406916620"
+
+[[negative_controls]]
+control_id = "mutation-drop-closure"
+description = "Dropping the -$8M year-10 closure adds 8/1.1^10 = 3.084346... $M, yielding $107.15M instead of $104.07M (INV-CAP-1)"
+expected_npv_exact_ratio = "17787431370605957218677/165999517446400000000"
+expected_npv_display_m = "107.15"
+expected_npv_cents = "10715351252"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+
+[[negative_controls]]
+control_id = "mutation-move-day-zero"
+description = "Moving -$10M development from year 0 to year 1 adds 10 - 10/1.1 = 10/11 $M, yielding $104.98M instead of $104.07M (INV-CAP-1)"
+expected_npv_exact_ratio = "17426340022829957218677/165999517446400000000"
+expected_npv_display_m = "104.98"
+expected_npv_cents = "10497825711"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8

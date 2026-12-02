@@ -5,6 +5,8 @@
 //! producer code (ADR-VERIFY-04).
 
 pub mod acct;
+pub mod cap;
+pub mod haul;
 
 use std::collections::BTreeMap;
 

@@ -1,0 +1,97 @@
+schema = "fquarry.gate_haul_01.fixture.v1"
+case_id = "HAUL-17"
+step_id = "haul-17"
+category = "postings"
+mutated_control = false
+synthetic = true
+title = "Active seasonal posting on shortest loaded path refused; verified detour and separate empty return feasible"
+derivation = """Shortest path PATH-SHORT-POSTED carries a spring-thaw posting of 60,000 lb active 2026-03-01..=2026-05-15 (< 80,000 lb proposed load on 2026-04-10) -> shortest path refused FQUARRY-REF-432 (exit 3; never soft-priced per G-HAUL-1 / FQUARRY-REF-454).
+Verified detour PATH-DETOUR-VERIFIED (80,000 lb legal) with its own separate empty return PATH-DETOUR-EMPTY (30,000 lb tare legal) is certified feasible."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.4",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.8 (GATE-HAUL-01)",
+    "E680",
+    "E681",
+    "E811",
+    "ADJ-X4-1",
+    "ADJ-R1-1",
+    "FHWA Bridge Formula Weights (https://ops.fhwa.dot.gov/freight/publications/brdg_frm_wghts/, accessed 2026-11-28)",
+    "23 CFR 658.17 (https://www.ecfr.gov/current/title-23/section-658.17, accessed 2026-11-28)",
+    "ADR-HAUL-01",
+    "G-HAUL-1",
+    "FQUARRY-REF-432",
+    "FQUARRY-REF-454",
+]
+
+[inputs]
+vehicle_id = "VEH-5AX-STD-01"
+body_class = "EndDumpSemitrailer"
+axle_spacings_ft = [{ num = "11", den = "1" }, { num = "4", den = "1" }, { num = "32", den = "1" }, { num = "4", den = "1" }]
+axle_kinds = ["steer", "fixed", "fixed", "fixed", "fixed"]
+axle_loads_lb = [12000, 17000, 17000, 17000, 17000]
+axle_evidence_present = true
+axle_layout_known = true
+gvwr_lb = 80000
+gawr_lb = [12000, 20000, 20000, 20000, 20000]
+tire_ratings_lb = [14000, 20000, 20000, 20000, 20000]
+tire_widths_in = [{ num = "22", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }]
+tire_width_cap_lb_per_in = 650
+tare_lb = 30000
+tare_axle_loads_lb = [10000, 5000, 5000, 5000, 5000]
+volume_limit_cy = { num = "24", den = "1" }
+loose_wet_bulk_density_st_per_cy = { num = "27", den = "20" }
+moisture_wet_basis = { num = "3", den = "50" }
+commodity_class = "divisible_bulk_stone"
+ship_date = "2026-04-10"
+jurisdiction = "US-INTERSTATE-FEDERAL"
+road_class = "Interstate"
+weight_rule_known = true
+loaded_path_id = "PATH-SHORT-POSTED"
+empty_return_path_id = "PATH-MAIN-RET"
+loaded_direction_allowed = true
+empty_direction_allowed = true
+loaded_segment_posting_lb = 60000
+loaded_posting_effective_start = "2026-03-01"
+loaded_posting_effective_end = "2026-05-15"
+detour_available = true
+detour_loaded_path_id = "PATH-DETOUR-VERIFIED"
+detour_empty_return_path_id = "PATH-DETOUR-EMPTY"
+detour_posting_lb = 0
+detour_empty_direction_allowed = true
+nearest_gate_id = "GATE-PRIMARY-01"
+nearest_gate_turn_ok = true
+alternate_gate_id = ""
+alternate_gate_turn_ok = false
+grandfather_rule_id = ""
+grandfather_authority = ""
+grandfather_effective_start = ""
+grandfather_effective_end = ""
+grandfather_max_gross_lb = 0
+grandfather_max_tandem_lb = 0
+grandfather_max_group_override_lb = 0
+permit_id = ""
+permit_scope = "none"
+permit_max_gross_lb = 0
+lot_id = "LOT-AGG-2026-001"
+source_approval_valid = true
+product_use_approved = true
+lot_released = true
+assay_pending = false
+available_loads = 10
+requested_releases = 1
+reservation_version = "RES-VER-001"
+yard_slot_id = "SLOT-2026-06-15-AM"
+yard_capacity_loads = 12
+yard_reserved_loads = 4
+
+[expected]
+outcome = "detour_feasible"
+firm_assessment = true
+exit_code = 0
+refusal_code = ""
+primary_path_refusal_code = "FQUARRY-REF-432"
+primary_path_exit_code = 3
+selected_loaded_path = "PATH-DETOUR-VERIFIED"
+selected_empty_return = "PATH-DETOUR-EMPTY"
+as_weighed_limit_lb = 80000
+atp_state = "immediate"

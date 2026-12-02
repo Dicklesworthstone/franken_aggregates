@@ -1,0 +1,92 @@
+schema = "fquarry.gate_haul_01.fixture.v1"
+case_id = "HAUL-16"
+step_id = "haul-16"
+category = "grandfather_permit_scope"
+mutated_control = false
+synthetic = true
+title = "Restricted nondivisible-cargo permit presented for bulk stone: out of scope, refused"
+derivation = """23 CFR 658.17(h) and §20.4 prohibit using a nondivisible-cargo highway permit for divisible bulk stone.
+Permit PERMIT-NONDIV-2026-991 is discarded as out of scope; 84,000 lb exceeds federal 80,000 lb gross / 34,000 lb tandem limits -> refused FQUARRY-REF-432 (exit 3)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.4",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.8 (GATE-HAUL-01)",
+    "E680",
+    "E681",
+    "E811",
+    "ADJ-X4-1",
+    "ADJ-R1-1",
+    "FHWA Bridge Formula Weights (https://ops.fhwa.dot.gov/freight/publications/brdg_frm_wghts/, accessed 2026-11-28)",
+    "23 CFR 658.17 (https://www.ecfr.gov/current/title-23/section-658.17, accessed 2026-11-28)",
+    "23 CFR 658.17(h)",
+    "FQUARRY-REF-432",
+]
+
+[inputs]
+vehicle_id = "VEH-5AX-PERMIT-54FT"
+body_class = "EndDumpSemitrailer"
+axle_spacings_ft = [{ num = "14", den = "1" }, { num = "4", den = "1" }, { num = "34", den = "1" }, { num = "4", den = "1" }]
+axle_kinds = ["steer", "fixed", "fixed", "fixed", "fixed"]
+axle_loads_lb = [14000, 17500, 17500, 17500, 17500]
+axle_evidence_present = true
+axle_layout_known = true
+gvwr_lb = 86000
+gawr_lb = [16000, 20000, 20000, 20000, 20000]
+tire_ratings_lb = [16000, 20000, 20000, 20000, 20000]
+tire_widths_in = [{ num = "28", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }]
+tire_width_cap_lb_per_in = 650
+tare_lb = 30000
+tare_axle_loads_lb = [10000, 5000, 5000, 5000, 5000]
+volume_limit_cy = { num = "24", den = "1" }
+loose_wet_bulk_density_st_per_cy = { num = "27", den = "20" }
+moisture_wet_basis = { num = "3", den = "50" }
+commodity_class = "divisible_bulk_stone"
+ship_date = "2026-06-15"
+jurisdiction = "US-INTERSTATE-FEDERAL"
+road_class = "Interstate"
+weight_rule_known = true
+loaded_path_id = "PATH-MAIN-OUT"
+empty_return_path_id = "PATH-MAIN-RET"
+loaded_direction_allowed = true
+empty_direction_allowed = true
+loaded_segment_posting_lb = 0
+loaded_posting_effective_start = ""
+loaded_posting_effective_end = ""
+detour_available = false
+detour_loaded_path_id = ""
+detour_empty_return_path_id = ""
+detour_posting_lb = 0
+detour_empty_direction_allowed = true
+nearest_gate_id = "GATE-PRIMARY-01"
+nearest_gate_turn_ok = true
+alternate_gate_id = ""
+alternate_gate_turn_ok = false
+grandfather_rule_id = ""
+grandfather_authority = ""
+grandfather_effective_start = ""
+grandfather_effective_end = ""
+grandfather_max_gross_lb = 0
+grandfather_max_tandem_lb = 0
+grandfather_max_group_override_lb = 0
+permit_id = "PERMIT-NONDIV-2026-991"
+permit_scope = "nondivisible_restricted"
+permit_max_gross_lb = 90000
+lot_id = "LOT-AGG-2026-001"
+source_approval_valid = true
+product_use_approved = true
+lot_released = true
+assay_pending = false
+available_loads = 10
+requested_releases = 1
+reservation_version = "RES-VER-001"
+yard_slot_id = "SLOT-2026-06-15-AM"
+yard_capacity_loads = 12
+yard_reserved_loads = 4
+
+[expected]
+outcome = "refused"
+firm_assessment = false
+exit_code = 3
+refusal_code = "FQUARRY-REF-432"
+raw_bridge_lb = { num = "83000", den = "1" }
+bridge_table_lb = 83000
+as_weighed_limit_lb = 80000

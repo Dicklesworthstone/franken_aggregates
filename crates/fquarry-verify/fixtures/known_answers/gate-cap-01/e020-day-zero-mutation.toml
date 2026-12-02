@@ -1,0 +1,133 @@
+schema = "fquarry.gate_cap_01.fixture.v1"
+case_id = "E020-DAY-ZERO-MUTATION"
+step_id = "e020-day-zero-mutation"
+kind = "e020_day_zero_mutation"
+title = "Labelled day-zero capex omission mutation diagnostic ($114.07M; never the unmutated E020 answer)"
+synthetic = true
+is_mutation_diagnostic = true
+money_currency = "USD"
+money_unit = "USD_MILLIONS"
+money_minor_scale = 2
+display_decimals = 2
+rounding_policy = "ADR-CORE-02/half-even"
+discount_convention = "EndYear"
+discount_rate = "1/10"
+growth_basis = "AnnualCompoundedFromYear1Base"
+taxes_and_working_capital = "ExcludedByStatedBasis"
+m4_external_cash_mapping = "CapitalCandidate.external_cash (DatedCashFlowRef, §26.4)"
+m4_terminal_mapping = "CapitalCandidate.terminal (ClosureAndLandDispositionRef, §26.4)"
+derivation = """Labelled mutation diagnostic (ADJ-X2-3, E020, §26.8):
+- Reproduces DR1:343's printed '~$114M' error ONLY by omitting the stated -$10M year-0 development spend alone.
+- NEVER the answer of the unmutated E020 fixture: any candidate reporting $114.07M for the unmutated fixture fails with FQUARRY-REF-439 (exit 8).
+- Omitted-day-zero NPV = E020_DCF + 10 = 18935426545069957218677/165999517446400000000 $M
+  = 114.069166202... $M -> $114.07M (2dp half-even once); $114,069,166.20 (11406916620 cents).
+- Further recorded E020 land-plus-mutation diagnostic (+$15M year-10 land with -$10M day-zero omitted):
+  19895426545069957218677/165999517446400000000 $M = 119.852315541... $M -> $119.85M ($119,852,315.54)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.8 (GATE-CAP-01)",
+    "MOR_CASE.md:1365 (E020 corrected DR1:343)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:159-164 (B8 §3.4)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md (ADJ-X2-3)",
+    "planning/brenner/deliverables/scripts/b8_money_checks.py:141-148",
+]
+
+[inputs]
+horizon_years = 10
+annual_volume_mst = "2/1"
+initial_price_usd_per_st = "22/1"
+price_growth_rate = "1/50"
+price_growth_factor = "51/50"
+initial_opex_usd_per_st = "12/1"
+opex_growth_rate = "1/40"
+opex_growth_factor = "41/40"
+annual_sustaining_capex_m = "2/1"
+day_zero_development_m = "0/1"
+year_10_closure_m = "-8/1"
+year_10_land_cash_m = "0/1"
+diagnostic_land_cash_m = "15/1"
+discount_rate = "1/10"
+omits_day_zero_development = true
+
+[[dated_cash_flows]]
+year = 0
+scope = "DayZeroDevelopmentOmittedMutation"
+amount_m = "0/1"
+display_6dp = "0.000000"
+
+[[dated_cash_flows]]
+year = 1
+scope = "OperatingAndSustaining"
+amount_m = "18/1"
+display_6dp = "18.000000"
+
+[[dated_cash_flows]]
+year = 2
+scope = "OperatingAndSustaining"
+amount_m = "457/25"
+display_6dp = "18.280000"
+
+[[dated_cash_flows]]
+year = 3
+scope = "OperatingAndSustaining"
+amount_m = "92813/5000"
+display_6dp = "18.562600"
+
+[[dated_cash_flows]]
+year = 4
+scope = "OperatingAndSustaining"
+amount_m = "18847777/1000000"
+display_6dp = "18.847777"
+
+[[dated_cash_flows]]
+year = 5
+scope = "OperatingAndSustaining"
+amount_m = "3827101133/200000000"
+display_6dp = "19.135506"
+
+[[dated_cash_flows]]
+year = 6
+scope = "OperatingAndSustaining"
+amount_m = "777030329257/40000000000"
+display_6dp = "19.425758"
+
+[[dated_cash_flows]]
+year = 7
+scope = "OperatingAndSustaining"
+amount_m = "157748035284053/8000000000000"
+display_6dp = "19.718504"
+
+[[dated_cash_flows]]
+year = 8
+scope = "OperatingAndSustaining"
+amount_m = "32021938061649937/1600000000000000"
+display_6dp = "20.013711"
+
+[[dated_cash_flows]]
+year = 9
+scope = "OperatingAndSustaining"
+amount_m = "6499629831635727773/320000000000000000"
+display_6dp = "20.311343"
+
+[[dated_cash_flows]]
+year = 10
+scope = "OperatingSustainingAndClosure"
+amount_m = "807127151400812293817/64000000000000000000"
+display_6dp = "12.611362"
+
+[expected]
+npv_exact_ratio = "18935426545069957218677/165999517446400000000"
+npv_num = "18935426545069957218677"
+npv_den = "165999517446400000000"
+npv_display_m = "114.07"
+npv_display_4dp = "114.0692"
+npv_display_6dp = "114.069166"
+npv_cents = "11406916620"
+land_plus_mutation_exact_ratio = "19895426545069957218677/165999517446400000000"
+land_plus_mutation_num = "19895426545069957218677"
+land_plus_mutation_den = "165999517446400000000"
+land_plus_mutation_display_m = "119.85"
+land_plus_mutation_display_4dp = "119.8523"
+land_plus_mutation_display_6dp = "119.852316"
+land_plus_mutation_cents = "11985231554"
+unmutated_answer_refusal_code = "FQUARRY-REF-439"
+unmutated_answer_refusal_exit = 8

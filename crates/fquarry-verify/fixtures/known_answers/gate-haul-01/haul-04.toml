@@ -1,0 +1,91 @@
+schema = "fquarry.gate_haul_01.fixture.v1"
+case_id = "HAUL-04"
+step_id = "haul-04"
+category = "axle_bridge_parity"
+mutated_control = true
+synthetic = true
+title = "One-pound mutation at binding limit: (4, 20 ft) 55,501 lb refused"
+derivation = """HAUL-03 with +1 lb gives 55,501 lb > 55,500 lb FHWA table limit -> refused FQUARRY-REF-432 (exit 3)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.4",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.8 (GATE-HAUL-01)",
+    "E680",
+    "E681",
+    "E811",
+    "ADJ-X4-1",
+    "ADJ-R1-1",
+    "FHWA Bridge Formula Weights (https://ops.fhwa.dot.gov/freight/publications/brdg_frm_wghts/, accessed 2026-11-28)",
+    "23 CFR 658.17 (https://www.ecfr.gov/current/title-23/section-658.17, accessed 2026-11-28)",
+    "FQUARRY-REF-432",
+]
+
+[inputs]
+vehicle_id = "VEH-4AX-20FT"
+body_class = "QuadAxleDump"
+axle_spacings_ft = [{ num = "11", den = "1" }, { num = "9", den = "2" }, { num = "9", den = "2" }]
+axle_kinds = ["steer", "fixed", "fixed", "fixed"]
+axle_loads_lb = [13501, 14000, 14000, 14000]
+axle_evidence_present = true
+axle_layout_known = true
+gvwr_lb = 66000
+gawr_lb = [16000, 20000, 20000, 20000]
+tire_ratings_lb = [16000, 20000, 20000, 20000]
+tire_widths_in = [{ num = "28", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }, { num = "44", den = "1" }]
+tire_width_cap_lb_per_in = 650
+tare_lb = 24000
+tare_axle_loads_lb = [8000, 5400, 5300, 5300]
+volume_limit_cy = { num = "24", den = "1" }
+loose_wet_bulk_density_st_per_cy = { num = "27", den = "20" }
+moisture_wet_basis = { num = "3", den = "50" }
+commodity_class = "divisible_bulk_stone"
+ship_date = "2026-06-15"
+jurisdiction = "US-INTERSTATE-FEDERAL"
+road_class = "Interstate"
+weight_rule_known = true
+loaded_path_id = "PATH-MAIN-OUT"
+empty_return_path_id = "PATH-MAIN-RET"
+loaded_direction_allowed = true
+empty_direction_allowed = true
+loaded_segment_posting_lb = 0
+loaded_posting_effective_start = ""
+loaded_posting_effective_end = ""
+detour_available = false
+detour_loaded_path_id = ""
+detour_empty_return_path_id = ""
+detour_posting_lb = 0
+detour_empty_direction_allowed = true
+nearest_gate_id = "GATE-PRIMARY-01"
+nearest_gate_turn_ok = true
+alternate_gate_id = ""
+alternate_gate_turn_ok = false
+grandfather_rule_id = ""
+grandfather_authority = ""
+grandfather_effective_start = ""
+grandfather_effective_end = ""
+grandfather_max_gross_lb = 0
+grandfather_max_tandem_lb = 0
+grandfather_max_group_override_lb = 0
+permit_id = ""
+permit_scope = "none"
+permit_max_gross_lb = 0
+lot_id = "LOT-AGG-2026-001"
+source_approval_valid = true
+product_use_approved = true
+lot_released = true
+assay_pending = false
+available_loads = 10
+requested_releases = 1
+reservation_version = "RES-VER-001"
+yard_slot_id = "SLOT-2026-06-15-AM"
+yard_capacity_loads = 12
+yard_reserved_loads = 4
+
+[expected]
+outcome = "refused"
+firm_assessment = false
+exit_code = 3
+refusal_code = "FQUARRY-REF-432"
+raw_bridge_lb = { num = "166000", den = "3" }
+bridge_table_lb = 55500
+as_weighed_limit_lb = 55500
+tandem_exception_applied = false

@@ -1,0 +1,136 @@
+schema = "fquarry.gate_cap_01.fixture.v1"
+case_id = "E020-LAND"
+step_id = "e020-land"
+kind = "e020_land"
+title = "E020 finite-life quarry DCF with compatible year-10 land disposition (+$15M)"
+synthetic = true
+is_mutation_diagnostic = false
+money_currency = "USD"
+money_unit = "USD_MILLIONS"
+money_minor_scale = 2
+display_decimals = 2
+rounding_policy = "ADR-CORE-02/half-even"
+discount_convention = "EndYear"
+discount_rate = "1/10"
+growth_basis = "AnnualCompoundedFromYear1Base"
+taxes_and_working_capital = "ExcludedByStatedBasis"
+m4_external_cash_mapping = "CapitalCandidate.external_cash (DatedCashFlowRef, §26.4)"
+m4_terminal_mapping = "CapitalCandidate.terminal (ClosureAndLandDispositionRef, §26.4)"
+derivation = """Same stated E020 quarry basis as e020-dcf.toml plus compatible year-10 terminal land disposition cash of +$15M (§26.8, E020, B8 §3.4):
+- Base E020 DCF NPV = 17275431370605957218677/165999517446400000000 $M ($104.07M; $104,069,166.20).
+- Compatible year-10 land PV = 15 / (11/10)^10 = 150000000000/25937424601 $M = 5.783149339... $M
+  -> +$5.78M (2dp half-even once); $5,783,149.34 (578314934 cents).
+- Total E020 Land NPV = 18235431370605957218677/165999517446400000000 $M = 109.852315541... $M
+  -> $109.85M (2dp half-even once); $109,852,315.54 (10985231554 cents)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.8 (GATE-CAP-01)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §26.4 (ClosureAndLandDispositionRef)",
+    "MOR_CASE.md:1365 (E020 corrected DR1:343)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:159-164 (B8 §3.4)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md (ADJ-X2-3)",
+    "planning/brenner/deliverables/scripts/b8_money_checks.py:141-148",
+]
+
+[inputs]
+horizon_years = 10
+annual_volume_mst = "2/1"
+initial_price_usd_per_st = "22/1"
+price_growth_rate = "1/50"
+price_growth_factor = "51/50"
+initial_opex_usd_per_st = "12/1"
+opex_growth_rate = "1/40"
+opex_growth_factor = "41/40"
+annual_sustaining_capex_m = "2/1"
+day_zero_development_m = "-10/1"
+year_10_closure_m = "-8/1"
+year_10_land_cash_m = "15/1"
+discount_rate = "1/10"
+omits_day_zero_development = false
+
+[[dated_cash_flows]]
+year = 0
+scope = "DayZeroDevelopment"
+amount_m = "-10/1"
+display_6dp = "-10.000000"
+
+[[dated_cash_flows]]
+year = 1
+scope = "OperatingAndSustaining"
+amount_m = "18/1"
+display_6dp = "18.000000"
+
+[[dated_cash_flows]]
+year = 2
+scope = "OperatingAndSustaining"
+amount_m = "457/25"
+display_6dp = "18.280000"
+
+[[dated_cash_flows]]
+year = 3
+scope = "OperatingAndSustaining"
+amount_m = "92813/5000"
+display_6dp = "18.562600"
+
+[[dated_cash_flows]]
+year = 4
+scope = "OperatingAndSustaining"
+amount_m = "18847777/1000000"
+display_6dp = "18.847777"
+
+[[dated_cash_flows]]
+year = 5
+scope = "OperatingAndSustaining"
+amount_m = "3827101133/200000000"
+display_6dp = "19.135506"
+
+[[dated_cash_flows]]
+year = 6
+scope = "OperatingAndSustaining"
+amount_m = "777030329257/40000000000"
+display_6dp = "19.425758"
+
+[[dated_cash_flows]]
+year = 7
+scope = "OperatingAndSustaining"
+amount_m = "157748035284053/8000000000000"
+display_6dp = "19.718504"
+
+[[dated_cash_flows]]
+year = 8
+scope = "OperatingAndSustaining"
+amount_m = "32021938061649937/1600000000000000"
+display_6dp = "20.013711"
+
+[[dated_cash_flows]]
+year = 9
+scope = "OperatingAndSustaining"
+amount_m = "6499629831635727773/320000000000000000"
+display_6dp = "20.311343"
+
+[[dated_cash_flows]]
+year = 10
+scope = "OperatingSustainingAndClosure"
+amount_m = "807127151400812293817/64000000000000000000"
+display_6dp = "12.611362"
+
+[[dated_cash_flows]]
+year = 10
+scope = "TerminalLandDisposition"
+amount_m = "15/1"
+display_6dp = "15.000000"
+
+[expected]
+npv_exact_ratio = "18235431370605957218677/165999517446400000000"
+npv_num = "18235431370605957218677"
+npv_den = "165999517446400000000"
+npv_display_m = "109.85"
+npv_display_4dp = "109.8523"
+npv_display_6dp = "109.852316"
+npv_cents = "10985231554"
+land_pv_exact_ratio = "150000000000/25937424601"
+land_pv_num = "150000000000"
+land_pv_den = "25937424601"
+land_pv_display_m = "5.78"
+land_pv_display_4dp = "5.7831"
+land_pv_display_6dp = "5.783149"
+land_pv_cents = "578314934"
