@@ -1,0 +1,45 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-12-MUT-25ST"
+step_id = "ka-agg-12-mut-25st"
+synthetic = true
+world = "Sim"
+unit = "usd_per_payable_short_ton"
+basis = "payable_short_ton_25st_basis_mutation"
+comparison_rule = "exact_rational_and_basis_mutation_rejection"
+source_cut_path = "deep-research-results-chatgpt-jeprompt.md"
+source_cut_digest = "d7d4f5997746201d6263933e245eade03a1564f1ea736d60aa23c0fc9bb12bd5"
+source_inputs_digest = "6bcd4b208937ce286b02c3220706b99767aab22159f1fe9d8a870aff169186ae"
+base_source_inputs_digest = "aaa179251b8c9185fc6b2210fdd70f4b658e51ab5145b86ca8eb5ccd384edaeb"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.8:5254-5255; ADJ-X2-3"
+derivation = """
+Mutated 25 payable st payload basis against KA-AGG-12's 24 st DR2:142 source basis:
+  d = 10 mi: (15/14) * 110 / 25 = 33/7 = $4.71 (471 cents)
+  d = 20 mi: (23/14) * 110 / 25 = 253/35 = $7.23 (723 cents)
+  d = 40 mi: (39/14) * 110 / 25 = 429/35 = $12.26 (1226 cents)
+Plan disposition (§20.8:5254-5255): KA-AGG-12 keeps its 24 st source basis, and this 25 st basis
+is a different fixture that fails comparison against KA-AGG-12 (FQUARRY-REF-439, exit 8).
+"""
+
+[inputs]
+d1_mi = "10/1"
+d2_mi = "20/1"
+d3_mi = "40/1"
+speed_mph = "35/1"
+fixed_hours = "1/2"
+rate_usd_per_h = "110/1"
+payload_st = "25/1"
+
+[expected]
+cost_10_per_st_exact = "33/7"
+cost_20_per_st_exact = "253/35"
+cost_40_per_st_exact = "429/35"
+cost_10_cents = 471
+cost_20_cents = 723
+cost_40_cents = 1226
+cost_10_usd_2dp = "4.71"
+cost_20_usd_2dp = "7.23"
+cost_40_usd_2dp = "12.26"
+rejected_as_ka_agg_12 = true
+refusal_code = "FQUARRY-REF-439"
+refusal_exit = 8

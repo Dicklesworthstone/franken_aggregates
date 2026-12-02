@@ -1,0 +1,42 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-A3"
+step_id = "twin-a3-dispatch-information-cut"
+case_kind = "dispatch_information_cut"
+title = "Dispatch information cut: clairvoyant $0 foil rejected, guaranteed $3 beats randomized $5 by $2 and fixed $10 by $7; post-cut leak REF-451"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.6 (FQUARRY-REF-451), §28.8, §31.3 (lines 9268-9272, 9317-9321); X6 §2D; x6_twin_cross_exam.py; KILL-TWIN-1"
+derivation = """
+X6 §2D synthetic recourse control:
+- Two outage worlds at identical dispatch history: fixed-route losses (0, 10) and (10, 0) USD.
+- Guaranteed lane costs $3 USD.
+- Clairvoyant per-world min = max(min(0,10), min(10,0)) = $0 (foil; violates dispatch information cut).
+- Observable fixed-route worst case = min(max(0,10), max(10,0)) = $10.
+- Observable randomized minimax expected cost = 1/2 * 0 + 1/2 * 10 = $5.
+- Guaranteed lane ($3) beats randomized by 5 - 3 = $2 and fixed by 10 - 3 = $7.
+- Comparator reading outage state revealed after dispatch cut (known_at < outage_available) refuses FQUARRY-REF-451 (exit 6) and triggers KILL-TWIN-1 detach.
+"""
+
+[inputs]
+world1_route_losses_usd = ['{"num":"0","den":"1"}', '{"num":"10","den":"1"}']
+world2_route_losses_usd = ['{"num":"10","den":"1"}', '{"num":"0","den":"1"}']
+guaranteed_lane_cost_usd = '{"num":"3","den":"1"}'
+dispatch_cut_time = 202606300800
+outage_reveal_time = 202606301000
+currency = "USD"
+unit = "USD_per_decision"
+basis = "dispatch_recourse_cash"
+support = "dispatch_information_cut"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+clairvoyant_foil_usd = '{"num":"0","den":"1"}'
+fixed_worst_case_usd = '{"num":"10","den":"1"}'
+randomized_minimax_usd = '{"num":"5","den":"1"}'
+guaranteed_cost_usd = '{"num":"3","den":"1"}'
+advantage_vs_randomized_usd = '{"num":"2","den":"1"}'
+advantage_vs_fixed_usd = '{"num":"7","den":"1"}'
+kill_twin_1_detached_on_leak = true
+expected_disposition = "ObservableCommitmentsEnforced"
+expected_refusal_code = "FQUARRY-REF-451"
+expected_exit_code = 6

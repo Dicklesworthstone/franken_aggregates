@@ -1,0 +1,42 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-P3"
+step_id = "twin-p3-none-individually-material"
+case_kind = "issuer_none_individually_material"
+title = "NoneIndividuallyMaterial filing keeps §229.1303 table at division support as typed IssuerSelectionStatement absence"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4 (NoneIndividuallyMaterial), §28.6 (FQUARRY-REF-450), §28.8, §38.4, lines 12319-12328, 12903; E665-E666, E772-E773, E830-E831"
+derivation = """
+Synthetic NoneIndividuallyMaterial filing control (DESIGN, E772-E773, E830-E831, E665-E666):
+- Filing declares NoneIndividuallyMaterial (row locator "10K-2025:Item2:p41") and provides a §229.1303 division summary table (DIV-SOUTHEAST = 45,000,000 st).
+- Table enters strictly as SourceObservationClass::IssuerSummaryReserveTable at division support; zero sites are narrowed (site intervals digest unchanged).
+- Absence is stored as AbsenceKind::IssuerSelectionStatement under SourceObservationClass::IssuerSelectionStatement, never Unavailable.
+- Requesting a site-level value from the division table refuses FQUARRY-REF-450 (exit 4).
+"""
+
+[inputs]
+issuer_id = "ENT-SYN-MULTI-DIV"
+filing_id = "snap:sec:10k-2025-item1303"
+selection_id = "sel:sec:10k-2025-none-mat"
+statement_locator = "10K-2025:Item2:p41"
+division_id = "DIV-SOUTHEAST"
+division_summary_reserves_st = '{"num":"45000000","den":"1"}'
+site_ids = ["SITE-SE-01", "SITE-SE-02"]
+site_lowers_st = ['{"num":"200000","den":"1"}', '{"num":"350000","den":"1"}']
+site_uppers_st = ['{"num":"800000","den":"1"}', '{"num":"1100000","den":"1"}']
+period_start = 20250101
+period_end = 20260101
+unit = "short_ton"
+basis = "sec_229_1303_division_summary"
+support = "division_summary_only"
+valid_at = 20251231
+known_at = 20260301
+
+[expected]
+summary_class = "IssuerSummaryReserveTable"
+selection_absence_kind = "IssuerSelectionStatement"
+stored_as_unavailable = false
+sites_digest_unchanged = true
+narrowed_site_count = 0
+expected_disposition = "DivisionSupportTypedSelectionAbsence"
+expected_refusal_code = "FQUARRY-REF-450"
+expected_exit_code = 4

@@ -1,0 +1,30 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-03 (KA-AGG-15, synthetic, offline):
+# Measured clay mass 3 + 1 dry st on the same 100 dry st denominator gives exactly 4/100 = 1/25 (4%)
+# (ExtensiveComponentMass; contrasts with non-additive Sand Equivalent in QUAL-02).
+
+case_id = "QUAL-03-KA15-CLAY-MASS"
+step_id = "qual-03-clay-mass"
+kind = "extensive_clay_mass"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4320-4343 (KA-AGG-15, ADR-QUAL-02)"
+derivation = "Measured clay mass (3 + 1) / (60 + 40) = 4/100 = 1/25 (4%) exactly on compatible oven-dry denominator"
+
+[inputs]
+property_key = "measured_clay_mass"
+method_id = "ASTM_C142_MEASURED_CLAY"
+denominator_basis = "oven_dry_short_ton"
+
+[[inputs.components]]
+lot_id = "lot-a"
+dry_mass_st = "60/1"
+clay_mass_st = "3/1"
+
+[[inputs.components]]
+lot_id = "lot-b"
+dry_mass_st = "40/1"
+clay_mass_st = "1/1"
+
+[expected]
+total_clay_mass_st = "4/1"
+denominator_mass_st = "100/1"
+blend_clay_fraction = "1/25"

@@ -1454,21 +1454,21 @@ fn simplex_pivot(
     if piv.is_zero() {
         return Err(PlantRefusal::lp_or_indeterminate("zero simplex pivot"));
     }
-    let ncols = tab[0].len();
     for cell in &mut tab[pivot_row] {
         *cell = cell.div(&piv)?;
     }
-    for r in 0..tab.len() {
+    let piv_row_vals = tab[pivot_row].clone();
+    for (r, row) in tab.iter_mut().enumerate() {
         if r == pivot_row {
             continue;
         }
-        let factor = tab[r][pivot_col].clone();
+        let factor = row[pivot_col].clone();
         if factor.is_zero() {
             continue;
         }
-        for c in 0..ncols {
-            let sub = factor.mul(&tab[pivot_row][c])?;
-            tab[r][c] = tab[r][c].sub(&sub)?;
+        for (cell, piv_val) in row.iter_mut().zip(piv_row_vals.iter()) {
+            let sub = factor.mul(piv_val)?;
+            *cell = cell.sub(&sub)?;
         }
     }
     Ok(())
@@ -1604,8 +1604,9 @@ pub fn solve_campaign_lp(prob: &CampaignLpProblem) -> Result<CampaignLpSolution,
         // Eliminate basic artificial variables from the Phase-I objective row.
         for r in 0..m {
             if basis[r] >= base_vars {
-                for c in 0..=rhs_col {
-                    tab[m][c] = tab[m][c].add(&tab[r][c])?;
+                let row_r = tab[r].clone();
+                for (obj_cell, val) in tab[m].iter_mut().zip(row_r.iter()) {
+                    *obj_cell = obj_cell.add(val)?;
                 }
             }
         }
@@ -1651,9 +1652,10 @@ pub fn solve_campaign_lp(prob: &CampaignLpProblem) -> Result<CampaignLpSolution,
         if cb.is_zero() {
             continue;
         }
-        for c in 0..=rhs_p2 {
-            let sub = cb.mul(&tab[r][c])?;
-            tab[m][c] = tab[m][c].sub(&sub)?;
+        let row_r = tab[r].clone();
+        for (obj_cell, val) in tab[m].iter_mut().zip(row_r.iter()) {
+            let sub = cb.mul(val)?;
+            *obj_cell = obj_cell.sub(&sub)?;
         }
     }
 
@@ -1681,8 +1683,8 @@ pub fn solve_campaign_lp(prob: &CampaignLpProblem) -> Result<CampaignLpSolution,
         primal[9].clone(),
     ];
     let mut produced = [zero.clone(), zero.clone(), zero.clone(), zero.clone()];
-    for j in 0..4 {
-        produced[j] = prob.s1_product_tph[j]
+    for (j, prod_slot) in produced.iter_mut().enumerate() {
+        *prod_slot = prob.s1_product_tph[j]
             .mul(&t1)?
             .add(&prob.s2_product_tph[j].mul(&t2)?)?
             .add(&prob.balance_injections_dry_st[j])?;
@@ -2329,14 +2331,15 @@ pub fn solve_whiten_dense(
         if piv_row != col {
             aug.swap(col, piv_row);
         }
-        for r in (col + 1)..n {
-            let factor = aug[r][col].div(&aug[col][col])?;
+        let piv_tail = aug[col][col..=n].to_vec();
+        for row in aug.iter_mut().skip(col + 1) {
+            let factor = row[col].div(&piv_tail[0])?;
             if factor.is_zero() {
                 continue;
             }
-            for c in col..=n {
-                let sub = factor.mul(&aug[col][c])?;
-                aug[r][c] = aug[r][c].sub(&sub)?;
+            for (cell, piv_val) in row[col..=n].iter_mut().zip(piv_tail.iter()) {
+                let sub = factor.mul(piv_val)?;
+                *cell = cell.sub(&sub)?;
             }
         }
     }

@@ -1,0 +1,39 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-P2"
+step_id = "twin-p2-withheld-property"
+case_kind = "issuer_withheld_property"
+title = "Withheld site excluded from MaterialSubset keeps wider interval and refuses site-level certification (REF-450)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4 (PropertySelectionScope::MaterialSubset), §28.6 (FQUARRY-REF-450), §28.8; ADJ-E1-23"
+derivation = """
+Synthetic withheld-property control (DESIGN, ADJ-E1-23):
+- Issuer MaterialSubset discloses only SITE-MAT-01; SITE-WITHHELD-02 is omitted from MaterialSubset.
+- SITE-WITHHELD-02 keeps its wider pre-disclosure interval [400,000, 900,000] st unchanged (width 500,000 st).
+- Requesting a certified site-level value on SITE-WITHHELD-02 refuses FQUARRY-REF-450 (exit 4).
+"""
+
+[inputs]
+issuer_id = "ENT-SYN-TITAN"
+filing_id = "snap:sec:10k-2025-item1304"
+selection_id = "sel:sec:10k-2025"
+disclosed_site_id = "SITE-MAT-01"
+withheld_site_id = "SITE-WITHHELD-02"
+disclosed_prod_st = '{"num":"6000000","den":"1"}'
+withheld_prior_lower_st = '{"num":"400000","den":"1"}'
+withheld_prior_upper_st = '{"num":"900000","den":"1"}'
+period_start = 20250101
+period_end = 20260101
+unit = "short_ton"
+basis = "material_subset_selection"
+support = "withheld_site"
+valid_at = 20251231
+known_at = 20260301
+
+[expected]
+withheld_interval_unchanged = true
+withheld_lower_st = '{"num":"400000","den":"1"}'
+withheld_upper_st = '{"num":"900000","den":"1"}'
+withheld_width_st = '{"num":"500000","den":"1"}'
+expected_disposition = "WithheldSiteIntervalPreserved"
+expected_refusal_code = "FQUARRY-REF-450"
+expected_exit_code = 4

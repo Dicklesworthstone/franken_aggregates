@@ -1,0 +1,50 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B05"
+step_id = "twin-b05-ownership-lookahead"
+case_kind = "ownership_lookahead"
+title = "Bitemporal LegalParent boundary at 2025-02-10, separate 57-ID MSHA controller relation, and lookahead refusal"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4 (lines 8382-8384), §28.5 (INV-TWIN-1), §28.6 (FQUARRY-REF-451), §28.8; ADR-TWIN-02; E1054"
+derivation = """
+Summit closing (valid_at >= 2025-02-10, closing filing available 2025-02-12) + Nov 27, 2026 MSHA 57-ID controller string + Arcosa share deal (2026-10-23, E1054):
+- (valid=20250209, known=20250215) -> SUMMIT-MATERIALS-INC (pre-closing).
+- (valid=20250210, known=20250211) -> SUMMIT-MATERIALS-INC (before filing availability; no lookahead).
+- (valid=20250210, known=20250212) -> QUIKRETE-HOLDINGS (closing effective and known).
+- MSHA AdministrativeController at (20261127, 20261127) -> SUMMIT-MATERIALS-LLC (57 active/intermittent IDs, separate relation).
+- Prospective cut needing QUIKRETE-HOLDINGS at known_at=20250211 refuses FQUARRY-REF-451 (exit 6).
+- Arcosa share deal (20261023) changes entity LegalParent only; asset-scoped site edge stays unchanged.
+"""
+
+[inputs]
+site_id = "SITE-SUMMIT-01"
+pre_closing_parent = "SUMMIT-MATERIALS-INC"
+post_closing_parent = "QUIKRETE-HOLDINGS"
+closing_valid_date = 20250210
+closing_available_date = 20250212
+pre_valid_query_date = 20250209
+early_known_query_date = 20250211
+late_known_query_date = 20250215
+msha_snapshot_date = 20261127
+msha_controller_string = "SUMMIT MATERIALS LLC"
+msha_active_intermittent_id_count = 57
+arcosa_entity_id = "ENT-ARCOSA-TARGET"
+arcosa_deal_date = 20261023
+arcosa_new_parent = "ARCOSA-INC"
+asset_scoped_operator = "OP-LOCAL-ASSET-LLC"
+unit = "count"
+basis = "bitemporal_relation"
+support = "entity_and_site_control"
+valid_at = 20250210
+known_at = 20250212
+
+[expected]
+parent_before_closing = "SUMMIT-MATERIALS-INC"
+parent_on_closing_before_availability = "SUMMIT-MATERIALS-INC"
+parent_on_closing_at_availability = "QUIKRETE-HOLDINGS"
+admin_controller_at_msha_snapshot = "SUMMIT MATERIALS LLC"
+admin_controller_id_count = 57
+arcosa_entity_parent_after_deal = "ARCOSA-INC"
+arcosa_asset_edge_unchanged = true
+expected_disposition = "BitemporalRelationSeparated"
+expected_refusal_code = "FQUARRY-REF-451"
+expected_exit_code = 6

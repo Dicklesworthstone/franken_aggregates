@@ -106,6 +106,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateCap01V1,
     /// Built-in deterministic read-only BD-021.03 M0 deposit battery (`GATE-DEP-01`, DEP-01..06 + 13 negative controls).
     BuiltinGateDep01V1,
+    /// Built-in deterministic read-only BD-021.10 M0 dispatch battery (`GATE-DISP-01`, KA-AGG-10/12/13 + 6 mutated controls).
+    BuiltinGateDisp01V1,
     /// Built-in deterministic read-only BD-021.09 M0 haul battery (`GATE-HAUL-01`, 24/24 + mutated controls).
     BuiltinGateHaul01V1,
     /// Built-in deterministic read-only BD-021.12 M0 logistics battery (`GATE-LOGI-01`, KA-AGG-06/08/38 + controls).
@@ -116,8 +118,12 @@ pub enum RegisteredEntryPoint {
     BuiltinGateMkt02V1,
     /// Built-in deterministic read-only BD-021.05 M0 plant oracle battery (`GATE-PLANT-01`, LP A..E, KA-AGG-02/04/05/14, refuters, conservation, E273 slate + 11 negative controls).
     BuiltinGatePlant01V1,
+    /// Built-in deterministic read-only BD-021.07 M0 item-1 quality battery (`GATE-QUAL-01`, synthetic KA-AGG-15, blend/basis controls, SG/D4791/false-friends + 6 mutated controls; Item 2 real-bytes DOT fixtures deferred pending BD-018/BD-019).
+    BuiltinGateQual01V1,
     /// Built-in deterministic read-only BD-021.06 M0 Tally battery (`GATE-TALLY-01`, TALLY-01..13, boundary `chi_bar^2` seeded MC + 20 negative/foil controls).
     BuiltinGateTally01V1,
+    /// Built-in deterministic read-only BD-021.14 M0 twin battery (`GATE-TWIN-01`, TWIN-B01..B12, TWIN-A1..A3, TWIN-P1..P5 + mutated controls).
+    BuiltinGateTwin01V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,

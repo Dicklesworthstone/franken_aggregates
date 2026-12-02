@@ -1,0 +1,48 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-06 (synthetic, offline):
+# Specific gravity basis (inputs from planning/brenner/deliverables/scripts/x5_b2_audit.py §6):
+# Component 1: 60 dry st at G_sb,OD = 2.60 (13/5), A = 1% (1/100);
+# Component 2: 40 dry st at G_sb,OD = 2.80 (14/5), A = 3% (3/100).
+# Exact: V = 3400/91, G_sb,OD = 91/34 (2.6765), M_SSD = 509/5 (101.8), A_blend = 9/500 (1.8%),
+# G_sb,SSD = 46319/17000 (2.7246), G_sb,SSD == G_sb,OD * (1 + A_blend), G_sb,OD <= G_sb,SSD.
+# Negatives: OD-weighted harmonic of SSD gravities (946673/347600 = 2.7235) and M_OD numerator
+# labelled Ssd both refuse FQUARRY-REF-115 (exit 3).
+
+case_id = "QUAL-06-SPECIFIC-GRAVITY"
+step_id = "qual-06-specific-gravity"
+kind = "displacement_harmonic_sg"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4010-4035,4320-4343; x5_b2_audit.py:384-399 (ADJ-X5-6)"
+derivation = "V = 60/(13/5) + 40/(14/5) = 3400/91; G_sb,OD = 100/V = 91/34; M_SSD = 60*101/100 + 40*103/100 = 509/5; A_blend = 9/500; G_sb,SSD = (509/5)/(3400/91) = 46319/17000; wrong OD harmonic of SSD = 946673/347600"
+
+[inputs]
+numerator_basis_od = "OvenDry"
+numerator_basis_ssd = "Ssd"
+
+[[inputs.components]]
+lot_id = "lot-1"
+m_od_st = "60/1"
+g_sb_od = "13/5"
+absorption = "1/100"
+
+[[inputs.components]]
+lot_id = "lot-2"
+m_od_st = "40/1"
+g_sb_od = "14/5"
+absorption = "3/100"
+
+[expected]
+bulk_displacement_v = "3400/91"
+m_od_total = "100/1"
+m_ssd_total = "509/5"
+blend_absorption = "9/500"
+g_sb_od = "91/34"
+g_sb_ssd = "46319/17000"
+identity_holds = true
+od_le_ssd = true
+wrong_od_harmonic_of_ssd = "946673/347600"
+wrong_harmonic_refusal_code = "FQUARRY-REF-115"
+wrong_harmonic_refusal_exit = 3
+mislabeled_numerator_refusal_code = "FQUARRY-REF-115"
+mislabeled_numerator_refusal_exit = 3
+refusal_code = "FQUARRY-REF-115"
+refusal_exit = 3

@@ -1,0 +1,37 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B04"
+step_id = "twin-b04-permit-county-rollover"
+case_kind = "permit_county_rollover"
+title = "Reissued permit and county vintage change preserved via explicit dated crosswalk"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §29.6 (FQUARRY-REF-452); B6 §6.4, §6.9"
+derivation = """
+Synthetic permit/county vintage rollover (DESIGN, B6 §6.4):
+- 2024 row: permit PA-OLD-101, county FIPS 42001, vintage 2024, 120,000 dry st quanta.
+- 2025 row: permit PA-NEW-201, county FIPS 42003, vintage 2025, 135,000 dry st quanta.
+- Explicit dated crosswalk (effective 20250101) links them while preserving both native IDs and vintages; total = 255,000 quanta.
+- Roll-up across mismatched vintages without the crosswalk refuses FQUARRY-REF-452 (exit 4).
+"""
+
+[inputs]
+from_permit = "PA-OLD-101"
+to_permit = "PA-NEW-201"
+from_county_fips = "42001"
+to_county_fips = "42003"
+from_vintage = 2024
+to_vintage = 2025
+effective_date = 20250101
+from_mass_quanta = 120000
+to_mass_quanta = 135000
+unit = "short_ton_quanta_1"
+basis = "dry_custody_quanta"
+support = "permit_county_vintage"
+valid_at = 20250101
+known_at = 20260115
+
+[expected]
+retained_native_rows = 2
+crosswalked_total_quanta = 255000
+expected_disposition = "ExplicitDatedCrosswalk"
+expected_refusal_code = "FQUARRY-REF-452"
+expected_exit_code = 4

@@ -1,0 +1,45 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B06"
+step_id = "twin-b06-qualification-expiry"
+case_kind = "qualification_expiry"
+title = "TxDOT North Troy 0050448 material 019 keeps concrete RSLA 22 and bituminous RSLA 28 distinct and refuses expiry/yard/wrong-use"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §18.6 (FQUARRY-REF-870), §28.8, lines 8891-8894; X6 §3"
+derivation = """
+TxDOT June 30, 2026 catalog (plan lines 8891-8894, X6 §3):
+- Producer 0050448 (North Troy), material 019 has RSLA = 22 in concrete and RSLA = 28 in bituminous on separate method/edition keys.
+- Ratings never collapse into one (producer, material) value.
+- Load after edition expiry (20260701 > 20260630), wrong use (base_course), or unapproved yard lot refuses FQUARRY-REF-870 (exit 3).
+"""
+
+[inputs]
+issuer = "TxDOT"
+producer_id = "0050448"
+material_code = "019"
+concrete_program = "TxDOT-Concrete-AQMP"
+concrete_edition = "2026-06-30-Tex410A-Concrete"
+concrete_rsla = '{"num":"22","den":"1"}'
+bituminous_program = "TxDOT-Bituminous-AQMP"
+bituminous_edition = "2026-06-30-Tex410A-Bituminous"
+bituminous_rsla = '{"num":"28","den":"1"}'
+valid_start = 20260101
+valid_end = 20260630
+valid_load_date = 20260615
+expired_load_date = 20260701
+wrong_use_class = "base_course"
+unit = "rsla_pct_loss"
+basis = "txdot_method_edition"
+support = "source_program_material_use"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+concrete_rsla = '{"num":"22","den":"1"}'
+bituminous_rsla = '{"num":"28","den":"1"}'
+distinct_program_ratings = 2
+expired_refused_code = "FQUARRY-REF-870"
+wrong_use_refused_code = "FQUARRY-REF-870"
+yard_lot_refused_code = "FQUARRY-REF-870"
+expected_disposition = "ProgramKeyedQualification"
+expected_refusal_code = "FQUARRY-REF-870"
+expected_exit_code = 3

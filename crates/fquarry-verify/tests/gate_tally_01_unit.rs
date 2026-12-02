@@ -36,12 +36,13 @@ use fquarry_verify::known_answers::tally::{
     ReclaimableInventoryView, ReconStatus, RehandleWitness, ReservationLedger,
     SegregationAssumption, SignedCustodyMass, SignedResidualMonitor, SurveyPostingBasis,
     chi_bar_sq_50_50_sf, chi2_df1_sf, chi2_df2_sf, combine_independent_gaussians,
-    evaluate_2x2_joint_chi2, evaluate_fixture_str, evaluate_normal_power,
-    evaluate_reclaim_schedule, evaluate_residual_attribution_only, evaluate_survey_posting_gate,
-    fp_erfc, fp_exp_neg, fp_inv_normal, fp_normal_cdf, fp_pi, gate_tally_01_expected_outputs,
+    evaluate_2x2_joint_chi2, evaluate_fixture_str, evaluate_gate_tally_01_controls_from_map,
+    evaluate_gate_tally_01_outputs_from_map, evaluate_normal_power, evaluate_reclaim_schedule,
+    evaluate_residual_attribution_only, evaluate_survey_posting_gate, fp_erfc, fp_exp_neg,
+    fp_inv_normal, fp_normal_cdf, fp_pi, gate_tally_01_expected_outputs,
     gate_tally_01_mutated_controls_digest, gate_tally_01_pinned_inputs,
     jacobian_rank_2col_by_minors, mc_boundary_null_replication, propagate_wet_to_dry_variance,
-    rerun_gate_tally_01_v1, run_case, run_categorical_preaudit, run_control,
+    rerun_gate_tally_01_v1, run_case, run_categorical_preaudit, run_control, run_control_from_map,
     solve_constrained_empty_pile_wls, solve_single_constraint_wls,
 };
 use fquarry_verify::monitors::{COVERAGE_WITNESS_SCHEMA_V2, CoverageWitness};
@@ -570,6 +571,31 @@ fn bd013_verify_bundle_passes_positive_and_rejects_mutated_controls() {
     let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "local-unit-host".to_string());
 
     let expected_outputs = gate_tally_01_expected_outputs().expect("expected outputs");
+    assert_eq!(
+        expected_outputs.len(),
+        GATE_TALLY_01_STEP_IDS.len() + 1 + GATE_TALLY_01_CONTROLS.len(),
+        "expected 34 computed outputs (13 cases + 1 MC + 20 executed controls)"
+    );
+    assert!(
+        !expected_outputs
+            .iter()
+            .any(|o| o.name == "gate-tally-01-controls-digest"),
+        "static controls roster digest must not replace executed control outputs"
+    );
+    let dir = fixtures_dir();
+    let expected_by_name: BTreeMap<&str, _> = expected_outputs
+        .iter()
+        .map(|o| (o.name.as_str(), o.digest.clone()))
+        .collect();
+    for ctrl_id in GATE_TALLY_01_CONTROLS {
+        let rep = run_control(&dir, ctrl_id).expect("run control from disk");
+        let rep_digest = blake3_wire_digest(&to_jcs_bytes(&rep, VERIFY_BUDGET).unwrap());
+        assert_eq!(
+            expected_by_name.get(ctrl_id),
+            Some(&rep_digest),
+            "executed control `{ctrl_id}` digest must appear in gate_tally_01_expected_outputs"
+        );
+    }
     let pinned_inputs = gate_tally_01_pinned_inputs();
     let all_steps: Vec<String> = GATE_TALLY_01_STEP_IDS
         .iter()
@@ -839,6 +865,26 @@ fn bd013_verify_bundle_passes_positive_and_rejects_mutated_controls() {
         }
     ));
 
+    // Mutated 1b: altered executed control output -> Fail
+    let mut bad_ctrl_outs = expected_outputs.clone();
+    let ctrl_entry = bad_ctrl_outs
+        .iter_mut()
+        .find(|o| o.name == "neg-tally-02-gross-error")
+        .expect("neg-tally-02-gross-error output present");
+    ctrl_entry.digest = blake3_wire_digest(b"tampered-neg-tally-02-gross-error");
+    let alt_ctrl_report = verify_bundle(
+        &trust_root,
+        &make_bundle(&all_steps, Some(bad_ctrl_outs)),
+        &ctx,
+    );
+    assert!(matches!(
+        alt_ctrl_report.verdict(),
+        GateVerdict::Fail {
+            reason: VerifyFailure::RerunOutputMismatch { .. },
+            ..
+        }
+    ));
+
     // Mutated 2: omitted step -> Fail
     let omitted: Vec<String> = all_steps[..all_steps.len() - 1].to_vec();
     let omit_report = verify_bundle(&trust_root, &make_bundle(&omitted, None), &ctx);
@@ -866,4 +912,107 @@ fn bd013_verify_bundle_passes_positive_and_rejects_mutated_controls() {
         rerun_err,
         VerifyFailure::RerunOutputMismatch { .. }
     ));
+}
+
+#[test]
+fn planted_control_regressions_fail_control_runner_and_rerun_evaluator() {
+    let base_map: BTreeMap<&str, &str> = PINNED_GATE_TALLY_01_FIXTURES.iter().copied().collect();
+
+    // Baseline: all 20 controls execute and pass.
+    let ok_controls =
+        evaluate_gate_tally_01_controls_from_map(&base_map).expect("baseline controls pass");
+    assert_eq!(ok_controls.len(), GATE_TALLY_01_CONTROLS.len());
+
+    // Planted regression 1: TALLY-02 gross error reduced below detection threshold -> stops rejecting.
+    let mut_t2 =
+        base_map["tally-02"].replace("injected_bias = \"12000/1\"", "injected_bias = \"2000/1\"");
+    assert_ne!(mut_t2, base_map["tally-02"]);
+    let mut map_t2 = base_map.clone();
+    map_t2.insert("tally-02", mut_t2.as_str());
+    let rep_t2 = run_control_from_map(&map_t2, "neg-tally-02-gross-error")
+        .expect("control returns structured report when refusal stops");
+    assert!(!rep_t2.passed_as_expected);
+    assert!(rep_t2.observed_refusal_code.is_none());
+    assert_eq!(rep_t2.exit_code, 0);
+    let err_t2 = evaluate_gate_tally_01_controls_from_map(&map_t2)
+        .expect_err("control loop must fail when neg-tally-02-gross-error stops rejecting");
+    assert_eq!(err_t2.exit_code, 8);
+    assert!(err_t2.detail.contains("neg-tally-02-gross-error"));
+    let full_err_t2 = evaluate_gate_tally_01_outputs_from_map(&map_t2)
+        .expect_err("full rerun evaluator must fail on mutated tally-02");
+    assert_eq!(full_err_t2.exit_code, 8);
+
+    // Planted regression 2: TALLY-04 moisture-dropping foil made to match expected variance -> foil fails.
+    let mut_t4 = base_map["tally-04"].replace(
+        "var_s_dry_exact = \"598288/1\"",
+        "var_s_dry_exact = \"8464/1\"",
+    );
+    assert_ne!(mut_t4, base_map["tally-04"]);
+    let mut map_t4 = base_map.clone();
+    map_t4.insert("tally-04", mut_t4.as_str());
+    let rep_t4 = run_control_from_map(&map_t4, "foil-tally-04-drop-moisture-cov")
+        .expect("foil returns structured report when mismatch disappears");
+    assert!(!rep_t4.passed_as_expected);
+    assert!(rep_t4.observed_refusal_code.is_none());
+    let err_t4 = evaluate_gate_tally_01_controls_from_map(&map_t4)
+        .expect_err("control loop must fail when foil-tally-04-drop-moisture-cov stops failing");
+    assert_eq!(err_t4.exit_code, 8);
+    assert!(err_t4.detail.contains("foil-tally-04-drop-moisture-cov"));
+
+    // Planted regression 3: TALLY-05 unclosed promotion residual set to 0 -> stops refusing REF-117.
+    let mut_t5 = base_map["tally-05"].replace(
+        "unclosed_promotion_residual_quanta = -491776",
+        "unclosed_promotion_residual_quanta = 0",
+    );
+    assert_ne!(mut_t5, base_map["tally-05"]);
+    let mut map_t5 = base_map.clone();
+    map_t5.insert("tally-05", mut_t5.as_str());
+    let rep_t5 = run_control_from_map(&map_t5, "neg-tally-05-unclosed-promotion")
+        .expect("control returns structured report when unclosed promotion succeeds");
+    assert!(!rep_t5.passed_as_expected);
+    assert!(rep_t5.observed_refusal_code.is_none());
+    let err_t5 = evaluate_gate_tally_01_controls_from_map(&map_t5)
+        .expect_err("control loop must fail when neg-tally-05-unclosed-promotion stops refusing");
+    assert_eq!(err_t5.exit_code, 8);
+    assert!(err_t5.detail.contains("neg-tally-05-unclosed-promotion"));
+    let full_err_t5 = evaluate_gate_tally_01_outputs_from_map(&map_t5)
+        .expect_err("full rerun evaluator must fail cleanly (no panic) on mutated tally-05");
+    assert_eq!(full_err_t5.exit_code, 8);
+
+    // Planted regression 4: TALLY-11 mutated_hold_epoch matches admitted_hold_epoch -> stops refusing REF-854.
+    let mut_t11 = base_map["tally-11"].replace("mutated_hold_epoch = 2", "mutated_hold_epoch = 1");
+    assert_ne!(mut_t11, base_map["tally-11"]);
+    let mut map_t11 = base_map.clone();
+    map_t11.insert("tally-11", mut_t11.as_str());
+    let rep_t11 = run_control_from_map(&map_t11, "neg-tally-11-hold-epoch-mutated")
+        .expect("control returns structured report when hold-epoch check stops refusing");
+    assert!(!rep_t11.passed_as_expected);
+    assert!(rep_t11.observed_refusal_code.is_none());
+    let err_t11 = evaluate_gate_tally_01_controls_from_map(&map_t11)
+        .expect_err("control loop must fail when neg-tally-11-hold-epoch-mutated stops refusing");
+    assert_eq!(err_t11.exit_code, 8);
+    assert!(err_t11.detail.contains("neg-tally-11-hold-epoch-mutated"));
+    let full_err_t11 = evaluate_gate_tally_01_outputs_from_map(&map_t11)
+        .expect_err("full rerun evaluator must fail cleanly (no panic) on mutated tally-11");
+    assert_eq!(full_err_t11.exit_code, 8);
+
+    // Planted regression 5: TALLY-13 manufactured mass set to 0 -> stops refusing REF-117.
+    let mut_t13 = base_map["tally-13"].replace(
+        "manufactured_extra_stone_57 = 1",
+        "manufactured_extra_stone_57 = 0",
+    );
+    assert_ne!(mut_t13, base_map["tally-13"]);
+    let mut map_t13 = base_map.clone();
+    map_t13.insert("tally-13", mut_t13.as_str());
+    let rep_t13 = run_control_from_map(&map_t13, "neg-tally-13-manufactured-mass")
+        .expect("control returns structured report when conservation check stops refusing");
+    assert!(!rep_t13.passed_as_expected);
+    assert!(rep_t13.observed_refusal_code.is_none());
+    let err_t13 = evaluate_gate_tally_01_controls_from_map(&map_t13)
+        .expect_err("control loop must fail when neg-tally-13-manufactured-mass stops refusing");
+    assert_eq!(err_t13.exit_code, 8);
+    assert!(err_t13.detail.contains("neg-tally-13-manufactured-mass"));
+    let full_err_t13 = evaluate_gate_tally_01_outputs_from_map(&map_t13)
+        .expect_err("full rerun evaluator must fail cleanly (no panic) on mutated tally-13");
+    assert_eq!(full_err_t13.exit_code, 8);
 }

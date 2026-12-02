@@ -3689,9 +3689,14 @@ fn eval_empty_pile_fixture(
             water: 0,
         },
     };
-    let promo_unclosed_err = unclosed_acct
-        .promote_to_custody(&[closed_src], &[closed_dst])
-        .expect_err("unclosed account must refuse promotion");
+    let promo_unclosed_err = match unclosed_acct.promote_to_custody(&[closed_src], &[closed_dst]) {
+        Err(err) => err,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "unclosed account must refuse promotion",
+            ));
+        }
+    };
 
     // Verify every computed value against fixture expectations
     expect_eq_rat(
@@ -4089,7 +4094,7 @@ fn eval_unsupported_posting_fixture(
     let bad_datum = doc.req_str("inputs.mismatched_survey_datum")?;
     let alpha = BigRat::new(1, 100)?;
 
-    let err = evaluate_survey_posting_gate(
+    let err = match evaluate_survey_posting_gate(
         datum,
         base_datum,
         basis.as_ref(),
@@ -4098,12 +4103,18 @@ fn eval_unsupported_posting_fixture(
         &residual,
         None,
         &alpha,
-    )
-    .expect_err("unsupported residual posting must refuse");
+    ) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "unsupported residual posting must refuse",
+            ));
+        }
+    };
 
     let dummy_basis =
         SurveyPostingBasis::ControllerApprovedEstimateRevision("pol:test".to_string());
-    let datum_err = evaluate_survey_posting_gate(
+    let datum_err = match evaluate_survey_posting_gate(
         bad_datum,
         base_datum,
         Some(&dummy_basis),
@@ -4112,8 +4123,10 @@ fn eval_unsupported_posting_fixture(
         &residual,
         None,
         &alpha,
-    )
-    .expect_err("mismatched datum must refuse");
+    ) {
+        Err(e) => e,
+        Ok(_) => return Err(TallyRefusal::proof_failed("mismatched datum must refuse")),
+    };
 
     expect_eq_str(
         "refusal_code",
@@ -4451,9 +4464,14 @@ fn eval_conflicts_and_absence_fixture(
     ledger.reserve(first_eff, init_head, reserve_q)?;
 
     // 1. Stale second reservation -> FQUARRY-REF-302 (exit 6)
-    let stale_err = ledger
-        .reserve(second_eff, stale_head, 10 * scale)
-        .expect_err("stale second reservation must conflict");
+    let stale_err = match ledger.reserve(second_eff, stale_head, 10 * scale) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "stale second reservation must conflict",
+            ));
+        }
+    };
 
     // 2. Committed fulfilment then changed-payload reuse -> FQUARRY-REF-306 (exit 6)
     ledger.fulfil(
@@ -4464,16 +4482,21 @@ fn eval_conflicts_and_absence_fixture(
         MeasuredOrAbsent::Measured(committed_q),
         MovementBookingKind::ExternalSale,
     )?;
-    let payload_err = ledger
-        .fulfil(
-            first_eff,
-            trn_key,
-            mutated_q,
-            0,
-            MeasuredOrAbsent::Measured(mutated_q),
-            MovementBookingKind::ExternalSale,
-        )
-        .expect_err("changed payload on committed transition must conflict");
+    let payload_err = match ledger.fulfil(
+        first_eff,
+        trn_key,
+        mutated_q,
+        0,
+        MeasuredOrAbsent::Measured(mutated_q),
+        MovementBookingKind::ExternalSale,
+    ) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "changed payload on committed transition must conflict",
+            ));
+        }
+    };
 
     // 3. Unweighed internal leg preserves typed AbsenceClass::A1, books InternalTransfer, refuses scale action
     let cur_head = ledger.head_revision.clone();
@@ -4492,13 +4515,26 @@ fn eval_conflicts_and_absence_fixture(
     );
     let booked_internal = int_receipt.booking_kind == MovementBookingKind::InternalTransfer;
     let booked_external = int_receipt.booking_kind == MovementBookingKind::ExternalSale;
-    let scale_action_err = ReservationLedger::require_scale_weight_for_action(&int_receipt)
-        .expect_err("scale-based action on absent reading must refuse");
+    let scale_action_err = match ReservationLedger::require_scale_weight_for_action(&int_receipt) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "scale-based action on absent reading must refuse",
+            ));
+        }
+    };
 
     // 4. Categorical pre-audit guard (internal unweighed booked as external sale / circular meter) -> REF-850
     let preaudit_err =
-        run_categorical_preaudit(&[CategoricalAuditDefect::WrongSkuOrInternalAsExternalSale])
-            .expect_err("categorical pre-audit defect must refuse");
+        match run_categorical_preaudit(&[CategoricalAuditDefect::WrongSkuOrInternalAsExternalSale])
+        {
+            Err(e) => e,
+            Ok(()) => {
+                return Err(TallyRefusal::proof_failed(
+                    "categorical pre-audit defect must refuse",
+                ));
+            }
+        };
 
     expect_eq_str(
         "stale_reservation_refusal_code",
@@ -4638,13 +4674,23 @@ fn eval_reclaim_fixture(
 
     let mut mut_dest = base_view.clone();
     mut_dest.rehandle.destination = None;
-    let dest_err = evaluate_reclaim_schedule(&mut_dest, h3)
-        .expect_err("removed rehandle destination must refuse");
+    let dest_err = match evaluate_reclaim_schedule(&mut_dest, h3) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "removed rehandle destination must refuse",
+            ));
+        }
+    };
 
     let mut mut_epoch = base_view.clone();
     mut_epoch.current_hold_epoch = bad_epoch;
-    let epoch_err =
-        evaluate_reclaim_schedule(&mut_epoch, h3).expect_err("changed hold epoch must refuse");
+    let epoch_err = match evaluate_reclaim_schedule(&mut_epoch, h3) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed("changed hold epoch must refuse"));
+        }
+    };
 
     let mut mut_seg = base_view.clone();
     mut_seg.segregation = SegregationAssumption::Commingled;
@@ -4824,7 +4870,7 @@ fn eval_estimate_vs_attribution_fixture(
         .ok_or_else(|| TallyRefusal::proof_failed("alpha_grid must be non-empty"))?;
 
     // (c) Unexplained residual alone refuses posting with FQUARRY-REF-853 (exit 3)
-    let unexp_err = evaluate_survey_posting_gate(
+    let unexp_err = match evaluate_survey_posting_gate(
         "NAVD88",
         "NAVD88",
         None,
@@ -4833,8 +4879,14 @@ fn eval_estimate_vs_attribution_fixture(
         &comb.combined_mean,
         None,
         &BigRat::new(1, 100)?,
-    )
-    .expect_err("unexplained residual posting must refuse");
+    ) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "unexplained residual posting must refuse",
+            ));
+        }
+    };
     let attr_noise =
         evaluate_residual_attribution_only(&comb.difference_z, &BigRat::new(1, 100)?, None)?;
     let auto_bad = matches!(attr_noise, AttributionDisposition::Supported(_));
@@ -5059,25 +5111,36 @@ fn eval_custody_quanta_fixture(
         .dry_by_component
         .get_mut("stone_57")
         .expect("stone_57") += extra;
-    let mfg_err = CustodyMass::check_conservation(
+    let mfg_err = match CustodyMass::check_conservation(
         std::slice::from_ref(&src),
         &[bad_mfg, lot_b.clone(), lot_c.clone()],
-    )
-    .expect_err("manufactured mass must refuse");
+    ) {
+        Err(e) => e,
+        Ok(_) => return Err(TallyRefusal::proof_failed("manufactured mass must refuse")),
+    };
 
     // Negative 2: negative stock
     let overdraw = mk(doc.req_u128("inputs.overdraw_stone_57")?, 0, 0, 0);
-    let neg_err = src
-        .checked_sub(&overdraw)
-        .expect_err("negative stock must refuse");
+    let neg_err = match src.checked_sub(&overdraw) {
+        Err(e) => e,
+        Ok(_) => return Err(TallyRefusal::proof_failed("negative stock must refuse")),
+    };
 
     // Negative 3: unclosed water balance
     let shortfall = doc.req_u128("inputs.unclosed_water_shortfall")?;
     let mut bad_water = lot_c.clone();
     bad_water.water = bad_water.water.saturating_sub(shortfall);
-    let unclosed_err =
-        CustodyMass::check_conservation(std::slice::from_ref(&src), &[lot_a, lot_b, bad_water])
-            .expect_err("unclosed water balance must refuse");
+    let unclosed_err = match CustodyMass::check_conservation(
+        std::slice::from_ref(&src),
+        &[lot_a, lot_b, bad_water],
+    ) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err(TallyRefusal::proof_failed(
+                "unclosed water balance must refuse",
+            ));
+        }
+    };
 
     expect_eq_u64(
         "total_dry_quanta",
@@ -5163,18 +5226,51 @@ pub fn run_case(fixtures_dir: &Path, step_id: &str) -> Result<TallyCaseReport, T
     evaluate_fixture_str(&raw)
 }
 
-/// Execute one named negative or foil control independently from the fixtures directory.
-pub fn run_control(
-    fixtures_dir: &Path,
+/// Map a registered GATE-TALLY-01 control id to the fixture step that carries its inputs.
+fn control_fixture_step(control_id: &str) -> Result<&'static str, TallyRefusal> {
+    match control_id {
+        "neg-tally-02-gross-error" => Ok("tally-02"),
+        "neg-tally-03-rank-deficit" => Ok("tally-03"),
+        "foil-tally-04-drop-moisture-cov" => Ok("tally-04"),
+        "neg-tally-05-unconstrained-negative-i1"
+        | "neg-tally-05-clip-to-zero-imbalance"
+        | "neg-tally-05-unclosed-promotion" => Ok("tally-05"),
+        "foil-tally-06-block-diagonal" | "foil-tally-06-same-sign" => Ok("tally-06"),
+        "neg-tally-07-unsupported-residual" => Ok("tally-07"),
+        "neg-tally-10-stale-reservation"
+        | "neg-tally-10-changed-payload"
+        | "neg-tally-10-absent-scale-action"
+        | "neg-tally-10-categorical-preaudit" => Ok("tally-10"),
+        "neg-tally-11-rehandle-destination-mutated"
+        | "neg-tally-11-hold-epoch-mutated"
+        | "neg-tally-11-segregation-mutated" => Ok("tally-11"),
+        "neg-tally-12-unexplained-residual-post" => Ok("tally-12"),
+        "neg-tally-13-manufactured-mass"
+        | "neg-tally-13-negative-stock"
+        | "neg-tally-13-unclosed-balance" => Ok("tally-13"),
+        other => Err(TallyRefusal::proof_failed(format!(
+            "unknown GATE-TALLY-01 control `{other}`"
+        ))),
+    }
+}
+
+/// Execute one named negative or foil control from an in-memory map of fixture step TOMLs.
+///
+/// Used both by [`run_control`] (filesystem) and directly by [`evaluate_gate_tally_01_outputs_from_map`]
+/// / [`rerun_gate_tally_01_v1`] so the registered offline verifier entry point actually executes
+/// every negative and foil control and fails if any control regresses (`passed_as_expected == false`).
+pub fn run_control_from_map(
+    fixtures: &BTreeMap<&str, &str>,
     control_id: &str,
 ) -> Result<TallyControlReport, TallyRefusal> {
     let load = |step: &str| -> Result<(ParsedToml, WireDigest), TallyRefusal> {
-        let path = fixtures_dir.join(format!("{step}.toml"));
-        let raw = fs::read_to_string(&path).map_err(|e| {
-            TallyRefusal::proof_failed(format!("failed to read `{}`: {e}", path.display()))
+        let raw = fixtures.get(step).copied().ok_or_else(|| {
+            TallyRefusal::proof_failed(format!(
+                "missing fixture `{step}` required for control `{control_id}`"
+            ))
         })?;
         let d = blake3_wire_digest(raw.as_bytes());
-        Ok((ParsedToml::parse(&raw)?, d))
+        Ok((ParsedToml::parse(raw)?, d))
     };
 
     let mut cv = BTreeMap::new();
@@ -5189,10 +5285,11 @@ pub fn run_control(
             let chi2 = doc.req_rat("inputs.injected_bias")?.square().div(&v_tot)?;
             let p = chi2_df1_sf(&chi2)?;
             let alpha = Fp::from_bigrat(&doc.req_rat("inputs.alpha")?);
-            let err = if p < alpha {
-                TallyRefusal::gross_error_or_boundary("injected 12,000 dry st gross error")
+            let (obs_code, exit_code) = if p < alpha {
+                let err = TallyRefusal::gross_error_or_boundary("injected gross error rejected");
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed("gross error failed to reject"));
+                (None, 0)
             };
             cv.insert("chi2_exact".into(), chi2.to_canonical_string());
             cv.insert("p_value_6dp".into(), p.format_decimal(6));
@@ -5203,10 +5300,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_852.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_852
-                    && err.exit_code == FQUARRY_REF_852_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_852)
+                    && exit_code == FQUARRY_REF_852_EXIT,
                 computed_values: cv,
             })
         }
@@ -5216,9 +5313,10 @@ pub fn run_control(
             let scale = doc.req_i128("inputs.row_scale")?;
             let rows: Vec<(i128, i128)> = (1..=months).map(|m| (scale * m, -scale * m)).collect();
             let res = jacobian_rank_2col_by_minors(&rows);
-            let err = res
-                .refusal
-                .ok_or_else(|| TallyRefusal::proof_failed("expected rank-deficit refusal"))?;
+            let (obs_code, exit_code) = match res.refusal {
+                Some(err) => (Some(err.code), err.exit_code),
+                None => (None, 0),
+            };
             cv.insert("rank".into(), res.rank.to_string());
             cv.insert(
                 "nonzero_2x2_minors".into(),
@@ -5231,10 +5329,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_851.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_851
-                    && err.exit_code == FQUARRY_REF_851_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_851)
+                    && exit_code == FQUARRY_REF_851_EXIT,
                 computed_values: cv,
             })
         }
@@ -5248,14 +5346,13 @@ pub fn run_control(
             )?;
             let expected_var = doc.req_rat("expected.var_s_dry_exact")?;
             let rejected = foil.total_var_s_dry != expected_var;
-            let err = if rejected {
-                TallyRefusal::proof_failed(
+            let (obs_code, exit_code) = if rejected {
+                let err = TallyRefusal::proof_failed(
                     "moisture-dropping pre-converted dry-mass WLS fails TALLY-04",
-                )
+                );
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed(
-                    "foil unexpectedly matched propagated variance",
-                ));
+                (None, 0)
             };
             cv.insert(
                 "foil_var_exact".into(),
@@ -5272,9 +5369,11 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_439.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: rejected,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: rejected
+                    && obs_code.as_deref() == Some(FQUARRY_REF_439)
+                    && exit_code == FQUARRY_REF_439_EXIT,
                 computed_values: cv,
             })
         }
@@ -5295,12 +5394,11 @@ pub fn run_control(
                 &doc.req_rat("inputs.opening_i0")?.neg(),
                 &doc.req_rat("inputs.alpha")?,
             )?;
-            let err = if unc.fitted[2].is_negative() {
-                TallyRefusal::gross_error_or_boundary("unconstrained I_1_hat < 0")
+            let (obs_code, exit_code) = if unc.fitted[2].is_negative() {
+                let err = TallyRefusal::gross_error_or_boundary("unconstrained I_1_hat < 0");
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed(
-                    "expected negative unconstrained I_1",
-                ));
+                (None, 0)
             };
             cv.insert("i1_unc_exact".into(), unc.fitted[2].to_canonical_string());
             Ok(TallyControlReport {
@@ -5310,10 +5408,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_852.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_852
-                    && err.exit_code == FQUARRY_REF_852_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_852)
+                    && exit_code == FQUARRY_REF_852_EXIT,
                 computed_values: cv,
             })
         }
@@ -5336,10 +5434,13 @@ pub fn run_control(
                 &doc.req_rat("inputs.alpha")?,
             )?;
             let bal = i0.add(&unc.fitted[0]).sub(&unc.fitted[1]);
-            let err = if !bal.is_zero() {
-                TallyRefusal::conservation_violation("clipped I_1 leaves unclosed latent balance")
+            let (obs_code, exit_code) = if !bal.is_zero() {
+                let err = TallyRefusal::conservation_violation(
+                    "clipped I_1 leaves unclosed latent balance",
+                );
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed("expected unclosed balance"));
+                (None, 0)
             };
             cv.insert(
                 "clipped_latent_balance_exact".into(),
@@ -5352,10 +5453,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_117.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_117
-                    && err.exit_code == FQUARRY_REF_117_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_117)
+                    && exit_code == FQUARRY_REF_117_EXIT,
                 computed_values: cv,
             })
         }
@@ -5370,9 +5471,11 @@ pub fn run_control(
                 },
             };
             let m = CustodyMass::single_dry("milli_short_ton_v1", "agg", 1000, 0);
-            let err = acct
-                .promote_to_custody(std::slice::from_ref(&m), std::slice::from_ref(&m))
-                .expect_err("unclosed promotion must refuse");
+            let (obs_code, exit_code) =
+                match acct.promote_to_custody(std::slice::from_ref(&m), std::slice::from_ref(&m)) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                };
             cv.insert("residual_quanta".into(), unclosed.to_string());
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5381,10 +5484,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_117.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_117
-                    && err.exit_code == FQUARRY_REF_117_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_117)
+                    && exit_code == FQUARRY_REF_117_EXIT,
                 computed_values: cv,
             })
         }
@@ -5401,14 +5504,13 @@ pub fn run_control(
                 &doc.req_rat("inputs.opp_r1")?,
                 &doc.req_rat("inputs.alpha")?,
             )?;
-            let err = if !bd.rejects_at_alpha {
-                TallyRefusal::proof_failed(
+            let (obs_code, exit_code) = if !bd.rejects_at_alpha {
+                let err = TallyRefusal::proof_failed(
                     "block-diagonal foil spuriously passes; must not decide verdict",
-                )
+                );
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed(
-                    "block-diagonal foil should pass",
-                ));
+                (None, 0)
             };
             cv.insert(
                 "block_diag_chi2_exact".into(),
@@ -5422,9 +5524,11 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_439.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: !bd.rejects_at_alpha,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: !bd.rejects_at_alpha
+                    && obs_code.as_deref() == Some(FQUARRY_REF_439)
+                    && exit_code == FQUARRY_REF_439_EXIT,
                 computed_values: cv,
             })
         }
@@ -5440,10 +5544,12 @@ pub fn run_control(
                 &doc.req_rat("inputs.same_r1")?,
                 &doc.req_rat("inputs.alpha")?,
             )?;
-            let err = if !same.rejects_at_alpha {
-                TallyRefusal::proof_failed("same-sign foil passes; recorded as foil only")
+            let (obs_code, exit_code) = if !same.rejects_at_alpha {
+                let err =
+                    TallyRefusal::proof_failed("same-sign foil passes; recorded as foil only");
+                (Some(err.code), err.exit_code)
             } else {
-                return Err(TallyRefusal::proof_failed("same-sign foil should pass"));
+                (None, 0)
             };
             cv.insert(
                 "same_sign_chi2_exact".into(),
@@ -5457,16 +5563,18 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_439.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: !same.rejects_at_alpha,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: !same.rejects_at_alpha
+                    && obs_code.as_deref() == Some(FQUARRY_REF_439)
+                    && exit_code == FQUARRY_REF_439_EXIT,
                 computed_values: cv,
             })
         }
         "neg-tally-07-unsupported-residual" => {
             let (doc, digest) = load("tally-07")?;
             let r = doc.req_rat("inputs.residual_dry_st")?;
-            let err = evaluate_survey_posting_gate(
+            let (obs_code, exit_code) = match evaluate_survey_posting_gate(
                 doc.req_str("inputs.survey_datum")?,
                 doc.req_str("inputs.base_surface_datum")?,
                 None,
@@ -5475,8 +5583,10 @@ pub fn run_control(
                 &r,
                 None,
                 &BigRat::new(1, 100)?,
-            )
-            .expect_err("unsupported residual must refuse");
+            ) {
+                Err(err) => (Some(err.code), err.exit_code),
+                Ok(_) => (None, 0),
+            };
             cv.insert("residual_dry_st".into(), r.to_canonical_string());
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5485,10 +5595,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_853.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_853
-                    && err.exit_code == FQUARRY_REF_853_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_853)
+                    && exit_code == FQUARRY_REF_853_EXIT,
                 computed_values: cv,
             })
         }
@@ -5502,13 +5612,14 @@ pub fn run_control(
                 doc.req_str("inputs.initial_head")?,
                 doc.req_u128("inputs.reserve_dry_st")? * scale,
             )?;
-            let err = ledger
-                .reserve(
-                    doc.req_str("inputs.second_effect_key")?,
-                    doc.req_str("inputs.stale_head")?,
-                    10 * scale,
-                )
-                .expect_err("stale reservation must conflict");
+            let (obs_code, exit_code) = match ledger.reserve(
+                doc.req_str("inputs.second_effect_key")?,
+                doc.req_str("inputs.stale_head")?,
+                10 * scale,
+            ) {
+                Err(err) => (Some(err.code), err.exit_code),
+                Ok(_) => (None, 0),
+            };
             cv.insert("current_head".into(), ledger.head_revision);
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5517,10 +5628,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_302.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_302
-                    && err.exit_code == FQUARRY_REF_302_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_302)
+                    && exit_code == FQUARRY_REF_302_EXIT,
                 computed_values: cv,
             })
         }
@@ -5546,16 +5657,17 @@ pub fn run_control(
                 MeasuredOrAbsent::Measured(c_q),
                 MovementBookingKind::ExternalSale,
             )?;
-            let err = ledger
-                .fulfil(
-                    eff,
-                    trn,
-                    m_q,
-                    0,
-                    MeasuredOrAbsent::Measured(m_q),
-                    MovementBookingKind::ExternalSale,
-                )
-                .expect_err("changed payload must conflict");
+            let (obs_code, exit_code) = match ledger.fulfil(
+                eff,
+                trn,
+                m_q,
+                0,
+                MeasuredOrAbsent::Measured(m_q),
+                MovementBookingKind::ExternalSale,
+            ) {
+                Err(err) => (Some(err.code), err.exit_code),
+                Ok(_) => (None, 0),
+            };
             cv.insert("transition_key".into(), trn.to_string());
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5564,10 +5676,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_306.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_306
-                    && err.exit_code == FQUARRY_REF_306_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_306)
+                    && exit_code == FQUARRY_REF_306_EXIT,
                 computed_values: cv,
             })
         }
@@ -5588,8 +5700,11 @@ pub fn run_control(
                 MeasuredOrAbsent::Absent(AbsenceClass::A1),
                 MovementBookingKind::InternalTransfer,
             )?;
-            let err = ReservationLedger::require_scale_weight_for_action(&rec)
-                .expect_err("absent scale reading must refuse scale action");
+            let (obs_code, exit_code) =
+                match ReservationLedger::require_scale_weight_for_action(&rec) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                };
             cv.insert("absence_class".into(), AbsenceClass::A1.as_str().into());
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5598,17 +5713,20 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_201.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_201
-                    && err.exit_code == FQUARRY_REF_201_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_201)
+                    && exit_code == FQUARRY_REF_201_EXIT,
                 computed_values: cv,
             })
         }
         "neg-tally-10-categorical-preaudit" => {
             let (_doc, digest) = load("tally-10")?;
-            let err = run_categorical_preaudit(&[CategoricalAuditDefect::CircularSingleMeter])
-                .expect_err("circular single meter must refuse");
+            let (obs_code, exit_code) =
+                match run_categorical_preaudit(&[CategoricalAuditDefect::CircularSingleMeter]) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(()) => (None, 0),
+                };
             cv.insert("defect".into(), "CircularSingleMeter".into());
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
@@ -5617,10 +5735,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_850.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_850
-                    && err.exit_code == FQUARRY_REF_850_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_850)
+                    && exit_code == FQUARRY_REF_850_EXIT,
                 computed_values: cv,
             })
         }
@@ -5657,8 +5775,10 @@ pub fn run_control(
             let h3 = doc.req_u64("inputs.full_horizon_hours")?;
             if control_id == "neg-tally-11-rehandle-destination-mutated" {
                 view.rehandle.destination = None;
-                let err = evaluate_reclaim_schedule(&view, h3)
-                    .expect_err("removed destination must refuse");
+                let (obs_code, exit_code) = match evaluate_reclaim_schedule(&view, h3) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                };
                 cv.insert("mutation".into(), "destination_removed".into());
                 Ok(TallyControlReport {
                     gate_id: GATE_TALLY_01_ID.into(),
@@ -5667,16 +5787,18 @@ pub fn run_control(
                     synthetic: true,
                     fixture_digest: digest,
                     expected_refusal_code: Some(FQUARRY_REF_854.into()),
-                    observed_refusal_code: Some(err.code.clone()),
-                    exit_code: err.exit_code,
-                    passed_as_expected: err.code == FQUARRY_REF_854
-                        && err.exit_code == FQUARRY_REF_854_EXIT,
+                    observed_refusal_code: obs_code.clone(),
+                    exit_code,
+                    passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_854)
+                        && exit_code == FQUARRY_REF_854_EXIT,
                     computed_values: cv,
                 })
             } else if control_id == "neg-tally-11-hold-epoch-mutated" {
                 view.current_hold_epoch = doc.req_u64("inputs.mutated_hold_epoch")?;
-                let err =
-                    evaluate_reclaim_schedule(&view, h3).expect_err("stale hold epoch must refuse");
+                let (obs_code, exit_code) = match evaluate_reclaim_schedule(&view, h3) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                };
                 cv.insert("mutation".into(), "hold_epoch_changed".into());
                 Ok(TallyControlReport {
                     gate_id: GATE_TALLY_01_ID.into(),
@@ -5685,10 +5807,10 @@ pub fn run_control(
                     synthetic: true,
                     fixture_digest: digest,
                     expected_refusal_code: Some(FQUARRY_REF_854.into()),
-                    observed_refusal_code: Some(err.code.clone()),
-                    exit_code: err.exit_code,
-                    passed_as_expected: err.code == FQUARRY_REF_854
-                        && err.exit_code == FQUARRY_REF_854_EXIT,
+                    observed_refusal_code: obs_code.clone(),
+                    exit_code,
+                    passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_854)
+                        && exit_code == FQUARRY_REF_854_EXIT,
                     computed_values: cv,
                 })
             } else {
@@ -5718,18 +5840,26 @@ pub fn run_control(
         }
         "neg-tally-12-unexplained-residual-post" => {
             let (doc, digest) = load("tally-12")?;
-            let err = evaluate_survey_posting_gate(
+            let prior_mean = doc.req_rat("inputs.prior_mean")?;
+            let survey_mean = doc.req_rat("inputs.survey_mean")?;
+            let combined = doc.req_rat("expected.combined_estimate_exact")?;
+            let (obs_code, exit_code) = match evaluate_survey_posting_gate(
                 "NAVD88",
                 "NAVD88",
                 None,
-                &doc.req_rat("inputs.prior_mean")?,
-                &doc.req_rat("inputs.survey_mean")?,
-                &doc.req_rat("expected.combined_estimate_exact")?,
+                &prior_mean,
+                &survey_mean,
+                &combined,
                 None,
                 &BigRat::new(1, 100)?,
-            )
-            .expect_err("unexplained residual posting must refuse");
-            cv.insert("difference_exact".into(), "-200/1".into());
+            ) {
+                Err(err) => (Some(err.code), err.exit_code),
+                Ok(_) => (None, 0),
+            };
+            cv.insert(
+                "difference_exact".into(),
+                survey_mean.sub(&prior_mean).to_canonical_string(),
+            );
             Ok(TallyControlReport {
                 gate_id: GATE_TALLY_01_ID.into(),
                 control_id: control_id.into(),
@@ -5737,10 +5867,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_853.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_853
-                    && err.exit_code == FQUARRY_REF_853_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_853)
+                    && exit_code == FQUARRY_REF_853_EXIT,
                 computed_values: cv,
             })
         }
@@ -5758,12 +5888,20 @@ pub fn run_control(
                 ]),
                 doc.req_u128("inputs.src_water")?,
             );
-            let err = if control_id == "neg-tally-13-manufactured-mass" {
+            let (obs_code, exit_code) = if control_id == "neg-tally-13-manufactured-mass" {
                 let mut dst = src.clone();
-                *dst.dry_by_component.get_mut("stone_57").expect("stone_57") +=
-                    doc.req_u128("inputs.manufactured_extra_stone_57")?;
-                CustodyMass::check_conservation(&[src], &[dst])
-                    .expect_err("manufactured mass must refuse")
+                let extra = doc.req_u128("inputs.manufactured_extra_stone_57")?;
+                let slot = dst
+                    .dry_by_component
+                    .get_mut("stone_57")
+                    .ok_or_else(|| TallyRefusal::proof_failed("missing stone_57 component"))?;
+                *slot = slot.checked_add(extra).ok_or_else(|| {
+                    TallyRefusal::proof_failed("manufactured_extra_stone_57 overflowed u128")
+                })?;
+                match CustodyMass::check_conservation(&[src], &[dst]) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                }
             } else if control_id == "neg-tally-13-negative-stock" {
                 let debit = CustodyMass::single_dry(
                     q_spec,
@@ -5771,13 +5909,20 @@ pub fn run_control(
                     doc.req_u128("inputs.overdraw_stone_57")?,
                     0,
                 );
-                src.checked_sub(&debit)
-                    .expect_err("negative stock must refuse")
+                match src.checked_sub(&debit) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                }
             } else {
                 let mut dst = src.clone();
-                dst.water -= doc.req_u128("inputs.unclosed_water_shortfall")?;
-                CustodyMass::check_conservation(&[src], &[dst])
-                    .expect_err("unclosed water balance must refuse")
+                let shortfall = doc.req_u128("inputs.unclosed_water_shortfall")?;
+                dst.water = dst.water.checked_sub(shortfall).ok_or_else(|| {
+                    TallyRefusal::proof_failed("unclosed_water_shortfall exceeds src_water")
+                })?;
+                match CustodyMass::check_conservation(&[src], &[dst]) {
+                    Err(err) => (Some(err.code), err.exit_code),
+                    Ok(_) => (None, 0),
+                }
             };
             cv.insert("control".into(), control_id.into());
             Ok(TallyControlReport {
@@ -5787,10 +5932,10 @@ pub fn run_control(
                 synthetic: true,
                 fixture_digest: digest,
                 expected_refusal_code: Some(FQUARRY_REF_117.into()),
-                observed_refusal_code: Some(err.code.clone()),
-                exit_code: err.exit_code,
-                passed_as_expected: err.code == FQUARRY_REF_117
-                    && err.exit_code == FQUARRY_REF_117_EXIT,
+                observed_refusal_code: obs_code.clone(),
+                exit_code,
+                passed_as_expected: obs_code.as_deref() == Some(FQUARRY_REF_117)
+                    && exit_code == FQUARRY_REF_117_EXIT,
                 computed_values: cv,
             })
         }
@@ -5798,6 +5943,21 @@ pub fn run_control(
             "unknown GATE-TALLY-01 control `{other}`"
         ))),
     }
+}
+
+/// Execute one named negative or foil control independently from the fixtures directory.
+pub fn run_control(
+    fixtures_dir: &Path,
+    control_id: &str,
+) -> Result<TallyControlReport, TallyRefusal> {
+    let step = control_fixture_step(control_id)?;
+    let path = fixtures_dir.join(format!("{step}.toml"));
+    let raw = fs::read_to_string(&path).map_err(|e| {
+        TallyRefusal::proof_failed(format!("failed to read `{}`: {e}", path.display()))
+    })?;
+    let mut map = BTreeMap::new();
+    map.insert(step, raw.as_str());
+    run_control_from_map(&map, control_id)
 }
 
 // ============================================================================
@@ -5816,23 +5976,61 @@ pub fn gate_tally_01_pinned_inputs() -> Vec<PinnedInput> {
         .collect()
 }
 
-/// Canonical digest of the registered GATE-TALLY-01 M0 mutated & negative controls list.
+/// Canonical digest of the registered GATE-TALLY-01 M0 mutated & negative controls list
+/// (used for `OperatingCharacteristic::Deterministic::mutated_controls`).
 pub fn gate_tally_01_mutated_controls_digest() -> WireDigest {
     let payload = to_jcs_bytes(&GATE_TALLY_01_CONTROLS, VERIFY_BUDGET)
         .expect("control roster serializes cleanly");
     blake3_wire_digest(&payload)
 }
 
-/// Evaluate all 13 pinned offline fixtures and return deterministic canonical `OutputDigest`s
-/// (including the seeded Philox4x32-10 Monte-Carlo boundary replication digest).
-pub fn gate_tally_01_expected_outputs() -> Result<Vec<OutputDigest>, TallyRefusal> {
-    let mut outputs = Vec::with_capacity(PINNED_GATE_TALLY_01_FIXTURES.len() + 2);
+/// Execute all 20 registered negative and foil controls from `fixture_map` and return one
+/// deterministic canonical `OutputDigest` per executed `TallyControlReport`.
+///
+/// Fails closed if any control fails to execute or returns `passed_as_expected == false`.
+pub fn evaluate_gate_tally_01_controls_from_map(
+    fixture_map: &BTreeMap<&str, &str>,
+) -> Result<Vec<OutputDigest>, TallyRefusal> {
+    let mut outputs = Vec::with_capacity(GATE_TALLY_01_CONTROLS.len());
+    for ctrl_id in GATE_TALLY_01_CONTROLS {
+        let report = run_control_from_map(fixture_map, ctrl_id)?;
+        if !report.passed_as_expected {
+            return Err(TallyRefusal::proof_failed(format!(
+                "GATE-TALLY-01 control `{ctrl_id}` failed to behave as expected: expected {:?}, observed {:?} (exit {})",
+                report.expected_refusal_code, report.observed_refusal_code, report.exit_code
+            )));
+        }
+        let jcs = to_jcs_bytes(&report, VERIFY_BUDGET).map_err(|e| {
+            TallyRefusal::proof_failed(format!("jcs encode control `{ctrl_id}`: {e}"))
+        })?;
+        outputs.push(OutputDigest {
+            name: ctrl_id.to_string(),
+            digest: blake3_wire_digest(&jcs),
+        });
+    }
+    Ok(outputs)
+}
+
+/// Evaluate all 13 fixtures, the seeded Philox4x32-10 boundary Monte-Carlo replication, AND all 20
+/// registered negative and foil controls from `fixture_map`.
+///
+/// Emits 34 deterministic canonical `OutputDigest` entries (13 cases + 1 MC replication + 20
+/// executed control reports). Fails closed if any fixture check fails or any of the 20 controls
+/// returns `passed_as_expected == false`.
+pub fn evaluate_gate_tally_01_outputs_from_map(
+    fixture_map: &BTreeMap<&str, &str>,
+) -> Result<Vec<OutputDigest>, TallyRefusal> {
+    let mut outputs =
+        Vec::with_capacity(GATE_TALLY_01_STEP_IDS.len() + 1 + GATE_TALLY_01_CONTROLS.len());
     let mut mc_record: Option<McBoundaryReplication> = None;
-    for (step_id, raw) in PINNED_GATE_TALLY_01_FIXTURES {
+    for step_id in GATE_TALLY_01_STEP_IDS {
+        let raw = fixture_map.get(step_id).copied().ok_or_else(|| {
+            TallyRefusal::proof_failed(format!("missing GATE-TALLY-01 fixture `{step_id}`"))
+        })?;
         let report = evaluate_fixture_str(raw)?;
         if report.step_id != step_id {
             return Err(TallyRefusal::proof_failed(format!(
-                "fixture step_id `{}` != pinned `{step_id}`",
+                "fixture step_id `{}` != expected `{step_id}`",
                 report.step_id
             )));
         }
@@ -5855,19 +6053,25 @@ pub fn gate_tally_01_expected_outputs() -> Result<Vec<OutputDigest>, TallyRefusa
         name: "tally-05-boundary-mc-replication".to_string(),
         digest: blake3_wire_digest(&mc_jcs),
     });
-    outputs.push(OutputDigest {
-        name: "gate-tally-01-controls-digest".to_string(),
-        digest: gate_tally_01_mutated_controls_digest(),
-    });
+    outputs.extend(evaluate_gate_tally_01_controls_from_map(fixture_map)?);
     Ok(outputs)
+}
+
+/// Evaluate all 13 pinned offline fixtures, the seeded Philox4x32-10 Monte-Carlo boundary
+/// replication, and all 20 registered negative and foil controls, returning all 34 deterministic
+/// canonical `OutputDigest` entries.
+pub fn gate_tally_01_expected_outputs() -> Result<Vec<OutputDigest>, TallyRefusal> {
+    let fixture_map: BTreeMap<&str, &str> = PINNED_GATE_TALLY_01_FIXTURES.iter().copied().collect();
+    evaluate_gate_tally_01_outputs_from_map(&fixture_map)
 }
 
 /// Registered offline verifier entry point for `RegisteredEntryPoint::BuiltinGateTally01V1`
 /// (BD-013 / BD-021.06).
 ///
 /// Re-checks every pinned fixture input digest, validates that no undeclared or duplicate inputs
-/// appear, recomputes all 13 GATE-TALLY-01 M0 cases and the seeded Philox4x32-10 boundary null
-/// Monte-Carlo replication from first principles (zero floats), and returns canonical output digests.
+/// appear, recomputes all 13 GATE-TALLY-01 M0 cases, the seeded Philox4x32-10 boundary null
+/// Monte-Carlo replication, and all 20 registered negative/foil controls from first principles
+/// (zero floats), and returns all 34 canonical output digests.
 pub fn rerun_gate_tally_01_v1(
     inputs: &[PinnedInput],
     argv: &[String],

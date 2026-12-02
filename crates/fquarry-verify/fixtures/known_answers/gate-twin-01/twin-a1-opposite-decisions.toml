@@ -1,0 +1,66 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-A1"
+step_id = "twin-a1-opposite-decisions"
+case_kind = "opposite_decisions"
+title = "Identical observations admit opposite rail-option decisions [-$18k, +$27k], break-even 29,000 st, grid 9/1/11, foils & 4 mutations"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §31.1, §31.3, §31.4 (BoundDisposition); B6 §3.1; b6_twin_refuters.py; x6_twin_cross_exam.py"
+derivation = """
+B6 §3.1 / X6 §2A exact rational rail option control:
+- Two quarries each 10,000 annual operator-hours; state-quarter total 60,000 st; A in [20,000, 40,000] st; A eligible, B ineligible.
+- Order demand = 35,000 st; rail option = $18,000/q; displacement = $3/st; yard throughput cap = 15,000 st; materiality margin m = $1,000 (< $18,000).
+- V(A) = 3 * min(max(0, 35,000 - A), yard_cap) - 18,000 USD/quarter:
+  V(20,000) = +$27,000 (buy witness); V(30,000) = -$3,000 (point-rake foil); V(40,000) = -$18,000 (decline witness).
+- Exact enclosure [-$18,000, +$27,000]; break-even = 35,000 - 18,000/3 = 29,000 st; 21-point grid (step 1,000): 9 positive, 1 tie, 11 negative.
+- Disposition: FeasibleSignFlip with both sign witnesses (m = $1,000 < $18,000).
+- Posterior-only foils: 90% low A -> +$22,500; 10% low A -> -$13,500 (rejected as point rules over ambiguous prior).
+- Evidence mutations:
+  (1) lower bound 31,000 st -> max gain -$6,000 (CertifiedSign decline);
+  (2) 31,000 output with 7,000 committed -> 24,000 available -> +$15,000;
+  (3) upper bound 25,000 st with sufficient yard -> min gain +$12,000 (CertifiedSign buy);
+  (4) upper bound 25,000 st with 5,000 st yard cap -> -$3,000.
+"""
+
+[inputs]
+site_hours_each = 10000
+state_quarter_total_st = 60000
+a_min_st = 20000
+a_max_st = 40000
+grid_step_st = 1000
+order_demand_st = 35000
+rail_option_cost_usd = '{"num":"18000","den":"1"}'
+displacement_usd_per_st = '{"num":"3","den":"1"}'
+yard_throughput_sufficient_st = 15000
+materiality_margin_usd = '{"num":"1000","den":"1"}'
+prior_high_low_a = '{"num":"9","den":"10"}'
+prior_low_low_a = '{"num":"1","den":"10"}'
+mut_lb_output_st = 31000
+mut_committed_st = 7000
+mut_ub_output_st = 25000
+mut_capped_yard_st = 5000
+currency = "USD"
+unit = "USD_per_quarter_and_st"
+basis = "quarterly_incremental_cash"
+support = "quarry_rail_decision"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+v_at_20k_usd = '{"num":"27000","den":"1"}'
+v_at_30k_usd = '{"num":"-3000","den":"1"}'
+v_at_40k_usd = '{"num":"-18000","den":"1"}'
+bound_lower_usd = '{"num":"-18000","den":"1"}'
+bound_upper_usd = '{"num":"27000","den":"1"}'
+breakeven_st = '{"num":"29000","den":"1"}'
+grid_positive_count = 9
+grid_tie_count = 1
+grid_negative_count = 11
+posterior_90_foil_usd = '{"num":"22500","den":"1"}'
+posterior_10_foil_usd = '{"num":"-13500","den":"1"}'
+mut_lb_31k_usd = '{"num":"-6000","den":"1"}'
+mut_31k_7k_committed_usd = '{"num":"15000","den":"1"}'
+mut_ub_25k_sufficient_yard_usd = '{"num":"12000","den":"1"}'
+mut_ub_25k_5k_yard_usd = '{"num":"-3000","den":"1"}'
+expected_disposition = "FeasibleSignFlip"
+expected_refusal_code = "FQUARRY-REF-439"
+expected_exit_code = 8

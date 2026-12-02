@@ -1,0 +1,33 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B11"
+step_id = "twin-b11-circular-validation"
+case_kind = "circular_validation"
+title = "MSHA-hours converter scored against MSHA-informed USGS mass refuses independent validation (REF-270) and allows diagnostic only"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §29.5 (INV-TWIN-5), §29.6/§38.6 (FQUARRY-REF-270); E735"
+derivation = """
+USGS nonrespondent imputation from MSHA hours (E735, INV-TWIN-5):
+- Predictor uses MSHA operator hours (ancestor source_id="msha:annual-hours").
+- USGS published annual series records LineageRole::EstimatorInput from "msha:annual-hours".
+- Claiming IndependentStructuralTest refuses FQUARRY-REF-270 (exit 3).
+- Same comparison under ForecastOfPublishedSeries or ReconciliationDiagnostic is admitted as non-independent diagnostic.
+"""
+
+[inputs]
+predictor_ancestors = ["msha:annual-hours"]
+target_series_id = "usgs:mcs-crushed-stone"
+target_estimator_inputs = ["msha:annual-hours"]
+unit = "metric_tonne"
+basis = "published_imputed_series"
+support = "national_validation_lineage"
+valid_at = 20251231
+known_at = 20260630
+
+[expected]
+independent_test_refused_code = "FQUARRY-REF-270"
+independent_test_refused_exit = 3
+forecast_of_published_admitted = true
+reconciliation_diagnostic_admitted = true
+expected_disposition = "SharedAncestryDiagnosticOnly"
+expected_refusal_code = "FQUARRY-REF-270"
+expected_exit_code = 3

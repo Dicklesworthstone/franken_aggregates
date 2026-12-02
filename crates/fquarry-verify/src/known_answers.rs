@@ -8,12 +8,15 @@ pub mod acct;
 pub mod blast;
 pub mod cap;
 pub mod dep;
+pub mod disp;
 pub mod haul;
 pub mod logi;
 pub mod logi_int;
 pub mod mkt;
 pub mod plant;
+pub mod qual;
 pub mod tally;
+pub mod twin;
 pub use logi_int as logi02;
 
 use std::collections::BTreeMap;

@@ -1,0 +1,33 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B01"
+step_id = "twin-b01-id-collision"
+case_kind = "id_collision"
+title = "ID collision across namespaces plus contradictory fuzzy chain confers zero merge authority"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4, §28.5 (INV-TWIN-2), §28.6 (FQUARRY-REF-450), §28.8; ADR-TWIN-02; B6 §6.9"
+derivation = """
+Synthetic namespace collision and fuzzy-chain contradiction (DESIGN):
+- Native string "44-00123" appears in MshaMineId and StatePermitId; distinct TypedElementId namespaces never merge.
+- Fuzzy chain X~Y and Y~Z carries a simultaneous-location contradiction between X and Z; transitive fuzzy matches confer zero merge authority (INV-TWIN-2).
+- Requesting a certified SamePhysicalSite link from candidate/conflicting evidence refuses FQUARRY-REF-450 (exit 4).
+"""
+
+[inputs]
+colliding_raw_id = "44-00123"
+left_namespace = "MshaMineId"
+right_namespace = "StatePermitId"
+chain_nodes = ["SITE-X", "SITE-Y", "SITE-Z"]
+chain_has_contradiction = true
+contradiction_kind = "simultaneous_location"
+requested_relation = "SamePhysicalSite"
+support = "site_identity"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+distinct_typed_ids = 2
+automatic_merges = 0
+chain_merge_authorized = false
+expected_disposition = "RefusedCandidateOnly"
+expected_refusal_code = "FQUARRY-REF-450"
+expected_exit_code = 4

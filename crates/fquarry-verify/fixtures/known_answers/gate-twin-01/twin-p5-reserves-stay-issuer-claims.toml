@@ -1,0 +1,42 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-P5"
+step_id = "twin-p5-reserves-stay-issuer-claims"
+case_kind = "issuer_reserves_stay_claims"
+title = "DisclosedReserveResourceTable stays an issuer Claim at its own price basis and never writes a §14 ReserveBridgeSnapshot"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4 (DisclosedReserveResourceTable), §28.6 (FQUARRY-REF-450), §28.8; ADJ-E1-23"
+derivation = """
+Synthetic Item 1304(d) reserve-table boundary control (DESIGN, ADJ-E1-23):
+- DisclosedReserveResourceTable carries as_of=20251231, point_of_reference="plant_gate_fob",
+  price_basis=$19.50/st FobPlant, Proven=85,000,000 st, Probable=32,000,000 st, Measured=14,000,000 st (exclusive of reserves).
+- Total disclosed reserves = 117,000,000 st; exclusive resources = 14,000,000 st; retained strictly as an issuer Claim.
+- Attempted write into §14 ReserveBridgeSnapshot is refused with FQUARRY-REF-450 (exit 4) and the snapshot digest is unchanged.
+"""
+
+[inputs]
+issuer_id = "ENT-SYN-TITAN"
+property_id = "SITE-PENNSUCO-SYN"
+filing_id = "snap:sec:10k-2025-ex96"
+as_of_date = 20251231
+point_of_reference = "plant_gate_fob"
+price_basis_usd_per_st = '{"num":"39","den":"2"}'
+price_freight_basis = "FobPlant"
+proven_st = '{"num":"85000000","den":"1"}'
+probable_st = '{"num":"32000000","den":"1"}'
+measured_resource_st = '{"num":"14000000","den":"1"}'
+royalty_portion_only = false
+bridge_snapshot_id = "rbs:s14:site-pennsuco:2025"
+bridge_opening_bank_st = '{"num":"150000000","den":"1"}'
+unit = "short_ton"
+basis = "item_1304_d_issuer_claim"
+support = "property_disclosure_claim"
+valid_at = 20251231
+known_at = 20260301
+
+[expected]
+disclosed_reserves_total_st = '{"num":"117000000","den":"1"}'
+disclosed_exclusive_resources_st = '{"num":"14000000","den":"1"}'
+bridge_snapshot_digest_unchanged = true
+expected_disposition = "IssuerClaimNeverWritesReserveBridge"
+expected_refusal_code = "FQUARRY-REF-450"
+expected_exit_code = 4

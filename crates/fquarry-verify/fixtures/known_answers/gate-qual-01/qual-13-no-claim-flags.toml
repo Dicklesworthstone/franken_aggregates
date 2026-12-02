@@ -1,0 +1,23 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-13 (synthetic, offline):
+# Verifies ZST NoClaimFlags on synthetic QualificationReceipt (INV-QUAL-4, Lesson L14) and records
+# honest scope boundary: Item 2 (QUAL-08..12 real-bytes DOT fixtures) is owner-gated on BD-018/BD-019
+# and NOT claimed here; M1 Items 3-4 (shipment cut, KA-AGG-19) belong to BD-027.
+
+case_id = "QUAL-13-NO-CLAIM-FLAGS"
+step_id = "qual-13-no-claim-flags"
+kind = "no_claim_receipt_check"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4096-4138,4320-4343 (INV-QUAL-4, ADR-SURF-02, L14)"
+derivation = "QualificationReceipt carries zero-sized NoClaimFlags::FALSE (size_of == 0, 6 false-only flags); Item 2 (QUAL-08..12) deferred pending BD-018/BD-019; M1 items 3-4 owned by BD-027"
+
+[inputs]
+receipt_id = "rcpt:qual:item1-synthetic-01"
+lot_id = "lot-synthetic-blend-01"
+spec_id = "spec:synthetic-c117-d4791-sg"
+
+[expected]
+no_claim_zst_size_bytes = 0
+no_claim_flag_count = 6
+all_flags_false = true
+item2_claimed_in_item1 = false
+m1_claimed_in_m0 = false

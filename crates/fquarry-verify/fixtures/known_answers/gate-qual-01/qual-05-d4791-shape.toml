@@ -1,0 +1,39 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-05 (synthetic, offline):
+# ASTM D4791 flat/elongated shape on its eligible denominator (MixtureLaw::RatioWithEligibleDenominator):
+# 40 dry st at 25% + 20 dry st at 5% on ShapeBasis::Mass = (10 + 1) / (40 + 20) = 11/60 (18.33%).
+# Mixing ShapeBasis::Mass and ShapeBasis::Count (or mismatched ratio/size group) refuses FQUARRY-REF-115.
+
+case_id = "QUAL-05-D4791-SHAPE"
+step_id = "qual-05-d4791-shape"
+kind = "ratio_eligible_denominator"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4010-4035,4320-4343 (ADR-QUAL-02, ADJ-X5-6, ShapeBasis)"
+derivation = "(40 * 1/4 + 20 * 1/20) / (40 + 20) = (10 + 1) / 60 = 11/60 (18.33%) on ShapeBasis::Mass; Mass vs Count mix refuses FQUARRY-REF-115 (exit 3)"
+
+[inputs]
+shape_basis = "Mass"
+aspect_ratio_spec = "5:1"
+size_grouping = "plus_9.5mm"
+incompatible_basis = "Count"
+incompatible_aspect_ratio = "3:1"
+
+[[inputs.components]]
+lot_id = "lot-coarse-1"
+eligible_dry_mass_st = "40/1"
+flagged_fraction = "1/4"
+
+[[inputs.components]]
+lot_id = "lot-coarse-2"
+eligible_dry_mass_st = "20/1"
+flagged_fraction = "1/20"
+
+[expected]
+flagged_mass_st = "11/1"
+eligible_denominator_st = "60/1"
+blend_shape_fraction = "11/60"
+basis_mix_refusal_code = "FQUARRY-REF-115"
+basis_mix_refusal_exit = 3
+ratio_mix_refusal_code = "FQUARRY-REF-115"
+ratio_mix_refusal_exit = 3
+refusal_code = "FQUARRY-REF-115"
+refusal_exit = 3

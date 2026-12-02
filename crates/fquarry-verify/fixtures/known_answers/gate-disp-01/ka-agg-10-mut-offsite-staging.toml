@@ -1,0 +1,47 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-10-MUT-OFFSITE-STAGING"
+step_id = "ka-agg-10-mut-offsite-staging"
+synthetic = true
+world = "Sim"
+unit = "usd_per_year_and_years"
+basis = "payable_short_ton_25st_offsite_staging_cohort_from_first_required"
+comparison_rule = "exact_rational_and_failed_payback"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_digest = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+source_inputs_digest = "c451135495ba031c13994ba51c2563178f59c552f8241db0a222a2c72e84ac49"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.3 ADR-DISP-01, §20.5 INV-DISP-3, §20.8:5256-5257; §32.9 PX-AGG-08"
+derivation = """
+Off-site staging mutation on KA-AGG-10 (PX-AGG-08, ADR-DISP-01):
+  Even with nominal capture_fraction = 1, shifting the 6 min of wait out of the scale gate into
+  off-site staging earns ZERO time capture because the trip cohort counts from first required staging
+  (keeping deferred, rejected, and abandoned loads in the denominator, INV-DISP-3).
+  Thus effective_capture = 0/1, time_capture = $0/yr, recurring_net = -$400,000/yr, payback fails.
+"""
+
+[inputs]
+volume_st_per_yr = "5000000/1"
+arranged_share = "2/5"
+payload_st = "25/1"
+minutes_saved_per_load = "6/1"
+rate_usd_per_h = "110/1"
+leakage_rate = "1/500"
+billed_revenue_usd = "100000000/1"
+opex_usd_per_yr = "600000/1"
+capex_usd = "1200000/1"
+capture_fraction = "1/1"
+staging_boundary = "shifted_to_offsite_staging"
+
+[expected]
+arranged_st_exact = "2000000/1"
+loads_per_yr_exact = "80000/1"
+mass_conserved = true
+effective_capture_exact = "0/1"
+time_capture_usd_exact = "0/1"
+leakage_recovery_usd_exact = "200000/1"
+recurring_gross_usd_exact = "200000/1"
+recurring_net_usd_exact = "-400000/1"
+recurring_net_cents = -40000000
+payback_status = "Failed"
+payback_fail_reason = "non_positive_recurring_net"
+cohort_counted_from_first_required_staging = true

@@ -1,0 +1,48 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B07"
+step_id = "twin-b07-omitted-route"
+case_kind = "omitted_route"
+title = "Delivered cost race ($22.80/st direct vs $26.20/st via yard, gap $3.40/st), 8-mi disqualification, county-clip omission, and weight guard"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §30.4 (lines 9055, 9060-9064); B6 §3.2; X6 §2C; x6_twin_cross_exam.py"
+derivation = """
+X6 §2C delivered cash basis:
+- FOB $18/st, road haul $0.20/st-mi, yard option adds $4/st rail + $2/st transfer handling.
+- 8-mi near candidate is disqualified by qualification (not distance).
+- 24-mi direct local route: 18 + 0.20 * 24 = 114/5 = $22.80/st (2280 cents/st) — cheapest delivered cost.
+- 11-mi last-mile via out-of-county yard: 18 + 0.20 * 11 + 4 + 2 = 131/5 = $26.20/st (2620 cents/st) — shortest eligible last mile.
+- Cost gap: 26.20 - 22.80 = 17/5 = $3.40/st (340 cents/st).
+- Source-county clip drops the 11-mi yard-fed origin (omitted-route defect caught).
+- Absent or negative edge weights are refused before search (FQUARRY-REF-452, exit 4; 1.0 default excluded).
+"""
+
+[inputs]
+fob_usd_per_st = '{"num":"18","den":"1"}'
+road_rate_usd_per_st_mi = '{"num":"1","den":"5"}'
+yard_rail_usd_per_st = '{"num":"4","den":"1"}'
+yard_handling_usd_per_st = '{"num":"2","den":"1"}'
+near_ineligible_miles = '{"num":"8","den":"1"}'
+direct_local_miles = '{"num":"24","den":"1"}'
+yard_last_mile_miles = '{"num":"11","den":"1"}'
+currency = "USD"
+unit = "USD_per_st"
+basis = "delivered_cash_fob_plus_haul"
+support = "destination_route_set"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+eligible_candidates = ["direct_24mi_local", "yard_11mi_outside"]
+disqualified_candidate = "near_8mi_ineligible"
+direct_delivered_usd_per_st = '{"num":"114","den":"5"}'
+direct_delivered_cents_per_st = 2280
+yard_delivered_usd_per_st = '{"num":"131","den":"5"}'
+yard_delivered_cents_per_st = 2620
+cost_gap_usd_per_st = '{"num":"17","den":"5"}'
+cost_gap_cents_per_st = 340
+cheapest_delivered_id = "direct_24mi_local"
+shortest_eligible_last_mile_id = "yard_11mi_outside"
+county_clip_omitted_origin_detected = true
+expected_disposition = "DeliveredCostAndRouteEligible"
+expected_refusal_code = "FQUARRY-REF-452"
+expected_exit_code = 4

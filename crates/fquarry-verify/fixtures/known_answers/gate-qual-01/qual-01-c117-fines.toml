@@ -1,0 +1,38 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-01 (KA-AGG-15, synthetic, offline):
+# ASTM C117 washed minus-75-um fines via MixtureLaw::ExtensiveComponentMass.
+# 60 dry st at 20% + 40 dry st at 5% = (12 + 2) / 100 = 7/50 = 14.0%.
+# Kept strictly distinct from dry ASTM C136 sieve mass (mixing C117 and C136 refuses FQUARRY-REF-115).
+
+case_id = "QUAL-01-KA15-C117-FINES"
+step_id = "qual-01-c117-fines"
+kind = "extensive_component_mass"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4320-4343 (KA-AGG-15, ADR-QUAL-02, INV-QUAL-2, G-QUAL-2)"
+derivation = "(60 * 1/5 + 40 * 1/20) / (60 + 40) = (12 + 2) / 100 = 14/100 = 7/50 (14.0%); mixing C117 washed fines with dry C136 sieve fines refuses FQUARRY-REF-115 (exit 3)"
+
+[inputs]
+property_key = "c117_washed_minus_75um"
+method_id = "ASTM_C117"
+incompatible_method_id = "ASTM_C136_DRY"
+denominator_basis = "oven_dry_short_ton"
+
+[[inputs.components]]
+lot_id = "lot-a"
+dry_mass_st = "60/1"
+fraction = "1/5"
+method_id = "ASTM_C117"
+
+[[inputs.components]]
+lot_id = "lot-b"
+dry_mass_st = "40/1"
+fraction = "1/20"
+method_id = "ASTM_C117"
+
+[expected]
+component_mass_st = "14/1"
+denominator_mass_st = "100/1"
+blend_fraction = "7/50"
+c136_mix_refusal_code = "FQUARRY-REF-115"
+c136_mix_refusal_exit = 3
+refusal_code = "FQUARRY-REF-115"
+refusal_exit = 3

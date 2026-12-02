@@ -1,0 +1,37 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B02"
+step_id = "twin-b02-permit-vs-measurement-group"
+case_kind = "permit_measurement_group"
+title = "PA Gettysburg Quarry and Gettysburg Quarry North unmerged permits in one candidate measurement_group"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.5 (INV-TWIN-2), §28.8, §38.9 (lines 12457-12459, 13020-13022); E907; B6 §3.3; FQUARRY-REF-270"
+derivation = """
+PA Gettysburg Quarry & Gettysburg Quarry North (plan §38.9, E907):
+- Two distinct permit IDs, each reporting 193,414 source tons and 9,761 h under one candidate measurement_group.
+- Independent reading: 2 * 193,414 = 386,828 source tons.
+- Shared-measurement reading: 193,414 source tons.
+- Unresolved sensitivity: 386,828 - 193,414 = 193,414 source tons (never silently chosen).
+- Validation split separating the pair across calibration/holdout refuses FQUARRY-REF-270 (exit 3, SharedSamplingUnit); blocked on measurement_group passes.
+"""
+
+[inputs]
+permit_ids = ["PA-GETTYSBURG-01", "PA-GETTYSBURG-NORTH-02"]
+site_names = ["Gettysburg Quarry", "Gettysburg Quarry North"]
+quantities_source_tons = [193414, 193414]
+hours = [9761, 9761]
+measurement_group = "mg:pa:adams:gettysburg-193414-9761"
+unit = "source_ton_unverified"
+basis = "source_reported_annual"
+support = "permit_and_measurement_group"
+valid_at = 20251231
+known_at = 20260630
+
+[expected]
+retained_unmerged_rows = 2
+independent_sum_source_tons = 386828
+shared_sum_source_tons = 193414
+unresolved_sensitivity_source_tons = 193414
+blocked_split_passed = true
+expected_disposition = "UnresolvedMeasurementGroup"
+expected_refusal_code = "FQUARRY-REF-270"
+expected_exit_code = 3

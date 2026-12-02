@@ -1,0 +1,35 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B09"
+step_id = "twin-b09-duplicate-flow"
+case_kind = "duplicate_flow"
+title = "Net inward 10 - 10 = 0 st and two-leg terminal transfer lot counts 10 st once at final consumption"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §30.4 (lines 9069-9071); X6 §2D; x6_twin_cross_exam.py; KILL-TWIN-1"
+derivation = """
+X6 stock/flow boundary fixture:
+- Boundary receipts = 10 st gross inbound, boundary outbound = 10 st gross outbound -> net inward = 10 - 10 = 0 st.
+- One 10 st lot (LOT-001) moves quarry -> yard (leg-1, internal) and yard -> customer (leg-2, final consumption).
+- Internal transfer leg cancels; final consumption counts LOT-001 exactly once = 10 st (naive leg sum = 20 st is duplicated mass).
+"""
+
+[inputs]
+gross_inbound_quanta = 10
+gross_outbound_quanta = 10
+lot_id = "LOT-001"
+leg1_key = "mv:lot-001:quarry-to-yard"
+leg2_key = "mv:lot-001:yard-to-customer"
+leg1_quanta = 10
+leg2_quanta = 10
+unit = "short_ton_quanta_1"
+basis = "dry_custody_quanta"
+support = "boundary_and_lot_flow"
+valid_at = 20260630
+known_at = 20260630
+
+[expected]
+net_inward_quanta = 0
+final_consumption_quanta = 10
+naive_doubled_leg_sum_quanta = 20
+expected_disposition = "SingleCountedFlowClosed"
+expected_refusal_code = "FQUARRY-REF-439"
+expected_exit_code = 8

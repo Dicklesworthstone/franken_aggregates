@@ -1,0 +1,53 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-10"
+step_id = "ka-agg-10"
+synthetic = true
+world = "Sim"
+unit = "usd_per_year_and_years"
+basis = "payable_short_ton_25st_source_basis"
+comparison_rule = "exact_rational_and_single_boundary_cent_rounding"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_digest = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+source_inputs_digest = "849f20a806f58e706225af2ab964f428c1221647275e0213fa95b2f41c0f7b3a"
+anchor = "DR1:342 (deep-research-results-chatgpt.md); COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.3 ADR-DISP-01, §20.5 INV-DISP-3, §20.8:5248-5253,5256-5257; PX-AGG-08"
+derivation = """
+Dispatch system pilot on DR1:342 source inputs:
+  volume = 5,000,000 assumed payable st/yr, arranged_share = 40% (2/5) => arranged_st = 2,000,000 st/yr.
+  payload = 25 st/load => loads = 2,000,000 / 25 = 80,000 loads/yr (conservation: 80,000 * 25 = 2,000,000 st).
+  Full carrier capture (c = 1, measured from first required staging):
+    time_capture     = 80,000 * (6/60) h * $110/h = $880,000/yr.
+    leakage_recovery = (2/1000) * $100,000,000 = $200,000/yr.
+    recurring_gross  = $880,000 + $200,000 = $1,080,000/yr.
+    recurring_net    = $1,080,000 - $600,000 = $480,000/yr.
+    simple_payback   = $1,200,000 / $480,000 = 5/2 = 2.5 yr.
+  Breakeven capture threshold: 880,000*c - 400,000 > 0 iff c > 5/11.
+"""
+
+[inputs]
+volume_st_per_yr = "5000000/1"
+arranged_share = "2/5"
+payload_st = "25/1"
+minutes_saved_per_load = "6/1"
+rate_usd_per_h = "110/1"
+leakage_rate = "1/500"
+billed_revenue_usd = "100000000/1"
+opex_usd_per_yr = "600000/1"
+capex_usd = "1200000/1"
+capture_fraction = "1/1"
+staging_boundary = "from_first_required_staging"
+
+[expected]
+arranged_st_exact = "2000000/1"
+loads_per_yr_exact = "80000/1"
+mass_conserved = true
+effective_capture_exact = "1/1"
+time_capture_usd_exact = "880000/1"
+leakage_recovery_usd_exact = "200000/1"
+recurring_gross_usd_exact = "1080000/1"
+recurring_net_usd_exact = "480000/1"
+recurring_net_cents = 48000000
+payback_status = "Finite"
+payback_years_exact = "5/2"
+payback_years_1dp = "2.5"
+breakeven_capture_exact = "5/11"

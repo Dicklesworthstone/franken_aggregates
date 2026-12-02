@@ -1,0 +1,44 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-B12"
+step_id = "twin-b12-mass-conservation"
+case_kind = "mass_conservation"
+title = "Exact integer quanta node balance plus retained PA 103,947,203 vs 103,945,203 (2,000 source-ton Potter County) discrepancy"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.8, §30.4 (lines 9066-9067), lines 1176, 8726-8728; B6 §6.9; x6_twin_cross_exam.py"
+derivation = """
+Integer custody balance + PA statewide discrepancy anchor:
+- Node balance: opening (50,000) + saleable_created (120,000) + accepted_receipts (30,000) = 200,000
+  == closing (45,000) + outbound (100,000) + local_use (50,000) + recorded_loss (5,000) = 200,000 (residual = 0 quanta).
+- PA anchor (plan lines 8726-8728): row sum 103,947,203 vs printed statewide 103,945,203 -> delta = 2,000 source tons,
+  positioned at Potter County (128,800 - 126,800 = 2,000). Retained explicitly, never plugged or dropped.
+"""
+
+[inputs]
+quantum_spec_id = "mqs:short_ton_1_integer"
+opening_quanta = 50000
+saleable_created_quanta = 120000
+accepted_receipts_quanta = 30000
+closing_quanta = 45000
+outbound_quanta = 100000
+local_use_quanta = 50000
+recorded_loss_quanta = 5000
+pa_row_sum_source_tons = 103947203
+pa_printed_statewide_source_tons = 103945203
+potter_county_row_sum_source_tons = 128800
+potter_county_printed_source_tons = 126800
+unit = "short_ton_quanta_1_and_source_ton_unverified"
+basis = "conserved_custody_quanta_and_source_rollup"
+support = "node_period_and_statewide_audit"
+valid_at = 20251231
+known_at = 20260630
+
+[expected]
+balance_residual_quanta = 0
+balance_closed = true
+pa_statewide_delta_source_tons = 2000
+potter_county_delta_source_tons = 2000
+delta_matches_potter_county = true
+discrepancy_plugged = false
+expected_disposition = "ClosedQuantaWithRetainedDiscrepancy"
+expected_refusal_code = "FQUARRY-REF-439"
+expected_exit_code = 8

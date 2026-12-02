@@ -1,0 +1,44 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-13"
+step_id = "ka-agg-13"
+synthetic = true
+world = "Sim"
+unit = "usd_per_payable_short_ton"
+basis = "payable_short_ton_25st_source_basis"
+comparison_rule = "exact_rational_and_single_boundary_cent_rounding"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_digest = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+source_inputs_digest = "b85810fabf3234815e4bf45ca3f4a6453ec919d9242fa0e7bf25f509966827fc"
+anchor = "DR1:138-141 (deep-research-results-chatgpt.md); COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.3 ADR-HAUL-02, §20.5 G-DISP-1, §20.8:5247-5248; ADJ-X2-3"
+derivation = """
+Gross wait cost on DR1:138-141 inputs: 10 min removed from a recurring cycle, $120/truck-h all-in, 25 payable st/load.
+  gross_per_load = (10 / 60) * 120 = 20/1 = $20.00/load (2,000 cents).
+  gross_per_st   = 20 / 25 = 4/5 = $0.80/st (80 cents).
+Cash capture separation (ADR-HAUL-02, G-DISP-1):
+  1. Fixed-rate carrier with unchanged loads and terms: producer savings = 0/1 = $0.00 (0 cents).
+  2. Evidenced paid-hour reduction of 10 min on dated paid event 2026-04-15 under hourly contract:
+     producer savings <= 20/1 ($20.00/load) = 4/5 ($0.80/st), bound strictly to the dated paid event.
+"""
+
+[inputs]
+minutes_removed = "10/1"
+rate_usd_per_h = "120/1"
+payload_st = "25/1"
+paid_event_date = "2026-04-15"
+captured_minutes_paid_event = "10/1"
+
+[expected]
+gross_per_load_exact = "20/1"
+gross_per_load_cents = 2000
+gross_per_load_usd_2dp = "20.00"
+gross_per_st_exact = "4/5"
+gross_per_st_cents = 80
+gross_per_st_usd_2dp = "0.80"
+fixed_rate_producer_savings_per_load_exact = "0/1"
+fixed_rate_producer_savings_per_st_exact = "0/1"
+fixed_rate_producer_savings_cents = 0
+evidenced_paid_hour_savings_per_load_exact = "20/1"
+evidenced_paid_hour_savings_per_st_exact = "4/5"
+evidenced_paid_hour_savings_cents = 80
+evidenced_paid_event_date = "2026-04-15"

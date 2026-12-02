@@ -1,0 +1,33 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-P4"
+step_id = "twin-p4-production-not-capacity"
+case_kind = "issuer_production_not_capacity"
+title = "IssuerPropertyProduction never fills DesignCapacity, AvailableCapacity, or IncrementalAvailableOutput (REF-452)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4, §28.8, §29.4 (ObservationOperator), §29.6 (FQUARRY-REF-452); ADJ-E1-23"
+derivation = """
+Synthetic production-vs-capacity operator guard (DESIGN, ADJ-E1-23):
+- Disclosed reported_production = 4,200,000 st carries ObservationOperator::IssuerPropertyProduction.
+- Attempting to populate or join it into DesignCapacity, AvailableCapacity, or IncrementalAvailableOutput refuses FQUARRY-REF-452 (exit 4) in all three cases.
+"""
+
+[inputs]
+issuer_id = "ENT-SYN-TITAN"
+property_id = "SITE-ROANOKE-SYN"
+filing_id = "snap:sec:10k-2025-ex96"
+reported_production_st = '{"num":"4200000","den":"1"}'
+source_operator = "IssuerPropertyProduction"
+disallowed_capacity_operators = ["DesignCapacity", "AvailableCapacity", "IncrementalAvailableOutput"]
+period_start = 20250101
+period_end = 20260101
+unit = "short_ton"
+basis = "issuer_reported_annual_production"
+support = "property_and_period"
+valid_at = 20251231
+known_at = 20260301
+
+[expected]
+capacity_operators_refused_count = 3
+expected_disposition = "ProductionOperatorDistinctFromCapacity"
+expected_refusal_code = "FQUARRY-REF-452"
+expected_exit_code = 4

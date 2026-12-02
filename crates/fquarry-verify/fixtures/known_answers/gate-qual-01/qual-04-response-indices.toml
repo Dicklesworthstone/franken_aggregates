@@ -1,0 +1,32 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-04 (synthetic, offline):
+# No additive fallback for response indices (PI, MBV, organic impurities -> FQUARRY-REF-115 exit 3);
+# coercing PlasticityIndex::NonPlastic to numeric 0 refuses FQUARRY-REF-116 (exit 3, ADR-QUAL-02 item 7).
+
+case_id = "QUAL-04-RESPONSE-INDICES"
+step_id = "qual-04-response-indices"
+kind = "response_indices_control"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4010-4035,4320-4343 (ADR-QUAL-02 item 7, INV-QUAL-2)"
+derivation = "PI, MBV, and organic response averaging refuse FQUARRY-REF-115 (exit 3); coercing PlasticityIndex::NonPlastic to 0 refuses FQUARRY-REF-116 (exit 3)"
+
+[inputs]
+mass_a_st = "60/1"
+mass_b_st = "40/1"
+pi_a = "4/1"
+pi_b = "8/1"
+mbv_a = "6/1"
+mbv_b = "12/1"
+organic_plate_a = "1/1"
+organic_plate_b = "3/1"
+
+[expected]
+pi_avg_refusal_code = "FQUARRY-REF-115"
+pi_avg_refusal_exit = 3
+mbv_avg_refusal_code = "FQUARRY-REF-115"
+mbv_avg_refusal_exit = 3
+organic_avg_refusal_code = "FQUARRY-REF-115"
+organic_avg_refusal_exit = 3
+non_plastic_zero_refusal_code = "FQUARRY-REF-116"
+non_plastic_zero_refusal_exit = 3
+refusal_code = "FQUARRY-REF-115"
+refusal_exit = 3

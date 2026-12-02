@@ -1,0 +1,35 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-13-MUT-MISSING-PAYER"
+step_id = "ka-agg-13-mut-missing-payer"
+synthetic = true
+world = "Sim"
+unit = "usd_per_payable_short_ton"
+basis = "payable_short_ton_25st_missing_haul_term_or_payer"
+comparison_rule = "exact_refusal_code_and_physical_report"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_digest = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+source_inputs_digest = "b85810fabf3234815e4bf45ca3f4a6453ec919d9242fa0e7bf25f509966827fc"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §20.6 FQUARRY-REF-433, §20.8:5255-5256"
+derivation = """
+Removing the carrier haul term or payer basis from KA-AGG-13's cash analysis refuses with
+FQUARRY-REF-433 (exit 4, 'Haul term or payer evidence missing'), while the physical gross wait cost
+($20.00/load, $0.80/st) still reports cleanly without fabricating producer cash.
+"""
+
+[inputs]
+minutes_removed = "10/1"
+rate_usd_per_h = "120/1"
+payload_st = "25/1"
+paid_event_date = "2026-04-15"
+captured_minutes_paid_event = "10/1"
+
+[mutation]
+cash_contract = "missing_haul_term_or_payer"
+
+[expected]
+physical_gross_per_load_exact = "20/1"
+physical_gross_per_st_exact = "4/5"
+physical_gross_per_st_usd_2dp = "0.80"
+cash_analysis_refusal_code = "FQUARRY-REF-433"
+cash_analysis_refusal_exit = 4

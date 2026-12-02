@@ -1,0 +1,61 @@
+# Frozen GATE-QUAL-01 M0 item-1 fixture QUAL-07 (synthetic, offline):
+# Non-additive durability averaging (LA, soundness, Micro-Deval, ASR) refuses FQUARRY-REF-115 (exit 3);
+# false-friend cross-method swaps (C131<->C535, Na2SO4<->MgSO4, C1260->C1293) refuse FQUARRY-REF-116 (exit 3).
+
+case_id = "QUAL-07-DURABILITY-FALSE-FRIENDS"
+step_id = "qual-07-durability-false-friends"
+kind = "durability_and_false_friends"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:4010-4035,4320-4343 (ADR-QUAL-02, INV-QUAL-2, G-QUAL-2)"
+derivation = "Averaging LA (C131/C535), Soundness (C88), Micro-Deval (D6928), or ASR (C1260/C1293) refuses FQUARRY-REF-115 (exit 3); swapping C131<->C535, Na2SO4<->MgSO4, or C1260->C1293 refuses FQUARRY-REF-116 (exit 3)"
+
+[inputs]
+mass_a_st = "60/1"
+mass_b_st = "40/1"
+la_a = "18/1"
+la_b = "32/1"
+soundness_a = "6/1"
+soundness_b = "14/1"
+micro_deval_a = "10/1"
+micro_deval_b = "20/1"
+asr_a = "8/100"
+asr_b = "22/100"
+
+[[inputs.false_friend_swaps]]
+label = "c131_to_c535"
+from_method = "ASTM_C131"
+to_method = "ASTM_C535"
+
+[[inputs.false_friend_swaps]]
+label = "c535_to_c131"
+from_method = "ASTM_C535"
+to_method = "ASTM_C131"
+
+[[inputs.false_friend_swaps]]
+label = "na2so4_to_mgso4"
+from_method = "ASTM_C88_NA2SO4"
+to_method = "ASTM_C88_MGSO4"
+
+[[inputs.false_friend_swaps]]
+label = "mgso4_to_na2so4"
+from_method = "ASTM_C88_MGSO4"
+to_method = "ASTM_C88_NA2SO4"
+
+[[inputs.false_friend_swaps]]
+label = "c1260_to_c1293"
+from_method = "ASTM_C1260"
+to_method = "ASTM_C1293"
+
+[expected]
+la_avg_refusal_code = "FQUARRY-REF-115"
+la_avg_refusal_exit = 3
+soundness_avg_refusal_code = "FQUARRY-REF-115"
+soundness_avg_refusal_exit = 3
+micro_deval_avg_refusal_code = "FQUARRY-REF-115"
+micro_deval_avg_refusal_exit = 3
+asr_avg_refusal_code = "FQUARRY-REF-115"
+asr_avg_refusal_exit = 3
+false_friend_refusal_code = "FQUARRY-REF-116"
+false_friend_refusal_exit = 3
+refusal_code = "FQUARRY-REF-116"
+refusal_exit = 3

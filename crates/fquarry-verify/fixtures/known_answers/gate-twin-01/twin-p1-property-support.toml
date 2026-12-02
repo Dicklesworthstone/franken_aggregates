@@ -1,0 +1,40 @@
+schema = "fquarry.gate_twin_01.fixture.v1"
+case_id = "TWIN-P1"
+step_id = "twin-p1-property-support"
+case_kind = "issuer_property_support"
+title = "Item 1304 disclosure enters at property+period support without altering undisclosed sites or measured observation digest"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §28.4 (IssuerPropertyDisclosure), §28.8, §38.4; ADJ-E1-23; E832"
+derivation = """
+Synthetic Item 1304 property-support control (DESIGN, ADJ-E1-23):
+- Filing discloses SITE-PENNSUCO-SYN (period 2025) reported production = 8,500,000 st under IssuerPropertyProduction.
+- Undisclosed sites (SITE-UNDISC-A, SITE-UNDISC-B) retain byte-identical coverage counts and intervals before and after.
+- Independent measured observation on SITE-PENNSUCO-SYN (8,200,000 st) keeps its exact digest (never overwritten).
+- Explicit discrepancy = 8,500,000 - 8,200,000 = +300,000 st retained.
+"""
+
+[inputs]
+issuer_id = "ENT-SYN-TITAN"
+filing_id = "snap:sec:10k-2025-item1304"
+selection_id = "sel:sec:10k-2025"
+disclosed_site_id = "SITE-PENNSUCO-SYN"
+undisclosed_site_ids = ["SITE-UNDISC-A", "SITE-UNDISC-B"]
+undisclosed_lowers_st = ['{"num":"500000","den":"1"}', '{"num":"300000","den":"1"}']
+undisclosed_uppers_st = ['{"num":"1200000","den":"1"}', '{"num":"900000","den":"1"}']
+disclosed_reported_prod_st = '{"num":"8500000","den":"1"}'
+measured_obs_st = '{"num":"8200000","den":"1"}'
+period_start = 20250101
+period_end = 20260101
+unit = "short_ton"
+basis = "item_1304_property_table"
+support = "property_and_period"
+valid_at = 20251231
+known_at = 20260301
+
+[expected]
+undisclosed_digest_unchanged = true
+measured_obs_digest_unchanged = true
+discrepancy_st = '{"num":"300000","den":"1"}'
+expected_disposition = "PropertySupportScopedOnly"
+expected_refusal_code = "FQUARRY-REF-450"
+expected_exit_code = 4

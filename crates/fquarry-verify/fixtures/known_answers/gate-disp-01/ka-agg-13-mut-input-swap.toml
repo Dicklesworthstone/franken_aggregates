@@ -1,0 +1,35 @@
+schema_version = "fquarry.gate_disp_01.fixture.v1"
+gate_id = "GATE-DISP-01"
+case_id = "KA-AGG-13-MUT-INPUT-SWAP"
+step_id = "ka-agg-13-mut-input-swap"
+synthetic = true
+world = "Sim"
+unit = "usd_per_payable_short_ton"
+basis = "payable_short_ton_25st_x2_input_swap"
+comparison_rule = "exact_inputs_digest_mismatch"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_digest = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+source_inputs_digest = "e274bbf71d09bcbc8ea7ba2c32d89f9d838a9ec32c18fe172f91462b14d28a16"
+base_source_inputs_digest = "b85810fabf3234815e4bf45ca3f4a6453ec919d9242fa0e7bf25f509966827fc"
+anchor = "ADJ-X2-3; X2 locator audit row 20 ('Same dollar outputs for different economics')"
+derivation = """
+Input-digest swap negative control (X2 locator audit row 20, ADJ-X2-3):
+  Swapping DR1:138-141's (10 min, $120/h, 25 st) to (12 min, $100/h, 25 st) produces the EXACT SAME
+  printed outputs: (12/60) * 100 = $20.00/load and 20/25 = $0.80/st.
+Because each fixture binds its canonical JCS BLAKE3 inputs digest, comparing this fixture against
+KA-AGG-13's bound source_inputs_digest MUST fail with FQUARRY-REF-439 (exit 8).
+"""
+
+[inputs]
+minutes_removed = "12/1"
+rate_usd_per_h = "100/1"
+payload_st = "25/1"
+paid_event_date = "2026-04-15"
+captured_minutes_paid_event = "12/1"
+
+[expected]
+same_printed_gross_per_load_exact = "20/1"
+same_printed_gross_per_st_exact = "4/5"
+inputs_digest_matches_base = false
+refusal_code = "FQUARRY-REF-439"
+refusal_exit = 8
