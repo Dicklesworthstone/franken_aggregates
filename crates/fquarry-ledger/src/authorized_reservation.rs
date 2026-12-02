@@ -428,6 +428,34 @@ pub fn commit_authorized_reservation<R>(
 where
     R: FnOnce(&VerifiedJournal) -> Result<AuthoritySnapshot, CellError>,
 {
+    commit_authorized_reservation_with_checkpoint(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        resolve,
+        || Ok(()),
+    )
+}
+
+/// Current-authority and resource admission with a final checkpoint after
+/// immutable preparation and before the cell publishes RECOVERY or HEAD.
+/// A proven pre-effect interruption may return CellError::PrePublicationAborted.
+/// Exact retries return their stored result; publication has no later checkpoint.
+pub fn commit_authorized_reservation_with_checkpoint<R, P>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    before_publish: P,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<AuthoritySnapshot, CellError>,
+    P: FnOnce() -> Result<(), CellError>,
+{
     commit_with_evidence(
         writer,
         config,
@@ -438,6 +466,7 @@ where
             |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
+        before_publish,
     )
 }
 
@@ -459,6 +488,33 @@ pub fn commit_obligation_checked_reservation<R>(
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
+{
+    commit_obligation_checked_reservation_with_checkpoint(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        resolve,
+        || Ok(()),
+    )
+}
+
+/// Obligation-checked admission with the same pre-publication checkpoint as
+/// commit_authorized_reservation_with_checkpoint. All obligation evaluation and
+/// evidence-digest checks complete before the final publication checkpoint.
+pub fn commit_obligation_checked_reservation_with_checkpoint<R, P>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    before_publish: P,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
+    P: FnOnce() -> Result<(), CellError>,
 {
     commit_with_evidence(
         writer,
@@ -501,25 +557,28 @@ where
                 Ok(())
             },
         ),
+        before_publish,
     )
 }
 
-fn commit_with_evidence<R, E, G>(
+fn commit_with_evidence<R, E, G, P>(
     writer: &mut CellWriter,
     config: &ReservationConfig,
     request: &EffectRequest,
     limits: ReservationLimits,
     budget: DecodeBudget,
     checks: (R, G),
+    before_publish: P,
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<(AuthoritySnapshot, E), CellError>,
     G: FnOnce(&ActionIntent, &AuthoritySnapshot, E) -> Result<(), CellError>,
+    P: FnOnce() -> Result<(), CellError>,
 {
     let (resolve, guard) = checks;
     let decoded = decode_request(config, request, budget)?;
     let snapshot = RefCell::new(None);
-    writer.commit_scoped(
+    writer.commit_scoped_with_checkpoint(
         request,
         |journal, _| {
             let (current, evidence) = resolve(journal)?;
@@ -564,6 +623,7 @@ where
                 Err(error) => Err(error.into()),
             }
         },
+        before_publish,
     )
 }
 

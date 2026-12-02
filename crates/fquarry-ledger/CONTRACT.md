@@ -559,3 +559,20 @@ The existing `reservation_round_trip` example and `tests/e2e/bd-049.01.sh` also 
 path through reserve, partial fulfilment, correction and discharge. They verify that a later held
 assessment and unavailable evidence reject a fresh affordable commitment without publishing a
 frame, while authorized receipt recovery preserves the original effect and 55-st final exposure.
+
+## Cancellation before publication (BD-010)
+
+The checkpoint-bearing `CellWriter` and authorized reservation entrypoints run one caller-owned,
+non-reentrant checkpoint after admission and immutable staging, before RECOVERY/HEAD publication.
+FQUARRY-REF-532 (exit 5) at this boundary leaves the active head and occurrence index unchanged,
+installs no recovery marker, and keeps the fenced writer usable. Unreachable immutable candidate
+objects may remain. A retry can use the same occurrence and original request.
+
+Exact retries return the stored disposition without the final publication checkpoint. Current
+receipt access is still checked first. A fresh-occurrence alias must pass its publication checkpoint
+and cannot create a second resource debit or authority exposure.
+
+Once publication is allowed, the synchronous operation owns its barrier and retains its committed
+result or FQUARRY-REF-310 (exit 9) uncertain outcome. A later cancellation must not replace that
+disposition. This boundary does not make filesystem locks or fsync interruptible, and it supplies
+no independent durability admission. The runtime owns native context/deadline observation.

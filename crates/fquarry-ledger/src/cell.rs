@@ -35,6 +35,7 @@ use crate::journal::{
 use crate::read_cut::{CutSelector, HeadObservations, ReadCutRequest, ReadSnapshot};
 
 pub const FQUARRY_REF_310: &str = "FQUARRY-REF-310";
+pub const FQUARRY_REF_532: &str = "FQUARRY-REF-532";
 const CONTEXT_SCHEMA: &str = "fquarry.cell-context.v1";
 const HEAD_SCHEMA: &str = "fquarry.cell-head.v1";
 const FENCE_SCHEMA: &str = "fquarry.cell-fence.v1";
@@ -707,7 +708,32 @@ impl CellWriter {
         G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
     {
-        self.commit_inner(Some(expected), request, guard, admit)
+        self.commit_guarded_with_checkpoint(expected, request, guard, admit, || Ok(()))
+    }
+
+    /// As commit_guarded, with one final cancellation/deadline checkpoint after
+    /// admission and immutable-object preparation, before publishing RECOVERY.
+    /// A rejected checkpoint leaves HEAD unchanged, installs no recovery marker
+    /// and does not suspend this writer. Prepared objects remain unreachable.
+    ///
+    /// The checkpoint must not cause external effects or reenter this cell. Once
+    /// it grants publication, this synchronous operation owns the commit barrier to its
+    /// conclusion: no later cancellation check can replace a committed or unknown
+    /// result. Exact retries return the already stored result without this check.
+    pub fn commit_guarded_with_checkpoint<G, F, P>(
+        &mut self,
+        expected: Option<&JournalTip>,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+        before_publish: P,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+        P: FnOnce() -> Result<(), CellError>,
+    {
+        self.commit_inner(Some(expected), request, guard, admit, before_publish)
     }
 
     /// Admit against a scoped read set instead of requiring equality of the
@@ -724,19 +750,39 @@ impl CellWriter {
         G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
     {
-        self.commit_inner(None, request, guard, admit)
+        self.commit_scoped_with_checkpoint(request, guard, admit, || Ok(()))
     }
 
-    fn commit_inner<G, F>(
+    /// Scoped admission with the same pre-publication cancellation boundary as
+    /// commit_guarded_with_checkpoint. Current access always precedes identity
+    /// lookup; only a newly prepared record reaches the publication checkpoint.
+    pub fn commit_scoped_with_checkpoint<G, F, P>(
+        &mut self,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+        before_publish: P,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+        P: FnOnce() -> Result<(), CellError>,
+    {
+        self.commit_inner(None, request, guard, admit, before_publish)
+    }
+
+    fn commit_inner<G, F, P>(
         &mut self,
         expected: Option<Option<&JournalTip>>,
         request: &EffectRequest,
         guard: G,
         admit: F,
+        before_publish: P,
     ) -> Result<CommittedAppend, CellError>
     where
         G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+        P: FnOnce() -> Result<(), CellError>,
     {
         if self.suspended {
             return Err(CellError::unknown(
@@ -788,6 +834,10 @@ impl CellWriter {
         };
         let marker_bytes = encode_control(&marker)?;
         let head_bytes = encode_control(&HeadDisk::new(Some(&prepared.tip)))?;
+        // Cancellation during admission or immutable staging is still proven
+        // before publication. No active occurrence or resource delta exists yet.
+        // After this checkpoint, own the synchronous publication to conclusion.
+        before_publish()?;
         // The marker's namespace is durable before HEAD can possibly change.
         if let Err(error) = self.cell.install_control("RECOVERY", &marker_bytes) {
             self.suspended = true;
@@ -1002,6 +1052,11 @@ pub enum CellError {
     Journal(JournalError),
     Authority(AuthorityError),
     Obligation(ObligationError),
+    /// Cancellation/deadline interruption before publishing the prepared record.
+    /// Immutable candidate objects may exist; no recovery is required.
+    PrePublicationAborted {
+        reason: &'static str,
+    },
     OutcomeUnknown {
         reason: &'static str,
         source: Option<Box<CellError>>,
@@ -1022,6 +1077,7 @@ impl CellError {
             Self::Journal(error) => error.code(),
             Self::Authority(error) => error.code(),
             Self::Obligation(error) => error.code(),
+            Self::PrePublicationAborted { .. } => FQUARRY_REF_532,
             Self::OutcomeUnknown { .. } => FQUARRY_REF_310,
         }
     }
@@ -1032,6 +1088,7 @@ impl CellError {
             Self::Journal(error) => error.exit_code(),
             Self::Authority(error) => error.exit_code(),
             Self::Obligation(error) => error.exit_code(),
+            Self::PrePublicationAborted { .. } => 5,
             Self::OutcomeUnknown { .. } => 9,
         }
     }
@@ -1075,6 +1132,9 @@ impl fmt::Display for CellError {
             Self::Journal(error) => error.fmt(f),
             Self::Authority(error) => error.fmt(f),
             Self::Obligation(error) => error.fmt(f),
+            Self::PrePublicationAborted { reason } => {
+                write!(f, "{} (exit 5): {reason}", FQUARRY_REF_532)
+            }
             Self::OutcomeUnknown { reason, source } => {
                 write!(f, "{} (exit 9): {reason}", FQUARRY_REF_310)?;
                 if let Some(source) = source {
@@ -1093,6 +1153,7 @@ impl std::error::Error for CellError {
             Self::Journal(error) => Some(error),
             Self::Authority(error) => Some(error),
             Self::Obligation(error) => Some(error),
+            Self::PrePublicationAborted { .. } => None,
             Self::OutcomeUnknown { source, .. } => source.as_deref().map(|e| e as _),
         }
     }
@@ -1143,6 +1204,67 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_during_admission_stops_after_staging_without_publishing() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let mut writer = cell.claim_writer().unwrap();
+        let command = request("attempt-1");
+        let head_before = fs::read(cell.path("HEAD")).unwrap();
+        let canceled = std::cell::Cell::new(false);
+        let error = writer
+            .commit_guarded_with_checkpoint(
+                None,
+                &command,
+                |_, _| Ok(()),
+                |_, _| {
+                    canceled.set(true);
+                    Ok(FrameDisposition::Committed)
+                },
+                || {
+                    assert!(canceled.get());
+                    assert_eq!(fs::read(cell.path("HEAD")).unwrap(), head_before);
+                    assert!(!regular_present(&cell.path("RECOVERY")).unwrap());
+                    assert!(
+                        fs::read_dir(cell.path("objects"))
+                            .unwrap()
+                            .next()
+                            .is_some()
+                    );
+                    Err(CellError::PrePublicationAborted {
+                        reason: "cancellation arrived during admission",
+                    })
+                },
+            )
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+        assert!(!writer.is_suspended());
+        assert!(!regular_present(&cell.path("RECOVERY")).unwrap());
+        assert!(cell.read().unwrap().entries().is_empty());
+        assert_eq!(
+            cell.status_guarded(&command.identity().occurrence, |_| Ok(()))
+                .unwrap(),
+            None
+        );
+
+        // No recovery or new occurrence is needed. The same fenced writer can
+        // publish once, and its stored receipt survives a later canceled retry.
+        let committed = writer.commit(None, &command, admit).unwrap();
+        let retry = writer
+            .commit_guarded_with_checkpoint(
+                None,
+                &command,
+                |_, _| Ok(()),
+                |_, _| panic!("exact retry must not readmit"),
+                || panic!("a completed occurrence must not be canceled retroactively"),
+            )
+            .unwrap();
+        assert_eq!(retry.kind, AppendKind::ExactRetry);
+        assert_eq!(retry.result, committed.result);
+        assert_eq!(retry.tip, committed.tip);
+        assert_eq!(cell.read().unwrap().entries().len(), 1);
+    }
+
+    #[test]
     fn interruption_before_replace_recovers_old_head_without_applying_effect() {
         let temp = tempfile::tempdir().unwrap();
         let cell = cell(&temp);
@@ -1178,9 +1300,20 @@ mod tests {
         let cell = cell(&temp);
         let mut writer = cell.claim_writer().unwrap();
         writer.fault = Some(FaultPoint::AfterHeadReplace);
+        let checkpoints = std::cell::Cell::new(0);
         let error = writer
-            .commit(None, &request("attempt-1"), admit)
+            .commit_guarded_with_checkpoint(
+                None,
+                &request("attempt-1"),
+                |_, _| Ok(()),
+                |journal, request| admit(journal, request).map_err(CellError::from),
+                || {
+                    checkpoints.set(checkpoints.get() + 1);
+                    Ok(())
+                },
+            )
             .unwrap_err();
+        assert_eq!(checkpoints.get(), 1);
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-310", 9));
         assert!(writer.is_suspended());
         let reopened = Cell::open(

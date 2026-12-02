@@ -23,7 +23,8 @@ use fquarry_core::time::{AggClock, AvailabilityBound, HalfOpenInterval};
 use fquarry_ledger::authorized_reservation::{
     AuthoritySnapshot, AuthorizedReservationState, CONFIGURATION_READ, OBLIGATIONS_READ,
     ObligationAuthoritySnapshot, ReservationActor, authorized_reservation_status,
-    commit_authorized_reservation, commit_obligation_checked_reservation,
+    commit_authorized_reservation, commit_authorized_reservation_with_checkpoint,
+    commit_obligation_checked_reservation, commit_obligation_checked_reservation_with_checkpoint,
     prepare_authorized_reservation, replay_authorized_reservations,
 };
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
@@ -1208,5 +1209,177 @@ fn another_scope_cannot_probe_occurrences_through_a_same_company_configuration()
             "FQUARRY-REF-307",
         );
         assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+}
+
+#[test]
+fn canceled_preparation_preserves_resources_and_retries_to_one_sixty_ton_debit() {
+    let dir = tempdir().unwrap();
+    let mut fixture = Fixture::standard();
+    let fields = obligation_fields(&fixture);
+    let obligations = bind_obligations(&mut fixture, fields);
+    let cell = fixture.open(dir.path());
+    let reserve = fixture.reserve("reserve", "shipment", amounts(60, 45, 8));
+    let mut writer = cell.claim_writer().unwrap();
+    let canceled = std::cell::Cell::new(false);
+    let error = commit_obligation_checked_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &reserve,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| {
+            canceled.set(true);
+            Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations: Some(obligations.clone()),
+            })
+        },
+        || {
+            assert!(canceled.get());
+            Err(CellError::PrePublicationAborted {
+                reason: "cancellation arrived after authority resolution",
+            })
+        },
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+    assert!(!writer.is_suspended());
+    assert!(!dir.path().join("RECOVERY").exists());
+    assert!(cell.read().unwrap().entries().is_empty());
+    let unchanged = replay(&cell, &fixture);
+    assert!(unchanged.exposure().is_empty());
+    for (resource, opening) in [("stock", 100), ("slots", 80), ("headroom", 12)] {
+        assert_eq!(
+            unchanged.resources().balance(resource),
+            Some(expected(opening, 0, opening))
+        );
+    }
+
+    let committed = commit_obligation_checked_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &reserve,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations: Some(obligations.clone()),
+            }),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(committed.kind, AppendKind::Original);
+    assert_eq!(committed.result.disposition, FrameDisposition::Committed);
+    let fulfil = fixture.request(
+        "fulfil",
+        "shipment",
+        "ticket",
+        Some("reserve-shipment"),
+        ReservationOperation::Fulfil {
+            amounts: amounts(60, 45, 8),
+        },
+    );
+    let debited = commit_obligation_checked_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &fulfil,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations: Some(obligations.clone()),
+            }),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(debited.result.disposition, FrameDisposition::Committed);
+    let retry = commit_obligation_checked_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &fulfil,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations: Some(obligations.clone()),
+            }),
+        || panic!("a committed debit must survive a later cancellation"),
+    )
+    .unwrap();
+    assert_eq!(retry.kind, AppendKind::ExactRetry);
+    assert_eq!(retry.result, debited.result);
+    assert_eq!(retry.tip, debited.tip);
+    assert_eq!(cell.read().unwrap().entries().len(), 2);
+    let terminal = replay(&cell, &fixture);
+    for (resource, remaining) in [("stock", 40), ("slots", 35), ("headroom", 4)] {
+        assert_eq!(
+            terminal.resources().balance(resource),
+            Some(expected(remaining, 0, remaining))
+        );
+    }
+    assert_eq!(terminal.exposure().len(), 3);
+    for exposure in terminal.exposure().values() {
+        assert_eq!(exposure, &limits(&amounts(60, 45, 8)));
+    }
+}
+
+#[test]
+fn canceled_alias_publishes_no_receipt_and_retry_never_reserves_twice() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let cell = fixture.open(dir.path());
+    let reserve = fixture.reserve("reserve", "shipment", amounts(60, 45, 8));
+    let original = commit(&cell, &fixture, &reserve);
+    let alias = alias(&reserve, "reserve-alias");
+    let mut writer = cell.claim_writer().unwrap();
+    let error = commit_authorized_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &alias,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(fixture.snapshot.clone()),
+        || Err(CellError::PrePublicationAborted {
+            reason: "canceled before alias publication",
+        }),
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+    assert!(!writer.is_suspended());
+    assert!(!dir.path().join("RECOVERY").exists());
+    assert_eq!(cell.read().unwrap().tip(), Some(&original.tip));
+    assert!(
+        authorized_reservation_status(
+            &cell,
+            &fixture.config,
+            &alias,
+            DecodeBudget::standard(),
+            |_| Ok(fixture.snapshot.clone()),
+        )
+        .unwrap()
+        .is_none()
+    );
+    let committed = commit_authorized_reservation_with_checkpoint(
+        &mut writer,
+        &fixture.config,
+        &alias,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(fixture.snapshot.clone()),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(committed.kind, AppendKind::Alias);
+    assert_eq!(committed.result, original.result);
+    assert_eq!(cell.read().unwrap().entries().len(), 2);
+    let state = replay(&cell, &fixture);
+    assert_eq!(
+        state.resources().balance("stock"),
+        Some(expected(100, 60, 40))
+    );
+    assert_eq!(state.exposure().len(), 3);
+    for exposure in state.exposure().values() {
+        assert_eq!(exposure, &limits(&amounts(60, 45, 8)));
     }
 }
