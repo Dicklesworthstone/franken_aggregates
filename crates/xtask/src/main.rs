@@ -459,6 +459,13 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                 opts.allow_fallback_nightly = true;
                 idx += 1;
             }
+            "--toolchain-override" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--toolchain-override`");
+                };
+                opts.fallback_toolchain_override = Some(val.clone());
+                idx += 2;
+            }
             "--output" => {
                 let Some(val) = args.get(idx + 1) else {
                     return usage_error("missing value for `--output`");
@@ -731,6 +738,9 @@ fn print_help() {
     );
     println!(
         "                        [--candidate-receipt --build-status <succeeded|failed:...|pending:...>]"
+    );
+    println!(
+        "                        [--allow-fallback-nightly] [--toolchain-override <nightly-2026-08-31>]"
     );
     println!(
         "                        [--controls-dir <dir>] [--control <NC1..NC6>] [--run-controls] [--output <path>]"

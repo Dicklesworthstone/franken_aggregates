@@ -1001,6 +1001,8 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
                     | "CARGO_ENCODED_RUSTFLAGS"
                     | "CARGO_RUSTFLAGS"
                     | "RUSTDOCFLAGS"
+                    | "FQUARRY_RUNNER_KIND"
+                    | "FQUARRY_RUNNER_HOST"
             )
         {
             cmd.env_remove(&k);
@@ -1008,6 +1010,8 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
     }
     let output = cmd
         .arg(root.join("tests/e2e/bd-001.02.sh"))
+        .arg("--runner-kind")
+        .arg("RchWorker")
         .current_dir(&root)
         .env("CARGO_TARGET_TMPDIR", tmp.path())
         .env("XTASK_BIN", xtask_bin)
@@ -1015,8 +1019,6 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
         .env("BD00102_CARGO_BIN", &fake_cargo)
         .env("BD00102_SKIP_METADATA", "1")
         .env("BD00102_OFFLINE", "0")
-        .env("FQUARRY_RUNNER_KIND", "RchWorker")
-        .env("FQUARRY_RUNNER_HOST", "rch-planted-test-01")
         .output()
         .expect("run bd-001.02.sh with planted failing build");
 
@@ -1034,18 +1036,21 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).expect("valid jsonl line"))
         .collect();
-    // Script continues through all 11 preregistered steps before failing overall.
-    assert_eq!(records.len(), 11);
+    // Script continues through all 11 base steps plus the recorded nightly-2026-08-31 fallback
+    // step triggered by the native stable failure before failing overall with exit 8.
+    assert_eq!(records.len(), 12);
 
     let native_step = if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
         "build-aarch64"
     } else {
         "build-x86_64"
     };
-    let native_rec = records
+    let nightly_step = format!("{native_step}-nightly-2026-08-31");
+    let native_idx = records
         .iter()
-        .find(|r| r.get("step").and_then(serde_json::Value::as_str) == Some(native_step))
+        .position(|r| r.get("step").and_then(serde_json::Value::as_str) == Some(native_step))
         .expect("native build step record present");
+    let native_rec = &records[native_idx];
     assert_eq!(
         native_rec
             .get("exit_code")
@@ -1059,6 +1064,14 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
         Some(REFUSAL_STACK_USE_FAILED)
     );
     let detail = native_rec.get("detail").expect("detail object");
+    let runner_id = detail
+        .get("runner_receipt_id")
+        .and_then(serde_json::Value::as_str)
+        .expect("observed runner_receipt_id populated");
+    assert!(
+        runner_id.starts_with("RchWorker@") && !runner_id.contains("rch-bd-001-02"),
+        "expected real observed hostname with RchWorker, got: {runner_id}"
+    );
     let stderr_excerpt = detail
         .get("stderr")
         .and_then(serde_json::Value::as_str)
@@ -1080,6 +1093,48 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
     let persisted_text = fs::read_to_string(&persisted_log)
         .expect("bounded cargo log persisted beside SMOKE_LOG_PATH");
     assert!(persisted_text.contains("planted candidate build failure"));
+
+    // Verify the nightly-2026-08-31 fallback receipt was also attempted and recorded right after
+    // the failed stable build without overwriting the stable failure or its cargo log.
+    let nightly_rec = &records[native_idx + 1];
+    assert_eq!(
+        nightly_rec.get("step").and_then(serde_json::Value::as_str),
+        Some(nightly_step.as_str())
+    );
+    assert_eq!(
+        nightly_rec
+            .get("exit_code")
+            .and_then(serde_json::Value::as_i64),
+        Some(i64::from(EXIT_VERIFY_FAILURE))
+    );
+    assert_eq!(
+        nightly_rec
+            .get("refusal_code")
+            .and_then(serde_json::Value::as_str),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    let nightly_detail = nightly_rec.get("detail").expect("nightly detail object");
+    assert!(
+        nightly_detail
+            .get("toolchain_identity")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| s.starts_with("nightly-2026-08-31:")),
+        "fallback step must record nightly-2026-08-31 toolchain: {nightly_detail}"
+    );
+    assert_eq!(
+        nightly_detail
+            .get("admitted")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+    let nightly_log = tmp
+        .path()
+        .join(format!("planted_bd00102.{nightly_step}.cargo.log"));
+    assert!(
+        fs::read_to_string(&nightly_log)
+            .expect("nightly fallback cargo log persisted beside SMOKE_LOG_PATH")
+            .contains("planted candidate build failure")
+    );
 }
 
 fn isolated_tempdir_outside_repo() -> tempfile::TempDir {

@@ -2,14 +2,21 @@
 # BD-001.02 standalone logged end-to-end smoke script (ADR-VERIFY-05, plan §35.7, §40.3, §47).
 #
 # Writes one JSONL record per step WITHOUT the BD-017 library (this bead precedes BD-017/BD-013).
-# Steps in preregistered order (11 steps):
+# Steps in preregistered order (11 base steps, plus a recorded `*-nightly-2026-08-31` fallback step
+# immediately after `build-aarch64` or `build-x86_64` if and only if that native stable build fails):
 #   1. lock-check               (`xtask check-stack-use`, exit 0)
 #   2. graph-aarch64            (`TargetGraph` extraction for `aarch64-apple-darwin`, exit 0)
 #   3. graph-x86_64             (`TargetGraph` extraction for `x86_64-unknown-linux-gnu`, exit 0)
-#   4. build-aarch64            (candidate build / receipt for `aarch64-apple-darwin`, exit 0)
-#   5. build-x86_64             (candidate build / receipt for `x86_64-unknown-linux-gnu`, exit 0)
+#   4. build-aarch64            (stable candidate build / receipt for `aarch64-apple-darwin`, exit 0;
+#                                if native stable fails, followed by `build-aarch64-nightly-2026-08-31`)
+#   5. build-x86_64             (stable candidate build / receipt for `x86_64-unknown-linux-gnu`, exit 0;
+#                                if native stable fails, followed by `build-x86_64-nightly-2026-08-31`)
 #   6..11. negative-control-NC1 .. negative-control-NC6
 #                               (frozen negative controls, each exit 8 + FQUARRY-REF-530)
+#
+# Runner identity is NEVER fabricated: pass `--runner-kind <RchWorker|DsrHost>` or set
+# `FQUARRY_RUNNER_KIND`; when neither is set, steps 1..5 fail closed with `FQUARRY-REF-530`
+# (`InvalidRunnerIdentity`). `--runner-host` / `FQUARRY_RUNNER_HOST` defaults to observed `hostname`.
 #
 # Every record carries the §40.3 snake_case fields (`run_id`, `step`, `world`, `command`,
 # `argv_digest`, `exit_code`, `refusal_code`, `duration_ms`, `output_digests`, `detail`) plus
@@ -29,9 +36,65 @@ SMOKE_LOG_PATH="${SMOKE_LOG_PATH:-out/bd-001.02.smoke.jsonl}"
 SMOKE_LOG_DIR="$(dirname "$SMOKE_LOG_PATH")"
 SMOKE_LOG_BASE="$(basename "$SMOKE_LOG_PATH" .jsonl)"
 RUN_ID="${RUN_ID:-bd-001.02-$(date -u +%Y%m%dT%H%M%SZ)}"
-RUNNER_KIND="${FQUARRY_RUNNER_KIND:-RchWorker}"
-RUNNER_HOST="${FQUARRY_RUNNER_HOST:-rch-bd-001-02}"
 CARGO_BIN="${BD00102_CARGO_BIN:-cargo}"
+FALLBACK_NIGHTLY_CHANNEL="nightly-2026-08-31"
+
+CLI_RUNNER_KIND=""
+CLI_RUNNER_HOST=""
+while (( $# > 0 )); do
+  case "$1" in
+    --runner-kind)
+      if (( $# < 2 )); then
+        echo "bd-001.02.sh: missing value for --runner-kind" >&2
+        exit 2
+      fi
+      CLI_RUNNER_KIND="$2"
+      shift 2
+      ;;
+    --runner-kind=*)
+      CLI_RUNNER_KIND="${1#--runner-kind=}"
+      shift
+      ;;
+    --runner-host)
+      if (( $# < 2 )); then
+        echo "bd-001.02.sh: missing value for --runner-host" >&2
+        exit 2
+      fi
+      CLI_RUNNER_HOST="$2"
+      shift 2
+      ;;
+    --runner-host=*)
+      CLI_RUNNER_HOST="${1#--runner-host=}"
+      shift
+      ;;
+    --help|-h)
+      echo "Usage: tests/e2e/bd-001.02.sh [--runner-kind <RchWorker|DsrHost>] [--runner-host <host>]"
+      exit 0
+      ;;
+    *)
+      echo "bd-001.02.sh: unknown argument '$1'" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Never fabricate a placeholder runner kind: take only `--runner-kind` or `FQUARRY_RUNNER_KIND`.
+# Runner host defaults only to the real observed `hostname`.
+RUNNER_KIND="${CLI_RUNNER_KIND:-${FQUARRY_RUNNER_KIND:-}}"
+if [[ -n "$CLI_RUNNER_HOST" ]]; then
+  RUNNER_HOST="$CLI_RUNNER_HOST"
+elif [[ -n "${FQUARRY_RUNNER_HOST:-}" ]]; then
+  RUNNER_HOST="$FQUARRY_RUNNER_HOST"
+else
+  RUNNER_HOST="$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)"
+fi
+RUNNER_ARGS=()
+if [[ -n "$RUNNER_KIND" ]]; then
+  RUNNER_ARGS+=(--runner-kind "$RUNNER_KIND")
+fi
+if [[ -n "$RUNNER_HOST" ]]; then
+  RUNNER_ARGS+=(--runner-host "$RUNNER_HOST")
+fi
 
 if [[ -n "${XTASK_BIN:-}" ]]; then
   XTASK_CMD=("$XTASK_BIN")
@@ -456,18 +519,18 @@ fi
 # Step 1: lock-check (`xtask check-stack-use`, exit 0).
 record_xtask_step "lock-check" 0 "NONE" "NONE" "$HOST_TARGET" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target "$HOST_TARGET" \
-  --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST"
+  ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"}
 
 # Step 2: graph-aarch64 (`TargetGraph` extraction for `aarch64-apple-darwin`).
 record_xtask_step "graph-aarch64" 0 "NONE" "NONE" "aarch64-apple-darwin" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target aarch64-apple-darwin \
-  --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
+  ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
   ${META_AARCH64_ARGS[@]+"${META_AARCH64_ARGS[@]}"}
 
 # Step 3: graph-x86_64 (`TargetGraph` extraction for `x86_64-unknown-linux-gnu`).
 record_xtask_step "graph-x86_64" 0 "NONE" "NONE" "x86_64-unknown-linux-gnu" "NONE" \
   check-stack-use --root "$REPO_ROOT" --target x86_64-unknown-linux-gnu \
-  --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
+  ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
   ${META_X86_64_ARGS[@]+"${META_X86_64_ARGS[@]}"}
 
 # Steps 4 & 5: candidate build receipts for aarch64-apple-darwin and x86_64-unknown-linux-gnu.
@@ -508,6 +571,7 @@ run_candidate_build_step() {
   local meta_args=("$@")
 
   local persisted_log="NONE"
+  local stable_failed=0
   local status_arg="pending:cross-os target ${target_triple} requires native ${target_triple} runner (current host ${HOST_TARGET})"
   if [[ "$HOST_TARGET" == "$target_triple" && "${BD00102_OFFLINE:-0}" != "1" ]] && command -v "$CARGO_BIN" >/dev/null 2>&1; then
     local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
@@ -521,17 +585,47 @@ run_candidate_build_step() {
     if (( build_rc == 0 )); then
       status_arg="succeeded"
     else
+      stable_failed=1
       local first_err
       first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
       status_arg="failed:cargo build -p fquarry-runtime exited ${build_rc} (log: $(basename "$persisted_log")): ${first_err}"
     fi
   fi
 
+  # Always record the stable candidate receipt (a failed stable build stays recorded and is never overwritten).
   record_xtask_step "$step_name" 0 "NONE" "Succeeded" "$target_triple" "$persisted_log" \
     check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
-    --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" \
+    ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
     --candidate-receipt --build-status "$status_arg" \
     ${meta_args[@]+"${meta_args[@]}"}
+
+  # Plan §35.7 / AC #2: ONLY when a native stable build fails (and runner identity is present),
+  # also build and record the `nightly-2026-08-31` fallback candidate for the exact same profile.
+  if (( stable_failed == 1 )) && [[ -n "$RUNNER_KIND" ]]; then
+    local nightly_step="${step_name}-${FALLBACK_NIGHTLY_CHANNEL}"
+    local nightly_raw_log="$WORKDIR/${nightly_step}.cargo.raw.log"
+    local nightly_persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${nightly_step}.cargo.log"
+    local nightly_rc=0
+    set +e
+    RCH_CARGO_WRAPPER_BYPASS=1 run_with_clean_cargo_env "$CARGO_BIN" "+${FALLBACK_NIGHTLY_CHANNEL}" build -p fquarry-runtime >"$nightly_raw_log" 2>&1
+    nightly_rc=$?
+    set -e
+    python3 "$TRUNCATE_LOG_HELPER" "$nightly_raw_log" "$nightly_persisted_log"
+    local nightly_status_arg
+    if (( nightly_rc == 0 )); then
+      nightly_status_arg="succeeded"
+    else
+      local nightly_first_err
+      nightly_first_err="$(python3 "$FIRST_ERR_HELPER" "$nightly_persisted_log")"
+      nightly_status_arg="failed:cargo +${FALLBACK_NIGHTLY_CHANNEL} build -p fquarry-runtime exited ${nightly_rc} (log: $(basename "$nightly_persisted_log")): ${nightly_first_err}"
+    fi
+    record_xtask_step "$nightly_step" 0 "NONE" "Succeeded" "$target_triple" "$nightly_persisted_log" \
+      check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
+      ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
+      --allow-fallback-nightly --toolchain-override "$FALLBACK_NIGHTLY_CHANNEL" \
+      --candidate-receipt --build-status "$nightly_status_arg" \
+      ${meta_args[@]+"${meta_args[@]}"}
+  fi
 }
 
 run_candidate_build_step "build-aarch64" "aarch64-apple-darwin" \
@@ -556,12 +650,13 @@ for cid in "${CONTROLS[@]}"; do
   idx=$((idx + 1))
 done
 
-# Self-validate all 11 preregistered steps and §40.3 + BD-001.02 fields.
+# Self-validate all preregistered steps (11 base steps, plus a recorded `*-nightly-2026-08-31`
+# fallback receipt immediately after any failed native stable build) and §40.3 + BD-001.02 fields.
 printf '%s\n' 'import json, sys
 
 smoke_log_path, failures_file = sys.argv[1], sys.argv[2]
 
-expected_steps = [
+base_steps = [
     "lock-check",
     "graph-aarch64",
     "graph-x86_64",
@@ -569,6 +664,7 @@ expected_steps = [
     "build-x86_64",
     *(f"negative-control-NC{i}" for i in range(1, 7)),
 ]
+fallback_suffix = "-nightly-2026-08-31"
 required_keys = {
     "run_id",
     "step",
@@ -591,14 +687,20 @@ required_detail_keys = (
 )
 
 lines = [l for l in open(smoke_log_path, "r", encoding="utf-8").read().splitlines() if l.strip()]
-if len(lines) != len(expected_steps):
-    sys.stderr.write(f"ERROR: expected {len(expected_steps)} smoke-log records, found {len(lines)}\n")
-    sys.exit(8)
+records = [json.loads(line) for line in lines]
+
+expected_steps = []
+for step_name in base_steps:
+    expected_steps.append(step_name)
+    if step_name in ("build-aarch64", "build-x86_64"):
+        rec = next((r for r in records if r.get("step") == step_name), None)
+        bs = rec.get("detail", {}).get("build_status") if isinstance(rec, dict) else None
+        if isinstance(bs, dict) and "Failed" in bs:
+            expected_steps.append(f"{step_name}{fallback_suffix}")
 
 seen = []
 schema_errors = []
-for idx, line in enumerate(lines):
-    obj = json.loads(line)
+for idx, obj in enumerate(records):
     missing = required_keys - set(obj.keys())
     if missing:
         schema_errors.append(f"record {idx} missing §40.3 fields: {sorted(missing)}")
@@ -614,6 +716,16 @@ for idx, line in enumerate(lines):
             schema_errors.append(
                 f"record {idx} ({step_s!r}) candidate build not Succeeded (exit={ec}, build_status={bs!r})"
             )
+    elif step_s.endswith(fallback_suffix):
+        tc = detail.get("toolchain_identity") or ""
+        if not tc.startswith("nightly-2026-08-31:"):
+            schema_errors.append(
+                f"record {idx} ({step_s!r}) fallback toolchain_identity must start with nightly-2026-08-31:, got {tc!r}"
+            )
+        if detail.get("admitted") is not False:
+            schema_errors.append(f"record {idx} ({step_s!r}) fallback receipt must have admitted=false")
+        if not obj.get("output_digests", {}).get("cargo_log"):
+            schema_errors.append(f"record {idx} ({step_s!r}) fallback receipt missing output_digests.cargo_log")
     seen.append(step_s)
 
 if seen != expected_steps:
@@ -630,6 +742,6 @@ if schema_errors or failures:
     )
     sys.exit(8)
 
-print(f"OK: BD-001.02 standalone smoke log verified ({len(lines)}/11 steps) -> {smoke_log_path}")' > "$VALIDATE_LOG_HELPER"
+print(f"OK: BD-001.02 standalone smoke log verified ({len(records)}/{len(expected_steps)} steps) -> {smoke_log_path}")' > "$VALIDATE_LOG_HELPER"
 
 python3 "$VALIDATE_LOG_HELPER" "$SMOKE_LOG_PATH" "$FAILURES_FILE"

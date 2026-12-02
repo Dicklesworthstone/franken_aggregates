@@ -45,6 +45,9 @@ pub const ED25519_DALEK_BSD3_LICENSE_BLAKE3: &str =
 pub const TOML_MIT_LICENSE_BLAKE3: &str =
     "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2";
 
+/// Recorded M0 fallback nightly toolchain channel (§35.7, ADR-SUB-03, AGENTS.md Pins).
+pub const FALLBACK_NIGHTLY_CHANNEL: &str = "nightly-2026-08-31";
+
 /// Features banned from `asupersync` in the `main` closure profile (§35.4).
 pub const BANNED_ASUPERSYNC_FEATURES: &[&str] = &[
     "sqlite",
@@ -421,6 +424,7 @@ pub struct StackCheckOptions {
     pub graph_override: Option<ResolvedGraphInput>,
     pub metadata_json_path: Option<PathBuf>,
     pub allow_fallback_nightly: bool,
+    pub fallback_toolchain_override: Option<String>,
 }
 
 impl StackCheckOptions {
@@ -453,6 +457,7 @@ impl StackCheckOptions {
             graph_override: None,
             metadata_json_path: None,
             allow_fallback_nightly: false,
+            fallback_toolchain_override: None,
         }
     }
 }
@@ -1576,11 +1581,30 @@ pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
         None
     };
     let mut scope_viols = runner_viols;
-    let toolchain = read_and_validate_toolchain(
+    let mut toolchain = read_and_validate_toolchain(
         &options.root,
         options.allow_fallback_nightly,
         &mut scope_viols,
     );
+    if let Some(ref override_raw) = options.fallback_toolchain_override {
+        let override_ch = override_raw.trim();
+        if options.allow_fallback_nightly && override_ch == FALLBACK_NIGHTLY_CHANNEL {
+            toolchain = ToolchainDigest {
+                channel: override_ch.to_string(),
+                digest: Digest::of_domain_bytes(
+                    "fquarry.toolchain.fallback_override.v1",
+                    override_ch.as_bytes(),
+                ),
+            };
+        } else {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidRunnerIdentity,
+                format!(
+                    "fallback toolchain override `{override_raw}` is refused: only `{FALLBACK_NIGHTLY_CHANNEL}` is permitted and requires `--allow-fallback-nightly` (ADR-SUB-03)"
+                ),
+            ));
+        }
+    }
     for sv in scope_viols {
         violations.push(StackViolation::new(
             StackViolationKind::InvalidRunnerIdentity,
@@ -1809,13 +1833,15 @@ pub fn build_candidate_receipt_with_options(
         .ok_or_else(|| "TargetGraph extraction produced no graph".to_string())?;
 
     let manifest_digest = canonical_json_digest(&build_manifest)?;
+    let effective_toolchain = target_graph.toolchain.clone();
     let mut receipt_runner = build_manifest.runner.clone();
+    receipt_runner.toolchain = effective_toolchain.clone();
     receipt_runner.clean_input_manifest = Some(manifest_digest);
 
     Ok(CandidateBuildReceipt {
         target: stack_opts.target.clone(),
         profile: "slim-runtime-profile+process (default-features=false)".to_string(),
-        toolchain: build_manifest.toolchain.clone(),
+        toolchain: effective_toolchain,
         runner: receipt_runner,
         build_manifest,
         target_graph,
