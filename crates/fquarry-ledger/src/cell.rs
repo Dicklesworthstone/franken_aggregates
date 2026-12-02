@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::os::unix::fs::OpenOptionsExt;
 
 use fquarry_core::ids::{EvidenceCutId, OccurrenceId, WorldRef};
+use fquarry_core::contract::authority::AuthorityError;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::exchange::ExpectedParent;
@@ -295,6 +296,23 @@ impl Cell {
     pub fn read(&self) -> Result<VerifiedJournal, CellError> {
         let _guard = self.lock(false)?;
         Ok(self.active_locked()?.2)
+    }
+
+    /// Inspect a receipt only after a current-access check under the reader
+    /// lock. The check runs before even an absent/present distinction is served.
+    /// It must be side-effect-free and must not recursively enter this cell.
+    pub fn status_guarded<G>(
+        &self,
+        occurrence: &OccurrenceId,
+        guard: G,
+    ) -> Result<Option<StoredDisposition>, CellError>
+    where
+        G: FnOnce(&VerifiedJournal) -> Result<(), CellError>,
+    {
+        let _guard = self.lock(false)?;
+        let (_, _, journal) = self.active_locked()?;
+        guard(&journal)?;
+        Ok(journal.effect_index().lookup(occurrence).cloned())
     }
 
     /// Select a committed projection under the same shared lock as its active
@@ -640,6 +658,57 @@ impl CellWriter {
     where
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, JournalError>,
     {
+        self.commit_guarded(expected, request, |_, _| Ok(()), |journal, request| {
+            admit(journal, request).map_err(CellError::from)
+        })
+    }
+
+    /// Check current access before resolving occurrence identity, including
+    /// exact retries, aliases and conflicting payloads. New-effect admission
+    /// then runs under the very same exclusive lock as publication. Neither
+    /// callback may cause external effects or recursively enter this cell.
+    pub fn commit_guarded<G, F>(
+        &mut self,
+        expected: Option<&JournalTip>,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+    {
+        self.commit_inner(Some(expected), request, guard, admit)
+    }
+
+    /// Admit against a scoped read set instead of requiring equality of the
+    /// whole journal head. The domain callback must recheck every authority,
+    /// scoped version and resource predicate against the locked current prefix.
+    /// This permits unrelated appends without admitting a stale business basis.
+    pub fn commit_scoped<G, F>(
+        &mut self,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+    {
+        self.commit_inner(None, request, guard, admit)
+    }
+
+    fn commit_inner<G, F>(
+        &mut self,
+        expected: Option<Option<&JournalTip>>,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+    {
         if self.suspended {
             return Err(CellError::unknown(
                 "writer is suspended; recover and claim a fresh epoch",
@@ -651,6 +720,7 @@ impl CellWriter {
         if current_epoch != self.epoch {
             return Err(CasError::ContextMismatch("writer epoch is fenced out").into());
         }
+        guard(&verified, request)?;
         let disposition = match verified.effect_index().preflight(request)? {
             EffectPreflight::ExactRetry(result) => {
                 let tip = base
@@ -667,7 +737,7 @@ impl CellWriter {
             }
             EffectPreflight::TransitionRetry(original) => original.disposition,
             EffectPreflight::New => {
-                if base.as_ref() != expected {
+                if expected.is_some_and(|expected| base.as_ref() != expected) {
                     return Err(CasError::ContextMismatch("expected active head is stale").into());
                 }
                 admit(&verified, request)?
@@ -901,6 +971,7 @@ fn stage_control(root: &Path, bytes: &[u8]) -> Result<StagedControl, CasError> {
 pub enum CellError {
     Storage(CasError),
     Journal(JournalError),
+    Authority(AuthorityError),
     OutcomeUnknown {
         reason: &'static str,
         source: Option<Box<CellError>>,
@@ -919,6 +990,7 @@ impl CellError {
         match self {
             Self::Storage(error) => error.code(),
             Self::Journal(error) => error.code(),
+            Self::Authority(error) => error.code(),
             Self::OutcomeUnknown { .. } => FQUARRY_REF_310,
         }
     }
@@ -927,6 +999,7 @@ impl CellError {
         match self {
             Self::Storage(error) => error.exit_code(),
             Self::Journal(error) => error.exit_code(),
+            Self::Authority(error) => error.exit_code(),
             Self::OutcomeUnknown { .. } => 9,
         }
     }
@@ -935,6 +1008,11 @@ impl CellError {
 impl From<CasError> for CellError {
     fn from(value: CasError) -> Self {
         Self::Storage(value)
+    }
+}
+impl From<AuthorityError> for CellError {
+    fn from(value: AuthorityError) -> Self {
+        Self::Authority(value)
     }
 }
 impl From<JournalError> for CellError {
@@ -958,6 +1036,7 @@ impl fmt::Display for CellError {
         match self {
             Self::Storage(error) => error.fmt(f),
             Self::Journal(error) => error.fmt(f),
+            Self::Authority(error) => error.fmt(f),
             Self::OutcomeUnknown { reason, source } => {
                 write!(f, "{} (exit 9): {reason}", FQUARRY_REF_310)?;
                 if let Some(source) = source {
@@ -974,6 +1053,7 @@ impl std::error::Error for CellError {
         match self {
             Self::Storage(error) => Some(error),
             Self::Journal(error) => Some(error),
+            Self::Authority(error) => Some(error),
             Self::OutcomeUnknown { source, .. } => source.as_deref().map(|e| e as _),
         }
     }
