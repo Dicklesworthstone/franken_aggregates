@@ -112,6 +112,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateLogi02V1,
     /// Built-in deterministic read-only BD-021.11 M0 delivered-cost & price-volume battery (`GATE-MKT-02`, KA-AGG-01/03 + expiry/slot/cycle/B5-swap/step-unit controls).
     BuiltinGateMkt02V1,
+    /// Built-in deterministic read-only BD-021.05 M0 plant oracle battery (`GATE-PLANT-01`, LP A..E, KA-AGG-02/04/05/14, refuters, conservation, E273 slate + 11 negative controls).
+    BuiltinGatePlant01V1,
     /// Built-in deterministic read-only BD-021.06 M0 Tally battery (`GATE-TALLY-01`, TALLY-01..13, boundary `chi_bar^2` seeded MC + 20 negative/foil controls).
     BuiltinGateTally01V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.

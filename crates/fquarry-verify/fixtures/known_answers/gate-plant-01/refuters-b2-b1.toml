@@ -1,0 +1,90 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-REFUTERS"
+step_id = "refuters-b2-b1"
+case_kind = "refuters_b2_b1"
+title = "B2 wet/dry rank flip, arrival-order timing, rank-1 split indeterminacy, and B1 Whiten 3-class/6-class bypass closure"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 2, §16.1, ADR-PLANT-01, ADR-PLANT-03, G-PLANT-2; B2_refuters.py; b1_whiten_circuit_test.py"
+derivation = """
+1. Wet/dry rank flip (B2_refuters.py exclusion): $12/st prem, $8/st sand, 100 dry st/h total.
+   World 1: dry A=(60,30,10)=$960/h > B=(50,40,10)=$920/h; wet A=(30,60,10)=$840/h < B=(45,45,10)=$900/h.
+   World 2 keeps logged cells (A-dry $960/h, B-wet $900/h) with B-dry=(70,20,10)=$1,000/h and A-wet=(55,35,10)=$940/h -> action ranks reverse -> FQUARRY-REF-833 (exit 4).
+2. Arrival order (B2_refuters.py served): bin cap 60, demand (80, 0).
+   Early production (80, 0) -> shipped 80, overflow 0, ending 0; late production (0, 80) -> shipped 0, overflow 20, ending 60. Closure 80 = 80+0+0 = 0+20+60.
+3. Rank-1 split (B2:70): 100 in, 80 product out, combined 20 admits (20, 0) and (5, 15); circulating load 0 vs 40 dry st/h (screen 100 vs 140) matches identical external totals -> FQUARRY-REF-833 (exit 4).
+4. B1 Whiten bypass closure (b1_whiten_circuit_test.py): exact rational C quantized to 10^-12 (< 5e-13 error).
+   - 3-class 250 tph cone: triangular explicit-bypass matches dense oracle identically (0 error <= 1e-12 rel); omitted bypass drops 70.6997 tph (28.2799%).
+   - 6-class 400 tph cone: triangular explicit-bypass matches dense oracle identically (0 error <= 1e-12 rel); omitted bypass drops 85.3403 tph (21.3351%).
+   - 100%-bypass edge (f=[0,0,200]): p = f exactly.
+   - Trapped oversize (C[0]=1, B[0][0]=1, f[0]=120): refuses FQUARRY-REF-831 (exit 3).
+"""
+
+[inputs]
+prem_price_usd_per_st = '{"num":"12","den":"1"}'
+sand_price_usd_per_st = '{"num":"8","den":"1"}'
+w1_dry_a = ['{"num":"60","den":"1"}', '{"num":"30","den":"1"}', '{"num":"10","den":"1"}']
+w1_dry_b = ['{"num":"50","den":"1"}', '{"num":"40","den":"1"}', '{"num":"10","den":"1"}']
+w1_wet_a = ['{"num":"30","den":"1"}', '{"num":"60","den":"1"}', '{"num":"10","den":"1"}']
+w1_wet_b = ['{"num":"45","den":"1"}', '{"num":"45","den":"1"}', '{"num":"10","den":"1"}']
+w2_dry_a = ['{"num":"60","den":"1"}', '{"num":"30","den":"1"}', '{"num":"10","den":"1"}']
+w2_dry_b = ['{"num":"70","den":"1"}', '{"num":"20","den":"1"}', '{"num":"10","den":"1"}']
+w2_wet_a = ['{"num":"55","den":"1"}', '{"num":"35","den":"1"}', '{"num":"10","den":"1"}']
+w2_wet_b = ['{"num":"45","den":"1"}', '{"num":"45","den":"1"}', '{"num":"10","den":"1"}']
+bin_capacity_dry_st = '{"num":"60","den":"1"}'
+demand_windows_dry_st = ['{"num":"80","den":"1"}', '{"num":"0","den":"1"}']
+early_prod_windows_dry_st = ['{"num":"80","den":"1"}', '{"num":"0","den":"1"}']
+late_prod_windows_dry_st = ['{"num":"0","den":"1"}', '{"num":"80","den":"1"}']
+rank1_feed_in_dry_st = '{"num":"100","den":"1"}'
+rank1_product_out_dry_st = '{"num":"80","den":"1"}'
+rank1_split_a = ['{"num":"20","den":"1"}', '{"num":"0","den":"1"}']
+rank1_split_b = ['{"num":"5","den":"1"}', '{"num":"15","den":"1"}']
+rank1_circulating_a_tph = '{"num":"0","den":"1"}'
+rank1_circulating_b_tph = '{"num":"40","den":"1"}'
+b1_3_c = ['{"num":"1","den":"1"}', '{"num":"370627121069","den":"500000000000"}', '{"num":"0","den":"1"}']
+b1_3_b_flat = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"13","den":"20"}', '{"num":"3","den":"20"}', '{"num":"0","den":"1"}', '{"num":"7","den":"20"}', '{"num":"17","den":"20"}', '{"num":"1","den":"1"}']
+b1_3_f = ['{"num":"120","den":"1"}', '{"num":"80","den":"1"}', '{"num":"50","den":"1"}']
+b1_3_f_fine = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"200","den":"1"}']
+b1_6_c = ['{"num":"1","den":"1"}', '{"num":"1","den":"1"}', '{"num":"980177162803","den":"1000000000000"}', '{"num":"447337046931","den":"1000000000000"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}']
+b1_6_b_flat = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"2","den":"5"}', '{"num":"1","den":"20"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"1","den":"4"}', '{"num":"2","den":"5"}', '{"num":"1","den":"10"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"9","den":"50"}', '{"num":"7","den":"25"}', '{"num":"21","den":"50"}', '{"num":"3","den":"25"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"1","den":"10"}', '{"num":"4","den":"25"}', '{"num":"7","den":"25"}', '{"num":"12","den":"25"}', '{"num":"1","den":"5"}', '{"num":"0","den":"1"}', '{"num":"7","den":"100"}', '{"num":"11","den":"100"}', '{"num":"1","den":"5"}', '{"num":"2","den":"5"}', '{"num":"4","den":"5"}', '{"num":"1","den":"1"}']
+b1_6_f = ['{"num":"80","den":"1"}', '{"num":"100","den":"1"}', '{"num":"110","den":"1"}', '{"num":"60","den":"1"}', '{"num":"35","den":"1"}', '{"num":"15","den":"1"}']
+
+[expected]
+w1_dry_a_usd_per_h = '{"num":"960","den":"1"}'
+w1_dry_b_usd_per_h = '{"num":"920","den":"1"}'
+w1_wet_a_usd_per_h = '{"num":"840","den":"1"}'
+w1_wet_b_usd_per_h = '{"num":"900","den":"1"}'
+w2_dry_b_usd_per_h = '{"num":"1000","den":"1"}'
+w2_wet_a_usd_per_h = '{"num":"940","den":"1"}'
+early_shipped_overflow_ending = ['{"num":"80","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}']
+late_shipped_overflow_ending = ['{"num":"0","den":"1"}', '{"num":"20","den":"1"}', '{"num":"60","den":"1"}']
+b1_3_p = ['{"num":"0","den":"1"}', '{"num":"408818297421960","den":"8888118636793"}', '{"num":"1813211361776290","den":"8888118636793"}']
+b1_3_omitted_bypass_loss_display_tph = "70.6997"
+b1_3_omitted_bypass_loss_display_pct = "28.2799"
+b1_6_p = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"232984413188740","den":"57125544635581"}', '{"num":"156281634914259080938604166290","den":"1351475498564707500731644267"}', '{"num":"3377869096325419551755278201619","den":"20272132478470612510974664005"}', '{"num":"2304080231575117868188858968331","den":"20272132478470612510974664005"}']
+b1_6_omitted_bypass_loss_display_tph = "85.3403"
+b1_6_omitted_bypass_loss_display_pct = "21.3351"
+b1_3_fine_p = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"200","den":"1"}']
+
+[[negative_controls]]
+control_id = "neg-03-wet-dry-two-world-indeterminate"
+mutation = "two_world_rank_reversal_on_logged_cells"
+expected_refusal_code = "FQUARRY-REF-833"
+expected_exit_code = 4
+anchor = "§16.8 Fixture 2, §16.6, G-PLANT-2, B2_refuters.py"
+rationale = "Two admissible worlds matching logged cells (A-dry $960/h, B-wet $900/h) disagree on optimal action rank -> FQUARRY-REF-833 (exit 4)."
+
+[[negative_controls]]
+control_id = "neg-04-rank1-split-unidentified"
+mutation = "rank1_underidentified_split_and_circulating_load"
+expected_refusal_code = "FQUARRY-REF-833"
+expected_exit_code = 4
+anchor = "§16.8 Fixture 2, §16.6, ADR-PLANT-01, B2:70"
+rationale = "One combined 20 dry st reading admits (20,0) and (5,15) and 0 vs 40 dry st/h circulating load -> refuses identification with FQUARRY-REF-833 (exit 4)."
+
+[[negative_controls]]
+control_id = "neg-05-b1-trapped-oversize"
+mutation = "b1_whiten_trapped_oversize_class"
+expected_refusal_code = "FQUARRY-REF-831"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 2, §16.6, ADR-PLANT-03, b1_whiten_circuit_test.py"
+rationale = "Unbreakable oversize class (C[0]=1, B[0][0]=1) with positive feed refuses before division with FQUARRY-REF-831 (exit 3)."

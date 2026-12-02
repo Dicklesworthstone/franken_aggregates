@@ -1,0 +1,70 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-KA-02-04-05"
+step_id = "ka-agg-02-04-05"
+case_kind = "ka_agg_02_04_05"
+title = "KA-AGG-02 fines carry/disposal, KA-AGG-04 temporary peak project, and KA-AGG-05 downstream screen bottleneck"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 2, §16.1, ADJ-X2-3; DR1:333, 335, 336; KA-AGG-02, KA-AGG-04, KA-AGG-05"
+derivation = """
+KA-AGG-02 (DR1:333): 140,000 st feed = 100,000 premium + 35,000 fines + 5,000 loss (exact mass closure).
+  Gross = 100,000 * $12 = $1,200,000; at $2/st carry -> $1,130,000; at $8/st disposal -> $920,000.
+KA-AGG-04 (DR1:335, ADJ-X2-3): 400,000 st * $8 = $3,200,000 less $900,000 2nd shift, $600,000 WC, 1/5 * $400,000 delay = $1,580,000 -> $1,620,000 net.
+  Peak-delay mutation net = 3,200,000 - 900,000 - 600,000 - p * D: (0, 400k)->1.70M, (1/2, 400k)->1.50M, (1, 400k)->1.30M, (1/5, 800k)->1.54M.
+KA-AGG-05 (DR1:336): crusher 600->750 tph behind 520 tph screen on 500 tph line -> gain = min(750, 520) - 500 = 20 tph; 20 * 1,800 h = 36,000 st/yr (vs naive 270,000 st/yr).
+"""
+
+[inputs]
+ka02_feed_dry_st = '{"num":"140000","den":"1"}'
+ka02_premium_dry_st = '{"num":"100000","den":"1"}'
+ka02_fines_dry_st = '{"num":"35000","den":"1"}'
+ka02_loss_dry_st = '{"num":"5000","den":"1"}'
+ka02_premium_margin_usd_per_st = '{"num":"12","den":"1"}'
+ka02_fines_carry_usd_per_st = '{"num":"2","den":"1"}'
+ka02_fines_disposal_usd_per_st = '{"num":"8","den":"1"}'
+ka04_volume_dry_st = '{"num":"400000","den":"1"}'
+ka04_margin_usd_per_st = '{"num":"8","den":"1"}'
+ka04_second_shift_usd = '{"num":"900000","den":"1"}'
+ka04_working_capital_usd = '{"num":"600000","den":"1"}'
+ka04_delay_prob = '{"num":"1","den":"5"}'
+ka04_delay_cost_usd = '{"num":"400000","den":"1"}'
+ka05_crusher_old_tph = '{"num":"600","den":"1"}'
+ka05_crusher_new_tph = '{"num":"750","den":"1"}'
+ka05_screen_cap_tph = '{"num":"520","den":"1"}'
+ka05_line_base_tph = '{"num":"500","den":"1"}'
+ka05_annual_hours = '{"num":"1800","den":"1"}'
+
+[expected]
+ka02_mass_closed = true
+ka02_gross_usd = '{"num":"1200000","den":"1"}'
+ka02_net_carry_usd = '{"num":"1130000","den":"1"}'
+ka02_net_disposal_usd = '{"num":"920000","den":"1"}'
+ka04_gross_usd = '{"num":"3200000","den":"1"}'
+ka04_total_cost_usd = '{"num":"1580000","den":"1"}'
+ka04_net_usd = '{"num":"1620000","den":"1"}'
+ka05_effective_gain_tph = '{"num":"20","den":"1"}'
+ka05_annual_gain_dry_st = '{"num":"36000","den":"1"}'
+ka05_naive_crusher_gain_dry_st = '{"num":"270000","den":"1"}'
+
+[[expected.ka04_mutations]]
+mutation_id = "p_zero"
+delay_prob = '{"num":"0","den":"1"}'
+delay_cost_usd = '{"num":"400000","den":"1"}'
+net_usd = '{"num":"1700000","den":"1"}'
+
+[[expected.ka04_mutations]]
+mutation_id = "p_half"
+delay_prob = '{"num":"1","den":"2"}'
+delay_cost_usd = '{"num":"400000","den":"1"}'
+net_usd = '{"num":"1500000","den":"1"}'
+
+[[expected.ka04_mutations]]
+mutation_id = "p_one"
+delay_prob = '{"num":"1","den":"1"}'
+delay_cost_usd = '{"num":"400000","den":"1"}'
+net_usd = '{"num":"1300000","den":"1"}'
+
+[[expected.ka04_mutations]]
+mutation_id = "d_double"
+delay_prob = '{"num":"1","den":"5"}'
+delay_cost_usd = '{"num":"800000","den":"1"}'
+net_usd = '{"num":"1540000","den":"1"}'

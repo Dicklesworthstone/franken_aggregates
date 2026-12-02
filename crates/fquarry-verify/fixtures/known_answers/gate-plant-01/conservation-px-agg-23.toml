@@ -1,0 +1,55 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-CONSERVATION"
+step_id = "conservation-px-agg-23"
+case_kind = "conservation_px_agg_23"
+title = "Exact global conservation account (PX-AGG-23, INV-PLANT-1): drift rejection, non-cancelling budget, custody quanta, metrology invariance"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 6, §16.4, §16.5, §17.4, ADJ-E1-10, INV-PLANT-1, PX-AGG-23"
+derivation = """
+1. Drift under old 0.01 kg local allowance: 100,000 events * 0.009 kg = 900 kg attempted drift (each event < 0.01 kg locally, total 900 kg exceeds 0.1 kg global episode bound) -> refuses FQUARRY-REF-117 (exit 3).
+2. Opposite-sign excursion non-cancellation: +500 kg followed by -500 kg has signed_residual_kg = 0 but absolute_residual_sum_kg = 1,000 kg > 0.1 kg bound -> refuses FQUARRY-REF-117 (exit 3).
+3. Exact CustodyMass quanta (1 kg quantum): initial dry [600000, 400000] (1,000,000 kg dry) + 50,000 kg water preserved identically across subdivisions, merges, zero-net cycles, reordered independent transfers, and idempotent retries.
+4. Widening metrology uncertainty (sigma 1500 -> 7500 kg) yields exactly 0 custody quanta change and 0 cash cents change.
+"""
+
+[inputs]
+old_local_allowance_kg = '{"num":"1","den":"100"}'
+drift_event_count = 100000
+drift_per_event_kg = '{"num":"9","den":"1000"}'
+episode_bound_kg = '{"num":"1","den":"10"}'
+opposite_sign_step_kg = '{"num":"500","den":"1"}'
+custody_quantum_kg = '{"num":"1","den":"1"}'
+initial_dry_coarse_quanta = 600000
+initial_dry_sand_quanta = 400000
+initial_water_quanta = 50000
+subdivide_coarse_a_quanta = 250000
+subdivide_coarse_b_quanta = 350000
+cycle_transfer_quanta = 75000
+base_metrology_sigma_kg = '{"num":"1500","den":"1"}'
+widened_metrology_sigma_kg = '{"num":"7500","den":"1"}'
+unit_price_cents_per_kg = 2
+
+[expected]
+attempted_drift_kg = '{"num":"900","den":"1"}'
+opposite_signed_residual_kg = '{"num":"0","den":"1"}'
+opposite_abs_residual_sum_kg = '{"num":"1000","den":"1"}'
+preserved_total_dry_quanta = 1000000
+preserved_water_quanta = 50000
+metrology_custody_delta_quanta = 0
+metrology_cash_delta_cents = 0
+
+[[negative_controls]]
+control_id = "neg-08-conservation-900kg-drift"
+mutation = "cumulative_sub_allowance_drift_900kg"
+expected_refusal_code = "FQUARRY-REF-117"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 6, §16.6, PX-AGG-23, INV-PLANT-1"
+rationale = "100,000 events of 0.009 kg drift total 900 kg and fail the global conservation account with FQUARRY-REF-117 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-09-conservation-opposite-sign-excursion"
+mutation = "opposite_sign_residuals_cannot_cancel_budget"
+expected_refusal_code = "FQUARRY-REF-117"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 6, §16.6, INV-PLANT-1"
+rationale = "Opposite-sign residuals (+500 kg, -500 kg) have zero signed sum but 1,000 kg absolute residual sum -> fails FQUARRY-REF-117 (exit 3)."

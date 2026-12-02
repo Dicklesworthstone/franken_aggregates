@@ -1,0 +1,89 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-LP-E"
+step_id = "lp-case-e"
+case_kind = "campaign_lp"
+title = "Campaign LP Case E: degenerate basis (pi_H+ = 0, pi_H- = 1950) with sand overflow (mu_s = -2) and mutations (X5, ADJ-X5-4)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 1, §16.4, ADR-PLANT-02, ADJ-X5-4, G-PLANT-2, INV-PLANT-3; R2 §2.17; B2_refuters.py; x5_b2_audit.py §1"
+derivation = """
+R2 §2.17 / X5 exact rational campaign LP (Case E):
+- Settings: s1 coarse (500 st/h -> 200, 100, 75, 100 dry st/h + 25 loss), s2 VSI on (420 st/h -> 588/5, 462/5, 126, 63 dry st/h + 21 loss).
+- Contribution c = (12, 8, 10, 4) USD/dry st; feed cost m = 3 USD/st feed; overflow cost d = (1/2, 1/2, 2, 1) USD/dry st; H = 2000 h.
+- Caps K (dry st): [400000, 250000, 50000, 300000].
+- Exact primal: t1 = 2000, t2 = 0, idle = 0 h; objective = 4500000 USD (display $4500000.00, 450000000 cents).
+- Exact directional duals at delta = 1 native unit before cents:
+  pi_H+ = 0, pi_H- = 1950 (degenerate=true);
+  kappa+ = ['0', '0', '12', '0'], kappa- = ['39/4', '0', '12', '0'];
+  mu+ = ['9/4', '8', '-2', '4'], mu- = ['12', '8', '-2', '4'].
+"""
+
+[inputs]
+hours_limit = '{"num":"2000","den":"1"}'
+feed_cost_usd_per_st = '{"num":"3","den":"1"}'
+s1_feed_tph = '{"num":"500","den":"1"}'
+s2_feed_tph = '{"num":"420","den":"1"}'
+s1_product_tph = ['{"num":"200","den":"1"}', '{"num":"100","den":"1"}', '{"num":"75","den":"1"}', '{"num":"100","den":"1"}']
+s2_product_tph = ['{"num":"588","den":"5"}', '{"num":"462","den":"5"}', '{"num":"126","den":"1"}', '{"num":"63","den":"1"}']
+contributions_usd_per_st = ['{"num":"12","den":"1"}', '{"num":"8","den":"1"}', '{"num":"10","den":"1"}', '{"num":"4","den":"1"}']
+overflow_costs_usd_per_st = ['{"num":"1","den":"2"}', '{"num":"1","den":"2"}', '{"num":"2","den":"1"}', '{"num":"1","den":"1"}']
+caps_dry_st = ['{"num":"400000","den":"1"}', '{"num":"250000","den":"1"}', '{"num":"50000","den":"1"}', '{"num":"300000","den":"1"}']
+sensitivity_delta_native = '{"num":"1","den":"1"}'
+currency = "USD"
+price_basis = "FobPlant"
+
+[expected]
+t1_hours = '{"num":"2000","den":"1"}'
+t2_hours = '{"num":"0","den":"1"}'
+idle_hours = '{"num":"0","den":"1"}'
+produced_dry_st = ['{"num":"400000","den":"1"}', '{"num":"200000","den":"1"}', '{"num":"150000","den":"1"}', '{"num":"200000","den":"1"}']
+sold_dry_st = ['{"num":"400000","den":"1"}', '{"num":"200000","den":"1"}', '{"num":"50000","den":"1"}', '{"num":"200000","den":"1"}']
+overflow_dry_st = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"100000","den":"1"}', '{"num":"0","den":"1"}']
+objective_usd = '{"num":"4500000","den":"1"}'
+objective_display_usd = "4500000.00"
+objective_cents_half_even = 450000000
+pi_h_plus_usd_per_h = '{"num":"0","den":"1"}'
+pi_h_minus_usd_per_h = '{"num":"1950","den":"1"}'
+pi_h_is_degenerate = true
+kappa_plus_usd_per_st = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"12","den":"1"}', '{"num":"0","den":"1"}']
+kappa_minus_usd_per_st = ['{"num":"39","den":"4"}', '{"num":"0","den":"1"}', '{"num":"12","den":"1"}', '{"num":"0","den":"1"}']
+kappa_has_degenerate = true
+mu_plus_usd_per_st = ['{"num":"9","den":"4"}', '{"num":"8","den":"1"}', '{"num":"-2","den":"1"}', '{"num":"4","den":"1"}']
+mu_minus_usd_per_st = ['{"num":"12","den":"1"}', '{"num":"8","den":"1"}', '{"num":"-2","den":"1"}', '{"num":"4","den":"1"}']
+
+[[expected.overflow_mutations]]
+mutation_id = "d_zero"
+overflow_cost_usd_per_st = '{"num":"0","den":"1"}'
+objective_usd = '{"num":"4700000","den":"1"}'
+objective_display_usd = "4700000.00"
+t1_hours = '{"num":"2000","den":"1"}'
+t2_hours = '{"num":"0","den":"1"}'
+overflow_dry_st = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"100000","den":"1"}', '{"num":"0","den":"1"}']
+mu_plus_usd_per_st = ['{"num":"3","den":"2"}', '{"num":"8","den":"1"}', '{"num":"0","den":"1"}', '{"num":"4","den":"1"}']
+mu_minus_usd_per_st = ['{"num":"12","den":"1"}', '{"num":"8","den":"1"}', '{"num":"0","den":"1"}', '{"num":"4","den":"1"}']
+
+[[expected.overflow_mutations]]
+mutation_id = "d_500"
+overflow_cost_usd_per_st = '{"num":"500","den":"1"}'
+objective_usd = '{"num":"1900000","den":"1"}'
+objective_display_usd = "1900000.00"
+t1_hours = '{"num":"2000","den":"3"}'
+t2_hours = '{"num":"0","den":"1"}'
+overflow_dry_st = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}', '{"num":"0","den":"1"}']
+mu_plus_usd_per_st = ['{"num":"12","den":"1"}', '{"num":"8","den":"1"}', '{"num":"-28","den":"1"}', '{"num":"4","den":"1"}']
+mu_minus_usd_per_st = ['{"num":"12","den":"1"}', '{"num":"8","den":"1"}', '{"num":"-28","den":"1"}', '{"num":"4","den":"1"}']
+
+[[negative_controls]]
+control_id = "neg-01-lp-cents-before-cert"
+mutation = "certify_from_cents_rounded_objective"
+expected_refusal_code = "FQUARRY-REF-833"
+expected_exit_code = 4
+anchor = "§16.8, §16.6, G-PLANT-2, INV-PLANT-3"
+rationale = "Certifying directional sensitivities from Money-quantized cents instead of ExactCampaignLpWitness refuses with FQUARRY-REF-833 (exit 4)."
+
+[[negative_controls]]
+control_id = "neg-02-lp-infeasible-rhs"
+mutation = "infeasible_negative_hours"
+expected_refusal_code = "FQUARRY-REF-833"
+expected_exit_code = 4
+anchor = "§16.6, G-PLANT-2"
+rationale = "Infeasible campaign LP RHS refuses with FQUARRY-REF-833 (exit 4)."

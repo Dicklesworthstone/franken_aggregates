@@ -33,6 +33,7 @@ use crate::known_answers::haul::rerun_gate_haul_01_v1;
 use crate::known_answers::logi::rerun_gate_logi_01_v1;
 use crate::known_answers::logi_int::rerun_gate_logi_02_v1;
 use crate::known_answers::mkt::rerun_gate_mkt_02_v1;
+use crate::known_answers::plant::rerun_gate_plant_01_v1;
 use crate::known_answers::tally::rerun_gate_tally_01_v1;
 use crate::known_answers::{blake3_wire_digest, compare_known_answer_outputs, rerun_toy_gate_v1};
 use crate::monitors::{
@@ -380,6 +381,7 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGateLogi01V1
             | RegisteredEntryPoint::BuiltinGateLogi02V1
             | RegisteredEntryPoint::BuiltinGateMkt02V1
+            | RegisteredEntryPoint::BuiltinGatePlant01V1
             | RegisteredEntryPoint::BuiltinGateTally01V1
     ) {
         is_synthetic = true;
@@ -1071,6 +1073,9 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateMkt02V1 => {
             rerun_gate_mkt_02_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGatePlant01V1 => {
+            rerun_gate_plant_01_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::BuiltinGateTally01V1 => {
             rerun_gate_tally_01_v1(&bundle.inputs, &bundle.argv)

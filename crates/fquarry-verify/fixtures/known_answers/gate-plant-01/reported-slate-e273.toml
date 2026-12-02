@@ -1,0 +1,50 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-SLATE-E273"
+step_id = "reported-slate-e273"
+case_kind = "reported_slate_e273"
+title = "Ambiguous reported slate E273: reject moisture/loss bucket, require named 50k dry destination and independent water closure"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 7, §16.1, E273, ADJ-E1-12"
+derivation = """
+E273 illustrative 1,000,000 st feed:
+- Named dry outputs: 330,000 (DOT coarse) + 220,000 (intermediate) + 210,000 (manufactured sand) + 190,000 (base/screenings) = 950,000 dry st.
+- The 50,000 st bucket labelled "moisture/loss" mixes water and unnamed solids and is rejected as a dry yield (FQUARRY-REF-117, exit 3).
+- Stipulated closed control: adds named 50,000 dry st destination (`named_baghouse_and_pond_fines`) -> 1,000,000 dry st dry closure, plus independent closed water balance (40,000 st water in = 28,000 product moisture + 12,000 pond/evap return = 40,000 st water out). E273 remains diagnostic_only = true.
+"""
+
+[inputs]
+feed_dry_st = '{"num":"1000000","den":"1"}'
+named_output_labels = ["dot_coarse", "intermediate", "manufactured_sand", "base_screenings"]
+named_output_dry_st = ['{"num":"330000","den":"1"}', '{"num":"220000","den":"1"}', '{"num":"210000","den":"1"}', '{"num":"190000","den":"1"}']
+ambiguous_bucket_label = "moisture/loss"
+ambiguous_bucket_st = '{"num":"50000","den":"1"}'
+stipulated_named_dest_label = "named_baghouse_and_pond_fines"
+stipulated_named_dest_dry_st = '{"num":"50000","den":"1"}'
+water_in_st = '{"num":"40000","den":"1"}'
+water_out_product_moisture_st = '{"num":"28000","den":"1"}'
+water_out_pond_and_recycle_st = '{"num":"12000","den":"1"}'
+
+[expected]
+e273_named_dry_total_st = '{"num":"950000","den":"1"}'
+e273_unclosed_dry_gap_st = '{"num":"50000","den":"1"}'
+stipulated_dry_total_st = '{"num":"1000000","den":"1"}'
+stipulated_water_total_st = '{"num":"40000","den":"1"}'
+stipulated_dry_closed = true
+stipulated_water_closed = true
+e273_diagnostic_only = true
+
+[[negative_controls]]
+control_id = "neg-10-slate-reject-moisture-loss"
+mutation = "admit_e273_moisture_loss_bucket_as_dry"
+expected_refusal_code = "FQUARRY-REF-117"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 7, §16.6, E273, ADJ-E1-12"
+rationale = "Admitting E273's 5% moisture/loss bucket as a dry yield without named dry destination refuses with FQUARRY-REF-117 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-11-slate-unclosed-water"
+mutation = "unclosed_independent_water_balance"
+expected_refusal_code = "FQUARRY-REF-117"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 7, §16.6, E273"
+rationale = "Open independent water balance on the stipulated 1,000,000 dry st slate refuses with FQUARRY-REF-117 (exit 3)."

@@ -1,0 +1,53 @@
+schema = "fquarry.gate_plant_01.fixture.v1"
+case_id = "PLANT-KA-14"
+step_id = "ka-agg-14-whiten"
+case_kind = "ka_agg_14_whiten"
+title = "KA-AGG-14 ascending Whiten two-bin order, bypass, dense parity, permutation invariance, and trapped-fine rules"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §16.8 Fixture 3, §16.4, ADR-PLANT-03, ADJ-E1-01, KA-AGG-14 (M2 rechecked under GATE-PLANT-03)"
+derivation = """
+Ascending [fine, coarse] synthetic dry st/h: B = [[1, 1/2], [0, 1/2]], C = [1/4, 4/5], f = [0, 100].
+- Back substitution (coarse first): x2 = (4/5 * 100)/(1 - 4/5 * 1/2) = 400/3; x1 = (1/4 * 1/2 * 400/3)/(1 - 1/4) = 200/9.
+- Bypass (I-C)f = [0, 20]; Bx = [800/9, 200/3]; p = [200/3, 100/3]; sum(p) = 100.
+- Breakage-zone total = 200/9 + 400/3 = 1400/9; load ratio on fresh feed = 14/9.
+- Wrong forward recurrence (fine before coarse) yields p = [50, 100/3], sum = 250/3 != 100 -> fails mass closure (FQUARRY-REF-117, exit 3).
+- Dense oracle, AscendingBackSubstitution, DecreasingDiameter with recorded permutation, and shuffled input class IDs agree identically.
+- C = [0, 0] returns pure bypass p = f = [0, 100].
+- Isolated trapped fine (C_fine = 1) with positive force refuses FQUARRY-REF-831 (exit 3); with zero force carries zero throughput + diagnostic unforced_trapped = true.
+"""
+
+[inputs]
+class_ids_ascending = ["fine", "coarse"]
+b_ascending_flat = ['{"num":"1","den":"1"}', '{"num":"1","den":"2"}', '{"num":"0","den":"1"}', '{"num":"1","den":"2"}']
+c_ascending = ['{"num":"1","den":"4"}', '{"num":"4","den":"5"}']
+f_ascending = ['{"num":"0","den":"1"}', '{"num":"100","den":"1"}']
+
+[expected]
+x_ascending = ['{"num":"200","den":"9"}', '{"num":"400","den":"3"}']
+bypass_ascending = ['{"num":"0","den":"1"}', '{"num":"20","den":"1"}']
+bx_ascending = ['{"num":"800","den":"9"}', '{"num":"200","den":"3"}']
+p_ascending = ['{"num":"200","den":"3"}', '{"num":"100","den":"3"}']
+total_product_tph = '{"num":"100","den":"1"}'
+breakage_zone_total_tph = '{"num":"1400","den":"9"}'
+load_ratio = '{"num":"14","den":"9"}'
+wrong_forward_p = ['{"num":"50","den":"1"}', '{"num":"100","den":"3"}']
+wrong_forward_total_tph = '{"num":"250","den":"3"}'
+zero_c_p = ['{"num":"0","den":"1"}', '{"num":"100","den":"1"}']
+unforced_trapped_p = ['{"num":"0","den":"1"}', '{"num":"0","den":"1"}']
+unforced_trapped_diagnostic = true
+
+[[negative_controls]]
+control_id = "neg-06-ka14-wrong-forward-order"
+mutation = "whiten_wrong_forward_recurrence"
+expected_refusal_code = "FQUARRY-REF-117"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 3, §16.6, ADJ-E1-01"
+rationale = "Solving ascending Whiten in wrong forward order emits 250/3 != 100 tph and fails closure with FQUARRY-REF-117 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-07-ka14-forced-trapped-fine"
+mutation = "whiten_forced_trapped_fine_class"
+expected_refusal_code = "FQUARRY-REF-831"
+expected_exit_code = 3
+anchor = "§16.8 Fixture 3, §16.6, ADR-PLANT-03"
+rationale = "Isolated trapped fine class with C_fine = 1 and positive force refuses before division with FQUARRY-REF-831 (exit 3)."
