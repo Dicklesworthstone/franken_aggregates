@@ -1,0 +1,34 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 3 (KA-AGG-16):
+# Same two 60%-of-limit charges separated by more than 8 ms (10 ms nominal with +/-0.5 ms
+# witnessed uncertainty -> min separation 9 ms > 8 ms) -> upper window maximum is 60% -> Pass.
+
+case_id = "KA-AGG-16-WINDOW-SEPARATED"
+step_id = "blast-03-ka16-window-separated"
+kind = "charge_window_check"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2998-3005 (KA-AGG-16, ADJ-E1-04)"
+derivation = "Charges at [-1/2, 1/2] ms and [19/2, 21/2] ms have minimum separation 19/2 - 1/2 = 9 ms > 8 ms, so no rolling 8 ms window contains both; upper_max_charge = 60 lb (60% = 3/5 <= 1) -> Pass"
+
+[inputs]
+window_ms = "8/1"
+limit_charge_lb = "100/1"
+timing_record_present = true
+uncertainty_spec_present = true
+uncertainty_half_width_ms = "1/2"
+
+[[inputs.charges]]
+hole_id = "H1"
+nominal_time_ms = "0/1"
+charge_lb = "60/1"
+
+[[inputs.charges]]
+hole_id = "H2"
+nominal_time_ms = "10/1"
+charge_lb = "60/1"
+
+[expected]
+admitted = true
+upper_max_charge_lb = "60/1"
+upper_fraction_of_limit = "3/5"
+witness_start_ms = "-1/2"
+witness_end_ms = "15/2"

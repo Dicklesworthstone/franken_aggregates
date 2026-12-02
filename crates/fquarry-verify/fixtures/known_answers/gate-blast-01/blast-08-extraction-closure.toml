@@ -1,0 +1,96 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 8 (Plan §15.8 Fixture 4 positive + retry + PA prior):
+# Atomic two-domain extraction event debiting 100 bank dry st (95 host rock + 5 clay dilution)
+# and crediting 90 ROM + 8 oversize + 2 spoil dry st exactly, with separate exact water balance
+# (source 4000 quanta == ROM 3200 + oversize 200 + spoil 100 + pit-sump movement 500), exact
+# retry deduplication on effect_key (zero additional debit), and PA DEP weak conditional prior tag.
+
+case_id = "BLAST-08-EXTRACTION-CLOSURE"
+step_id = "blast-08-extraction-closure"
+kind = "extraction_closure"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2766-2770,2928-2931,3009-3016 (INV-BLAST-1, ADR-BLAST-03, ADJ-X5-6)"
+derivation = "1 quantum = 1e-3 dry st: debits 95000 host_rock (domain-bench-a) + 5000 clay (domain-clay-seam-b) = 100000 dry quanta (100 dry st); credits ROM 85000 host_rock + 5000 clay (= 90000), oversize 8000 host_rock, spoil 2000 host_rock -> exact component and total closure; water 3600 + 400 = 4000 == 3200 + 200 + 100 + 500; exact retry adds 0 debits; PA DEP n=139 p25/p50/p75 = 517/1000, 13/20, 231/250 lb/st tagged weak prior only"
+
+[inputs]
+quantum_spec = "fquarry.mass-quantum.v1/1e-3-dry-st"
+initial_site_head = "head-site-0001"
+event_id = "ext-ev-0001"
+effect_key = "eff:blast-08:shot-0001"
+stripping_phase_tag = "ProductionStripping"
+pa_prior_id = "pa-dep-2025-explosives-intensity"
+pa_prior_n = 139
+pa_prior_p25_lb_per_st = "517/1000"
+pa_prior_p50_lb_per_st = "13/20"
+pa_prior_p75_lb_per_st = "231/250"
+pa_prior_is_site_powder_factor = false
+
+[[inputs.initial_domains]]
+domain_id = "domain-bench-a"
+revision_id = "rev-a-001"
+component = "host_rock"
+dry_quanta = 500000
+water_quanta = 20000
+
+[[inputs.initial_domains]]
+domain_id = "domain-clay-seam-b"
+revision_id = "rev-b-001"
+component = "clay"
+dry_quanta = 50000
+water_quanta = 4000
+
+[[inputs.source_debits]]
+domain_id = "domain-bench-a"
+expected_revision = "rev-a-001"
+material_role = "HostRock"
+component = "host_rock"
+dry_quanta = 95000
+water_quanta = 3600
+
+[[inputs.source_debits]]
+domain_id = "domain-clay-seam-b"
+expected_revision = "rev-b-001"
+material_role = "ClayDilution"
+component = "clay"
+dry_quanta = 5000
+water_quanta = 400
+
+[[inputs.parcel_credits]]
+parcel_id = "parcel-rom-001"
+destination = "Rom"
+host_rock_quanta = 85000
+clay_quanta = 5000
+water_quanta = 3200
+
+[[inputs.parcel_credits]]
+parcel_id = "parcel-oversize-001"
+destination = "Oversize"
+host_rock_quanta = 8000
+clay_quanta = 0
+water_quanta = 200
+
+[[inputs.parcel_credits]]
+parcel_id = "parcel-spoil-001"
+destination = "WasteSpoil"
+host_rock_quanta = 2000
+clay_quanta = 0
+water_quanta = 100
+
+[[inputs.water_movements]]
+movement_id = "wm-sump-001"
+sink_or_node = "node:pit-sump-1"
+water_quanta = 500
+
+[expected]
+total_dry_debited_quanta = 100000
+total_dry_credited_quanta = 100000
+host_rock_debited_quanta = 95000
+clay_debited_quanta = 5000
+rom_dry_quanta = 90000
+oversize_dry_quanta = 8000
+spoil_dry_quanta = 2000
+total_water_debited_quanta = 4000
+total_water_credited_quanta = 4000
+remaining_bench_a_dry_quanta = 405000
+remaining_clay_b_dry_quanta = 45000
+retry_debits_applied = 0
+pa_prior_is_weak_tag_only = true

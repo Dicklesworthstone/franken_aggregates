@@ -1,0 +1,30 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 6 (KA-AGG-16):
+# Three independent flyrock geometries (receptor half-distance, permit boundary, controlled area).
+# A controlled-area protrusion fails with FQUARRY-REF-815 (exit 7) even though the receptor
+# half-distance and permit-boundary checks both pass.
+
+case_id = "KA-AGG-16-FLYROCK-PROTRUSION"
+step_id = "blast-06-ka16-flyrock-protrusion"
+kind = "flyrock_control"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2998-3005 (KA-AGG-16, FlyrockDisposition, G-BLAST-1)"
+derivation = "Receptor half-distance 200 ft >= 180 ft (Pass), permit boundary 300 ft >= 250 ft (Pass), controlled area 150 ft < 160 ft (10 ft protrusion, Exceeded) -> overall refusal FQUARRY-REF-815 exit 7; contained control at 140 ft passes all 3"
+
+[inputs]
+footprint_id = "fp-shot-ka16-01"
+receptor_distance_ft = "400/1"
+throw_to_receptor_ft = "180/1"
+permit_distance_ft = "300/1"
+throw_to_permit_ft = "250/1"
+controlled_distance_ft = "150/1"
+protruding_throw_to_controlled_ft = "160/1"
+contained_throw_to_controlled_ft = "140/1"
+
+[expected]
+protruding_receptor_pass = true
+protruding_permit_pass = true
+protruding_controlled_pass = false
+protruding_overall_pass = false
+contained_overall_pass = true
+refusal_code = "FQUARRY-REF-815"
+refusal_exit = 7

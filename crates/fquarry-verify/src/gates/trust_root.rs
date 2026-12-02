@@ -100,6 +100,8 @@ pub enum RegisteredEntryPoint {
     BuiltinToyGateV1,
     /// Built-in deterministic read-only BD-021.01 M0 finance battery (`GATE-ACCT-01`, 16/16 + controls).
     BuiltinGateAcct01V1,
+    /// Built-in deterministic read-only BD-021.04 M0 blast battery (`GATE-BLAST-01`, PPV/Ds boundaries, KA-AGG-16 controls, extraction closure + mutated controls).
+    BuiltinGateBlast01V1,
     /// Built-in deterministic read-only BD-021.02 M0 capital DCF battery (`GATE-CAP-01`, E020 + controls).
     BuiltinGateCap01V1,
     /// Built-in deterministic read-only BD-021.03 M0 deposit battery (`GATE-DEP-01`, DEP-01..06 + 13 negative controls).

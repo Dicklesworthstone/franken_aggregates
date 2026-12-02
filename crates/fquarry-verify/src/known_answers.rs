@@ -5,6 +5,7 @@
 //! producer code (ADR-VERIFY-04).
 
 pub mod acct;
+pub mod blast;
 pub mod cap;
 pub mod dep;
 pub mod haul;

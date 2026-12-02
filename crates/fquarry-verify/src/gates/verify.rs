@@ -27,6 +27,7 @@ use crate::gates::verdict::{
     VerifyFailure,
 };
 use crate::known_answers::acct::rerun_gate_acct_01_v1;
+use crate::known_answers::blast::rerun_gate_blast_01_v1;
 use crate::known_answers::cap::rerun_gate_cap_01_v1;
 use crate::known_answers::dep::rerun_gate_dep_01_v1;
 use crate::known_answers::haul::rerun_gate_haul_01_v1;
@@ -375,6 +376,7 @@ pub fn verify_bundle(
         stage.registered_entrypoint,
         RegisteredEntryPoint::BuiltinToyGateV1
             | RegisteredEntryPoint::BuiltinGateAcct01V1
+            | RegisteredEntryPoint::BuiltinGateBlast01V1
             | RegisteredEntryPoint::BuiltinGateCap01V1
             | RegisteredEntryPoint::BuiltinGateDep01V1
             | RegisteredEntryPoint::BuiltinGateHaul01V1
@@ -1055,6 +1057,9 @@ fn execute_registered_rerun(
         RegisteredEntryPoint::BuiltinToyGateV1 => rerun_toy_gate_v1(&bundle.inputs, &bundle.argv),
         RegisteredEntryPoint::BuiltinGateAcct01V1 => {
             rerun_gate_acct_01_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateBlast01V1 => {
+            rerun_gate_blast_01_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::BuiltinGateCap01V1 => {
             rerun_gate_cap_01_v1(&bundle.inputs, &bundle.argv)

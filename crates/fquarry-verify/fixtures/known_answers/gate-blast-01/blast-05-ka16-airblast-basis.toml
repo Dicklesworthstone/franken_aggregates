@@ -1,0 +1,33 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 5 (KA-AGG-16):
+# Equal dB values on flat-peak vs dBC-slow bases are incomparable -> FQUARRY-REF-818 (exit 4),
+# never a pass; cutoff mismatch and missing calibration also refuse FQUARRY-REF-818 (exit 4);
+# matched dBC-slow basis passes at equality.
+
+case_id = "KA-AGG-16-AIRBLAST-BASIS"
+step_id = "blast-05-ka16-airblast-basis"
+kind = "airblast_basis_control"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2998-3005 (KA-AGG-16, ADR-BLAST-02, G-BLAST-1)"
+derivation = "105 dB flat-peak (0.1 Hz) vs 105 dBC slow (2 Hz) cannot be compared (FQUARRY-REF-818 exit 4); 2 Hz flat-peak reading vs 0.1 Hz flat-peak criterion refuses FQUARRY-REF-818 exit 4; missing calibration refuses FQUARRY-REF-818 exit 4; matched 105 dBC slow passes"
+
+[inputs]
+equal_db_value = "105/1"
+flat_cutoff_hz = "1/10"
+other_flat_cutoff_hz = "2/1"
+dbc_cutoff_hz = "2/1"
+flat_limit_db = "134/1"
+dbc_limit_db = "105/1"
+calibration_ref = "cal-mic-2026-01"
+
+[expected]
+flat_vs_dbc_refusal_code = "FQUARRY-REF-818"
+flat_vs_dbc_refusal_exit = 4
+dbc_vs_flat_refusal_code = "FQUARRY-REF-818"
+dbc_vs_flat_refusal_exit = 4
+cutoff_mismatch_refusal_code = "FQUARRY-REF-818"
+cutoff_mismatch_refusal_exit = 4
+missing_calibration_refusal_code = "FQUARRY-REF-818"
+missing_calibration_refusal_exit = 4
+matched_dbc_pass = true
+refusal_code = "FQUARRY-REF-818"
+refusal_exit = 4

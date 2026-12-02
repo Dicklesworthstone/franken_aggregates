@@ -1,0 +1,52 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 9 (Plan §15.8 Fixture 4 negative controls):
+# (1) Omitting the second-domain clay debit refuses before any write with FQUARRY-REF-117 (exit 3);
+# (2) 1-quantum water imbalance refuses before any write with FQUARRY-REF-117 (exit 3);
+# (3) Stale second revision refuses before any debit with FQUARRY-REF-817 (exit 6);
+# (4) Conflicting payload reusing a committed effect_key refuses with FQUARRY-REF-817 (exit 6).
+
+case_id = "BLAST-09-EXTRACTION-NEGATIVES"
+step_id = "blast-09-extraction-negatives"
+kind = "extraction_negatives_control"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2928-2931,2948-2953,3009-3016 (INV-BLAST-1, FQUARRY-REF-117, FQUARRY-REF-817)"
+derivation = "Omitting domain-clay-seam-b leaves 5000 clay dry quanta and 400 water quanta unclosed -> FQUARRY-REF-117 exit 3 with 0 debits written; 1-quantum water delta -> FQUARRY-REF-117 exit 3; stale rev-a-001 after commit -> FQUARRY-REF-817 exit 6 with 0 debits; conflicting payload on committed effect_key -> FQUARRY-REF-817 exit 6"
+
+[inputs]
+quantum_spec = "fquarry.mass-quantum.v1/1e-3-dry-st"
+initial_site_head = "head-site-0001"
+first_effect_key = "eff:blast-09:shot-0001"
+second_effect_key = "eff:blast-09:shot-0002"
+bench_domain_id = "domain-bench-a"
+bench_initial_rev = "rev-a-001"
+bench_initial_dry = 500000
+bench_initial_water = 20000
+clay_domain_id = "domain-clay-seam-b"
+clay_initial_rev = "rev-b-001"
+clay_initial_dry = 50000
+clay_initial_water = 4000
+bench_debit_dry = 95000
+bench_debit_water = 3600
+clay_debit_dry = 5000
+clay_debit_water = 400
+rom_host_dry = 85000
+rom_clay_dry = 5000
+rom_water = 3200
+oversize_host_dry = 8000
+oversize_water = 200
+spoil_host_dry = 2000
+spoil_water = 100
+sump_water = 500
+
+[expected]
+omitted_clay_refusal_code = "FQUARRY-REF-117"
+omitted_clay_refusal_exit = 3
+omitted_clay_bench_untouched = true
+water_imbalance_refusal_code = "FQUARRY-REF-117"
+water_imbalance_refusal_exit = 3
+stale_rev_refusal_code = "FQUARRY-REF-817"
+stale_rev_refusal_exit = 6
+stale_rev_bench_untouched = true
+conflicting_retry_refusal_code = "FQUARRY-REF-817"
+conflicting_retry_refusal_exit = 6
+refusal_code = "FQUARRY-REF-117"
+refusal_exit = 3

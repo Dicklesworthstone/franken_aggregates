@@ -1,0 +1,88 @@
+# Frozen GATE-BLAST-01 M0 known-answer fixture 1:
+# Reference instrument (30 CFR §816.67, E607-E610; synthetic reference only, never quarry law)
+# scaled-distance W = (D / Ds)^2 boundaries, band transitions at 300/301 and 5000/5001 ft,
+# airblast 134 vs 135 dB at 0.1 Hz flat peak, flyrock 0.5 * D_dwelling boundary, and exact
+# NIST ft<->m (381/1250) and lb<->kg (45359237/100000000) rescaling invariance.
+
+case_id = "BLAST-01-REF-BOUNDARIES"
+step_id = "blast-01-ref-boundaries"
+kind = "reference_boundaries"
+synthetic = true
+source_anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md:2772-2778,2994-2997; 30 CFR 816.67 (E607-E610, synthetic reference only)"
+derivation = "W_max = (D / Ds)^2 with Ds = 50 (0 < D <= 300 ft, PPV 5/4 in/s), 55 (300 < D <= 5000 ft, PPV 1 in/s), 65 (D > 5000 ft, PPV 3/4 in/s); exact equality passes, any positive excess refuses FQUARRY-REF-815 (exit 7)"
+
+[inputs]
+instrument_id = "synthetic-ref-30cfr816-67"
+revision_id = "rev-2026-01"
+effective_from_day = 20260101
+effective_to_day = 20261231
+shot_day = 20260615
+airblast_cutoff_hz = "1/10"
+airblast_weighting = "FlatLinear"
+airblast_response = "Peak"
+airblast_calibration = "cal-seismo-01"
+airblast_limit_db = "134/1"
+airblast_pass_db = "134/1"
+airblast_exceed_db = "135/1"
+flyrock_dwelling_distance_ft = "400/1"
+flyrock_pass_throw_ft = "200/1"
+flyrock_exceed_throw_ft = "201/1"
+flyrock_permit_distance_ft = "500/1"
+flyrock_controlled_distance_ft = "300/1"
+
+[[inputs.scaled_distance_probes]]
+label = "band1_250ft"
+distance_ft = "250/1"
+pass_charge_lb = "25/1"
+fail_charge_lb = "251/10"
+
+[[inputs.scaled_distance_probes]]
+label = "band2_550ft"
+distance_ft = "550/1"
+pass_charge_lb = "100/1"
+fail_charge_lb = "1001/10"
+
+[[inputs.scaled_distance_probes]]
+label = "band3_6500ft"
+distance_ft = "6500/1"
+pass_charge_lb = "10000/1"
+fail_charge_lb = "10001/1"
+
+[[inputs.band_transitions]]
+label = "t300"
+distance_ft = "300/1"
+
+[[inputs.band_transitions]]
+label = "t301"
+distance_ft = "301/1"
+
+[[inputs.band_transitions]]
+label = "t5000"
+distance_ft = "5000/1"
+
+[[inputs.band_transitions]]
+label = "t5001"
+distance_ft = "5001/1"
+
+[expected]
+band1_250ft_ds = "50/1"
+band1_250ft_w_max_lb = "25/1"
+band1_250ft_ppv_cap_ips = "5/4"
+band2_550ft_ds = "55/1"
+band2_550ft_w_max_lb = "100/1"
+band2_550ft_ppv_cap_ips = "1/1"
+band3_6500ft_ds = "65/1"
+band3_6500ft_w_max_lb = "10000/1"
+band3_6500ft_ppv_cap_ips = "3/4"
+t300_ds = "50/1"
+t300_w_max_lb = "36/1"
+t301_ds = "55/1"
+t301_w_max_lb = "90601/3025"
+t5000_ds = "55/1"
+t5000_w_max_lb = "1000000/121"
+t5001_ds = "65/1"
+t5001_w_max_lb = "25010001/4225"
+flyrock_half_distance_ft = "200/1"
+unit_rescale_invariant = true
+refusal_code = "FQUARRY-REF-815"
+refusal_exit = 7
