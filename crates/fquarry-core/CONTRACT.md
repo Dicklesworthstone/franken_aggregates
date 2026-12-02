@@ -150,7 +150,7 @@ opaque suppression and cut-bound A2 expiry through the production API.
 The caller authenticates sources, expected digests, recipe admission and grants and selects temporally
 eligible records. Cut-bound projection does not replace `EvidenceCut::eligibility`. This slice has no global
 revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, cancellation
-proofs, joint uncertainty root, DecisionClaim, authority schema, claim storage or registered CLI. BD-006 and
+proofs, joint uncertainty root, DecisionClaim, claim storage or registered CLI. BD-006 and
 GATE-CLAIM-01 remain open; these operations do not supply independent verification or operational authority.
 
 ### Comparing sales cohorts (C111)
@@ -165,3 +165,55 @@ A stratum needs positive volume on both sides to earn credit. With zero overlap 
 change is absent. Its price basis is explicitly MatchedCohort whenever a value exists.
 A zero-volume cohort cannot supply an ASP (201). The caller establishes comparable strata,
 source completeness and common price-date evidence. These are prepared amounts (NotBookedInFA).
+
+## Dated authority and cumulative exposure
+
+`contract::authority` consumes an authenticated, resolved `Charter`, an ordered root-to-leaf `Mandate` path,
+an `ActionIntent`, the current authority projection and cumulative exposure of every affected account.
+These are trusted inputs from the fenced consumer; the module does not authenticate their signatures,
+read a host clock, resolve a registry or persist an effect. The pure validator returns a privately constructed
+`AuthorityAdmission` with the exact intent binding, account lineage and resulting cumulative exposures.
+
+A charter fixes the accountable principal, one root mandate, Sim company/world, baseline, objective,
+escalation, effective interval and finite authority terms. Every child must preserve that exact world and
+charter, name its immediate parent and issuer, and narrow permissions, action classes, clock mask, exact
+asset/support pairs, purpose, time and every exposure ceiling. No wildcard or empty scope exists. The path
+is bounded to 32 grants, with no duplicates, cycles or omitted root. Current epoch and revocation state
+are mandatory for the charter and every ancestor. The authenticated actor and workload must match the leaf.
+Record decoding repeats intrinsic checks; decoding a grant does not establish its admission.
+Each class retains its §33.4 clock pairs even when a grant contains several classes and clocks.
+
+`authorize` requires the intent's effective instant to equal the supplied current instant, and checks the
+source cut, scoped read versions, rule and hold epochs, plan and prior receipt. Unrelated additional read
+versions do not invalidate that basis. The domain adapter must require the read keys its operation needs;
+core cannot infer mandatory domain inputs. A held or unknown obligation blocks a new effect. Development and
+Franchise classes additionally need a resolved approval by a distinct principal, bound to the exact intent
+and effective at admission; verification and consumption of that approval remain the caller's responsibility.
+
+Exposures are checked unsigned integer quanta in registered unit/basis definitions. Every limit, debit and
+usage vector names exactly the same axes, including explicit zeroes. The charter and every ancestor account
+must satisfy `used + new_exposure <= ceiling` without overflow. Sibling use consumes shared ancestor
+capacity. The caller derives usage from accepted business transitions; fulfilment cannot recharge a reserved
+commitment. This slice supports shared cumulative caps, not exclusive suballocation or delegation amendments.
+
+`authorize_receipt` separately checks present read permission, lineage, scope, actor/workload and current
+epochs/time. It neither spends capacity nor requires the old prepared basis to remain current. Consequently,
+holds, changed input versions or exhausted budgets do not prevent a currently entitled reader from recovering
+an existing disposition. Revoked, expired or missing read authority does. Consumers must call this check on
+exact and alias retry paths and bind the returned query to the actual receipt before returning scoped content.
+
+`validate_recorded` checks the recorded lineage, attenuation, identity, effective time, class/clock and
+exposure arithmetic without constructing a current-authority projection or returning an admission. It does
+not authenticate historical signatures, holds, revocations, signatory approvals or source-read truth.
+Historical structural consistency cannot authorize another effect.
+
+The intent binding is domain-separated canonical JSON over every semantic field except transport occurrence.
+Changing payload, authority, time, basis, operation or debit changes the binding; changing only occurrence
+does not authorize a second business effect. No admission result can be deserialized from request bytes.
+
+Direct synthetic controls in `tests/authority.rs` cover the 60-st/45-minute/8-m³ joint exposure, all ancestor
+ceilings, per-axis narrowing at three depths, missing/extra axes, overflow, revoked/expired grants, scoped
+staleness, read recovery, reserved signatories, exact encoding and occurrence invariance. Refusals retain the
+plan's codes and exits: 301/7 world; 302/6 stale basis; 303/7 unavailable mandate; 304/6 shared ceiling;
+305/7 obligation; 307/7 unavailable scope. These operations do not supply an independent gate receipt,
+cryptographic custody, external execution authority, a public CLI or complete BD-006/BD-049.01 acceptance.
