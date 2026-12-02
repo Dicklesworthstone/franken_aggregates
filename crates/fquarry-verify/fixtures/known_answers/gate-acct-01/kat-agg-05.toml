@@ -1,0 +1,44 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-05"
+step_id = "kat-agg-05"
+title = "Production versus development stripping, phase identity"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "FeedShortTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-01-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Production-phase overburden: $180,000.00 / 100,000 st = 9/5 USD/st = $1.80/st (joins joint pool).
+Development stripping (separate new pit, account 1540): $2,400,000.00 / 12,000,000 st = 1/5 USD/st = $0.20/st.
+Phase-identity control: one stripping cost item belongs to exactly one phase (Production or Development). Charging the same cost to both the joint pool and development asset 1540 fails the independent money proof (FQUARRY-REF-439, exit 8)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-05)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.6 (FQUARRY-REF-439)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:864-866 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 05)",
+]
+
+[inputs]
+production_overburden_cents = "18000000"
+production_tons_st = "100000"
+development_stripping_cents = "240000000"
+development_uncovered_st = "12000000"
+production_cost_id = "strip-prod-2026-01"
+development_cost_id = "strip-dev-newpit-2026-01"
+
+[expected]
+production_rate_usd_per_st = { num = "9", den = "5" }
+production_rate_cents_per_st = "180"
+development_rate_usd_per_st = { num = "1", den = "5" }
+development_rate_cents_per_st = "20"
+
+[[negative_controls]]
+control_id = "kat-agg-05-duplicate-phase"
+description = "Charging the same stripping cost item to both production joint pool and development asset 1540 must fail FQUARRY-REF-439 (exit 8)"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+duplicate_cost_id = "strip-prod-2026-01"
+duplicate_amount_cents = "18000000"

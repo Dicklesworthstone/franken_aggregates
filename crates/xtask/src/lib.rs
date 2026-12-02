@@ -11,6 +11,7 @@ pub mod canonical;
 pub mod controls;
 pub mod e2e_log;
 pub mod forecast_day1;
+pub mod gen_refusals;
 pub mod rider;
 pub mod scope;
 pub mod smokelog;

@@ -20,9 +20,10 @@ use xtask::stack_use::{
     ResolvedGraphInput, ResolvedGraphNode, RowClass, SHA2_MIT_LICENSE_BLAKE3,
     STACK_LOCK_SCHEMA_VERSION, STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3, SourcePin,
     StackAdmissionState, StackCheckOptions, StackLockFile, StackUseRecord, StackViolationKind,
-    UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt, extract_target_graph,
-    parse_and_validate_stack_lock, parse_candidate_build_status, parse_cargo_metadata_json,
-    run_all_stack_negative_controls, run_stack_use_check, validate_resolved_graph,
+    TOML_MIT_LICENSE_BLAKE3, UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt,
+    extract_target_graph, parse_and_validate_stack_lock, parse_candidate_build_status,
+    parse_cargo_metadata_json, run_all_stack_negative_controls, run_stack_use_check,
+    validate_resolved_graph,
 };
 
 /// Exact reviewed `registry+...` locator -> expected LICENSE BLAKE3-256 digest table.
@@ -61,6 +62,10 @@ const EXPECTED_REGISTRY_LICENSE_DIGESTS: &[(&str, &str)] = &[
     (
         "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek",
         ED25519_DALEK_BSD3_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#toml",
+        TOML_MIT_LICENSE_BLAKE3,
     ),
 ];
 
@@ -226,6 +231,22 @@ fn live_franken_stack_lock_contains_verified_mining_and_networkx_lift_commits_an
         blake3_row.source_digest.to_hex(),
         "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
     );
+
+    // Verify BD-007 `toml =0.8.23` use record for `fquarry-core::registry`.
+    let toml_row = lock
+        .records
+        .iter()
+        .find(|r| r.consumer.0 == "fquarry-core" && r.pin.locator.0.ends_with("#toml"))
+        .expect("toml =0.8.23 row present for fquarry-core");
+    assert_eq!(toml_row.posture, Posture::Consume);
+    assert_eq!(toml_row.closure, ClosureId::Main);
+    assert_eq!(toml_row.pin.commit_or_version.0, "=0.8.23");
+    assert_eq!(
+        toml_row.source_digest.to_hex(),
+        "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
+    );
+    assert_eq!(toml_row.licence_digest.to_hex(), TOML_MIT_LICENSE_BLAKE3);
+    assert!(toml_row.admission_witness.is_none());
 
     // Verify BD-019.01 `sha2 =0.10.9` and `ed25519-dalek =2.2.0` use records for `xtask`.
     let sha2_row = lock

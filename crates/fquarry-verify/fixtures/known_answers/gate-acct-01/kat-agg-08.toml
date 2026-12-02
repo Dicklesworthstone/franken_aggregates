@@ -1,0 +1,71 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-08"
+step_id = "kat-agg-08"
+title = "Exact ARO layers and posted-cent settlement"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "NotApplicableObligationSchedule"
+freight_axis = "NotApplicable"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even-cumulative-difference"
+period = "2026-2046-20yr-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """$5,000,000.00 face obligation in 20 years at 6% (3/50) credit-adjusted risk-free rate:
+  PV = 5,000,000 / (53/50)^20 = $1,559,023.6344... -> $1,559,023.63 (155,902,363 cents).
+  Year-1 accretion = 0.06 * PV = $93,541.4180... -> $93,541.42 (9,354,142 cents).
+  Straight-line annual asset expense = PV / 20 = $77,951.1817... -> $77,951.18 (7,795,118 cents).
+  Year-5 carrying amount = PV * (53/50)^5 = $2,086,325.3033... -> $2,086,325.30 (208,632,530 cents).
+  Year-20 liability = PV * (53/50)^20 = $5,000,000.00 exactly.
+Year-5 upward revision: $1,000,000.00 due 15 years out at 7% (7/100):
+  new layer PV = 1,000,000 / (107/100)^15 = $362,446.0195... -> $362,446.02 (36,244,602 cents);
+  first-year accretion = 0.07 * layer = $25,371.2213... -> $25,371.22 (2,537,122 cents).
+Cumulative-difference positive (no revision):
+  accretion_k = round(PV * 1.06^k) - round(PV * 1.06^(k-1)) -> terminal liability $5,000,000.00 before payment, $0.00 after payment;
+  charge_k = round(PV_rounded * k / 20) - round(PV_rounded * (k-1) / 20) (or round(PV * k / 20) - round(PV * (k-1) / 20)) -> sum = $1,559,023.63, net asset = $0.00.
+Negative controls:
+  (1) annual rounding on prior posted balance reaches $5,000,000.01 (+$0.01 drift);
+  (2) flat 20 * $77,951.18 = $1,559,023.60 strands $0.03."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-08)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:886-891 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 08)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§2.2 item 6)",
+]
+
+[inputs]
+face_cents = "500000000"
+rate = { num = "3", den = "50" }
+years = 20
+revision_year = 5
+revision_face_cents = "100000000"
+revision_rate = { num = "7", den = "100" }
+revision_years = 15
+
+[expected]
+initial_pv_cents = "155902363"
+year1_accretion_cents = "9354142"
+straight_line_annual_charge_cents = "7795118"
+year5_carrying_cents = "208632530"
+year20_liability_before_payment_cents = "500000000"
+year20_liability_after_payment_cents = "0"
+cumulative_total_asset_charges_cents = "155902363"
+year20_net_asset_cents = "0"
+revision_layer_pv_cents = "36244602"
+revision_layer_year1_accretion_cents = "2537122"
+
+[[negative_controls]]
+control_id = "kat-agg-08-posted-drift"
+description = "Rounding annual accretion on prior posted balance ends at $5,000,000.01 (+$0.01 drift) and must fail FQUARRY-REF-439 (exit 8)"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+drifted_terminal_cents = "500000001"
+drift_cents = "1"
+
+[[negative_controls]]
+control_id = "kat-agg-08-flat-charge"
+description = "Posting flat $77,951.18/yr for 20 years totals $1,559,023.60 and strands $0.03 net asset; must fail FQUARRY-REF-439 (exit 8)"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+flat_total_cents = "155902360"
+stranded_cents = "3"

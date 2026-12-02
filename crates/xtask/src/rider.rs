@@ -357,7 +357,7 @@ pub fn resolve_target_from_source_dir(
 /// Verified non-Franken-suite permissive third-party crates pinned in `franken-stack.lock`
 /// (`(locator, licence_blake3)`). Any record outside this table MUST carry the exact pinned
 /// suite rider `licence_digest` and match an entry in `registries/rider_dispositions.toml`.
-const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 3] = [
+const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 4] = [
     (
         "registry+https://github.com/rust-lang/crates.io-index#blake3",
         "b7a6a1ef44aa3647db780392b4fa023c613fd9fa482678bb7a729e5fe385ca00",
@@ -369,6 +369,10 @@ const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 3] = [
     (
         "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek",
         "34d2b5e4af35ec357da5ec0dadf5c8c5eb87b52be8a9e4c49651c9abee836950",
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#toml",
+        "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2",
     ),
 ];
 

@@ -21,9 +21,11 @@ Unregistered subcommands are refused with exit code 2 (`FQUARRY-REF-492`).
 | `check-stack-use` | BD-001.02 (WP-01) | BD-001, BD-066, BD-057, BD-067, verification runner | GATE-STACK-USE-01 | Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts. |
 | `e2e-log` | WP-02/BD-017 | BD-017, non-bootstrap `tests/e2e/bd-*.sh`, BD-013, BD-068 | `GATE-VERIFY-01` | Retire only if superseded by a first-class `fquarry` subcommand emitting byte-identical §40.3 hash-linked step logs. |
 | `forecast-day1` | BD-048 (WP-09) | BD-048, BD-020, BD-068 | GATE-FCST-01 | Retire once `fquarry-ledger::forecast_registry` (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt. |
+| `check-rider` | BD-019.01 (WP-08) | BD-019.01, BD-019, BD-013, BD-068, verification runner | GATE-LIC-01 | Retire only if superseded by an admitted verifier-native rider checker with parity receipts. |
+| `gen-refusals` | BD-007 (WP-02) | BD-007, BD-009, BD-010, BD-019, BD-024, BD-067 | GATE-CORE-01 | Retire only if superseded by a verified registry compiler producing byte-identical `fquarry-core::refusal::generated` tables with parity receipts. |
+| `registry-check` | BD-007 (WP-02) | BD-007, BD-024, BD-067, verification runner | GATE-CORE-01 | Retire only if superseded by an admitted verifier-native registry validator enforcing all App. H.1 / App. I controls with parity receipts. |
 
 Later beads add and register their own subcommands in `crates/xtask/src/allowlist.rs` and this table:
-- `check-rider` (BD-019.01)
 - `check-lifts`, `check-lift-drift` (BD-026)
 
 ---
@@ -175,3 +177,70 @@ Later beads add and register their own subcommands in `crates/xtask/src/allowlis
   `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` through `rch`.
 - Does not verify `PlanEvidenceBundle` archive assembly (`BD-057` / `GATE-VERIFY-04`) or independent
   verifier custody (`fquarry-verify`, `BD-013`).
+
+---
+
+## Contract Section: `registries/refusals.toml`, `xtask gen-refusals`, and `xtask registry-check`
+
+Status: implemented at BD-007 (WP-02, M0); producer verification is `PassSelfVerified` until `fquarry-verify`
+(BD-013) emits an independent verifier receipt (ADJ-R1-3, Lesson L5).
+
+### Inputs
+
+- `registries/refusals.toml` (`schema_version = "fquarry.refusals.v1"`, `edition`, `[[refusals]]` rows covering all
+  143 App. I.3 `FQUARRY-REF-*` codes; App. H.1, App. I). Loaded strictly through
+  `fquarry_core::registry::load_refusals_registry_str` (zero duplicate keys, zero duplicate tables, zero unknown
+  fields, exact `schema_version`, canonical `RegistryCutRef` BLAKE3-256 over RFC 8785 JCS).
+- Row keys: `code`, `statement`, `defined_in`, `kind`, `exit`, `retry`, `remedy`, `remedy_route`, `remedy_scope`,
+  `remedy_min_milestone`, `remedy_args` (`"PLACEHOLDER|KEY|ARG_TYPE"` in left-to-right token order), `docs`.
+- CLI flags:
+  - `xtask gen-refusals [--root <dir>] [--registry <path>] [--out <path>] [--check] [--output <path>] [--json]`
+  - `xtask registry-check [--root <dir>] [--registry <path>] [--run-controls | --control <NC1..NC5>] [--output <path>] [--json]`
+
+### Outputs
+
+- `crates/fquarry-core/src/refusal/generated.rs` (tracked in `CleanBuildManifest.generated_sources` and checked for
+  byte-drift by `xtask gen-refusals --check` and `xtask check-allowlist`):
+  - `REFUSAL_REGISTRY_SCHEMA_VERSION`, `REFUSAL_REGISTRY_EDITION`, `REFUSAL_REGISTRY_CANONICAL_DIGEST`
+    (byte-identical to `RegistryCutRef.content_digest`), `REFUSAL_CODE_COUNT` (`143`);
+  - `RemedyMilestone` (`= crate::registry::ScopeMilestone`), `RemedyArgType` (typed slots only; free text
+    unrepresentable), `RemedyArgSpec`, `RefusalSpec`, and `RefusalCode` (`#[repr(u16)]` with `ALL`, `SPECS`,
+    `as_u16`, `as_str`, `spec`, `kind`, `exit`, `status`, `retry`, `remedy`, `remedy_route`, `remedy_scope`,
+    `remedy_min_milestone`, `remedy_args`, `docs`, `from_code_str`, `from_u16`, `Display`, `Serialize`/`Deserialize`).
+- Canonical RFC 8785 JCS JSON reports on stdout (`GenRefusalsReport`, `RegistryCheckReport`,
+  `NegativeControlOutcome`, `NegativeControlSuiteReport`) carrying `verdict: "pass_self_verified"` on pass.
+
+### Invariants & Five Negative Controls Enforced
+
+1. **`NC1_exit_1` (`forbidden_exit_code`)**: exit `1` (or any exit outside `2..=9`) is refused (§12.4, App. I.1).
+2. **`NC2_duplicate_code` (`duplicate_code`)**: duplicate `FQUARRY-REF-nnn` codes are refused.
+3. **`NC3_code_outside_block` (`code_outside_block`)**: every numeric code must lie inside its App. I.2 block and
+   match its block-to-`RefusalKind` mapping (`100..=199` `domain_law`, `200..=249` `evidence`, `250..=299`
+   `data_lane`, `300..=399` `authority`, `400..=489` `claim_limit`, `492` `usage`, `490..=499` other
+   `wire_validation`, `500..=599` `integration`, `600..=699` `gym`, `700..=799` `competition_wall`, `800..=899`
+   `plant_and_quality`).
+4. **`NC4_exit9_non_read_remedy` (`invalid_exit9_remedy`)**: exit-9 rows must carry `reconcile_original_identity`,
+   a read-only scope, and the exact owning read-side status query on the original identity (`310` ->
+   `fquarry action status --occurrence ID`, `508` -> `fquarry acct reconcile --slot ID --json`, `606` ->
+   `fquarry gym confirm status --request ID`; §12.5, INV-SURF-3).
+5. **`NC5_free_text_in_remedy_argv` (`free_text_remedy_interpolation`)**: shell metacharacters, untrusted template
+   braces, undeclared placeholders, and free-text argument types/keys are refused (§34.4).
+6. **Byte stability (App. H.1)**: two regenerations produce identical source bytes and identical BLAKE3 digests.
+7. **INV-SURF-11 integration in `xtask check-allowlist`**: when `registries/refusals.toml` carries `schema_version`,
+   `check-allowlist` validates the registry, validates remedies whose route is active and wired at the active
+   milestone, validates the `fquarry robot-docs refusal <code>` fallback for unbound/later routes, and checks
+   `crates/fquarry-core/src/refusal/generated.rs` byte-drift.
+
+### Refusals
+
+| Code | Exit | Trigger | Next Action |
+|---|---:|---|---|
+| `FQUARRY-REF-534` | 8 | Registry load error, negative-control violation, drift on `--check`, or unreadable file | `fquarry doctor --json` |
+| `FQUARRY-REF-492` | 2 | Invalid CLI flag or unknown negative control ID | `fquarry robot-docs tour` |
+
+### What `xtask gen-refusals` and `xtask registry-check` Do Not Claim
+
+- Producer runs report `pass_self_verified` (`PassSelfVerified`) and never close BD-007 without an independent
+  `fquarry-verify` receipt (ADJ-R1-3, Lesson L5).
+- Static template validation does not replace BD-024.03's runtime `G-NEXT-1` verification of rendered remedies
+  against live receiving parsers across all milestones.

@@ -1,0 +1,66 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-15"
+step_id = "kat-agg-15"
+title = "Extraction basis and distinct statutory triggers (MN/OH severance)"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "StipulatedTaxableWeightOrCubicYard"
+freight_axis = "SiteRemovalOrFootprint"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-Q1-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Synthetic 100 st lot on stipulated MN taxable weight basis in electing county at $0.15/st -> $15.00 (1,500 cents).
+Ordinary branch (SeveranceTrigger::FirstOfTransportOrSale): extraction = $0.00; earlier of qualifying removal or sale = $15.00 once.
+Stockpile branch (SeveranceTrigger::FirstOfStockpileSaleRemovalOrUse): qualifying private move into storage = $0.00; first use from stockpile = $15.00 once.
+Footprint control (MN Stat 298.75 subd. 1(d)): pit -> operator contiguous stockpiling footprint = $0.00; subsequent sale or removal beyond footprint = $15.00 once.
+Replay control: reversing later events and replaying adds $0.00 additional liability.
+Hold control (G-TAX-1): unknown road-use or county-imposition predicate is held with FQUARRY-REF-438 (exit 4). Documented non-imposition yields $0.00.
+Rate and unit-basis arithmetic:
+  MN short tons: 1,200,000 st * $0.15/st = $180,000.00 (18,000,000 cents).
+  MN cubic yards: 800,000 yd3 * $0.215/yd3 (43/200) = $172,000.00 (17,200,000 cents).
+  OH severance (AtExtraction): 1,200,000 st * $0.02/st = $24,000.00 (2,400,000 cents)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-15)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.4, §25.5 (SeveranceTrigger, G-TAX-1, FQUARRY-REF-438)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:925-928 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 15)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§1 row 15, §2.3 item 8)",
+    "ADJ-X7-3",
+    "E489",
+    "E490",
+]
+
+[inputs]
+lot_id = "LOT-MN-SYNTH-100ST"
+lot_tons_st = "100"
+mn_rate_cents_per_st = "15"
+mn_qty_st = "1200000"
+mn_qty_yd3 = "800000"
+mn_rate_usd_per_yd3 = { num = "43", den = "200" }
+oh_qty_st = "1200000"
+oh_rate_cents_per_st = "2"
+tax_property_id = "MN-ELECTING-COUNTY-01"
+
+[expected]
+lot_tax_cents = "1500"
+ordinary_extraction_tax_cents = "0"
+ordinary_first_removal_or_sale_tax_cents = "1500"
+stockpile_private_storage_tax_cents = "0"
+stockpile_first_use_tax_cents = "1500"
+footprint_contiguous_move_tax_cents = "0"
+footprint_beyond_removal_or_sale_tax_cents = "1500"
+replay_additional_tax_cents = "0"
+documented_non_imposition_tax_cents = "0"
+mn_st_tax_cents = "18000000"
+mn_yd3_tax_cents = "17200000"
+oh_st_tax_cents = "2400000"
+
+[[negative_controls]]
+control_id = "kat-agg-15-unknown-imposition"
+description = "An unknown road-use or county-imposition predicate must hold under G-TAX-1 with FQUARRY-REF-438 (exit 4)"
+expected_refusal = "FQUARRY-REF-438"
+expected_exit = 4
+county_imposition_known = false
+road_use_predicate_known = false

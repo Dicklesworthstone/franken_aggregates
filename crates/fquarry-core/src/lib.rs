@@ -10,6 +10,8 @@ pub mod data_contract;
 pub mod ids;
 pub mod kernelctl;
 pub mod money;
+pub mod refusal;
+pub mod registry;
 pub mod time;
 pub mod units;
 

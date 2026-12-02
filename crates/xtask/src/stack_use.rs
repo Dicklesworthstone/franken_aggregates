@@ -41,6 +41,10 @@ pub const SHA2_MIT_LICENSE_BLAKE3: &str =
 pub const ED25519_DALEK_BSD3_LICENSE_BLAKE3: &str =
     "34d2b5e4af35ec357da5ec0dadf5c8c5eb87b52be8a9e4c49651c9abee836950";
 
+/// Verified BLAKE3-256 digest of `toml =0.8.23`'s `LICENSE-MIT` (MIT OR Apache-2.0, no rider; BD-007).
+pub const TOML_MIT_LICENSE_BLAKE3: &str =
+    "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2";
+
 /// Features banned from `asupersync` in the `main` closure profile (§35.4).
 pub const BANNED_ASUPERSYNC_FEATURES: &[&str] = &[
     "sqlite",

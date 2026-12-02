@@ -1,0 +1,90 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-02"
+step_id = "kat-agg-02"
+title = "Joint relative value, physical basis and by-product NRV"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "DryOrStipulatedCommercial"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even-largest-remainder"
+period = "2026-Q1-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Joint pool = $1,100,000.00 (110,000,000 cents); screenings load-out = $0.50/st.
+Slate sales values: #57 40,000*$20=$800,000; #8 20,000*$21=$420,000; base 25,000*$13=$325,000; screenings 12,000*$9=$108,000; waste 3,000*$0=$0. Total sales value = $1,653,000; salable mass = 97,000 st.
+RSV weights (800,000 : 420,000 : 325,000 : 108,000), largest remainder:
+  #57 = 532,365.3962... -> $532,365.40 (unit cost 22000/1653 USD/st)
+  #8 = 279,491.8330... -> $279,491.83 (unit cost 7700/551 USD/st)
+  base = 216,273.4422... -> $216,273.44 (unit cost 14300/1653 USD/st)
+  screenings = 71,869.3284... -> $71,869.33 (unit cost 3300/551 USD/st)
+  waste = $0.00; sum = $1,100,000.00; margin on every salable product = 1 - 1,100,000/1,653,000 = 553/1653.
+Physical units (40,000 : 20,000 : 25,000 : 12,000 over 97,000 st, rate 1100/97 USD/st):
+  $453,608.25 / $226,804.12 / $283,505.16 / $136,082.47 / $0.00; sum = $1,100,000.00.
+  Screenings NRV = 12,000 * ($9.00 - $0.50) = $102,000.00 -> write-down = 136,082.47 - 102,000.00 = $34,082.47.
+By-product NRV: credit screenings $102,000.00 first, split remaining $998,000.00 by RSV over (800,000 : 420,000 : 325,000 = 1,545,000):
+  $516,763.75 / $271,300.97 / $209,935.28; sum = $998,000.00 + $102,000.00 = $1,100,000.00."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-02)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:837-850 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 02)",
+    "planning/brenner/deliverables/scripts/b8_money_checks.py::allocated_cents",
+]
+
+[inputs]
+joint_pool_cents = "110000000"
+screenings_loadout_cents_per_st = "50"
+
+[[inputs.slate]]
+product = "#57"
+qty_st = "40000"
+price_cents_per_st = "2000"
+is_byproduct = false
+is_waste = false
+
+[[inputs.slate]]
+product = "#8"
+qty_st = "20000"
+price_cents_per_st = "2100"
+is_byproduct = false
+is_waste = false
+
+[[inputs.slate]]
+product = "base"
+qty_st = "25000"
+price_cents_per_st = "1300"
+is_byproduct = false
+is_waste = false
+
+[[inputs.slate]]
+product = "screenings"
+qty_st = "12000"
+price_cents_per_st = "900"
+is_byproduct = true
+is_waste = false
+
+[[inputs.slate]]
+product = "waste"
+qty_st = "3000"
+price_cents_per_st = "0"
+is_byproduct = false
+is_waste = true
+
+[expected]
+total_sales_value_cents = "165300000"
+salable_tons_st = "97000"
+rsv_cents = ["53236540", "27949183", "21627344", "7186933", "0"]
+rsv_unit_cost_57 = { num = "22000", den = "1653" }
+rsv_unit_cost_8 = { num = "7700", den = "551" }
+rsv_unit_cost_base = { num = "14300", den = "1653" }
+rsv_unit_cost_screenings = { num = "3300", den = "551" }
+rsv_margin_ratio = { num = "553", den = "1653" }
+physical_unit_cost = { num = "1100", den = "97" }
+physical_cents = ["45360825", "22680412", "28350516", "13608247", "0"]
+screenings_nrv_cents = "10200000"
+physical_screenings_writedown_cents = "3408247"
+byproduct_remaining_pool_cents = "99800000"
+byproduct_main_cents = ["51676375", "27130097", "20993528"]
+byproduct_screenings_nrv_cents = "10200000"
+waste_cents = "0"
+pool_total_cents = "110000000"

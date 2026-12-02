@@ -86,6 +86,8 @@ fn run() -> i32 {
         "e2e-log" => xtask::e2e_log::run_cli(&args[1..]),
         "forecast-day1" => xtask::forecast_day1::run_cli(&args[1..]),
         "check-rider" => xtask::rider::run_cli(&args[1..]),
+        "gen-refusals" => xtask::gen_refusals::run_gen_refusals_cli(&args[1..]),
+        "registry-check" => xtask::gen_refusals::run_registry_check_cli(&args[1..]),
         other => {
             emit_refusal(
                 REFUSAL_CLI_USAGE,
@@ -736,5 +738,11 @@ fn print_help() {
     println!("  xtask e2e-log         <begin|step|check> [--log <path>] --roster <path> [args...]");
     println!(
         "  xtask forecast-day1   <check-lanes|freeze-roster|write-commitment|check-witness|record-disposition|seal-tape> [args...]"
+    );
+    println!(
+        "  xtask gen-refusals    [--root <dir>] [--registry <path>] [--out <path>] [--check] [--output <path>]"
+    );
+    println!(
+        "  xtask registry-check  [--root <dir>] [--registry <path>] [--run-controls | --control <NC1..NC5>] [--output <path>]"
     );
 }

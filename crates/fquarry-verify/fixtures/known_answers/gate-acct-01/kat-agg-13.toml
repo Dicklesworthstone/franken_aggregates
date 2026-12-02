@@ -1,0 +1,54 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-13"
+step_id = "kat-agg-13"
+title = "PPA with DTL and conditional ARO DTA"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "NotApplicableAcquisitionOpeningBalance"
+freight_axis = "NotApplicable"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-Q1-acquisition-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Consideration = $500,000,000.00; tax rate = 25% (1/4).
+Fair values ($M): reserves 380, plant 90, working capital 20, ARO -15, intangibles 25 -> identifiable FV before tax = $500.00M.
+Carryover tax bases ($M): reserves 60, plant 40, working capital 20, ARO 0, intangibles 0.
+Gross DTL = 0.25 * [(380 - 60) + (90 - 40) + (20 - 20) + (25 - 0)] = 0.25 * 395 = $98.75M (9,875,000,000 cents).
+Conditional ARO DTA (if future ARO deductible and DTA admitted) = 0.25 * 15 = $3.75M (375,000,000 cents).
+Net DTL = 98.75 - 3.75 = $95.00M; net identifiable assets = 500 - 95 = $405.00M; goodwill = 500 - 405 = $95.00M.
+Control 1 (full basis parity / stepped-up asset deal): net DTL = $0.00, goodwill = $0.00.
+Control 2 (without admitted ARO DTA): net DTL = goodwill = $98.75M."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-13)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:913-917 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 13)",
+    "E486",
+]
+
+[inputs]
+consideration_cents = "50000000000"
+tax_rate = { num = "1", den = "4" }
+fv_reserves_cents = "38000000000"
+fv_plant_cents = "9000000000"
+fv_working_capital_cents = "2000000000"
+fv_aro_cents = "-1500000000"
+fv_intangibles_cents = "2500000000"
+tb_reserves_cents = "6000000000"
+tb_plant_cents = "4000000000"
+tb_working_capital_cents = "2000000000"
+tb_aro_cents = "0"
+tb_intangibles_cents = "0"
+aro_dta_admitted = true
+
+[expected]
+identifiable_fv_before_tax_cents = "50000000000"
+gross_dtl_cents = "9875000000"
+aro_dta_cents = "375000000"
+net_dtl_cents = "9500000000"
+net_identifiable_assets_cents = "40500000000"
+goodwill_cents = "9500000000"
+parity_net_dtl_cents = "0"
+parity_goodwill_cents = "0"
+no_aro_dta_net_dtl_cents = "9875000000"
+no_aro_dta_goodwill_cents = "9875000000"

@@ -1,0 +1,47 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-06"
+step_id = "kat-agg-06"
+title = "Prospective depletion with distinct produced and sold schedules"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "ReserveShortTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-FY-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Initial basis $60,000,000.00 over P&P 75,000,000 st -> H1 exact rate = 60/75 = 4/5 USD/st ($0.80/st).
+H1 sales 1,000,000 st * 4/5 = $800,000.00 (80,000,000 cents).
+July 1 QP reserve revision +15,000,000 st (prospective EstimateChange):
+  remaining basis = 60,000,000 - 800,000 = $59,200,000.00;
+  remaining reserves = 75,000,000 - 1,000,000 + 15,000,000 = 89,000,000 st;
+  H2 exact rate = 59,200,000 / 89,000,000 = 296/445 USD/st (kept exact).
+H2 sales 1,000,000 st * 296/445 = 296,000,000/445 = 59,200,000/89 = $665,168.5393... -> $665,168.54 (66,516,854 cents).
+Full year = 800,000.00 + 665,168.54 = $1,465,168.54 (146,516,854 cents); H1 entry stays unchanged at $800,000.00.
+Units-produced schedule control: 200,000 st inventory build at 4/5 USD/st holds $160,000.00 (16,000,000 cents) of depletion in inventory, distinct from units sold."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-06)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:868-874 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 06)",
+    "ADJ-X7-7",
+]
+
+[inputs]
+initial_basis_cents = "6000000000"
+initial_reserves_st = "75000000"
+h1_sold_st = "1000000"
+jul1_revision_delta_st = "15000000"
+h2_sold_st = "1000000"
+inventory_build_st = "200000"
+
+[expected]
+h1_rate_usd_per_st = { num = "4", den = "5" }
+h1_depletion_cents = "80000000"
+remaining_basis_cents = "5920000000"
+remaining_reserves_st = "89000000"
+h2_rate_usd_per_st = { num = "296", den = "445" }
+h2_depletion_cents = "66516854"
+full_year_depletion_cents = "146516854"
+h1_unchanged_after_revision_cents = "80000000"
+units_produced_inventory_depletion_cents = "16000000"

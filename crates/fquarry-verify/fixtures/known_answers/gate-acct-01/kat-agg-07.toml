@@ -1,0 +1,80 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-07"
+step_id = "kat-agg-07"
+title = "IRC 613 percentage depletion: usage, royalty, cap, cost floor and transport"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "ShippedShortTon"
+freight_axis = "FobAndDeliveredPurchasedTransportExcluded"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-FY-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Gross sales = 1,400,000 * $18 + 600,000 * $26 = $25,200,000 + $15,600,000 = $40,800,000.00.
+Less purchased transport 600,000 * $8 = $4,800,000.00 (26 CFR 1.613-4(e)(2)) and royalties $2,000,000.00 (IRC 613(a)) -> gross income from the property = $34,000,000.00.
+Cost depletion = ($8,000,000 / 100,000,000 st) * 2,000,000 st = $160,000.00.
+Base case (mining costs $27,500,000): taxable = $6,500,000; 50% cap = $3,250,000; 5% pct = $1,700,000; allowed = max(min(1,700,000, 3,250,000), 160,000) = $1,700,000.00.
+14% non-aggregate limestone end-use variant (requires mineral + end-use predicates): 14% * 34,000,000 = $4,760,000 -> capped at $3,250,000.00. Lithology-only 14% request without end-use predicate is held (FQUARRY-REF-438, exit 4, G-TAX-1).
+Weak year (mining costs $32,000,000): taxable = $2,000,000; 50% cap = $1,000,000 -> allowed = $1,000,000.00.
+Zero cap (mining costs $34,000,000): taxable = $0; 50% cap = $0 -> cost floor survives at $160,000.00.
+26 CFR 1.613-4(d)(4) worked example: 420,000 * 95,439 / 301,000 = 5,726,340/43 = $133,170.6976... -> $133,170.70.
+Diagnostic only (OPEN DepletionTaxDifferencePolicy): 21% * (1,700,000 - 160,000) = $323,400.00."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-07)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.4, §25.5 (G-TAX-1, FQUARRY-REF-438)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:876-884 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 07)",
+    "E457",
+    "E458",
+    "E459",
+    "E460",
+    "26 CFR §1.613-4(d)(4) and §1.613-4(e)(2)",
+]
+
+[inputs]
+fob_tons_st = "1400000"
+fob_price_cents = "1800"
+delivered_tons_st = "600000"
+delivered_price_cents = "2600"
+purchased_freight_cents_per_st = "800"
+royalties_cents = "200000000"
+base_mining_costs_cents = "2750000000"
+weak_mining_costs_cents = "3200000000"
+zero_cap_mining_costs_cents = "3400000000"
+cost_basis_cents = "800000000"
+total_reserves_st = "100000000"
+tons_sold_st = "2000000"
+aggregate_pct_rate = { num = "1", den = "20" }
+non_aggregate_pct_rate = { num = "7", den = "50" }
+taxable_cap_rate = { num = "1", den = "2" }
+cfr_gross_dollars = "420000"
+cfr_mining_costs = "95439"
+cfr_total_costs = "301000"
+diagnostic_etr_rate = { num = "21", den = "100" }
+tax_property_id = "IRC-613-PROP-KAT07"
+
+[expected]
+gross_sales_cents = "4080000000"
+purchased_transport_cents = "480000000"
+gross_income_from_property_cents = "3400000000"
+base_taxable_income_cents = "650000000"
+base_cap_cents = "325000000"
+cost_depletion_cents = "16000000"
+base_pct_depletion_cents = "170000000"
+base_allowed_cents = "170000000"
+non_agg_14pct_uncapped_cents = "476000000"
+non_agg_14pct_allowed_cents = "325000000"
+weak_year_allowed_cents = "100000000"
+zero_cap_allowed_cents = "16000000"
+cfr_example_exact_usd = { num = "5726340", den = "43" }
+cfr_example_cents = "13317070"
+diagnostic_etr_benefit_21pct_cents = "32340000"
+
+[[negative_controls]]
+control_id = "kat-agg-07-lithology-only"
+description = "Requesting the 14% percentage-depletion branch from lithology alone without an attested non-aggregate end-use predicate must hold with FQUARRY-REF-438 (exit 4)"
+expected_refusal = "FQUARRY-REF-438"
+expected_exit = 4
+mineral_lithology = "limestone"
+end_use_attested = false

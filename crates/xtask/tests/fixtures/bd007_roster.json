@@ -1,0 +1,1546 @@
+{
+  "roster_id": "bd-007.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "regen-parity",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "registry-check",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "app-i3-golden",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-101",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-102",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-103",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-104",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-110",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-111",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-115",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-116",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-117",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-130",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-201",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-202",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-203",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-204",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-205",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-206",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-207",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-210",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-221",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-222",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-223",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-231",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-232",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-233",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-234",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-235",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-236",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-237",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-238",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-239",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-251",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-252",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-253",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-254",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-255",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-259",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-260",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-261",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-264",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-265",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-267",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-269",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-270",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-301",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-302",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-303",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-304",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-305",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-306",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-307",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-308",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-309",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-310",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-430",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-431",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-432",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-433",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-434",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-435",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-436",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-437",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-438",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-439",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-440",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-441",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-442",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-443",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-444",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-445",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-446",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-450",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-451",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-452",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-453",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-454",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-455",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-456",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-457",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-458",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-460",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-461",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-462",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-490",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-491",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-492",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-501",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-502",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-503",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-504",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-505",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-506",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-507",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-508",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-530",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-531",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-532",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-533",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-534",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-535",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-601",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-602",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-603",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-604",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-605",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-606",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-607",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-608",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-609",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-610",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-701",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-702",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-703",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-704",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-705",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-706",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-707",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-801",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-802",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-803",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-804",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-815",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-816",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-817",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-818",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-830",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-831",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-832",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-833",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-834",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-835",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-850",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-851",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-852",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-853",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-854",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-870",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-871",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-872",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-873",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-874",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-875",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-876",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "code-fixture-877",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-nc1-exit-1",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-nc2-duplicate-code",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-nc3-outside-block",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-nc4-exit9-non-read",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-nc5-free-text-argv",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "neg-control-wire-exit-mismatch",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "registry-loader",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "code_under_test",
+        "expected_exit",
+        "inputs_digest",
+        "observed_exit"
+      ],
+      "step": "constant-binding",
+      "world": "Reality"
+    }
+  ]
+}

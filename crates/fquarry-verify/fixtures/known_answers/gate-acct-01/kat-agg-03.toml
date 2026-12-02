@@ -1,0 +1,43 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-03"
+step_id = "kat-agg-03"
+title = "Normal absorption and abnormal cost at mixed loads"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "FeedShortTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-01-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Fixed overhead = $450,000.00/month; normal capacity = 110,000 st feed (approved band [95,000, 115,000] st).
+Exact rate = 450,000 / 110,000 = 45/11 USD/st (approx $4.0909.../st, kept exact).
+At actual 60,000 st (below normal band): absorbed = 60,000 * 45/11 = 2,700,000/11 = $245,454.5454... -> $245,454.55; abnormal idle (account 5050) = 450,000.00 - 245,454.55 = $204,545.45; sum = $450,000.00.
+Control 1 (in-band 100,000 st): full absorption = $450,000.00; abnormal = $0.00.
+Control 2 (above normal 120,000 st): capped at actual fixed cost $450,000.00 (no overallocation); abnormal = $0.00."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-03)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.4",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:852-856 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 03)",
+]
+
+[inputs]
+fixed_overhead_cents = "45000000"
+normal_capacity_st = "110000"
+normal_band_low_st = "95000"
+normal_band_high_st = "115000"
+actual_low_st = "60000"
+actual_in_band_st = "100000"
+actual_above_normal_st = "120000"
+
+[expected]
+exact_rate_usd_per_st = { num = "45", den = "11" }
+low_absorbed_cents = "24545455"
+low_abnormal_idle_5050_cents = "20454545"
+low_total_cents = "45000000"
+in_band_absorbed_cents = "45000000"
+in_band_abnormal_cents = "0"
+above_normal_absorbed_cents = "45000000"
+above_normal_abnormal_cents = "0"

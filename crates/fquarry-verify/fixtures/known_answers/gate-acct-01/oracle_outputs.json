@@ -1,0 +1,76 @@
+{
+  "schema": "fquarry.gate_acct_01.oracle_outputs.v1",
+  "gate": "GATE-ACCT-01",
+  "milestone": "M0",
+  "derivation_rule": "ADR-VERIFY-04 / ADR-VERIFY-06 IndependenceClaim::Implementation; recorded from isolated python3 -I copies outside the Brenner tree",
+  "oracles": [
+    {
+      "id": "b8-money-checks-py",
+      "source_path": "planning/brenner/deliverables/scripts/b8_money_checks.py",
+      "script_blake3": "0dfd2cefaf03011ddfa2c7a5f0de2574e038068ce0b77aae542a79065f2a5a76",
+      "stdout_blake3": "94170edeb351befbc9ca1cae550b5506e324c6e2f2e249f2d433c7cd621231f3",
+      "superseded_diagnostics": [
+        {
+          "case_id": "KAT-AGG-01",
+          "script_lines": "37-39",
+          "issue": "Unfloored gross - carrier formula yields $17,500 base / $1,268.75 tax ($36.25 short) when carrier cost ($7,500) exceeds billed freight ($7,000); superseded by ADJ-X7-3 / X7 §2.3 item 9 floored excess (product + max(0, billed - carrier))."
+        },
+        {
+          "case_id": "KAT-AGG-04",
+          "script_lines": "69-70",
+          "issue": "Prints literal -12,510.46 ($13.309/st) only; superseded by ADJ-X7-4 / ADJ-X7-9 / ADJ-E1-29 requiring dual arithmetic (exact 22000/1653 -> -$12,510.59 and literal -> -$12,510.46) plus separate no-plug SurveyPostingGate."
+        },
+        {
+          "case_id": "KAT-AGG-14",
+          "script_lines": "139-145",
+          "issue": "Computes fixed printed numerators only ([226.763703, 226.781457] Mt); superseded as primary gate by joint issuer rounding ([997070/4397, 102734/453] = [226.761428, 226.785872] Mt) per X7 §2.2 item 7 and retained as diagnostic."
+        },
+        {
+          "case_id": "KAT-AGG-15",
+          "script_lines": "148-152",
+          "issue": "Rate arithmetic only (and B8 §6.4 treated MN tax as extraction-triggered); superseded by ADJ-X7-3 / X7 §2.3 item 8 distinguishing ordinary FirstOfTransportOrSale, stockpile FirstOfStockpileSaleRemovalOrUse, and contiguous footprint controls."
+        }
+      ],
+      "lines": [
+        "KAT-01 25,500.00 | 18,500.00 | 18.00 | 2,103.75 | 1,341.25",
+        "TAX-ROUNDING: exact half-even 20.62 vs TX example 20.63 USD",
+        "KAT-02 RSV 532,365.40 | 279,491.83 | 216,273.44 | 71,869.33",
+        "KAT-02 PHYSICAL 453,608.25 | 226,804.12 | 283,505.16 | 136,082.47 | 34,082.47",
+        "KAT-02 BYPRODUCT 516,763.75 | 271,300.97 | 209,935.28",
+        "KAT-03 245,454.55 | 204,545.45",
+        "KAT-04 -12,510.46",
+        "KAT-05 1.80 | 0.20",
+        "KAT-06 800,000.00 | 665,168.54 | 1,465,168.54 | 160,000.00",
+        "KAT-07 34,000,000.00 | 160,000.00 | 1,700,000.00 | 3,250,000.00 | 1,000,000.00 | 160,000.00",
+        "KAT-07 CFR example 133,170.70",
+        "KAT-08 1,559,023.63 | 93,541.42 | 77,951.18 | 2,086,325.30 | 362,446.02 | 25,371.22 | 5,000,000.00",
+        "KAT-09 140,000.00 | 520,000.00 | 660,000.00",
+        "KAT-10 465,600.00 | 14,400.00",
+        "KAT-10 catch-up -33,600.00",
+        "KAT-11 117,000.00 | 13,000.00",
+        "TRANSFER-MUTATION: 10 / 20 / 30 USD/st give identical consolidated cost and lot value",
+        "KAT-12 720,000.00",
+        "KAT-13 (USD M) 98.75 | 3.75 | 95.00 | 405.00 | 95.00 | 0.00",
+        "KAT-14 fixed printed numerators: 226.763703 to 226.781457 million reported tons (ties depend on rounding policy)",
+        "KAT-15 180,000.00 | 172,000.00 | 24,000.00"
+      ]
+    },
+    {
+      "id": "x7-agy2-b8-audit-s2-py",
+      "source_path": "planning/brenner/deliverables/scripts/x7_agy2_b8_audit.py",
+      "section": "arithmetic_and_model_audits (section 2 only; section 1 live FA probe excluded from M0 GATE-ACCT-01)",
+      "script_blake3": "5ca18003ac5e08b4a753acc6659d9ba6571a80070e7c5a4d0a15e97ab3297694",
+      "stdout_blake3": "2ec7bb6ba16352dc0de3469b03ffafea6835b00c76dadf9a484b657c3c5ea55e",
+      "lines": [
+        "KAT-04 exact RSV unit (13.309135) * -940 = -12,510.59",
+        "KAT-04 KAT-02 lot unit (13.309135) * -940 = -12,510.59",
+        "KAT-04 B8 truncated 13.309 * -940 = -12,510.46 (diff $0.13)",
+        "KAT-01 CA freight-loss counterexample (billed $7k, carrier $7.5k): B8 `gross-carrier` base=$17,500 tax=$1,268.75 vs legal Reg.1628 base=$18,000 tax=$1,305.00",
+        "KAT-08 ARO 20yr rounded annual accretion terminal = $5,000,000.01 (drift vs $5M = $0.01)",
+        "KAT-08 ARO 20yr straight-line asset dep = $1,559,023.60 vs initial $1,559,023.63 (residual = $0.03)",
+        "KAT-14 fixed-numerator interval: [226.763703, 226.781457] (width 0.017754 Mt)",
+        "KAT-14 joint-rounded interval:   [226.761428, 226.785872] (width 0.024444 Mt, 1.38x wider)"
+      ]
+    }
+  ]
+}

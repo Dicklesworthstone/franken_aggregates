@@ -1,0 +1,63 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-18"
+step_id = "kat-agg-18"
+title = "Survey estimate revision vs residual attribution and alpha-invariance"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "DryOrStipulatedStockpile"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-Q1-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Stipulated Gaussian model: prior stock estimate = 10,000 st (SD 500 st, var 250,000 st^2);
+independent survey = 9,800 st (SD 500 st, var 250,000 st^2).
+Precision-weighted posterior mean = (10,000/250,000 + 9,800/250,000) / (2/250,000) = 9,900 st (9900/1).
+Posterior variance = 1 / (2/250,000) = 125,000 st^2 (125000/1); SD = sqrt(125,000) = 500/sqrt(2) = 353.55339... -> 353.55 st (2 d.p.).
+Difference = 9,800 - 10,000 = -200 st; difference variance = 500^2 + 500^2 = 500,000 st^2;
+z = -200 / sqrt(500,000) = -sqrt(2/25) = -0.2828427... -> -0.283 (3 d.p.), inside noise.
+Five separate requirements (ADJ-E1-29 Clause 8, G-ACCT-1):
+  (a) zero automatic physical spill, theft label, or plug ($0.00);
+  (b) controller-approved EstimateRevisionRecord records 9,900 st under declared policy with EstimateDisposition::EstimatedBalanceRevision while retaining prior_method and raw observations;
+  (c) statistically significant unidentified residual (-2,500 st, z = -3.536, no physical evidence) receives AttributionDisposition::AnomalyUnattributed, never theft;
+  (d) repeated small same-sign residuals [-180, -210, -195, -220] st accumulate in EstimateDisposition::UnresolvedMonitor;
+  (e) changing alpha (0.05 -> 0.01) with fixed evidence and policy produces zero book change (identical book digest)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-18)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.4, §25.5 (G-ACCT-1, EstimateDisposition, EstimateRevisionRecord)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.4 (AttributionDisposition, SurveyPostingBasis)",
+    "ADJ-E1-29 Clause 8",
+]
+
+[inputs]
+prior_mean_st = "10000"
+prior_sd_st = "500"
+survey_mean_st = "9800"
+survey_sd_st = "500"
+unit_cost_usd_per_st = { num = "22000", den = "1653" }
+alpha_default = { num = "1", den = "20" }
+alpha_alt = { num = "1", den = "100" }
+significant_unidentified_residual_st = "-2500"
+same_sign_monitor_series_st = ["-180", "-210", "-195", "-220"]
+monitor_min_consecutive_same_sign = 3
+prior_method_ref = "policy:stock-est-scale-book-v1"
+new_method_ref = "policy:stock-est-gaussian-blend-v1"
+controller_approval_ref = "role:site-controller-01"
+estimate_id = "est-kat18-2026-q1"
+attribution_ref = "attr-gate-kat18-2026-q1"
+uncertainty_support_ref = "uncert-gaussian-500st-v1"
+materiality_ref = "mat-basis-2026-v1"
+
+[expected]
+posterior_mean_st = { num = "9900", den = "1" }
+posterior_variance_st2 = { num = "125000", den = "1" }
+posterior_sd_rounded_2dp = "353.55"
+z_score_rounded_3dp = "-0.283"
+inside_noise = true
+req_a_auto_spill_theft_plug_cents = "0"
+req_b_revision_disposition = "EstimatedBalanceRevision"
+req_b_retains_prior_method_and_raw_obs = true
+req_c_significant_unidentified_disposition = "AnomalyUnattributed"
+req_d_repeated_same_sign_disposition = "UnresolvedMonitor"
+req_e_alpha_invariance_book_delta_cents = "0"

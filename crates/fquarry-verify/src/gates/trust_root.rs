@@ -98,6 +98,8 @@ pub struct TypedArgRule {
 pub enum RegisteredEntryPoint {
     /// Built-in deterministic read-only BD-013 toy gate (`toy-gate-v1`).
     BuiltinToyGateV1,
+    /// Built-in deterministic read-only BD-021.01 M0 finance battery (`GATE-ACCT-01`, 16/16 + controls).
+    BuiltinGateAcct01V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,

@@ -1,0 +1,35 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-12"
+step_id = "kat-agg-12"
+title = "Outlet-constrained excess stockpile with declared reserve parameter"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "StockpileShortTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-FY-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """180,000 st screenings on hand at $6.00/st; 2-year average sales = (70,000 + 50,000) / 2 = 60,000 st allowed.
+Excess = max(0, 180,000 - 60,000) = 120,000 st.
+At declared 100% (1/1) policy reserve parameter: allowance = 120,000 * $6.00 * 1 = $720,000.00 (72,000,000 cents).
+Policy boundary: the reserve percentage is a declared policy parameter, never an issuer-disclosed percentage oracle."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-12)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:909-911 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 12)",
+]
+
+[inputs]
+screenings_on_hand_st = "180000"
+unit_cost_cents_per_st = "600"
+prior_year1_sales_st = "70000"
+prior_year2_sales_st = "50000"
+policy_reserve_rate = { num = "1", den = "1" }
+policy_is_issuer_oracle = false
+
+[expected]
+two_year_avg_sales_st = "60000"
+excess_tons_st = "120000"
+allowance_cents = "72000000"

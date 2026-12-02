@@ -1,0 +1,93 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-01"
+step_id = "kat-agg-01"
+title = "Gross/net freight, CA floored excess and TX authority rounding"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "StipulatedCommercialWeight"
+freight_axis = "ExplicitPrincipalAndAgentWithThirdPartyCarrier"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even-default-with-tx-authority-override"
+period = "2026-Q1-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """1,000 st at $18.00/st FOB = $18,000.00 product; $7.50/st billed delivery = $7,500.00; third-party carrier at $7.00/st = $7,000.00.
+Principal revenue = 18,000 + 7,500 = $25,500.00 (Dr AR 25,500 / Cr 4010 18,000 / Cr 4020 7,500; Dr 5020 7,000 / Cr 2020 7,000).
+Agent (net) revenue = 18,000 + (7,500 - 7,000) = $18,500.00 (4010 18,000 + 4025 500).
+Contribution after freight = $18,500.00 under both; freight-adjusted ASP = $18.00/st; principal revenue/st = $25.50/st (51/2).
+TX (8.25% = 33/400): seller-billed delivery joins taxable base -> 25,500 * 33/400 = $2,103.75.
+CA (7.25% = 29/400): invoice gross - min(qualifying separate freight, applicable carrier cost) = 25,500 - min(7,500, 7,000) = $18,500.00 -> 18,500 * 29/400 = $1,341.25.
+CA floor control (billed $7,000, carrier $7,500): 25,000 - min(7,000, 7,500) = 18,000 + max(0, -500) = $18,000.00 -> 18,000 * 29/400 = $1,305.00 (unfloored gross - carrier gives $17,500 / $1,268.75, $36.25 short).
+CA Reg. 1628 (c)(7): 1,100 - min(200, 200) = $900.00.
+CA Reg. 1628 (c)(5): guaranteed $110 delivered ($100 property + $10 freight) -> $100.00 shipment contract vs $110.00 title-at-destination.
+TX authority rounding tie: exact $20.625 (165/8 USD) rounds to $20.63 under KAT-AGG-01-TX/half-up; half-even gives $20.62 and fails."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-01)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.4",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:826-835 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 01, §6.4)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§1 row 10, §2.3 item 9)",
+    "ADJ-X7-3",
+    "E491",
+    "E492",
+    "CDTFA Regulation 1628 (c)(5) and (c)(7)",
+]
+
+[inputs]
+qty_st = "1000"
+fob_price_cents_per_st = "1800"
+billed_delivery_cents_per_st = "750"
+carrier_cost_cents_per_st = "700"
+tx_rate = { num = "33", den = "400" }
+ca_rate = { num = "29", den = "400" }
+freight_leg_class = "ThirdPartyCarrierSeparatelyStated"
+tax_property_id = "PROP-KAT01-SYNTH-01"
+customer_project_id = "CUST-KAT01-PROJ-01"
+floor_billed_freight_cents = "700000"
+floor_carrier_cost_cents = "750000"
+c7_invoice_gross_cents = "110000"
+c7_separate_actual_freight_cents = "20000"
+c7_carrier_cost_cents = "20000"
+c5_property_cents = "10000"
+c5_freight_cents = "1000"
+c5_delivered_total_cents = "11000"
+tx_tie_exact_usd = { num = "165", den = "8" }
+tx_rounding_policy = "KAT-AGG-01-TX/half-up"
+
+[expected]
+principal_revenue_cents = "2550000"
+principal_product_rev_4010_cents = "1800000"
+principal_freight_rev_4020_cents = "750000"
+principal_carrier_cost_5020_cents = "700000"
+agent_net_revenue_cents = "1850000"
+agent_freight_spread_4025_cents = "50000"
+contribution_after_freight_cents = "1850000"
+freight_adjusted_asp_usd_per_st = { num = "18", den = "1" }
+principal_rev_per_st = { num = "51", den = "2" }
+tx_base_cents = "2550000"
+tx_tax_cents = "210375"
+ca_base_cents = "1850000"
+ca_tax_cents = "134125"
+ca_floor_base_cents = "1800000"
+ca_floor_tax_cents = "130500"
+reg1628_c7_measure_cents = "90000"
+reg1628_c5_shipment_measure_cents = "10000"
+reg1628_c5_destination_measure_cents = "11000"
+tx_tie_cents = "2063"
+
+[[negative_controls]]
+control_id = "kat-agg-01-unfloored"
+description = "Unfloored gross - carrier CA tax base (superseded b8_money_checks.py:37-39) yields $17,500.00 base and $1,268.75 tax ($36.25 short) and must fail"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+mutated_base_cents = "1750000"
+mutated_tax_cents = "126875"
+shortfall_cents = "3625"
+
+[[negative_controls]]
+control_id = "kat-agg-01-tx-half-even"
+description = "Rounding exact $20.625 under ADR-CORE-02/half-even yields $20.62 instead of TX authority $20.63 and must fail"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+mutated_cents = "2062"
+expected_authority_cents = "2063"

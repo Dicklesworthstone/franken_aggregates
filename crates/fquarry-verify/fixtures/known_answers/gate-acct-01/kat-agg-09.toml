@@ -1,0 +1,41 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-09"
+step_id = "kat-agg-09"
+title = "Minimum royalty and eligible recoupment"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "ExcavatedOrSoldRoyaltyTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-2027-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Terms: $1.20/st (6/5 USD/st), annual minimum $500,000.00, 3-year recoupment window.
+Year 1: 300,000 st earns 300,000 * $1.20 = $360,000.00; pays minimum $500,000.00 -> recoverable advance (account 1710) = $140,000.00.
+Year 2 (within 3-year window, recoupment rights active): 550,000 st earns $660,000.00 expense; recoups $140,000.00 -> cash paid = $520,000.00.
+Controls: cash royalty is floored at >= $0 (never negative); an advance older than 3 years cannot be recouped (year-5 check with 550,000 st recoups $0 and pays $660,000.00)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-09)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:893-896 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 09)",
+]
+
+[inputs]
+rate_cents_per_st = "120"
+annual_minimum_cents = "50000000"
+recoupment_window_years = 3
+year1_tons_st = "300000"
+year2_tons_st = "550000"
+expired_check_year = 5
+expired_check_tons_st = "550000"
+
+[expected]
+year1_earned_cents = "36000000"
+year1_cash_cents = "50000000"
+year1_advance_1710_cents = "14000000"
+year2_expense_cents = "66000000"
+year2_recoup_cents = "14000000"
+year2_cash_cents = "52000000"
+expired_recoup_cents = "0"
+expired_cash_cents = "66000000"

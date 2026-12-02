@@ -1,0 +1,69 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-04"
+step_id = "kat-agg-04"
+title = "Survey dual arithmetic and separate no-plug noise control"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "DryOrStipulatedStockpile"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-01-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Book closing = 52,000 + 40,000 - 38,500 - 3,000 = 50,500 st.
+Survey = 35,400 yd3 * 1.40 st/yd3 (7/5) = 49,560 st. Variance = 49,560 - 50,500 = -940 st (-940/50,500 = -1.86%).
+Density noise band (+/-3%): 49,560 * [97/100, 103/100] = [240366/5, 255234/5] = [48,073.20, 51,046.80] st. Book 50,500 st lies inside noise.
+Exact chain from KAT-AGG-02 #57 RSV unit cost 22000/1653 USD/st:
+  -940 * 22000/1653 = -20,680,000/1653 = -$12,510.5868... -> -$12,510.59 (-1,251,059 cents).
+Rounded KAT-AGG-02 lot cost chain: (532,365.40 / 40,000) * -940 = -$12,510.5869 -> -$12,510.59 (-1,251,059 cents).
+Literal standalone chain at $13.309/st (13309/1000): -940 * 13309/1000 = -625,523/50 = -$12,510.46 (-1,251,046 cents). Early-rounding gap = -$0.13 (-13 cents).
+G-ACCT-1 SurveyPostingGate (ADJ-E1-29 supersedes R4 D-3): zero automatic plug or named loss from in-noise variance; posting without SurveyPostingBasis refuses FQUARRY-REF-853 (exit 3).
+Positive control: separately supported physical correction (-250 st, SurveyPostingBasis::SupportedCorrection) posts -250 * 22000/1653 = -5,500,000/1653 = -$3,327.28 (-332,728 cents)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-04)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.4, §17.6 (G-ACCT-1, FQUARRY-REF-853)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:858-862 (R4 §3.10; D-3 superseded by ADJ-E1-29)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 04)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§1 row 9, §2.2 item 5)",
+    "ADJ-X7-4",
+    "ADJ-X7-9",
+    "ADJ-E1-29",
+]
+
+[inputs]
+opening_st = "52000"
+production_st = "40000"
+shipments_st = "38500"
+internal_use_st = "3000"
+survey_volume_yd3 = "35400"
+density_st_per_yd3 = { num = "7", den = "5" }
+density_uncertainty_ratio = { num = "3", den = "100" }
+exact_rate_usd_per_st = { num = "22000", den = "1653" }
+kat02_lot_cost_cents = "53236540"
+kat02_lot_qty_st = "40000"
+literal_rate_usd_per_st = { num = "13309", den = "1000" }
+supported_correction_qty_st = "-250"
+supported_correction_ref = "phys-corr-scale-ticket-dup-2026-01"
+
+[expected]
+book_close_st = "50500"
+survey_st = "49560"
+variance_st = "-940"
+noise_band_low_st = { num = "240366", den = "5" }
+noise_band_high_st = { num = "255234", den = "5" }
+inside_noise_band = true
+exact_unrounded_usd = { num = "-20680000", den = "1653" }
+exact_adjustment_cents = "-1251059"
+lot_cost_adjustment_cents = "-1251059"
+literal_adjustment_cents = "-1251046"
+early_rounding_gap_cents = "-13"
+auto_plug_cents = "0"
+supported_correction_cents = "-332728"
+
+[[negative_controls]]
+control_id = "kat-agg-04-plug"
+description = "Posting the -940 st in-noise survey variance without an approved SurveyPostingBasis must refuse FQUARRY-REF-853 (exit 3)"
+expected_refusal = "FQUARRY-REF-853"
+expected_exit = 3
+variance_st = "-940"

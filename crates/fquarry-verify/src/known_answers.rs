@@ -1,8 +1,10 @@
-//! Deterministic known-answer comparison and the BD-013 registered toy gate (`known_answers`, §40.5, §41.2).
+//! Deterministic known-answer comparison, the BD-013 registered toy gate, and the
+//! BD-021.01 `GATE-ACCT-01` M0 battery (`known_answers`, §25.8, §40.5, §41.2).
 //!
-//! Expected digests for the toy gate are derived independently outside producer code
-//! (see `tests/fixtures/README.md` and `tests/fixtures/toy_gate_known_answers.json`).
-//! BD-021 later populates the domain KA-AGG / KAT-AGG batteries in this module.
+//! Expected digests for the toy gate and `GATE-ACCT-01` are derived independently outside
+//! producer code (ADR-VERIFY-04).
+
+pub mod acct;
 
 use std::collections::BTreeMap;
 

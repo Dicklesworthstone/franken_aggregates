@@ -2355,6 +2355,7 @@ fn scan_generated_files(
 fn is_generated_source_path(rel_posix: &str, file_name: &str) -> bool {
     rel_posix.starts_with("generated/")
         || rel_posix.contains("/generated/")
+        || file_name == "generated.rs"
         || file_name.starts_with("generated_") && file_name.ends_with(".rs")
         || file_name.ends_with("_generated.rs")
 }
@@ -2566,34 +2567,138 @@ fn check_routes_and_remedies(
 
     if refusals_path.exists() {
         match fs::read_to_string(&refusals_path) {
-            Ok(text) => match toml::from_str::<RefusalsRegistryFixture>(&text) {
-                Ok(reg) => {
-                    for entry in &reg.refusals {
-                        if entry.exit == 1 {
-                            violations.push(ScopeViolation::new(
-                                ViolationKind::UnparseableRefusalRemedy,
-                                format!("refusal `{}` uses forbidden exit code 1", entry.code),
-                            ));
+            Ok(text) => {
+                let is_versioned_refusals = toml::from_str::<toml::Value>(&text)
+                    .ok()
+                    .and_then(|v| v.as_table().map(|t| t.contains_key("schema_version")))
+                    .unwrap_or(false);
+                if is_versioned_refusals {
+                    let active_milestone_scope =
+                        to_scope_milestone(scope.map(|s| s.milestone).unwrap_or(Milestone::M0));
+                    match crate::gen_refusals::parse_and_validate_refusals_registry(&text) {
+                        Ok(validated) => {
+                            for item in &validated.sorted_rows {
+                                let row = &item.row;
+                                let route_bound_and_wired = active_verbs
+                                    .contains_key(row.remedy_route.as_str())
+                                    && row.remedy_min_milestone <= active_milestone_scope;
+                                let effective_remedy = if route_bound_and_wired {
+                                    row.remedy.as_str()
+                                } else {
+                                    // INV-SURF-11: before a home-section route is bound/wired in the
+                                    // active verb table, the emitted recovery falls back to the M0
+                                    // `robot-docs.refusal` route (`row.docs`). Still check that the
+                                    // stored home-section template tokenizes cleanly.
+                                    if let Err(reason) = tokenize_remedy_command(&row.remedy) {
+                                        violations.push(ScopeViolation::new(
+                                            ViolationKind::UnparseableRefusalRemedy,
+                                            format!(
+                                                "refusal `{}` stored remedy `{}` failed tokenization: {reason}",
+                                                row.code, row.remedy
+                                            ),
+                                        ));
+                                    }
+                                    row.docs.as_str()
+                                };
+
+                                if let Err(reason) =
+                                    parse_and_validate_remedy(effective_remedy, &active_verbs)
+                                {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::UnparseableRefusalRemedy,
+                                        format!(
+                                            "refusal `{}` remedy `{effective_remedy}` failed validation: {reason}",
+                                            row.code
+                                        ),
+                                    ));
+                                } else {
+                                    parsed_remedies
+                                        .insert(row.code.clone(), effective_remedy.to_owned());
+                                }
+                            }
+
+                            // Verify `crates/fquarry-core/src/refusal/generated.rs` matches
+                            // `xtask gen-refusals` byte-for-byte whenever present in the tree.
+                            let generated_rel = crate::gen_refusals::DEFAULT_GENERATED_REFUSALS_REL;
+                            let generated_path = root.join(generated_rel);
+                            if generated_path.exists() {
+                                let expected_src =
+                                    crate::gen_refusals::generate_refusals_module_source(
+                                        &validated,
+                                    );
+                                match fs::read(&generated_path) {
+                                    Ok(actual_bytes) => {
+                                        if actual_bytes != expected_src.as_bytes() {
+                                            let expected_digest =
+                                                Digest::of_bytes(expected_src.as_bytes());
+                                            let actual_digest = Digest::of_bytes(&actual_bytes);
+                                            violations.push(ScopeViolation::new(
+                                                ViolationKind::MutatedUntrackedGeneratedSource,
+                                                format!(
+                                                    "generated refusal module `{generated_rel}` drifted from `xtask gen-refusals` output (expected {expected_digest}, found {actual_digest})"
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        violations.push(ScopeViolation::new(
+                                            ViolationKind::MutatedUntrackedGeneratedSource,
+                                            format!(
+                                                "unreadable generated refusal module `{generated_rel}`: {e}"
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
                         }
-                        if let Err(reason) = parse_and_validate_remedy(&entry.remedy, &active_verbs)
-                        {
-                            violations.push(ScopeViolation::new(
-                                ViolationKind::UnparseableRefusalRemedy,
-                                format!(
-                                    "refusal `{}` remedy `{}` failed validation: {reason}",
-                                    entry.code, entry.remedy
-                                ),
-                            ));
-                        } else {
-                            parsed_remedies.insert(entry.code.clone(), entry.remedy.clone());
+                        Err(errs) => {
+                            for err in errs {
+                                violations.push(ScopeViolation::new(
+                                    ViolationKind::UnparseableRefusalRemedy,
+                                    format!(
+                                        "invalid `registries/refusals.toml` ({:?}): {}",
+                                        err.kind, err.detail
+                                    ),
+                                ));
+                            }
                         }
                     }
+                } else {
+                    match toml::from_str::<RefusalsRegistryFixture>(&text) {
+                        Ok(reg) => {
+                            for entry in &reg.refusals {
+                                if entry.exit == 1 {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::UnparseableRefusalRemedy,
+                                        format!(
+                                            "refusal `{}` uses forbidden exit code 1",
+                                            entry.code
+                                        ),
+                                    ));
+                                }
+                                if let Err(reason) =
+                                    parse_and_validate_remedy(&entry.remedy, &active_verbs)
+                                {
+                                    violations.push(ScopeViolation::new(
+                                        ViolationKind::UnparseableRefusalRemedy,
+                                        format!(
+                                            "refusal `{}` remedy `{}` failed validation: {reason}",
+                                            entry.code, entry.remedy
+                                        ),
+                                    ));
+                                } else {
+                                    parsed_remedies
+                                        .insert(entry.code.clone(), entry.remedy.clone());
+                                }
+                            }
+                        }
+                        Err(e) => violations.push(ScopeViolation::new(
+                            ViolationKind::UnparseableRefusalRemedy,
+                            format!("invalid `registries/refusals.toml`: {e}"),
+                        )),
+                    }
                 }
-                Err(e) => violations.push(ScopeViolation::new(
-                    ViolationKind::UnparseableRefusalRemedy,
-                    format!("invalid `registries/refusals.toml`: {e}"),
-                )),
-            },
+            }
             Err(e) => violations.push(ScopeViolation::new(
                 ViolationKind::UnparseableRefusalRemedy,
                 format!("cannot read `registries/refusals.toml`: {e}"),
@@ -2615,6 +2720,16 @@ fn check_routes_and_remedies(
     };
     let bytes = to_canonical_json_bytes(&snap).unwrap_or_default();
     Digest::of_domain_bytes("fquarry.route_inventory.v1", &bytes)
+}
+
+const fn to_scope_milestone(ms: Milestone) -> fquarry_core::registry::ScopeMilestone {
+    match ms {
+        Milestone::M0 => fquarry_core::registry::ScopeMilestone::M0,
+        Milestone::M1 => fquarry_core::registry::ScopeMilestone::M1,
+        Milestone::M2 => fquarry_core::registry::ScopeMilestone::M2,
+        Milestone::M3 => fquarry_core::registry::ScopeMilestone::M3,
+        Milestone::M4 => fquarry_core::registry::ScopeMilestone::M4,
+    }
 }
 
 /// Strictly parse and validate a refusal remedy CLI string against active admitted verbs.

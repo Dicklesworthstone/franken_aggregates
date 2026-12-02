@@ -26,6 +26,7 @@ use crate::gates::verdict::{
     Ineligibility, ReceiptRef, VerificationReport, VerificationScopeLabel, VerifiedPassProof,
     VerifyFailure,
 };
+use crate::known_answers::acct::rerun_gate_acct_01_v1;
 use crate::known_answers::{blake3_wire_digest, compare_known_answer_outputs, rerun_toy_gate_v1};
 use crate::monitors::{
     WitnessCheckOutcome, check_coverage_witness, check_witness_content_binding,
@@ -364,7 +365,7 @@ pub fn verify_bundle(
     };
     if matches!(
         stage.registered_entrypoint,
-        RegisteredEntryPoint::BuiltinToyGateV1
+        RegisteredEntryPoint::BuiltinToyGateV1 | RegisteredEntryPoint::BuiltinGateAcct01V1
     ) {
         is_synthetic = true;
     }
@@ -1035,6 +1036,9 @@ fn execute_registered_rerun(
 ) -> Result<Vec<OutputDigest>, VerifyFailure> {
     match &stage.registered_entrypoint {
         RegisteredEntryPoint::BuiltinToyGateV1 => rerun_toy_gate_v1(&bundle.inputs, &bundle.argv),
+        RegisteredEntryPoint::BuiltinGateAcct01V1 => {
+            rerun_gate_acct_01_v1(&bundle.inputs, &bundle.argv)
+        }
         RegisteredEntryPoint::ExternalBinary {
             executable_path,
             binary_digest,

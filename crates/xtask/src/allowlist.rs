@@ -57,6 +57,20 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         gate: "GATE-LIC-01",
         kill_criterion: "Retire only if superseded by an admitted verifier-native rider checker with parity receipts.",
     },
+    XtaskCommandSpec {
+        name: "gen-refusals",
+        owner: "WP-02/BD-007",
+        consumer: "BD-007, BD-009, BD-010, BD-019, BD-024, BD-067",
+        gate: "GATE-CORE-01",
+        kill_criterion: "Retire only if superseded by a verified registry compiler producing byte-identical `fquarry-core::refusal::generated` tables with parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "registry-check",
+        owner: "WP-02/BD-007",
+        consumer: "BD-007, BD-024, BD-067, verification-runner",
+        gate: "GATE-CORE-01",
+        kill_criterion: "Retire only if superseded by an admitted verifier-native registry validator enforcing all App. H.1 / App. I controls with parity receipts.",
+    },
 ];
 
 /// Look up a command name in the `xtask` allowlist.

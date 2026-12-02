@@ -1,0 +1,85 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-14"
+step_id = "kat-agg-14"
+title = "Joint issuer rounding on defined metric support (Vulcan FY2025)"
+synthetic = false
+ton_unit = "ReportedTonAsPublished"
+mass_state = "IssuerPublishedShippedTons"
+freight_axis = "FreightAdjustedAsPublished"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:million-printed-0.1M-and-0.01-per-ton-interval"
+period = "FY2025-Vulcan-published"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Vulcan FY2025 printed figures: 226.8M reported tons (eps_T = 0.05M -> [226.75, 226.85]);
+  FA revenue $4,985.4M -> $21.98/t; GP $1,964.8M -> $8.66/t; cash GP $2,568.3M -> $11.33/t (eps = $0.05M, delta = $0.005/t).
+Intersect tonnage interval with [(N - eps)/(p + delta), (N + eps)/(p - delta)] for each measure:
+  FA rev: [4985.35/21.985, 4985.45/21.975] = [997070/4397, 199418/879] = [226.761428..., 226.869170...]
+  GP:     [1964.75/8.665,  1964.85/8.655]  = [392950/1733, 130990/577] = [226.745528..., 227.019064...]
+  CashGP: [2568.25/11.335, 2568.35/11.325] = [513650/2267, 102734/453] = [226.576974..., 226.785872...]
+Joint interval = [997070/4397, 102734/453) under half-even (approx 226.761428 to 226.785872 Mt): FA rev binds below (closed since 4985.4 and 21.98 are even), cash GP binds above (open since 2568.3 and 11.33 are odd).
+Accept 226.784 Mt with cash GP $2,568.34M (2568.34/226.784 = 11.32505 -> $11.33; 4985.4/226.784 = 21.98303 -> $21.98; 1964.8/226.784 = 8.66375 -> $8.66).
+Reject 226.800 Mt even with numerator rounding: max cash GP 2568.35/226.800 = 11.32429 < 11.325 -> $11.32 != $11.33.
+Fixed-numerator diagnostic (eps = 0): [4985.4/21.985, 2568.3/11.325) = [997080/4397, 34244/151) (approx 226.763703 to 226.781457 Mt); 226.77 Mt reproduces all three."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-14)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:919-923 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 14)",
+    "planning/brenner/analyses/X7_agy2_on_B8.md (§1 row 11, §2.2 item 7)",
+    "E471",
+]
+
+[inputs]
+printed_tons_mt = { num = "1134", den = "5" }
+tons_half_step_mt = { num = "1", den = "20" }
+tons_decimal_places = 1
+publisher_rounding = "ADR-CORE-02/half-even"
+accept_tons_mt = { num = "226784", den = "1000" }
+accept_cash_gp_m = { num = "256834", den = "100" }
+reject_tons_mt = { num = "1134", den = "5" }
+fixed_accept_tons_mt = { num = "22677", den = "100" }
+
+[[inputs.metrics]]
+name = "freight_adjusted_revenue"
+printed_numerator_m = { num = "24927", den = "5" }
+numerator_eps_m = { num = "1", den = "20" }
+numerator_decimal_places = 1
+printed_rate_per_ton = { num = "1099", den = "50" }
+rate_delta_per_ton = { num = "1", den = "200" }
+rate_decimal_places = 2
+
+[[inputs.metrics]]
+name = "gross_profit"
+printed_numerator_m = { num = "9824", den = "5" }
+numerator_eps_m = { num = "1", den = "20" }
+numerator_decimal_places = 1
+printed_rate_per_ton = { num = "433", den = "50" }
+rate_delta_per_ton = { num = "1", den = "200" }
+rate_decimal_places = 2
+
+[[inputs.metrics]]
+name = "cash_gross_profit"
+printed_numerator_m = { num = "25683", den = "10" }
+numerator_eps_m = { num = "1", den = "20" }
+numerator_decimal_places = 1
+printed_rate_per_ton = { num = "1133", den = "100" }
+rate_delta_per_ton = { num = "1", den = "200" }
+rate_decimal_places = 2
+
+[expected]
+joint_lower = { num = "997070", den = "4397" }
+joint_lower_inclusive = true
+joint_upper = { num = "102734", den = "453" }
+joint_upper_inclusive = false
+accept_226_784_valid = true
+reject_226_800_valid = false
+diagnostic_fixed_lower = { num = "997080", den = "4397" }
+diagnostic_fixed_upper = { num = "34244", den = "151" }
+diagnostic_fixed_226_77_valid = true
+
+[[negative_controls]]
+control_id = "kat-agg-14-226.800"
+description = "Printed tonnage 226.800 Mt falls outside the joint rounding consistency interval even with numerator rounding and must fail FQUARRY-REF-439 (exit 8)"
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8
+candidate_tons_mt = { num = "1134", den = "5" }

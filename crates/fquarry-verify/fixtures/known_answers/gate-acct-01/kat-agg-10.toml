@@ -1,0 +1,35 @@
+schema = "fquarry.kat_agg.fixture.v1"
+case_id = "KAT-AGG-10"
+step_id = "kat-agg-10"
+title = "Rebate threshold and provision reversal"
+synthetic = true
+ton_unit = "TonUnit::Short"
+mass_state = "ShippedShortTon"
+freight_axis = "FobPlant"
+money_currency = "USD"
+money_minor_scale = 2
+money_basis = "USD:cent:half-even"
+period = "2026-Q1-Q3-hypothetical"
+rounding_policy = "ADR-CORE-02/half-even"
+derivation = """Terms: $16.00/st list with 3% (3/100) retrospective rebate at >= 100,000 st/yr.
+Q1: 30,000 st grosses 30,000 * $16.00 = $480,000.00. Most likely outcome is threshold met -> rebate liability = 480,000 * 3/100 = $14,400.00; net revenue = $465,600.00.
+Q3 cumulative catch-up reversal: 70,000 st provisioned cumulatively at $16.00/st and 3% = $33,600.00; when qualifying estimate falls below threshold (to 0), reverse -$33,600.00 (-3,360,000 cents) as a dated cumulative catch-up."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §25.8 (KAT-AGG-10)",
+    "planning/research/R4_franken_accounting_and_aggregates_pack.md:898-901 (R4 §3.10)",
+    "planning/brenner/analyses/B8_money_capital_reserves.md:118 (B8 §3.4 row 10)",
+]
+
+[inputs]
+list_price_cents_per_st = "1600"
+rebate_rate = { num = "3", den = "100" }
+threshold_tons_st = "100000"
+q1_tons_st = "30000"
+q3_cumulative_tons_st = "70000"
+customer_project_id = "CUST-KAT10-REBATE-01"
+
+[expected]
+q1_gross_cents = "48000000"
+q1_rebate_liability_cents = "1440000"
+q1_revenue_cents = "46560000"
+q3_cumulative_reversal_cents = "-3360000"

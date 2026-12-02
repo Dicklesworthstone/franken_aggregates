@@ -138,6 +138,27 @@ row_class = "Required"
 fallback = "Audited pure-Rust BLAKE3 implementation over the same §40.3 JCS preimage bytes"
 
 [[records]]
+consumer = "fquarry-core"
+posture = "Consume"
+closure = "main"
+source_digest = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
+licence_digest = "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2"
+use_scope = "fquarry-core::registry strict TOML loader (toml =0.8.23; BD-007, plan §35, App. H.1)"
+call_site = "crates/fquarry-core/src/registry.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#toml"
+commit_or_version = "=0.8.23"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Owned strict std-only TOML 1.0 loader in fquarry-core::registry over the same RegistryCutRef JCS contract"
+
+[[records]]
 consumer = "xtask"
 posture = "Consume"
 closure = "main"
