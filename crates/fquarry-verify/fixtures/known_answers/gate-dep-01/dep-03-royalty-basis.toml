@@ -1,0 +1,56 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-03"
+step_id = "dep-03-royalty-basis"
+case_kind = "royalty_basis"
+title = "Matched royalty basis control and stripping shipment-denominator diagnostic (Vulcan FY2025)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.1, §14.4, §14.5; E468, E478, E659-E660; ADJ-E1-12; G-DEP-2"
+derivation = """
+Vulcan FY2025 10-K perimeter (E468, E478, E660):
+- Royalties = $128.6M (643/5 $M) over 226.8 Mst (1134/5 Mst) shipped:
+  exact rate = (643/5) / (1134/5) = 643/1134 USD/shipped st (0.5670194..., half-even 3dp display $0.567/shipped st).
+- Preserved rounded sensitivities from $0.567 (567/1000) at matched royalty-bearing flow share s:
+  s = 1/5 (0.20): (567/1000) / (1/5) = 567/200 = $2.835/st (exact diagnostic 643/1134 / (1/5) = 3215/1134).
+  s = 3/5 (0.60): (567/1000) / (3/5) = 189/200 = $0.945/st (exact diagnostic 643/1134 / (3/5) = 3215/3402).
+- Stripping companion diagnostic: $124.6M (623/5 $M) / 226.8 Mst (1134/5 Mst) = 623/1134 = 89/162 USD/shipped st (0.5493827..., display $0.549/shipped st).
+  Labelled shipment_denominator_diagnostic = true and is_unit_production_cost = false.
+- Negative control: substituting 37% (37/100) leased reserve share (bank-stock measure, E659-E660) for matched flow share s refuses with FQUARRY-REF-804 (exit 3).
+"""
+
+[inputs]
+contract_scope = ["parcel-right:vmc-fy2025-perimeter"]
+period_start_utc = "2025-01-01T00:00:00Z"
+period_end_utc = "2026-01-01T00:00:00Z"
+shipments_claim_id = "claim:vmc-fy2025-shipments-226p8-mst"
+royalty_bearing_shipments_claim_id = "claim:vmc-fy2025-royalty-bearing-shipments-matched"
+cash_basis_ref = "royalty-terms:vmc-fy2025-note12-accrual-cash"
+denominator_kind = "MatchedShippedFlow"
+royalties_usd_m = '{"num":"643","den":"5"}'
+shipments_mst = '{"num":"1134","den":"5"}'
+stripping_usd_m = '{"num":"623","den":"5"}'
+sensitivity_share_low = '{"num":"1","den":"5"}'
+sensitivity_share_high = '{"num":"3","den":"5"}'
+mutated_leased_reserve_share = '{"num":"37","den":"100"}'
+
+[expected]
+exact_royalty_rate_usd_per_st = '{"num":"643","den":"1134"}'
+headline_rounded_rate_usd_per_st = '{"num":"567","den":"1000"}'
+headline_display_usd_per_st = "0.567"
+rounded_sensitivity_s20_usd_per_st = '{"num":"567","den":"200"}'
+rounded_sensitivity_s20_display = "2.835"
+rounded_sensitivity_s60_usd_per_st = '{"num":"189","den":"200"}'
+rounded_sensitivity_s60_display = "0.945"
+exact_sensitivity_s20_diagnostic = '{"num":"3215","den":"1134"}'
+exact_sensitivity_s60_diagnostic = '{"num":"3215","den":"3402"}'
+stripping_diagnostic_usd_per_st = '{"num":"89","den":"162"}'
+stripping_display_usd_per_st = "0.549"
+stripping_is_shipment_denominator_diagnostic = true
+stripping_is_unit_production_cost = false
+
+[[negative_controls]]
+control_id = "neg-04-royalty-37pct-reserve-share"
+mutation = "substitute_leased_reserve_stock_share"
+expected_refusal_code = "FQUARRY-REF-804"
+expected_exit_code = 3
+anchor = "§14.1, §14.6, §14.8, E659-E660, G-DEP-2"
+rationale = "Substituting 37% leased reserve stock share for matched royalty-bearing shipped flow share refuses with FQUARRY-REF-804 (exit 3)."

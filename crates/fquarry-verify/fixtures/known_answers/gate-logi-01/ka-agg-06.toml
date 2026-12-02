@@ -1,0 +1,111 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-06"
+step_id = "ka-agg-06"
+kind = "ka_agg_06_base"
+title = "Rail-yard landed cost vs remote direct truck vs local quarry on payable short-ton basis"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "PerPayableShortTon"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 337
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """Synthetic decision fixture re-derived from DR1:337 on explicit payable short-ton (st) delivered basis (§22.8 :6278-6283, ADJ-X2-3):
+- Rail to yard components ($/payable st): origin gate 12/1 ($12.00) + origin handling 6/5 ($1.20) + rail line-haul 8/1 ($8.00) + terminal 16/5 ($3.20) + final truck 6/1 ($6.00) = 152/5 = $30.40/st (3040 cents/st).
+- Remote direct truck ($/payable st): origin gate 12/1 ($12.00) + truck haul 23/1 ($23.00) = 35/1 = $35.00/st (3500 cents/st).
+- Local quarry delivered ($/payable st): 28/1 = $28.00/st (2800 cents/st).
+- Rail advantage over remote truck: 35/1 - 152/5 = 23/5 = $4.60/st (460 cents/st).
+- Local advantage over rail: 152/5 - 28/1 = 12/5 = $2.40/st (240 cents/st).
+- Ranking: local ($28.00/st) < rail ($30.40/st) < remote_truck ($35.00/st).
+- Input-identity control (ADJ-X2-3): B5:134 decomposition $14.50 + $10.50 + $3.00 + $2.40/st also sums to $30.40/st but is NOT DR1:337's component list and must fail the inputs-digest check (exit 8)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, KA-AGG-06, lines 6274-6283)",
+    "deep-research-results-chatgpt.md:337 (DR1 source cut, synthetic re-derivation)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md:69-71 (ADJ-X2-3)",
+    "planning/brenner/analyses/B5_wedge_data_premortem.md:134 (input-identity negative control)",
+]
+
+[[rail_components]]
+name = "origin_gate"
+amount_usd_per_st = "12/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[rail_components]]
+name = "origin_handling"
+amount_usd_per_st = "6/5"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[rail_components]]
+name = "rail_line_haul"
+amount_usd_per_st = "8/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[rail_components]]
+name = "terminal"
+amount_usd_per_st = "16/5"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[rail_components]]
+name = "final_truck"
+amount_usd_per_st = "6/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[remote_truck_components]]
+name = "origin_gate"
+amount_usd_per_st = "12/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[remote_truck_components]]
+name = "truck_haul"
+amount_usd_per_st = "23/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[[local_components]]
+name = "local_delivered"
+amount_usd_per_st = "28/1"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+
+[expected]
+rail_landed_exact = "152/5"
+rail_landed_cents = "3040"
+rail_landed_display = "30.40"
+remote_truck_exact = "35/1"
+remote_truck_cents = "3500"
+remote_truck_display = "35.00"
+local_exact = "28/1"
+local_cents = "2800"
+local_display = "28.00"
+rail_over_remote_truck_exact = "23/5"
+rail_over_remote_truck_cents = "460"
+rail_over_remote_truck_display = "4.60"
+local_over_rail_exact = "12/5"
+local_over_rail_cents = "240"
+local_over_rail_display = "2.40"
+ranking = ["local", "rail", "remote_truck"]
+
+[[negative_controls]]
+control_id = "mutation-b5-input-swap"
+description = "B5:134 component list ($14.50 + $10.50 + $3.00 + $2.40 = $30.40/st) matches printed total but differs from DR1:337 inputs and must fail inputs-digest check (exit 8)"
+b5_components = ["29/2", "21/2", "3/1", "12/5"]
+expected_refusal = "FQUARRY-REF-439"
+expected_exit = 8

@@ -1,0 +1,54 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F07"
+step_id = "f07-shortage"
+plan_name = "shortage"
+b4_synonym = "lost demand"
+kind = "shortage"
+source_anchor = "DESIGN mutation of F03 (B4 §3.1 lines 72-74) with B cap <= 20; plan §22.4 demand-cell balance (lines 6180-6184); BD-021.13 fq-rmp"
+derivation = "80 dry st requested; quarry A <= 50 dry st at $20/st (2000 c/st), quarry B <= 20 dry st at $23/st (2300 c/st), outside supply = 0. Exhaustive integer enumeration maximizes fulfillment (70 dry st) at minimum cost: A = 50, B = 20, objective = 50*2000 + 20*2300 = 146000 c ($1,460), U = L = 146000 c, g = 0/1. Demand-cell balance holds exactly: fulfilled 70 + outside 0 + shortage 10 = requested 80. Any result reporting fulfilled 80 or dropping requested to 70 to hide shortage fails FQUARRY-REF-435 exit 8."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 80
+outside_supply_dry_st = 0
+
+[[inputs.arcs]]
+id = "A->C"
+from = "A"
+to = "C"
+capacity = 50
+unit_cost_cents = 2000
+
+[[inputs.arcs]]
+id = "B->C"
+from = "B"
+to = "C"
+capacity = 20
+unit_cost_cents = 2300
+
+[expected]
+status = "OptimalWithShortage"
+objective_cents = "146000"
+upper_bound_cents = "146000"
+lower_bound_cents = "146000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+fulfilled_dry_st = 70
+outside_dry_st = 0
+shortage_dry_st = 10
+requested_dry_st = 80
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "A->C"
+flow = 50
+
+[[expected.flows]]
+arc_id = "B->C"
+flow = 20

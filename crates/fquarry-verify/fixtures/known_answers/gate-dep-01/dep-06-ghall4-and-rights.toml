@@ -1,0 +1,111 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-06"
+step_id = "dep-06-ghall4-and-rights"
+case_kind = "ghall4_and_rights"
+title = "G-HALL-4-AGG S-K 1300 reserve guard, rights/setback hard masks, and independent bank/custody closure"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.5, §14.6, G-HALL-4-AGG, INV-DEP-1, INV-DEP-3"
+derivation = """
+Positive control verifies all 5 G-HALL-4-AGG requirements simultaneously:
+1. Specification basis per product category present (`coarse_dot_57` -> `ASTM C33 / AASHTO M 43`, edition `2023`).
+2. FY-end ReservePriceBasis present (`2025-12-31`, $18.00/st = 18/1 USD/st, 1800 cents, `FobPlant`).
+3. Owned-vs-leased split present and exact: 63,000,000 owned + 37,000,000 leased = 100,000,000 bank dry st.
+4. 10% individual-property materiality check present: property share 3/25 (12%) >= 1/10 (10%) -> individual disclosure required and satisfied.
+5. Non-claim guard: S-K 1300 reserve disclosure flag remains false (NONGOAL-6).
+Rights & permit hard masks: inside permit envelope, planned depth 180 ft <= 240 ft max, setback distance 150 ft >= 100 ft statutory minimum, advance day 20260601 <= lease expiry day 20351231.
+Independent bank debit and §17 custody credit closure across 3 advances:
+4,000 + 3,500 + 2,500 = 10,000 dry st = 20,000,000 lb quanta (sum bank debits == sum custody credits on separate ledgers).
+All 7 G-HALL-4-AGG and rights/setback negative controls verify FQUARRY-REF-111 (exit 3) and FQUARRY-REF-801 (exit 3).
+"""
+
+[inputs]
+property_id = "site:synthetic-limestone-01"
+basis = "InSituBankDry"
+spec_product_category = "coarse_dot_57"
+spec_method_id = "ASTM C33 / AASHTO M 43"
+spec_edition = "2023"
+fy_end_date = "2025-12-31"
+fy_end_price_usd_per_st = '{"num":"18","den":"1"}'
+fy_end_price_cents = 1800
+fy_end_freight_basis = "FobPlant"
+owned_bank_dry_st = '{"num":"63000000","den":"1"}'
+leased_bank_dry_st = '{"num":"37000000","den":"1"}'
+total_bank_dry_st = '{"num":"100000000","den":"1"}'
+property_share_of_total = '{"num":"3","den":"25"}'
+materiality_threshold = '{"num":"1","den":"10"}'
+individual_property_disclosed = true
+sk1300_disclosure_asserted = false
+permit_envelope_ok = true
+planned_depth_ft = 180
+max_permitted_depth_ft = 240
+setback_distance_ft = 150
+min_statutory_setback_ft = 100
+advance_date_yyyymmdd = 20260601
+lease_expiry_yyyymmdd = 20351231
+custody_quantum_st = '{"num":"1","den":"2000"}'
+advances_dry_st = ['{"num":"4000","den":"1"}', '{"num":"3500","den":"1"}', '{"num":"2500","den":"1"}']
+
+[expected]
+ghall4_passed = true
+rights_masks_passed = true
+individual_disclosure_required = true
+total_bank_debit_dry_st = '{"num":"10000","den":"1"}'
+total_bank_debit_quanta = 20000000
+total_custody_credit_quanta = 20000000
+independent_custody_closed = true
+
+[[negative_controls]]
+control_id = "neg-05-ghall4-missing-price-basis"
+mutation = "omit_fy_end_price_basis"
+expected_refusal_code = "FQUARRY-REF-111"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, G-HALL-4-AGG"
+rationale = "Missing FY-end ReservePriceBasis (with freight basis) refuses with FQUARRY-REF-111 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-06-ghall4-missing-spec-basis"
+mutation = "omit_spec_basis"
+expected_refusal_code = "FQUARRY-REF-111"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, G-HALL-4-AGG"
+rationale = "Missing specification basis per product category refuses with FQUARRY-REF-111 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-07-ghall4-missing-tenure-split"
+mutation = "omit_owned_vs_leased_split"
+expected_refusal_code = "FQUARRY-REF-111"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, G-HALL-4-AGG"
+rationale = "Missing owned-vs-leased tenure split refuses with FQUARRY-REF-111 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-08-ghall4-missing-materiality-10pct"
+mutation = "omit_materiality_10pct_check"
+expected_refusal_code = "FQUARRY-REF-111"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, G-HALL-4-AGG"
+rationale = "Missing 10% individual-property materiality check refuses with FQUARRY-REF-111 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-09-ghall4-reserve-disclosure-claim-true"
+mutation = "assert_sk1300_reserve_disclosure"
+expected_refusal_code = "FQUARRY-REF-111"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, G-HALL-4-AGG, NONGOAL-6"
+rationale = "Asserting an S-K 1300 reserve disclosure claim refuses with FQUARRY-REF-111 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-10-setback-crossing"
+mutation = "cross_statutory_setback"
+expected_refusal_code = "FQUARRY-REF-801"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, INV-DEP-3"
+rationale = "Extraction advance crossing statutory setback refuses with FQUARRY-REF-801 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-11-expired-lease"
+mutation = "advance_on_expired_lease"
+expected_refusal_code = "FQUARRY-REF-801"
+expected_exit_code = 3
+anchor = "§14.5, §14.6, §14.8, INV-DEP-3"
+rationale = "Extraction advance after lease expiry refuses with FQUARRY-REF-801 (exit 3)."

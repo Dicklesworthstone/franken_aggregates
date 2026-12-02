@@ -1,0 +1,90 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-01"
+step_id = "dep-01-legacy-scenario"
+case_kind = "legacy_scenario"
+title = "Legacy scenario arithmetic: AdditiveSequential vs Multiplicative bridge (DR1:89, B5 Test 4)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.4, ADR-DEP-02, ADJ-E1-11; DR1:83-89; B5 Test 4; B8 §3.4; E279-E280"
+derivation = """
+100,000,000 bank yd3 * (51/20 st/yd3) = 255,000,000 dry st = 255/1 Mst gross in-place.
+Loss fractions: 1/10 (10%), 2/25 (8%), 1/20 (5%), 1/25 (4%), 3/100 (3%); sum = 3/10 (30%).
+BridgeFormula::AdditiveSequential = 255 * (1 - 3/10) = 255 * 7/10 = 357/2 = 178.50 Mst (178,500,000 dry st).
+BridgeFormula::Multiplicative share = (9/10)*(23/25)*(19/20)*(24/25)*(97/100) = 1144503/1562500 = 0.73248192 (display 73.25%).
+BridgeFormula::Multiplicative remaining = 255 * 1144503/1562500 = 58369653/312500 = 186.7828896 Mst (display 186.78 Mst; 933914448/5 dry st).
+Gap (Multiplicative - AdditiveSequential) = 58369653/312500 - 357/2 = 2588403/312500 = 8.2828896 Mst (display 8.28 Mst).
+Both results are scenario_diagnostic = true and populates_layers_5_to_7 = false (ADR-DEP-02).
+"""
+
+[inputs]
+volume_bank_yd3 = '{"num":"100000000","den":"1"}'
+bank_density_st_per_yd3 = '{"num":"51","den":"20"}'
+mass_unit_scale = "Mst"
+basis = "InSituBankDry"
+source_layer = "GeologicalResource"
+
+[[inputs.masks]]
+mask_id = "mask-setback-10"
+loss_fraction = '{"num":"1","den":"10"}'
+basis = "InSituBankDry"
+
+[[inputs.masks]]
+mask_id = "mask-pitwall-8"
+loss_fraction = '{"num":"2","den":"25"}'
+basis = "InSituBankDry"
+
+[[inputs.masks]]
+mask_id = "mask-overburden-5"
+loss_fraction = '{"num":"1","den":"20"}'
+basis = "InSituBankDry"
+
+[[inputs.masks]]
+mask_id = "mask-crushing-4"
+loss_fraction = '{"num":"1","den":"25"}'
+basis = "InSituBankDry"
+
+[[inputs.masks]]
+mask_id = "mask-screening-3"
+loss_fraction = '{"num":"3","den":"100"}'
+basis = "InSituBankDry"
+
+[expected]
+gross_in_place_mst = '{"num":"255","den":"1"}'
+gross_in_place_dry_st = '{"num":"255000000","den":"1"}'
+additive_sum_losses = '{"num":"3","den":"10"}'
+additive_remaining_mst = '{"num":"357","den":"2"}'
+additive_remaining_dry_st = '{"num":"178500000","den":"1"}'
+additive_display_mst = "178.50"
+multiplicative_share = '{"num":"1144503","den":"1562500"}'
+multiplicative_share_display_pct = "73.25%"
+multiplicative_remaining_mst = '{"num":"58369653","den":"312500"}'
+multiplicative_remaining_dry_st = '{"num":"933914448","den":"5"}'
+multiplicative_display_mst = "186.78"
+gap_mst = '{"num":"2588403","den":"312500"}'
+gap_dry_st = '{"num":"41414448","den":"5"}'
+gap_display_mst = "8.28"
+scenario_diagnostic = true
+populates_layers_5_to_7 = false
+
+[[negative_controls]]
+control_id = "neg-01-missing-formula"
+mutation = "omit_bridge_formula"
+expected_refusal_code = "FQUARRY-REF-110"
+expected_exit_code = 3
+anchor = "§14.6, §14.8, ADR-DEP-02"
+rationale = "Omitting BridgeFormula refuses fail-closed with FQUARRY-REF-110 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-02-reapplied-mask"
+mutation = "reapply_consumed_mask"
+expected_refusal_code = "FQUARRY-REF-110"
+expected_exit_code = 3
+anchor = "§14.6, §14.8, INV-DEP-1"
+rationale = "Reapplying an already consumed mask_id (double cut) refuses with FQUARRY-REF-110 (exit 3)."
+
+[[negative_controls]]
+control_id = "neg-03-mixed-layer-basis"
+mutation = "mix_layer_basis"
+expected_refusal_code = "FQUARRY-REF-110"
+expected_exit_code = 3
+anchor = "§14.4, §14.6, §14.8, INV-DEP-1"
+rationale = "Mixing InSituBankDry and SaleableDry masks in one bridge refuses with FQUARRY-REF-110 (exit 3)."

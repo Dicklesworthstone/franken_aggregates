@@ -28,7 +28,10 @@ use crate::gates::verdict::{
 };
 use crate::known_answers::acct::rerun_gate_acct_01_v1;
 use crate::known_answers::cap::rerun_gate_cap_01_v1;
+use crate::known_answers::dep::rerun_gate_dep_01_v1;
 use crate::known_answers::haul::rerun_gate_haul_01_v1;
+use crate::known_answers::logi::rerun_gate_logi_01_v1;
+use crate::known_answers::logi_int::rerun_gate_logi_02_v1;
 use crate::known_answers::{blake3_wire_digest, compare_known_answer_outputs, rerun_toy_gate_v1};
 use crate::monitors::{
     WitnessCheckOutcome, check_coverage_witness, check_witness_content_binding,
@@ -370,7 +373,10 @@ pub fn verify_bundle(
         RegisteredEntryPoint::BuiltinToyGateV1
             | RegisteredEntryPoint::BuiltinGateAcct01V1
             | RegisteredEntryPoint::BuiltinGateCap01V1
+            | RegisteredEntryPoint::BuiltinGateDep01V1
             | RegisteredEntryPoint::BuiltinGateHaul01V1
+            | RegisteredEntryPoint::BuiltinGateLogi01V1
+            | RegisteredEntryPoint::BuiltinGateLogi02V1
     ) {
         is_synthetic = true;
     }
@@ -1047,8 +1053,17 @@ fn execute_registered_rerun(
         RegisteredEntryPoint::BuiltinGateCap01V1 => {
             rerun_gate_cap_01_v1(&bundle.inputs, &bundle.argv)
         }
+        RegisteredEntryPoint::BuiltinGateDep01V1 => {
+            rerun_gate_dep_01_v1(&bundle.inputs, &bundle.argv)
+        }
         RegisteredEntryPoint::BuiltinGateHaul01V1 => {
             rerun_gate_haul_01_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateLogi01V1 => {
+            rerun_gate_logi_01_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateLogi02V1 => {
+            rerun_gate_logi_02_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::ExternalBinary {
             executable_path,

@@ -1,0 +1,53 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F09"
+step_id = "f09-objective"
+plan_name = "objective"
+b4_synonym = "bounded cash"
+kind = "objective"
+source_anchor = "Plan §22.8 lines 6329-6331 ($5/st and $8/st lanes for 100 dry st); ADJ-X4-2; B4 §6.8; BD-021.13 fq-rmp"
+derivation = "100 dry st target over admissible $5/st (500 c/st, cap 100) and $8/st (800 c/st, cap 100) lanes. Exhaustive integer optimum is 100 st on $5 lane: U = 50000 c ($500), valid full-graph L = 50000 c, g = 0/1. A subset-only $800 lower bound (80000 c) derived on the $8 lane alone exceeds feasible $500 and is refused as a valid lower bound (FQUARRY-REF-435 exit 8). The $800 schedule (100 st on $8 lane) is verified feasible separately; against valid L = 50000 c, its gap is g = 30000/80000 = 3/8 (> 10^-4), so whole-graph optimality is withheld."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 100
+invalid_subset_lower_bound_cents = "80000"
+alt_schedule_cost_cents = "80000"
+alt_schedule_expected_gap_num = "3"
+alt_schedule_expected_gap_den = "8"
+
+[[inputs.arcs]]
+id = "lane-5usd"
+from = "S"
+to = "D"
+capacity = 100
+unit_cost_cents = 500
+
+[[inputs.arcs]]
+id = "lane-8usd"
+from = "S"
+to = "D"
+capacity = 100
+unit_cost_cents = 800
+
+[expected]
+status = "Optimal"
+objective_cents = "50000"
+upper_bound_cents = "50000"
+lower_bound_cents = "50000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "lane-5usd"
+flow = 100
+
+[[expected.flows]]
+arc_id = "lane-8usd"
+flow = 0

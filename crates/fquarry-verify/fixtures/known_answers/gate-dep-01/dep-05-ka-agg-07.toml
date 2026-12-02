@@ -1,0 +1,64 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-05"
+step_id = "dep-05-ka-agg-07"
+case_kind = "ka_agg_07"
+title = "KA-AGG-07 quarry deepening pre-discount burden and exact recoverable-tonnage response (DR1:338)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.1, DR1:338, ADJ-X2-3, KA-AGG-07"
+derivation = """
+Incremental operating cost (haul/pumping): $11.50/st (23/2) - $9.00/st (9/1) = $2.50/st (5/2 USD/st, 250 cents).
+Development capital burden: $25,000,000 / 20,000,000 dry st = $25M / 20 Mst = $1.25/st (5/4 USD/st, 125 cents).
+Total pre-discount burden = 5/2 + 5/4 = 15/4 = $3.75/st (375 cents).
+Exact recoverable-tonnage response burden(R) = 5/2 + 25/R USD/st (R in Mst; invariant under st <-> Mst rescaling):
+- R = 10 Mst (10,000,000 st): 5/2 + 25/10 = 5/1 = $5.00/st (500 cents).
+- R = 16 Mst (16,000,000 st): 5/2 + 25/16 = 65/16 = $4.0625/st (half-even 406 cents).
+- R = 25 Mst (25,000,000 st): 5/2 + 25/25 = 7/2 = $3.50/st (350 cents).
+- R = 40 Mst (40,000,000 st): 5/2 + 25/40 = 25/8 = $3.125/st (half-even 312 cents).
+"""
+
+[inputs]
+base_haul_pumping_usd_per_st = '{"num":"9","den":"1"}'
+base_haul_pumping_cents = 900
+deepened_haul_pumping_usd_per_st = '{"num":"23","den":"2"}'
+deepened_haul_pumping_cents = 1150
+development_capex_usd = '{"num":"25000000","den":"1"}'
+development_capex_cents = 2500000000
+recoverable_tonnage_st = '{"num":"20000000","den":"1"}'
+recoverable_tonnage_mst = '{"num":"20","den":"1"}'
+tonnage_basis = "RecoverableFeedDry"
+currency = "USD"
+freight_basis = "FobPlant"
+
+[expected]
+incremental_operating_usd_per_st = '{"num":"5","den":"2"}'
+incremental_operating_cents = 250
+development_unit_burden_usd_per_st = '{"num":"5","den":"4"}'
+development_unit_burden_cents = 125
+total_pre_discount_burden_usd_per_st = '{"num":"15","den":"4"}'
+total_pre_discount_burden_display = "3.75"
+total_pre_discount_burden_cents = 375
+
+[[expected.recoverable_mutations]]
+recoverable_mst = '{"num":"10","den":"1"}'
+recoverable_dry_st = '{"num":"10000000","den":"1"}'
+burden_usd_per_st = '{"num":"5","den":"1"}'
+burden_display_usd_per_st = "5.00"
+burden_cents_half_even = 500
+[[expected.recoverable_mutations]]
+recoverable_mst = '{"num":"16","den":"1"}'
+recoverable_dry_st = '{"num":"16000000","den":"1"}'
+burden_usd_per_st = '{"num":"65","den":"16"}'
+burden_display_usd_per_st = "4.0625"
+burden_cents_half_even = 406
+[[expected.recoverable_mutations]]
+recoverable_mst = '{"num":"25","den":"1"}'
+recoverable_dry_st = '{"num":"25000000","den":"1"}'
+burden_usd_per_st = '{"num":"7","den":"2"}'
+burden_display_usd_per_st = "3.50"
+burden_cents_half_even = 350
+[[expected.recoverable_mutations]]
+recoverable_mst = '{"num":"40","den":"1"}'
+recoverable_dry_st = '{"num":"40000000","den":"1"}'
+burden_usd_per_st = '{"num":"25","den":"8"}'
+burden_display_usd_per_st = "3.125"
+burden_cents_half_even = 312

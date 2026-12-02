@@ -1,0 +1,86 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-02"
+step_id = "dep-02-ka-agg-21"
+case_kind = "ka_agg_21"
+title = "KA-AGG-21 synthetic joint reserve bridge: blend complement, shared demand cap, royalty layer-5 split, rights and schedule binding"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.4, §14.5, ADJ-E1-11, KA-AGG-21, G-DEP-2"
+derivation = """
+1. Blend complement (extensive-law C117 fines, spec band [1/10, 3/20] = [10%, 15%]):
+   - Source A: 50 dry st at 1/20 (5%) < 1/10 -> fails alone (0 dry st).
+   - Source B: 50 dry st at 1/5 (20%) > 3/20 -> fails alone (0 dry st).
+   - Blend A+B: (50*(1/20) + 50*(1/5)) / 100 = (5/2 + 10)/100 = 1/8 = 12.5% in [10%, 15%] -> qualifies 100 dry st.
+   - Removing either complement leaves only one out-of-spec source -> 0 dry st blend yield.
+2. Shared demand cap: one 100 dry st cap; two qualified sites offering 100 dry st each absorb min(200, 100) = 100 dry st total.
+3. Royalty mutation: 100 bank dry st / 100 feed dry st tranche at +$0.50/dry st (1/2 USD/st, 50 cents) incremental margin.
+   - Baseline: margin = +1/2 > 0 -> Layer 5 = 100 dry st, bank = 100 bank dry st.
+   - +$1.00/dry st (1/1 USD/st, 100 cents) royalty increase: margin = 1/2 - 1 = -1/2 (-$0.50/dry st, -50 cents) <= 0 -> Layer 5 = 0 dry st while bank stays 100 bank dry st.
+4. Rights roster on one horizon: 100 opening + 25 acquired (parcel-acq-01) - 15 divested (parcel-div-01) = 110 closing bank dry st, each counted once.
+5. JointReserveProjection.schedule equals §26 FeasibleScheduleRef `sched:s26:ka-agg-21-v1` (missing or mismatched -> FQUARRY-REF-803 exit 4).
+"""
+
+[inputs]
+horizon_id = "horizon-2026-q1"
+expected_s26_schedule_ref = "sched:s26:ka-agg-21-v1"
+projection_schedule_ref = "sched:s26:ka-agg-21-v1"
+blend_spec_min_c117 = '{"num":"1","den":"10"}'
+blend_spec_max_c117 = '{"num":"3","den":"20"}'
+blend_basis = "SaleableDry"
+source_a_id = "bench-low-fines"
+source_a_dry_st = '{"num":"50","den":"1"}'
+source_a_c117 = '{"num":"1","den":"20"}'
+source_b_id = "bench-high-fines"
+source_b_dry_st = '{"num":"50","den":"1"}'
+source_b_c117 = '{"num":"1","den":"5"}'
+market_cap_dry_st = '{"num":"100","den":"1"}'
+market_basis = "MarketAbsorbableDry"
+site_north_offer_dry_st = '{"num":"100","den":"1"}'
+site_south_offer_dry_st = '{"num":"100","den":"1"}'
+tranche_bank_dry_st = '{"num":"100","den":"1"}'
+tranche_feed_dry_st = '{"num":"100","den":"1"}'
+tranche_bank_basis = "InSituBankDry"
+tranche_feed_basis = "RecoverableFeedDry"
+tranche_base_margin_usd_per_st = '{"num":"1","den":"2"}'
+tranche_base_margin_cents = 50
+royalty_increase_usd_per_st = '{"num":"1","den":"1"}'
+royalty_increase_cents = 100
+rights_opening_bank_dry_st = '{"num":"100","den":"1"}'
+rights_acquired_parcel_id = "parcel-acq-01"
+rights_acquired_bank_dry_st = '{"num":"25","den":"1"}'
+rights_divested_parcel_id = "parcel-div-01"
+rights_divested_bank_dry_st = '{"num":"15","den":"1"}'
+
+[expected]
+source_a_alone_qualifies = false
+source_b_alone_qualifies = false
+source_a_alone_yield_dry_st = '{"num":"0","den":"1"}'
+source_b_alone_yield_dry_st = '{"num":"0","den":"1"}'
+blend_c117 = '{"num":"1","den":"8"}'
+blend_qualifies = true
+blend_yield_dry_st = '{"num":"100","den":"1"}'
+without_complement_a_yield_dry_st = '{"num":"0","den":"1"}'
+without_complement_b_yield_dry_st = '{"num":"0","den":"1"}'
+shared_market_absorbed_dry_st = '{"num":"100","den":"1"}'
+baseline_layer5_dry_st = '{"num":"100","den":"1"}'
+mutated_margin_usd_per_st = '{"num":"-1","den":"2"}'
+mutated_margin_cents = -50
+mutated_layer5_dry_st = '{"num":"0","den":"1"}'
+bank_unchanged_dry_st = '{"num":"100","den":"1"}'
+rights_closing_bank_dry_st = '{"num":"110","den":"1"}'
+schedule_identity_matches = true
+
+[[negative_controls]]
+control_id = "neg-12-missing-joint-schedule"
+mutation = "omit_joint_schedule"
+expected_refusal_code = "FQUARRY-REF-803"
+expected_exit_code = 4
+anchor = "§14.5, §14.6, §14.8, G-DEP-2"
+rationale = "Layers 5-7 without a JointReserveProjection schedule refuse with FQUARRY-REF-803 (exit 4)."
+
+[[negative_controls]]
+control_id = "neg-13-mismatched-joint-schedule"
+mutation = "mismatch_joint_schedule"
+expected_refusal_code = "FQUARRY-REF-803"
+expected_exit_code = 4
+anchor = "§14.5, §14.6, §14.8, G-DEP-2"
+rationale = "JointReserveProjection.schedule differing from §26 FeasibleScheduleRef refuses with FQUARRY-REF-803 (exit 4)."

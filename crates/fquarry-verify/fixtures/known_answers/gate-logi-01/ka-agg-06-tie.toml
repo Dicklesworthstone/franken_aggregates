@@ -1,0 +1,45 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-06-TIE"
+step_id = "ka-agg-06-tie"
+kind = "ka_agg_06_tie"
+title = "KA-AGG-06 local-vs-rail tie at $30.40/st and rail-cheaper threshold at $30.41/st"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "PerPayableShortTon"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 337
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """KA-AGG-06 threshold mutation (DESIGN, §22.8 / DR1:337):
+- Rail landed cost is exactly 152/5 = $30.40/st; remote direct truck is 35/1 = $35.00/st.
+- At local delivered price 152/5 ($30.40/st), local and rail tie exactly (delta = 0/1); declared tie-break rule `PreferSourceOrder` (local listed before rail) selects local for 1,000 st at exact total $30,400.00 (3040000 cents).
+- At local delivered price 3041/100 ($30.41/st), rail is strictly cheaper than local by 1/100 ($0.01/st), so rail takes all 1,000 st at exact total $30,400.00 (vs local $30,410.00, saving $10.00)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, KA-AGG-06)",
+    "deep-research-results-chatgpt.md:337 (DR1 source cut)",
+    "planning/brenner/analyses/ADJ_lead_X1-X8.md:69-71 (ADJ-X2-3)",
+]
+
+[inputs]
+demand_st = 1000
+rail_price = "152/5"
+remote_truck_price = "35/1"
+local_tie_price = "152/5"
+local_above_tie_price = "3041/100"
+tie_break_rule = "PreferSourceOrder"
+
+[expected]
+tie_delta_exact = "0/1"
+tie_winner = "local"
+tie_total_cost_exact = "30400/1"
+tie_total_cost_cents = "3040000"
+above_tie_rail_advantage_exact = "1/100"
+above_tie_winner = "rail"
+above_tie_rail_tons = 1000
+above_tie_local_tons = 0
+above_tie_total_cost_exact = "30400/1"
+above_tie_total_cost_cents = "3040000"

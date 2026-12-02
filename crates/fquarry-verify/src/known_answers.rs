@@ -6,7 +6,11 @@
 
 pub mod acct;
 pub mod cap;
+pub mod dep;
 pub mod haul;
+pub mod logi;
+pub mod logi_int;
+pub use logi_int as logi02;
 
 use std::collections::BTreeMap;
 

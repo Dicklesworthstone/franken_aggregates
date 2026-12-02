@@ -1,0 +1,69 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-06-CAPS"
+step_id = "ka-agg-06-caps"
+kind = "ka_agg_06_caps"
+title = "KA-AGG-06 feasible-residual allocations for 1,000 payable st demand under local and rail caps"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "PerPayableShortTon"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 337
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """Plan §22.8 (:6280-6283) DESIGN cap quantities on 1,000 payable st demand (local $28.00/st, rail $30.40/st = 152/5, remote truck $35.00/st):
+1. Uncapped: local 1,000 + rail 0 + remote_truck 0 -> 1,000 * 28 = $28,000.00 (28000/1, 2800000 cents).
+2. Local cap 600 st: local 600 + rail 400 + remote_truck 0 -> 600 * 28 + 400 * 152/5 = 16,800 + 12,160 = $28,960.00 (28960/1, 2896000 cents).
+3. Local cap 600 st + rail cap 300 st: local 600 + rail 300 + remote_truck 100 -> 600 * 28 + 300 * 152/5 + 100 * 35 = 16,800 + 9,120 + 3,500 = $29,420.00 (29420/1, 2942000 cents; rail takes only the feasible residual)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, lines 6280-6283)",
+    "deep-research-results-chatgpt.md:337 (DR1 source cut)",
+]
+
+[inputs]
+demand_st = 1000
+local_price = "28/1"
+rail_price = "152/5"
+remote_truck_price = "35/1"
+
+[[scenarios]]
+scenario_id = "uncapped"
+local_cap_st = 1000
+rail_cap_st = 1000
+remote_truck_cap_st = 1000
+expected_local_st = 1000
+expected_rail_st = 0
+expected_remote_truck_st = 0
+expected_total_cost_exact = "28000/1"
+expected_total_cost_cents = "2800000"
+expected_total_cost_display = "28000.00"
+
+[[scenarios]]
+scenario_id = "local-cap-600"
+local_cap_st = 600
+rail_cap_st = 1000
+remote_truck_cap_st = 1000
+expected_local_st = 600
+expected_rail_st = 400
+expected_remote_truck_st = 0
+expected_total_cost_exact = "28960/1"
+expected_total_cost_cents = "2896000"
+expected_total_cost_display = "28960.00"
+
+[[scenarios]]
+scenario_id = "local-cap-600-rail-cap-300"
+local_cap_st = 600
+rail_cap_st = 300
+remote_truck_cap_st = 1000
+expected_local_st = 600
+expected_rail_st = 300
+expected_remote_truck_st = 100
+expected_total_cost_exact = "29420/1"
+expected_total_cost_cents = "2942000"
+expected_total_cost_display = "29420.00"
+
+[expected]
+scenario_count = 3

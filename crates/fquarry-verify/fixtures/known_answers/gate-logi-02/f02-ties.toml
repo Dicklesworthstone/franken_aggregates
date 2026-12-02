@@ -1,0 +1,59 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F02"
+step_id = "f02-ties"
+plan_name = "ties"
+b4_synonym = "ties"
+kind = "ties"
+source_anchor = "DESIGN from plan §22.8 lane example (lines 6313-6322, 6329); B4 §6.8 lines 500-513; BD-021.13 fq-rmp"
+derivation = "100 dry st demand served by two identical $5/st (500 c/st) lanes (lane-1, lane-2), each with capacity 100 dry st. All 101 integer splits (k, 100-k) for k in 0..=100 achieve exact objective 50000 c ($500), U = L = 50000 c, g = 0/1. Verifier accepts any feasible split costing 50000 c; declared deterministic tie-break (lowest lane id first) selects lane-1 = 100, lane-2 = 0 byte-stably. A $500 split exceeding a lane capacity (cap 60 on lane-1 with claimed flow 70, 30) is refused FQUARRY-REF-435 exit 8."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 100
+tie_break_rule = "lowest_lane_id_first"
+expected_optimal_split_count = 101
+
+[[inputs.arcs]]
+id = "lane-1"
+from = "S"
+to = "D"
+capacity = 100
+unit_cost_cents = 500
+
+[[inputs.arcs]]
+id = "lane-2"
+from = "S"
+to = "D"
+capacity = 100
+unit_cost_cents = 500
+
+[inputs.cap_exceeded_mutation]
+lane1_cap = 60
+lane2_cap = 100
+claimed_lane1 = 70
+claimed_lane2 = 30
+expected_refusal_code = "FQUARRY-REF-435"
+expected_refusal_exit = 8
+
+[expected]
+status = "Optimal"
+objective_cents = "50000"
+upper_bound_cents = "50000"
+lower_bound_cents = "50000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "lane-1"
+flow = 100
+
+[[expected.flows]]
+arc_id = "lane-2"
+flow = 0

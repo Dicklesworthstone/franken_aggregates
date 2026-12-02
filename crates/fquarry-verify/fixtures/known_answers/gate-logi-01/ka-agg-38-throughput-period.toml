@@ -1,0 +1,62 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-38-THROUGHPUT-PERIOD"
+step_id = "ka-agg-38-throughput-period"
+kind = "ka_agg_38_throughput_period"
+title = "KA-AGG-38 throughput mutation (600k/750k/900k st/yr signed annual cash) and monthly basis ($250k/mo, 62,500 st/mo)"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "Annual"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 156
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """Plan §22.8 (:6288-6290) DESIGN throughput and period mutations for KA-AGG-38:
+- Annual cash = 4 * Q - 3,000,000 $/yr:
+  - Q = 600,000 st/yr -> -600000/1 (-$600,000.00/yr, -60000000 cents/yr)
+  - Q = 750,000 st/yr -> 0/1 ($0.00/yr, 0 cents/yr)
+  - Q = 900,000 st/yr -> 600000/1 (+$600,000.00/yr, +60000000 cents/yr)
+- Monthly basis (explicit 12 months/yr conversion):
+  - Fixed cost = 3,000,000 / 12 = 250000/1 ($250,000.00/month, 25000000 cents/month)
+  - Break-even = 750,000 / 12 = 62500/1 (62,500 st/month; 62,500 * 12 = 750,000 st/yr).
+- Mixing annual fixed cost with monthly throughput without conversion refuses FQUARRY-REF-102 (exit 3)."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, KA-AGG-38, lines 6288-6290)",
+    "deep-research-results-chatgpt.md:156 (DR1 source cut)",
+]
+
+[inputs]
+fixed_cost_annual_usd = "3000000/1"
+net_margin_usd_per_st = "4/1"
+months_per_year = 12
+
+[[throughput_cases]]
+volume_st = 600000
+period = "Annual"
+expected_cash_exact = "-600000/1"
+expected_cash_cents = "-60000000"
+expected_signed_display = "-$600,000.00/yr"
+
+[[throughput_cases]]
+volume_st = 750000
+period = "Annual"
+expected_cash_exact = "0/1"
+expected_cash_cents = "0"
+expected_signed_display = "$0.00/yr"
+
+[[throughput_cases]]
+volume_st = 900000
+period = "Annual"
+expected_cash_exact = "600000/1"
+expected_cash_cents = "60000000"
+expected_signed_display = "+$600,000.00/yr"
+
+[expected]
+monthly_fixed_cost_exact = "250000/1"
+monthly_fixed_cost_cents = "25000000"
+monthly_break_even_exact = "62500/1"
+monthly_break_even_st = 62500
+annualized_monthly_break_even_st = 750000

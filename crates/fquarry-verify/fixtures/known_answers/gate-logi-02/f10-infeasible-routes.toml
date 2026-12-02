@@ -1,0 +1,46 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F10"
+step_id = "f10-infeasible-routes"
+plan_name = "infeasible routes"
+b4_synonym = "infeasible route"
+kind = "infeasible_routes"
+source_anchor = "B4 §3.1 lines 74, 102 (E557); plan §22.4, §22.8; BD-021.13 fq-rmp"
+derivation = "A-only assignment of the 80 dry st order where quarry A releases <= 50 dry st at $20/st (2000 c/st). The paper cost 80*2000 = 160000 c ($1,600) is infeasible because A release cap is 50; a certificate claiming it fails FQUARRY-REF-435 exit 8 naming first failed resource A->C release cap 50. Solved on the A-only graph with explicit shortage: fulfilled = 50, outside = 0, shortage = 30, requested = 80, cost = 100000 c ($1,000), U = L = 100000 c, g = 0/1. Adapter guard (E557): edges with missing, negative, or non-finite weight are refused at the adapter (FQUARRY-REF-435 exit 8) and never defaulted to 1.0."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 80
+outside_supply_dry_st = 0
+infeasible_paper_flow_dry_st = 80
+infeasible_paper_cost_cents = "160000"
+first_failed_resource = "A->C:release_cap=50"
+
+[[inputs.arcs]]
+id = "A->C"
+from = "A"
+to = "C"
+capacity = 50
+unit_cost_cents = 2000
+
+[expected]
+status = "OptimalWithShortage"
+objective_cents = "100000"
+upper_bound_cents = "100000"
+lower_bound_cents = "100000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+fulfilled_dry_st = 50
+outside_dry_st = 0
+shortage_dry_st = 30
+requested_dry_st = 80
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "A->C"
+flow = 50

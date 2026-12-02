@@ -1,0 +1,39 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F11"
+step_id = "f11-overflow"
+plan_name = "overflow"
+b4_synonym = "overflow"
+kind = "overflow"
+source_anchor = "DESIGN: one lane 80 dry st at unit cost 2^57 minor units; plan §22.4, §22.8; BD-021.13 fq-rmp"
+derivation = "Single lane carrying 80 dry st at unit cost 2^57 = 144115188075855872 minor units. Exact i128 objective is 80 * 2^57 = 5 * 2^61 = 11529215046068469760, which exceeds i64::MAX (9223372036854775807). Verifier recomputes the exact i128 objective (g = 0/1); an i64 checked path refuses FQUARRY-REF-104 exit 3; a backend reporting the wrapped i64 value -6917529027641081856 fails FQUARRY-REF-435 exit 8."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_minor_units"
+requested_dry_st = 80
+lane_id = "lane-overflow"
+lane_capacity = 80
+unit_cost_minor_units = "144115188075855872"
+wrapped_i64_claim = "-6917529027641081856"
+expected_i64_refusal_code = "FQUARRY-REF-104"
+expected_i64_refusal_exit = 3
+expected_wrapped_refusal_code = "FQUARRY-REF-435"
+expected_wrapped_refusal_exit = 8
+
+[expected]
+status = "OverflowI64ExactI128"
+objective_cents = "11529215046068469760"
+upper_bound_cents = "11529215046068469760"
+lower_bound_cents = "11529215046068469760"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-104"
+refusal_exit = 3
+
+[[expected.flows]]
+arc_id = "lane-overflow"
+flow = 80

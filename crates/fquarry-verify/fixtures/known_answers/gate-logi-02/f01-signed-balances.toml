@@ -1,0 +1,73 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F01"
+step_id = "f01-signed-balances"
+plan_name = "signed balances"
+b4_synonym = "signed balances"
+kind = "signed_balances"
+source_anchor = "DESIGN on B4 §3.1 (lines 72-74) F03 data; plan §22.4, §22.8 lines 6313-6322; BD-021.13 fq-rmp"
+derivation = "Nodes A (+50 dry st), B (+30 dry st), C (-80 dry st) sum to 0. Arcs A->C ($20/st = 2000 c/st, cap 50) and B->C ($23/st = 2300 c/st, cap 30) yield unique feasible integer flows A->C = 50, B->C = 30 with objective 50*2000 + 30*2300 = 169000 c ($1,690), U = L = 169000 c, g = 0/1. Mutation A flips C to +80 (sum +160 != 0) -> Infeasible, no certificate. Mutation B submits negative-mass cheat A->C = 90, B->C = -10 (balances 80 at $1,570) -> refused FQUARRY-REF-117 exit 3."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+
+[[inputs.nodes]]
+id = "A"
+balance = 50
+
+[[inputs.nodes]]
+id = "B"
+balance = 30
+
+[[inputs.nodes]]
+id = "C"
+balance = -80
+
+[[inputs.arcs]]
+id = "A->C"
+from = "A"
+to = "C"
+capacity = 50
+unit_cost_cents = 2000
+
+[[inputs.arcs]]
+id = "B->C"
+from = "B"
+to = "C"
+capacity = 30
+unit_cost_cents = 2300
+
+[inputs.flipped_sign_mutation]
+node_id = "C"
+mutated_balance = 80
+expected_status = "Infeasible"
+
+[[inputs.negative_mass_mutation]]
+arc_id = "A->C"
+flow = 90
+
+[[inputs.negative_mass_mutation]]
+arc_id = "B->C"
+flow = -10
+
+[expected]
+status = "Optimal"
+objective_cents = "169000"
+upper_bound_cents = "169000"
+lower_bound_cents = "169000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-117"
+refusal_exit = 3
+
+[[expected.flows]]
+arc_id = "A->C"
+flow = 50
+
+[[expected.flows]]
+arc_id = "B->C"
+flow = 30

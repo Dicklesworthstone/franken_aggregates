@@ -102,8 +102,14 @@ pub enum RegisteredEntryPoint {
     BuiltinGateAcct01V1,
     /// Built-in deterministic read-only BD-021.02 M0 capital DCF battery (`GATE-CAP-01`, E020 + controls).
     BuiltinGateCap01V1,
+    /// Built-in deterministic read-only BD-021.03 M0 deposit battery (`GATE-DEP-01`, DEP-01..06 + 13 negative controls).
+    BuiltinGateDep01V1,
     /// Built-in deterministic read-only BD-021.09 M0 haul battery (`GATE-HAUL-01`, 24/24 + mutated controls).
     BuiltinGateHaul01V1,
+    /// Built-in deterministic read-only BD-021.12 M0 logistics battery (`GATE-LOGI-01`, KA-AGG-06/08/38 + controls).
+    BuiltinGateLogi01V1,
+    /// Built-in deterministic read-only BD-021.13 M0 integer logistics oracle battery (`GATE-LOGI-02`, F01..F12 + rounding adversary & mutated controls).
+    BuiltinGateLogi02V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,

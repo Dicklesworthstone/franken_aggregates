@@ -1,0 +1,41 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F06"
+step_id = "f06-batch"
+plan_name = "batch"
+b4_synonym = "batch"
+kind = "batch"
+source_anchor = "DESIGN: whole 8000-st unit train (80 cars x 100 st, plan line 6294) at KA-AGG-06 rail $30.40/st vs truck $35.00/st; plan §22.4, §22.8; BD-021.13 fq-rmp"
+derivation = "Demand = 7000 dry st with no surplus sink. Whole unit train = 80 cars * 100 dry st = 8000 dry st at $30.40/st (3040 c/st); remote truck at $35.00/st (3500 c/st). Continuous LP relaxation books 7/8 train: L = 7000 * 3040 = 21280000 c ($212,800). Whole train delivers 8000 > 7000 (infeasible without sink); integer optimum is 0 trains and 7000 dry st truck: U_int = 7000 * 3500 = 24500000 c ($245,000). Discrete gap bound U_int - L = 3220000 c ($32,200); g = 3220000 / 24500000 = 23/175 > 1/10000, so optimality-tier claim is withheld. A schedule booking a fractional train (7000 dry st rail) is refused FQUARRY-REF-435 exit 8."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 7000
+train_cars = 80
+car_capacity_dry_st = 100
+rail_unit_cost_cents = 3040
+truck_unit_cost_cents = 3500
+surplus_sink_dry_st = 0
+fractional_train_claim_dry_st = 7000
+
+[expected]
+status = "DiscreteFeasibleGapWithheld"
+objective_cents = "24500000"
+upper_bound_cents = "24500000"
+lower_bound_cents = "21280000"
+discrete_gap_cents = "3220000"
+gap_num = "23"
+gap_den = "175"
+within_optimality_gap = false
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "unit-train"
+flow = 0
+
+[[expected.flows]]
+arc_id = "remote-truck"
+flow = 7000

@@ -1,0 +1,48 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F04"
+step_id = "f04-coproducts"
+plan_name = "co-products"
+b4_synonym = "grade/co-product row"
+kind = "coproducts"
+source_anchor = "B4 §3.1 (lines 87-88), planning/brenner/deliverables/scripts/b4_known_answers.py:51-53; plan §22.8"
+derivation = "Feed <= 10 dry st; crushing yields 3/5 (0.6) coarse + 2/5 (0.4) fines per feed st; lawful fines headroom <= 2 dry st. Shared co-product row (2/5)*feed <= 2 constrains feed <= 5 dry st. Exhaustive integer enumeration over feed in 0..=10 with integer product yields finds maximum coarse = 3 dry st at feed = 5 dry st, fines = 2 dry st, U = L = 3 st (coarse yield objective, 0 cents cost-free quantity fixture), g = 0/1. Naive coarse-only bound 6 st (= 0.6 * 10, implying 4 st fines > 2 st headroom) ignores the shared fines row and is refused FQUARRY-REF-435 exit 8."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+max_feed_dry_st = 10
+coarse_yield_num = 3
+coarse_yield_den = 5
+fines_yield_num = 2
+fines_yield_den = 5
+fines_headroom_dry_st = 2
+naive_coarse_only_claim = 6
+
+[expected]
+status = "Optimal"
+objective_cents = "0"
+upper_bound_cents = "0"
+lower_bound_cents = "0"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+expected_feed_dry_st = 5
+expected_coarse_dry_st = 3
+expected_fines_dry_st = 2
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "feed"
+flow = 5
+
+[[expected.flows]]
+arc_id = "coarse"
+flow = 3
+
+[[expected.flows]]
+arc_id = "fines"
+flow = 2

@@ -1,0 +1,34 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-38"
+step_id = "ka-agg-38"
+kind = "ka_agg_38_base"
+title = "Annual yard break-even volume at declared $4.00/payable st margin"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "Annual"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 156
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """Synthetic decision fixture re-derived from DR1:156 on explicit annual payable short-ton basis (§22.8 :6286-6290, plan :12299, ADJ-X2-3):
+- Annual fixed yard cost: 3000000/1 ($3,000,000.00/yr).
+- Net absorption margin: 4/1 ($4.00/payable st).
+- Break-even annual volume: 3,000,000 / 4 = 750000/1 = 750,000 st/yr."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, KA-AGG-38, lines 6286-6290)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md line 12299",
+    "deep-research-results-chatgpt.md:156 (DR1 source cut)",
+]
+
+[inputs]
+fixed_cost_usd_per_period = "3000000/1"
+net_margin_usd_per_st = "4/1"
+
+[expected]
+break_even_volume_exact = "750000/1"
+break_even_volume_st = 750000
+period_label = "Annual"

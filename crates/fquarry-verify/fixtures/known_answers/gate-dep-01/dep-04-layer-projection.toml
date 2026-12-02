@@ -1,0 +1,43 @@
+schema = "fquarry.gate_dep_01.fixture.v1"
+case_id = "DEP-04"
+step_id = "dep-04-layer-projection"
+case_kind = "layer_projection"
+title = "Layer projection reconciliation and independent §17 custody closure (INV-DEP-1)"
+synthetic = true
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §14.8, §14.4, §14.5, §17.4, INV-DEP-1"
+derivation = """
+Opening bank = 100 dry st (InSituBankDry), opening saleable yield = 4/5 (80%) -> opening saleable-equivalent = 80 dry st (SaleableDry).
+Extract 10 dry st from bank:
+- Bank ledger debit = 10 dry st -> closing bank = 100 - 10 = 90 dry st.
+- Saleable-equivalent extraction debit = 10 * 4/5 = 8 dry st (remaining before revision = 72 dry st).
+Revise remaining 90 bank dry st saleable yield to 7/10 (70%):
+- Target closing saleable-equivalent = 90 * 7/10 = 63 dry st.
+- Signed revision = 63 - (80 - 8) = -9 dry st (ReserveRevisionCause::JointSchedule).
+- Saleable conservation check: 80 + (-9) + 0 - 8 - 0 = 63 dry st.
+Independent §17 custody ledger:
+- Extracted 10 dry st enter CustodyMass as 20,000 exact lb quanta (1/2000 st quantum), matching bank debit (20,000 lb quanta) without double debiting the bank ledger.
+"""
+
+[inputs]
+opening_bank_dry_st = '{"num":"100","den":"1"}'
+opening_saleable_yield = '{"num":"4","den":"5"}'
+extracted_bank_dry_st = '{"num":"10","den":"1"}'
+revised_saleable_yield = '{"num":"7","den":"10"}'
+revision_cause = "JointSchedule"
+bank_layer = "PermittedReserve"
+bank_basis = "InSituBankDry"
+saleable_layer = "SpecCompliantSaleable"
+saleable_basis = "SaleableDry"
+custody_quantum_st = '{"num":"1","den":"2000"}'
+
+[expected]
+opening_bank_dry_st = '{"num":"100","den":"1"}'
+bank_debit_dry_st = '{"num":"10","den":"1"}'
+closing_bank_dry_st = '{"num":"90","den":"1"}'
+opening_saleable_equiv_dry_st = '{"num":"80","den":"1"}'
+saleable_extracted_equiv_dry_st = '{"num":"8","den":"1"}'
+saleable_signed_revision_dry_st = '{"num":"-9","den":"1"}'
+closing_saleable_equiv_dry_st = '{"num":"63","den":"1"}'
+bank_debit_custody_quanta = 20000
+custody_credit_quanta = 20000
+independent_custody_closed = true

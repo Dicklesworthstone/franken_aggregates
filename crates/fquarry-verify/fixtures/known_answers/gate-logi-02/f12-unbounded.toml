@@ -1,0 +1,42 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F12"
+step_id = "f12-unbounded"
+plan_name = "unbounded inputs"
+b4_synonym = "unbounded input"
+kind = "unbounded"
+source_anchor = "DESIGN: (a) F03 with demand bound removed; (b) cycle containing uncapped -$1/st rebate arc; plan §22.6, §22.8; BD-021.13 fq-rmp"
+derivation = "(a) F03 with requested demand bound omitted is refused before solving with FQUARRY-REF-455 exit 4 (unknown mass or demand lacks supported bounds). (b) Directed cycle X->Y (uncapped, -$1/st = -100 c/st rebate) and Y->X (uncapped, $0/st) has total cycle cost -100 c < 0 with unbounded circulation capacity, returning status Unbounded with no allocation receipt, no objective value, and g = 0/1 (no valid U/L)."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+missing_demand_refusal_code = "FQUARRY-REF-455"
+missing_demand_refusal_exit = 4
+
+[[inputs.cycle_arcs]]
+id = "X->Y-rebate"
+from = "X"
+to = "Y"
+capacity = -1
+unit_cost_cents = -100
+
+[[inputs.cycle_arcs]]
+id = "Y->X-return"
+from = "Y"
+to = "X"
+capacity = -1
+unit_cost_cents = 0
+
+[expected]
+status = "Unbounded"
+objective_cents = ""
+upper_bound_cents = ""
+lower_bound_cents = ""
+discrete_gap_cents = ""
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = false
+discrete_feasible = false
+refusal_code = "FQUARRY-REF-455"
+refusal_exit = 4

@@ -1,0 +1,79 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F08"
+step_id = "f08-scales"
+plan_name = "scales"
+b4_synonym = "cost scale"
+kind = "scales"
+source_anchor = "DESIGN mutation of F03 + plan §22.4 gap floor and §22.8 lines 6320-6326 g <= 10^-4 boundary; BD-021.13 fq-rmp"
+derivation = "F03 solved in integer cents yields identical flows A = 50, B = 30 and objective 169000 c, g = 0/1. Gap boundary tests under g = (U - L) / max(1 USD, |U|, |L|): (1) U = $1,000,000 (1000000/1 USD), L = $999,900 (999900/1 USD) -> g = 1/10000 exactly (<= 10^-4, passes); (2) U = $1,000,000, L = $999,899 -> g = 101/1000000 (> 10^-4, fails); (3) U = $0.169 (169/1000 USD), L = $0.168 (168/1000 USD) -> denominator floored at 1 USD, so g = 1/1000 (without floor it would be 1/169)."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+requested_dry_st = 80
+
+[[inputs.arcs]]
+id = "A->C"
+from = "A"
+to = "C"
+capacity = 50
+unit_cost_cents = 2000
+
+[[inputs.arcs]]
+id = "B->C"
+from = "B"
+to = "C"
+capacity = 30
+unit_cost_cents = 2300
+
+[[inputs.gap_checks]]
+id = "boundary-pass-exact-1e-4"
+u_usd_num = "1000000"
+u_usd_den = "1"
+l_usd_num = "999900"
+l_usd_den = "1"
+expected_gap_num = "1"
+expected_gap_den = "10000"
+expected_within_bound = true
+
+[[inputs.gap_checks]]
+id = "boundary-fail-101-per-1m"
+u_usd_num = "1000000"
+u_usd_den = "1"
+l_usd_num = "999899"
+l_usd_den = "1"
+expected_gap_num = "101"
+expected_gap_den = "1000000"
+expected_within_bound = false
+
+[[inputs.gap_checks]]
+id = "one-dollar-floor-mill-scale"
+u_usd_num = "169"
+u_usd_den = "1000"
+l_usd_num = "168"
+l_usd_den = "1000"
+expected_gap_num = "1"
+expected_gap_den = "1000"
+expected_within_bound = false
+
+[expected]
+status = "Optimal"
+objective_cents = "169000"
+upper_bound_cents = "169000"
+lower_bound_cents = "169000"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+refusal_code = "FQUARRY-REF-435"
+refusal_exit = 8
+
+[[expected.flows]]
+arc_id = "A->C"
+flow = 50
+
+[[expected.flows]]
+arc_id = "B->C"
+flow = 30

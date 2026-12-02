@@ -1,0 +1,46 @@
+schema = "fquarry.gate_logi_01.fixture.v1"
+case_id = "KA-AGG-08"
+step_id = "ka-agg-08"
+kind = "ka_agg_08_base"
+title = "Affiliate sourcing gain over independent customer sale on equal service and tax basis"
+synthetic = true
+money_currency = "USD"
+money_minor_scale = 2
+rounding_policy = "ADR-CORE-02/half-even"
+ton_unit = "Short"
+mass_state = "PayableCommercialDry"
+freight_basis = "Delivered"
+period_basis = "PerPayableShortTon"
+source_cut_path = "deep-research-results-chatgpt.md"
+source_cut_line = 340
+source_cut_blake3 = "e771645fec89df81ccd8910fa5393069fb5dc75bf6119545d4b0d31f7d41f3e8"
+derivation = """Synthetic decision fixture re-derived from DR1:340 on explicit payable short-ton delivered basis (§22.8 :6284-6286, INV-LOGI-3, PX-AGG-18):
+- Quarry variable cost + internal delivery: 12/1 ($12.00/st).
+- Independent customer delivered sale price: 23/1 ($23.00/st) -> external contribution = 23 - 12 = 11/1 ($11.00/st).
+- Affiliate outside delivered alternative: 26/1 ($26.00/st) -> internal saving = 26 - 12 = 14/1 ($14.00/st).
+- Consolidated gain of internal supply over external sale: (26 - 12) - (23 - 12) = 14 - 11 = 3/1 (+$3.00/st, +300 cents/st).
+- Intercompany transfer produces 0/1 ($0.00) external cash."""
+anchors = [
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.8 (GATE-LOGI-01, KA-AGG-08, lines 6284-6286)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §22.5 (INV-LOGI-3)",
+    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §32.9 (PX-AGG-18)",
+    "deep-research-results-chatgpt.md:340 (DR1 source cut)",
+]
+
+[inputs]
+quarry_var_plus_delivery = "12/1"
+external_sale_price = "23/1"
+affiliate_outside_delivered = "26/1"
+transfer_price = "15/1"
+equal_service_and_tax_basis = true
+
+[expected]
+internal_saving_exact = "14/1"
+internal_saving_cents = "1400"
+external_contribution_exact = "11/1"
+external_contribution_cents = "1100"
+consolidated_gain_exact = "3/1"
+consolidated_gain_cents = "300"
+consolidated_gain_display = "3.00"
+intercompany_external_cash_exact = "0/1"
+intercompany_external_cash_cents = "0"

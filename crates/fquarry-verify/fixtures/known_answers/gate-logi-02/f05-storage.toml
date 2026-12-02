@@ -1,0 +1,76 @@
+schema = "fquarry.gate_logi_02.fixture.v1"
+synthetic = true
+family_id = "F05"
+step_id = "f05-storage"
+plan_name = "storage"
+b4_synonym = "storage"
+kind = "storage"
+source_anchor = "DESIGN reuse of plan §22.8 bin numbers (lines 6294-6297) and §22.4 event balance (line 6161); BD-021.13 fq-rmp"
+derivation = "Empty 7000 dry st bin (opening = 0, cap = 7000, measured_loss = 0) with two +4000 dry st arrival waves and one -1000 dry st reclaim. Order (wave +4000, wave +4000, reclaim -1000) peaks at 8000 dry st (breach = 1000 dry st), closes at 7000 dry st, and is refused FQUARRY-REF-434 exit 4 (headroom). Order (wave +4000, reclaim -1000, wave +4000) peaks at 7000 dry st (= cap), closes at 7000 dry st, and passes with g = 0/1. Event balance closing = opening + accepted_arrivals - shipments - measured_loss holds in both."
+
+[inputs]
+demand_basis = "dry_st_1to1_payable"
+money_unit = "USD_cents"
+opening_dry_st = 0
+bin_capacity_dry_st = 7000
+measured_loss_dry_st = 0
+
+[[inputs.bad_events]]
+id = "ev-1-wave"
+kind = "arrival"
+dry_st = 4000
+
+[[inputs.bad_events]]
+id = "ev-2-wave"
+kind = "arrival"
+dry_st = 4000
+
+[[inputs.bad_events]]
+id = "ev-3-reclaim"
+kind = "reclaim"
+dry_st = 1000
+
+[[inputs.good_events]]
+id = "ev-1-wave"
+kind = "arrival"
+dry_st = 4000
+
+[[inputs.good_events]]
+id = "ev-2-reclaim"
+kind = "reclaim"
+dry_st = 1000
+
+[[inputs.good_events]]
+id = "ev-3-wave"
+kind = "arrival"
+dry_st = 4000
+
+[expected]
+status = "Optimal"
+objective_cents = "0"
+upper_bound_cents = "0"
+lower_bound_cents = "0"
+discrete_gap_cents = "0"
+gap_num = "0"
+gap_den = "1"
+within_optimality_gap = true
+discrete_feasible = true
+bad_peak_dry_st = 8000
+bad_breach_dry_st = 1000
+bad_closing_dry_st = 7000
+good_peak_dry_st = 7000
+good_closing_dry_st = 7000
+refusal_code = "FQUARRY-REF-434"
+refusal_exit = 4
+
+[[expected.flows]]
+arc_id = "good:arrivals"
+flow = 8000
+
+[[expected.flows]]
+arc_id = "good:reclaims"
+flow = 1000
+
+[[expected.flows]]
+arc_id = "good:closing"
+flow = 7000
