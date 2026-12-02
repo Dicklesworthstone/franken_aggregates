@@ -969,10 +969,25 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
 
     let smoke_log = tmp.path().join("planted_bd00102.jsonl");
     let xtask_bin = env!("CARGO_BIN_EXE_xtask");
-    let output = Command::new("bash")
+    let mut cmd = Command::new("bash");
+    for (k, _) in std::env::vars() {
+        if k.starts_with("CARGO_PROFILE_")
+            || k.starts_with("CARGO_CFG_")
+            || matches!(
+                k.as_str(),
+                "RUSTFLAGS"
+                    | "CARGO_BUILD_RUSTFLAGS"
+                    | "CARGO_ENCODED_RUSTFLAGS"
+                    | "CARGO_RUSTFLAGS"
+                    | "RUSTDOCFLAGS"
+            )
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    let output = cmd
         .arg(root.join("tests/e2e/bd-001.02.sh"))
         .current_dir(&root)
-        .env_remove("CARGO_PROFILE_DEV_DEBUG")
         .env("CARGO_TARGET_TMPDIR", tmp.path())
         .env("XTASK_BIN", xtask_bin)
         .env("SMOKE_LOG_PATH", &smoke_log)
@@ -1044,4 +1059,586 @@ fn smoke_script_fails_step_and_run_with_exit_8_on_planted_candidate_build_failur
     let persisted_text = fs::read_to_string(&persisted_log)
         .expect("bounded cargo log persisted beside SMOKE_LOG_PATH");
     assert!(persisted_text.contains("planted candidate build failure"));
+}
+
+fn isolated_tempdir_outside_repo() -> tempfile::TempDir {
+    let root = repo_root();
+    let canon_root = fs::canonicalize(&root).unwrap_or(root);
+    let candidate_base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let base = match fs::canonicalize(&candidate_base) {
+        Ok(canon) if !canon.starts_with(&canon_root) => canon,
+        _ => {
+            let sys_tmp = std::env::temp_dir();
+            let canon_sys = fs::canonicalize(&sys_tmp).unwrap_or(sys_tmp);
+            if !canon_sys.starts_with(&canon_root) {
+                canon_sys
+            } else {
+                PathBuf::from("/tmp")
+            }
+        }
+    };
+    let dir = tempfile::tempdir_in(&base).expect("tempdir outside repo root");
+    let canon_dir = fs::canonicalize(dir.path()).unwrap_or_else(|_| dir.path().to_path_buf());
+    assert!(
+        !canon_dir.starts_with(&canon_root),
+        "isolated tempdir `{}` must not live under repo root `{}`",
+        canon_dir.display(),
+        canon_root.display(),
+    );
+    dir
+}
+
+fn minimal_stack_lock_toml(witness_line: Option<&str>) -> String {
+    let witness = witness_line.unwrap_or("");
+    format!(
+        r#"schema_version = "fquarry.stack_lock.v1"
+
+[[records]]
+consumer = "fquarry-runtime"
+posture = "Consume"
+closure = "main"
+source_digest = "d8463f62b30e774a34cdda652b0ce09c21489263be675a018328b69910fe0558"
+licence_digest = "{SUITE_LICENSE_BLAKE3}"
+use_scope = "asupersync slim+process"
+call_site = "crates/fquarry-runtime/src/lib.rs"
+{witness}targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#asupersync"
+commit_or_version = "=0.7.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Bounded std supervisor"
+kill_ref = "KILL-SUB-RUNTIME"
+"#
+    )
+}
+
+fn stage_minimal_offline_workspace(
+    cargo_lock: Option<&str>,
+    runtime_manifest: &str,
+    stack_lock: &str,
+) -> tempfile::TempDir {
+    let tmp = isolated_tempdir_outside_repo();
+    fs::write(
+        tmp.path().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"stable\"\n",
+    )
+    .expect("write rust-toolchain.toml");
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/fquarry-runtime\"]\n",
+    )
+    .expect("write root Cargo.toml");
+    fs::create_dir_all(tmp.path().join("crates/fquarry-runtime/src"))
+        .expect("mkdir fquarry-runtime");
+    fs::write(
+        tmp.path().join("crates/fquarry-runtime/Cargo.toml"),
+        runtime_manifest,
+    )
+    .expect("write fquarry-runtime Cargo.toml");
+    fs::write(
+        tmp.path().join("crates/fquarry-runtime/src/lib.rs"),
+        "pub fn touch() {}\n",
+    )
+    .expect("write lib.rs");
+    if let Some(lock_text) = cargo_lock {
+        fs::write(tmp.path().join("Cargo.lock"), lock_text).expect("write Cargo.lock");
+    }
+    fs::write(tmp.path().join("franken-stack.lock"), stack_lock).expect("write franken-stack.lock");
+    tmp
+}
+
+#[test]
+fn offline_graph_refuses_missing_cargo_lock_and_catches_duplicate_asupersync_transitive_fsqlite_and_dev_dep_features()
+ {
+    let clean_stack_lock = minimal_stack_lock_toml(None);
+    let clean_runtime_manifest = r#"[package]
+name = "fquarry-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
+"#;
+
+    // 1. Missing Cargo.lock must fail closed (never synthesize a flat Cargo.toml-only graph).
+    let tmp_no_lock =
+        stage_minimal_offline_workspace(None, clean_runtime_manifest, &clean_stack_lock);
+    let err = xtask::stack_use::extract_offline_workspace_graph(
+        tmp_no_lock.path(),
+        ClosureId::Main,
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+    )
+    .expect_err("missing Cargo.lock must fail closed");
+    assert!(
+        err.contains("Cargo.lock"),
+        "missing lock error must name Cargo.lock, got: {err}"
+    );
+    let rep_no_lock = run_stack_use_check(&StackCheckOptions::for_repo(
+        tmp_no_lock.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    ));
+    assert_eq!(rep_no_lock.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        rep_no_lock.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        rep_no_lock
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::InvalidLockSchema
+                && v.detail.contains("Cargo.lock")),
+        "missing Cargo.lock must emit InvalidLockSchema, got: {:?}",
+        rep_no_lock.violations
+    );
+
+    // 2. Duplicate `asupersync` versions in Cargo.lock (0.7.0 + transitive 0.6.2) must NOT be
+    //    collapsed by name: offline check must emit DuplicateRuntimePackageId (INV-RT-1).
+    let manifest_with_helper = r#"[package]
+name = "fquarry-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
+helper = "0.1.0"
+"#;
+    let dup_cargo_lock = r#"version = 4
+
+[[package]]
+name = "fquarry-runtime"
+version = "0.1.0"
+dependencies = [
+ "asupersync 0.7.0",
+ "helper",
+]
+
+[[package]]
+name = "helper"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "asupersync 0.6.2",
+]
+
+[[package]]
+name = "asupersync"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "asupersync"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let tmp_dup = stage_minimal_offline_workspace(
+        Some(dup_cargo_lock),
+        manifest_with_helper,
+        &clean_stack_lock,
+    );
+    let rep_dup = run_stack_use_check(&StackCheckOptions::for_repo(
+        tmp_dup.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    ));
+    assert_eq!(rep_dup.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        rep_dup.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        rep_dup
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::DuplicateRuntimePackageId),
+        "duplicate asupersync in Cargo.lock must emit DuplicateRuntimePackageId, got: {:?}",
+        rep_dup.violations
+    );
+    assert_eq!(rep_dup.target_graphs[0].runtime_package_ids.len(), 2);
+
+    // 3. Transitive banned crate (`fsqlite`) pulled only by external `helper` in Cargo.lock must
+    //    be caught offline as BannedStackEdge (INV-SUB-1).
+    let transitive_fsqlite_lock = r#"version = 4
+
+[[package]]
+name = "fquarry-runtime"
+version = "0.1.0"
+dependencies = [
+ "asupersync",
+ "helper",
+]
+
+[[package]]
+name = "helper"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "fsqlite",
+]
+
+[[package]]
+name = "fsqlite"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "asupersync"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let tmp_fsqlite = stage_minimal_offline_workspace(
+        Some(transitive_fsqlite_lock),
+        manifest_with_helper,
+        &clean_stack_lock,
+    );
+    let rep_fsqlite = run_stack_use_check(&StackCheckOptions::for_repo(
+        tmp_fsqlite.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    ));
+    assert_eq!(rep_fsqlite.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        rep_fsqlite.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        rep_fsqlite
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::BannedStackEdge && v.detail.contains("fsqlite")),
+        "transitive fsqlite in Cargo.lock must emit BannedStackEdge, got: {:?}",
+        rep_fsqlite.violations
+    );
+
+    // 4. Banned `asupersync` feature (`sqlite`) activated ONLY in `[dev-dependencies]` must be
+    //    captured offline and refused with BannedAsupersyncFeature.
+    let dev_dep_sqlite_manifest = r#"[package]
+name = "fquarry-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
+
+[dev-dependencies]
+asupersync = { version = "=0.7.0", default-features = false, features = ["sqlite"] }
+"#;
+    let clean_cargo_lock = r#"version = 4
+
+[[package]]
+name = "fquarry-runtime"
+version = "0.1.0"
+dependencies = [
+ "asupersync",
+]
+
+[[package]]
+name = "asupersync"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let tmp_dev_sqlite = stage_minimal_offline_workspace(
+        Some(clean_cargo_lock),
+        dev_dep_sqlite_manifest,
+        &clean_stack_lock,
+    );
+    let rep_dev_sqlite = run_stack_use_check(&StackCheckOptions::for_repo(
+        tmp_dev_sqlite.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    ));
+    assert_eq!(rep_dev_sqlite.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        rep_dev_sqlite.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        rep_dev_sqlite
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::BannedAsupersyncFeature
+                && v.detail.contains("sqlite")),
+        "dev-dependency asupersync sqlite feature must emit BannedAsupersyncFeature, got: {:?}",
+        rep_dev_sqlite.violations
+    );
+
+    // 5. Stale Cargo.lock (manifest declares dependency absent from Cargo.lock) fails closed.
+    let tmp_stale = stage_minimal_offline_workspace(
+        Some(clean_cargo_lock),
+        manifest_with_helper,
+        &clean_stack_lock,
+    );
+    let stale_err = xtask::stack_use::extract_offline_workspace_graph(
+        tmp_stale.path(),
+        ClosureId::Main,
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+    )
+    .expect_err("stale Cargo.lock missing declared dependency must fail closed");
+    assert!(
+        stale_err.contains("stale Cargo.lock"),
+        "expected stale Cargo.lock diagnostic, got: {stale_err}"
+    );
+
+    // 6. Clean positive contrast: single resolved asupersync 0.7.0 passes offline.
+    let tmp_clean = stage_minimal_offline_workspace(
+        Some(clean_cargo_lock),
+        clean_runtime_manifest,
+        &clean_stack_lock,
+    );
+    let rep_clean = run_stack_use_check(&StackCheckOptions::for_repo(
+        tmp_clean.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    ));
+    assert_eq!(
+        rep_clean.exit_code, EXIT_OK,
+        "clean minimal offline workspace must pass: {:?}",
+        rep_clean.violations
+    );
+    assert_eq!(
+        rep_clean.target_graphs[0].runtime_package_ids,
+        vec!["registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0".to_string()]
+    );
+}
+
+#[test]
+fn stack_use_refuses_missing_runner_identity_without_fabricating_placeholder() {
+    let opts = StackCheckOptions::for_repo(
+        repo_root(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        BTreeMap::new(),
+    );
+    assert!(
+        opts.runner_kind_raw.is_empty(),
+        "unset FQUARRY_RUNNER_KIND must not fabricate placeholder kind, got: `{}`",
+        opts.runner_kind_raw
+    );
+    assert!(
+        opts.runner_host.is_empty(),
+        "unset FQUARRY_RUNNER_HOST must not fabricate placeholder host, got: `{}`",
+        opts.runner_host
+    );
+
+    let report = run_stack_use_check(&opts);
+    assert_eq!(report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        report.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::InvalidRunnerIdentity),
+        "missing runner identity must fail with InvalidRunnerIdentity, got: {:?}",
+        report.violations
+    );
+    assert!(
+        report.target_graphs.is_empty(),
+        "must never emit a TargetGraph carrying a fabricated runner receipt"
+    );
+
+    let receipt_err = xtask::stack_use::build_candidate_receipt_with_options(
+        &opts,
+        CandidateBuildStatus::Succeeded,
+    )
+    .expect_err("candidate receipt must refuse when runner identity is missing");
+    assert!(
+        receipt_err.contains("InvalidRunnerIdentity"),
+        "expected InvalidRunnerIdentity in receipt refusal, got: {receipt_err}"
+    );
+}
+
+#[test]
+fn candidate_build_receipt_refuses_when_scope_check_fails_even_with_valid_stack_lock() {
+    // Pollute env with a banned ambient build variable so `run_scope_check` fails
+    // (`AmbientEnvBuildInput`, `FQUARRY-REF-534`) while `scope_report.evidence` is still `Some`
+    // and `run_stack_use_check` alone passes on the live repo.
+    let mut polluted_env = clean_env();
+    polluted_env.insert("RUSTFLAGS".to_string(), "-C target-cpu=native".to_string());
+
+    let opts = StackCheckOptions::for_repo(
+        repo_root(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        polluted_env,
+    );
+    let stack_report = run_stack_use_check(&opts);
+    assert_eq!(
+        stack_report.exit_code, EXIT_OK,
+        "stack check alone must pass so this test isolates failing scope_report: {:?}",
+        stack_report.violations
+    );
+
+    let err = xtask::stack_use::build_candidate_receipt_with_options(
+        &opts,
+        CandidateBuildStatus::Succeeded,
+    )
+    .expect_err("build_candidate_receipt_with_options must refuse when run_scope_check fails");
+    assert!(
+        err.contains(xtask::scope::REFUSAL_SCOPE_DIVERGENCE)
+            && err.contains("AmbientEnvBuildInput"),
+        "expected failing scope check error citing FQUARRY-REF-534 and AmbientEnvBuildInput, got: {err}"
+    );
+}
+
+#[test]
+fn empty_or_whitespace_admission_witness_is_refused_and_never_sets_admitted_with_witness() {
+    // 1. Empty and whitespace-only admission_witness are refused at lock validation.
+    for blank in ["", "   ", "\t\n"] {
+        let lock_toml =
+            minimal_stack_lock_toml(Some(&format!("admission_witness = \"{blank}\"\n")));
+        let errs = parse_and_validate_stack_lock(&lock_toml)
+            .expect_err("empty/whitespace admission_witness must be refused");
+        assert!(
+            errs.iter()
+                .any(|v| v.kind == StackViolationKind::InvalidLockSchema
+                    && v.detail.contains("admission_witness")),
+            "expected InvalidLockSchema for blank admission_witness `{blank:?}`, got: {errs:?}"
+        );
+    }
+
+    // 2. Empty/whitespace call_site is also refused at lock validation.
+    let blank_call_site = minimal_stack_lock_toml(None).replace(
+        "call_site = \"crates/fquarry-runtime/src/lib.rs\"",
+        "call_site = \"   \"",
+    );
+    let cs_errs = parse_and_validate_stack_lock(&blank_call_site)
+        .expect_err("whitespace-only call_site must be refused");
+    assert!(
+        cs_errs
+            .iter()
+            .any(|v| v.kind == StackViolationKind::InvalidLockSchema
+                && v.detail.contains("call_site")),
+        "expected InvalidLockSchema for blank call_site, got: {cs_errs:?}"
+    );
+
+    // 3. Running `run_stack_use_check` on a lock with whitespace-only witness fails with exit 8
+    //    and reports `CandidateOnly` (never `AdmittedWithWitness`).
+    let clean_graph = ResolvedGraphInput {
+        closure: ClosureId::Main,
+        target: TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        lock_digest: Digest::of_bytes(b"lock"),
+        nodes: vec![
+            ResolvedGraphNode {
+                id: "path+local/fquarry-runtime@0.1.0".to_string(),
+                name: "fquarry-runtime".to_string(),
+                version: "0.1.0".to_string(),
+                source: None,
+                features: vec![],
+                dependencies: vec![
+                    "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0"
+                        .to_string(),
+                ],
+            },
+            ResolvedGraphNode {
+                id: "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0"
+                    .to_string(),
+                name: "asupersync".to_string(),
+                version: "0.7.0".to_string(),
+                source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                features: vec![
+                    "slim-runtime-profile".to_string(),
+                    "process".to_string(),
+                    "runtime-core".to_string(),
+                    "native-runtime".to_string(),
+                ],
+                dependencies: vec![],
+            },
+        ],
+    };
+
+    let tmp = isolated_tempdir_outside_repo();
+    fs::write(
+        tmp.path().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"stable\"\n",
+    )
+    .expect("write rust-toolchain.toml");
+
+    let ws_lock_path = tmp.path().join("ws_witness.lock");
+    fs::write(
+        &ws_lock_path,
+        minimal_stack_lock_toml(Some("admission_witness = \"   \"\n")),
+    )
+    .expect("write ws_witness.lock");
+    let mut ws_opts = StackCheckOptions::for_repo(
+        tmp.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    );
+    ws_opts.lock_path = ws_lock_path;
+    ws_opts.graph_override = Some(clean_graph.clone());
+    let ws_report = run_stack_use_check(&ws_opts);
+    assert_eq!(ws_report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        ws_report.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert_eq!(
+        ws_report.admission_state,
+        StackAdmissionState::CandidateOnly
+    );
+
+    // 4. Even with a non-empty witness on every row, a failing check (e.g., banned fsqlite edge)
+    //    must report `CandidateOnly`, never `AdmittedWithWitness`.
+    let valid_witness_lock_path = tmp.path().join("valid_witness.lock");
+    fs::write(
+        &valid_witness_lock_path,
+        minimal_stack_lock_toml(Some("admission_witness = \"receipt:bd066-witness-01\"\n")),
+    )
+    .expect("write valid_witness.lock");
+    let mut failing_graph = clean_graph.clone();
+    failing_graph.nodes.push(ResolvedGraphNode {
+        id: "registry+https://github.com/rust-lang/crates.io-index#fsqlite@0.5.1".to_string(),
+        name: "fsqlite".to_string(),
+        version: "0.5.1".to_string(),
+        source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+        features: vec![],
+        dependencies: vec![],
+    });
+    let mut fail_opts = StackCheckOptions::for_repo(
+        tmp.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    );
+    fail_opts.lock_path = valid_witness_lock_path.clone();
+    fail_opts.graph_override = Some(failing_graph);
+    let fail_report = run_stack_use_check(&fail_opts);
+    assert_eq!(fail_report.exit_code, EXIT_VERIFY_FAILURE);
+    assert!(
+        fail_report
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::BannedStackEdge)
+    );
+    assert_eq!(
+        fail_report.admission_state,
+        StackAdmissionState::CandidateOnly,
+        "failing stack check must never report AdmittedWithWitness"
+    );
+
+    // 5. Positive contrast: passing check with non-empty witness on every row reports AdmittedWithWitness.
+    let mut pass_opts = StackCheckOptions::for_repo(
+        tmp.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    );
+    pass_opts.lock_path = valid_witness_lock_path;
+    pass_opts.graph_override = Some(clean_graph);
+    let pass_report = run_stack_use_check(&pass_opts);
+    assert_eq!(
+        pass_report.exit_code, EXIT_OK,
+        "passing lock with valid witness must exit 0: {:?}",
+        pass_report.violations
+    );
+    assert_eq!(
+        pass_report.admission_state,
+        StackAdmissionState::AdmittedWithWitness
+    );
 }

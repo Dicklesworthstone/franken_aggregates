@@ -181,6 +181,29 @@ P1_MANIFEST_DIGEST=""
 FAILURES_FILE="$WORKDIR/failures.txt"
 : > "$FAILURES_FILE"
 
+# Strip rch/Cargo-wrapper-injected ambient build-tuning env vars before invoking xtask so
+# INV-SCOPE-2 checks the candidate tree rather than the host transport wrapper. Hosted-CI
+# (GITHUB_*) and explicit FQUARRY_AMBIENT_*/FQUARRY_BUILD_*/FQUARRY_OVERRIDE_* vars are
+# intentionally NOT stripped.
+run_with_clean_cargo_env() {
+  local unset_args=()
+  local var_name
+  while IFS= read -r var_name; do
+    case "$var_name" in
+      CARGO_PROFILE_*|CARGO_CFG_*|RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|\
+      CARGO_ENCODED_RUSTFLAGS|CARGO_RUSTFLAGS|RUSTDOCFLAGS|\
+      CARGO_TARGET_*_RUSTFLAGS|CARGO_TARGET_*_LINKER|CARGO_TARGET_*_RUNNER)
+        unset_args+=(-u "$var_name")
+        ;;
+    esac
+  done < <(compgen -e)
+  if (( ${#unset_args[@]} > 0 )); then
+    env "${unset_args[@]}" "$@"
+  else
+    "$@"
+  fi
+}
+
 record_step() {
   local step_name="$1"
   local expected_exit="$2"
@@ -197,7 +220,7 @@ record_step() {
   local start_ms end_ms duration_ms actual_exit
   start_ms="$(now_ms)"
   set +e
-  "${XTASK_CMD[@]}" "$@" >"$out_file" 2>"$err_file"
+  run_with_clean_cargo_env "${XTASK_CMD[@]}" "$@" >"$out_file" 2>"$err_file"
   actual_exit=$?
   set -e
   end_ms="$(now_ms)"
@@ -305,12 +328,16 @@ if mismatches:
         ]
     else:
         detail["violations"] = []
+    refusal_why = doc.get("why") if isinstance(doc, dict) else None
+    if isinstance(refusal_why, str) and refusal_why:
+        detail["why"] = refusal_why
     detail["mismatch_reasons"] = mismatches
     if err_text:
         detail["stderr"] = err_text[:2000]
+    why_suffix = f" | why={refusal_why!r}" if isinstance(refusal_why, str) and refusal_why else ""
     with open(failures_file, "a", encoding="utf-8") as ff:
         ff.write(
-            f"step `{step_name}` FAILED: {'; '.join(mismatches)} | violations={json.dumps(detail['violations'], sort_keys=True)}\n"
+            f"step `{step_name}` FAILED: {'; '.join(mismatches)} | violations={json.dumps(detail['violations'], sort_keys=True)}{why_suffix}\n"
         )
 
 record = {

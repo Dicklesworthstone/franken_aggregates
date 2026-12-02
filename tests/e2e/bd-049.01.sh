@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic resource-admission smoke; no authority, registered route or gate Pass.
+# Synthetic fenced authority/resource smoke; no independent custody or gate Pass.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
@@ -43,10 +43,10 @@ errors = []
 try:
     assert process.returncode == 0, f"process exit {process.returncode}"
     value = json.loads(process.stdout)
-    assert value["schema"] == "fquarry.example.reservation-round-trip.v1", "schema"
+    assert value["schema"] == "fquarry.example.reservation-round-trip.v2", "schema"
     assert value["synthetic"] is True, "synthetic label"
     assert value["surface"] == "standalone-example-not-a-registered-command", "surface"
-    assert value["scope"] == "resource-admission-slice-without-authority-qualification", "scope"
+    assert value["scope"] == "fenced-authority-and-resources-with-stipulated-authenticated-inputs", "scope"
     assert value["opening"] == "100" and value["unit"] == "dry-short-ton", "opening and basis"
     actual = [tuple(row[key] for key in ["step", "disposition", "physical", "reserved", "free"])
               for row in value["steps"]]
@@ -54,6 +54,11 @@ try:
     assert value["entries"] == 6, "five original effects and one alias"
     assert value["correction_alias_matched"] is True and value["exact_retry_unchanged"] is True, "retry identity"
     assert value["final"] == {"physical": "45", "reserved": "0", "free": "45"}, "final balance"
+    # The original 60-st commitment remains charged through both shipments and
+    # correction; only the explicit 5-st discharge credits authority: 60 - 5 = 55.
+    assert value["charter_exposure"] == "55", "cumulative authority exposure"
+    assert value["held_receipt_readable"] is True, "held disposition recovery"
+    assert value["revoked_receipt_refusal"] == "FQUARRY-REF-303", "current receipt access"
 except (AssertionError, ValueError, KeyError, TypeError) as error:
     errors.append(str(error))
 record = {"run_id": run_id, "step": "reservation-round-trip", "world": "Sim", "synthetic": True,

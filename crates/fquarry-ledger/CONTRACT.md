@@ -448,3 +448,69 @@ including retry aliases. Its `eligibility` method checks valid time, witnessed a
 and membership together. A sibling branch at the same sequence cannot supply an observation.
 An empty prefix has no recorded head to bind. Exhaustive callers still require a complete
 source roster. Source timestamp attestation remains the caller's responsibility.
+
+## Fenced authority and resource admission
+
+`authorized_reservation` composes the core authority validator with the existing
+resource reducer and durable cell. `prepare_authorized_reservation` binds the
+resource command, complete charter/delegation records and actor context into a
+versioned semantic request. Physical scope, effective time, permission, payload
+digest and new exposure are derived from the resource command. Callers cannot
+claim a smaller debit than their reservation. Limit axes must exactly match the
+configuration's immutable resource quanta, and the basis must explicitly contain
+the `reservation-configuration` digest and evidence cut.
+
+`commit_authorized_reservation` calls a trusted authority resolver under the
+cell's exclusive lock. The resolver supplies authenticated current identity,
+grants, epochs, holds and scoped read versions for that locked prefix; it must be
+side-effect-free and cannot recursively call the cell. Request records are never
+treated as that trusted current source. New admission requires the prepared
+grant bodies to match the resolved current grants, then jointly checks physical
+resources and cumulative exposure of the charter and every ancestor. The domain
+uses `CellWriter::commit_scoped`: unrelated journal appends need not stale a
+scoped basis, while all resources are refolded at the current head. Existing
+`commit` and `commit_guarded` retain their explicit whole-head precondition.
+
+Current receipt access runs before occurrence lookup, payload-conflict reporting,
+exact retry or alias handling. `authorized_reservation_status` applies the same
+rule under the reader lock. An authorized current reader can recover an old
+disposition after a business hold or basis change, without a new debit. A revoked
+or expired read grant withholds both presence and content. New effects still
+require current action authority, a clear hold and a current scoped basis.
+Receipt lookup also checks every record against the immutable configuration;
+a mixed-scope prefix is unavailable through this single-scope adapter.
+Sharing a company/world/cut does not permit another asset/support view
+to distinguish existing occurrences, aliases or conflicts from absent ones.
+
+The first successful reservation binds the business effect to its charter and
+ancestor accounts. Later fulfilments, corrections and explicit releases retain
+that lineage. Reserve charges commitment exposure once; fulfilment and correction
+only move its physical/reserved components; an authorized release credits the
+unfulfilled amount to the same original accounts. The 60-st example therefore
+keeps exposure at 60 through 20+40-st shipment and correction to 35, then reduces
+it to 55 on the explicit 5-st discharge. Sibling desks consume shared ancestor
+ceilings even when the physical opening would accommodate both requests.
+
+`replay_authorized_reservations` validates each recorded envelope and reconstructs
+resources and exposure from successful originals only. Aliases/refusals cannot
+spend or refund exposure. Accepted records repeat historical structural grant,
+effective-scope, cap and physical checks; an impossible accepted history fails
+verification. Historical replay does not authenticate past signatures, holds,
+revocations or source truth. Unwrapped or unrelated records are not silently
+skipped. The prior resource-only adapter remains a low-level candidate API.
+
+The resolver's authentication and concurrency contract remains a runtime duty.
+This slice does not implement grant issuance/revocation storage, exclusive
+suballocations, cross-lineage amendments, reserved-signature nonce consumption,
+a general multi-domain journal or a registered action route. Development and
+Franchise effects are withheld at this adapter until their durable approval
+consumer exists. Authority denials retain core refusal codes; physical/capacity
+shortfalls persist the journal's existing `Refused` disposition. Full typed
+DecisionReceipts and independent GATE-AUTH-01 qualification remain pending.
+
+`tests/authorized_reservations.rs` exercises the protected path through real
+filesystem publication and reopen. The upgraded `reservation_round_trip` example
+and `tests/e2e/bd-049.01.sh` cover the partial/correction/discharge arithmetic,
+55-st final exposure, held receipt recovery and revoked receipt denial using
+explicitly synthetic authenticated-input fixtures. These are producer checks,
+not an independent authority, custody or durability receipt.

@@ -1261,15 +1261,20 @@ pub struct ScopeCheckOptions {
 
 impl ScopeCheckOptions {
     /// Construct default bootstrap options for a repository root and explicit env map.
+    ///
+    /// Runner identity is NEVER fabricated: if `FQUARRY_RUNNER_KIND` or `FQUARRY_RUNNER_HOST`
+    /// is unset in `env_map` (and not supplied via CLI flags or context file), both fields
+    /// remain empty so `run_scope_check` fails closed with `InvalidRunnerIdentity`
+    /// (`FQUARRY-REF-534`, exit 8).
     pub fn bootstrap(root: PathBuf, env_map: BTreeMap<String, String>) -> Self {
         let runner_kind_raw = env_map
             .get("FQUARRY_RUNNER_KIND")
             .cloned()
-            .unwrap_or_else(|| "RchWorker".to_string());
+            .unwrap_or_default();
         let runner_host = env_map
             .get("FQUARRY_RUNNER_HOST")
             .cloned()
-            .unwrap_or_else(|| "rch-candidate-host".to_string());
+            .unwrap_or_default();
         let target_str = env_map
             .get("FQUARRY_TARGET")
             .cloned()
@@ -1360,12 +1365,18 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
     };
 
     // 3. Validate runner identity and build environment.
+    let runner_viol_before = violations.len();
     let runner_kind = validate_runner_identity(
         &runner_kind_raw,
         &runner_host,
         &effective_env,
         &mut violations,
     );
+    let validated_runner_kind = if violations.len() == runner_viol_before {
+        runner_kind
+    } else {
+        None
+    };
     let allowlisted_env = filter_and_validate_env(&effective_env, strict_env, &mut violations);
 
     // 4. Parse and validate `rust-toolchain.toml`.
@@ -1471,7 +1482,7 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
         &mut violations,
     );
 
-    let build_manifest = CleanBuildManifest {
+    let build_manifest_opt = validated_runner_kind.map(|kind| CleanBuildManifest {
         source_tree,
         generated_sources,
         allowlisted_env,
@@ -1480,12 +1491,12 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
         lock_checksums,
         feature_union,
         runner: RunnerReceipt {
-            kind: runner_kind.unwrap_or(RunnerKind::RchWorker),
+            kind,
             host: runner_host,
             toolchain,
             clean_input_manifest: None,
         },
-    };
+    });
 
     // 11. Route, alias, and refusal-remedy inventory checks (Controls N2, N6, N7).
     let route_inventory =
@@ -1503,7 +1514,7 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
         ind_ctx.claims.clone()
     } else {
         vec![IndependenceClaim::Recomputation {
-            pinned_inputs: build_manifest.source_tree,
+            pinned_inputs: source_tree,
         }]
     };
 
@@ -1512,14 +1523,15 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
         evaluate_boundary_oracle_cases(&ctx.boundary_oracle_cases, &mut violations);
     }
 
-    // 15. Assemble `ScopeCheckEvidence`.
+    // 15. Assemble `ScopeCheckEvidence` (omitted when runner identity is absent/invalid so no
+    //     fabricated `RunnerReceipt` is ever emitted).
     let scope_digest = scope_opt
         .as_ref()
         .and_then(|s| canonical_json_digest(s).ok())
         .unwrap_or_else(|| Digest::of_domain_bytes("fquarry.scope.invalid", b""));
 
     let ok = violations.is_empty();
-    let evidence = ScopeCheckEvidence {
+    let evidence_opt = build_manifest_opt.map(|build_manifest| ScopeCheckEvidence {
         scope: scope_digest,
         target: options.target.clone(),
         build_manifest,
@@ -1529,10 +1541,10 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
         controls: Vec::new(),
         route_inventory,
         independence,
-    };
+    });
 
-    if ok {
-        let ev_digest = canonical_json_digest(&evidence)
+    if let (true, Some(evidence)) = (ok, evidence_opt.as_ref()) {
+        let ev_digest = canonical_json_digest(evidence)
             .unwrap_or_else(|_| Digest::of_domain_bytes("fquarry.evidence.err", b""));
         ScopeCheckReport {
             verdict: ProducerVerdict::PassSelfVerified {
@@ -1542,7 +1554,7 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
             exit_code: EXIT_OK,
             next_action: None,
             violations,
-            evidence: Some(evidence),
+            evidence: evidence_opt,
         }
     } else {
         ScopeCheckReport {
@@ -1554,7 +1566,7 @@ pub fn run_scope_check(options: &ScopeCheckOptions) -> ScopeCheckReport {
             exit_code: EXIT_VERIFY_FAILURE,
             next_action: Some(NEXT_ACTION_SCOPE_DIVERGENCE.to_string()),
             violations,
-            evidence: Some(evidence),
+            evidence: evidence_opt,
         }
     }
 }

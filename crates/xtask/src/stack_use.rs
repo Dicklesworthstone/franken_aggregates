@@ -13,8 +13,8 @@ use serde_json::Value;
 use crate::canonical::{Digest, canonical_json_digest, to_canonical_json_bytes};
 use crate::scope::{
     CleanBuildManifest, ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, PathDigest, ProducerVerdict,
-    RunnerKind, RunnerReceipt, ScopeCheckOptions, TargetTriple, ToolchainDigest,
-    find_github_workflows_paths, read_and_validate_toolchain, run_scope_check,
+    REFUSAL_SCOPE_DIVERGENCE, RunnerKind, RunnerReceipt, ScopeCheckOptions, TargetTriple,
+    ToolchainDigest, find_github_workflows_paths, read_and_validate_toolchain, run_scope_check,
     validate_runner_identity,
 };
 
@@ -421,6 +421,10 @@ pub struct StackCheckOptions {
 
 impl StackCheckOptions {
     /// Construct default options for checking the repository root and `franken-stack.lock`.
+    ///
+    /// Runner identity is NEVER fabricated: if `FQUARRY_RUNNER_KIND` or `FQUARRY_RUNNER_HOST`
+    /// is unset in `env_map` (and not supplied via CLI flags), both fields remain empty so
+    /// `run_stack_use_check` fails closed with `InvalidRunnerIdentity` (`FQUARRY-REF-530`, exit 8).
     pub fn for_repo(
         root: PathBuf,
         target: TargetTriple,
@@ -429,11 +433,11 @@ impl StackCheckOptions {
         let runner_kind_raw = env_map
             .get("FQUARRY_RUNNER_KIND")
             .cloned()
-            .unwrap_or_else(|| "RchWorker".to_string());
+            .unwrap_or_default();
         let runner_host = env_map
             .get("FQUARRY_RUNNER_HOST")
             .cloned()
-            .unwrap_or_else(|| "rch-stack-check-01".to_string());
+            .unwrap_or_default();
         let lock_path = root.join("franken-stack.lock");
         Self {
             root,
@@ -541,6 +545,30 @@ pub fn validate_stack_lock(lock: &StackLockFile, violations: &mut Vec<StackViola
             violations.push(StackViolation::new(
                 StackViolationKind::InvalidLockSchema,
                 format!("{row_label}: fallback disposition text must be non-empty"),
+            ));
+        }
+        if let Some(ref kill_ref) = rec.fallback.kill_ref
+            && kill_ref.trim().is_empty()
+        {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("{row_label}: fallback.kill_ref must be omitted (None) or non-empty"),
+            ));
+        }
+        if let Some(ref call_site) = rec.call_site
+            && call_site.0.trim().is_empty()
+        {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("{row_label}: call_site must be omitted (None) or non-empty"),
+            ));
+        }
+        if let Some(ref witness) = rec.admission_witness
+            && witness.0.trim().is_empty()
+        {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("{row_label}: admission_witness must be omitted (None) or non-empty"),
             ));
         }
 
@@ -811,9 +839,191 @@ pub fn compute_cargo_lock_digest(root: &Path, closure: ClosureId) -> Result<Dige
     }
 }
 
-/// Extract an offline deterministic `ResolvedGraphInput` from a workspace's `Cargo.toml` manifests
-/// and `Cargo.lock` (expanding `asupersync` v0.7.0 `slim-runtime-profile` -> `runtime-core` +
-/// `native-runtime`, E508).
+#[derive(Deserialize)]
+struct CargoLockDoc {
+    #[serde(default, rename = "package")]
+    packages: Vec<CargoLockPackage>,
+}
+
+#[derive(Deserialize)]
+struct CargoLockPackage {
+    name: String,
+    version: String,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    dependencies: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct WorkspaceDepDef {
+    crate_name: String,
+    default_features: bool,
+    features: Vec<String>,
+}
+
+struct CargoLockIndex<'a> {
+    packages: &'a [CargoLockPackage],
+    pkg_ids: Vec<String>,
+    by_name: BTreeMap<&'a str, Vec<usize>>,
+    by_name_ver: BTreeMap<(&'a str, &'a str), Vec<usize>>,
+    by_name_ver_src: BTreeMap<(&'a str, &'a str, &'a str), Vec<usize>>,
+}
+
+impl<'a> CargoLockIndex<'a> {
+    fn build(packages: &'a [CargoLockPackage], lock_path: &Path) -> Result<Self, String> {
+        let mut pkg_ids = Vec::with_capacity(packages.len());
+        let mut seen_ids = BTreeSet::new();
+        let mut by_name: BTreeMap<&'a str, Vec<usize>> = BTreeMap::new();
+        let mut by_name_ver: BTreeMap<(&'a str, &'a str), Vec<usize>> = BTreeMap::new();
+        let mut by_name_ver_src: BTreeMap<(&'a str, &'a str, &'a str), Vec<usize>> =
+            BTreeMap::new();
+
+        for (idx, pkg) in packages.iter().enumerate() {
+            if pkg.name.trim().is_empty() || pkg.version.trim().is_empty() {
+                return Err(format!(
+                    "resolved lockfile `{}` contains package[{idx}] with empty name or version",
+                    lock_path.display()
+                ));
+            }
+            let id = cargo_lock_pkg_id(pkg);
+            if !seen_ids.insert(id.clone()) {
+                return Err(format!(
+                    "resolved lockfile `{}` contains duplicate package identity `{id}`",
+                    lock_path.display()
+                ));
+            }
+            pkg_ids.push(id);
+            by_name.entry(pkg.name.as_str()).or_default().push(idx);
+            by_name_ver
+                .entry((pkg.name.as_str(), pkg.version.as_str()))
+                .or_default()
+                .push(idx);
+            if let Some(src) = pkg.source.as_deref().filter(|s| !s.trim().is_empty()) {
+                by_name_ver_src
+                    .entry((pkg.name.as_str(), pkg.version.as_str(), src))
+                    .or_default()
+                    .push(idx);
+            }
+        }
+
+        Ok(Self {
+            packages,
+            pkg_ids,
+            by_name,
+            by_name_ver,
+            by_name_ver_src,
+        })
+    }
+
+    fn resolve_dep_spec(&self, owner: &CargoLockPackage, spec: &str) -> Result<String, String> {
+        let (name, version, source) = parse_cargo_lock_dep_spec(spec)?;
+        let matches: &[usize] = match (version, source) {
+            (Some(ver), Some(src)) => self
+                .by_name_ver_src
+                .get(&(name, ver, src))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            (Some(ver), None) => self
+                .by_name_ver
+                .get(&(name, ver))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            (None, None) => self.by_name.get(name).map(Vec::as_slice).unwrap_or(&[]),
+            (None, Some(_)) => unreachable!("source specifier requires version"),
+        };
+
+        if matches.len() == 1 {
+            return Ok(self.pkg_ids[matches[0]].clone());
+        }
+        if matches.len() > 1 && source.is_none() {
+            let local_matches: Vec<usize> = matches
+                .iter()
+                .copied()
+                .filter(|&idx| {
+                    self.packages[idx]
+                        .source
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
+                })
+                .collect();
+            if local_matches.len() == 1 {
+                return Ok(self.pkg_ids[local_matches[0]].clone());
+            }
+        }
+
+        if matches.is_empty() {
+            Err(format!(
+                "unresolved Cargo.lock dependency `{spec}` referenced by `{}@{}`",
+                owner.name, owner.version
+            ))
+        } else {
+            Err(format!(
+                "ambiguous Cargo.lock dependency `{spec}` referenced by `{}@{}` ({} matches)",
+                owner.name,
+                owner.version,
+                matches.len()
+            ))
+        }
+    }
+}
+
+fn cargo_lock_pkg_id(pkg: &CargoLockPackage) -> String {
+    match pkg.source.as_deref() {
+        Some(src) if !src.trim().is_empty() => format!("{src}#{}@{}", pkg.name, pkg.version),
+        _ => format!("path+local/{}@{}", pkg.name, pkg.version),
+    }
+}
+
+fn parse_cargo_lock_dep_spec(spec: &str) -> Result<(&str, Option<&str>, Option<&str>), String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err("empty dependency specifier in Cargo.lock".to_string());
+    }
+    let (head, source) = if let Some(no_paren) = trimmed.strip_suffix(')') {
+        if let Some((before, src)) = no_paren.rsplit_once(" (") {
+            let src = src.trim();
+            if src.is_empty() {
+                return Err(format!(
+                    "malformed Cargo.lock dependency specifier `{spec}`: empty source"
+                ));
+            }
+            (before.trim(), Some(src))
+        } else {
+            return Err(format!(
+                "malformed Cargo.lock dependency specifier `{spec}`"
+            ));
+        }
+    } else {
+        (trimmed, None)
+    };
+    let mut parts = head.split_whitespace();
+    let name = parts
+        .next()
+        .ok_or_else(|| format!("malformed Cargo.lock dependency specifier `{spec}`"))?;
+    let version = parts.next();
+    if parts.next().is_some() {
+        return Err(format!(
+            "malformed Cargo.lock dependency specifier `{spec}`"
+        ));
+    }
+    if source.is_some() && version.is_none() {
+        return Err(format!(
+            "malformed Cargo.lock dependency specifier `{spec}`: source requires version"
+        ));
+    }
+    Ok((name, version, source))
+}
+
+/// Extract an offline deterministic `ResolvedGraphInput` from a closure's resolved `Cargo.lock`
+/// and workspace `Cargo.toml` manifests (expanding `asupersync` v0.7.0 `slim-runtime-profile` ->
+/// `runtime-core` + `native-runtime`, E508).
+///
+/// Fails closed if `Cargo.lock` is missing, malformed, empty, contains unresolved/ambiguous
+/// dependency edges, or is stale with respect to workspace member manifests. Preserves every
+/// distinct `(name, version, source)` package node and all transitive dependencies from
+/// `Cargo.lock`, plus feature activations across `dependencies`, `build-dependencies`,
+/// `dev-dependencies`, `[target.<cfg>.*]`, and `[features].default`.
 pub fn extract_offline_workspace_graph(
     root: &Path,
     closure: ClosureId,
@@ -824,15 +1034,44 @@ pub fn extract_offline_workspace_graph(
     } else {
         root.join(closure.rel_dir())
     };
+
+    // 1. Require and strictly parse `Cargo.lock` (never fabricate a flat Cargo.toml-only graph).
+    let lock_path = closure_dir.join("Cargo.lock");
+    let lock_bytes = fs::read(&lock_path).map_err(|e| {
+        format!(
+            "offline graph extraction requires resolved lockfile `{}` (cannot read: {e}); pass --metadata-json or commit Cargo.lock",
+            lock_path.display()
+        )
+    })?;
+    let lock_digest = Digest::of_bytes(&lock_bytes);
+    let lock_text = String::from_utf8(lock_bytes)
+        .map_err(|e| format!("invalid UTF-8 in `{}`: {e}", lock_path.display()))?;
+    let lock_doc: CargoLockDoc = toml::from_str(&lock_text)
+        .map_err(|e| format!("invalid TOML in `{}`: {e}", lock_path.display()))?;
+    if lock_doc.packages.is_empty() {
+        return Err(format!(
+            "resolved lockfile `{}` declares zero [[package]] entries",
+            lock_path.display()
+        ));
+    }
+    let lock_index = CargoLockIndex::build(&lock_doc.packages, &lock_path)?;
+
+    // 2. Parse workspace and member `Cargo.toml` manifests for feature activations and lock freshness.
     let ws_manifest_path = closure_dir.join("Cargo.toml");
     let ws_text = fs::read_to_string(&ws_manifest_path)
         .map_err(|e| format!("cannot read `{}`: {e}", ws_manifest_path.display()))?;
     let ws_doc: toml::Value = toml::from_str(&ws_text)
         .map_err(|e| format!("invalid TOML in `{}`: {e}", ws_manifest_path.display()))?;
 
-    let lock_digest = compute_cargo_lock_digest(root, closure)?;
+    let ws_dep_defs = ws_doc
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .map(parse_workspace_dep_defs)
+        .unwrap_or_default();
 
-    let mut member_dirs = Vec::new();
+    let mut member_dirs: Vec<PathBuf> = Vec::new();
+    let mut seen_member_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     if let Some(members) = ws_doc
         .get("workspace")
         .and_then(|w| w.get("members"))
@@ -840,26 +1079,26 @@ pub fn extract_offline_workspace_graph(
     {
         for m in members {
             if let Some(rel) = m.as_str() {
-                member_dirs.push(closure_dir.join(rel));
+                let dir = closure_dir.join(rel);
+                let has_glob = rel.contains('*') || rel.contains('?') || rel.contains('[');
+                if !has_glob && !dir.join("Cargo.toml").exists() {
+                    return Err(format!(
+                        "workspace member `{rel}` missing manifest `{}`",
+                        dir.join("Cargo.toml").display()
+                    ));
+                }
+                if seen_member_dirs.insert(dir.clone()) {
+                    member_dirs.push(dir);
+                }
             }
         }
     }
-    if ws_doc.get("package").is_some() {
+    if ws_doc.get("package").is_some() && seen_member_dirs.insert(closure_dir.clone()) {
         member_dirs.push(closure_dir.clone());
     }
 
-    let mut nodes_by_id: BTreeMap<String, ResolvedGraphNode> = BTreeMap::new();
     let mut dep_features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut dep_versions: BTreeMap<String, String> = BTreeMap::new();
-
-    // Parse workspace dependencies for default version info.
-    if let Some(ws_deps) = ws_doc
-        .get("workspace")
-        .and_then(|w| w.get("dependencies"))
-        .and_then(toml::Value::as_table)
-    {
-        collect_manifest_dep_entries(ws_deps, &mut dep_versions, &mut dep_features, None);
-    }
+    let mut declared_dep_crates: BTreeSet<String> = BTreeSet::new();
 
     for member_dir in member_dirs {
         let mf = member_dir.join("Cargo.toml");
@@ -873,117 +1112,144 @@ pub fn extract_offline_workspace_graph(
         let Some(pkg) = mdoc.get("package").and_then(toml::Value::as_table) else {
             continue;
         };
-        let name = pkg
+        let member_name = pkg
             .get("name")
             .and_then(toml::Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let version = pkg
-            .get("version")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("0.1.0")
-            .to_string();
-        let pkg_id = format!("path+local/{name}@{version}");
-        let mut deps = Vec::new();
-        for section in ["dependencies", "build-dependencies"] {
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "manifest `{}` missing non-empty `[package].name`",
+                    mf.display()
+                )
+            })?;
+
+        if !lock_index.by_name.contains_key(member_name) {
+            return Err(format!(
+                "workspace member `{member_name}` (`{}`) is absent from `{}` (stale Cargo.lock)",
+                mf.display(),
+                lock_path.display()
+            ));
+        }
+
+        let mut member_dep_aliases: BTreeMap<String, String> = BTreeMap::new();
+        for section in ["dependencies", "build-dependencies", "dev-dependencies"] {
             if let Some(tbl) = mdoc.get(section).and_then(toml::Value::as_table) {
-                collect_manifest_dep_entries(
+                collect_member_dep_features(
+                    &mf,
                     tbl,
-                    &mut dep_versions,
+                    &ws_dep_defs,
                     &mut dep_features,
-                    Some(&mut deps),
-                );
+                    &mut declared_dep_crates,
+                    &mut member_dep_aliases,
+                )?;
             }
         }
         if let Some(targets) = mdoc.get("target").and_then(toml::Value::as_table) {
             for cfg_val in targets.values() {
                 if let Some(cfg_tbl) = cfg_val.as_table() {
-                    for section in ["dependencies", "build-dependencies"] {
+                    for section in ["dependencies", "build-dependencies", "dev-dependencies"] {
                         if let Some(tbl) = cfg_tbl.get(section).and_then(toml::Value::as_table) {
-                            collect_manifest_dep_entries(
+                            collect_member_dep_features(
+                                &mf,
                                 tbl,
-                                &mut dep_versions,
+                                &ws_dep_defs,
                                 &mut dep_features,
-                                Some(&mut deps),
-                            );
+                                &mut declared_dep_crates,
+                                &mut member_dep_aliases,
+                            )?;
                         }
                     }
                 }
             }
         }
-        deps.sort();
-        deps.dedup();
-        nodes_by_id.insert(
-            pkg_id.clone(),
-            ResolvedGraphNode {
-                id: pkg_id,
-                name,
-                version,
-                source: None,
-                features: Vec::new(),
-                dependencies: deps,
-            },
-        );
+        if let Some(default_arr) = mdoc
+            .get("features")
+            .and_then(|f| f.get("default"))
+            .and_then(toml::Value::as_array)
+        {
+            for item in default_arr {
+                if let Some(expr) = item.as_str()
+                    && let Some((raw_dep, feat)) = expr.split_once('/')
+                {
+                    let dep_key = raw_dep.strip_suffix('?').unwrap_or(raw_dep);
+                    let resolved_crate = member_dep_aliases
+                        .get(dep_key)
+                        .cloned()
+                        .unwrap_or_else(|| dep_key.to_string());
+                    if !feat.trim().is_empty() {
+                        dep_features
+                            .entry(resolved_crate)
+                            .or_default()
+                            .insert(feat.to_string());
+                    }
+                }
+            }
+        }
     }
 
-    // Materialize external dependency nodes from collected dependencies.
-    for (crate_name, feat_set) in dep_features {
-        let already_local = nodes_by_id.values().any(|n| n.name == crate_name);
-        if already_local {
-            continue;
+    for crate_name in &declared_dep_crates {
+        if !lock_index.by_name.contains_key(crate_name.as_str()) {
+            return Err(format!(
+                "workspace manifests declare dependency `{crate_name}` absent from `{}` (stale Cargo.lock)",
+                lock_path.display()
+            ));
         }
-        let ver = dep_versions
-            .get(&crate_name)
-            .cloned()
-            .unwrap_or_else(|| "0.0.0".to_string());
-        let mut expanded = feat_set;
-        if crate_name == "asupersync" && expanded.contains("slim-runtime-profile") {
+    }
+
+    // 3. Materialize every resolved Cargo.lock package node with its full transitive edges.
+    let mut nodes: Vec<ResolvedGraphNode> = Vec::with_capacity(lock_doc.packages.len());
+    for (idx, pkg) in lock_doc.packages.iter().enumerate() {
+        let mut deps = Vec::with_capacity(pkg.dependencies.len());
+        for dep_spec in &pkg.dependencies {
+            deps.push(lock_index.resolve_dep_spec(pkg, dep_spec)?);
+        }
+        deps.sort();
+        deps.dedup();
+
+        let mut expanded = dep_features.get(&pkg.name).cloned().unwrap_or_default();
+        if pkg.name == "asupersync" && expanded.contains("slim-runtime-profile") {
             // Plan §35.4 FACT (E508): slim-runtime-profile at v0.7.0 selects runtime-core + native-runtime.
             expanded.insert("runtime-core".to_string());
             expanded.insert("native-runtime".to_string());
         }
-        let id = format!("registry+crates.io/{crate_name}@{ver}");
-        nodes_by_id.insert(
-            id.clone(),
-            ResolvedGraphNode {
-                id,
-                name: crate_name,
-                version: ver,
-                source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
-                features: expanded.into_iter().collect(),
-                dependencies: Vec::new(),
-            },
-        );
+
+        nodes.push(ResolvedGraphNode {
+            id: lock_index.pkg_ids[idx].clone(),
+            name: pkg.name.clone(),
+            version: pkg.version.clone(),
+            source: pkg.source.clone(),
+            features: expanded.into_iter().collect(),
+            dependencies: deps,
+        });
     }
+
+    nodes.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.version.cmp(&b.version))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     Ok(ResolvedGraphInput {
         closure,
         target,
         lock_digest,
-        nodes: nodes_by_id.into_values().collect(),
+        nodes,
     })
 }
 
-fn collect_manifest_dep_entries(
+fn parse_workspace_dep_defs(
     tbl: &toml::map::Map<String, toml::Value>,
-    versions: &mut BTreeMap<String, String>,
-    features_map: &mut BTreeMap<String, BTreeSet<String>>,
-    mut dep_ids_out: Option<&mut Vec<String>>,
-) {
+) -> BTreeMap<String, WorkspaceDepDef> {
+    let mut defs = BTreeMap::new();
     for (key, val) in tbl {
         let mut crate_name = key.clone();
         let mut default_features = true;
-        let mut explicit_features = Vec::new();
-        let mut version_opt: Option<String> = None;
-
-        if let Some(ver_str) = val.as_str() {
-            version_opt = Some(ver_str.trim_start_matches('=').to_string());
-        } else if let Some(dt) = val.as_table() {
+        let mut features = Vec::new();
+        if let Some(dt) = val.as_table() {
             if let Some(pkg) = dt.get("package").and_then(toml::Value::as_str) {
                 crate_name = pkg.to_string();
-            }
-            if let Some(ver_str) = dt.get("version").and_then(toml::Value::as_str) {
-                version_opt = Some(ver_str.trim_start_matches('=').to_string());
             }
             if let Some(df) = dt
                 .get("default-features")
@@ -995,33 +1261,87 @@ fn collect_manifest_dep_entries(
             if let Some(farr) = dt.get("features").and_then(toml::Value::as_array) {
                 for item in farr {
                     if let Some(s) = item.as_str() {
+                        features.push(s.to_string());
+                    }
+                }
+            }
+        }
+        defs.insert(
+            key.clone(),
+            WorkspaceDepDef {
+                crate_name,
+                default_features,
+                features,
+            },
+        );
+    }
+    defs
+}
+
+fn collect_member_dep_features(
+    manifest_path: &Path,
+    tbl: &toml::map::Map<String, toml::Value>,
+    ws_dep_defs: &BTreeMap<String, WorkspaceDepDef>,
+    features_map: &mut BTreeMap<String, BTreeSet<String>>,
+    declared_crates: &mut BTreeSet<String>,
+    dep_aliases: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (key, val) in tbl {
+        let mut crate_name = key.clone();
+        let mut default_features = true;
+        let mut explicit_features = Vec::new();
+
+        if let Some(dt) = val.as_table() {
+            let inherits_ws = dt
+                .get("workspace")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false);
+            if inherits_ws {
+                let Some(ws_def) = ws_dep_defs.get(key) else {
+                    return Err(format!(
+                        "manifest `{}` inherits `{key}.workspace = true` but `[workspace.dependencies]` has no `{key}`",
+                        manifest_path.display()
+                    ));
+                };
+                crate_name = ws_def.crate_name.clone();
+                let member_df = dt
+                    .get("default-features")
+                    .or_else(|| dt.get("default_features"))
+                    .and_then(toml::Value::as_bool);
+                default_features = ws_def.default_features || member_df.unwrap_or(false);
+                explicit_features.extend(ws_def.features.iter().cloned());
+            } else {
+                if let Some(pkg) = dt.get("package").and_then(toml::Value::as_str) {
+                    crate_name = pkg.to_string();
+                }
+                if let Some(df) = dt
+                    .get("default-features")
+                    .or_else(|| dt.get("default_features"))
+                    .and_then(toml::Value::as_bool)
+                {
+                    default_features = df;
+                }
+            }
+            if let Some(farr) = dt.get("features").and_then(toml::Value::as_array) {
+                for item in farr {
+                    if let Some(s) = item.as_str() {
                         explicit_features.push(s.to_string());
                     }
                 }
             }
-            // Workspace inheritance (`foo.workspace = true`) inherits defaults from workspace table.
-            if dt.get("workspace").and_then(toml::Value::as_bool) == Some(true)
-                && dt.get("default-features").is_none()
-                && dt.get("default_features").is_none()
-            {
-                default_features = false;
-            }
         }
 
-        if let Some(v) = version_opt {
-            versions.insert(crate_name.clone(), v);
-        }
-        let entry = features_map.entry(crate_name.clone()).or_default();
+        dep_aliases.insert(key.clone(), crate_name.clone());
+        declared_crates.insert(crate_name.clone());
+        let entry = features_map.entry(crate_name).or_default();
         if default_features {
             entry.insert("default".to_string());
         }
-        for f in explicit_features {
-            entry.insert(f);
-        }
-        if let Some(out) = dep_ids_out.as_deref_mut() {
-            out.push(crate_name);
+        for feat in explicit_features {
+            entry.insert(feat);
         }
     }
+    Ok(())
 }
 
 /// Deterministically extract a canonical `TargetGraph` from `ResolvedGraphInput`.
@@ -1239,13 +1559,19 @@ pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
     }
 
     // 2. Validate runner identity (`rch` worker or `dsr` host).
-    let mut scope_viols = Vec::new();
+    let mut runner_viols = Vec::new();
     let runner_kind = validate_runner_identity(
         &options.runner_kind_raw,
         &options.runner_host,
         &options.env_map,
-        &mut scope_viols,
+        &mut runner_viols,
     );
+    let validated_runner_kind = if runner_viols.is_empty() {
+        runner_kind
+    } else {
+        None
+    };
+    let mut scope_viols = runner_viols;
     let toolchain = read_and_validate_toolchain(
         &options.root,
         options.allow_fallback_nightly,
@@ -1258,12 +1584,12 @@ pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
         ));
     }
 
-    let runner = RunnerReceipt {
-        kind: runner_kind.unwrap_or(RunnerKind::RchWorker),
+    let validated_runner = validated_runner_kind.map(|kind| RunnerReceipt {
+        kind,
         host: options.runner_host.clone(),
         toolchain: toolchain.clone(),
         clean_input_manifest: None,
-    };
+    });
 
     // 3. Parse and validate `franken-stack.lock`.
     let (lock_digest, lock_opt) = match fs::read(&options.lock_path) {
@@ -1312,37 +1638,54 @@ pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
 
     let mut target_graphs = Vec::new();
     match graph_res {
-        Ok(graph_input) => match extract_target_graph(&graph_input, toolchain, runner) {
-            Ok(tg) => {
-                if let Some(ref lock) = lock_opt {
-                    let has_runtime_crate = graph_input
-                        .nodes
-                        .iter()
-                        .any(|n| n.name == "fquarry-runtime");
-                    validate_resolved_graph(
-                        lock,
-                        &graph_input,
-                        &tg,
-                        has_runtime_crate,
-                        &mut violations,
-                    );
+        Ok(graph_input) => {
+            let runner_for_graph = validated_runner.clone().unwrap_or_else(|| RunnerReceipt {
+                kind: RunnerKind::RchWorker,
+                host: String::new(),
+                toolchain: toolchain.clone(),
+                clean_input_manifest: None,
+            });
+            match extract_target_graph(&graph_input, toolchain, runner_for_graph) {
+                Ok(tg) => {
+                    if let Some(ref lock) = lock_opt {
+                        let has_runtime_crate = graph_input
+                            .nodes
+                            .iter()
+                            .any(|n| n.name == "fquarry-runtime");
+                        validate_resolved_graph(
+                            lock,
+                            &graph_input,
+                            &tg,
+                            has_runtime_crate,
+                            &mut violations,
+                        );
+                    }
+                    // Never emit a TargetGraph receipt carrying a fabricated runner identity.
+                    if validated_runner.is_some() {
+                        target_graphs.push(tg);
+                    }
                 }
-                target_graphs.push(tg);
+                Err(e) => violations.push(StackViolation::new(
+                    StackViolationKind::InvalidLockSchema,
+                    format!("TargetGraph extraction failed: {e}"),
+                )),
             }
-            Err(e) => violations.push(StackViolation::new(
-                StackViolationKind::InvalidLockSchema,
-                format!("TargetGraph extraction failed: {e}"),
-            )),
-        },
+        }
         Err(e) => violations.push(StackViolation::new(
             StackViolationKind::InvalidLockSchema,
             format!("graph resolution failed: {e}"),
         )),
     }
 
-    let all_have_witness = lock_opt.as_ref().is_some_and(|l| {
-        !l.records.is_empty() && l.records.iter().all(|r| r.admission_witness.is_some())
-    });
+    let all_have_witness = violations.is_empty()
+        && lock_opt.as_ref().is_some_and(|l| {
+            !l.records.is_empty()
+                && l.records.iter().all(|r| {
+                    r.admission_witness
+                        .as_ref()
+                        .is_some_and(|w| !w.0.trim().is_empty())
+                })
+        });
     let admission_state = if all_have_witness {
         StackAdmissionState::AdmittedWithWitness
     } else {
@@ -1422,6 +1765,21 @@ pub fn build_candidate_receipt_with_options(
     scope_opts.target = stack_opts.target.clone();
     scope_opts.allow_fallback_nightly = stack_opts.allow_fallback_nightly;
     let scope_report = run_scope_check(&scope_opts);
+    if scope_report.exit_code != EXIT_OK {
+        let refusal = scope_report
+            .refusal_code
+            .as_deref()
+            .unwrap_or(REFUSAL_SCOPE_DIVERGENCE);
+        let summary: Vec<String> = scope_report
+            .violations
+            .iter()
+            .map(|v| format!("{:?}: {}", v.kind, v.detail))
+            .collect();
+        return Err(format!(
+            "cannot assemble CandidateBuildReceipt over failing scope check ({refusal}): {}",
+            summary.join("; ")
+        ));
+    }
     let build_manifest = scope_report
         .evidence
         .ok_or_else(|| "CleanBuildManifest capture emitted no evidence".to_string())?

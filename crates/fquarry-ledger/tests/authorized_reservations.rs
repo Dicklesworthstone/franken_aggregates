@@ -1,0 +1,963 @@
+//! Real-filesystem controls for one fenced authority/resource admission.
+//! Grants and authenticated current projections are stipulated synthetic inputs;
+//! these tests do not establish signature custody or independent gate admission.
+
+use std::collections::BTreeMap;
+
+use fquarry_core::contract::authority::{
+    ActionClass, AuthorityRef, AuthorityScope, BasisRef, Charter, CharterFields, CharterId,
+    CurrentAuthority, GrantTerms, GrantTermsFields, HoldState, LimitAmounts, LimitId, Mandate,
+    MandateFields, MandateId, MandateStatus, Permission, PrincipalId, PurposeId, ReadSetKey,
+    UsageAccount, WorkloadId,
+};
+use fquarry_core::ids::{
+    DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
+    SimWorldId, SupportId, UnitId,
+};
+use fquarry_core::time::{AggClock, HalfOpenInterval};
+use fquarry_ledger::authorized_reservation::{
+    AuthoritySnapshot, AuthorizedReservationState, CONFIGURATION_READ, ReservationActor,
+    authorized_reservation_status, commit_authorized_reservation, prepare_authorized_reservation,
+    replay_authorized_reservations,
+};
+use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
+use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
+use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits, JournalStore};
+use fquarry_ledger::reservation::{
+    ReservationConfig, ReservationLimits, ReservationOperation, ReservationScope, ResourceAmounts,
+    ResourceBalance, ResourceSpec,
+};
+use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::DecodeBudget;
+use fquarry_wire::exact::{ExactU128, PosixNanos};
+use tempfile::tempdir;
+
+fn amounts(stock: u128, slots: u128, headroom: u128) -> ResourceAmounts {
+    [("stock", stock), ("slots", slots), ("headroom", headroom)]
+        .into_iter()
+        .map(|(id, value)| (id.to_owned(), ExactU128(value)))
+        .collect()
+}
+
+fn limits(amounts: &ResourceAmounts) -> LimitAmounts {
+    amounts
+        .iter()
+        .map(|(id, value)| (LimitId::new(id).unwrap(), *value))
+        .collect()
+}
+
+fn hash(byte: char) -> WireDigest {
+    WireDigest::parse_hex(&byte.to_string().repeat(64)).unwrap()
+}
+
+#[derive(Clone)]
+struct Fixture {
+    config: ReservationConfig,
+    snapshot: AuthoritySnapshot,
+}
+
+impl Fixture {
+    fn new(opening: ResourceAmounts, ceiling: ResourceAmounts) -> Self {
+        let context = JournalContext::new(
+            "synthetic-company",
+            SimRunId::new("synthetic-run").unwrap(),
+            SimWorldId::new("synthetic-world").unwrap(),
+            EvidenceCutId::new("synthetic-cut").unwrap(),
+        )
+        .unwrap();
+        let scope = ReservationScope {
+            asset: EntityId::new("synthetic-quarry").unwrap(),
+            support: SupportId::new("synthetic-shift").unwrap(),
+            interval: HalfOpenInterval::new(PosixNanos(0), PosixNanos(1000)).unwrap(),
+        };
+        let resources = [
+            ("stock", "dry-short-ton", "one-dry-short-ton"),
+            ("slots", "minute", "one-loading-minute"),
+            ("headroom", "cubic-metre", "one-cubic-metre"),
+        ]
+        .into_iter()
+        .map(|(id, unit, quantum)| {
+            ResourceSpec::new(id, UnitId::new(unit).unwrap(), quantum, opening[id].value()).unwrap()
+        })
+        .collect();
+        let config = ReservationConfig::new(context, scope.clone(), resources).unwrap();
+        let authority_scope = AuthorityScope::new(scope.asset, scope.support).unwrap();
+        let terms = GrantTerms::new(GrantTermsFields {
+            permissions: [
+                Permission::Reserve,
+                Permission::Fulfil,
+                Permission::Correct,
+                Permission::Release,
+                Permission::ReadReceipt,
+            ]
+            .into(),
+            classes: [ActionClass::Dispatch].into(),
+            clocks: vec![AggClock::Event],
+            scopes: [authority_scope.clone()].into(),
+            purpose: PurposeId::new("synthetic-operations").unwrap(),
+            validity: scope.interval,
+            limits: limits(&ceiling),
+        })
+        .unwrap();
+        let charter = Charter::new(CharterFields {
+            id: CharterId::new("charter").unwrap(),
+            root_mandate: MandateId::new("ceo-grant").unwrap(),
+            accountable: PrincipalId::new("board").unwrap(),
+            company: EntityId::new(config.context().cell()).unwrap(),
+            world: config.context().world().clone(),
+            epoch: ExactU128(1),
+            baseline: AuthorityRef::new("synthetic-baseline").unwrap(),
+            objective: AuthorityRef::new("synthetic-objective").unwrap(),
+            escalation: AuthorityRef::new("synthetic-owner").unwrap(),
+            terms: terms.clone(),
+        })
+        .unwrap();
+        let path: Vec<_> = [
+            ("ceo-grant", None, "board", "ceo", "ceo-work"),
+            (
+                "desk-a-grant",
+                Some("ceo-grant"),
+                "ceo",
+                "desk-a",
+                "desk-a-work",
+            ),
+        ]
+        .into_iter()
+        .map(|(id, parent, issuer, holder, workload)| {
+            Mandate::new(MandateFields {
+                id: MandateId::new(id).unwrap(),
+                charter: charter.fields().id.clone(),
+                parent: parent.map(|id| MandateId::new(id).unwrap()),
+                issuer: PrincipalId::new(issuer).unwrap(),
+                holder: PrincipalId::new(holder).unwrap(),
+                workload: WorkloadId::new(workload).unwrap(),
+                world: config.context().world().clone(),
+                revocation_epoch: ExactU128(1),
+                terms: terms.clone(),
+            })
+            .unwrap()
+        })
+        .collect();
+        let basis = BasisRef {
+            evidence_cut: config.context().cut().clone(),
+            read_versions: BTreeMap::from([
+                (
+                    ReadSetKey::new(CONFIGURATION_READ).unwrap(),
+                    config.digest().clone(),
+                ),
+                (ReadSetKey::new("scoped-observation").unwrap(), hash('1')),
+            ]),
+            rule_epoch: ExactU128(1),
+            hold_epoch: ExactU128(1),
+            plan: Some(AuthorityRef::new("synthetic-plan").unwrap()),
+            receipt: None,
+        };
+        let current = CurrentAuthority {
+            authenticated_actor: path[1].fields().holder.clone(),
+            authenticated_workload: path[1].fields().workload.clone(),
+            at: PosixNanos(100),
+            company: charter.fields().company.clone(),
+            world: charter.fields().world.clone(),
+            scope: authority_scope,
+            charter_epoch: ExactU128(1),
+            charter_revoked: false,
+            mandates: path
+                .iter()
+                .map(|grant| {
+                    (
+                        grant.fields().id.clone(),
+                        MandateStatus {
+                            epoch: ExactU128(1),
+                            revoked: false,
+                        },
+                    )
+                })
+                .collect(),
+            basis,
+            hold: HoldState::Clear,
+            reserved_approval: None,
+        };
+        Self {
+            config,
+            snapshot: AuthoritySnapshot {
+                charter,
+                path,
+                current,
+            },
+        }
+    }
+
+    fn standard() -> Self {
+        Self::new(amounts(100, 80, 12), amounts(100, 80, 12))
+    }
+
+    fn sibling(&self, holder: &str) -> Self {
+        let mut sibling = self.clone();
+        let mut leaf = sibling.snapshot.path[1].fields().clone();
+        leaf.id = MandateId::new(&format!("{holder}-grant")).unwrap();
+        leaf.holder = PrincipalId::new(holder).unwrap();
+        leaf.workload = WorkloadId::new(&format!("{holder}-work")).unwrap();
+        sibling.snapshot.current.authenticated_actor = leaf.holder.clone();
+        sibling.snapshot.current.authenticated_workload = leaf.workload.clone();
+        sibling.snapshot.current.mandates.insert(
+            leaf.id.clone(),
+            MandateStatus {
+                epoch: ExactU128(1),
+                revoked: false,
+            },
+        );
+        sibling.snapshot.path[1] = Mandate::new(leaf).unwrap();
+        sibling
+    }
+
+    fn request(
+        &self,
+        occurrence: &str,
+        effect: &str,
+        transition: &str,
+        predecessor: Option<&str>,
+        operation: ReservationOperation,
+    ) -> EffectRequest {
+        let phase = match operation {
+            ReservationOperation::Reserve { .. } => EffectPhase::Reserved,
+            ReservationOperation::Fulfil { .. } => EffectPhase::Fulfilled,
+            ReservationOperation::Correct { .. } => EffectPhase::Corrected,
+            ReservationOperation::Release { .. } => EffectPhase::Released,
+        };
+        let resource = self
+            .config
+            .request(
+                EffectIdentity {
+                    occurrence: OccurrenceId::new(occurrence).unwrap(),
+                    effect: DomainEffectKey::new(effect).unwrap(),
+                    transition: EffectTransitionKey::new(transition).unwrap(),
+                    phase,
+                    predecessor: predecessor.map(|id| EffectTransitionKey::new(id).unwrap()),
+                },
+                PosixNanos(100),
+                operation,
+                DecodeBudget::standard(),
+            )
+            .unwrap();
+        prepare_authorized_reservation(
+            &self.config,
+            &resource,
+            &self.snapshot.charter,
+            &self.snapshot.path,
+            ReservationActor {
+                actor: self.snapshot.current.authenticated_actor.clone(),
+                workload: self.snapshot.current.authenticated_workload.clone(),
+                purpose: PurposeId::new("synthetic-operations").unwrap(),
+                class: ActionClass::Dispatch,
+                clock: AggClock::Event,
+                basis: self.snapshot.current.basis.clone(),
+            },
+            DecodeBudget::standard(),
+        )
+        .unwrap()
+    }
+
+    fn reserve(&self, occurrence: &str, effect: &str, amount: ResourceAmounts) -> EffectRequest {
+        self.request(
+            occurrence,
+            effect,
+            &format!("reserve-{effect}"),
+            None,
+            ReservationOperation::Reserve { amounts: amount },
+        )
+    }
+
+    fn open(&self, path: &std::path::Path) -> Cell {
+        Cell::open(
+            path,
+            self.config.context().clone(),
+            JournalLimits::default(),
+        )
+        .unwrap()
+    }
+}
+
+fn commit_with(
+    cell: &Cell,
+    fixture: &Fixture,
+    request: &EffectRequest,
+    snapshot: AuthoritySnapshot,
+) -> Result<CommittedAppend, CellError> {
+    commit_authorized_reservation(
+        &mut cell.claim_writer()?,
+        &fixture.config,
+        request,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| Ok(snapshot),
+    )
+}
+
+fn commit(cell: &Cell, fixture: &Fixture, request: &EffectRequest) -> CommittedAppend {
+    commit_with(cell, fixture, request, fixture.snapshot.clone()).unwrap()
+}
+
+fn replay(cell: &Cell, fixture: &Fixture) -> AuthorizedReservationState {
+    replay_authorized_reservations(
+        &fixture.config,
+        &cell.read().unwrap(),
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+    )
+    .unwrap()
+}
+
+fn alias(request: &EffectRequest, occurrence: &str) -> EffectRequest {
+    let mut identity = request.identity().clone();
+    identity.occurrence = OccurrenceId::new(occurrence).unwrap();
+    EffectRequest::new(identity, request.body(), DecodeBudget::standard()).unwrap()
+}
+
+fn expected(physical: u128, reserved: u128, free: u128) -> ResourceBalance {
+    ResourceBalance {
+        physical,
+        reserved,
+        free,
+    }
+}
+
+#[test]
+fn reservation_shipments_correction_release_and_retries_share_one_exposure() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let operations = [
+        (
+            "reserve",
+            None,
+            ReservationOperation::Reserve {
+                amounts: amounts(60, 45, 8),
+            },
+            [
+                expected(100, 60, 40),
+                expected(80, 45, 35),
+                expected(12, 8, 4),
+            ],
+            amounts(60, 45, 8),
+        ),
+        (
+            "ticket-1",
+            Some("reserve"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(20, 15, 2),
+            },
+            [
+                expected(80, 40, 40),
+                expected(65, 30, 35),
+                expected(10, 6, 4),
+            ],
+            amounts(60, 45, 8),
+        ),
+        (
+            "ticket-2",
+            Some("reserve"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(40, 30, 6),
+            },
+            [expected(40, 0, 40), expected(35, 0, 35), expected(4, 0, 4)],
+            amounts(60, 45, 8),
+        ),
+        (
+            "ticket-2-r2",
+            Some("ticket-2"),
+            ReservationOperation::Correct {
+                ticket: EffectTransitionKey::new("ticket-2").unwrap(),
+                amounts: amounts(35, 25, 5),
+            },
+            [expected(45, 5, 40), expected(40, 5, 35), expected(5, 1, 4)],
+            amounts(60, 45, 8),
+        ),
+        (
+            "release",
+            Some("reserve"),
+            ReservationOperation::Release {
+                amounts: amounts(5, 5, 1),
+            },
+            [expected(45, 0, 45), expected(40, 0, 40), expected(5, 0, 5)],
+            amounts(55, 40, 7),
+        ),
+    ];
+    for (transition, predecessor, operation, balances, exposure) in operations {
+        let cell = fixture.open(dir.path());
+        let request = fixture.request(transition, "shipment", transition, predecessor, operation);
+        let original = commit(&cell, &fixture, &request);
+        assert_eq!(
+            original.result.disposition,
+            if transition == "ticket-2-r2" {
+                FrameDisposition::Compensated
+            } else {
+                FrameDisposition::Committed
+            }
+        );
+        let exact = commit(&cell, &fixture, &request);
+        assert_eq!(exact.kind, AppendKind::ExactRetry);
+        assert_eq!(exact.tip, original.tip);
+        let aliased = commit(
+            &cell,
+            &fixture,
+            &alias(&request, &format!("alias-{transition}")),
+        );
+        assert_eq!(aliased.kind, AppendKind::Alias);
+        assert_eq!(aliased.result, original.result);
+        drop(cell);
+        let cell = fixture.open(dir.path());
+        let state = replay(&cell, &fixture);
+        for (id, answer) in ["stock", "slots", "headroom"].into_iter().zip(balances) {
+            assert_eq!(state.resources().balance(id), Some(answer));
+        }
+        // By hand: 60/45/8 stays charged through both tickets and correction;
+        // only discharge of the remaining 5/5/1 credits it to 55/40/7.
+        assert_eq!(state.exposure().len(), 3);
+        for account in state.exposure().values() {
+            assert_eq!(account, &limits(&exposure));
+        }
+    }
+    let cell = fixture.open(dir.path());
+    assert_eq!(cell.read().unwrap().entries().len(), 10);
+    assert_eq!(replay(&cell, &fixture).resources().ticket_count(), 2);
+}
+
+#[test]
+fn siblings_share_ancestor_caps_even_when_physical_resources_are_plentiful() {
+    let dir = tempdir().unwrap();
+    let a = Fixture::new(amounts(200, 200, 30), amounts(100, 80, 12));
+    let b = a.sibling("desk-b");
+    let cell = a.open(dir.path());
+    // Both requests are prepared against the same cut before either is committed.
+    let first = a.reserve("first", "shipment-a", amounts(60, 45, 8));
+    let excessive = b.reserve("second", "shipment-b", amounts(60, 45, 8));
+    commit(&cell, &a, &first);
+    let mut seen_prefix = None;
+    let rejected = commit_authorized_reservation(
+        &mut cell.claim_writer().unwrap(),
+        &b.config,
+        &excessive,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |journal| {
+            seen_prefix = Some(journal.entries().len());
+            Ok(b.snapshot.clone())
+        },
+    )
+    .unwrap();
+    assert_eq!(seen_prefix, Some(1));
+    assert_eq!(rejected.result.disposition, FrameDisposition::Refused);
+    assert_eq!(
+        replay(&cell, &a).resources().balance("stock"),
+        Some(expected(200, 60, 140))
+    );
+    let complement = b.reserve("third", "shipment-b", amounts(40, 35, 4));
+    assert_eq!(
+        commit(&cell, &b, &complement).result.disposition,
+        FrameDisposition::Committed
+    );
+    let state = replay(&cell, &a);
+    for account in [
+        UsageAccount::Charter(CharterId::new("charter").unwrap()),
+        UsageAccount::Mandate(MandateId::new("ceo-grant").unwrap()),
+    ] {
+        assert_eq!(state.exposure()[&account], limits(&amounts(100, 80, 12)));
+    }
+    assert_eq!(
+        state.exposure()[&UsageAccount::Mandate(MandateId::new("desk-a-grant").unwrap())],
+        limits(&amounts(60, 45, 8))
+    );
+    assert_eq!(
+        state.exposure()[&UsageAccount::Mandate(MandateId::new("desk-b-grant").unwrap())],
+        limits(&amounts(40, 35, 4))
+    );
+    let retry = commit(&cell, &b, &excessive);
+    assert_eq!(retry.kind, AppendKind::ExactRetry);
+    assert_eq!(retry.result, rejected.result);
+    assert_eq!(replay(&cell, &a).exposure(), state.exposure());
+}
+
+#[test]
+fn every_physical_axis_refuses_atomically_despite_sufficient_authority() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::new(amounts(100, 80, 12), amounts(200, 200, 200));
+    let cell = fixture.open(dir.path());
+    for (index, excessive) in [amounts(101, 1, 1), amounts(1, 81, 1), amounts(1, 1, 13)]
+        .into_iter()
+        .enumerate()
+    {
+        let request = fixture.reserve(
+            &format!("attempt-{index}"),
+            &format!("shipment-{index}"),
+            excessive,
+        );
+        assert_eq!(
+            commit(&cell, &fixture, &request).result.disposition,
+            FrameDisposition::Refused
+        );
+        let state = replay(&cell, &fixture);
+        assert!(state.exposure().is_empty());
+        assert_eq!(state.resources().reservation_count(), 0);
+        for (id, opening) in [("stock", 100), ("slots", 80), ("headroom", 12)] {
+            assert_eq!(
+                state.resources().balance(id),
+                Some(expected(opening, 0, opening))
+            );
+        }
+    }
+    assert_eq!(cell.read().unwrap().entries().len(), 3);
+}
+
+#[test]
+fn new_effect_rechecks_current_holds_scoped_reads_and_every_ancestor() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let cell = fixture.open(dir.path());
+    let request = fixture.reserve("attempt", "shipment", amounts(60, 45, 8));
+    for mutation in 0..7 {
+        let mut current = fixture.snapshot.clone();
+        let code = match mutation {
+            0 => {
+                current.current.hold = HoldState::Held;
+                "FQUARRY-REF-305"
+            }
+            1 => {
+                current.current.hold = HoldState::Unknown;
+                "FQUARRY-REF-305"
+            }
+            2 => {
+                current
+                    .current
+                    .basis
+                    .read_versions
+                    .insert(ReadSetKey::new("scoped-observation").unwrap(), hash('2'));
+                "FQUARRY-REF-302"
+            }
+            3 => {
+                current.current.basis.rule_epoch = ExactU128(2);
+                "FQUARRY-REF-302"
+            }
+            4 => {
+                current
+                    .current
+                    .mandates
+                    .get_mut(&MandateId::new("ceo-grant").unwrap())
+                    .unwrap()
+                    .revoked = true;
+                "FQUARRY-REF-303"
+            }
+            5 => {
+                current.current.charter_revoked = true;
+                "FQUARRY-REF-303"
+            }
+            6 => {
+                current.current.authenticated_actor = PrincipalId::new("impostor").unwrap();
+                "FQUARRY-REF-307"
+            }
+            _ => unreachable!(),
+        };
+        let before = cell.read().unwrap().tip().cloned();
+        let error = commit_with(&cell, &fixture, &request, current).unwrap_err();
+        assert_eq!(error.code(), code, "mutation {mutation}: {error}");
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+    assert_eq!(
+        commit(&cell, &fixture, &request).result.disposition,
+        FrameDisposition::Committed
+    );
+}
+
+#[test]
+fn current_receipt_access_precedes_missing_existing_alias_and_conflict_lookup() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let cell = fixture.open(dir.path());
+    let original = fixture.reserve("attempt", "shipment", amounts(60, 45, 8));
+    commit(&cell, &fixture, &original);
+    let missing = fixture.reserve("missing", "unknown-shipment", amounts(1, 1, 1));
+    let changed = fixture.reserve("attempt", "shipment", amounts(61, 45, 8));
+    let alias = alias(&original, "alias");
+    let mut denied = fixture.snapshot.clone();
+    let mut leaf = denied.path[1].fields().clone();
+    let mut terms = leaf.terms.fields().clone();
+    terms.permissions.remove(&Permission::ReadReceipt);
+    leaf.terms = GrantTerms::new(terms).unwrap();
+    denied.path[1] = Mandate::new(leaf).unwrap();
+    let before = cell.read().unwrap().tip().cloned();
+    for request in [&missing, &original, &alias, &changed] {
+        let error = authorized_reservation_status(
+            &cell,
+            &fixture.config,
+            request,
+            DecodeBudget::standard(),
+            |_| Ok(denied.clone()),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "FQUARRY-REF-307");
+        assert_eq!(
+            commit_with(&cell, &fixture, request, denied.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-307"
+        );
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+    // A current entitled reader can distinguish absence and an identity conflict.
+    assert!(
+        authorized_reservation_status(
+            &cell,
+            &fixture.config,
+            &missing,
+            DecodeBudget::standard(),
+            |_| Ok(fixture.snapshot.clone()),
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        authorized_reservation_status(
+            &cell,
+            &fixture.config,
+            &changed,
+            DecodeBudget::standard(),
+            |_| Ok(fixture.snapshot.clone()),
+        )
+        .unwrap_err()
+        .code(),
+        "FQUARRY-REF-306"
+    );
+}
+
+#[test]
+fn a_new_current_reader_recovers_original_receipts_after_basis_and_hold_changes() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let cell = fixture.open(dir.path());
+    let request = fixture.reserve("attempt", "shipment", amounts(100, 80, 12));
+    let original = commit(&cell, &fixture, &request);
+    let mut reader = fixture.sibling("new-reader").snapshot;
+    let mut leaf = reader.path[1].fields().clone();
+    let mut terms = leaf.terms.fields().clone();
+    terms.permissions = [Permission::ReadReceipt].into();
+    leaf.terms = GrantTerms::new(terms).unwrap();
+    reader.path[1] = Mandate::new(leaf).unwrap();
+    reader.current.hold = HoldState::Held;
+    reader.current.basis.read_versions.clear();
+    reader.current.basis.rule_epoch = ExactU128(99);
+    reader.current.at = PosixNanos(200);
+    let receipt = authorized_reservation_status(
+        &cell,
+        &fixture.config,
+        &request,
+        DecodeBudget::standard(),
+        |_| Ok(reader.clone()),
+    )
+    .unwrap();
+    assert_eq!(receipt.as_ref(), Some(&original.result));
+    let exact = commit_with(&cell, &fixture, &request, reader.clone()).unwrap();
+    assert_eq!(exact.kind, AppendKind::ExactRetry);
+    assert_eq!(exact.tip, original.tip);
+    let alias = alias(&request, "retried-by-reader");
+    let aliased = commit_with(&cell, &fixture, &alias, reader.clone()).unwrap();
+    assert_eq!(aliased.kind, AppendKind::Alias);
+    assert_eq!(aliased.result, original.result);
+    for exposure in replay(&cell, &fixture).exposure().values() {
+        assert_eq!(exposure, &limits(&amounts(100, 80, 12)));
+    }
+    let before = cell.read().unwrap().tip().cloned();
+    reader
+        .current
+        .mandates
+        .get_mut(&MandateId::new("new-reader-grant").unwrap())
+        .unwrap()
+        .revoked = true;
+    assert_eq!(
+        commit_with(&cell, &fixture, &alias, reader)
+            .unwrap_err()
+            .code(),
+        "FQUARRY-REF-303"
+    );
+    assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+}
+
+#[test]
+fn prepared_grant_bodies_must_match_current_records_even_with_the_same_ids_and_epochs() {
+    let dir = tempdir().unwrap();
+    let fixture = Fixture::standard();
+    let cell = fixture.open(dir.path());
+    let request = fixture.reserve("attempt", "shipment", amounts(60, 45, 8));
+    for mutation in 0..3 {
+        let mut current = fixture.snapshot.clone();
+        match mutation {
+            0 => {
+                let mut fields = current.charter.fields().clone();
+                fields.objective = AuthorityRef::new("changed-objective").unwrap();
+                current.charter = Charter::new(fields).unwrap();
+            }
+            1 => {
+                let mut fields = current.path[0].fields().clone();
+                fields.workload = WorkloadId::new("changed-ancestor-workload").unwrap();
+                current.path[0] = Mandate::new(fields).unwrap();
+            }
+            2 => {
+                let mut fields = current.path[1].fields().clone();
+                let mut terms = fields.terms.fields().clone();
+                terms.limits = limits(&amounts(90, 80, 12));
+                fields.terms = GrantTerms::new(terms).unwrap();
+                current.path[1] = Mandate::new(fields).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            commit_with(&cell, &fixture, &request, current)
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-303"
+        );
+        assert!(cell.read().unwrap().tip().is_none());
+    }
+}
+
+#[test]
+fn a_different_lineage_cannot_fulfil_correct_or_release_another_desks_commitment() {
+    let dir = tempdir().unwrap();
+    let a = Fixture::standard();
+    let b = a.sibling("desk-b");
+    let cell = a.open(dir.path());
+    commit(
+        &cell,
+        &a,
+        &a.reserve("reserve", "shipment", amounts(60, 45, 8)),
+    );
+    let ticket = a.request(
+        "ticket",
+        "shipment",
+        "ticket",
+        Some("reserve-shipment"),
+        ReservationOperation::Fulfil {
+            amounts: amounts(20, 15, 2),
+        },
+    );
+    commit(&cell, &a, &ticket);
+    let before = cell.read().unwrap().tip().cloned();
+    for (transition, predecessor, operation) in [
+        (
+            "peer-ticket",
+            "reserve-shipment",
+            ReservationOperation::Fulfil {
+                amounts: amounts(1, 1, 1),
+            },
+        ),
+        (
+            "peer-correction",
+            "ticket",
+            ReservationOperation::Correct {
+                ticket: EffectTransitionKey::new("ticket").unwrap(),
+                amounts: amounts(19, 14, 1),
+            },
+        ),
+        (
+            "peer-release",
+            "reserve-shipment",
+            ReservationOperation::Release {
+                amounts: amounts(1, 1, 1),
+            },
+        ),
+    ] {
+        let request = b.request(
+            transition,
+            "shipment",
+            transition,
+            Some(predecessor),
+            operation,
+        );
+        assert_eq!(
+            commit_with(&cell, &b, &request, b.snapshot.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-303"
+        );
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+    let state = replay(&cell, &a);
+    assert_eq!(
+        state.resources().balance("stock"),
+        Some(expected(80, 40, 40))
+    );
+    for exposure in state.exposure().values() {
+        assert_eq!(exposure, &limits(&amounts(60, 45, 8)));
+    }
+}
+
+#[test]
+fn replay_rejects_a_forged_committed_overcap_even_when_its_resource_arithmetic_fits() {
+    let dir = tempdir().unwrap();
+    let a = Fixture::new(amounts(200, 200, 30), amounts(100, 80, 12));
+    let b = a.sibling("desk-b");
+    let store = JournalStore::open(dir.path(), JournalLimits::default()).unwrap();
+    let first = a.reserve("first", "shipment-a", amounts(60, 45, 8));
+    let second = b.reserve("second", "shipment-b", amounts(60, 45, 8));
+    // Low-level storage has no domain admission. These valid journal frames
+    // deliberately plant 120/90/16 against shared ancestor caps of 100/80/12.
+    let accepted = store
+        .prepare(
+            a.config.context(),
+            None,
+            1,
+            &first,
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    let forged = store
+        .prepare(
+            a.config.context(),
+            Some(&accepted.tip),
+            1,
+            &second,
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    let journal = store.verify(a.config.context(), Some(&forged.tip)).unwrap();
+    assert_eq!(
+        replay_authorized_reservations(
+            &a.config,
+            &journal,
+            ReservationLimits::default(),
+            DecodeBudget::standard(),
+        )
+        .unwrap_err()
+        .code(),
+        "FQUARRY-REF-232"
+    );
+}
+
+#[test]
+fn another_scope_cannot_probe_occurrences_through_a_same_company_configuration() {
+    let dir = tempdir().unwrap();
+    let private = Fixture::standard();
+    let cell = private.open(dir.path());
+    let original = private.reserve("private-occurrence", "private-shipment", amounts(60, 45, 8));
+    commit(&cell, &private, &original);
+
+    // The caller legitimately holds a different site/support in the same
+    // company, world and cut. That must not confer visibility of this cell's
+    // differently scoped configuration or of any occurrence within it.
+    let mut other = private.sibling("other-site-reader");
+    let mut scope = other.config.scope().clone();
+    scope.asset = EntityId::new("other-site").unwrap();
+    scope.support = SupportId::new("other-support").unwrap();
+    let authority_scope = AuthorityScope::new(scope.asset.clone(), scope.support.clone()).unwrap();
+    other.config = ReservationConfig::new(
+        other.config.context().clone(),
+        scope,
+        other.config.resources().values().cloned().collect(),
+    )
+    .unwrap();
+    let mut charter = other.snapshot.charter.fields().clone();
+    let mut terms = charter.terms.fields().clone();
+    terms.scopes = [authority_scope.clone()].into();
+    charter.terms = GrantTerms::new(terms).unwrap();
+    other.snapshot.charter = Charter::new(charter).unwrap();
+    for grant in &mut other.snapshot.path {
+        let mut fields = grant.fields().clone();
+        let mut terms = fields.terms.fields().clone();
+        terms.scopes = [authority_scope.clone()].into();
+        fields.terms = GrantTerms::new(terms).unwrap();
+        *grant = Mandate::new(fields).unwrap();
+    }
+    other.snapshot.current.scope = authority_scope;
+    other.snapshot.current.basis.read_versions.insert(
+        ReadSetKey::new(CONFIGURATION_READ).unwrap(),
+        other.config.digest().clone(),
+    );
+
+    let before = cell.read().unwrap().tip().cloned();
+    for (occurrence, effect) in [
+        ("private-occurrence", "probe-shipment"),
+        ("absent-occurrence", "probe-shipment"),
+        ("alias-occurrence", "private-shipment"),
+    ] {
+        let request = other.reserve(occurrence, effect, amounts(1, 1, 1));
+        assert_eq!(
+            authorized_reservation_status(
+                &cell,
+                &other.config,
+                &request,
+                DecodeBudget::standard(),
+                |_| Ok(other.snapshot.clone()),
+            )
+            .unwrap_err()
+            .code(),
+            "FQUARRY-REF-307"
+        );
+        assert_eq!(
+            commit_with(&cell, &other, &request, other.snapshot.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-307"
+        );
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+    // Even possession of the exact private request or its retry bytes supplies
+    // no authority to inspect that scope with the caller's current grant.
+    for request in [&original, &alias(&original, "private-alias")] {
+        assert_eq!(
+            authorized_reservation_status(
+                &cell,
+                &private.config,
+                request,
+                DecodeBudget::standard(),
+                |_| Ok(other.snapshot.clone()),
+            )
+            .unwrap_err()
+            .code(),
+            "FQUARRY-REF-307"
+        );
+        assert_eq!(
+            commit_with(&cell, &private, request, other.snapshot.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-307"
+        );
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+
+    // A low-level writer can store a structurally valid foreign command without
+    // this adapter's admission. A private-scope first record must not authorize
+    // lookup through such a mixed prefix, including its own old receipt.
+    let foreign = other.reserve("foreign-occurrence", "foreign-shipment", amounts(1, 1, 1));
+    let journal = cell.read().unwrap();
+    cell.claim_writer()
+        .unwrap()
+        .commit(journal.tip(), &foreign, |_, _| {
+            Ok(FrameDisposition::Committed)
+        })
+        .unwrap();
+    let before = cell.read().unwrap().tip().cloned();
+    let known_probe = private.reserve("foreign-occurrence", "probe-shipment", amounts(1, 1, 1));
+    let absent_probe = private.reserve(
+        "absent-foreign-occurrence",
+        "probe-shipment",
+        amounts(1, 1, 1),
+    );
+    for request in [&original, &known_probe, &absent_probe] {
+        assert_eq!(
+            authorized_reservation_status(
+                &cell,
+                &private.config,
+                request,
+                DecodeBudget::standard(),
+                |_| Ok(private.snapshot.clone()),
+            )
+            .unwrap_err()
+            .code(),
+            "FQUARRY-REF-307",
+        );
+        assert_eq!(
+            commit_with(&cell, &private, request, private.snapshot.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-307",
+        );
+        assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    }
+}

@@ -1145,12 +1145,18 @@ admitted = false
         minimal_valid_verbs_toml()
     );
 
+    let mut runner_env = BTreeMap::new();
+    runner_env.insert("TZ".to_string(), "UTC".to_string());
+    runner_env.insert("LC_ALL".to_string(), "C".to_string());
+    runner_env.insert("FQUARRY_RUNNER_KIND".to_string(), "RchWorker".to_string());
+    runner_env.insert("FQUARRY_RUNNER_HOST".to_string(), "rch-unit-01".to_string());
+
     // 1. Binding an M1 verb (`action.simulate`) inside an M0 `scope.toml` must emit OutOfMilestoneVerb.
     let bad_scope = minimal_scope_toml("M0", &["triage", "action.simulate"]);
     let tmp_oom = stage_minimal_scope_tree(&bad_scope, &verbs_with_m1, None, None);
     let report_oom = run_scope_check(&ScopeCheckOptions::bootstrap(
         tmp_oom.path().to_path_buf(),
-        BTreeMap::new(),
+        runner_env.clone(),
     ));
     assert_eq!(report_oom.exit_code, EXIT_VERIFY_FAILURE);
     assert_eq!(
@@ -1187,7 +1193,7 @@ admitted = false
     );
     let report_drift = run_scope_check(&ScopeCheckOptions::bootstrap(
         tmp_drift.path().to_path_buf(),
-        BTreeMap::new(),
+        runner_env.clone(),
     ));
     assert_eq!(report_drift.exit_code, EXIT_VERIFY_FAILURE);
     assert!(
@@ -1211,7 +1217,7 @@ admitted = false
     .expect("restore clean generated verbs.rs");
     let report_clean = run_scope_check(&ScopeCheckOptions::bootstrap(
         tmp_drift.path().to_path_buf(),
-        BTreeMap::new(),
+        runner_env,
     ));
     assert_eq!(
         report_clean.exit_code, EXIT_OK,
@@ -1436,6 +1442,12 @@ binary = "fquarry"
 
     let scope_toml = minimal_scope_toml("M0", &["triage", "verify.bundle", "plant.evaluate-slate"]);
 
+    let mut runner_env = BTreeMap::new();
+    runner_env.insert("TZ".to_string(), "UTC".to_string());
+    runner_env.insert("LC_ALL".to_string(), "C".to_string());
+    runner_env.insert("FQUARRY_RUNNER_KIND".to_string(), "RchWorker".to_string());
+    runner_env.insert("FQUARRY_RUNNER_HOST".to_string(), "rch-unit-01".to_string());
+
     // 1. Top-level M1 alias with omitted milestone inherits M1 (matches gen_verbs) and does NOT
     //    produce a false ActiveAliasToUnavailableRoute violation, while a valid M0 remedy passes.
     let valid_refusals = r#"
@@ -1447,7 +1459,7 @@ remedy = "fquarry plant evaluate-slate --tier t0 --json"
     let tmp_ok = stage_minimal_scope_tree(&scope_toml, &verbs_toml, Some(valid_refusals), None);
     let rep_ok = run_scope_check(&ScopeCheckOptions::bootstrap(
         tmp_ok.path().to_path_buf(),
-        BTreeMap::new(),
+        runner_env.clone(),
     ));
     assert_eq!(
         rep_ok.exit_code, EXIT_OK,
@@ -1481,7 +1493,7 @@ remedy = "fquarry plant evaluate-slate --future-only f1"
     let tmp_bad = stage_minimal_scope_tree(&scope_toml, &verbs_toml, Some(bad_refusals), None);
     let rep_bad = run_scope_check(&ScopeCheckOptions::bootstrap(
         tmp_bad.path().to_path_buf(),
-        BTreeMap::new(),
+        runner_env,
     ));
     assert_eq!(rep_bad.exit_code, EXIT_VERIFY_FAILURE);
     for code in [
@@ -1505,7 +1517,12 @@ remedy = "fquarry plant evaluate-slate --future-only f1"
 #[test]
 fn check_allowlist_accepts_live_fmt_verbs_v1_and_tracks_generated_verbs_rs() {
     let root = repo_root();
-    let opts = ScopeCheckOptions::bootstrap(root, BTreeMap::new());
+    let mut runner_env = BTreeMap::new();
+    runner_env.insert("TZ".to_string(), "UTC".to_string());
+    runner_env.insert("LC_ALL".to_string(), "C".to_string());
+    runner_env.insert("FQUARRY_RUNNER_KIND".to_string(), "RchWorker".to_string());
+    runner_env.insert("FQUARRY_RUNNER_HOST".to_string(), "rch-unit-01".to_string());
+    let opts = ScopeCheckOptions::bootstrap(root, runner_env);
     let report = run_scope_check(&opts);
     assert_eq!(
         report.exit_code, EXIT_OK,

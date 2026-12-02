@@ -926,3 +926,37 @@ fn n9_and_n10_fail_closed_without_p1_manifest_digest_and_pass_with_p1_baseline()
         );
     }
 }
+
+#[test]
+fn scope_check_refuses_missing_runner_identity_without_fabricating_placeholder() {
+    let opts = ScopeCheckOptions::bootstrap(repo_root(), BTreeMap::new());
+    assert!(
+        opts.runner_kind_raw.is_empty(),
+        "unset FQUARRY_RUNNER_KIND must not fabricate placeholder kind, got: `{}`",
+        opts.runner_kind_raw
+    );
+    assert!(
+        opts.runner_host.is_empty(),
+        "unset FQUARRY_RUNNER_HOST must not fabricate placeholder host, got: `{}`",
+        opts.runner_host
+    );
+
+    let report = run_scope_check(&opts);
+    assert_eq!(report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        report.refusal_code.as_deref(),
+        Some(REFUSAL_SCOPE_DIVERGENCE)
+    );
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|v| v.kind == ViolationKind::InvalidRunnerIdentity),
+        "missing runner identity must fail with InvalidRunnerIdentity, got: {:?}",
+        report.violations
+    );
+    assert!(
+        report.evidence.is_none(),
+        "must never emit ScopeCheckEvidence carrying a fabricated RunnerReceipt"
+    );
+}
