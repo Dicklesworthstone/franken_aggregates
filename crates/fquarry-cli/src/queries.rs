@@ -25,6 +25,7 @@ use fquarry_ledger::reservation::{
     ReservationConfig, ReservationError, ReservationLimits, ReservationScope, ResourceSpec,
 };
 use fquarry_ledger::reservation_cell::replay_reservations;
+use fquarry_ledger::witness::{JournalReplayBundle, ReplayBinding};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
 use fquarry_wire::envelope::{DegradeReason, EvidenceCutView};
 use fquarry_wire::exact::ExactU128;
@@ -283,6 +284,9 @@ struct LedgerQuery {
     #[serde(deserialize_with = "required_tip")]
     expected_tip: Option<TipInput>,
     reservation: Option<ReservationInput>,
+    /// Optional explicit metadata for a portable, independently verifiable export.
+    /// A caller's metadata is not itself a build or determinism admission.
+    export: Option<ReplayBinding>,
 }
 
 #[derive(Deserialize)]
@@ -336,6 +340,10 @@ pub fn query_ledger(
     if !query.synthetic {
         return Err(QueryError::new("FQUARRY-REF-307", 7, "local ledger projection requires synthetic Sim scope"));
     }
+    if query.export.is_some() && route != "ledger replay" {
+        return Err(QueryError::new("FQUARRY-REF-492", 2,
+            "journal export is available only through ledger replay"));
+    }
     if !query.store.is_absolute() {
         return Err(QueryError::new("FQUARRY-REF-492", 2, "ledger store must be an explicit absolute local path"));
     }
@@ -385,6 +393,12 @@ pub fn query_ledger(
         })).collect::<Vec<_>>());
     }
     if route == "ledger replay" {
+        if let Some(binding) = &query.export {
+            let bundle = JournalReplayBundle::from_verified(journal, binding.clone())?;
+            data["replay_bundle_digest"] = json!(bundle.digest()?);
+            data["replay_bundle"] = json!(bundle);
+            data["replay_binding_assurance"] = json!("CallerSuppliedMetadataRequiresIndependentExpectation");
+        }
         data["reservation_projection"] = Value::Null;
         if let Some(reservation) = &query.reservation {
             let config = reservation.resolve(&context)?;

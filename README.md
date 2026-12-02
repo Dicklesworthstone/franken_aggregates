@@ -8,8 +8,9 @@ FrankenSim and its materials database.
 > **Status: M0 candidate Rust code and a read-only CLI are present; milestone gates remain pending.**
 > The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
 > and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
-> The CLI exposes synthetic local calculations and bounded reads of existing Sim cells. Live runtime intake,
-> independent verification and the complete simulator/gym remain unfinished. Candidate source is not a claim
+> The CLI exposes synthetic local calculations, bounded reads and immutable journal exports. A separate
+> offline verifier checks replay bytes, external rosters and signed terminal witnesses. Live runtime intake,
+> independent milestone qualification and the complete simulator/gym remain unfinished. Candidate source is not a claim
 > that the plan's implementation or milestone gates have passed.
 
 ## Try the candidate CLI
@@ -47,6 +48,29 @@ and other unfinished integrations return an explicit unavailable result.
 
 The [CLI contract](crates/fquarry-cli/CONTRACT.md) documents the exact input families, required ledger
 head selection, synthetic-input restrictions, degradation, and the limits of prefix verification.
+
+### Export and check an immutable journal
+
+Add an `export` binding to the documented ledger query to return the selected journal's original
+frame and payload bytes. It binds build, interpretation, determinism class, target and synthetic
+scope; supplied metadata still needs an independent expectation. Export does not modify the cell.
+
+~~~bash
+fquarry ledger replay --input journal-query.json --json > replay-response.json
+
+python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["data"]["replay_bundle"], sys.stdout, sort_keys=True, separators=(",",":"), ensure_ascii=False)' \
+  < replay-response.json > replay.json
+
+fquarry-verify journal --trust trust-root.json --expect expected.json \
+  --expect-digest "$EXPECTED_DIGEST" --checkpoint checkpoint.json --json replay.json
+~~~
+
+Provision the expectation and its BLAKE3 digest outside the reporter's write scope; the producer
+does not generate the expected complete roster. A valid signed checkpoint permits
+`VerifiedWithinScope`; omitting it permits only `LocalHistorical` with unwitnessed chronology.
+The verifier checks bytes, identities and coverage against supplied roots; it does not rerun the
+resource reducer or issue a milestone gate `Pass`. See the
+[verifier contract](crates/fquarry-verify/CONTRACT.md) for the trust and replay boundaries.
 
 ## Why aggregates
 

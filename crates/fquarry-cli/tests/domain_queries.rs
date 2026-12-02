@@ -334,6 +334,43 @@ fn historical_ledger_prefix_remains_queryable_but_cannot_authorize_current_decis
 }
 
 #[test]
+fn journal_export_preserves_original_and_alias_bytes_at_the_selected_head() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("cell");
+    let (config, old, tip) = populated(&root);
+    let before = snapshot(&root);
+    let mut input = ledger_input(&root, &config, &tip);
+    input["export"] = json!({
+        "build": "a".repeat(64), "interpretation": "b".repeat(64),
+        "class": "Exact", "target": "x86_64-unknown-linux-gnu", "synthetic": true,
+    });
+    let output = query_ledger("ledger replay", &bytes(&input), false, false).unwrap();
+    let bundle: fquarry_ledger::witness::JournalReplayBundle =
+        serde_json::from_value(output.data["replay_bundle"].clone()).unwrap();
+    assert_eq!(bundle.records.len(), 3);
+    assert_eq!(bundle.terminal.as_ref().unwrap().head, *tip.digest());
+    assert_eq!(json!(bundle.digest().unwrap()), output.data["replay_bundle_digest"]);
+    assert_eq!(output.data["replay_binding_assurance"],
+        "CallerSuppliedMetadataRequiresIndependentExpectation");
+    assert_eq!(output.data["reservation_projection"]["balances"]["stock"]["physical"], "80");
+    assert_eq!(output.data["appended_frames"], "0");
+    assert_eq!(snapshot(&root), before);
+
+    // A historical export is explicitly bounded at the selected old prefix.
+    input["expected_tip"] = json!({"digest": old.digest(), "sequence": old.sequence().to_string()});
+    let historical = query_ledger("ledger replay", &bytes(&input), false, true).unwrap();
+    assert_eq!(historical.data["replay_bundle"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(historical.data["replay_bundle"]["terminal"]["head"], json!(old.digest()));
+    assert_eq!(query_ledger("ledger replay", &bytes(&input), false, false).unwrap_err().code,
+        "FQUARRY-REF-231");
+    assert_eq!(query_ledger("ledger show", &bytes(&input), false, true).unwrap_err().code,
+        "FQUARRY-REF-492");
+    input["export"]["synthetic"] = json!(false);
+    assert!(query_ledger("ledger replay", &bytes(&input), false, true).is_err());
+    assert_eq!(snapshot(&root), before);
+}
+
+#[test]
 fn ledger_context_configuration_and_object_tampering_fail_without_repair() {
     let directory = tempdir().unwrap();
     let root = directory.path().join("cell");

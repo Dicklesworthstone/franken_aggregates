@@ -20,6 +20,23 @@ establish independent verification, complete opportunity coverage, real-world tr
 authority to perform an action. Reservation replay additionally checks the selected reducer's
 domain laws against its explicitly supplied opening configuration.
 
+## Portable journal export (BD-009)
+
+The existing `ledger replay --input query.json` route accepts an optional `export` object
+with `build`, `interpretation`, `class`, `target` and `synthetic` fields. Digests use canonical
+hex strings; `class` uses the admitted determinism class, and `synthetic` must stay `true`.
+The response adds `data.replay_bundle`, its canonical BLAKE3 `replay_bundle_digest`, and
+`CallerSuppliedMetadataRequiresIndependentExpectation` as the binding assurance. Export is
+available only through `ledger replay`, uses the explicitly selected verified prefix, and
+does not append, repair or debit resources. The normal query's scope and head checks apply.
+
+The caller saves `data.replay_bundle` as canonical JSON and presents it to the separate
+`fquarry-verify journal` binary with an independently supplied expectation, pinned expectation
+digest, trust root and optional signed checkpoint. The producer export never creates that
+external roster or witness, and supplied build metadata does not establish build admission.
+Without an authenticated checkpoint the verifier can report only local historical replay.
+Neither route issues a milestone gate `Pass` for this slice.
+
 ## Registry and argv
 
 `registries/verbs.toml` supplies typed command metadata. `Registry::embedded()` validates it
