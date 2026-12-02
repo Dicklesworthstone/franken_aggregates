@@ -61,3 +61,65 @@ Dev-only test crates: `proptest`, `tempfile`.
 - A bundle with any synthetic input (`protocol_control`, `sealed_generated`, `stand_in`, or the built-in toy gate) that claims `external_empirical` is `Ineligible` (exit 8): synthetic evidence never reaches empirical support (INV-CLAIM-1).
 - A single-OS-user local run (`PassSelfVerified` / `"local in scope"`) never claims cross-UID custody; AC 9 requires a real two-OS-user runner.
 - All six `NoClaimFlags` render `false` unconditionally; `fquarry-verify` confers zero side-effect, execution, legal, regulatory, geotechnical, reserve, or competition-law authority.
+
+## Independent journal replay and terminal witnesses (BD-009)
+
+DESIGN (G-WITNESS-1, G-REPLAY-1): `journal_replay::verify_journal_replay` consumes canonical
+`fquarry.journal-replay.v1` bytes, a separately provisioned `JournalReplayExpectation`, the existing
+`TrustRoot` and an optional `WitnessCheckpoint`. Its fixed budget is 4 MiB and 4,096 frames. Strict
+decoding rejects duplicate/unknown fields, noncanonical wire shapes and numeric exact counters.
+The expectation binds the full occurrence/fingerprint roster, exact terminal, Sim run and world,
+cell, cut, build, interpretation, original target/class and requested replay target/class. Both producer
+and verifier records must retain `synthetic: true` in this Sim-only slice.
+
+The module independently decodes FQRY v1 framing and CRC-32, walks sequence/parent/epoch bindings,
+rehashes original payloads, recomputes semantic fingerprints and reconstructs unique business
+transitions and aliases. It compares every occurrence with the separately supplied roster, including
+refusals and aliases, and checks the exact external terminal. This verifies event identity and
+declared completeness; it does not rerun the domain reservation/resource reducer.
+
+A supplied checkpoint must have a valid domain-separated Ed25519 signature from a registered
+witness distinct from the producer. Existing trust-root validation rejects shared key bytes. The
+signature binds the bundle, roster, terminal, witness/key identity and intake upper bound. When
+chronology is requested, that bound must be strictly earlier than both the frozen deadline and the
+independently evidenced first-disclosure lower bound. Equality fails. Source availability or a later
+fetch does not supply that lower bound.
+
+The returned `JournalReplayReport` has private fields and is distinct from `GateVerdict::Pass`.
+A valid checkpoint yields `VerifiedWithinScope` at the supplied roots; missing checkpoint permits
+only `LocalHistorical`/`UnwitnessedTime`. A present but invalid checkpoint fails rather than silently
+falling back. Requested guarantees stronger than the recorded class, `ThreadVariant` source records,
+and cross-target `DeterministicPerIsa` replay fail. The checker performs no I/O and appends zero frames.
+
+Trust and expectation provenance remain a caller obligation. The surrounding entrypoint must admit
+them outside the reporter's write scope; file existence or an arbitrary caller key is not proof of
+independent custody. These results do not close BD-009 or GATE-AUTH-04, prove a physical data source,
+or implement forecast first-vintage arithmetic. `tests/journal_replay.rs` supplies independently
+assembled synthetic protocol bytes and covers the positive alias/refusal path, signed prefix omission,
+changed request bytes, frame/payload/signature corruption, substituted terminal/roster, both chronology
+bounds, world/cut/build/class confusion, witness-key aliasing and strict input budgets.
+
+### Standalone journal command
+
+```text
+fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--json] BUNDLE
+```
+
+`--expect` supplies canonical `JournalReplayExpectation` bytes, including the complete
+occurrence roster and independently selected terminal. The mandatory `--expect-digest`
+pins those exact bytes by BLAKE3-256, preventing a replaced file from redefining scope.
+The caller must supply this pin outside the reporter's control; matching it does not
+authenticate its provenance. Witness keys still require independent provisioning.
+
+The existing verifier-owned trust-root loader retains its file and parent-directory
+custody checks. Bundle, expectation and optional checkpoint must be bounded regular
+non-symlink files (4 MiB each) containing canonical JSON. Duplicate or unknown flags,
+missing values and additional positional paths are refused.
+
+Successful reads emit a canonical FMT-ENV-1 envelope with synthetic provenance and
+`gate_status = Pending`. A valid signed checkpoint yields `VerifiedWithinScope`;
+without one the result is `LocalHistorical`/`UnwitnessedTime`. Invalid supplied
+checkpoints fail. No result grants external-trust provenance or a gate Pass.
+`tests/journal_cli.rs` executes the compiled binary against independently assembled
+synthetic inputs, covering both successful modes, pin substitution, malformed/missing
+inputs, argument ambiguity, byte bounds, symlink refusal and Unix trust custody.

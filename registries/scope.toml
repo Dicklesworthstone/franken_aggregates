@@ -50,6 +50,7 @@ verbs = [
     "triage",
     "unit.explain",
     "verify.bundle",
+    "verify.journal",
 ]
 
 # --- main closure (7 counted M0 packages + xtask uncounted; INV-SCOPE-1) ---

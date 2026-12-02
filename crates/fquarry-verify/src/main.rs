@@ -8,6 +8,8 @@
 //! Emits canonical `FMT-ENV-1` JSON on stdout and exits strictly on `{0, 2, 4, 5, 7, 8}`
 //! (never exit `1`).
 
+mod journal_cli;
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode as ProcessExitCode;
@@ -93,17 +95,19 @@ fn parse_and_run(args: &[String]) -> ProcessExitCode {
             let mut stdout = io::stdout().lock();
             let _ = writeln!(
                 stdout,
-                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>"
+                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>\n  {}",
+                journal_cli::USAGE,
             );
             ProcessExitCode::from(ExitCode::Ok.as_u8())
         }
         "bundle" => run_bundle(&args[1..]),
+        "journal" => journal_cli::run(&args[1..]),
         other => {
             let safe = truncate_utf8_bounded(other, 128);
             emit_error(
                 ExitCode::Usage,
                 FQUARRY_REF_492,
-                &format!("unknown subcommand `{safe}`; expected `bundle`"),
+                &format!("unknown subcommand `{safe}`; expected `bundle` or `journal`"),
             )
         }
     }

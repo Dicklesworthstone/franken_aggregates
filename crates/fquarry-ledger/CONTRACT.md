@@ -576,3 +576,30 @@ Once publication is allowed, the synchronous operation owns its barrier and reta
 result or FQUARRY-REF-310 (exit 9) uncertain outcome. A later cancellation must not replace that
 disposition. This boundary does not make filesystem locks or fsync interruptible, and it supplies
 no independent durability admission. The runtime owns native context/deadline observation.
+
+## Immutable witness export (BD-009)
+
+DESIGN (INV-LEDGER-3/4): `witness::JournalReplayBundle::from_verified` exports an already verified
+selected Sim prefix without reading or writing a store. It reconstructs the original FQRY v1 frames
+and canonical effect payloads, then checks their original digests and lengths before exporting their
+lowercase hexadecimal bytes. Genesis is an explicit null terminal. The maximum export is 4 MiB and
+4,096 frames. `ReplayBinding` keeps build, interpretation, determinism class, target and mandatory
+synthetic provenance attached to the complete byte bundle. These fields describe the caller's
+admitted binding; the exporter does not discover or independently authenticate a build.
+
+`WitnessRoster` describes independently captured occurrence/fingerprint expectations, including
+refusals and fresh-occurrence aliases. There is deliberately no method deriving that roster from
+the reported journal: a reporter's own roster cannot detect pre-capture omission.
+`WitnessCheckpoint::signing_preimage` binds schema, purpose, producer, independent witness/key,
+bundle digest, roster digest, exact terminal and optional independent intake upper bound under
+`fquarry.ledger.witness-checkpoint.sig.v1`. The producer owns no signing key or success verdict here.
+
+The existing `fquarry-verify` crate independently decodes these durable bytes with its own mirrored
+types and checks them against separately provisioned expectations and witness trust. It never links
+this producer's checker. Release of an export remains subject to the caller's access scope: these
+bytes expose the journal's private semantic inputs. Export itself adds no authority, source coverage,
+Reality evidence, independent gate Pass or claim of resource-arithmetic verification.
+
+Local controls in `tests/witnessed_replay.rs` cover original-byte preservation, real CAS reopen,
+alias identity without another effect, explicit genesis, synthetic provenance and signature-preimage
+bindings. They leave BD-009's full witness/first-vintage battery and two-principal gate open.

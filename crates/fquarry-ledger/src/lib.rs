@@ -16,6 +16,7 @@ pub mod journal;
 pub mod read_cut;
 pub mod reservation;
 pub mod reservation_cell;
+pub mod witness;
 
 use std::fmt;
 use std::io;

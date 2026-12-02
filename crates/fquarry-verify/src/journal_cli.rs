@@ -1,0 +1,255 @@
+//! Fixed-argv, bounded offline entrypoint for the independent journal checker.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode as ProcessExitCode;
+
+use fquarry_verify::gates::trust_root::{TrustRootLoadError, load_trust_root};
+use fquarry_verify::gates::verdict::build_operational_error_envelope;
+use fquarry_verify::journal_replay::{
+    REPLAY_BUDGET, decode_checkpoint, decode_expectation, verify_journal_replay,
+};
+use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_wire::envelope::{
+    ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire, Status,
+};
+use fquarry_wire::noclaim::NoClaimFlags;
+use fquarry_wire::{WireDigest, WorldRef};
+use serde_json::{Value, json};
+
+use super::{build_digest, emit_json_and_exit};
+
+pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--json] BUNDLE";
+
+struct Args {
+    trust: PathBuf,
+    expectation: PathBuf,
+    expectation_digest: WireDigest,
+    checkpoint: Option<PathBuf>,
+    bundle: PathBuf,
+}
+
+struct Failure {
+    code: &'static str,
+    exit: ExitCode,
+    message: String,
+}
+
+impl Failure {
+    fn usage(message: &str) -> Self {
+        Self {
+            code: "FQUARRY-REF-492",
+            exit: ExitCode::Usage,
+            message: message.into(),
+        }
+    }
+    fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            exit: ExitCode::VerificationFailure,
+            message: message.into(),
+        }
+    }
+    fn io() -> Self {
+        Self {
+            code: "FQUARRY-REF-235",
+            exit: ExitCode::FoundationIo,
+            message: "journal verification input could not be read".into(),
+        }
+    }
+}
+
+fn parse(args: &[String]) -> Result<Args, Failure> {
+    let mut options = BTreeMap::new();
+    let mut bundle = None;
+    let mut json_seen = false;
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        match arg.as_str() {
+            "--trust" | "--expect" | "--expect-digest" | "--checkpoint" => {
+                let value = args
+                    .get(index + 1)
+                    .filter(|value| !value.starts_with('-'))
+                    .ok_or_else(|| Failure::usage("journal option requires a value"))?;
+                if options.insert(arg.as_str(), value).is_some() {
+                    return Err(Failure::usage("journal option may be supplied only once"));
+                }
+                index += 2;
+            }
+            "--json" => {
+                if json_seen {
+                    return Err(Failure::usage("--json may be supplied only once"));
+                }
+                json_seen = true;
+                index += 1;
+            }
+            flag if flag.starts_with('-') => return Err(Failure::usage("unknown journal option")),
+            path => {
+                if bundle.replace(PathBuf::from(path)).is_some() {
+                    return Err(Failure::usage("journal requires exactly one bundle path"));
+                }
+                index += 1;
+            }
+        }
+    }
+    let required = |key| {
+        options
+            .get(key)
+            .copied()
+            .ok_or_else(|| Failure::usage(USAGE))
+    };
+    Ok(Args {
+        trust: PathBuf::from(required("--trust")?),
+        expectation: PathBuf::from(required("--expect")?),
+        expectation_digest: WireDigest::parse_hex(required("--expect-digest")?).map_err(|_| {
+            Failure::usage("--expect-digest requires 64 lowercase hexadecimal digits")
+        })?,
+        checkpoint: options.get("--checkpoint").map(PathBuf::from),
+        bundle: bundle.ok_or_else(|| Failure::usage(USAGE))?,
+    })
+}
+
+/// Open once, reject symlinks/special files, and cap bytes even if a regular file
+/// grows after metadata inspection. The expectation's raw digest is checked next.
+fn bounded_input(path: &Path) -> Result<Vec<u8>, Failure> {
+    let before = fs::symlink_metadata(path).map_err(|_| Failure::io())?;
+    if !before.file_type().is_file() {
+        return Err(Failure::invalid(
+            "FQUARRY-REF-236",
+            "journal input must be a regular non-symlink file",
+        ));
+    }
+    if before.len() > REPLAY_BUDGET.max_encoded_bytes as u64 {
+        return Err(Failure::invalid(
+            "FQUARRY-REF-236",
+            "journal input exceeds the 4 MiB budget",
+        ));
+    }
+    let file = File::open(path).map_err(|_| Failure::io())?;
+    let opened = file.metadata().map_err(|_| Failure::io())?;
+    if !opened.file_type().is_file() {
+        return Err(Failure::invalid(
+            "FQUARRY-REF-236",
+            "journal input changed file type",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() {
+            return Err(Failure::invalid(
+                "FQUARRY-REF-236",
+                "journal input changed during open",
+            ));
+        }
+    }
+    let mut bytes = Vec::new();
+    file.take(REPLAY_BUDGET.max_encoded_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::io())?;
+    if bytes.len() > REPLAY_BUDGET.max_encoded_bytes {
+        return Err(Failure::invalid(
+            "FQUARRY-REF-236",
+            "journal input exceeds the 4 MiB budget",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
+    let expected_bytes = bounded_input(&args.expectation)?;
+    if blake3_wire_digest(&expected_bytes) != args.expectation_digest {
+        return Err(Failure::invalid(
+            "FQUARRY-REF-232",
+            "expectation bytes do not match the externally supplied pin",
+        ));
+    }
+    let expected = decode_expectation(&expected_bytes)
+        .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+    let trust = load_trust_root(&args.trust, REPLAY_BUDGET).map_err(|error| match error {
+        TrustRootLoadError::PermissionDenied(_) => Failure {
+            code: "FQUARRY-REF-301",
+            exit: ExitCode::SafetyOrAuthDenied,
+            message: "trust root custody or access check failed".into(),
+        },
+        TrustRootLoadError::Io(_) => Failure::io(),
+        TrustRootLoadError::Invalid(_) => {
+            Failure::invalid("FQUARRY-REF-232", "trust root is invalid")
+        }
+    })?;
+    let checkpoint = args
+        .checkpoint
+        .as_ref()
+        .map(|path| {
+            decode_checkpoint(&bounded_input(path)?)
+                .map_err(|e| Failure::invalid(e.code(), e.to_string()))
+        })
+        .transpose()?;
+    let report = verify_journal_replay(
+        &bounded_input(&args.bundle)?,
+        &expected,
+        &trust,
+        checkpoint.as_ref(),
+    )
+    .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+    let as_of = EvidenceCutView {
+        cut_id: Some(expected.context.cut.clone()),
+        committed_head: report
+            .terminal()
+            .map(|terminal| terminal.head.as_str().to_owned()),
+        valid_at: None,
+        known_at: None,
+        freshness_lag_ms: None,
+        completeness: "Unknown".into(),
+    };
+    Ok(Envelope {
+        schema: ENVELOPE_SCHEMA_V1.into(),
+        verb: "journal replay".into(),
+        world: WorldRef::Sim,
+        status: Status::Ok,
+        exit: ExitCode::Ok,
+        as_of,
+        build: build_digest(),
+        mandate: None,
+        data: Some(
+            json!({"replay":report,"expectation_digest":args.expectation_digest,
+            "trust_root":trust.trust_root_id,"verifier_principal":trust.verifier_principal,
+            "provisioning":"CallerSuppliedExternalPinAndVerifierOwnedTrustRoot","gate_status":"Pending"}),
+        ),
+        claims: Vec::new(),
+        effect: None,
+        refusal: None,
+        warnings: Vec::new(),
+        certificate: None,
+        receipts: Vec::new(),
+        notices: Vec::new(),
+        licence_ceiling: LicenceTierWire::T3IsolatedOrFactsOnly,
+        synthetic: true,
+        next_actions: Vec::new(),
+        flags: NoClaimFlags::FALSE,
+    })
+}
+
+pub fn run(args: &[String]) -> ProcessExitCode {
+    match parse(args).and_then(execute) {
+        Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
+        Err(error) => {
+            match build_operational_error_envelope(
+                error.exit,
+                error.code,
+                &error.message,
+                build_digest(),
+            ) {
+                Ok(mut envelope) => {
+                    envelope.verb = "journal replay".into();
+                    envelope.world = WorldRef::Sim;
+                    envelope.synthetic = true;
+                    emit_json_and_exit(&envelope, error.exit)
+                }
+                Err(_) => ProcessExitCode::from(ExitCode::VerificationFailure.as_u8()),
+            }
+        }
+    }
+}
