@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic fenced authority/resource smoke; no independent custody or gate Pass.
+# Synthetic fenced authority/obligation/resource smoke; no independent gate Pass.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
@@ -43,10 +43,10 @@ errors = []
 try:
     assert process.returncode == 0, f"process exit {process.returncode}"
     value = json.loads(process.stdout)
-    assert value["schema"] == "fquarry.example.reservation-round-trip.v2", "schema"
+    assert value["schema"] == "fquarry.example.reservation-round-trip.v3", "schema"
     assert value["synthetic"] is True, "synthetic label"
     assert value["surface"] == "standalone-example-not-a-registered-command", "surface"
-    assert value["scope"] == "fenced-authority-and-resources-with-stipulated-authenticated-inputs", "scope"
+    assert value["scope"] == "fenced-authority-obligations-and-resources-with-stipulated-inputs", "scope"
     assert value["opening"] == "100" and value["unit"] == "dry-short-ton", "opening and basis"
     actual = [tuple(row[key] for key in ["step", "disposition", "physical", "reserved", "free"])
               for row in value["steps"]]
@@ -58,6 +58,9 @@ try:
     # correction; only the explicit 5-st discharge credits authority: 60 - 5 = 55.
     assert value["charter_exposure"] == "55", "cumulative authority exposure"
     assert value["held_receipt_readable"] is True, "held disposition recovery"
+    assert value["held_obligation_refusal"] == "FQUARRY-REF-305", "held obligation"
+    assert value["missing_obligation_refusal"] == "FQUARRY-REF-305", "missing obligation"
+    assert value["obligation_denials_preserved_head"] is True, "denials must not publish effects"
     assert value["revoked_receipt_refusal"] == "FQUARRY-REF-303", "current receipt access"
 except (AssertionError, ValueError, KeyError, TypeError) as error:
     errors.append(str(error))

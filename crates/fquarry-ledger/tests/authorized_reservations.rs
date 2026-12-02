@@ -10,15 +10,21 @@ use fquarry_core::contract::authority::{
     MandateFields, MandateId, MandateStatus, Permission, PrincipalId, PurposeId, ReadSetKey,
     UsageAccount, WorkloadId,
 };
-use fquarry_core::ids::{
-    DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
-    SimWorldId, SupportId, UnitId,
+use fquarry_core::contract::obligation::{
+    ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
+    ObligationAssessment, ObligationCaseId, ObligationEvidence, ObligationEvidenceFields,
+    ObligationKind, ObligationRequirement, ObligationScopeBinding, ResolvedObligations,
 };
-use fquarry_core::time::{AggClock, HalfOpenInterval};
+use fquarry_core::ids::{
+    ClaimId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
+    SimWorldId, SupportId, UnitId, WitnessRef,
+};
+use fquarry_core::time::{AggClock, AvailabilityBound, HalfOpenInterval};
 use fquarry_ledger::authorized_reservation::{
-    AuthoritySnapshot, AuthorizedReservationState, CONFIGURATION_READ, ReservationActor,
-    authorized_reservation_status, commit_authorized_reservation, prepare_authorized_reservation,
-    replay_authorized_reservations,
+    AuthoritySnapshot, AuthorizedReservationState, CONFIGURATION_READ, OBLIGATIONS_READ,
+    ObligationAuthoritySnapshot, ReservationActor, authorized_reservation_status,
+    commit_authorized_reservation, commit_obligation_checked_reservation,
+    prepare_authorized_reservation, replay_authorized_reservations,
 };
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
@@ -319,6 +325,249 @@ fn expected(physical: u128, reserved: u128, free: u128) -> ResourceBalance {
         reserved,
         free,
     }
+}
+
+fn obligation_fields(fixture: &Fixture) -> ObligationEvidenceFields {
+    let scope = fixture.snapshot.current.scope.clone();
+    let case = ObligationCaseId::new("synthetic-permit-coverage").unwrap();
+    let instrument = InstrumentRevisionRef::new("synthetic-permit-v1").unwrap();
+    let operator = EntityId::new("synthetic-operator").unwrap();
+    let site = EntityId::new("synthetic-site").unwrap();
+    let witnessed = |at| AvailabilityBound::Witnessed {
+        at: PosixNanos(at),
+        witness: WitnessRef::new("synthetic-clock-witness").unwrap(),
+    };
+    ObligationEvidenceFields {
+        company: fixture.snapshot.current.company.clone(),
+        world: fixture.snapshot.current.world.clone(),
+        evidence_cut: fixture.config.context().cut().clone(),
+        known_at: witnessed(90),
+        scopes: vec![ObligationScopeBinding {
+            scope: scope.clone(),
+            operator: operator.clone(),
+            site: site.clone(),
+            validity: fixture.config.scope().interval,
+        }],
+        requirements: vec![ObligationRequirement {
+            case: case.clone(),
+            instrument: instrument.clone(),
+            scope: scope.clone(),
+            kind: ObligationKind::PermitCoverage,
+        }],
+        assessments: vec![ObligationAssessment {
+            case,
+            instrument,
+            scope,
+            operator,
+            site,
+            kind: ObligationKind::PermitCoverage,
+            validity: fixture.config.scope().interval,
+            observed_at: PosixNanos(70),
+            first_available: witnessed(80),
+            applicability: ApplicabilityState::Applicable,
+            instrument_state: InstrumentState::Effective,
+            coverage: CoverageState::Authorized,
+            enforcement: EnforcementState::NoActiveHold,
+            evidence: [ClaimId::new("synthetic-instrument-evidence").unwrap()].into(),
+            reviewer: Some(PrincipalId::new("synthetic-reviewer").unwrap()),
+        }],
+    }
+}
+
+fn bind_obligations(
+    fixture: &mut Fixture,
+    fields: ObligationEvidenceFields,
+) -> ResolvedObligations {
+    let evidence = ObligationEvidence::new(fields).unwrap();
+    let digest = evidence.digest().unwrap();
+    fixture
+        .snapshot
+        .current
+        .basis
+        .read_versions
+        .insert(ReadSetKey::new(OBLIGATIONS_READ).unwrap(), digest.clone());
+    evidence.resolve(&digest).unwrap()
+}
+
+fn commit_checked(
+    cell: &Cell,
+    fixture: &Fixture,
+    request: &EffectRequest,
+    obligations: Option<ResolvedObligations>,
+) -> Result<CommittedAppend, CellError> {
+    commit_obligation_checked_reservation(
+        &mut cell.claim_writer()?,
+        &fixture.config,
+        request,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations,
+            })
+        },
+    )
+}
+
+#[test]
+fn obligation_evidence_admits_joint_resources_and_replays_after_reopen() {
+    let dir = tempdir().unwrap();
+    let mut fixture = Fixture::standard();
+    let fields = obligation_fields(&fixture);
+    let obligations = bind_obligations(&mut fixture, fields);
+    let reservation = fixture.reserve("reserve", "shipment", amounts(60, 45, 8));
+    let cell = fixture.open(dir.path());
+    let reserved =
+        commit_checked(&cell, &fixture, &reservation, Some(obligations.clone())).unwrap();
+    assert_eq!(reserved.result.disposition, FrameDisposition::Committed);
+    let shipment = fixture.request(
+        "ship",
+        "shipment",
+        "ticket-1",
+        Some("reserve-shipment"),
+        ReservationOperation::Fulfil {
+            amounts: amounts(20, 15, 2),
+        },
+    );
+    let fulfilled = commit_checked(&cell, &fixture, &shipment, Some(obligations)).unwrap();
+    assert_eq!(fulfilled.result.disposition, FrameDisposition::Committed);
+    drop(cell);
+    let reopened = fixture.open(dir.path());
+    let state = replay(&reopened, &fixture);
+    assert_eq!(
+        state.resources().balance("stock"),
+        Some(expected(80, 40, 40))
+    );
+    assert_eq!(
+        state.resources().balance("slots"),
+        Some(expected(65, 30, 35))
+    );
+    assert_eq!(
+        state.resources().balance("headroom"),
+        Some(expected(10, 6, 4))
+    );
+    for account in state.exposure().values() {
+        assert_eq!(account, &limits(&amounts(60, 45, 8)));
+    }
+    assert_eq!(reopened.read().unwrap().entries().len(), 2);
+}
+
+#[test]
+fn missing_unknown_held_and_expired_obligations_leave_the_durable_head_unchanged() {
+    for mutation in 0..5 {
+        let dir = tempdir().unwrap();
+        let mut fixture = Fixture::standard();
+        let mut fields = obligation_fields(&fixture);
+        match mutation {
+            0 => {} // entire resolved evidence unavailable at the fence
+            1 => fields.assessments.clear(),
+            2 => fields.assessments[0].enforcement = EnforcementState::ActiveHold,
+            3 => {
+                fields.assessments[0].validity =
+                    HalfOpenInterval::new(PosixNanos(0), PosixNanos(99)).unwrap()
+            }
+            4 => fields.known_at = AvailabilityBound::Unknown,
+            _ => unreachable!(),
+        }
+        let evidence = bind_obligations(&mut fixture, fields);
+        let request = fixture.reserve("reserve", "shipment", amounts(60, 45, 8));
+        let cell = fixture.open(dir.path());
+        let error = commit_checked(
+            &cell,
+            &fixture,
+            &request,
+            (mutation != 0).then_some(evidence),
+        )
+        .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-305", 7));
+        assert_eq!(cell.read().unwrap().tip(), None);
+        assert_eq!(
+            replay(&cell, &fixture).resources().balance("stock"),
+            Some(expected(100, 0, 100))
+        );
+    }
+}
+
+#[test]
+fn obligation_digest_is_mandatory_in_both_prepared_and_current_read_sets() {
+    for missing_prepared in [true, false] {
+        let dir = tempdir().unwrap();
+        let mut fixture = Fixture::standard();
+        let fields = obligation_fields(&fixture);
+        let evidence = bind_obligations(&mut fixture, fields);
+        let mut prepared = fixture.clone();
+        let key = ReadSetKey::new(OBLIGATIONS_READ).unwrap();
+        if missing_prepared {
+            prepared.snapshot.current.basis.read_versions.remove(&key);
+        } else {
+            fixture.snapshot.current.basis.read_versions.remove(&key);
+        }
+        let request = prepared.reserve("reserve", "shipment", amounts(60, 45, 8));
+        let cell = fixture.open(dir.path());
+        let error = commit_checked(&cell, &fixture, &request, Some(evidence)).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-302", 6));
+        assert!(cell.read().unwrap().entries().is_empty());
+    }
+}
+
+#[test]
+fn amendments_hold_new_shipments_without_blocking_authorized_receipt_recovery() {
+    let dir = tempdir().unwrap();
+    let mut fixture = Fixture::standard();
+    let fields = obligation_fields(&fixture);
+    let evidence = bind_obligations(&mut fixture, fields.clone());
+    let reservation = fixture.reserve("reserve", "shipment", amounts(60, 45, 8));
+    let old_ship = fixture.request(
+        "old-ship",
+        "shipment",
+        "ticket-1",
+        Some("reserve-shipment"),
+        ReservationOperation::Fulfil {
+            amounts: amounts(20, 15, 2),
+        },
+    );
+    let cell = fixture.open(dir.path());
+    let first = commit_checked(&cell, &fixture, &reservation, Some(evidence)).unwrap();
+
+    let mut amended = fields;
+    amended.assessments[0].enforcement = EnforcementState::ActiveHold;
+    let held = bind_obligations(&mut fixture, amended);
+    fixture.snapshot.current.basis.hold_epoch = ExactU128(2);
+    let exact = commit_checked(&cell, &fixture, &reservation, None).unwrap();
+    assert_eq!(exact.kind, AppendKind::ExactRetry);
+    assert_eq!(exact.result, first.result);
+    let alternate = alias(&reservation, "retry-alias");
+    let alias_result = commit_checked(&cell, &fixture, &alternate, Some(held.clone())).unwrap();
+    assert_eq!(alias_result.kind, AppendKind::Alias);
+    assert_eq!(alias_result.result.disposition, first.result.disposition);
+    let before = cell.read().unwrap().tip().cloned();
+
+    let stale = commit_checked(&cell, &fixture, &old_ship, Some(held.clone())).unwrap_err();
+    assert_eq!(stale.code(), "FQUARRY-REF-302");
+    let fresh_ship = fixture.request(
+        "fresh-ship",
+        "shipment",
+        "ticket-1",
+        Some("reserve-shipment"),
+        ReservationOperation::Fulfil {
+            amounts: amounts(20, 15, 2),
+        },
+    );
+    let blocked = commit_checked(&cell, &fixture, &fresh_ship, Some(held)).unwrap_err();
+    assert_eq!(
+        (blocked.code(), blocked.exit_code()),
+        ("FQUARRY-REF-305", 7)
+    );
+    assert_eq!(cell.read().unwrap().tip(), before.as_ref());
+    assert_eq!(
+        replay(&cell, &fixture).resources().balance("stock"),
+        Some(expected(100, 60, 40))
+    );
+
+    fixture.snapshot.current.charter_revoked = true;
+    let denied = commit_checked(&cell, &fixture, &reservation, None).unwrap_err();
+    assert_eq!(denied.code(), "FQUARRY-REF-303");
 }
 
 #[test]

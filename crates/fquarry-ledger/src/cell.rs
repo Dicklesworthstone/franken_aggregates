@@ -13,8 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
-use fquarry_core::ids::{EvidenceCutId, OccurrenceId, WorldRef};
 use fquarry_core::contract::authority::AuthorityError;
+use fquarry_core::contract::obligation::ObligationError;
+use fquarry_core::ids::{EvidenceCutId, OccurrenceId, WorldRef};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::exchange::ExpectedParent;
@@ -683,9 +684,12 @@ impl CellWriter {
     where
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, JournalError>,
     {
-        self.commit_guarded(expected, request, |_, _| Ok(()), |journal, request| {
-            admit(journal, request).map_err(CellError::from)
-        })
+        self.commit_guarded(
+            expected,
+            request,
+            |_, _| Ok(()),
+            |journal, request| admit(journal, request).map_err(CellError::from),
+        )
     }
 
     /// Check current access before resolving occurrence identity, including
@@ -997,6 +1001,7 @@ pub enum CellError {
     Storage(CasError),
     Journal(JournalError),
     Authority(AuthorityError),
+    Obligation(ObligationError),
     OutcomeUnknown {
         reason: &'static str,
         source: Option<Box<CellError>>,
@@ -1016,6 +1021,7 @@ impl CellError {
             Self::Storage(error) => error.code(),
             Self::Journal(error) => error.code(),
             Self::Authority(error) => error.code(),
+            Self::Obligation(error) => error.code(),
             Self::OutcomeUnknown { .. } => FQUARRY_REF_310,
         }
     }
@@ -1025,6 +1031,7 @@ impl CellError {
             Self::Storage(error) => error.exit_code(),
             Self::Journal(error) => error.exit_code(),
             Self::Authority(error) => error.exit_code(),
+            Self::Obligation(error) => error.exit_code(),
             Self::OutcomeUnknown { .. } => 9,
         }
     }
@@ -1038,6 +1045,11 @@ impl From<CasError> for CellError {
 impl From<AuthorityError> for CellError {
     fn from(value: AuthorityError) -> Self {
         Self::Authority(value)
+    }
+}
+impl From<ObligationError> for CellError {
+    fn from(value: ObligationError) -> Self {
+        Self::Obligation(value)
     }
 }
 impl From<JournalError> for CellError {
@@ -1062,6 +1074,7 @@ impl fmt::Display for CellError {
             Self::Storage(error) => error.fmt(f),
             Self::Journal(error) => error.fmt(f),
             Self::Authority(error) => error.fmt(f),
+            Self::Obligation(error) => error.fmt(f),
             Self::OutcomeUnknown { reason, source } => {
                 write!(f, "{} (exit 9): {reason}", FQUARRY_REF_310)?;
                 if let Some(source) = source {
@@ -1079,6 +1092,7 @@ impl std::error::Error for CellError {
             Self::Storage(error) => Some(error),
             Self::Journal(error) => Some(error),
             Self::Authority(error) => Some(error),
+            Self::Obligation(error) => Some(error),
             Self::OutcomeUnknown { source, .. } => source.as_deref().map(|e| e as _),
         }
     }

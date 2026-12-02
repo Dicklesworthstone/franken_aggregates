@@ -1,5 +1,5 @@
-//! Synthetic authority and partial shipments through the fenced company cell.
-//! Grant authenticity is stipulated by this fixture, not independently proved.
+//! Synthetic authority, obligations and shipments through the fenced company cell.
+//! Grant and source authenticity are stipulated, not independently proved.
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -11,16 +11,21 @@ use fquarry_core::contract::authority::{
     MandateId, MandateStatus, Permission, PrincipalId, PurposeId, ReadSetKey, UsageAccount,
     WorkloadId,
 };
-use fquarry_core::ids::{
-    DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
-    SimWorldId, SupportId, UnitId,
+use fquarry_core::contract::obligation::{
+    ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
+    ObligationAssessment, ObligationCaseId, ObligationEvidence, ObligationEvidenceFields,
+    ObligationKind, ObligationRequirement, ObligationScopeBinding, ResolvedObligations,
 };
-use fquarry_core::time::AggClock;
-use fquarry_core::time::HalfOpenInterval;
+use fquarry_core::ids::{
+    ClaimId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
+    SimWorldId, SupportId, UnitId, WitnessRef,
+};
+use fquarry_core::time::{AggClock, AvailabilityBound, HalfOpenInterval};
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
-    AuthoritySnapshot, CONFIGURATION_READ, ReservationActor, authorized_reservation_status,
-    commit_authorized_reservation, prepare_authorized_reservation, replay_authorized_reservations,
+    AuthoritySnapshot, CONFIGURATION_READ, OBLIGATIONS_READ, ObligationAuthoritySnapshot,
+    ReservationActor, authorized_reservation_status, commit_obligation_checked_reservation,
+    prepare_authorized_reservation, replay_authorized_reservations,
 };
 use fquarry_ledger::cell::{Cell, CellError};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
@@ -95,7 +100,62 @@ fn amounts(quantity: u128) -> std::collections::BTreeMap<String, ExactU128> {
         .collect()
 }
 
-fn authority(config: &ReservationConfig) -> (AuthoritySnapshot, ReservationActor) {
+fn obligations(
+    config: &ReservationConfig,
+    enforcement: EnforcementState,
+) -> Result<ResolvedObligations, CellError> {
+    let scope = AuthorityScope::new(config.scope().asset.clone(), config.scope().support.clone())?;
+    let case = ObligationCaseId::new("synthetic-permit-coverage").unwrap();
+    let instrument = InstrumentRevisionRef::new("synthetic-permit-v1").unwrap();
+    let operator = EntityId::new("synthetic-operator").unwrap();
+    let site = EntityId::new("synthetic-site").unwrap();
+    let witnessed = |at| AvailabilityBound::Witnessed {
+        at: PosixNanos(at),
+        witness: WitnessRef::new("synthetic-source-clock").unwrap(),
+    };
+    let evidence = ObligationEvidence::new(ObligationEvidenceFields {
+        company: EntityId::new(config.context().cell()).unwrap(),
+        world: config.context().world().clone(),
+        evidence_cut: config.context().cut().clone(),
+        known_at: witnessed(90),
+        scopes: vec![ObligationScopeBinding {
+            scope: scope.clone(),
+            operator: operator.clone(),
+            site: site.clone(),
+            validity: config.scope().interval,
+        }],
+        requirements: vec![ObligationRequirement {
+            case: case.clone(),
+            instrument: instrument.clone(),
+            scope: scope.clone(),
+            kind: ObligationKind::PermitCoverage,
+        }],
+        assessments: vec![ObligationAssessment {
+            case,
+            instrument,
+            scope,
+            operator,
+            site,
+            kind: ObligationKind::PermitCoverage,
+            validity: config.scope().interval,
+            observed_at: PosixNanos(70),
+            first_available: witnessed(80),
+            applicability: ApplicabilityState::Applicable,
+            instrument_state: InstrumentState::Effective,
+            coverage: CoverageState::Authorized,
+            enforcement,
+            evidence: [ClaimId::new("synthetic-permit-source").unwrap()].into(),
+            reviewer: Some(PrincipalId::new("synthetic-reviewer").unwrap()),
+        }],
+    })?;
+    let digest = evidence.digest()?;
+    Ok(evidence.resolve(&digest)?)
+}
+
+fn authority(
+    config: &ReservationConfig,
+    obligations: &ResolvedObligations,
+) -> (AuthoritySnapshot, ReservationActor) {
     let actor = PrincipalId::new("synthetic-dispatcher").unwrap();
     let workload = WorkloadId::new("synthetic-dispatch-workload").unwrap();
     let purpose = PurposeId::new("synthetic-load-out").unwrap();
@@ -149,10 +209,16 @@ fn authority(config: &ReservationConfig) -> (AuthoritySnapshot, ReservationActor
     .unwrap();
     let basis = BasisRef {
         evidence_cut: config.context().cut().clone(),
-        read_versions: [(
-            ReadSetKey::new(CONFIGURATION_READ).unwrap(),
-            config.digest().clone(),
-        )]
+        read_versions: [
+            (
+                ReadSetKey::new(CONFIGURATION_READ).unwrap(),
+                config.digest().clone(),
+            ),
+            (
+                ReadSetKey::new(OBLIGATIONS_READ).unwrap(),
+                obligations.digest().clone(),
+            ),
+        ]
         .into(),
         rule_epoch: ExactU128(1),
         hold_epoch: ExactU128(1),
@@ -199,7 +265,8 @@ fn authority(config: &ReservationConfig) -> (AuthoritySnapshot, ReservationActor
 
 fn run(root: &Path) -> Result<Value, CellError> {
     let config = config();
-    let (authority, actor) = authority(&config);
+    let clear_obligations = obligations(&config, EnforcementState::NoActiveHold)?;
+    let (authority, actor) = authority(&config, &clear_obligations);
     let cell = Cell::open(root, config.context().clone(), JournalLimits::default())?;
     if !cell.read()?.entries().is_empty() {
         return Err(CasError::ContextMismatch("example requires a fresh resource cell").into());
@@ -257,13 +324,18 @@ fn run(root: &Path) -> Result<Value, CellError> {
             actor.clone(),
             DecodeBudget::standard(),
         )?;
-        let committed = commit_authorized_reservation(
+        let committed = commit_obligation_checked_reservation(
             &mut cell.claim_writer()?,
             &config,
             &req,
             ReservationLimits::default(),
             DecodeBudget::standard(),
-            |_| Ok(authority.clone()),
+            |_| {
+                Ok(ObligationAuthoritySnapshot {
+                    authority: authority.clone(),
+                    obligations: Some(clear_obligations.clone()),
+                })
+            },
         )?;
         if event == "ticket-2-r2" {
             correction_receipt = Some(committed.result.clone());
@@ -287,6 +359,70 @@ fn run(root: &Path) -> Result<Value, CellError> {
         }));
     }
     let cell = Cell::open(root, config.context().clone(), JournalLimits::default())?;
+    // A revised assessment blocks a fresh, otherwise affordable 5-st commitment.
+    // Keep the independent authority hold clear to exercise evidence evaluation.
+    let amended_obligations = obligations(&config, EnforcementState::ActiveHold)?;
+    let mut amended = authority.clone();
+    amended.current.basis.read_versions.insert(
+        ReadSetKey::new(OBLIGATIONS_READ)?,
+        amended_obligations.digest().clone(),
+    );
+    amended.current.basis.hold_epoch = ExactU128(2);
+    let mut amended_actor = actor.clone();
+    amended_actor.basis = amended.current.basis.clone();
+    let new_resource = config
+        .request(
+            EffectIdentity {
+                occurrence: OccurrenceId::new("held-next-reservation").unwrap(),
+                effect: DomainEffectKey::new("synthetic-next-shipment").unwrap(),
+                transition: EffectTransitionKey::new("reserve-next-shipment").unwrap(),
+                phase: EffectPhase::Reserved,
+                predecessor: None,
+            },
+            PosixNanos(100),
+            ReservationOperation::Reserve {
+                amounts: amounts(5),
+            },
+            DecodeBudget::standard(),
+        )
+        .map_err(|_| CasError::Integrity("invalid synthetic reservation"))?;
+    let new_request = prepare_authorized_reservation(
+        &config,
+        &new_resource,
+        &amended.charter,
+        &amended.path,
+        amended_actor,
+        DecodeBudget::standard(),
+    )?;
+    let mut writer = cell.claim_writer()?;
+    let before_denials = cell.read()?.tip().cloned();
+    let mut obligation_refusals = Vec::new();
+    for evidence in [Some(amended_obligations), None] {
+        match commit_obligation_checked_reservation(
+            &mut writer,
+            &config,
+            &new_request,
+            ReservationLimits::default(),
+            DecodeBudget::standard(),
+            |_| {
+                Ok(ObligationAuthoritySnapshot {
+                    authority: amended.clone(),
+                    obligations: evidence,
+                })
+            },
+        ) {
+            Err(error) if error.code() == "FQUARRY-REF-305" && error.exit_code() == 7 => {
+                obligation_refusals.push(error.code());
+            }
+            Err(error) => return Err(error),
+            Ok(_) => {
+                return Err(
+                    CasError::Integrity("held or missing obligations were admitted").into(),
+                );
+            }
+        }
+    }
+    let obligation_denials_preserved_head = cell.read()?.tip() == before_denials.as_ref();
     let retry_resource = request(
         &config,
         "correction-alias",
@@ -305,24 +441,33 @@ fn run(root: &Path) -> Result<Value, CellError> {
         actor.clone(),
         DecodeBudget::standard(),
     )?;
-    let mut writer = cell.claim_writer()?;
-    let mut held = authority.clone();
+    let mut held = amended;
     held.current.hold = HoldState::Held;
-    let alias = commit_authorized_reservation(
+    let alias = commit_obligation_checked_reservation(
         &mut writer,
         &config,
         &retry,
         ReservationLimits::default(),
         DecodeBudget::standard(),
-        |_| Ok(held.clone()),
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
+                authority: held.clone(),
+                obligations: None,
+            })
+        },
     )?;
-    let exact = commit_authorized_reservation(
+    let exact = commit_obligation_checked_reservation(
         &mut writer,
         &config,
         &retry,
         ReservationLimits::default(),
         DecodeBudget::standard(),
-        |_| Ok(held.clone()),
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
+                authority: held.clone(),
+                obligations: None,
+            })
+        },
     )?;
     let status =
         authorized_reservation_status(&cell, &config, &retry, DecodeBudget::standard(), |_| {
@@ -365,15 +510,17 @@ fn run(root: &Path) -> Result<Value, CellError> {
         || charter_use != 55
         || status.as_ref() != Some(&alias.result)
         || revoked_receipt.code() != "FQUARRY-REF-303"
+        || !obligation_denials_preserved_head
     {
         return Err(CasError::Integrity("reservation known answer or retry failed").into());
     }
     Ok(json!({
-        "schema": "fquarry.example.reservation-round-trip.v2",
+        "schema": "fquarry.example.reservation-round-trip.v3",
         "surface": "standalone-example-not-a-registered-command",
-        "scope": "fenced-authority-and-resources-with-stipulated-authenticated-inputs",
+        "scope": "fenced-authority-obligations-and-resources-with-stipulated-inputs",
         "synthetic": true,
         "configuration": config.digest(),
+        "obligations": clear_obligations.digest(),
         "unit": "dry-short-ton",
         "opening": "100",
         "steps": output,
@@ -382,6 +529,9 @@ fn run(root: &Path) -> Result<Value, CellError> {
         "exact_retry_unchanged": true,
         "charter_exposure": charter_use.to_string(),
         "held_receipt_readable": true,
+        "held_obligation_refusal": obligation_refusals[0],
+        "missing_obligation_refusal": obligation_refusals[1],
+        "obligation_denials_preserved_head": obligation_denials_preserved_head,
         "revoked_receipt_refusal": revoked_receipt.code(),
         "final": {
             "physical": balance.physical.to_string(),

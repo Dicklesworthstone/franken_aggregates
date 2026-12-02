@@ -533,3 +533,29 @@ neither independent completeness nor current source freshness.
 The direct regression roster in `tests/read_only_open.rs` checks complete-prefix
 reads, namespace and byte preservation, missing initialization, wrong contexts,
 corrupt frames, pending recovery and Unix symlink/read-permission boundaries.
+
+## Obligation checks at the publication fence
+
+`commit_obligation_checked_reservation` extends the authorized reservation path with a resolved
+scope/requirement/assessment roster. The trusted resolver supplies both current authority and
+obligation evidence under the same cell lock. New transitions require the `reservation-obligations`
+digest in both the original action's read set and the current read set. Missing or changed bindings
+refuse with 302; missing evidence, unknown assessments or held scope refuse with 305. The evaluator
+derives its world, company, asset/support, cut, instant and whole action interval from the actual
+reservation configuration and current authority. It never replaces an independent current hold.
+
+All obligation checks precede resource publication. Exact retries and committed transition aliases
+recover their existing disposition without reassessing old effects against amended obligations;
+current receipt access remains mandatory, including when obligation evidence is unavailable. A later
+amendment therefore blocks new fulfilment without duplicating or hiding an already committed effect.
+The content binding survives journal replay; historical source/witness authentication still belongs
+to the independent evidence consumer. The lower-level `commit_authorized_reservation` API retains its
+caller-resolved hold contract. Neither path supplies a registered runtime route or gate qualification.
+
+Filesystem integration tests specify a 60-st reservation followed by 20-st fulfilment, reopening at
+80 physical/40 reserved/40 free st while authority exposure stays 60 st, plus unchanged-head refusals,
+missing read bindings, held amendments, exact/alias recovery and revoked receipt access.
+The existing `reservation_round_trip` example and `tests/e2e/bd-049.01.sh` also exercise the checked
+path through reserve, partial fulfilment, correction and discharge. They verify that a later held
+assessment and unavailable evidence reject a fresh affordable commitment without publishing a
+frame, while authorized receipt recovery preserves the original effect and 55-st final exposure.
