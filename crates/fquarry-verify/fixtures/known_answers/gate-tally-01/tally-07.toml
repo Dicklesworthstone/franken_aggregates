@@ -1,0 +1,30 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-07"
+step_id = "tally-07"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "oven_dry_short_ton"
+comparison_rule = "exact_refusal_code_and_exit"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.5 G-TALLY-3, §17.6 FQUARRY-REF-853, §17.8:3932-3933"
+derivation = """
+Attempting to post the TALLY-01 2,000 dry st reconciliation closure residual into accounting books
+without either SurveyPostingBasis::SupportedCorrection or SurveyPostingBasis::ControllerApprovedEstimateRevision
+is a silent residual plug (INV-P9, G-TALLY-3) and refuses with FQUARRY-REF-853 (exit 3).
+A survey datum/base surface mismatch also refuses with FQUARRY-REF-853 (exit 3).
+"""
+
+[inputs]
+residual_dry_st = "2000/1"
+intent_basis = "None"
+survey_datum = "NAVD88"
+base_surface_datum = "NAVD88"
+mismatched_survey_datum = "NGVD29"
+
+[expected]
+refusal_code = "FQUARRY-REF-853"
+refusal_exit = 3
+datum_mismatch_refusal_code = "FQUARRY-REF-853"
+datum_mismatch_refusal_exit = 3
+posted = false

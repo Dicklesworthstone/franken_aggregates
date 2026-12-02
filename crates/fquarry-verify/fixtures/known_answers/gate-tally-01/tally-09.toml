@@ -1,0 +1,42 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-09"
+step_id = "tally-09"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "exact_custody_quanta"
+comparison_rule = "exact_integer"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.5 INV-TALLY-2, §17.8:3934-3937; ADJ-X8-1"
+derivation = """
+Initial free stock = 100 dry st; reserve 60 dry st under one DomainEffectKey eff:tally-09:ord-001.
+1. Fulfil first authorized partial 35 dry st under trn:tally-09:tkt-001 -> outstanding reservation = 25, durable events = 1.
+2. Fulfil second authorized partial 25 dry st under trn:tally-09:tkt-002 -> outstanding reservation = 0, durable events = 2.
+3. Retry second partial trn:tally-09:tkt-002 with identical payload -> returns committed receipt; durable events = 2, 0 extra debits.
+4. Settle eff:tally-09:ord-001 -> reads custody, applies 0 extra debits; free remaining = 40 dry st; destination total = 60 dry st.
+"""
+
+[inputs]
+quantum_scale_per_st = 1000
+initial_free_dry_st = 100
+initial_water_st = 4
+effect_key = "eff:tally-09:ord-001"
+expected_head = "rev:0"
+reserve_dry_st = 60
+partial1_transition_key = "trn:tally-09:tkt-001"
+partial1_dry_st = 35
+partial1_water_st = 1
+partial2_transition_key = "trn:tally-09:tkt-002"
+partial2_dry_st = 25
+partial2_water_st = 1
+
+[expected]
+outstanding_after_partial1 = 25
+outstanding_after_partial2 = 0
+durable_custody_events = 2
+retry_second_returned_committed_receipt = true
+extra_debits_on_retry = 0
+extra_debits_on_settle = 0
+free_remaining_after_settle = 40
+destination_received_dry_st = 60
+destination_received_water_st = 2

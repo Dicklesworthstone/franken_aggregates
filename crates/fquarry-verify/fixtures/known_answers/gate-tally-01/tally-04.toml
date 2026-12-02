@@ -1,0 +1,60 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-04"
+step_id = "tally-04"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "wet_to_oven_dry_propagation"
+comparison_rule = "exact_rational_and_half_ulp_printed"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.1:3594-3597, §17.2 KILL, §17.8:3922-3923; x5_b2_audit.py §5b"
+derivation = """
+Wet scale tickets S_wet = 96,000 wet st with 0.1% NIST H44 legal-for-trade scale SD sigma_scale = 96 wet st.
+Observed dry equivalent S_dry = 92,000 dry st => wet-basis moisture w = 1 - 92,000/96,000 = 1/24 (4.1667%).
+Moisture assay sampling SD sigma_w = 0.8 percentage points = 8/1000.
+First-order dry-mass variance propagation S_dry = (1 - w) * S_wet:
+  Var(S_dry) = ((1 - w) * sigma_scale)^2 + (S_wet * sigma_w)^2
+             = ((23/24) * 96)^2 + (96,000 * 8/1000)^2
+             = 92^2 + 768^2 = 8,464 + 589,824 = 598,288 dry st^2.
+  sigma(S_dry) = sqrt(598,288) = 773.4908 -> 773.5 dry st = 8.4075x -> 8.41x naive 92 dry st.
+In the R2 replay (P_sd = 1,500, dI_sd = 3,000, closure r = 2,000):
+  Naive ticket adjustment = 92^2 / 11,258,464 * 2,000 = 529,000 / 351,827 = 1.5036 -> 1.50 dry st.
+  Moisture-propagated S_new = 1,500^2 + 598,288 + 3,000^2 = 11,848,288 dry st^2.
+  Propagated ticket adjustment = 598,288 / 11,848,288 * 2,000 = 37,393,000 / 370,259 = 100.9915 -> 100.99 dry st.
+  Adjustment inflation = 13,155,867,011 / 195,867,011 = 67.1673x -> 67.2x.
+Negative control: pre-converted dry-mass linear WLS with sigma_w = 0 produces SD 92 and adjustment 1.50,
+which MUST fail this fixture.
+"""
+
+[inputs]
+shipments_wet_st = "96000/1"
+shipments_dry_st = "92000/1"
+scale_rel_sd = "1/1000"
+moisture_sd = "8/1000"
+production_sd = "1500/1"
+pile_delta_sd = "3000/1"
+closure_residual = "2000/1"
+naive_ticket_sd = "92/1"
+
+[expected]
+moisture_mean_exact = "1/24"
+moisture_mean_pct_2dp = "4.17"
+scale_component_var_exact = "8464/1"
+moisture_component_var_exact = "589824/1"
+var_s_dry_exact = "598288/1"
+sd_s_dry_1dp = "773.5"
+sd_s_dry_4dp = "773.4908"
+sd_inflation_2dp = "8.41"
+total_var_old_exact = "11258464/1"
+total_var_new_exact = "11848288/1"
+old_ticket_adj_exact = "529000/351827"
+old_ticket_adj_2dp = "1.50"
+new_ticket_adj_exact = "37393000/370259"
+new_ticket_adj_2dp = "100.99"
+adj_inflation_exact = "13155867011/195867011"
+adj_inflation_1dp = "67.2"
+
+[controls]
+foil_drop_moisture_cov_var_exact = "8464/1"
+foil_drop_moisture_cov_adj_exact = "529000/351827"
+foil_must_fail_fixture = true

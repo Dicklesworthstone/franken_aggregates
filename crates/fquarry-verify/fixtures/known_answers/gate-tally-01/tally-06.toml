@@ -1,0 +1,61 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-06"
+step_id = "tally-06"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "oven_dry_short_ton"
+comparison_rule = "exact_rational_and_half_ulp_printed"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.1:3599-3600, §17.2 KILL, §17.8:3932; x5_b2_audit.py §5d"
+derivation = """
+Two SKUs sharing a scale: per-SKU independent variance 2,000,000 dry st^2, shared-bias variance 4,000,000 dry st^2.
+Full covariance Sigma = [[6,000,000, 4,000,000], [4,000,000, 6,000,000]];
+correlation rho = 4,000,000 / 6,000,000 = 2/3; det(Sigma) = 36e12 - 16e12 = 20,000,000,000,000 (2e13).
+Inverse Sigma^-1 = (1/det) * [[6e6, -4e6], [-4e6, 6e6]], df = 2, p = exp(-chi2 / 2).
+1. True joint opposite-sign residual r = (+3,500, -3,500):
+   chi2 = 3,500^2 * (6e6 + 6e6 + 2 * 4e6) / 2e13 = 12,250,000 * 20,000,000 / 20,000,000,000,000 = 49 / 4 = 12.250.
+   p = exp(-49 / 8) = 0.002187 -> 0.0022 < alpha = 0.01 -> rejects (Conflicted, FQUARRY-REF-852, exit 6).
+2. Foil 1 — naive block-diagonal WLS (drops off-diagonal covariance; KILL §17.2):
+   chi2_block = 3,500^2 / 6e6 + (-3,500)^2 / 6e6 = 49 / 12 = 4.083, p = exp(-49/24) = 0.1298 (passes).
+   Recorded as a foil and MUST NOT decide the verdict.
+3. Foil 2 — same-sign residual r = (+3,500, +3,500):
+   chi2_same = 3,500^2 * (6e6 + 6e6 - 2 * 4e6) / 2e13 = 49 / 20 = 2.450, p = exp(-49/40) = 0.2938 (passes).
+   Recorded as a foil and MUST NOT decide the verdict.
+"""
+
+[inputs]
+indep_var = "2000000/1"
+shared_var = "4000000/1"
+opp_r0 = "3500/1"
+opp_r1 = "-3500/1"
+same_r0 = "3500/1"
+same_r1 = "3500/1"
+alpha = "1/100"
+
+[expected]
+sigma_00_exact = "6000000/1"
+sigma_01_exact = "4000000/1"
+sigma_11_exact = "6000000/1"
+rho_exact = "2/3"
+det_sigma_exact = "20000000000000/1"
+dof = 2
+joint_opp_chi2_exact = "49/4"
+joint_opp_chi2_3dp = "12.250"
+joint_opp_p_4dp = "0.0022"
+joint_opp_p_6dp = "0.002187"
+joint_opp_rejects = true
+joint_opp_status = "Conflicted"
+joint_opp_refusal_code = "FQUARRY-REF-852"
+joint_opp_refusal_exit = 6
+
+[controls]
+block_diag_chi2_exact = "49/12"
+block_diag_chi2_3dp = "4.083"
+block_diag_p_4dp = "0.1298"
+block_diag_passes_foil = true
+same_sign_chi2_exact = "49/20"
+same_sign_chi2_3dp = "2.450"
+same_sign_p_4dp = "0.2938"
+same_sign_passes_foil = true
+foils_must_not_decide_verdict = true

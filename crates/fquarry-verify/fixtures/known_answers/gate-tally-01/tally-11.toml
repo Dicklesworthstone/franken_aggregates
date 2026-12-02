@@ -1,0 +1,60 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-11"
+step_id = "tally-11"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "exact_custody_quanta"
+comparison_rule = "exact_integer_and_refusal"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.4 ReclaimableInventoryView/RehandleWitness, §17.5 INV-TALLY-5/G-TALLY-4, §17.6 FQUARRY-REF-854, §17.8 KA-AGG-18; ADJ-E1-07"
+derivation = """
+KA-AGG-18 synthetic reclaim:
+- Qualified buried parcel: 100 dry st + 4 water st (DESIGN declared water input: 100,000 dry quanta, 4,000 water quanta).
+- Blocking overburden parcel: 50 dry st + 2 water st (50,000 dry quanta, 2,000 water quanta).
+- Separate rehandle destination node: node:rehandle-pad-01; loader rate: 50 dry st/h; hold epoch = 1; segregation = segregated.
+1. 1 h horizon: loader clears 50 * 1 = 50 dry st of blocking material; 0 dry st of buried stock delivered (0 immediate buried supply).
+2. 3 h horizon with destination and loader admitted: 1 h to clear 50 dry st + 2 h to reclaim 50 * 2 = 100 dry st of buried stock.
+   Total conserved dry mass = 50 + 100 = 150 dry st (150,000 quanta), water = 2 + 4 = 6 water st (6,000 quanta), lineage preserved.
+3. Mutation A (rehandle destination removed/changed): immediate supply withheld -> FQUARRY-REF-854 (exit 4).
+4. Mutation B (hold epoch changed from 1 -> 2): stale reclaim view invalidated -> FQUARRY-REF-854 (exit 4).
+5. Mutation C (segregation assumption changed from segregated -> commingled): reclaimed parcel receives new
+   mixed lineage and requires §18 lot re-evaluation before release (released = false, requires_lot_reevaluation = true).
+"""
+
+[inputs]
+quantum_scale_per_st = 1000
+buried_parcel_id = "pcl:ka-agg-18:buried-qualified-01"
+buried_dry_st = 100
+buried_water_st = 4
+blocking_parcel_id = "pcl:ka-agg-18:blocking-01"
+blocking_dry_st = 50
+blocking_water_st = 2
+loader_rate_dry_st_per_h = 50
+short_horizon_hours = 1
+full_horizon_hours = 3
+rehandle_destination = "node:rehandle-pad-01"
+admitted_hold_epoch = 1
+mutated_hold_epoch = 2
+base_segregation = "segregated"
+mutated_segregation = "commingled"
+
+[expected]
+horizon_1h_cleared_dry_st = 50
+horizon_1h_cleared_water_st = 2
+horizon_1h_buried_delivered_dry_st = 0
+horizon_1h_buried_delivered_water_st = 0
+horizon_3h_cleared_dry_st = 50
+horizon_3h_cleared_water_st = 2
+horizon_3h_reclaimed_buried_dry_st = 100
+horizon_3h_reclaimed_buried_water_st = 4
+total_conserved_dry_st = 150
+total_conserved_water_st = 6
+lineage_preserved_in_base = true
+mutated_destination_refusal_code = "FQUARRY-REF-854"
+mutated_destination_refusal_exit = 4
+mutated_hold_epoch_refusal_code = "FQUARRY-REF-854"
+mutated_hold_epoch_refusal_exit = 4
+mutated_segregation_creates_new_lineage = true
+mutated_segregation_requires_lot_reevaluation = true
+mutated_segregation_released = false

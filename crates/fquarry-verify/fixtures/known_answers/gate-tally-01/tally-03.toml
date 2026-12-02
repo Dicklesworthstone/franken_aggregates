@@ -1,0 +1,39 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-03"
+step_id = "tally-03"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "oven_dry_short_ton"
+comparison_rule = "exact_integer"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.1:3594, §17.5 INV-TALLY-3/G-TALLY-2, §17.6 FQUARRY-REF-851; B2_refuters.py::reconciliation"
+derivation = """
+Twelve monthly bias Jacobian rows for two bias parameters (b_1, b_2):
+  J_m = (1000 * m, -1000 * m) for m = 1..12.
+Every 2x2 minor det([1000*i, -1000*i; 1000*j, -1000*j]) = -10^6*i*j + 10^6*i*j = 0.
+Thus rank(J_before) = 1 < 2: bias attribution is unidentifiable, status is ProvisionalLowRedundancy,
+and attribution refuses with FQUARRY-REF-851 (exit 4).
+Appending one independent reference check row (1, 0) yields 12 non-zero 2x2 minors
+det([1000*m, -1000*m; 1, 0]) = +1000*m != 0, lifting rank(J_after) = 2 (full column rank).
+"""
+
+[inputs]
+months = 12
+row_scale = 1000
+col0_sign = 1
+col1_sign = -1
+reference_row_c0 = 1
+reference_row_c1 = 0
+param_count = 2
+
+[expected]
+rank_before = 1
+nonzero_minors_before = 0
+before_status = "ProvisionalLowRedundancy"
+before_refusal_code = "FQUARRY-REF-851"
+before_refusal_exit = 4
+rank_after = 2
+nonzero_minors_after = 12
+after_identifiable = true
+after_status = "Reconciled"

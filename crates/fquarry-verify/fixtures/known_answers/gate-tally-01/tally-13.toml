@@ -1,0 +1,62 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-13"
+step_id = "tally-13"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "exact_custody_quanta"
+comparison_rule = "exact_integer_and_refusal"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.4 CustodyMass/SignedCustodyMass, §17.5 INV-TALLY-1, §17.6 FQUARRY-REF-117, INV-P9"
+derivation = """
+Exact integer CustodyMass quanta (1 quantum = 1 milli-short-ton = 1/1000 st) per dry component
+(stone_57, stone_8, sand) and for water:
+- Source parcel: stone_57 = 60,000, stone_8 = 25,000, sand = 15,000 (total dry = 100,000 quanta = 100 dry st),
+  water = 4,200 quanta (4.2 water st).
+- Subdivided into 3 destination lots:
+    lot A: (30,000, 10,000,  5,000), water 1,890
+    lot B: (20,000, 10,000,  7,000), water 1,554
+    lot C: (10,000,  5,000,  3,000), water   756
+  Sum under forward order [A, B, C], reverse order [C, B, A], and idempotent replay equals source exactly:
+  dry = (60,000, 25,000, 15,000) -> 100,000, water = 4,200.
+- Negative controls (all refuse with FQUARRY-REF-117, exit 3):
+  1. Manufactured mass (+1 quantum on destination stone_57).
+  2. Negative stock (debit 100,001 from 100,000 dry quanta).
+  3. Unclosed balance (destination water short by 1 quantum: 4,199 vs 4,200).
+"""
+
+[inputs]
+quantum_spec = "milli_short_ton_v1"
+quantum_scale_per_st = 1000
+src_stone_57 = 60000
+src_stone_8 = 25000
+src_sand = 15000
+src_water = 4200
+lot_a_stone_57 = 30000
+lot_a_stone_8 = 10000
+lot_a_sand = 5000
+lot_a_water = 1890
+lot_b_stone_57 = 20000
+lot_b_stone_8 = 10000
+lot_b_sand = 7000
+lot_b_water = 1554
+lot_c_stone_57 = 10000
+lot_c_stone_8 = 5000
+lot_c_sand = 3000
+lot_c_water = 756
+manufactured_extra_stone_57 = 1
+overdraw_stone_57 = 60001
+unclosed_water_shortfall = 1
+
+[expected]
+total_dry_quanta = 100000
+total_water_quanta = 4200
+subdivision_conserved = true
+reorder_conserved = true
+replay_conserved = true
+manufactured_mass_refusal_code = "FQUARRY-REF-117"
+manufactured_mass_refusal_exit = 3
+negative_stock_refusal_code = "FQUARRY-REF-117"
+negative_stock_refusal_exit = 3
+unclosed_balance_refusal_code = "FQUARRY-REF-117"
+unclosed_balance_refusal_exit = 3

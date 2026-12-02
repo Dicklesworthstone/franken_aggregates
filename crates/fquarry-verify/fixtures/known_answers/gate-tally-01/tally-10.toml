@@ -1,0 +1,50 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-10"
+step_id = "tally-10"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "exact_custody_quanta_and_typed_absence"
+comparison_rule = "exact_refusal_code_and_exit"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §13.6, §17.5 INV-TALLY-2/G-TALLY-1, §17.6, §17.8:3937-3939, §33.7"
+derivation = """
+Four negative and absence controls on the reservation/fulfilment and categorical pre-audit boundaries:
+1. Stale second reservation (expected_head = rev:0 after head moved to rev:1): refuses FQUARRY-REF-302 (exit 6).
+2. Changed-payload fulfilment reusing committed EffectTransitionKey trn:tally-10:tkt-001 (60 -> 55 dry st):
+   refuses FQUARRY-REF-306 (exit 6).
+3. Unweighed internal leg: carries typed AbsenceClass::A1 (never 0) for its scale reading, books strictly
+   as InternalTransfer (never ExternalSale), and any scale-based billing/reconciliation action requesting
+   that absent reading refuses FQUARRY-REF-201 (exit 3, numeric claim requested outside observability).
+4. Categorical pre-audit / circular-meter / internal-as-external-sale miscode (G-TALLY-1): refuses FQUARRY-REF-850 (exit 6).
+"""
+
+[inputs]
+quantum_scale_per_st = 1000
+initial_free_dry_st = 100
+first_effect_key = "eff:tally-10:ord-001"
+second_effect_key = "eff:tally-10:ord-002"
+initial_head = "rev:0"
+stale_head = "rev:0"
+reserve_dry_st = 60
+transition_key = "trn:tally-10:tkt-001"
+committed_fulfil_dry_st = 60
+mutated_fulfil_dry_st = 55
+unweighed_internal_effect_key = "eff:tally-10:int-001"
+unweighed_internal_transition_key = "trn:tally-10:int-001"
+unweighed_internal_dry_st = 20
+unweighed_absence_class = "A1"
+
+[expected]
+stale_reservation_refusal_code = "FQUARRY-REF-302"
+stale_reservation_refusal_exit = 6
+changed_payload_refusal_code = "FQUARRY-REF-306"
+changed_payload_refusal_exit = 6
+unweighed_preserves_absence = true
+unweighed_absence_class = "A1"
+unweighed_booked_as_internal = true
+unweighed_booked_as_external_sale = false
+scale_action_on_absent_refusal_code = "FQUARRY-REF-201"
+scale_action_on_absent_refusal_exit = 3
+categorical_preaudit_refusal_code = "FQUARRY-REF-850"
+categorical_preaudit_refusal_exit = 6

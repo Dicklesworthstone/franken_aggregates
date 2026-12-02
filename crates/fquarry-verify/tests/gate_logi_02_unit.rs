@@ -41,11 +41,15 @@ use fquarry_verify::known_answers::logi_int::{
     enumerate_transport_order, evaluate_batch_train_vs_truck, evaluate_rounding_adversary,
     gate_logi_02_mutated_controls_digest, gate_logi_02_pinned_inputs, load_pinned_roster,
     load_pinned_rounding_adversary, load_roster_from_dir, load_rounding_adversary_from_dir,
-    recompute_objective_i64_checked, rerun_gate_logi_02_v1, run_case, run_mutated_controls,
-    simulate_storage_schedule, solve_bipartite_transport_exact, validate_batch_train_claim,
-    validate_coproduct_claim, validate_demand_cell_balance, validate_edge_weight,
-    validate_family_roster_completeness, validate_objective_lower_bound,
-    validate_rounding_adversary_claim, verify_refusal_codes_against_registry_toml,
+    parse_fixture_toml, recompute_objective_i64_checked, require_within_optimality_bound,
+    rerun_gate_logi_02_v1, run_case, run_mutated_controls, simulate_storage_schedule,
+    solve_bipartite_transport_exact, validate_batch_train_claim, validate_coproduct_claim,
+    validate_demand_cell_balance, validate_edge_weight, validate_family_roster_completeness,
+    validate_objective_lower_bound, validate_rounding_adversary_claim,
+    verify_refusal_codes_against_registry_toml,
+};
+use fquarry_verify::known_answers::logi_int::{
+    PINNED_GATE_LOGI_02_FIXTURES, PINNED_ROUNDING_ADVERSARY_FIXTURE,
 };
 use fquarry_verify::known_answers::logi02;
 use fquarry_verify::monitors::{COVERAGE_WITNESS_SCHEMA_V2, CoverageWitness};
@@ -1138,4 +1142,93 @@ fn verify_bundle_pass_and_four_mutated_bundle_controls_fail_exit_8() {
             );
         }
     }
+}
+
+#[test]
+fn planted_negative_altered_refusal_code_or_exit_fails_every_family() {
+    // Directly exercise `require_within_optimality_bound`.
+    require_within_optimality_bound(ExactGapRatio::new(1, 10_000).unwrap())
+        .expect("exact 1e-4 passes");
+    let over_err = require_within_optimality_bound(ExactGapRatio::new(101, 1_000_000).unwrap())
+        .expect_err("101/1e6 fails");
+    assert_eq!(over_err.code, FQUARRY_REF_435);
+    assert_eq!(over_err.exit_code, FQUARRY_REF_435_EXIT);
+
+    // Every single pinned fixture (F01..F12 + rounding adversary) must refuse when its
+    // expected refusal_code is mutated to FQUARRY-REF-999 or its expected refusal_exit
+    // is mutated, both at the struct level and from raw tampered TOML bytes.
+    for &(step_id, raw) in PINNED_GATE_LOGI_02_FIXTURES
+        .iter()
+        .chain(std::iter::once(&PINNED_ROUNDING_ADVERSARY_FIXTURE))
+    {
+        let fix = parse_fixture_toml(raw).expect("parse baseline");
+        let original_code = fix.expected_refusal_code.clone();
+
+        // 1. Mutated TOML bytes: replace `[expected]` refusal_code with FQUARRY-REF-999.
+        let tampered_raw = raw.replacen(
+            &format!("\nrefusal_code = \"{original_code}\""),
+            "\nrefusal_code = \"FQUARRY-REF-999\"",
+            1,
+        );
+        assert_ne!(
+            tampered_raw, raw,
+            "fixture `{step_id}` must contain refusal_code line"
+        );
+        let tampered_fix = parse_fixture_toml(&tampered_raw).expect("parse tampered TOML");
+        let code_err = run_case(&tampered_fix, GATE_LOGI_02_CUT).expect_err(&format!(
+            "fixture `{step_id}` with refusal_code=FQUARRY-REF-999 MUST fail"
+        ));
+        assert_eq!(code_err.code, FQUARRY_REF_435);
+        assert_eq!(code_err.exit_code, FQUARRY_REF_435_EXIT);
+        assert!(
+            code_err.detail.contains("refusal_code mismatch"),
+            "unexpected error detail for `{step_id}`: {}",
+            code_err.detail
+        );
+
+        // 2. Mutated refusal_exit: bump exit code by 1 -> must fail refusal_exit check.
+        let mut bad_exit_fix = fix.clone();
+        bad_exit_fix.expected_refusal_exit = fix.expected_refusal_exit.wrapping_add(1);
+        let exit_err = run_case(&bad_exit_fix, GATE_LOGI_02_CUT).expect_err(&format!(
+            "fixture `{step_id}` with altered refusal_exit MUST fail"
+        ));
+        assert_eq!(exit_err.code, FQUARRY_REF_435);
+        assert_eq!(exit_err.exit_code, FQUARRY_REF_435_EXIT);
+        assert!(
+            exit_err.detail.contains("refusal_exit mismatch"),
+            "unexpected exit error detail for `{step_id}`: {}",
+            exit_err.detail
+        );
+
+        // 3. Mutated expected_upper_bound_cents on numeric families -> must fail.
+        if let Some(ub) = fix.expected_upper_bound_cents {
+            let mut bad_ub_fix = fix;
+            bad_ub_fix.expected_upper_bound_cents = Some(ub + 1);
+            let ub_err = run_case(&bad_ub_fix, GATE_LOGI_02_CUT).expect_err(&format!(
+                "fixture `{step_id}` with altered expected_upper_bound_cents MUST fail"
+            ));
+            assert_eq!(ub_err.code, FQUARRY_REF_435);
+            assert_eq!(ub_err.exit_code, FQUARRY_REF_435_EXIT);
+        }
+    }
+
+    // Tampered pinned fixture digest (e.g., altered refusal_code on disk) must fail the
+    // registered `rerun_gate_logi_02_v1` entry point.
+    let mut tampered_inputs = gate_logi_02_pinned_inputs();
+    let f03_tampered_raw = PINNED_GATE_LOGI_02_FIXTURES[2].1.replacen(
+        "refusal_code = \"FQUARRY-REF-435\"",
+        "refusal_code = \"FQUARRY-REF-999\"",
+        1,
+    );
+    tampered_inputs[2].digest = blake3_wire_digest(f03_tampered_raw.as_bytes());
+    let argv = vec![
+        "--mode".to_string(),
+        "deterministic".to_string(),
+        "--cut".to_string(),
+        GATE_LOGI_02_CUT.to_string(),
+    ];
+    assert!(matches!(
+        rerun_gate_logi_02_v1(&tampered_inputs, &argv),
+        Err(VerifyFailure::RerunOutputMismatch { ref output_name, .. }) if output_name == "f03-capacity"
+    ));
 }

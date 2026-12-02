@@ -1,0 +1,49 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-02"
+step_id = "tally-02"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "oven_dry_short_ton"
+comparison_rule = "exact_rational_and_half_ulp_printed"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.1:3591-3594, §17.8:3921-3922; B2_refuters.py::reconciliation,gate_arithmetic; x5_b2_audit.py §8"
+derivation = """
+Same covariance as TALLY-01: Sigma_v = 1,500^2 + 92^2 + 3,000^2 = 11,258,464 dry st^2.
+Injected gross error residual r = 12,000 dry st (e.g. P = 110,000, S = 92,000, dI = 6,000):
+  chi2 = 12,000^2 / 11,258,464 = 4,500,000 / 351,827 = 12.790377 (df = 1).
+  p = erfc(sqrt(chi2 / 2)) = 0.000348 < alpha = 0.01 -> rejects (Conflicted, FQUARRY-REF-852, exit 6).
+Closure SD sigma_closure = sqrt(11,258,464) = 3,355.3635 dry st.
+Two-sided alpha = 0.01 critical quantile z_0.995 = 2.575829; 80% power quantile z_0.80 = 0.841621.
+One-tail-anchored MDB_80 = sigma_closure * (z_0.995 + z_0.80) = 11,466.79 -> 11,467 dry st.
+Two-sided alpha = 0.01 power at 2,000 dry st bias:
+  Phi(-z_0.995 - 2,000 / sigma_closure) + 1 - Phi(z_0.995 - 2,000 / sigma_closure) = 0.024622 -> 2.46%.
+"""
+
+[inputs]
+production_sd = "1500/1"
+shipments_sd = "92/1"
+pile_delta_sd = "3000/1"
+injected_bias = "12000/1"
+probe_bias = "2000/1"
+alpha = "1/100"
+target_power = "4/5"
+
+[expected]
+total_variance_exact = "11258464/1"
+chi2_exact = "4500000/351827"
+chi2_6dp = "12.790377"
+dof = 1
+p_value_6dp = "0.000348"
+p_value_tol = "1/2000000"
+rejects_at_alpha = true
+recon_status = "Conflicted"
+gross_error_refusal_code = "FQUARRY-REF-852"
+gross_error_refusal_exit = 6
+closure_sd_4dp = "3355.3635"
+z_alpha_half_6dp = "2.575829"
+z_power_6dp = "0.841621"
+mdb_80_2dp = "11466.79"
+mdb_80_rounded = "11467"
+power_at_probe_6dp = "0.024622"
+power_at_probe_pct_2dp = "2.46"

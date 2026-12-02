@@ -1,0 +1,50 @@
+schema_version = "fquarry.gate_tally_01.fixture.v1"
+gate_id = "GATE-TALLY-01"
+case_id = "TALLY-01"
+step_id = "tally-01"
+synthetic = true
+world = "Sim"
+unit = "dry_short_ton"
+basis = "oven_dry_short_ton"
+comparison_rule = "exact_rational_and_half_ulp_printed"
+anchor = "R2:594-606; COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §17.1:3590-3593, §17.8:3919-3920; B2_refuters.py::reconciliation; x5_b2_audit.py §5a"
+derivation = """
+Observations in dry short tons: P = 100,000 +/- 1,500, S = 92,000 +/- 92, dI = 6,000 +/- 3,000 (SDs).
+Constraint a . x = P - S - dI = 0 with a = (1, -1, -1).
+Closure r = 100,000 - 92,000 - 6,000 = 2,000 dry st.
+Sum of variances Sigma_v = 1,500^2 + 92^2 + 3,000^2 = 2,250,000 + 8,464 + 9,000,000 = 11,258,464 dry st^2.
+WLS fit x_hat_i = x_i - var_i * a_i * r / Sigma_v:
+  P_hat  = 100,000 - 2,250,000 * 2,000 / 11,258,464 = 35,042,075,000 / 351,827 = 99,600.3007 dry st
+  S_hat  =  92,000 +     8,464 * 2,000 / 11,258,464 = 32,368,613,000 / 351,827 = 92,001.5036 dry st
+  dI_hat =   6,000 + 9,000,000 * 2,000 / 11,258,464 =  2,673,462,000 / 351,827 =  7,598.7971 dry st
+Fitted closure P_hat - S_hat - dI_hat = 0/1 exactly.
+Global chi2 = r^2 / Sigma_v = 4,000,000 / 11,258,464 = 125,000 / 351,827 = 0.355288 (df = 1).
+Two-sided p = erfc(sqrt(chi2 / 2)) = 0.551135 (passes at alpha = 0.01).
+"""
+
+[inputs]
+production_obs = "100000/1"
+production_sd = "1500/1"
+shipments_obs = "92000/1"
+shipments_sd = "92/1"
+pile_delta_obs = "6000/1"
+pile_delta_sd = "3000/1"
+alpha = "1/100"
+
+[expected]
+closure_exact = "2000/1"
+total_variance_exact = "11258464/1"
+p_hat_exact = "35042075000/351827"
+p_hat_4dp = "99600.3007"
+s_hat_exact = "32368613000/351827"
+s_hat_4dp = "92001.5036"
+delta_i_hat_exact = "2673462000/351827"
+delta_i_hat_4dp = "7598.7971"
+fitted_closure_exact = "0/1"
+chi2_exact = "125000/351827"
+chi2_6dp = "0.355288"
+dof = 1
+p_value_6dp = "0.551135"
+p_value_tol = "1/2000000"
+passes_at_alpha = true
+recon_status = "Reconciled"

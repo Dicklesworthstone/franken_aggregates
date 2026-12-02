@@ -456,6 +456,17 @@ pub fn compute_optimality_gap_cents(
     ExactGapRatio::new(diff, denom)
 }
 
+/// Enforce the §22.4/§22.8 optimality-tier gap bound (`g <= 1/10_000`), refusing any larger
+/// gap with `FQUARRY-REF-435` (exit 8).
+pub fn require_within_optimality_bound(gap: ExactGapRatio) -> Result<(), LogiIntRefusal> {
+    if !gap.is_within_optimality_bound()? {
+        return Err(LogiIntRefusal::certificate_failed(format!(
+            "optimality gap {gap} exceeds 1/10000 optimality-tier bound"
+        )));
+    }
+    Ok(())
+}
+
 // ============================================================================
 // 3. Domain types & independent verification / enumeration routines
 // ============================================================================
@@ -2482,6 +2493,12 @@ fn assert_cert_matches_fixture(
             fix.family_id, fix.expected_objective_cents, cert.feasible_objective_cents
         )));
     }
+    if cert.feasible_objective_cents != fix.expected_upper_bound_cents {
+        return Err(LogiIntRefusal::certificate_failed(format!(
+            "{} upper bound mismatch: expected {:?}, got {:?}",
+            fix.family_id, fix.expected_upper_bound_cents, cert.feasible_objective_cents
+        )));
+    }
     if cert.lower_bound_cents != fix.expected_lower_bound_cents {
         return Err(LogiIntRefusal::certificate_failed(format!(
             "{} lower bound mismatch: expected {:?}, got {:?}",
@@ -2518,6 +2535,18 @@ fn assert_cert_matches_fixture(
             fix.family_id, fix.expected_flows, cert.flows
         )));
     }
+    if cert.refusal_code.as_deref() != Some(fix.expected_refusal_code.as_str()) {
+        return Err(LogiIntRefusal::certificate_failed(format!(
+            "{} refusal_code mismatch: fixture expected `{}`, oracle produced {:?}",
+            fix.family_id, fix.expected_refusal_code, cert.refusal_code
+        )));
+    }
+    if cert.refusal_exit != Some(fix.expected_refusal_exit) {
+        return Err(LogiIntRefusal::certificate_failed(format!(
+            "{} refusal_exit mismatch: fixture expected {}, oracle produced {:?}",
+            fix.family_id, fix.expected_refusal_exit, cert.refusal_exit
+        )));
+    }
     Ok(())
 }
 
@@ -2535,8 +2564,6 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 arcs: arcs.clone(),
             };
             let mut cert = enumerate_signed_network(&prob)?;
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
 
             // Embedded mutation A: C sign flipped (+80, sum = +160) -> Infeasible.
             let mut flipped_nodes = nodes;
@@ -2582,6 +2609,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 )));
             }
             controls_verified.push("f01:negative-mass-ref-117-exit-3".to_string());
+            cert.refusal_code = Some(neg_err.code);
+            cert.refusal_exit = Some(neg_err.exit_code);
             cert
         }
         "ties" => {
@@ -2648,9 +2677,22 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     "F02 cap breach expected FQUARRY-REF-435 exit 8, got {cap_err}"
                 )));
             }
+            let mut_exp_code = req_str(
+                &fix.scalars,
+                "inputs.cap_exceeded_mutation.expected_refusal_code",
+            )?;
+            let mut_exp_exit = req_u8(
+                &fix.scalars,
+                "inputs.cap_exceeded_mutation.expected_refusal_exit",
+            )?;
+            if cap_err.code != mut_exp_code || cap_err.exit_code != mut_exp_exit {
+                return Err(LogiIntRefusal::certificate_failed(format!(
+                    "F02 cap_exceeded_mutation refusal mismatch: fixture expected {mut_exp_code} (exit {mut_exp_exit}), got {cap_err}"
+                )));
+            }
             controls_verified.push("f02:cap-exceeded-split-ref-435-exit-8".to_string());
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(cap_err.code);
+            cert.refusal_exit = Some(cap_err.exit_code);
             cert
         }
         "capacity" => {
@@ -2659,7 +2701,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
             let mut cert = enumerate_transport_order(&TransportOrderProblem {
                 requested_dry_st: Some(requested),
                 outside_supply_dry_st: 0,
-                arcs,
+                arcs: arcs.clone(),
             })?;
             if cert.optimal_solution_count != 1 {
                 return Err(LogiIntRefusal::certificate_failed(format!(
@@ -2667,9 +2709,59 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     cert.optimal_solution_count
                 )));
             }
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
             controls_verified.push("f03:unique-feasible-split-50-30".to_string());
+
+            // Real capacity-breach refusal control: assigning the entire requested order to the
+            // cheapest arc alone exceeds its release capacity and must be refused FQUARRY-REF-435.
+            let cheapest = arcs
+                .iter()
+                .min_by(|a, b| {
+                    a.unit_cost_cents
+                        .cmp(&b.unit_cost_cents)
+                        .then_with(|| a.id.cmp(&b.id))
+                })
+                .ok_or_else(|| {
+                    LogiIntRefusal::certificate_failed("capacity fixture has no arcs")
+                })?;
+            let req_i64 = i64::try_from(requested).map_err(|_| {
+                LogiIntRefusal::money_overflow("requested_dry_st exceeds i64 in capacity check")
+            })?;
+            let mut node_balances: BTreeMap<String, i64> = BTreeMap::new();
+            for arc in &arcs {
+                node_balances.entry(arc.from.clone()).or_insert(0);
+                node_balances.entry(arc.to.clone()).or_insert(0);
+            }
+            node_balances.insert(cheapest.from.clone(), req_i64);
+            node_balances.insert(cheapest.to.clone(), -req_i64);
+            let over_cap_prob = SignedNetworkProblem {
+                nodes: node_balances
+                    .into_iter()
+                    .map(|(id, balance)| NodeBalance { id, balance })
+                    .collect(),
+                arcs: arcs.clone(),
+            };
+            let mut over_cap_flows = BTreeMap::new();
+            for arc in &arcs {
+                over_cap_flows.insert(
+                    arc.id.clone(),
+                    if arc.id == cheapest.id { req_i64 } else { 0 },
+                );
+            }
+            let cap_err = check_signed_network_flows(&over_cap_prob, &over_cap_flows)
+                .err()
+                .ok_or_else(|| {
+                    LogiIntRefusal::certificate_failed(
+                        "F03 over-capacity cheapest-lane claim was not refused",
+                    )
+                })?;
+            if cap_err.code != FQUARRY_REF_435 || cap_err.exit_code != FQUARRY_REF_435_EXIT {
+                return Err(LogiIntRefusal::certificate_failed(format!(
+                    "F03 over-capacity claim expected FQUARRY-REF-435 exit 8, got {cap_err}"
+                )));
+            }
+            controls_verified.push("f03:over-cap-cheapest-lane-ref-435-exit-8".to_string());
+            cert.refusal_code = Some(cap_err.code);
+            cert.refusal_exit = Some(cap_err.exit_code);
             cert
         }
         "coproducts" => {
@@ -2732,8 +2824,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 discrete_feasible: true,
                 demand_balance: None,
                 optimal_solution_count: 1,
-                refusal_code: Some(fix.expected_refusal_code.clone()),
-                refusal_exit: Some(fix.expected_refusal_exit),
+                refusal_code: Some(naive_err.code),
+                refusal_exit: Some(naive_err.exit_code),
             }
         }
         "storage" => {
@@ -2825,8 +2917,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 discrete_feasible: true,
                 demand_balance: None,
                 optimal_solution_count: 1,
-                refusal_code: Some(fix.expected_refusal_code.clone()),
-                refusal_exit: Some(fix.expected_refusal_exit),
+                refusal_code: Some(bad_err.code),
+                refusal_exit: Some(bad_err.exit_code),
             }
         }
         "batch" => {
@@ -2851,8 +2943,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 )));
             }
             controls_verified.push("f06:fractional-train-7000st-ref-435-exit-8".to_string());
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(frac_err.code);
+            cert.refusal_exit = Some(frac_err.exit_code);
             cert
         }
         "shortage" => {
@@ -2879,16 +2971,16 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
             }
             // Verify hidden-shortage mutations fail FQUARRY-REF-435 exit 8.
             let fake_fulfilled = DemandCellBalance {
-                fulfilled: 80,
-                outside: 0,
+                fulfilled: requested,
+                outside,
                 shortage: 0,
-                requested: 80,
+                requested,
             };
             let err1 =
                 validate_demand_cell_balance(&fake_fulfilled, requested, bal.fulfilled, outside)
                     .err()
                     .ok_or_else(|| {
-                        LogiIntRefusal::certificate_failed("F07 fake fulfilled=80 was not refused")
+                        LogiIntRefusal::certificate_failed("F07 fake fulfilled was not refused")
                     })?;
             if err1.code != FQUARRY_REF_435 || err1.exit_code != FQUARRY_REF_435_EXIT {
                 return Err(LogiIntRefusal::certificate_failed(format!(
@@ -2896,18 +2988,16 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 )));
             }
             let fake_requested = DemandCellBalance {
-                fulfilled: 70,
-                outside: 0,
+                fulfilled: bal.fulfilled,
+                outside,
                 shortage: 0,
-                requested: 70,
+                requested: bal.fulfilled.saturating_add(outside),
             };
             let err2 =
                 validate_demand_cell_balance(&fake_requested, requested, bal.fulfilled, outside)
                     .err()
                     .ok_or_else(|| {
-                        LogiIntRefusal::certificate_failed(
-                            "F07 dropped requested=70 was not refused",
-                        )
+                        LogiIntRefusal::certificate_failed("F07 dropped requested was not refused")
                     })?;
             if err2.code != FQUARRY_REF_435 || err2.exit_code != FQUARRY_REF_435_EXIT {
                 return Err(LogiIntRefusal::certificate_failed(format!(
@@ -2916,8 +3006,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
             }
             controls_verified.push("f07:fake-fulfilled-80-ref-435-exit-8".to_string());
             controls_verified.push("f07:dropped-requested-70-ref-435-exit-8".to_string());
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(err1.code);
+            cert.refusal_exit = Some(err1.exit_code);
             cert
         }
         "scales" => {
@@ -2932,6 +3022,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
             let rows = fix.tables.get("inputs.gap_checks").ok_or_else(|| {
                 LogiIntRefusal::certificate_failed("F08 missing [[inputs.gap_checks]]")
             })?;
+            let mut observed_bound_refusal: Option<LogiIntRefusal> = None;
             for row in rows {
                 let id = req_str(row, "id")?;
                 let u =
@@ -2949,16 +3040,27 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                         "F08 gap check `{id}` mismatch: expected {exp_g}, got {g}"
                     )));
                 }
-                let within = g.is_within_optimality_bound()?;
+                let bound_check = require_within_optimality_bound(g);
+                let within = bound_check.is_ok();
                 if within != exp_within {
                     return Err(LogiIntRefusal::certificate_failed(format!(
                         "F08 gap check `{id}` bound pass mismatch: expected {exp_within}, got {within}"
                     )));
                 }
+                if let Err(refusal) = bound_check
+                    && observed_bound_refusal.is_none()
+                {
+                    observed_bound_refusal = Some(refusal);
+                }
                 controls_verified.push(format!("f08:{id}:{g}:within={within}"));
             }
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            let bound_err = observed_bound_refusal.ok_or_else(|| {
+                LogiIntRefusal::certificate_failed(
+                    "F08 scales fixture did not exercise an out-of-bound optimality gap refusal",
+                )
+            })?;
+            cert.refusal_code = Some(bound_err.code);
+            cert.refusal_exit = Some(bound_err.exit_code);
             cert
         }
         "objective" => {
@@ -3007,8 +3109,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
             controls_verified.push(format!(
                 "f09:alt-800-schedule-feasible-gap-{alt_g}-withheld"
             ));
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(lb_err.code);
+            cert.refusal_exit = Some(lb_err.exit_code);
             cert
         }
         "infeasible_routes" => {
@@ -3087,8 +3189,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     "F10 shortage balance mismatch: {bal:?}"
                 )));
             }
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(paper_err.code);
+            cert.refusal_exit = Some(paper_err.exit_code);
             cert
         }
         "overflow" => {
@@ -3130,6 +3232,13 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     "F11 i64 overflow expected REF-104 exit 3, got {i64_err}"
                 )));
             }
+            let exp_i64_code = req_str(&fix.scalars, "inputs.expected_i64_refusal_code")?;
+            let exp_i64_exit = req_u8(&fix.scalars, "inputs.expected_i64_refusal_exit")?;
+            if i64_err.code != exp_i64_code || i64_err.exit_code != exp_i64_exit {
+                return Err(LogiIntRefusal::certificate_failed(format!(
+                    "F11 i64 refusal mismatch: fixture expected {exp_i64_code} (exit {exp_i64_exit}), got {i64_err}"
+                )));
+            }
             controls_verified.push("f11:i64-checked-overflow-ref-104-exit-3".to_string());
 
             // Backend reporting wrapped i64 value MUST fail FQUARRY-REF-435 exit 8.
@@ -3143,11 +3252,18 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     "F11 wrapped i64 claim expected REF-435 exit 8, got {wrap_err}"
                 )));
             }
+            let exp_wrap_code = req_str(&fix.scalars, "inputs.expected_wrapped_refusal_code")?;
+            let exp_wrap_exit = req_u8(&fix.scalars, "inputs.expected_wrapped_refusal_exit")?;
+            if wrap_err.code != exp_wrap_code || wrap_err.exit_code != exp_wrap_exit {
+                return Err(LogiIntRefusal::certificate_failed(format!(
+                    "F11 wrapped refusal mismatch: fixture expected {exp_wrap_code} (exit {exp_wrap_exit}), got {wrap_err}"
+                )));
+            }
             controls_verified.push("f11:wrapped-i64-backend-ref-435-exit-8".to_string());
 
             cert.status = SolveStatus::OverflowI64ExactI128;
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(i64_err.code);
+            cert.refusal_exit = Some(i64_err.exit_code);
             cert
         }
         "unbounded" => {
@@ -3183,6 +3299,15 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                     "F12a missing demand bound expected REF-455 exit 4, got {missing_demand_err}"
                 )));
             }
+            let exp_miss_code = req_str(&fix.scalars, "inputs.missing_demand_refusal_code")?;
+            let exp_miss_exit = req_u8(&fix.scalars, "inputs.missing_demand_refusal_exit")?;
+            if missing_demand_err.code != exp_miss_code
+                || missing_demand_err.exit_code != exp_miss_exit
+            {
+                return Err(LogiIntRefusal::certificate_failed(format!(
+                    "F12a missing demand refusal mismatch: fixture expected {exp_miss_code} (exit {exp_miss_exit}), got {missing_demand_err}"
+                )));
+            }
             controls_verified.push("f12a:missing-demand-bound-ref-455-exit-4".to_string());
 
             // (b) Directed cycle with uncapped -$1/st rebate arc -> Unbounded, no receipt, no objective.
@@ -3210,8 +3335,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 )));
             }
             controls_verified.push("f12b:uncapped-negative-cycle-unbounded-no-receipt".to_string());
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(missing_demand_err.code);
+            cert.refusal_exit = Some(missing_demand_err.exit_code);
             cert
         }
         "rounding_adversary" => {
@@ -3246,8 +3371,8 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 )));
             }
             controls_verified.push("ra01:naive-rounding-2-gt-1-slot-ref-435-exit-8".to_string());
-            cert.refusal_code = Some(fix.expected_refusal_code.clone());
-            cert.refusal_exit = Some(fix.expected_refusal_exit);
+            cert.refusal_code = Some(round_err.code);
+            cert.refusal_exit = Some(round_err.exit_code);
             cert
         }
         other => {
