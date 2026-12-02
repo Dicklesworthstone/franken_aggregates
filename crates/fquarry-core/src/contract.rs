@@ -6,6 +6,8 @@
 //! checks their content and consistency; it does not authenticate those inputs.
 //! It exposes no DecisionClaim: joint uncertainty admission remains separate.
 
+pub mod authority;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
