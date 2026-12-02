@@ -224,6 +224,31 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// Open only a complete, existing cell. This path performs no initialization,
+    /// recovery, writes or syncs and is suitable for read-only command handlers.
+    /// The returned handle does not grant authority to invoke writer methods.
+    pub fn open_existing(
+        root: impl AsRef<Path>,
+        context: JournalContext,
+        limits: JournalLimits,
+    ) -> Result<Self, CellError> {
+        let context_disk = ContextDisk::for_context(&context)?;
+        let journal = JournalStore::open_existing(root.as_ref(), limits)?;
+        let root = fs::canonicalize(root.as_ref())
+            .map_err(|e| CasError::io("resolve cell directory", e))?;
+        let cell = Self {
+            root,
+            context,
+            context_disk,
+            journal,
+        };
+        {
+            let _guard = cell.lock(false)?;
+            cell.active_locked()?;
+        }
+        Ok(cell)
+    }
+
     /// Initialize explicit genesis controls, or open an existing cell.
     ///
     /// CONTEXT is installed last. A missing control in an initialized or partially
@@ -529,7 +554,7 @@ impl Cell {
         require_regular(&path)?;
         let file = OpenOptions::new()
             .read(true)
-            .write(true)
+            .write(exclusive)
             .open(path)
             .map_err(|e| CasError::io("open permanent cell lock", e))?;
         if !file

@@ -514,3 +514,22 @@ and `tests/e2e/bd-049.01.sh` cover the partial/correction/discharge arithmetic,
 55-st final exposure, held receipt recovery and revoked receipt denial using
 explicitly synthetic authenticated-input fixtures. These are producer checks,
 not an independent authority, custody or durability receipt.
+
+## Non-creating read entry points
+
+DESIGN (BD-024.02, ADR-SURF-11 and INV-LEDGER-4): `CasStore::open_existing`,
+`JournalStore::open_existing` and `Cell::open_existing` inspect already initialized
+storage without creating directories, lock files, controls or immutable objects.
+They perform no synchronization barrier and never run recovery. Missing or corrupt
+state remains a typed error; these readers do not repair it. The cell constructor
+checks the supplied context and verifies the active prefix under a shared lock.
+Shared locks open their permanent lock file without write access.
+
+These entry points retain the ordinary local custody assumptions. They are
+non-creating constructors, not authority tokens or restricted handle types; callers
+must still refrain from invoking writer methods on a returned handle. They establish
+neither independent completeness nor current source freshness.
+
+The direct regression roster in `tests/read_only_open.rs` checks complete-prefix
+reads, namespace and byte preservation, missing initialization, wrong contexts,
+corrupt frames, pending recovery and Unix symlink/read-permission boundaries.

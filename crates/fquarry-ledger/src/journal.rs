@@ -310,6 +310,21 @@ pub struct JournalStore {
 }
 
 impl JournalStore {
+    /// Open an existing immutable journal without initializing or repairing it.
+    pub fn open_existing(root: impl AsRef<Path>, limits: JournalLimits) -> Result<Self, CasError> {
+        limits.validate()?;
+        let max_object = limits
+            .frame
+            .max_encoded_bytes
+            .max(limits.payload.max_encoded_bytes);
+        let mut store_limits = StoreLimits::default();
+        store_limits.body.max_encoded_bytes = max_object;
+        Ok(Self {
+            cas: CasStore::open_existing(root, store_limits)?,
+            limits,
+        })
+    }
+
     pub fn open(root: impl AsRef<Path>, limits: JournalLimits) -> Result<Self, CasError> {
         limits.validate()?;
         let max_object = limits

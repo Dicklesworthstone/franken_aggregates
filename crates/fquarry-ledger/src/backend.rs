@@ -20,6 +20,17 @@ pub(crate) struct LocalFs {
 }
 
 impl LocalFs {
+    /// Inspect an existing store without creating or syncing any namespace.
+    pub(crate) fn open_existing(root: &Path) -> Result<Self, CasError> {
+        check_directory(root)?;
+        let root = fs::canonicalize(root)
+            .map_err(|e| CasError::io("resolve store directory", e))?;
+        for name in ["objects", "exchanges"] {
+            check_directory(&root.join(name))?;
+        }
+        Ok(Self { root })
+    }
+
     pub(crate) fn open(root: &Path) -> Result<Self, CasError> {
         make_directory(root)?;
         let root =
