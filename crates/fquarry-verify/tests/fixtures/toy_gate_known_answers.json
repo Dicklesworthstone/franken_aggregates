@@ -1,0 +1,56 @@
+{
+  "schema": "fquarry.verify_toy_known_answers.v1",
+  "synthetic": true,
+  "derivation_tool": "b3sum 1.8.7 (/opt/homebrew/bin/b3sum --no-names)",
+  "derivation_readme": "crates/fquarry-verify/tests/fixtures/README.md",
+  "gate_id": "GATE-VERIFY-01",
+  "roster_id": "gate-verify-01-toy-v1",
+  "cut": "m0-toy-cut-001",
+  "run_id": "toy-run-001",
+  "input": {
+    "name": "toy_fixture_input",
+    "provenance": "protocol_control",
+    "digest": "13a5d36fdd4b66d9c6a21dffc80a04ff5267ca4a35542576976939aec2134b35"
+  },
+  "expected_outputs": [
+    {
+      "name": "toy_step_01_prepare_inputs",
+      "digest": "7fd85529aa950cf14e7876462abf08457f8af0669804eff6f15335d55a1dd1d1"
+    },
+    {
+      "name": "toy_step_02_exact_balance",
+      "digest": "16f9b846dddfafdf45af65a98d638ab110fc111c6fc7bfe64429bf66c55c440f"
+    },
+    {
+      "name": "toy_step_03_seal_summary",
+      "digest": "4f5cb5f13dbf19959cc9f59ba5237a564d7761e667f1c6813b5043b6dc0a89df"
+    }
+  ],
+  "roster_digest": "27e2e3b11a81fa6f3e06c6ea443590c5685e22f1597167b2bc4f647c7b21a86e",
+  "genesis_prev_toy_run_001": "86e6f7f100c7348e69204e196ba586c732ea0f897bc9874b946dd4012b4d4714",
+  "pinned_inputs_vec_digest": "7dda9126325e4b9a6a7983fbb5cbc26215b2717c84d688149f86e4c083b598d8",
+  "mutated_controls_digest": "79460b002a47adacf9c64389a6431c7574c3a63a25d730d09646d84a276e7a36",
+  "oracle_derivation_digest": "f097097d9509021aaf37788fdbebfc17185276e32000596ac2ec52c8e545893d",
+  "expected_controls": {
+    "positive_toy_gate": { "verdict": "Pass", "exit_code": 0 },
+    "omitted_step": { "verdict": "Fail", "exit_code": 8 },
+    "reordered_step": { "verdict": "Fail", "exit_code": 8 },
+    "duplicate_step": { "verdict": "Fail", "exit_code": 8 },
+    "wrong_cut": { "verdict": "Fail", "exit_code": 8 },
+    "extra_step": { "verdict": "Fail", "exit_code": 8 },
+    "unregistered_runner": { "verdict": "Fail", "exit_code": 8 },
+    "substituted_principal": { "verdict": "Fail", "exit_code": 8 },
+    "steplog_sequence_gap": { "verdict": "Fail", "exit_code": 8 },
+    "steplog_sequence_reorder": { "verdict": "Fail", "exit_code": 8 },
+    "steplog_sequence_duplicate": { "verdict": "Fail", "exit_code": 8 },
+    "steplog_broken_hash_link": { "verdict": "Fail", "exit_code": 8 },
+    "witnessed_information_shortfall": { "verdict": "Pending", "exit_code": 4 },
+    "missing_bundle_file": { "verdict": "OperationalError", "exit_code": 5 },
+    "unreadable_trust_root": { "verdict": "OperationalError", "exit_code": 7 },
+    "usage_error": { "verdict": "OperationalError", "exit_code": 2 },
+    "ineligible_unpinned_build": { "verdict": "Ineligible", "exit_code": 8 },
+    "ineligible_stand_in_fixture": { "verdict": "Ineligible", "exit_code": 8 },
+    "ineligible_same_principal": { "verdict": "Ineligible", "exit_code": 8 },
+    "ineligible_missing_clean_input_manifest": { "verdict": "Ineligible", "exit_code": 8 }
+  }
+}

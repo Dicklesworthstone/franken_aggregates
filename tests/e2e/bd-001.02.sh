@@ -56,14 +56,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-blake3_file() {
-  local target_file="$1"
-  if command -v b3sum >/dev/null 2>&1; then
-    b3sum --no-names "$target_file"
-    return
-  fi
-  python3 - "$target_file" <<'PY'
-import struct, sys
+# Write Python helpers via builtin `printf` into `$WORKDIR` instead of `<<'PY'` heredocs.
+# On macOS, GNU bash 5.1+ writes heredocs synchronously into an anonymous pipe (`heredoc_write`)
+# before exec'ing the reader; when XNU falls back to 4 KiB `SMALL_PIPE_SIZE` buffers, any heredoc
+# exceeding 4 KiB deadlocks permanently in `write(2)` with zero children (#41007).
+BLAKE3_HELPER="$WORKDIR/blake3_file.py"
+RECORD_STEP_HELPER="$WORKDIR/record_step.py"
+TRUNCATE_LOG_HELPER="$WORKDIR/truncate_log.py"
+FIRST_ERR_HELPER="$WORKDIR/first_err.py"
+VALIDATE_LOG_HELPER="$WORKDIR/validate_log.py"
+
+printf '%s\n' 'import struct, sys
 
 IV = [
     0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
@@ -170,8 +173,15 @@ while pos < len(data):
     while (total_chunks & 1) == 0:
         cv = output_cv(parent_output(cv_stack.pop(), cv))
         total_chunks >>= 1
-    cv_stack.append(cv)
-PY
+    cv_stack.append(cv)' > "$BLAKE3_HELPER"
+
+blake3_file() {
+  local target_file="$1"
+  if command -v b3sum >/dev/null 2>&1; then
+    b3sum --no-names "$target_file"
+    return
+  fi
+  python3 "$BLAKE3_HELPER" "$target_file"
 }
 
 blake3_string() {
@@ -201,44 +211,7 @@ HOST_TARGET="$(host_target_triple)"
 FAILURES_FILE="$WORKDIR/failures.txt"
 : > "$FAILURES_FILE"
 
-record_xtask_step() {
-  local step_name="$1"
-  local expected_exit="$2"
-  local expected_refusal="$3"
-  local expected_build_status="$4"
-  local target_triple="$5"
-  local build_log_path="$6"
-  shift 6
-
-  local out_file="$WORKDIR/${step_name}.stdout.json"
-  local err_file="$WORKDIR/${step_name}.stderr.log"
-  local cmd_str="${XTASK_CMD[*]} $*"
-  local argv_digest
-  argv_digest="$(blake3_string "$cmd_str")"
-
-  local start_ms end_ms duration_ms actual_exit
-  start_ms="$(now_ms)"
-  set +e
-  "${XTASK_CMD[@]}" "$@" >"$out_file" 2>"$err_file"
-  actual_exit=$?
-  set -e
-  end_ms="$(now_ms)"
-  duration_ms=$((end_ms - start_ms))
-  if (( duration_ms < 0 )); then
-    duration_ms=0
-  fi
-
-  local stdout_digest build_log_digest="NONE"
-  stdout_digest="$(blake3_file "$out_file")"
-  if [[ "$build_log_path" != "NONE" && -f "$build_log_path" ]]; then
-    build_log_digest="$(blake3_file "$build_log_path")"
-  fi
-
-  python3 - "$SMOKE_LOG_PATH" "$FAILURES_FILE" "$RUN_ID" "$step_name" "$cmd_str" \
-    "$argv_digest" "$actual_exit" "$expected_exit" "$expected_refusal" \
-    "$expected_build_status" "$target_triple" "$duration_ms" "$stdout_digest" \
-    "$out_file" "$err_file" "$build_log_path" "$build_log_digest" <<'PY'
-import json, os, sys
+printf '%s\n' 'import json, os, sys
 
 (
     smoke_log_path,
@@ -299,13 +272,13 @@ if not isinstance(tg, dict):
     tg = {}
 
 tc = tg.get("toolchain") or receipt.get("toolchain") or doc.get("toolchain") or {}
-toolchain_identity = f"{tc.get('channel')}:{tc.get('digest')}" if isinstance(tc, dict) and tc.get("channel") else None
+tc_channel = tc.get("channel") if isinstance(tc, dict) else None
+tc_digest = tc.get("digest") if isinstance(tc, dict) else None
+toolchain_identity = f"{tc_channel}:{tc_digest}" if tc_channel else None
 runner = tg.get("runner") or receipt.get("runner") or doc.get("runner") or {}
-runner_receipt_id = (
-    f"{runner.get('kind')}@{runner.get('host')}"
-    if isinstance(runner, dict) and runner.get("kind")
-    else None
-)
+runner_kind = runner.get("kind") if isinstance(runner, dict) else None
+runner_host = runner.get("host") if isinstance(runner, dict) else None
+runner_receipt_id = f"{runner_kind}@{runner_host}" if runner_kind else None
 graph_digest = tg.get("graph_digest")
 feature_union_digest = tg.get("feature_union_digest")
 if lock_digest is None:
@@ -375,9 +348,11 @@ if mismatches:
             )
     if combined_stderr:
         detail["stderr"] = "\n---\n".join(combined_stderr)
+    violations_json = json.dumps(detail["violations"], sort_keys=True)
+    reasons_joined = "; ".join(mismatches)
     with open(failures_file, "a", encoding="utf-8") as ff:
         ff.write(
-            f"step `{step_name}` FAILED: {'; '.join(mismatches)} | violations={json.dumps(detail['violations'], sort_keys=True)}\n"
+            f"step {step_name!r} FAILED: {reasons_joined} | violations={violations_json}\n"
         )
 
 output_digests = {"stdout": stdout_digest}
@@ -398,8 +373,45 @@ record = {
 }
 
 with open(smoke_log_path, "a", encoding="utf-8") as f:
-    f.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
-PY
+    f.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")' > "$RECORD_STEP_HELPER"
+
+record_xtask_step() {
+  local step_name="$1"
+  local expected_exit="$2"
+  local expected_refusal="$3"
+  local expected_build_status="$4"
+  local target_triple="$5"
+  local build_log_path="$6"
+  shift 6
+
+  local out_file="$WORKDIR/${step_name}.stdout.json"
+  local err_file="$WORKDIR/${step_name}.stderr.log"
+  local cmd_str="${XTASK_CMD[*]} $*"
+  local argv_digest
+  argv_digest="$(blake3_string "$cmd_str")"
+
+  local start_ms end_ms duration_ms actual_exit
+  start_ms="$(now_ms)"
+  set +e
+  "${XTASK_CMD[@]}" "$@" >"$out_file" 2>"$err_file"
+  actual_exit=$?
+  set -e
+  end_ms="$(now_ms)"
+  duration_ms=$((end_ms - start_ms))
+  if (( duration_ms < 0 )); then
+    duration_ms=0
+  fi
+
+  local stdout_digest build_log_digest="NONE"
+  stdout_digest="$(blake3_file "$out_file")"
+  if [[ "$build_log_path" != "NONE" && -f "$build_log_path" ]]; then
+    build_log_digest="$(blake3_file "$build_log_path")"
+  fi
+
+  python3 "$RECORD_STEP_HELPER" "$SMOKE_LOG_PATH" "$FAILURES_FILE" "$RUN_ID" "$step_name" "$cmd_str" \
+    "$argv_digest" "$actual_exit" "$expected_exit" "$expected_refusal" \
+    "$expected_build_status" "$target_triple" "$duration_ms" "$stdout_digest" \
+    "$out_file" "$err_file" "$build_log_path" "$build_log_digest"
 }
 
 # Optionally capture real `cargo metadata` JSON per target when cargo is available and not offline.
@@ -436,6 +448,32 @@ record_xtask_step "graph-x86_64" 0 "NONE" "NONE" "x86_64-unknown-linux-gnu" "NON
 # child cargo command only, so `env -i` on an rch worker never triggers recursive rch shim offload)
 # and copies a bounded log beside SMOKE_LOG_PATH. Any build_status other than `Succeeded` (including
 # `Failed` and `PendingRunnerBuild`) fails the step (exit 8, FQUARRY-REF-530) and the overall run.
+printf '%s\n' 'import sys
+src, dst = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+limit = 8192
+if len(data) <= limit:
+    out = data
+else:
+    half = limit // 2
+    dropped = len(data) - limit
+    marker = f"\n... [truncated {dropped} bytes] ...\n".encode("ascii")
+    out = data[:half] + marker + data[-half:]
+with open(dst, "wb") as f:
+    f.write(out)' > "$TRUNCATE_LOG_HELPER"
+
+printf '%s\n' 'import sys
+lines = [
+    line.strip()
+    for line in open(sys.argv[1], "r", encoding="utf-8", errors="replace").read().splitlines()
+    if line.strip()
+]
+chosen = next(
+    (line for line in lines if "error" in line.lower() or "[rch]" in line.lower()),
+    lines[0] if lines else "no compiler output",
+)
+print(chosen[:240].replace("\n", " "))' > "$FIRST_ERR_HELPER"
+
 run_candidate_build_step() {
   local step_name="$1"
   local target_triple="$2"
@@ -452,39 +490,12 @@ run_candidate_build_step() {
     RCH_CARGO_WRAPPER_BYPASS=1 "$CARGO_BIN" build -p fquarry-runtime >"$raw_build_log" 2>&1
     build_rc=$?
     set -e
-    python3 - "$raw_build_log" "$persisted_log" <<'PY'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-data = open(src, "rb").read()
-limit = 8192
-if len(data) <= limit:
-    out = data
-else:
-    half = limit // 2
-    dropped = len(data) - limit
-    marker = f"\n... [truncated {dropped} bytes] ...\n".encode("ascii")
-    out = data[:half] + marker + data[-half:]
-with open(dst, "wb") as f:
-    f.write(out)
-PY
+    python3 "$TRUNCATE_LOG_HELPER" "$raw_build_log" "$persisted_log"
     if (( build_rc == 0 )); then
       status_arg="succeeded"
     else
       local first_err
-      first_err="$(python3 - "$persisted_log" <<'PY'
-import sys
-lines = [
-    line.strip()
-    for line in open(sys.argv[1], "r", encoding="utf-8", errors="replace").read().splitlines()
-    if line.strip()
-]
-chosen = next(
-    (line for line in lines if "error" in line.lower() or "[rch]" in line.lower()),
-    lines[0] if lines else "no compiler output",
-)
-print(chosen[:240].replace("\n", " "))
-PY
-      )"
+      first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
       status_arg="failed:cargo build -p fquarry-runtime exited ${build_rc} (log: $(basename "$persisted_log")): ${first_err}"
     fi
   fi
@@ -519,8 +530,7 @@ for cid in "${CONTROLS[@]}"; do
 done
 
 # Self-validate all 11 preregistered steps and §40.3 + BD-001.02 fields.
-python3 - "$SMOKE_LOG_PATH" "$FAILURES_FILE" <<'PY'
-import json, sys
+printf '%s\n' 'import json, sys
 
 smoke_log_path, failures_file = sys.argv[1], sys.argv[2]
 
@@ -566,15 +576,18 @@ for idx, line in enumerate(lines):
     if missing:
         schema_errors.append(f"record {idx} missing §40.3 fields: {sorted(missing)}")
     detail = obj["detail"]
+    step_s = obj["step"]
     for dk in required_detail_keys:
         if not detail.get(dk):
-            schema_errors.append(f"record {idx} (`{obj['step']}`) missing detail.{dk}")
-    if obj["step"] in ("build-aarch64", "build-x86_64"):
-        if obj.get("exit_code") != 0 or detail.get("build_status") != "Succeeded":
+            schema_errors.append(f"record {idx} ({step_s!r}) missing detail.{dk}")
+    if step_s in ("build-aarch64", "build-x86_64"):
+        ec = obj.get("exit_code")
+        bs = detail.get("build_status")
+        if ec != 0 or bs != "Succeeded":
             schema_errors.append(
-                f"record {idx} (`{obj['step']}`) candidate build not Succeeded (exit={obj.get('exit_code')}, build_status={detail.get('build_status')!r})"
+                f"record {idx} ({step_s!r}) candidate build not Succeeded (exit={ec}, build_status={bs!r})"
             )
-    seen.append(obj["step"])
+    seen.append(step_s)
 
 if seen != expected_steps:
     schema_errors.append(f"step order mismatch: expected {expected_steps}, got {seen}")
@@ -590,5 +603,6 @@ if schema_errors or failures:
     )
     sys.exit(8)
 
-print(f"OK: BD-001.02 standalone smoke log verified ({len(lines)}/11 steps) -> {smoke_log_path}")
-PY
+print(f"OK: BD-001.02 standalone smoke log verified ({len(lines)}/11 steps) -> {smoke_log_path}")' > "$VALIDATE_LOG_HELPER"
+
+python3 "$VALIDATE_LOG_HELPER" "$SMOKE_LOG_PATH" "$FAILURES_FILE"

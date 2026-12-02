@@ -115,27 +115,52 @@ impl StagingTempDir {
     }
 }
 
+fn is_within_repo(candidate: &Path, canon_repo: Option<&Path>) -> bool {
+    let Some(repo) = canon_repo else {
+        return false;
+    };
+    if candidate.starts_with(repo) {
+        return true;
+    }
+    if let Ok(canon) = fs::canonicalize(candidate) {
+        return canon.starts_with(repo);
+    }
+    // For not-yet-created subdirectories (e.g. `$CARGO_TARGET_DIR/tmp`), check nearest existing ancestor.
+    for anc in candidate.ancestors() {
+        if anc.exists() {
+            return fs::canonicalize(anc)
+                .map(|c| c.starts_with(repo))
+                .unwrap_or(false);
+        }
+    }
+    false
+}
+
 fn resolve_staging_base(staging_root: Option<&Path>, controls_dir: &Path) -> PathBuf {
     if let Some(root) = staging_root {
         return root.to_path_buf();
     }
+    let canon_repo = infer_repo_root(controls_dir)
+        .map(|repo_root| fs::canonicalize(&repo_root).unwrap_or(repo_root));
     if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR")
         && !dir.is_empty()
     {
-        return PathBuf::from(dir);
+        let cand = PathBuf::from(dir);
+        if !is_within_repo(&cand, canon_repo.as_deref()) {
+            return cand;
+        }
     }
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR")
         && !dir.is_empty()
     {
-        return PathBuf::from(dir).join("tmp");
+        let cand = PathBuf::from(dir).join("tmp");
+        if !is_within_repo(&cand, canon_repo.as_deref()) {
+            return cand;
+        }
     }
     let sys_tmp = std::env::temp_dir();
-    if let Some(repo_root) = infer_repo_root(controls_dir) {
-        let canon_repo = fs::canonicalize(&repo_root).unwrap_or(repo_root);
-        let canon_tmp = fs::canonicalize(&sys_tmp).unwrap_or_else(|_| sys_tmp.clone());
-        if canon_tmp.starts_with(&canon_repo) {
-            return PathBuf::from("/tmp");
-        }
+    if is_within_repo(&sys_tmp, canon_repo.as_deref()) {
+        return PathBuf::from("/tmp");
     }
     sys_tmp
 }
@@ -317,13 +342,14 @@ pub fn run_frozen_control_with_staging(
         Some(expected_kind) => report.violations.iter().any(|v| v.kind == expected_kind),
     };
     let manifest_delta_ok = if manifest.require_manifest_digest_change_from_p1 {
-        manifest_changed.unwrap_or(true)
+        manifest_changed.unwrap_or(false)
     } else {
         true
     };
 
     // Plan §36.7 controls 9 and 10: "each must fail or change the manifest digest".
-    // When `require_manifest_digest_change_from_p1` is set, enforce BOTH refusal and manifest delta.
+    // When `require_manifest_digest_change_from_p1` is set, enforce BOTH refusal and manifest delta;
+    // omitting the P1 baseline digest fails closed instead of defaulting to pass.
     let control_passed = exit_ok && refusal_ok && violation_ok && manifest_delta_ok;
 
     let expected_detection = match manifest.expected_violation {

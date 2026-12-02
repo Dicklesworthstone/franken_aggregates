@@ -19,9 +19,10 @@ use xtask::forecast_day1::{
     REF_OPPORTUNITY_OR_BASELINE_CONFLICT, REF_WIRE_VALIDATION, RowDispositionRecord, StreamRole,
     TapeTrustStatus, TimeProofSource, WitnessSignature, WitnessTrustConfig, audit_roster_coverage,
     canonicalize_strict_json_bytes, decode_commitment_strict, decode_roster_strict,
-    encode_jcs_and_digest, evaluate_chronology, load_witness_trust_config, parse_strict_json,
-    run_cli, seal_day1_tape, validate_forecast_lanes_toml, validate_safe_opportunity_id,
-    verify_day1_tape, verify_intake_witness, witness_signing_preimage, write_commitment_artifacts,
+    encode_jcs_and_digest, evaluate_chronology, load_witness_trust_config,
+    parse_ed25519_verification_key, parse_strict_json, run_cli, seal_day1_tape,
+    validate_forecast_lanes_toml, validate_safe_opportunity_id, verify_day1_tape,
+    verify_intake_witness, witness_signing_preimage, write_commitment_artifacts,
 };
 
 /// Golden BLAKE3-256 digest and byte length of `registries/forecast_lanes.toml`
@@ -1711,6 +1712,194 @@ fn live_trust_root_with_placeholder_key_cannot_seal_owner_witness_provisioned() 
     let err = seal_day1_tape(&lanes_path(), &tape_dir, Some(&placeholder_cfg), false).unwrap_err();
     assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
     assert_eq!(err.exit_code, 8);
+}
+
+#[test]
+fn weak_small_order_key_refused_at_parse_validate_and_disposition_only_seal() {
+    // Follow-up item 1 (#41488): small-order Ed25519 torsion points must be refused when
+    // parsed or validated (`is_weak()`), so a disposition-only live tape (0 commitments,
+    // never calling `verify_strict`) cannot earn `OwnerWitnessProvisioned` with a weak key.
+    let mut identity = [0u8; 32];
+    identity[0] = 0x01;
+    let mut order_two = [0xffu8; 32];
+    order_two[0] = 0xec;
+    order_two[31] = 0x7f;
+
+    let (_, roster_jcs, _, _) = live_commitment_fixture();
+    let (_, base_cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+
+    // Control: normal verifying key parses, is non-weak, and validates.
+    let good_vk = parse_ed25519_verification_key(&base_cfg.verification_endpoint_or_key)
+        .expect("normal live key parses");
+    assert!(!good_vk.is_weak());
+    base_cfg.validate(false).expect("normal live cfg validates");
+
+    let dir = TempDir::new().unwrap();
+    let tape_dir = dir.path().join("weak_key_dispositions_only");
+    fs::create_dir_all(&tape_dir).unwrap();
+    fs::write(tape_dir.join("roster.json"), &roster_jcs).unwrap();
+    write_declined_disposition(&tape_dir, "opp-rl03-2026m12");
+    write_declined_disposition(&tape_dir, "opp-rl04-txdot-2026m12");
+
+    // Pre-seal a valid disposition-only tape under the normal live key so we can also confirm
+    // `verify_day1_tape` refuses a weak key before accepting `OwnerWitnessProvisioned`.
+    let (sealed_header, _, _) =
+        seal_day1_tape(&lanes_path(), &tape_dir, Some(&base_cfg), false).unwrap();
+    assert_eq!(
+        sealed_header.trust_status,
+        TapeTrustStatus::OwnerWitnessProvisioned
+    );
+
+    for (label, raw_point) in [("identity", identity), ("order-2", order_two)] {
+        let vk = VerifyingKey::from_bytes(&raw_point).expect("small-order point decodes");
+        assert!(vk.is_weak(), "precondition: {label} point must be weak");
+
+        let key_spec = format!("ed25519:{}", encode_test_hex(&raw_point));
+        let err = parse_ed25519_verification_key(&key_spec)
+            .expect_err(&format!("{label} weak key must fail parse"));
+        assert_eq!(
+            err.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+            "{label} parse: {err}"
+        );
+        assert_eq!(err.exit_code, 8, "{label} parse");
+
+        let mut weak_cfg = base_cfg.clone();
+        weak_cfg.verification_endpoint_or_key = key_spec;
+
+        let err = weak_cfg
+            .validate(false)
+            .expect_err(&format!("{label} weak key must fail validate"));
+        assert_eq!(
+            err.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+            "{label} validate: {err}"
+        );
+        assert_eq!(err.exit_code, 8, "{label} validate");
+
+        let fresh_dir = dir.path().join(format!("weak_seal_{label}"));
+        fs::create_dir_all(&fresh_dir).unwrap();
+        fs::write(fresh_dir.join("roster.json"), &roster_jcs).unwrap();
+        write_declined_disposition(&fresh_dir, "opp-rl03-2026m12");
+        write_declined_disposition(&fresh_dir, "opp-rl04-txdot-2026m12");
+        let err =
+            seal_day1_tape(&lanes_path(), &fresh_dir, Some(&weak_cfg), false).expect_err(&format!(
+                "{label} weak key must not seal OwnerWitnessProvisioned on disposition-only tape"
+            ));
+        assert_eq!(
+            err.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+            "{label} seal: {err}"
+        );
+        assert_eq!(err.exit_code, 8, "{label} seal");
+
+        let err = verify_day1_tape(&lanes_path(), &tape_dir, Some(&weak_cfg), false)
+            .expect_err(&format!("{label} weak key must fail verify_day1_tape"));
+        assert_eq!(
+            err.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE),
+            "{label} verify: {err}"
+        );
+        assert_eq!(err.exit_code, 8, "{label} verify");
+    }
+}
+
+#[test]
+fn verify_intake_witness_runs_trust_config_validate_refusing_empty_fields() {
+    // Follow-up item 2 (#41488): direct callers of `verify_intake_witness` must run the same
+    // `WitnessTrustConfig::validate` checks as the loader, sealer and tape verifier so an empty
+    // or whitespace `trust_root_id` (or other empty required config field) is refused with
+    // `FQUARRY-REF-308` (exit 8) even when the witness matches and carries a valid signature.
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, base_cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+
+    // Control: valid live config + signed witness -> Eligible.
+    let valid_signed = sign_witness(
+        &sk,
+        &unsigned_live_witness(&base_cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    assert!(
+        verify_intake_witness(
+            &valid_signed,
+            &base_cfg,
+            &commitment,
+            comm_digest,
+            &roster.rows[0]
+        )
+        .unwrap()
+        .is_eligible()
+    );
+
+    // Case A: live signed witness with empty or whitespace trust_root_id in both cfg and witness.
+    for (label, bad_root_id) in [
+        ("empty trust_root_id", ""),
+        ("whitespace trust_root_id", "   "),
+    ] {
+        let mut bad_cfg = base_cfg.clone();
+        bad_cfg.trust_root_id = bad_root_id.to_string();
+        let bad_signed = sign_witness(
+            &sk,
+            &unsigned_live_witness(&bad_cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+        );
+        assert_refused_308(
+            verify_intake_witness(
+                &bad_signed,
+                &bad_cfg,
+                &commitment,
+                comm_digest,
+                &roster.rows[0],
+            ),
+            label,
+        );
+    }
+
+    // Case B: live signed witness with empty witness_principal in both cfg and witness.
+    let mut empty_principal_cfg = base_cfg.clone();
+    empty_principal_cfg.witness_principal = "   ".to_string();
+    let empty_principal_signed = sign_witness(
+        &sk,
+        &unsigned_live_witness(&empty_principal_cfg, comm_digest, LIVE_UPPER_BOUND_NS),
+    );
+    assert_refused_308(
+        verify_intake_witness(
+            &empty_principal_signed,
+            &empty_principal_cfg,
+            &commitment,
+            comm_digest,
+            &roster.rows[0],
+        ),
+        "whitespace witness_principal in live cfg",
+    );
+
+    // Case C: synthetic fixture witness with empty trust_root_id or empty endpoint.
+    let mut synth_empty_root = sample_trust_config(true);
+    synth_empty_root.trust_root_id.clear();
+    let mut synth_wit = sample_witness(comm_digest, Some(LIVE_UPPER_BOUND_NS));
+    synth_wit.trust_root_id.clear();
+    assert_refused_308(
+        verify_intake_witness(
+            &synth_wit,
+            &synth_empty_root,
+            &commitment,
+            comm_digest,
+            &roster.rows[0],
+        ),
+        "empty trust_root_id in synthetic cfg",
+    );
+
+    let mut synth_empty_endpoint = sample_trust_config(true);
+    synth_empty_endpoint.verification_endpoint_or_key = "  ".to_string();
+    let synth_wit_ok_root = sample_witness(comm_digest, Some(LIVE_UPPER_BOUND_NS));
+    assert_refused_308(
+        verify_intake_witness(
+            &synth_wit_ok_root,
+            &synth_empty_endpoint,
+            &commitment,
+            comm_digest,
+            &roster.rows[0],
+        ),
+        "whitespace verification_endpoint_or_key in synthetic cfg",
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -621,6 +621,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fquarry-verify"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "fquarry-wire",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fquarry-wire"
 version = "0.1.0"
 dependencies = [

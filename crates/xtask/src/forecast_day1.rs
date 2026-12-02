@@ -1569,9 +1569,10 @@ fn decode_lower_hex_array<const N: usize>(s: &str) -> Option<[u8; N]> {
 }
 
 /// Parse a live witness verification key, accepted only as `ed25519:<64 lowercase hex>`
-/// encoding a valid compressed Edwards point. Anything else (an endpoint URL, a placeholder,
-/// another algorithm, uppercase hex, surrounding whitespace) fails closed with
-/// `FQUARRY-REF-308` (exit 8). Small-order keys parse here and are refused by `verify_strict`.
+/// encoding a valid non-weak compressed Edwards point (`!key.is_weak()`). Anything else
+/// (an endpoint URL, a placeholder, another algorithm, uppercase hex, surrounding whitespace,
+/// or a small-order torsion point) fails closed with `FQUARRY-REF-308` (exit 8) at parse and
+/// config-validation time, before any signature check or disposition-only tape seal.
 pub fn parse_ed25519_verification_key(s: &str) -> Result<VerifyingKey, ForecastError> {
     let hex = s.strip_prefix(WITNESS_KEY_PREFIX_ED25519).ok_or_else(|| {
         ForecastError::unwitnessed_or_late(format!(
@@ -1583,11 +1584,17 @@ pub fn parse_ed25519_verification_key(s: &str) -> Result<VerifyingKey, ForecastE
             "witness verification key must carry exactly 64 lowercase hex characters after `ed25519:`",
         )
     })?;
-    VerifyingKey::from_bytes(&bytes).map_err(|e| {
+    let key = VerifyingKey::from_bytes(&bytes).map_err(|e| {
         ForecastError::unwitnessed_or_late(format!(
             "witness verification key is not a valid Ed25519 point: {e}"
         ))
-    })
+    })?;
+    if key.is_weak() {
+        return Err(ForecastError::unwitnessed_or_late(
+            "witness verification key is a weak small-order Ed25519 point (OPEN-FCST-1)",
+        ));
+    }
+    Ok(key)
 }
 
 // ---------------------------------------------------------------------------
@@ -1849,11 +1856,13 @@ fn verify_witness_signature(
 /// Verify an externally provided `IntakeWitnessRecord` against its trust config,
 /// commitment digest, and roster row time bounds. Never produces a witness.
 ///
-/// Under a live trust root (`synthetic_fixture_only == false`) the record must also carry
-/// an Ed25519 signature that passes `verify_strict` over [`witness_signing_preimage`]
-/// with the key parsed from `verification_endpoint_or_key`; otherwise it refuses with
-/// `FQUARRY-REF-308` (exit 8) before any chronology is judged. A synthetic fixture trust
-/// root checks metadata only.
+/// Validates `trust_config` with the same checks as the loader, sealer and tape verifier
+/// (non-empty required fields, plus a valid non-weak Ed25519 key in live mode). Under a live
+/// trust root (`synthetic_fixture_only == false`) the record must also carry an Ed25519
+/// signature that passes `verify_strict` over [`witness_signing_preimage`] with the key
+/// parsed from `verification_endpoint_or_key`; otherwise it refuses with `FQUARRY-REF-308`
+/// (exit 8) before any chronology is judged. A synthetic fixture trust root checks metadata
+/// only.
 pub fn verify_intake_witness(
     witness: &IntakeWitnessRecord,
     trust_config: &WitnessTrustConfig,
@@ -1861,6 +1870,7 @@ pub fn verify_intake_witness(
     commitment_digest: Digest,
     row: &OpportunityRow,
 ) -> Result<ChronologyVerdict, ForecastError> {
+    trust_config.validate(trust_config.synthetic_fixture_only)?;
     if witness.witness_id.trim().is_empty() {
         return Err(ForecastError::unwitnessed_or_late(
             "witness_id must be non-empty",

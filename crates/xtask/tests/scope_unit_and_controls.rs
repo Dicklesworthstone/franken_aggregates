@@ -37,10 +37,27 @@ fn controls_dir() -> PathBuf {
 }
 
 fn isolated_tempdir() -> TempDir {
-    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    fs::create_dir_all(&base).expect("create CARGO_TARGET_TMPDIR");
-    let dir = tempfile::tempdir_in(&base).expect("tempdir in CARGO_TARGET_TMPDIR");
     let canon_root = fs::canonicalize(repo_root()).unwrap_or_else(|_| repo_root());
+    let cand = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let cand_inside_repo = cand.starts_with(&canon_root)
+        || cand
+            .ancestors()
+            .find(|a| a.exists())
+            .and_then(|a| fs::canonicalize(a).ok())
+            .is_some_and(|c| c.starts_with(&canon_root));
+    let base = if !cand_inside_repo {
+        cand
+    } else {
+        let sys_tmp = std::env::temp_dir();
+        let canon_sys = fs::canonicalize(&sys_tmp).unwrap_or_else(|_| sys_tmp.clone());
+        if canon_sys.starts_with(&canon_root) {
+            PathBuf::from("/tmp")
+        } else {
+            sys_tmp
+        }
+    };
+    fs::create_dir_all(&base).expect("create isolated staging base");
+    let dir = tempfile::tempdir_in(&base).expect("tempdir outside repo_root");
     let canon_dir = fs::canonicalize(dir.path()).unwrap_or_else(|_| dir.path().to_path_buf());
     assert!(
         !canon_dir.starts_with(&canon_root),
@@ -864,4 +881,48 @@ fn remedy_parser_accepts_valid_and_rejects_malformed_or_unavailable() {
     assert!(parse_and_validate_remedy("fquarry doctor \"unclosed", &verbs).is_err());
     assert!(parse_and_validate_remedy("fquarry doctor --json; rm -rf /", &verbs).is_err());
     assert!(parse_and_validate_remedy("fquarry plant optimize", &verbs).is_err());
+}
+
+#[test]
+fn n9_and_n10_fail_closed_without_p1_manifest_digest_and_pass_with_p1_baseline() {
+    let dir = controls_dir();
+    let staging = isolated_tempdir();
+    let p1 = run_frozen_control_with_staging(&dir, "P1", None, Some(staging.path()))
+        .expect("run P1 baseline");
+
+    for cid in ["N9", "N10"] {
+        // Planted negative: omitting P1 baseline digest must fail closed, never pass.
+        let without_p1 = run_frozen_control_with_staging(&dir, cid, None, Some(staging.path()))
+            .unwrap_or_else(|e| panic!("run {cid} without P1 digest: {e}"));
+        assert_eq!(without_p1.manifest_digest_changed_from_p1, None);
+        assert!(
+            !without_p1.result.passed,
+            "{cid} must fail closed when p1_manifest_digest is omitted"
+        );
+
+        // Positive contrast: supplying P1 baseline confirms refusal + manifest delta.
+        let with_p1 = run_frozen_control_with_staging(
+            &dir,
+            cid,
+            Some(p1.build_manifest_digest),
+            Some(staging.path()),
+        )
+        .unwrap_or_else(|e| panic!("run {cid} with P1 digest: {e}"));
+        assert_eq!(with_p1.manifest_digest_changed_from_p1, Some(true));
+        assert!(with_p1.result.passed, "{cid} should pass with P1 baseline");
+
+        // Unchanged digest contrast: matching baseline digest fails closed.
+        let unchanged = run_frozen_control_with_staging(
+            &dir,
+            cid,
+            Some(with_p1.build_manifest_digest),
+            Some(staging.path()),
+        )
+        .unwrap_or_else(|e| panic!("run {cid} with unchanged digest: {e}"));
+        assert_eq!(unchanged.manifest_digest_changed_from_p1, Some(false));
+        assert!(
+            !unchanged.result.passed,
+            "{cid} must fail closed when manifest digest equals baseline"
+        );
+    }
 }

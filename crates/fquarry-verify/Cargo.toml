@@ -1,0 +1,30 @@
+# Independent offline verifier and gate record crate (WP-06 / BD-013, plan §§40–41).
+#
+# Boundary (§40.5, ADR-SURF-14, ADR-VERIFY-06):
+# - Zero write access to the ledger: NO dependency on `fquarry-ledger`, `fquarry-core`,
+#   `fquarry-runtime`, `fquarry-sealer`, `fquarry-cli`, or any network crate.
+# - Uses audited admitted Rust primitives (`blake3`, `ed25519-dalek`, `serde`, `serde_json`)
+#   and `fquarry-wire` (FMT-ENV-1 / canonical JCS / exact / read-only exchange DTOs ONLY;
+#   NEVER imports or links `fquarry_wire::steplog::check_log`).
+
+[package]
+name = "fquarry-verify"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fquarry-verify"
+path = "src/main.rs"
+
+[dependencies]
+blake3.workspace = true
+ed25519-dalek.workspace = true
+fquarry-wire = { path = "../fquarry-wire" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
