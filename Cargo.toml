@@ -13,6 +13,7 @@ members = [
     "crates/fquarry-core",
     "crates/fquarry-ledger",
     "crates/fquarry-runtime",
+    "crates/fquarry-cli",
 ]
 exclude = [
     "ingest",

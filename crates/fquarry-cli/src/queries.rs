@@ -1,0 +1,441 @@
+//! Read-only projections of explicit synthetic inputs and existing Sim journals.
+//!
+//! Local input references establish no source authentication, licence, grant or
+//! independent completeness. Private claim metadata is withheld under the core
+//! projection rules. Journal reads never initialize, recover or append a cell.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::PathBuf;
+
+use fquarry_core::contract::{
+    AbsenceClass, AbsenceRecord, ClaimError, ClaimScope, KnowledgeState, MissingValue,
+    PopulationManifest, QuantityClaim, SearchRecord, SourceEvidence, SourceRecordId, SumRecipe, ValueState,
+    aggregate_quantities,
+};
+use fquarry_core::ids::{EvidenceCutId, SimRunId, SimWorldId, UnitId};
+use fquarry_core::time::{AvailabilityBound, CutCompleteness, EvidenceCut};
+use fquarry_core::units::Qty;
+use fquarry_ledger::CasError;
+use fquarry_ledger::authorized_reservation::replay_authorized_reservations;
+use fquarry_ledger::cell::{Cell, CellError};
+use fquarry_ledger::journal::{JournalContext, JournalError, JournalLimits, JournalTip};
+use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose};
+use fquarry_ledger::reservation::{
+    ReservationConfig, ReservationError, ReservationLimits, ReservationScope, ResourceSpec,
+};
+use fquarry_ledger::reservation_cell::replay_reservations;
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
+use fquarry_wire::envelope::{DegradeReason, EvidenceCutView};
+use fquarry_wire::exact::ExactU128;
+use fquarry_wire::{WireDigest, WireError, WorldRef};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub const QUERY_BUDGET: DecodeBudget = DecodeBudget::new(512 * 1024, 512 * 1024, 32, 8192);
+
+#[derive(Debug)]
+pub struct QueryOutput {
+    pub data: Value,
+    pub world: WorldRef,
+    pub synthetic: bool,
+    pub as_of: Option<EvidenceCutView>,
+    pub warnings: Vec<DegradeReason>,
+}
+
+#[derive(Debug)]
+pub struct QueryError {
+    pub code: &'static str,
+    pub exit: u8,
+    pub message: String,
+}
+
+impl QueryError {
+    fn new(code: &'static str, exit: u8, message: impl Into<String>) -> Self {
+        Self { code, exit, message: message.into() }
+    }
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for QueryError {}
+
+impl From<WireError> for QueryError {
+    fn from(_: WireError) -> Self {
+        Self::new("FQUARRY-REF-491", 8, "invalid or over-budget query encoding")
+    }
+}
+
+macro_rules! query_error_from {
+    ($($ty:ty),+ $(,)?) => { $(
+        impl From<$ty> for QueryError {
+            fn from(error: $ty) -> Self {
+                Self::new(error.code(), error.exit_code(), error.to_string())
+            }
+        }
+    )+ };
+}
+query_error_from!(ClaimError, CasError, JournalError, ReservationError);
+
+impl From<CellError> for QueryError {
+    fn from(error: CellError) -> Self {
+        if matches!(error, CellError::OutcomeUnknown { .. }) {
+            // The read performed no write. Do not invent a new occurrence for
+            // an existing cell whose recovery has not yet resolved its head.
+            Self::new("FQUARRY-REF-238", 4,
+                "cell recovery is required before a read cut is available")
+        } else {
+            Self::new(error.code(), error.exit_code(), error.to_string())
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimQuery {
+    schema: String,
+    synthetic: bool,
+    cut: EvidenceCut,
+    claims: Vec<ClaimInput>,
+    recipe: Option<SumRecipe>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimInput {
+    scope: ClaimScope,
+    evidence: SourceEvidence,
+    value: ClaimValue,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum ClaimValue {
+    Numeric {
+        quantity: Qty,
+        population: PopulationManifest,
+        expected_population: WireDigest,
+        state: ValueState,
+    },
+    Missing { state: MissingInput },
+    Absent { absence: AbsenceInput },
+}
+
+#[derive(Deserialize)]
+enum MissingInput {
+    Unknown,
+    NotObservable,
+    Conflicted,
+    Stale,
+    Suppressed,
+    NotApplicable,
+    Indeterminate,
+}
+
+impl From<MissingInput> for MissingValue {
+    fn from(value: MissingInput) -> Self {
+        match value {
+            MissingInput::Unknown => Self::Unknown,
+            MissingInput::NotObservable => Self::NotObservable,
+            MissingInput::Conflicted => Self::Conflicted,
+            MissingInput::Stale => Self::Stale,
+            MissingInput::Suppressed => Self::Suppressed,
+            MissingInput::NotApplicable => Self::NotApplicable,
+            MissingInput::Indeterminate => Self::Indeterminate,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum AbsenceInput {
+    Uninformative { class: AbsenceClass },
+    SensitiveSearch { search: SearchRecord, expected_search: WireDigest },
+    BelowThreshold { lower: Qty, upper: Qty, threshold: SourceRecordId },
+}
+
+impl ClaimInput {
+    fn resolve(self) -> Result<QuantityClaim, QueryError> {
+        match self.value {
+            ClaimValue::Numeric { quantity, population, expected_population, state } => Ok(
+                QuantityClaim::numeric(self.scope, quantity,
+                    population.resolve(&expected_population)?, self.evidence, state)?
+            ),
+            ClaimValue::Missing { state } => Ok(
+                QuantityClaim::without_value(self.scope, state.into(), self.evidence)?
+            ),
+            ClaimValue::Absent { absence } => {
+                let record = match absence {
+                    AbsenceInput::Uninformative { class } =>
+                        AbsenceRecord::uninformative(self.scope.clone(), class)?,
+                    AbsenceInput::SensitiveSearch { search, expected_search } =>
+                        AbsenceRecord::sensitive_nondetection(self.scope.clone(),
+                            search.resolve(&expected_search)?)?,
+                    AbsenceInput::BelowThreshold { lower, upper, threshold } =>
+                        AbsenceRecord::below_threshold(self.scope.clone(), lower, upper, threshold)?,
+                };
+                Ok(QuantityClaim::without_value(self.scope, MissingValue::absence(record), self.evidence)?)
+            }
+        }
+    }
+}
+
+/// Project existing core claim operations. Supplied witness references remain
+/// declared synthetic inputs, not authenticated public or tenant evidence.
+pub fn query_claim(route: &str, input: &[u8]) -> Result<QueryOutput, QueryError> {
+    if !matches!(route, "claim show" | "claim explain" | "claim why" | "claim trace" | "claim absence") {
+        return Err(QueryError::new("FQUARRY-REF-492", 2, "unknown claim read route"));
+    }
+    let (query, _): (ClaimQuery, _) = from_strict_json(input, QUERY_BUDGET)?;
+    if query.schema != "fquarry.claim-query.v1" {
+        return Err(QueryError::new("FQUARRY-REF-491", 8, "unsupported claim query schema"));
+    }
+    if !query.synthetic || !matches!(query.cut.fields().world, fquarry_core::ids::WorldRef::Sim(..))
+        || query.claims.iter().any(|claim| !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..)))
+    {
+        return Err(QueryError::new("FQUARRY-REF-307", 7,
+            "this local claim input route admits synthetic Sim input only"));
+    }
+    if query.claims.is_empty() || query.claims.len() > 128 {
+        return Err(QueryError::new("FQUARRY-REF-236", 8, "claim input count must be between 1 and 128"));
+    }
+    let sources: Vec<_> = query.claims.iter().map(|claim| claim.evidence.record.clone()).collect();
+    let claims: Vec<_> = query.claims.into_iter().map(ClaimInput::resolve).collect::<Result<_, _>>()?;
+    let grants = BTreeSet::new();
+    for claim in &claims {
+        let projection = claim.project_at_cut(claim.scope(), &query.cut, &grants)?;
+        if projection.state == KnowledgeState::Redacted {
+            return Ok(QueryOutput {
+                data: json!({"state": "Redacted"}), world: WorldRef::Sim,
+                synthetic: true, as_of: None, warnings: vec![],
+            });
+        }
+    }
+    let combined = match &query.recipe {
+        Some(recipe) => aggregate_quantities(recipe, &claims.iter().collect::<Vec<_>>())?,
+        None if claims.len() == 1 => claims[0].clone(),
+        None => return Err(QueryError::new("FQUARRY-REF-492", 2,
+            "a query with multiple claims requires an explicit sum recipe")),
+    };
+    let projection = combined.project_at_cut(combined.scope(), &query.cut, &grants)?;
+    let mut data = json!({
+        "schema": "fquarry.claim-read.v1", "projection": projection,
+        "scope": combined.scope(), "evidence_cut": query.cut,
+        "input_assurance": "CallerSuppliedSyntheticInput",
+        "independent_verification": false,
+    });
+    if matches!(route, "claim explain" | "claim why" | "claim trace") {
+        data["source_records"] = json!(sources);
+        data["parents"] = json!(claims.iter().map(QuantityClaim::id).collect::<Vec<_>>());
+        data["ancestry"] = json!(combined.ancestry());
+        data["recipe"] = json!(query.recipe);
+    }
+    if matches!(route, "claim explain" | "claim why") {
+        data["flip_analysis"] = json!({"status": "Unavailable", "reason": "no decision model was supplied"});
+    }
+    let fields = query.cut.fields();
+    let completeness = match fields.completeness {
+        CutCompleteness::Verified { .. } => "CallerSuppliedVerified",
+        CutCompleteness::Partial { .. } => "Partial",
+        CutCompleteness::Unknown => "Unknown",
+    };
+    Ok(QueryOutput {
+        data, world: WorldRef::Sim, synthetic: true,
+        as_of: Some(EvidenceCutView {
+            cut_id: Some(query.cut.id().as_str().to_owned()),
+            committed_head: Some(fields.recorded_head.as_str().to_owned()),
+            valid_at: Some(fields.valid_at), known_at: fields.known_at.instant().ok(),
+            freshness_lag_ms: None, completeness: completeness.to_owned(),
+        }), warnings: vec![],
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TipInput { digest: WireDigest, sequence: ExactU128 }
+
+impl TipInput {
+    fn resolve(&self) -> Result<JournalTip, QueryError> {
+        let sequence = u64::try_from(self.sequence.value())
+            .map_err(|_| QueryError::new("FQUARRY-REF-236", 8, "journal sequence exceeds replay range"))?;
+        Ok(JournalTip::new(self.digest.clone(), sequence))
+    }
+}
+
+fn required_tip<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<TipInput>, D::Error> {
+    Option::<TipInput>::deserialize(deserializer)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LedgerQuery {
+    schema: String,
+    synthetic: bool,
+    store: PathBuf,
+    cell: String,
+    run: SimRunId,
+    world: SimWorldId,
+    cut: EvidenceCutId,
+    // Omission is not an implicit genesis; callers must explicitly supply null.
+    #[serde(deserialize_with = "required_tip")]
+    expected_tip: Option<TipInput>,
+    reservation: Option<ReservationInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReservationInput {
+    scope: ReservationScope,
+    resources: Vec<ResourceInput>,
+    expected_configuration: WireDigest,
+    authorized: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourceInput { id: String, unit: UnitId, quantum: String, opening: ExactU128 }
+
+impl ReservationInput {
+    fn resolve(&self, context: &JournalContext) -> Result<ReservationConfig, QueryError> {
+        let resources = self.resources.iter().map(|resource| ResourceSpec::new(
+            &resource.id, resource.unit.clone(), &resource.quantum, resource.opening.value(),
+        )).collect::<Result<Vec<_>, _>>()?;
+        let config = ReservationConfig::new(context.clone(), self.scope.clone(), resources)?;
+        if config.digest() != &self.expected_configuration {
+            return Err(QueryError::new("FQUARRY-REF-232", 8, "reservation configuration digest mismatch"));
+        }
+        Ok(config)
+    }
+}
+
+fn tip_json(tip: Option<&JournalTip>) -> Value {
+    tip.map_or(Value::Null, |tip| json!({
+        "digest": tip.digest(), "sequence": ExactU128(u128::from(tip.sequence())),
+    }))
+}
+
+/// Read a real existing company cell at its explicitly selected committed tip.
+/// Verification checks integrity and effect identity, not independent completeness.
+/// Replay can also fold a bound resource configuration through its actual reducer.
+pub fn query_ledger(
+    route: &str, input: &[u8], require_current: bool, historical: bool,
+) -> Result<QueryOutput, QueryError> {
+    if !matches!(route, "ledger show" | "ledger trace" | "ledger verify" | "ledger replay") {
+        return Err(QueryError::new("FQUARRY-REF-492", 2, "unknown ledger read route"));
+    }
+    if require_current && historical {
+        return Err(QueryError::new("FQUARRY-REF-492", 2, "historical and current-decision reads are exclusive"));
+    }
+    let (query, _): (LedgerQuery, _) = from_strict_json(input, QUERY_BUDGET)?;
+    if query.schema != "fquarry.ledger-query.v1" {
+        return Err(QueryError::new("FQUARRY-REF-491", 8, "unsupported ledger query schema"));
+    }
+    if !query.synthetic {
+        return Err(QueryError::new("FQUARRY-REF-307", 7, "local ledger projection requires synthetic Sim scope"));
+    }
+    if !query.store.is_absolute() {
+        return Err(QueryError::new("FQUARRY-REF-492", 2, "ledger store must be an explicit absolute local path"));
+    }
+    let context = JournalContext::new(&query.cell, query.run, query.world, query.cut)?;
+    let expected = query.expected_tip.as_ref().map(TipInput::resolve).transpose()?;
+    let cell = Cell::open_existing(&query.store, context.clone(), JournalLimits::default())?;
+    let snapshot = cell.read_cut(&ReadCutRequest {
+        selector: if historical { CutSelector::At(expected.clone()) } else { CutSelector::Active },
+        purpose: if historical { ReadPurpose::Historical } else { ReadPurpose::CurrentDecision },
+        required: BTreeMap::new(), evaluated_at: AvailabilityBound::Unknown,
+    }, None)?;
+    let journal = snapshot.journal();
+    if !historical && journal.tip() != expected.as_ref() {
+        return Err(QueryError::new("FQUARRY-REF-231", 6, "active head differs from the explicitly selected tip"));
+    }
+    let evidence = snapshot.evidence();
+    // Preserve the projection and the exact served head when current-decision
+    // admission is withheld. The renderer maps this warning to exit 4.
+    let current_refusal = if require_current {
+        evidence.require_current().err()
+    } else {
+        None
+    };
+    let mut data = json!({
+        "schema": "fquarry.ledger-read.v1", "cell": context.cell(),
+        "scope": "SyntheticSimLocalRead", "head": tip_json(journal.tip()),
+        "integrity": "VerifiedWithinSelectedPrefix",
+        "independent_verification": false, "complete_opportunity_coverage": null,
+        "frames": ExactU128(journal.entries().len() as u128),
+        "original_effects": ExactU128(journal.entries().iter().filter(|e| e.applies_effect()).count() as u128),
+        "aliases": ExactU128(journal.entries().iter().filter(|e| e.is_alias()).count() as u128),
+        "read_evidence": {
+            "requested_head": tip_json(expected.as_ref()),
+            "committed_head": tip_json(evidence.committed_head()),
+            "world": context.world(), "cut": context.cut(),
+            "freshness": format!("{:?}", evidence.freshness()),
+            "degradation": evidence.degradation().map(|reason| format!("{reason:?}")),
+            "evaluated_at": evidence.evaluated_at(), "supports": {}, "objective": null,
+        },
+        "appended_frames": "0",
+    });
+    if route == "ledger trace" {
+        data["entries"] = json!(journal.entries().iter().map(|entry| json!({
+            "identity": entry.request().identity(), "fingerprint": entry.request().fingerprint(),
+            "recorded": entry.recorded_at(), "result": entry.result(),
+            "applies_effect": entry.applies_effect(),
+        })).collect::<Vec<_>>());
+    }
+    if route == "ledger replay" {
+        data["reservation_projection"] = Value::Null;
+        if let Some(reservation) = &query.reservation {
+            let config = reservation.resolve(&context)?;
+            let authorized;
+            let plain;
+            let state = if reservation.authorized {
+                authorized = replay_authorized_reservations(&config, journal,
+                    ReservationLimits::default(), DecodeBudget::standard())?;
+                authorized.resources()
+            } else {
+                plain = replay_reservations(&config, journal,
+                    ReservationLimits::default(), DecodeBudget::standard())?;
+                &plain
+            };
+            let balances = config.resources().iter().map(|(id, resource)| {
+                let balance = state.balance(id).ok_or_else(|| QueryError::new(
+                    "FQUARRY-REF-232", 8, "replayed resource is absent from the bound configuration"))?;
+                Ok((id.clone(), json!({
+                    "unit": resource.unit(), "quantum": resource.quantum(),
+                    "opening": ExactU128(resource.opening()),
+                    "physical": ExactU128(balance.physical), "reserved": ExactU128(balance.reserved),
+                    "free": ExactU128(balance.free),
+                })))
+            }).collect::<Result<BTreeMap<_, _>, QueryError>>()?;
+            data["reservation_projection"] = json!({
+                "configuration": config.digest(), "scope": config.scope(), "balances": balances,
+                "reservations": ExactU128(state.reservation_count() as u128),
+                "tickets": ExactU128(state.ticket_count() as u128),
+                "authority_record_math_checked": reservation.authorized,
+                "current_authority_verified": false,
+            });
+        }
+    }
+    let mut warnings = Vec::new();
+    if let Some(refusal) = current_refusal {
+        data["current_decision_admission"] = json!("Withheld");
+        data["current_decision_refusal"] = json!(refusal.code());
+        warnings.push(DegradeReason {
+            code: refusal.code().to_owned(),
+            summary: "no authenticated source watermarks or decision freshness limits are available".to_owned(),
+        });
+    }
+    Ok(QueryOutput {
+        data, world: WorldRef::Sim, synthetic: true,
+        // Genesis is a real selected state but has no committed frame digest.
+        // Preserve its context in read_evidence instead of inventing a head.
+        as_of: journal.tip().map(|tip| EvidenceCutView {
+            cut_id: Some(context.cut().as_str().to_owned()),
+            committed_head: Some(tip.digest().as_str().to_owned()),
+            valid_at: None, known_at: None, freshness_lag_ms: None,
+            completeness: "Unknown".to_owned(),
+        }), warnings,
+    })
+}

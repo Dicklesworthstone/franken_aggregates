@@ -10,7 +10,47 @@ milestone = "M0"
 edition = "2026.11.29-m0"
 approved_change = "ADR-SCOPE-02"
 required_exit_stages = []
-verbs = []
+verbs = [
+    "action.status",
+    "capabilities",
+    "claim.absence",
+    "claim.explain",
+    "claim.show",
+    "claim.trace",
+    "corpus.audit",
+    "corpus.build",
+    "data.catalog",
+    "data.dialect.list",
+    "data.export",
+    "data.license-check",
+    "data.notice",
+    "data.quarantine",
+    "data.verify",
+    "doctor",
+    "forecast.audit",
+    "forecast.due",
+    "forecast.lanes",
+    "forecast.register",
+    "forecast.resolve",
+    "forecast.score",
+    "forecast.show",
+    "intake",
+    "ledger.replay",
+    "ledger.show",
+    "ledger.trace",
+    "ledger.verify",
+    "mirror.fetch",
+    "next",
+    "policy.rider-status",
+    "robot-docs.refusal",
+    "robot-docs.schemas",
+    "robot-docs.tour",
+    "robot-docs.verb",
+    "time.cut",
+    "triage",
+    "unit.explain",
+    "verify.bundle",
+]
 
 # --- main closure (7 counted M0 packages + xtask uncounted; INV-SCOPE-1) ---
 

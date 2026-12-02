@@ -856,6 +856,17 @@ fn remedy_parser_accepts_valid_and_rejects_malformed_or_unavailable() {
             proof: "GATE-SURF-01".to_string(),
             flags: vec!["--json".to_string()],
             aliases: vec![],
+            summary: None,
+            binary: None,
+            worlds: vec![],
+            handler_available: None,
+            effects: vec![],
+            input_schema: None,
+            output_schema: None,
+            options: vec![],
+            positionals: None,
+            mutually_exclusive: vec![],
+            examples: vec![],
         },
     );
 
@@ -864,4 +875,24 @@ fn remedy_parser_accepts_valid_and_rejects_malformed_or_unavailable() {
     assert!(parse_and_validate_remedy("fquarry doctor \"unclosed", &verbs).is_err());
     assert!(parse_and_validate_remedy("fquarry doctor --json; rm -rf /", &verbs).is_err());
     assert!(parse_and_validate_remedy("fquarry plant optimize", &verbs).is_err());
+}
+
+#[test]
+fn production_verb_registry_metadata_remains_in_scope_inventory() {
+    let registry: xtask::scope::VerbsRegistryFixture = toml::from_str(include_str!(
+        "../../../registries/verbs.toml"
+    ))
+    .expect("production registry parses under scope contract");
+    assert_eq!(registry.schema.as_deref(), Some("fquarry.verbs.v1"));
+    let claim = registry.verbs.iter().find(|verb| verb.id == "claim.explain")
+        .expect("claim explain row");
+    assert_eq!(claim.aliases, vec!["claim why"]);
+    assert!(claim.options.iter().any(|option| option.name == "input"));
+    assert_eq!(claim.positionals.as_ref().unwrap().bind_option.as_deref(), Some("ref"));
+    let mut verbs = BTreeMap::new();
+    verbs.insert(claim.id.clone(), claim.clone());
+    assert!(parse_and_validate_remedy("fquarry claim explain --ref example --show-flip", &verbs).is_ok());
+    let unknown = include_str!("../../../registries/verbs.toml")
+        .replacen("handler_available =", "invented_metadata =", 1);
+    assert!(toml::from_str::<xtask::scope::VerbsRegistryFixture>(&unknown).is_err());
 }

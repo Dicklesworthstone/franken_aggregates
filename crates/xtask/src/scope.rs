@@ -1108,6 +1108,11 @@ pub fn validate_membership(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerbsRegistryFixture {
+    /// Absent only in the frozen BD-001 bootstrap controls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
     #[serde(default)]
     pub verbs: Vec<VerbEntry>,
     #[serde(default)]
@@ -1127,6 +1132,61 @@ pub struct VerbEntry {
     pub flags: Vec<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worlds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<VerbOptionEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positionals: Option<VerbPositionalEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutually_exclusive: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<Vec<String>>,
+}
+
+/// Production argv schema; retained in the route inventory digest. The CLI
+/// additionally enforces required, repeated and mutually exclusive arguments.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerbOptionEntry {
+    pub name: String,
+    pub value_name: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub values: Option<Vec<VerbOptionValueEntry>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerbOptionValueEntry {
+    pub value: String,
+    pub milestone: Milestone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerbPositionalEntry {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub minimum: u8,
+    #[serde(default)]
+    pub maximum: u8,
+    #[serde(default)]
+    pub bind_option: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2398,6 +2458,15 @@ fn check_routes_and_remedies(
         match fs::read_to_string(&verbs_path) {
             Ok(text) => match toml::from_str::<VerbsRegistryFixture>(&text) {
                 Ok(reg) => {
+                    if reg.schema.as_deref().is_some_and(|s| s != "fquarry.verbs.v1")
+                        || (reg.schema.is_some()
+                            && reg.edition.as_deref().is_none_or(|s| s.trim().is_empty()))
+                    {
+                        violations.push(ScopeViolation::new(
+                            ViolationKind::InvalidScopeSchema,
+                            "unsupported verb registry version or absent edition",
+                        ));
+                    }
                     let allowed_verbs: BTreeSet<&str> = scope
                         .map(|s| s.verbs.iter().map(|v| v.0.as_str()).collect())
                         .unwrap_or_default();
@@ -2405,7 +2474,12 @@ fn check_routes_and_remedies(
 
                     let mut verbs_by_id: BTreeMap<String, &VerbEntry> = BTreeMap::new();
                     for v in &reg.verbs {
-                        verbs_by_id.insert(v.id.clone(), v);
+                        if verbs_by_id.insert(v.id.clone(), v).is_some() {
+                            violations.push(ScopeViolation::new(
+                                ViolationKind::InvalidScopeSchema,
+                                format!("duplicate verb id '{}'", v.id),
+                            ));
+                        }
                         if v.active {
                             if v.unlock_milestone > active_milestone {
                                 violations.push(ScopeViolation::new(
@@ -2434,9 +2508,11 @@ fn check_routes_and_remedies(
                                     ),
                                 ));
                             }
-                            active_verbs.insert(v.id.clone(), v.clone());
-                            for alias in &v.aliases {
-                                active_aliases.insert(alias.clone(), v.id.clone());
+                            if v.binary.as_deref().is_none_or(|binary| binary == "fquarry") {
+                                active_verbs.insert(v.id.clone(), v.clone());
+                                for alias in &v.aliases {
+                                    active_aliases.insert(alias.clone(), v.id.clone());
+                                }
                             }
                         }
                     }
@@ -2447,6 +2523,7 @@ fn check_routes_and_remedies(
                         }
                         let valid_target = verbs_by_id.get(&alias.target_verb).is_some_and(|tv| {
                             tv.active
+                                && tv.binary.as_deref().is_none_or(|binary| binary == "fquarry")
                                 && tv.unlock_milestone <= active_milestone
                                 && allowed_verbs.contains(tv.id.as_str())
                         });
@@ -2569,7 +2646,9 @@ pub fn parse_and_validate_remedy(
         ));
     };
 
-    let allowed_flags: BTreeSet<&str> = verb.flags.iter().map(String::as_str).collect();
+    let allowed_flags: BTreeSet<String> = verb.flags.iter().cloned()
+        .chain(verb.options.iter().map(|option| format!("--{}", option.name)))
+        .collect();
     for tok in &tokens[1 + consumed..] {
         if tok.starts_with('-') {
             let flag_name = tok.split('=').next().unwrap_or(tok.as_str());

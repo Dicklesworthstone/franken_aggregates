@@ -1,0 +1,1290 @@
+# Plan Appendix I.3 catalogue. Runtime documentation metadata (BD-024.01).
+# This preserves the plan's code/exit binding; executable remedy templates remain BD-007.
+schema = "fquarry.refusal-docs.v1"
+
+[[refusals]]
+code = "FQUARRY-REF-101"
+kind = "domain_law"
+exit = 3
+meaning = "Incompatible measurand or proven double count, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-101"
+defined_in = "§8.6"
+
+[[refusals]]
+code = "FQUARRY-REF-102"
+kind = "domain_law"
+exit = 3
+meaning = "Missing or unregistered quantity basis, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-102"
+defined_in = "§9.6"
+
+[[refusals]]
+code = "FQUARRY-REF-103"
+kind = "domain_law"
+exit = 3
+meaning = "Unqualified sieve or method conversion, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-103"
+defined_in = "§9.6"
+
+[[refusals]]
+code = "FQUARRY-REF-104"
+kind = "domain_law"
+exit = 3
+meaning = "Invalid money basis or ratio, overflow or rounding failure, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-104"
+defined_in = "§9.6"
+
+[[refusals]]
+code = "FQUARRY-REF-110"
+kind = "domain_law"
+exit = 3
+meaning = "Missing BridgeFormula, double deduction or mixed layer basis, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-110"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-111"
+kind = "domain_law"
+exit = 3
+meaning = "G-HALL-4-AGG reserve summary requirement unsatisfied, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-111"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-115"
+kind = "domain_law"
+exit = 3
+meaning = "Non-additive property averaged or G_sb,SSD/D4791/C117 basis mismatch, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-115"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-116"
+kind = "domain_law"
+exit = 3
+meaning = "Cross-method/false-friend swap or non-APL treated as approval, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-116"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-117"
+kind = "domain_law"
+exit = 3
+meaning = "Manufactured mass, negative stock, double-sold lot or unclosed water, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-117"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-130"
+kind = "domain_law"
+exit = 3
+meaning = "Unsuitable CRS, datum, transform or geometry, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-130"
+defined_in = "§10.6"
+
+[[refusals]]
+code = "FQUARRY-REF-201"
+kind = "evidence"
+exit = 3
+meaning = "Numeric claim requested outside observability, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-201"
+defined_in = "§8.6"
+
+[[refusals]]
+code = "FQUARRY-REF-202"
+kind = "evidence"
+exit = 3
+meaning = "Invalid or missing uncertainty root or joint support, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-202"
+defined_in = "§8.6"
+
+[[refusals]]
+code = "FQUARRY-REF-203"
+kind = "evidence"
+exit = 6
+meaning = "Eligible observations conflict or are stale, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-203"
+defined_in = "§8.6"
+
+[[refusals]]
+code = "FQUARRY-REF-204"
+kind = "evidence"
+exit = 3
+meaning = "Numeric CoTE request before unit confirmation, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-204"
+defined_in = "§37.6"
+
+[[refusals]]
+code = "FQUARRY-REF-205"
+kind = "evidence"
+exit = 8
+meaning = "Input availability or time mapping unverified, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-205"
+defined_in = "§9.6"
+
+[[refusals]]
+code = "FQUARRY-REF-206"
+kind = "evidence"
+exit = 4
+meaning = "Incomplete gate, extent or route proof, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-206"
+defined_in = "§10.6"
+
+[[refusals]]
+code = "FQUARRY-REF-207"
+kind = "evidence"
+exit = 8
+meaning = "Compiled geography or producer validation fails, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-207"
+defined_in = "§10.6"
+
+[[refusals]]
+code = "FQUARRY-REF-210"
+kind = "evidence"
+exit = 3
+meaning = "Unsupported matdb colour promotion, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-210"
+defined_in = "§37.6"
+
+[[refusals]]
+code = "FQUARRY-REF-221"
+kind = "evidence"
+exit = 6
+meaning = "Frozen forecast opportunity or scoring baseline conflicts, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-221"
+defined_in = "§11.6"
+
+[[refusals]]
+code = "FQUARRY-REF-222"
+kind = "evidence"
+exit = 8
+meaning = "Outcome edition, roster or chronology unverified, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-222"
+defined_in = "§11.6"
+
+[[refusals]]
+code = "FQUARRY-REF-223"
+kind = "evidence"
+exit = 4
+meaning = "Forecast promotion requirements unmet, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-223"
+defined_in = "§11.6"
+
+[[refusals]]
+code = "FQUARRY-REF-231"
+kind = "evidence"
+exit = 6
+meaning = "Structural CAS/journal parent or dependency conflict, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-231"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-232"
+kind = "evidence"
+exit = 8
+meaning = "Digest, framing, signature or lineage failure, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-232"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-233"
+kind = "evidence"
+exit = 8
+meaning = "Replay, coverage or authorized opening witness invalid, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-233"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-234"
+kind = "evidence"
+exit = 8
+meaning = "Bound, influence or joint coverage witness invalid, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-234"
+defined_in = "§8.6"
+
+[[refusals]]
+code = "FQUARRY-REF-235"
+kind = "evidence"
+exit = 5
+meaning = "Publication durability profile or pre-publication I/O failure, exit 5"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-235"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-236"
+kind = "evidence"
+exit = 8
+meaning = "Decode or traversal budget, reference cycle or archival interpretation invalid, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-236"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-237"
+kind = "evidence"
+exit = 3
+meaning = "Deterministic work or same-timestamp transition budget exhausted, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-237"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-238"
+kind = "evidence"
+exit = 4
+meaning = "Unverified currency or stale read cut for the requested decision, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-238"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-239"
+kind = "evidence"
+exit = 8
+meaning = "Hiding-commitment menu context differs or body exceeds its length class (G-COMMITMENT-1), exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-239"
+defined_in = "§13.6"
+
+[[refusals]]
+code = "FQUARRY-REF-251"
+kind = "data_lane"
+exit = 7
+meaning = "Banned source in ingest or derivative, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-251"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-252"
+kind = "data_lane"
+exit = 7
+meaning = "Confidentiality floor or joint-release differencing fails, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-252"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-253"
+kind = "data_lane"
+exit = 7
+meaning = "T2OpenAttribution export missing FMT-NOTICE-1 attribution or terms_sha256, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-253"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-254"
+kind = "data_lane"
+exit = 3
+meaning = "Suppressed (W/x/D) or uncollected cell coerced to numeric zero, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-254"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-255"
+kind = "data_lane"
+exit = 5
+meaning = "Mirror endpoint unavailable, shared SEC rate-limited or failed HTTP 200 body canary, exit 5"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-255"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-259"
+kind = "data_lane"
+exit = 8
+meaning = "Synthetic, analog or oracle-transferred input in real gate, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-259"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-260"
+kind = "data_lane"
+exit = 3
+meaning = "Inbound external file lacks a registered FMT-DIALECT-1 dialect row, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-260"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-261"
+kind = "data_lane"
+exit = 8
+meaning = "Quarantine loses rows or leaves invalid subtotal or duplicate treatment, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-261"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-264"
+kind = "data_lane"
+exit = 7
+meaning = "Raw bytes or expressive tables exported from T3IsolatedOrFactsOnly source, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-264"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-265"
+kind = "data_lane"
+exit = 7
+meaning = "Residual personal information in quarantine, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-265"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-267"
+kind = "data_lane"
+exit = 8
+meaning = "Registered CAS artifact missing or hash mismatched, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-267"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-269"
+kind = "data_lane"
+exit = 7
+meaning = "Workflow lacks required rider approval under OPEN-LIC-1, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-269"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-270"
+kind = "data_lane"
+exit = 3
+meaning = "Validation ancestry overlaps or is unproved, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-270"
+defined_in = "§38.6"
+
+[[refusals]]
+code = "FQUARRY-REF-301"
+kind = "authority"
+exit = 7
+meaning = "Exit 7, world effect denied"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-301"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-302"
+kind = "authority"
+exit = 6
+meaning = "Exit 6, stale basis"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-302"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-303"
+kind = "authority"
+exit = 7
+meaning = "Exit 7, mandate unavailable"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-303"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-304"
+kind = "authority"
+exit = 6
+meaning = "Exit 6, shared resource unavailable"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-304"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-305"
+kind = "authority"
+exit = 7
+meaning = "Exit 7, obligation evidence required"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-305"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-306"
+kind = "authority"
+exit = 6
+meaning = "Exit 6, conflicting occurrence or domain transition identity"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-306"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-307"
+kind = "authority"
+exit = 7
+meaning = "Exit 7, visibility or scope unavailable"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-307"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-308"
+kind = "authority"
+exit = 8
+meaning = "Exit 8, forecast late or lacks time witness"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-308"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-309"
+kind = "authority"
+exit = 4
+meaning = "Exit 4, source cut unavailable"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-309"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-310"
+kind = "authority"
+exit = 9
+meaning = "Exit 9, Sim-local commit status unavailable"
+retry = "reconcile_original_identity"
+docs = "fquarry robot-docs refusal FQUARRY-REF-310"
+defined_in = "§33.7"
+
+[[refusals]]
+code = "FQUARRY-REF-430"
+kind = "claim_limit"
+exit = 4
+meaning = "Condition, meter or denominator support missing, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-430"
+defined_in = "§19.6"
+
+[[refusals]]
+code = "FQUARRY-REF-431"
+kind = "claim_limit"
+exit = 3
+meaning = "Asset wear limit, invalid work window or missing parts, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-431"
+defined_in = "§19.6"
+
+[[refusals]]
+code = "FQUARRY-REF-432"
+kind = "claim_limit"
+exit = 3
+meaning = "Road load or return breaches supported route rule, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-432"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-433"
+kind = "claim_limit"
+exit = 4
+meaning = "Haul term or payer evidence missing, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-433"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-434"
+kind = "claim_limit"
+exit = 4
+meaning = "Transport right, handling or batch headroom unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-434"
+defined_in = "§22.6"
+
+[[refusals]]
+code = "FQUARRY-REF-435"
+kind = "claim_limit"
+exit = 8
+meaning = "Allocation certificate fails independent check, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-435"
+defined_in = "§22.6"
+
+[[refusals]]
+code = "FQUARRY-REF-436"
+kind = "claim_limit"
+exit = 4
+meaning = "Unsupported field coverage, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-436"
+defined_in = "§24.6"
+
+[[refusals]]
+code = "FQUARRY-REF-437"
+kind = "claim_limit"
+exit = 6
+meaning = "Conflicting native versions, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-437"
+defined_in = "§24.6"
+
+[[refusals]]
+code = "FQUARRY-REF-438"
+kind = "claim_limit"
+exit = 4
+meaning = "Cost, cutoff or tax basis incomplete, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-438"
+defined_in = "§25.6"
+
+[[refusals]]
+code = "FQUARRY-REF-439"
+kind = "claim_limit"
+exit = 8
+meaning = "Independent mass or money proof failed, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-439"
+defined_in = "§25.6"
+
+[[refusals]]
+code = "FQUARRY-REF-440"
+kind = "claim_limit"
+exit = 4
+meaning = "Missing comparable horizon or valuation basis, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-440"
+defined_in = "§26.6"
+
+[[refusals]]
+code = "FQUARRY-REF-441"
+kind = "claim_limit"
+exit = 4
+meaning = "Procurement acceptance or match unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-441"
+defined_in = "§19.6"
+
+[[refusals]]
+code = "FQUARRY-REF-442"
+kind = "claim_limit"
+exit = 4
+meaning = "Driver qualification, duty or applicability unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-442"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-443"
+kind = "claim_limit"
+exit = 3
+meaning = "Tour breaches an applicable driver rule, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-443"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-444"
+kind = "claim_limit"
+exit = 4
+meaning = "Reclaim or future lot evidence unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-444"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-445"
+kind = "claim_limit"
+exit = 4
+meaning = "Requested effect exceeds evaluation design, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-445"
+defined_in = "§20.6"
+
+[[refusals]]
+code = "FQUARRY-REF-446"
+kind = "claim_limit"
+exit = 4
+meaning = "Reverse custody or acceptance unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-446"
+defined_in = "§22.6"
+
+[[refusals]]
+code = "FQUARRY-REF-450"
+kind = "claim_limit"
+exit = 4
+meaning = "Candidate evidence cannot certify requested support, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-450"
+defined_in = "§28.6"
+
+[[refusals]]
+code = "FQUARRY-REF-451"
+kind = "claim_limit"
+exit = 6
+meaning = "Unwitnessed cut cannot support prospective claim, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-451"
+defined_in = "§28.6"
+
+[[refusals]]
+code = "FQUARRY-REF-452"
+kind = "claim_limit"
+exit = 4
+meaning = "Requested roll-up is unsupported on a compatible basis, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-452"
+defined_in = "§29.6"
+
+[[refusals]]
+code = "FQUARRY-REF-453"
+kind = "claim_limit"
+exit = 4
+meaning = "Segment, use or service unresolved, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-453"
+defined_in = "§30.6"
+
+[[refusals]]
+code = "FQUARRY-REF-454"
+kind = "claim_limit"
+exit = 3
+meaning = "Allocation would price a legal restriction, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-454"
+defined_in = "§30.6"
+
+[[refusals]]
+code = "FQUARRY-REF-455"
+kind = "claim_limit"
+exit = 4
+meaning = "Unknown mass or demand lacks supported bounds, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-455"
+defined_in = "§30.6"
+
+[[refusals]]
+code = "FQUARRY-REF-456"
+kind = "claim_limit"
+exit = 3
+meaning = "Comparison uses unobservable information, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-456"
+defined_in = "§31.6"
+
+[[refusals]]
+code = "FQUARRY-REF-457"
+kind = "claim_limit"
+exit = 4
+meaning = "Comparison proof or coverage incomplete, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-457"
+defined_in = "§31.6"
+
+[[refusals]]
+code = "FQUARRY-REF-458"
+kind = "claim_limit"
+exit = 8
+meaning = "Independent bound verification failed, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-458"
+defined_in = "§31.6"
+
+[[refusals]]
+code = "FQUARRY-REF-460"
+kind = "claim_limit"
+exit = 7
+meaning = "TwinCalibration compartment, cross-tenant or expiry violation, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-460"
+defined_in = "§24.6"
+
+[[refusals]]
+code = "FQUARRY-REF-461"
+kind = "claim_limit"
+exit = 3
+meaning = "EvaluationDesign or CausalStudySpec predicate unmet, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-461"
+defined_in = "§24.6"
+
+[[refusals]]
+code = "FQUARRY-REF-462"
+kind = "claim_limit"
+exit = 7
+meaning = "DealCleanRoom disabled, expired or recipient outside clean-room scope, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-462"
+defined_in = "§26.6"
+
+[[refusals]]
+code = "FQUARRY-REF-490"
+kind = "wire_validation"
+exit = 3
+meaning = "Requested wording exceeds support or assurance, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-490"
+defined_in = "§12.5"
+
+[[refusals]]
+code = "FQUARRY-REF-491"
+kind = "wire_validation"
+exit = 8
+meaning = "Invalid envelope, exact number, status or flag, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-491"
+defined_in = "§12.5"
+
+[[refusals]]
+code = "FQUARRY-REF-492"
+kind = "usage"
+exit = 2
+meaning = "CLI usage: unknown verb, flag or argument, or repeated single-valued reference, exit 2"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-492"
+defined_in = "§12.5"
+
+[[refusals]]
+code = "FQUARRY-REF-501"
+kind = "integration"
+exit = 2
+meaning = "FA caller input or usage failure, exit 2"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-501"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-502"
+kind = "integration"
+exit = 3
+meaning = "FA accounting-law or feed-limit refusal, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-502"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-503"
+kind = "integration"
+exit = 4
+meaning = "Book or worker unavailable before effect, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-503"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-504"
+kind = "integration"
+exit = 5
+meaning = "FA foundation failure before possible effect, exit 5"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-504"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-505"
+kind = "integration"
+exit = 6
+meaning = "Definite FA stale plan or intent conflict, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-505"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-506"
+kind = "integration"
+exit = 7
+meaning = "FA review, grant, period or SoD block, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-506"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-507"
+kind = "integration"
+exit = 8
+meaning = "FA pin, schema, manifest or receipt verification failure, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-507"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-508"
+kind = "integration"
+exit = 9
+meaning = "FA posting outcome unknown, reconcile original slot, exit 9"
+retry = "reconcile_original_identity"
+docs = "fquarry robot-docs refusal FQUARRY-REF-508"
+defined_in = "§39.6"
+
+[[refusals]]
+code = "FQUARRY-REF-530"
+kind = "integration"
+exit = 8
+meaning = "Runtime graph or witness verification fails, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-530"
+defined_in = "§35.6"
+
+[[refusals]]
+code = "FQUARRY-REF-531"
+kind = "integration"
+exit = 4
+meaning = "Optional closure or worker unavailable before dispatch, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-531"
+defined_in = "§35.6"
+
+[[refusals]]
+code = "FQUARRY-REF-532"
+kind = "integration"
+exit = 5
+meaning = "Worker spawn or I/O failure, or deadline or cancellation abort, proven before effect, exit 5"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-532"
+defined_in = "§35.6"
+
+[[refusals]]
+code = "FQUARRY-REF-533"
+kind = "integration"
+exit = 4
+meaning = "Route or integration unavailable at active milestone, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-533"
+defined_in = "§36.6"
+
+[[refusals]]
+code = "FQUARRY-REF-534"
+kind = "integration"
+exit = 8
+meaning = "Active scope fails allowlist, clean-build or evidence verification, exit 8"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-534"
+defined_in = "§36.6"
+
+[[refusals]]
+code = "FQUARRY-REF-535"
+kind = "integration"
+exit = 7
+meaning = "Local model worker broker, endpoint or canary breach, exit 7 (rider failures use 269)"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-535"
+defined_in = "§35.6"
+
+[[refusals]]
+code = "FQUARRY-REF-601"
+kind = "gym"
+exit = 8
+meaning = "Exit 8, confirmation ineligible, incl. host imports or unregistered interpreter or schema digest"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-601"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-602"
+kind = "gym"
+exit = 8
+meaning = "Exit 8, confirmation underpowered"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-602"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-603"
+kind = "gym"
+exit = 6
+meaning = "Exit 6, receipt unreleased"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-603"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-604"
+kind = "gym"
+exit = 7
+meaning = "Exit 7, sealed truth denied"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-604"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-605"
+kind = "gym"
+exit = 8
+meaning = "Exit 8, seal or witness unavailable"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-605"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-606"
+kind = "gym"
+exit = 9
+meaning = "Exit 9, confirmation admission status unknown"
+retry = "reconcile_original_identity"
+docs = "fquarry robot-docs refusal FQUARRY-REF-606"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-607"
+kind = "gym"
+exit = 6
+meaning = "Exit 6, confirmation request conflicts with its admitted digest"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-607"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-608"
+kind = "gym"
+exit = 8
+meaning = "Exit 8, required qualification scope unavailable"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-608"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-609"
+kind = "gym"
+exit = 8
+meaning = "Exit 8, inference policy protocol or fingerprint ineligible"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-609"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-610"
+kind = "gym"
+exit = 7
+meaning = "Exit 7, fictional research scope denied"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-610"
+defined_in = "§32.7"
+
+[[refusals]]
+code = "FQUARRY-REF-701"
+kind = "competition_wall"
+exit = 7
+meaning = "Non-public competitor signal outside an admitted deal clean room, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-701"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-702"
+kind = "competition_wall"
+exit = 7
+meaning = "Joint pricing, prohibited tracking/training or signaling, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-702"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-703"
+kind = "competition_wall"
+exit = 3
+meaning = "Proposed Sim package breaches own-side floor, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-703"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-704"
+kind = "competition_wall"
+exit = 7
+meaning = "Real quote, bid or price prescription outside scope, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-704"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-705"
+kind = "competition_wall"
+exit = 4
+meaning = "Requested above-floor response or share claim lacks support, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-705"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-706"
+kind = "competition_wall"
+exit = 7
+meaning = "Suppression, tenant or downstream lineage failure, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-706"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-707"
+kind = "competition_wall"
+exit = 4
+meaning = "Unresolved receivable recovery, discharge or remedy evidence, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-707"
+defined_in = "§21.6"
+
+[[refusals]]
+code = "FQUARRY-REF-801"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Extraction or advance crosses permit, depth, setback or expired lease, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-801"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-802"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Selective block claim from bench support without block model/CoS, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-802"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-803"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Missing or mismatched joint schedule for reserve layers 5–7, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-803"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-804"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Royalty numerator lacks compatible royalty-bearing flow basis, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-804"
+defined_in = "§14.6"
+
+[[refusals]]
+code = "FQUARRY-REF-815"
+kind = "plant_and_quality"
+exit = 7
+meaning = "Blast proposal breaches PPV, W=(D/Ds)^2, airblast or flyrock limit, exit 7"
+retry = "escalate_to_owner"
+docs = "fquarry robot-docs refusal FQUARRY-REF-815"
+defined_in = "§15.6"
+
+[[refusals]]
+code = "FQUARRY-REF-816"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Censored optical-only ROM without fines sample or out-of-box rock factor, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-816"
+defined_in = "§15.6"
+
+[[refusals]]
+code = "FQUARRY-REF-817"
+kind = "plant_and_quality"
+exit = 6
+meaning = "Extraction breaks precedence, double-debits reserve or stale head, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-817"
+defined_in = "§15.6"
+
+[[refusals]]
+code = "FQUARRY-REF-818"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Missing matching blast timing, measurement basis or method authorization, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-818"
+defined_in = "§15.6"
+
+[[refusals]]
+code = "FQUARRY-REF-830"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Feed, moisture, wear or circulating load outside ProcessRegime box, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-830"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-831"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Whiten/screen trapped class, cavity/moisture cap or non-convergence, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-831"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-832"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Wash recipe breaches water/discharge cap or unknown pond headroom, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-832"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-833"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Campaign LP infeasible, uncertified or admissible models disagree, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-833"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-834"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Missing or failed sequence or topology calendar witness, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-834"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-835"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Circular intake lacks contaminant, source-right or destination evidence, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-835"
+defined_in = "§16.6"
+
+[[refusals]]
+code = "FQUARRY-REF-850"
+kind = "plant_and_quality"
+exit = 6
+meaning = "Categorical ticket/belt gap, void, wrong SKU or circular meter, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-850"
+defined_in = "§17.6"
+
+[[refusals]]
+code = "FQUARRY-REF-851"
+kind = "plant_and_quality"
+exit = 4
+meaning = "WLS rank deficit, confounded bias (abs(corr) > 0.8) or low MDB power, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-851"
+defined_in = "§17.6"
+
+[[refusals]]
+code = "FQUARRY-REF-852"
+kind = "plant_and_quality"
+exit = 6
+meaning = "Gross-error chi2 or I >= 0 boundary failure (Conflicted), exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-852"
+defined_in = "§17.6"
+
+[[refusals]]
+code = "FQUARRY-REF-853"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Unsupported residual posting, missing approved basis or survey datum mismatch, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-853"
+defined_in = "§17.6"
+
+[[refusals]]
+code = "FQUARRY-REF-854"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Missing feasible reclaim route, loader, destination or hold evidence, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-854"
+defined_in = "§17.6"
+
+[[refusals]]
+code = "FQUARRY-REF-870"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Source approval expired, suspended, wrong program or absent, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-870"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-871"
+kind = "plant_and_quality"
+exit = 4
+meaning = "SpecCheck indeterminate, including absent criterion or project test, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-871"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-872"
+kind = "plant_and_quality"
+exit = 3
+meaning = "Catalogue card missing program, table, column, edition or '*' flag, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-872"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-873"
+kind = "plant_and_quality"
+exit = 3
+meaning = "aggdb mixed profile, v2+ constitutive-v1, parity or licence failure, exit 3"
+retry = "fix_input_and_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-873"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-874"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Pending/late/failed assay or unreleasable lot, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-874"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-875"
+kind = "plant_and_quality"
+exit = 6
+meaning = "Capacity committed, stale effect or conversion conflict, exit 6"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-875"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-876"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Incomplete incident genealogy on the requested cut, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-876"
+defined_in = "§18.6"
+
+[[refusals]]
+code = "FQUARRY-REF-877"
+kind = "plant_and_quality"
+exit = 4
+meaning = "Mix-use grant, local support or performance evidence insufficient, exit 4"
+retry = "never_blind_retry"
+docs = "fquarry robot-docs refusal FQUARRY-REF-877"
+defined_in = "§18.6"
