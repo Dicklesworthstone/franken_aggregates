@@ -4,10 +4,12 @@
 //! Source records, recipe admission, visibility grants and the expected manifest
 //! digests come from the caller's evidence/authority boundary. This pure module
 //! checks their content and consistency; it does not authenticate those inputs.
-//! It exposes no DecisionClaim: joint uncertainty admission remains separate.
+//! Decision claims admit one resolved, scoped uncertainty root. Finite joint
+//! support calculations never establish coverage outside the declared worlds.
 
 pub mod authority;
 pub mod obligation;
+pub mod uncertainty;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
