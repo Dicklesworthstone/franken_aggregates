@@ -13,6 +13,7 @@ pub mod haul;
 pub mod int_num;
 pub mod logi;
 pub mod logi_int;
+pub mod matdb;
 pub mod mkt;
 pub mod plant;
 pub mod qual;
