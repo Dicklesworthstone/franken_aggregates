@@ -1,0 +1,97 @@
+{
+  "cases": [
+    {
+      "boundary": "BodyWrite",
+      "case_id": "f1_body_write_crash",
+      "control": "F1",
+      "failure": "ProcessCrash",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "BodySync",
+      "case_id": "f4_body_sync_enospc",
+      "control": "F4",
+      "failure": "NoSpace",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "FrameWrite",
+      "case_id": "f4_frame_write_enospc",
+      "control": "F4",
+      "failure": "NoSpace",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "FrameSync",
+      "case_id": "f4_frame_sync_io",
+      "control": "F4",
+      "failure": "IoError",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "RecoveryMarkerWrite",
+      "case_id": "f1_recovery_marker_crash",
+      "control": "F1",
+      "failure": "ProcessCrash",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "RecoveryMarkerSync",
+      "case_id": "f4_recovery_marker_sync_io",
+      "control": "F4",
+      "failure": "IoError",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "HeadTempWrite",
+      "case_id": "f4_head_temp_enospc",
+      "control": "F4",
+      "failure": "NoSpace",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "HeadTempSync",
+      "case_id": "f4_head_temp_sync_io",
+      "control": "F4",
+      "failure": "IoError",
+      "side": "BeforeReplacement"
+    },
+    {
+      "boundary": "HeadAtomicRename",
+      "case_id": "f2_head_rename_crash",
+      "control": "F2",
+      "failure": "ProcessCrash",
+      "side": "BetweenReplacementAndFinalDurability"
+    },
+    {
+      "boundary": "FinalDirSync",
+      "case_id": "f2_final_dir_sync_crash",
+      "control": "F2",
+      "failure": "ProcessCrash",
+      "side": "BetweenReplacementAndFinalDurability"
+    },
+    {
+      "boundary": "FinalDirSync",
+      "case_id": "f5_final_dir_sync_enospc",
+      "control": "F5",
+      "failure": "NoSpace",
+      "side": "BetweenReplacementAndFinalDurability"
+    },
+    {
+      "boundary": "FinalDirSync",
+      "case_id": "f5_final_dir_sync_io",
+      "control": "F5",
+      "failure": "IoError",
+      "side": "BetweenReplacementAndFinalDurability"
+    },
+    {
+      "boundary": "RecoveryMarkerCleanup",
+      "case_id": "f3_ack_committed",
+      "control": "F3",
+      "failure": "ProcessCrash",
+      "side": "AfterAck"
+    }
+  ],
+  "schedule_id": "gate-ledger-03.m0.independent-fault-schedule.v1",
+  "schema": "fquarry.ledger_fault_schedule.v1"
+}

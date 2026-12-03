@@ -1,0 +1,71 @@
+{
+  "roster_id": "bd-058.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "load-schedule",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-matrix-f1-f5",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "matrix-completeness-f6",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "backup-and-restore-clean",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "retry-after-restore-r1",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "restore-auth-and-gap-r2",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "versioned-replay-v1",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "decode-limit-b1",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "reference-cycle-b2",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "arithmetic-quota-b3",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "overflow-separation-b4",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "same-timestamp-cascade-p1",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "pivot-budget-p2",
+      "world": "Replay"
+    }
+  ]
+}
