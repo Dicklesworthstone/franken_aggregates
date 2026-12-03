@@ -522,8 +522,8 @@ handler_available = true
 effects = ["local-input-read", "synthetic-scenario", "journal", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--recover", "--help"]
-options = [{ name = "cell", value_name = "DIR", required = true }, { name = "input", value_name = "FILE", required = false }, { name = "initialize", value_name = "FILE", required = false }, { name = "occurrence", value_name = "ID", required = false }, { name = "timeout-ms", value_name = "MILLISECONDS", required = false }]
+flags = ["--json", "--recover", "--withhold-ack", "--optional-worker", "--help"]
+options = [{ name = "cell", value_name = "DIR", required = true }, { name = "input", value_name = "FILE", required = false }, { name = "initialize", value_name = "FILE", required = false }, { name = "occurrence", value_name = "ID", required = false }, { name = "timeout-ms", value_name = "MILLISECONDS", required = false }, { name = "worker-bin", value_name = "FILE", required = false }, { name = "worker-mode", value_name = "MODE", required = false }, { name = "worker-sleep-ms", value_name = "MILLISECONDS", required = false }, { name = "permitted-file", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = [["initialize", "input", "recover"], ["initialize", "occurrence"], ["initialize", "timeout-ms"]]

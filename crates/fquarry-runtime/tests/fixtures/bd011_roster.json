@@ -1,0 +1,51 @@
+{
+  "roster_id": "bd-011.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "graph",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "lab-cancel",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "timeout-reap",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "cancel-pre",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "cancel-post",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "recover",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "fresh-while-unknown",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "io-failure",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["classification", "committed_frame_delta", "deadline", "graph_digest", "inputs_digest", "occurrence_id", "reap_observation", "receipt_id", "reservation_release_sequence", "signal_sent", "target_triple", "verb_id", "wait_status", "worker_pid"],
+      "step": "aggtime",
+      "world": "Sim"
+    }
+  ]
+}

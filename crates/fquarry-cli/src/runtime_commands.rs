@@ -1,10 +1,14 @@
 //! Owner-provisioned synthetic intake; requests never supply grants or openings.
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fquarry_core::ids::OccurrenceId;
 use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{self, ExecutionControl, RuntimeError, RuntimeOutput};
+use fquarry_runtime::supervise::{
+    self, InterruptionClass, WorkerBudget, WorkerSpec,
+};
 use fquarry_wire::envelope::{
     AuthenticatedEffectView, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
     ScopeKind, Status,
@@ -221,7 +225,19 @@ pub(crate) fn execute(
                     "--occurrence must equal the request's original occurrence",
                 ));
             }
-            let result = intake::execute_with_control(Path::new(cell), &request, control);
+            if command.options.contains_key("worker-bin") {
+                return execute_supervised(command, cell, &request, control);
+            }
+            let result = if command.flags.contains("withhold-ack") {
+                intake::execute_and_deliver(Path::new(cell), &request, |_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "post-publication acknowledgement withheld",
+                    ))
+                })
+            } else {
+                intake::execute_with_control(Path::new(cell), &request, control)
+            };
             (request.identity.occurrence, result)
         };
     Ok(match result {
@@ -232,7 +248,11 @@ pub(crate) fn execute(
                 envelope.world = *world;
                 envelope.synthetic = *synthetic;
             }
-            if matches!(
+            if command.flags.contains("withhold-ack")
+                && envelope.exit == ExitCode::DurableOutcomeUnknown
+            {
+                envelope.next_actions = vec![status_action(cell, occurrence.as_str())];
+            } else if matches!(
                 envelope.exit,
                 ExitCode::DurableOutcomeUnknown | ExitCode::ConflictOrStale
             ) {
@@ -242,6 +262,119 @@ pub(crate) fn execute(
             envelope
         }
     })
+}
+
+fn execute_supervised(
+    command: &ParsedCommand,
+    cell: &str,
+    request: &intake::IntakeRequest,
+    control: ExecutionControl,
+) -> Result<Envelope<Value>, QueryError> {
+    let worker_bin = command
+        .options
+        .get("worker-bin")
+        .ok_or_else(|| usage("missing --worker-bin FILE"))?;
+    let mode = command
+        .options
+        .get("worker-mode")
+        .map(String::as_str)
+        .unwrap_or("ok");
+    let mut argv = vec!["--mode".to_owned(), mode.to_owned()];
+    if let Some(sleep_ms) = command.options.get("worker-sleep-ms") {
+        let _: u64 = sleep_ms
+            .parse()
+            .map_err(|_| usage("--worker-sleep-ms must be an unsigned integer"))?;
+        argv.push("--sleep-ms".to_owned());
+        argv.push(sleep_ms.clone());
+    }
+    let mut permitted = Vec::new();
+    if let Some(pf) = command.options.get("permitted-file") {
+        let path = PathBuf::from(pf);
+        if !path.is_absolute() {
+            return Err(usage("--permitted-file must be an absolute local path"));
+        }
+        permitted.push(path);
+    }
+    let timeout_ms = u64::try_from(control.timeout().as_millis()).unwrap_or(MAX_TIMEOUT_MS);
+    let optional_worker = command.flags.contains("optional-worker");
+    let withhold_ack = command.flags.contains("withhold-ack");
+    let budget = WorkerBudget::for_intake(timeout_ms, permitted, optional_worker)
+        .map_err(runtime_error)?;
+    let spec = WorkerSpec {
+        program: PathBuf::from(worker_bin),
+        argv,
+        env: BTreeMap::new(),
+        working_dir: None,
+        budget,
+        occurrence: request.identity.occurrence.clone(),
+    };
+    let supervised = supervise::execute_supervised_intake(
+        Path::new(cell),
+        request,
+        spec,
+        control,
+        withhold_ack,
+    )
+    .map_err(runtime_error)?;
+
+    if let Some(output) = supervised.output {
+        return Ok(render_output(command, output));
+    }
+
+    let code = supervised
+        .disposition
+        .refusal_code
+        .unwrap_or("FQUARRY-REF-532");
+    let exit = supervised.disposition.exit_code;
+    let msg = match supervised.disposition.classification {
+        InterruptionClass::OptionalWorkerUnavailable => {
+            "optional worker unavailable before dispatch"
+        }
+        InterruptionClass::ProvenPreCommitAbort => {
+            "supervised worker interrupted before publication barrier; durable absence proved"
+        }
+        InterruptionClass::PostCommitUnknown => {
+            "post-publication acknowledgement unknown; query original occurrence"
+        }
+        InterruptionClass::PostCommitWitnessed => "supervised intake completed",
+    };
+    let mut envelope = crate::failure(
+        &command.path,
+        QueryError {
+            code,
+            exit,
+            message: msg.into(),
+        },
+    );
+    envelope.world = request.world.wire_world();
+    envelope.synthetic = request.synthetic;
+    envelope.next_actions = match supervised.disposition.classification {
+        InterruptionClass::PostCommitUnknown => {
+            vec![status_action(cell, request.identity.occurrence.as_str())]
+        }
+        InterruptionClass::ProvenPreCommitAbort => vec![NextAction {
+            argv: vec!["fquarry".into(), "doctor".into(), "--json".into()],
+            requires: ScopeKind::ScopedRead,
+        }],
+        InterruptionClass::OptionalWorkerUnavailable => vec![NextAction {
+            argv: vec!["fquarry".into(), "robot-docs".into(), "tour".into()],
+            requires: ScopeKind::ScopedRead,
+        }],
+        InterruptionClass::PostCommitWitnessed => Vec::new(),
+    };
+    envelope.data = Some(json!({
+        "schema": "fquarry.supervised-interruption.v1",
+        "classification": supervised.disposition.classification,
+        "committed_frame_delta": supervised.disposition.committed_frame_delta,
+        "fresh_preparation_allowed": supervised.disposition.fresh_preparation_allowed,
+        "fresh_occurrence_held": supervised.disposition.fresh_occurrence_held,
+        "agg_time_at_head": supervised.agg_time_at_head,
+        "evidence_cut_at_head": supervised.evidence_cut_at_head,
+        "head_before": supervised.head_before,
+        "head_after": supervised.head_after,
+        "process_witness": supervised.witness,
+    }));
+    Ok(envelope)
 }
 
 /// Complete examples are generated by the same runtime contract used by intake.

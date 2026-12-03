@@ -178,7 +178,26 @@ Zero-timeout and already-cancelled recovery controls cover both endpoints withou
 pending controls. Effect-state checks follow partial fulfilment, correction and release, then query
 old, refused and alias receipts to retain their original disposition alongside current resource state.
 
-Full LabRuntime 1,000-seed qualification, adverse schedule coverage, independent native
-witnesses on both targets, subprocess supervision/reaping (BD-011), sealer integration and
-external source/tenant authentication are not supplied by this candidate. No output grants
-real-world execution, legal, reserve, geotechnical or source-qualification authority.
+## Subprocess supervision, worker budgets, and LabRuntime protocol (BD-011 / INT-AS-001)
+
+`supervise` owns bounded OS worker execution using only the pinned `asupersync::process::Command`:
+- `WorkerBudget` binds host deadline, kill grace, bounded stdout/stderr ceilings, environment key allowlist,
+  permitted file paths, optional-worker flag, and pure logical `ComputeBudget` from the verb row (§34.4, §35.4).
+- `WorkerRegion` clears ambient environment (`env_clear`), injects only allowlisted variables plus
+  `FQUARRY_PERMITTED_FILES`, `FQUARRY_OCCURRENCE_ID`, and `FQUARRY_VERB_ID`, terminates timed-out or
+  cancelled children (`SIGTERM` then `SIGKILL` after grace), captures wait status, independently observes
+  PID reap (`/proc/<pid>/stat` on Linux, `ps -p <pid> -o stat=` on macOS/Unix) strictly BEFORE recording
+  `ReservationReleased` (`G-RT-1`: `reap_seq < reservation_release_seq`), and emits a canonical `ProcessWitness`.
+- `classify_interruption` distinguishes optional worker unavailability (`FQUARRY-REF-531`, exit 4),
+  proven pre-commit abort with durable absence (`FQUARRY-REF-532`, exit 5; fresh preparation allowed),
+  and post-publication unknown with missing witness (`FQUARRY-REF-310`, exit 9; ONLY `fquarry action status
+  --occurrence <original id>` as next action; fresh occurrences held in recovery).
+- `verify_supervision_witness` detects release-before-reap, planted post-publication abort classifiers, and
+  forged PIDs (`FQUARRY-REF-530`, exit 8).
+- `lab_harness` runs the 1,000-seed `asupersync::lab::oracle::determinism::assert_deterministic_for_seeds`
+  protocol (`0..1000`, 1,000/1,000 replay pairs, one-sided 95% zero-miss bound `≈ 0.2991%`) across all
+  registered pre-publication, post-publication, and lost-ack adverse schedules with obligation-leak checks.
+
+Independent native verification receipts on both targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`)
+from a separate verifier principal remain Pending until BD-013 / BD-068 issues them (`PassSelfVerified` only).
+No output grants real-world execution, legal, reserve, geotechnical or source-qualification authority.

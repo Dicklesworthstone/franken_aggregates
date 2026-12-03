@@ -6,7 +6,9 @@
 //! supervision (BD-011) and live stack admission (BD-066) remain Pending (§35.7).
 
 pub mod intake;
+pub mod lab_harness;
 mod scenario;
+pub mod supervise;
 
 /// Exact pinned `asupersync` crate release for the M0 candidate profile (§35.4).
 pub const ASUPERSYNC_PIN_VERSION: &str = "0.7.0";

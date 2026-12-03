@@ -96,6 +96,14 @@ impl ExecutionControl {
         self.cancelled.store(true, Ordering::Release);
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
     fn checkpoint(&self, cx: &Cx, started: Instant) -> Result<(), CellError> {
         if self.cancelled.load(Ordering::Acquire) {
             cx.cancel_with(CancelKind::User, Some("intake cancelled by its supervisor"));
@@ -148,6 +156,15 @@ impl RuntimeError {
     }
     pub(crate) fn io(message: &str) -> Self {
         Self::new("FQUARRY-REF-235", 5, message)
+    }
+    pub(crate) fn runtime_witness(message: &str) -> Self {
+        Self::new("FQUARRY-REF-530", 8, message)
+    }
+    pub(crate) fn worker_unavailable(message: &str) -> Self {
+        Self::new("FQUARRY-REF-531", 4, message)
+    }
+    pub(crate) fn worker_io(message: &str) -> Self {
+        Self::new("FQUARRY-REF-532", 5, message)
     }
     fn unknown(message: &str) -> Self {
         Self::new("FQUARRY-REF-310", 9, message)

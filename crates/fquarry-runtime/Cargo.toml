@@ -18,4 +18,9 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true
+
+[[bin]]
+name = "fquarry-test-worker"
+path = "src/bin/fquarry_test_worker.rs"
