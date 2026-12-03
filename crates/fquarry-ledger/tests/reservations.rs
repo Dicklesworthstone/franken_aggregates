@@ -135,10 +135,18 @@ fn refused_unchanged(state: &mut ReservationState, request: &EffectRequest, code
 fn partial_shipments_correction_and_discharge_preserve_the_unsatisfied_promise() {
     let config = config();
     let mut state = ReservationState::new(&config, ReservationLimits::default());
+    let effect = DomainEffectKey::new("shipment:A").unwrap();
+    assert!(state.effect_state(&effect).is_none());
     apply(&mut state, &reserve(&config, "shipment:A", amounts(60, 45, 8)));
     balance(&state, "stock", 100, 60, 40);
     apply(&mut state, &fulfil(&config, "ticket:1", amounts(20, 15, 2)));
     balance(&state, "stock", 80, 40, 40);
+    let partial = state.effect_state(&effect).unwrap();
+    assert_eq!(partial.reservation_transition.as_str(), "lease:shipment:A");
+    assert_eq!(partial.reserved_at, PosixNanos(20));
+    assert_eq!(partial.remaining, &amounts(40, 30, 6));
+    assert_eq!(partial.released, &amounts(0, 0, 0));
+    assert_eq!(partial.tickets.len(), 1);
     apply(&mut state, &fulfil(&config, "ticket:2", amounts(40, 30, 6)));
     balance(&state, "stock", 40, 0, 40);
     let correction = correct(&config, "ticket:2", "ticket:2@2", "ticket:2", amounts(35, 25, 5));
@@ -147,7 +155,6 @@ fn partial_shipments_correction_and_discharge_preserve_the_unsatisfied_promise()
     balance(&state, "stock", 45, 5, 40);
     balance(&state, "slots", 40, 5, 35);
     balance(&state, "headroom", 5, 1, 4);
-    let effect = DomainEffectKey::new("shipment:A").unwrap();
     assert_eq!(state.outstanding(&effect, "stock"), Some(5));
     assert_eq!(state.ticket(&effect, &EffectTransitionKey::new("ticket:2").unwrap())
         .unwrap().revision().as_str(), "ticket:2@2");
@@ -157,6 +164,25 @@ fn partial_shipments_correction_and_discharge_preserve_the_unsatisfied_promise()
     balance(&state, "headroom", 5, 0, 5);
     assert_eq!(state.ticket_count(), 2);
     assert_eq!(state.reservation_count(), 1);
+    // A receipt for the original reservation can expose the current ticket
+    // revision and discharged remainder without presenting the old amounts as live.
+    assert_eq!(
+        serde_json::to_value(state.effect_state(&effect).unwrap()).unwrap(),
+        serde_json::json!({
+            "effect":"shipment:A", "reservation_transition":"lease:shipment:A", "reserved_at":"20",
+            "remaining":{"stock":"0","slots":"0","headroom":"0"},
+            "released":{"stock":"5","slots":"5","headroom":"1"},
+            "tickets":{
+                "ticket:1":{"revision":"ticket:1","at":"20",
+                    "amounts":{"stock":"20","slots":"15","headroom":"2"}},
+                "ticket:2":{"revision":"ticket:2@2","at":"20",
+                    "amounts":{"stock":"35","slots":"25","headroom":"5"}}
+            }
+        }),
+    );
+    assert!(
+        state.effect_state(&DomainEffectKey::new("shipment:unseen").unwrap()).is_none()
+    );
 }
 
 #[test]

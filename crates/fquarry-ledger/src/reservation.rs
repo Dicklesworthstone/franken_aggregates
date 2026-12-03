@@ -366,7 +366,7 @@ pub struct ResourceBalance {
     pub free: u128,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TicketState {
     revision: EffectTransitionKey,
     at: PosixNanos,
@@ -378,9 +378,29 @@ impl TicketState {
         &self.revision
     }
 
+    /// Modeled event time of the ticket's current revision.
+    pub fn at(&self) -> PosixNanos {
+        self.at
+    }
+
     pub fn amounts(&self) -> &ResourceAmounts {
         &self.amounts
     }
+}
+
+/// Current resource state for one admitted business effect at the replayed head.
+///
+/// Ticket keys are original fulfilment transitions; each value names its current
+/// revision, revision time and replacement amounts. All amounts use the resource
+/// configuration's integer quanta. This view grants no authority for another action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReservationEffectState<'a> {
+    pub effect: &'a DomainEffectKey,
+    pub reservation_transition: &'a EffectTransitionKey,
+    pub reserved_at: PosixNanos,
+    pub remaining: &'a ResourceAmounts,
+    pub released: &'a ResourceAmounts,
+    pub tickets: &'a BTreeMap<EffectTransitionKey, TicketState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -427,6 +447,21 @@ impl ReservationState {
 
     pub fn ticket(&self, effect: &DomainEffectKey, ticket: &EffectTransitionKey) -> Option<&TicketState> {
         self.reservations.get(effect)?.tickets.get(ticket)
+    }
+
+    /// Inspect an existing reservation without creating one or changing balances.
+    /// Completed effects remain visible because their tickets and releases are
+    /// still authoritative; a never-admitted effect returns `None`.
+    pub fn effect_state(&self, effect: &DomainEffectKey) -> Option<ReservationEffectState<'_>> {
+        let (effect, reservation) = self.reservations.get_key_value(effect)?;
+        Some(ReservationEffectState {
+            effect,
+            reservation_transition: &reservation.transition,
+            reserved_at: reservation.at,
+            remaining: &reservation.remaining,
+            released: &reservation.released,
+            tickets: &reservation.tickets,
+        })
     }
 
     pub fn reservation_count(&self) -> usize {

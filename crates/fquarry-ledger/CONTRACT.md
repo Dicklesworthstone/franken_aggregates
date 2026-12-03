@@ -369,6 +369,14 @@ unchanged. The state retains completed reservations and ticket revisions and has
 explicit reservation/ticket budgets. A new transition ID cannot reopen an
 already reserved business effect.
 
+`ReservationState::effect_state` exposes a borrowed, serializable view of one admitted
+reservation at the replayed head. It includes the original reservation transition and instant,
+remaining and released amounts in the configuration's quanta, and every original fulfilment
+ticket with its current revision, revision instant and replacement amounts. Unknown effects
+return `None`; completed reservations retain their tickets and release history. The view
+provides no mutation handle and grants no authority to submit the next transition. A caller
+serving an older receipt must label this projection with the head used for the replay.
+
 A correction adjusts only the net debit and restores the corresponding promise:
 reserve 60 of 100 dry st, ship 20 then 40, and correct the second ticket to 35.
 The physical/reserved/free triples are 100/60/40, 80/40/40, 40/0/40 and 45/5/40.
