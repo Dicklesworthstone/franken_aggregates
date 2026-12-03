@@ -14,8 +14,8 @@ use std::io::Read;
 
 use fquarry_wire::canonical::DecodeBudget;
 use fquarry_wire::envelope::{
-    DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode,
-    LicenceTierWire, NextAction, RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
+    DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire,
+    NextAction, RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
 };
 use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::{WireDigest, WireError, WorldRef};
@@ -33,13 +33,26 @@ fn build_digest() -> WireDigest {
 
 fn base(verb: &str) -> Envelope<Value> {
     Envelope {
-        schema: ENVELOPE_SCHEMA_V1.into(), verb: verb.into(),
-        world: WorldRef::Replay, status: Status::Ok, exit: ExitCode::Ok,
-        as_of: EvidenceCutView::unavailable(), build: build_digest(), mandate: None,
-        data: None, claims: Vec::new(), effect: None, refusal: None, warnings: Vec::new(),
-        certificate: None, receipts: Vec::new(), notices: Vec::new(),
+        schema: ENVELOPE_SCHEMA_V1.into(),
+        verb: verb.into(),
+        world: WorldRef::Replay,
+        status: Status::Ok,
+        exit: ExitCode::Ok,
+        as_of: EvidenceCutView::unavailable(),
+        build: build_digest(),
+        mandate: None,
+        data: None,
+        claims: Vec::new(),
+        effect: None,
+        refusal: None,
+        warnings: Vec::new(),
+        certificate: None,
+        receipts: Vec::new(),
+        notices: Vec::new(),
         licence_ceiling: LicenceTierWire::T3IsolatedOrFactsOnly,
-        synthetic: false, next_actions: Vec::new(), flags: NoClaimFlags::FALSE,
+        synthetic: false,
+        next_actions: Vec::new(),
+        flags: NoClaimFlags::FALSE,
     }
 }
 
@@ -69,29 +82,59 @@ fn failure(verb: &str, error: QueryError) -> Envelope<Value> {
     let (code, exit, message) = if error.exit == 9 && !matches!(verb, "intake" | "action status") {
         // Ordinary reads own no effect identity. Runtime routes retain exit 9
         // and recovery on the exact original cell and occurrence.
-        ("FQUARRY-REF-238", ExitCode::Degraded, "the requested read cut is unavailable".to_owned())
+        (
+            "FQUARRY-REF-238",
+            ExitCode::Degraded,
+            "the requested read cut is unavailable".to_owned(),
+        )
     } else {
-        (error.code, ExitCode::from_u8(error.exit).unwrap_or(ExitCode::VerificationFailure), error.message)
+        (
+            error.code,
+            ExitCode::from_u8(error.exit).unwrap_or(ExitCode::VerificationFailure),
+            error.message,
+        )
     };
     envelope.exit = exit;
     envelope.status = status(exit);
-    let document = catalog::refusals().ok().and_then(|rows| rows.get(code).cloned());
-    let kind = document.as_ref().map(|row| row.kind).unwrap_or(RefusalKind::WireValidation);
-    let retry = document.as_ref().map(|row| row.retry).unwrap_or(RetryClass::NeverBlindRetry);
+    let registered = fquarry_core::refusal::RefusalCode::from_code_str(code);
+    let kind = registered.map_or(RefusalKind::WireValidation, |r| r.kind());
+    let retry = registered.map_or(RetryClass::NeverBlindRetry, |r| r.retry());
+    let docs = registered.map_or_else(
+        || format!("fquarry robot-docs refusal {code}"),
+        |r| r.docs().to_string(),
+    );
     envelope.refusal = Some(RefusalView {
-        code: code.into(), kind, why: message.chars().take(512).collect(),
-        evidence: Vec::new(), scope: "local-read".into(), reason: code.into(),
-        retry, hint: None, docs: format!("fquarry robot-docs refusal {code}"),
+        code: code.into(),
+        kind,
+        why: message.chars().take(512).collect(),
+        evidence: Vec::new(),
+        scope: "local-read".into(),
+        reason: code.into(),
+        retry,
+        hint: None,
+        docs,
     });
-    envelope.next_actions.push(tour_action());
+    if code == parser::CLI_USAGE.code {
+        envelope.next_actions.push(tour_action());
+    } else if let Some(refusal_code) = registered {
+        envelope
+            .next_actions
+            .push(fquarry_core::refusal::robot_docs_next_action(refusal_code));
+    } else {
+        envelope.next_actions.push(tour_action());
+    }
     envelope
 }
 
 pub fn encoding_failure() -> Envelope<Value> {
-    failure("render", QueryError {
-        code: "FQUARRY-REF-491", exit: 8,
-        message: "response exceeds the wire contract or output budget".into(),
-    })
+    failure(
+        "render",
+        QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: "response exceeds the wire contract or output budget".into(),
+        },
+    )
 }
 
 /// A lost response after a durable intake disposition retains its recovery identity.
@@ -99,8 +142,10 @@ pub fn response_failure_exit(envelope: &Envelope<Value>) -> ExitCode {
     if envelope.exit == ExitCode::DurableOutcomeUnknown
         || (envelope.verb == "intake"
             && envelope.data.as_ref().is_some_and(|data| {
-                matches!(envelope.status, Status::CommittedSim | Status::ConflictOrStale)
-                    || data.get("recovery").is_some()
+                matches!(
+                    envelope.status,
+                    Status::CommittedSim | Status::ConflictOrStale
+                ) || data.get("recovery").is_some()
             }))
     {
         ExitCode::DurableOutcomeUnknown
@@ -113,10 +158,16 @@ pub fn encoding_failure_for(envelope: &Envelope<Value>) -> Envelope<Value> {
     if response_failure_exit(envelope) != ExitCode::DurableOutcomeUnknown {
         return encoding_failure();
     }
-    let mut failure = failure(&envelope.verb, QueryError {
-        code: "FQUARRY-REF-310", exit: 9,
-        message: "the durable disposition could not be delivered; query the original occurrence".into(),
-    });
+    let mut failure = failure(
+        &envelope.verb,
+        QueryError {
+            code: "FQUARRY-REF-310",
+            exit: 9,
+            message:
+                "the durable disposition could not be delivered; query the original occurrence"
+                    .into(),
+        },
+    );
     failure.world = envelope.world;
     failure.synthetic = envelope.synthetic;
     failure.next_actions = envelope.next_actions.clone();
@@ -124,25 +175,35 @@ pub fn encoding_failure_for(envelope: &Envelope<Value>) -> Envelope<Value> {
 }
 
 pub fn usage(message: &str) -> Envelope<Value> {
-    failure("usage", QueryError {
-        code: parser::CLI_USAGE.code, exit: parser::CLI_USAGE.exit, message: message.into(),
-    })
+    failure(
+        "usage",
+        QueryError {
+            code: parser::CLI_USAGE.code,
+            exit: parser::CLI_USAGE.exit,
+            message: message.into(),
+        },
+    )
 }
 
 fn metadata(data: Value) -> QueryOutput {
     QueryOutput {
-        data, world: WorldRef::Replay, synthetic: false, as_of: None, warnings: Vec::new(),
+        data,
+        world: WorldRef::Replay,
+        synthetic: false,
+        as_of: None,
+        warnings: Vec::new(),
     }
 }
 
 fn declared_input_context(command: &ParsedCommand, bytes: &[u8]) -> Option<(WorldRef, bool)> {
-    let (value, _): (Value, _) = fquarry_wire::canonical::from_strict_json(
-        bytes, queries::QUERY_BUDGET,
-    ).ok()?;
+    let (value, _): (Value, _) =
+        fquarry_wire::canonical::from_strict_json(bytes, queries::QUERY_BUDGET).ok()?;
     let synthetic = value.get("synthetic")?.as_bool()?;
     let world = if command.path.starts_with("ledger ") {
-        let _: fquarry_core::ids::SimRunId = serde_json::from_value(value.get("run")?.clone()).ok()?;
-        let _: fquarry_core::ids::SimWorldId = serde_json::from_value(value.get("world")?.clone()).ok()?;
+        let _: fquarry_core::ids::SimRunId =
+            serde_json::from_value(value.get("run")?.clone()).ok()?;
+        let _: fquarry_core::ids::SimWorldId =
+            serde_json::from_value(value.get("world")?.clone()).ok()?;
         return Some((WorldRef::Sim, synthetic));
     } else if command.path.starts_with("claim ") {
         value.get("cut")?.get("fields")?.get("world")?
@@ -156,15 +217,20 @@ fn declared_input_context(command: &ParsedCommand, bytes: &[u8]) -> Option<(Worl
 }
 
 fn local_input(
-    command: &ParsedCommand, provenance: &mut Option<(WorldRef, bool)>,
+    command: &ParsedCommand,
+    provenance: &mut Option<(WorldRef, bool)>,
 ) -> Result<Vec<u8>, QueryError> {
     let path = command.options.get("input").ok_or_else(|| QueryError {
         code: "FQUARRY-REF-533", exit: 4,
         message: "stored-reference resolution is unavailable; use --input with the documented local JSON contract".into(),
     })?;
-    if ["ref", "claim", "head", "receipt"].iter().any(|name| command.options.contains_key(*name)) {
+    if ["ref", "claim", "head", "receipt"]
+        .iter()
+        .any(|name| command.options.contains_key(*name))
+    {
         return Err(QueryError {
-            code: "FQUARRY-REF-492", exit: 2,
+            code: "FQUARRY-REF-492",
+            exit: 2,
             message: "a local input cannot be combined with a stored reference selector".into(),
         });
     }
@@ -175,41 +241,61 @@ fn local_input(
 
 fn read_local_bytes(path: &str) -> Result<Vec<u8>, QueryError> {
     let io_error = |_: std::io::Error| QueryError {
-        code: "FQUARRY-REF-235", exit: 5, message: "local input could not be read".into(),
+        code: "FQUARRY-REF-235",
+        exit: 5,
+        message: "local input could not be read".into(),
     };
     let mut bytes = Vec::new();
     if path == "-" {
-        std::io::stdin().lock().take((MAX_INPUT_BYTES + 1) as u64)
-            .read_to_end(&mut bytes).map_err(io_error)?;
+        std::io::stdin()
+            .lock()
+            .take((MAX_INPUT_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
     } else {
         let metadata = std::fs::metadata(path).map_err(io_error)?;
         if !metadata.is_file() {
-            return Err(QueryError { code: "FQUARRY-REF-235", exit: 5,
-                message: "local input must be a regular file".into() });
+            return Err(QueryError {
+                code: "FQUARRY-REF-235",
+                exit: 5,
+                message: "local input must be a regular file".into(),
+            });
         }
         let file = File::open(path).map_err(io_error)?;
         if !file.metadata().map_err(io_error)?.is_file() {
-            return Err(QueryError { code: "FQUARRY-REF-235", exit: 5,
-                message: "local input changed file type".into() });
+            return Err(QueryError {
+                code: "FQUARRY-REF-235",
+                exit: 5,
+                message: "local input changed file type".into(),
+            });
         }
-        file.take((MAX_INPUT_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
+        file.take((MAX_INPUT_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
     }
     if bytes.len() > MAX_INPUT_BYTES {
-        return Err(QueryError { code: "FQUARRY-REF-236", exit: 8,
-            message: "local input exceeds its 512 KiB budget".into() });
+        return Err(QueryError {
+            code: "FQUARRY-REF-236",
+            exit: 8,
+            message: "local input exceeds its 512 KiB budget".into(),
+        });
     }
     Ok(bytes)
 }
 
 fn unavailable() -> QueryError {
     QueryError {
-        code: "FQUARRY-REF-533", exit: 4,
-        message: "this route is registered at M0 but its integration is unavailable in this build".into(),
+        code: "FQUARRY-REF-533",
+        exit: 4,
+        message: "this route is registered at M0 but its integration is unavailable in this build"
+            .into(),
     }
 }
 
 fn execute(
-    registry: &Registry, command: &ParsedCommand, provenance: &mut Option<(WorldRef, bool)>,
+    registry: &Registry,
+    command: &ParsedCommand,
+    provenance: &mut Option<(WorldRef, bool)>,
 ) -> Result<QueryOutput, QueryError> {
     let row = registry.find(&command.id).ok_or_else(unavailable)?;
     if command.flags.contains("help") {
@@ -260,22 +346,35 @@ fn execute(
         }))),
         "robot-docs verb" => {
             let path = command.positional.join(" ");
-            let verb = registry.verbs().iter()
+            let verb = registry
+                .verbs()
+                .iter()
                 .find(|verb| verb.path == path || verb.aliases.contains(&path))
-                .ok_or_else(|| QueryError { code:"FQUARRY-REF-492",exit:2,
-                    message:"command is absent from the active executable registry".into() })?;
+                .ok_or_else(|| QueryError {
+                    code: "FQUARRY-REF-492",
+                    exit: 2,
+                    message: "command is absent from the active executable registry".into(),
+                })?;
             Ok(metadata(json!({"verb":verb,"registry":registry.digest()})))
         }
         "robot-docs refusal" => {
             let code = command.positional.first().ok_or_else(unavailable)?;
             let rows = catalog::refusals().map_err(|message| QueryError {
-                code:"FQUARRY-REF-534",exit:8,message,
+                code: "FQUARRY-REF-534",
+                exit: 8,
+                message,
             })?;
             let row = rows.get(code).ok_or_else(|| QueryError {
-                code:"FQUARRY-REF-492",exit:2,message:"unknown refusal code".into(),
+                code: "FQUARRY-REF-492",
+                exit: 2,
+                message: "unknown refusal code".into(),
             })?;
-            Ok(metadata(json!({"refusal":row,"recovery_scope":"documentation-only",
-                "next_action":tour_action()})))
+            Ok(metadata(json!({
+                "refusal": row,
+                "registry_digest": catalog::refusal_registry_digest(),
+                "recovery_scope": "documentation-only",
+                "next_action": tour_action()
+            })))
         }
         "robot-docs schemas" => Ok(metadata(json!({
             "envelope":ENVELOPE_SCHEMA_V1, "argv":registry.verbs(),
@@ -302,7 +401,9 @@ fn execute(
         }
         "time cut" => basis::explain_time(&local_input(command, provenance)?),
         "forecast lanes" => {
-            let mut output = metadata(catalog::forecast_lanes(command.flags.contains("show-power"))?);
+            let mut output = metadata(catalog::forecast_lanes(
+                command.flags.contains("show-power"),
+            )?);
             output.world = WorldRef::Reality;
             Ok(output)
         }
@@ -313,10 +414,12 @@ fn execute(
         path if path.starts_with("claim ") => {
             queries::query_claim(path, &local_input(command, provenance)?)
         }
-        path if path.starts_with("ledger ") => {
-            queries::query_ledger(path, &local_input(command, provenance)?,
-                command.flags.contains("require-current"), command.flags.contains("historical"))
-        }
+        path if path.starts_with("ledger ") => queries::query_ledger(
+            path,
+            &local_input(command, provenance)?,
+            command.flags.contains("require-current"),
+            command.flags.contains("historical"),
+        ),
         _ => Err(unavailable()),
     }
 }
@@ -324,9 +427,16 @@ fn execute(
 pub fn run(args: &[String]) -> Envelope<Value> {
     let registry = match Registry::embedded() {
         Ok(registry) => registry,
-        Err(message) => return failure("registry", QueryError {
-            code:"FQUARRY-REF-534", exit:8, message,
-        }),
+        Err(message) => {
+            return failure(
+                "registry",
+                QueryError {
+                    code: "FQUARRY-REF-534",
+                    exit: 8,
+                    message,
+                },
+            );
+        }
     };
     let command = match registry.parse(args) {
         Ok(command) => command,
@@ -354,10 +464,20 @@ pub fn run(args: &[String]) -> Envelope<Value> {
             if !envelope.warnings.is_empty() {
                 envelope.status = Status::Degraded;
                 envelope.exit = ExitCode::Degraded;
-                if let Some(reason) = envelope.warnings.iter().find(|reason| reason.code == "FQUARRY-REF-238") {
-                    envelope.refusal = failure(&command.path, QueryError {
-                        code: "FQUARRY-REF-238", exit: 4, message: reason.summary.clone(),
-                    }).refusal;
+                if let Some(reason) = envelope
+                    .warnings
+                    .iter()
+                    .find(|reason| reason.code == "FQUARRY-REF-238")
+                {
+                    envelope.refusal = failure(
+                        &command.path,
+                        QueryError {
+                            code: "FQUARRY-REF-238",
+                            exit: 4,
+                            message: reason.summary.clone(),
+                        },
+                    )
+                    .refusal;
                 }
             }
             envelope
@@ -390,5 +510,10 @@ fn checked_next_actions(registry: &Registry, mut envelope: Envelope<Value>) -> E
 }
 
 pub fn encode(envelope: &Envelope<Value>) -> Result<Vec<u8>, WireError> {
-    envelope.to_canonical_jcs_bytes(DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 48, 32768))
+    envelope.to_canonical_jcs_bytes(DecodeBudget::new(
+        2 * 1024 * 1024,
+        4 * 1024 * 1024,
+        48,
+        32768,
+    ))
 }

@@ -4,6 +4,8 @@
 //! qualified StorageDurabilityProfile. Receipt access and business admission
 //! remain caller-owned. No real-world actuator or FA posting is available here.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -11,7 +13,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+#[cfg(unix)]
+type CellLockKey = (u64, u64);
+#[cfg(not(unix))]
+type CellLockKey = PathBuf;
+
+thread_local! {
+    /// Tracks permanent cell lock inodes currently held by this thread so
+    /// re-entrant lock acquisition inside an admission or recovery callback
+    /// fails closed (`FQUARRY-REF-235`, exit 5) instead of self-deadlocking.
+    static HELD_CELL_LOCKS: RefCell<BTreeSet<CellLockKey>> = const { RefCell::new(BTreeSet::new()) };
+}
 
 use fquarry_core::contract::authority::AuthorityError;
 use fquarry_core::contract::obligation::ObligationError;
@@ -496,60 +510,75 @@ impl Cell {
         } else {
             None
         };
+        let verified = self.journal.verify(&self.context, actual.as_ref())?;
+        check_epoch(&verified, epoch)?;
         let (selection, occurrence) = match &marker {
             None => (RecoverySelection::NoPending, None),
             Some(marker) => {
                 let (old, candidate, expected_epoch) = marker.validate()?;
-                if epoch != expected_epoch {
-                    return Err(
-                        CasError::Integrity("recovery writer epoch differs from fence").into(),
-                    );
+                if epoch < expected_epoch {
+                    return Err(CasError::Integrity("recovery writer epoch exceeds fence").into());
                 }
-                if actual == old {
-                    (RecoverySelection::OldHead, Some(marker.occurrence.clone()))
-                } else if actual.as_ref() == Some(&candidate) {
+                let expected_parent = old.as_ref().map_or(ExpectedParent::Genesis, |tip| {
+                    ExpectedParent::Head(tip.digest().clone())
+                });
+                let candidate_matches_on_chain = usize::try_from(candidate.sequence())
+                    .ok()
+                    .and_then(|idx| verified.entries().get(idx))
+                    .is_some_and(|entry| {
+                        &entry.recorded_at().frame == candidate.digest()
+                            && entry.recorded_at().sequence == candidate.sequence()
+                            && entry.frame().previous == expected_parent
+                            && entry.request().identity().occurrence == marker.occurrence
+                            && entry.frame().epoch.value() == u128::from(expected_epoch)
+                    });
+                if epoch == expected_epoch {
+                    if actual == old {
+                        if verified.effect_index().lookup(&marker.occurrence).is_some() {
+                            return Err(CasError::Integrity(
+                                "recovery occurrence already exists in the old head",
+                            )
+                            .into());
+                        }
+                        (RecoverySelection::OldHead, Some(marker.occurrence.clone()))
+                    } else if actual.as_ref() == Some(&candidate) {
+                        if !candidate_matches_on_chain {
+                            return Err(CasError::Integrity(
+                                "recovery candidate does not bind its prior head and occurrence",
+                            )
+                            .into());
+                        }
+                        (
+                            RecoverySelection::CandidateHead,
+                            Some(marker.occurrence.clone()),
+                        )
+                    } else {
+                        return Err(CasError::Integrity(
+                            "active head is neither recovery endpoint",
+                        )
+                        .into());
+                    }
+                } else if candidate_matches_on_chain {
+                    // Stale RECOVERY marker reappeared after an unsynced unlink and a later
+                    // writer advanced FENCE; the candidate frame is cryptographically proved
+                    // on the verified chain at its exact sequence, digest, parent, and epoch.
                     (
                         RecoverySelection::CandidateHead,
                         Some(marker.occurrence.clone()),
                     )
+                } else if actual == old
+                    && verified.effect_index().lookup(&marker.occurrence).is_none()
+                {
+                    // Stale RECOVERY marker for a prior OldHead outcome reappeared after FENCE
+                    // advanced without any subsequent appends.
+                    (RecoverySelection::OldHead, Some(marker.occurrence.clone()))
                 } else {
                     return Err(
-                        CasError::Integrity("active head is neither recovery endpoint").into(),
+                        CasError::Integrity("recovery writer epoch differs from fence").into(),
                     );
                 }
             }
         };
-        let verified = self.journal.verify(&self.context, actual.as_ref())?;
-        check_epoch(&verified, epoch)?;
-        if let Some(marker) = &marker
-            && selection == RecoverySelection::OldHead
-            && verified.effect_index().lookup(&marker.occurrence).is_some()
-        {
-            return Err(
-                CasError::Integrity("recovery occurrence already exists in the old head").into(),
-            );
-        }
-        if let Some(marker) = &marker
-            && selection == RecoverySelection::CandidateHead
-        {
-            let (old, _, marker_epoch) = marker.validate()?;
-            let last = verified
-                .entries()
-                .last()
-                .ok_or(CasError::Integrity("recovery candidate has no record"))?;
-            let expected_parent = old.as_ref().map_or(ExpectedParent::Genesis, |tip| {
-                ExpectedParent::Head(tip.digest().clone())
-            });
-            if last.frame().previous != expected_parent
-                || last.request().identity().occurrence != marker.occurrence
-                || last.frame().epoch.value() != u128::from(marker_epoch)
-            {
-                return Err(CasError::Integrity(
-                    "recovery candidate does not bind its prior head and occurrence",
-                )
-                .into());
-            }
-        }
         guard(&verified)?;
         if let (Some(expected), Some(pending)) = (expected_occurrence, occurrence.as_ref())
             && expected != pending
@@ -630,20 +659,45 @@ impl Cell {
             .write(exclusive)
             .open(path)
             .map_err(|e| CasError::io("open permanent cell lock", e))?;
-        if !file
+        let metadata = file
             .metadata()
-            .map_err(|e| CasError::io("inspect cell lock", e))?
-            .is_file()
-        {
+            .map_err(|e| CasError::io("inspect cell lock", e))?;
+        if !metadata.is_file() {
             return Err(CasError::Integrity("cell lock is not a regular file"));
         }
-        if exclusive {
+        #[cfg(unix)]
+        let (lock_key, inserted) = {
+            let key: CellLockKey = (metadata.dev(), metadata.ino());
+            let inserted = HELD_CELL_LOCKS.with(|held| held.borrow_mut().insert(key));
+            (key, inserted)
+        };
+        #[cfg(not(unix))]
+        let (lock_key, inserted) = {
+            let key: CellLockKey =
+                fs::canonicalize(&path).map_err(|e| CasError::io("canonicalize cell lock", e))?;
+            let inserted = HELD_CELL_LOCKS.with(|held| held.borrow_mut().insert(key.clone()));
+            (key, inserted)
+        };
+        if !inserted {
+            return Err(CasError::InvalidConfiguration(
+                "re-entrant cell lock acquisition on the same thread",
+            ));
+        }
+        let lock_result = if exclusive {
             file.lock()
         } else {
             file.lock_shared()
+        };
+        if let Err(e) = lock_result {
+            HELD_CELL_LOCKS.with(|held| {
+                held.borrow_mut().remove(&lock_key);
+            });
+            return Err(CasError::io("acquire cell lock", e));
         }
-        .map_err(|e| CasError::io("acquire cell lock", e))?;
-        Ok(CellLock { _file: file })
+        Ok(CellLock {
+            _file: file,
+            key: lock_key,
+        })
     }
 
     fn active_locked(&self) -> Result<(Option<JournalTip>, u64, VerifiedJournal), CellError> {
@@ -725,6 +779,15 @@ impl Cell {
 /// pathname is never removed or replaced, including when a process is interrupted.
 struct CellLock {
     _file: File,
+    key: CellLockKey,
+}
+
+impl Drop for CellLock {
+    fn drop(&mut self) {
+        HELD_CELL_LOCKS.with(|held| {
+            held.borrow_mut().remove(&self.key);
+        });
+    }
 }
 
 #[derive(Debug)]
@@ -1672,5 +1735,76 @@ mod tests {
             }
             assert_eq!(cell.read().unwrap_err().code(), "FQUARRY-REF-232");
         }
+    }
+
+    #[test]
+    fn reentrant_cell_lock_fails_closed_instead_of_deadlocking() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let cell_for_cb =
+            Cell::open_existing(cell.root.clone(), context(), JournalLimits::default()).unwrap();
+        let mut writer = cell.claim_writer().unwrap();
+        let mut callback_ran = false;
+        let outcome = writer
+            .commit(None, &request("attempt-reentrant"), |_, _| {
+                callback_ran = true;
+                let err = cell_for_cb.read().unwrap_err();
+                assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-235", 5));
+                Ok(FrameDisposition::Refused)
+            })
+            .unwrap();
+        assert!(callback_ran);
+        assert_eq!(outcome.result.disposition, FrameDisposition::Refused);
+        // Lock must have been released cleanly so subsequent operations succeed.
+        assert_eq!(cell.read().unwrap().entries().len(), 1);
+    }
+
+    #[test]
+    fn reappearing_recovery_marker_after_fence_advance_recovers_when_candidate_is_on_chain() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let mut writer1 = cell.claim_writer().unwrap();
+        writer1.fault = Some(FaultPoint::AfterHeadReplace);
+        assert_eq!(
+            writer1
+                .commit(None, &request("attempt-1"), admit)
+                .unwrap_err()
+                .exit_code(),
+            9
+        );
+        // Save the valid epoch-1 RECOVERY marker as if a crash re-exposed it after unlink.
+        let saved_marker = fs::read(cell.path("RECOVERY")).unwrap();
+        let rec1 = cell.recover().unwrap();
+        assert_eq!(rec1.selection, RecoverySelection::CandidateHead);
+        let tip1 = rec1.tip.unwrap();
+        // A later writer advances FENCE to epoch 2 and commits a second transition.
+        let mut writer2 = cell.claim_writer().unwrap();
+        let mut req2_id = request("attempt-2").identity().clone();
+        req2_id.effect = fquarry_core::ids::DomainEffectKey::new("effect-2").unwrap();
+        req2_id.transition = fquarry_core::ids::EffectTransitionKey::new("transition-2").unwrap();
+        let req2 = EffectRequest::new(
+            req2_id,
+            br#"{"quantity":"10","unit":"dry-short-ton"}"#,
+            DecodeBudget::standard(),
+        )
+        .unwrap();
+        let committed2 = writer2.commit(Some(&tip1), &req2, admit).unwrap();
+        // Crash re-exposes the stale epoch-1 RECOVERY marker while FENCE=2 and HEAD=tip2.
+        fs::write(cell.path("RECOVERY"), &saved_marker).unwrap();
+        let rec2 = cell.recover().unwrap();
+        assert_eq!(rec2.selection, RecoverySelection::CandidateHead);
+        assert_eq!(rec2.tip, Some(committed2.tip));
+        assert_eq!(cell.read().unwrap().entries().len(), 2);
+
+        // Negative control: a marker whose epoch EXCEEDS the fence MUST still fail closed (REF-232, exit 8).
+        let mut future_marker: RecoveryDisk = serde_json::from_slice(&saved_marker).unwrap();
+        future_marker.epoch = ExactU128(99);
+        fs::write(
+            cell.path("RECOVERY"),
+            encode_control(&future_marker).unwrap(),
+        )
+        .unwrap();
+        let err = cell.recover().unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-232", 8));
     }
 }

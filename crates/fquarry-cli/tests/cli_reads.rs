@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 
 use fquarry_core::ids::{SimRunId, SimWorldId, SiteCalendarId, WitnessRef, WorldRef};
 use fquarry_core::time::{
-    AvailabilityBound, CutCompleteness, EvidenceCutFields, HalfOpenInterval,
-    JournalPosition, TemporalStamp,
+    AvailabilityBound, CutCompleteness, EvidenceCutFields, HalfOpenInterval, JournalPosition,
+    TemporalStamp,
 };
 use fquarry_core::units::MassBasisPair;
 use fquarry_wire::WireDigest;
@@ -18,17 +18,31 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn decode(output: std::process::Output) -> Envelope<Value> {
-    assert!(output.stderr.is_empty(), "unexpected diagnostics: {:?}", output.stderr);
-    assert_eq!(output.stdout.iter().filter(|byte| **byte == b'\n').count(), 1);
+    assert!(
+        output.stderr.is_empty(),
+        "unexpected diagnostics: {:?}",
+        output.stderr
+    );
+    assert_eq!(
+        output.stdout.iter().filter(|byte| **byte == b'\n').count(),
+        1
+    );
     let (envelope, _) = decode_envelope_strict::<Value>(
-        &output.stdout, DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 48, 32768),
-    ).unwrap();
+        &output.stdout,
+        DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 48, 32768),
+    )
+    .unwrap();
     assert_eq!(output.status.code(), Some(i32::from(envelope.exit.as_u8())));
     envelope
 }
 
 fn invoke(args: &[&str]) -> Envelope<Value> {
-    decode(Command::new(env!("CARGO_BIN_EXE_fquarry")).args(args).output().unwrap())
+    decode(
+        Command::new(env!("CARGO_BIN_EXE_fquarry"))
+            .args(args)
+            .output()
+            .unwrap(),
+    )
 }
 
 fn from_input(route: &[&str], input: &Value) -> Envelope<Value> {
@@ -49,7 +63,10 @@ fn bare_command_and_global_json_use_the_same_truthful_triage() {
     assert_eq!(bare, global);
     assert_eq!(bare.exit.as_u8(), 0);
     assert_eq!(bare.verb, "triage");
-    assert_eq!(bare.as_of, fquarry_wire::envelope::EvidenceCutView::unavailable());
+    assert_eq!(
+        bare.as_of,
+        fquarry_wire::envelope::EvidenceCutView::unavailable()
+    );
     let data = bare.data.unwrap();
     assert_eq!(data["gate_status"], "Pending");
     assert_eq!(data["observation_freshness"], "Unknown");
@@ -70,8 +87,10 @@ fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
         let envelope = invoke(&args);
         assert_eq!(envelope.exit.as_u8(), 2, "{args:?}");
         assert_eq!(envelope.refusal.as_ref().unwrap().code, "FQUARRY-REF-492");
-        assert_eq!(envelope.next_actions[0].argv,
-            ["fquarry", "robot-docs", "tour"]);
+        assert_eq!(
+            envelope.next_actions[0].argv,
+            ["fquarry", "robot-docs", "tour"]
+        );
     }
 }
 
@@ -95,8 +114,10 @@ fn exact_unit_conversion_preserves_the_hand_derived_wet_dry_balance() {
     assert!(envelope.synthetic);
     assert_eq!(envelope.world, fquarry_wire::WorldRef::Sim);
     let data = envelope.data.unwrap();
-    assert_eq!(data["converted"]["quantity"]["amount"],
-        json!({"num":"136077711","den":"6250000"}));
+    assert_eq!(
+        data["converted"]["quantity"]["amount"],
+        json!({"num":"136077711","den":"6250000"})
+    );
     let pair: MassBasisPair = serde_json::from_value(data["mass_pair"].clone()).unwrap();
     assert_eq!(pair.water_amount().num(), 45_359_237);
     assert_eq!(pair.water_amount().den(), 50_000_000);
@@ -152,7 +173,13 @@ fn exact_input_codec_rejects_numeric_mass_duplicate_fields_and_unknown_fields() 
 fn missing_input_has_foundation_exit_and_no_fabricated_cut() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("missing.json");
-    let envelope = invoke(&["unit", "explain", "--input", path.to_str().unwrap(), "--json"]);
+    let envelope = invoke(&[
+        "unit",
+        "explain",
+        "--input",
+        path.to_str().unwrap(),
+        "--json",
+    ]);
     assert_eq!(envelope.exit.as_u8(), 5);
     assert_eq!(envelope.refusal.unwrap().code, "FQUARRY-REF-235");
     assert!(envelope.as_of.committed_head.is_none());
@@ -164,34 +191,56 @@ fn missing_input_has_foundation_exit_and_no_fabricated_cut() {
 fn stdin_is_a_bounded_literal_input_channel() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fquarry"))
         .args(["unit", "explain", "--input", "-", "--json"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().unwrap();
-    child.stdin.take().unwrap()
-        .write_all(&serde_json::to_vec(&fquarry_cli::catalog::unit_example()).unwrap()).unwrap();
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&fquarry_cli::catalog::unit_example()).unwrap())
+        .unwrap();
     assert_eq!(decode(child.wait_with_output().unwrap()).exit.as_u8(), 0);
 }
 
 fn time_input(valid_at: i128, known_at: i128) -> Value {
     let head = WireDigest::parse_hex(&"1".repeat(64)).unwrap();
-    let position = JournalPosition { sequence: ExactU128(0), frame: head.clone() };
+    let position = JournalPosition {
+        sequence: ExactU128(0),
+        frame: head.clone(),
+    };
     serde_json::to_value(fquarry_cli::basis::TimeInput {
-        schema:"fquarry.time-query.v1".into(), synthetic:true,
+        schema: "fquarry.time-query.v1".into(),
+        synthetic: true,
         cut: EvidenceCutFields {
-            world:WorldRef::Sim(SimRunId::new("example-run").unwrap(), SimWorldId::new("example-world").unwrap()),
-            valid_at:PosixNanos(valid_at),
-            known_at:AvailabilityBound::Witnessed { at:PosixNanos(known_at), witness:WitnessRef::new("synthetic-time").unwrap() },
-            recorded_head:head, calendar:SiteCalendarId::new("example-calendar").unwrap(),
-            source_cut:WireDigest::parse_hex(&"2".repeat(64)).unwrap(),
-            completeness:CutCompleteness::Unknown,
+            world: WorldRef::Sim(
+                SimRunId::new("example-run").unwrap(),
+                SimWorldId::new("example-world").unwrap(),
+            ),
+            valid_at: PosixNanos(valid_at),
+            known_at: AvailabilityBound::Witnessed {
+                at: PosixNanos(known_at),
+                witness: WitnessRef::new("synthetic-time").unwrap(),
+            },
+            recorded_head: head,
+            calendar: SiteCalendarId::new("example-calendar").unwrap(),
+            source_cut: WireDigest::parse_hex(&"2".repeat(64)).unwrap(),
+            completeness: CutCompleteness::Unknown,
         },
-        stamp:Some(TemporalStamp {
-            valid:HalfOpenInterval::new(PosixNanos(10),PosixNanos(20)).unwrap(),
-            observed_at:PosixNanos(11),
-            first_available:AvailabilityBound::Witnessed { at:PosixNanos(12), witness:WitnessRef::new("synthetic-availability").unwrap() },
-            recorded_at:position.clone(),
+        stamp: Some(TemporalStamp {
+            valid: HalfOpenInterval::new(PosixNanos(10), PosixNanos(20)).unwrap(),
+            observed_at: PosixNanos(11),
+            first_available: AvailabilityBound::Witnessed {
+                at: PosixNanos(12),
+                witness: WitnessRef::new("synthetic-availability").unwrap(),
+            },
+            recorded_at: position.clone(),
         }),
-        membership:vec![position],
-    }).unwrap()
+        membership: vec![position],
+    })
+    .unwrap()
 }
 
 #[test]
@@ -205,15 +254,19 @@ fn temporal_query_separates_validity_availability_and_recorded_membership() {
     assert_eq!(data["independent_verification"], false);
 
     let expired = from_input(&["time", "cut"], &time_input(20, 16));
-    assert_eq!(expired.data.unwrap()["eligibility"],
-        json!({"Excluded":"OutsideValidInterval"}));
+    assert_eq!(
+        expired.data.unwrap()["eligibility"],
+        json!({"Excluded":"OutsideValidInterval"})
+    );
     let future = from_input(&["time", "cut"], &time_input(15, 11));
-    assert_eq!(future.data.unwrap()["eligibility"],
-        json!({"Excluded":"NotYetAvailable"}));
+    assert_eq!(
+        future.data.unwrap()["eligibility"],
+        json!({"Excluded":"NotYetAvailable"})
+    );
 
-    let mut forked = time_input(15,16);
+    let mut forked = time_input(15, 16);
     forked["membership"][0]["frame"] = json!("3".repeat(64));
-    let refused = from_input(&["time","cut"], &forked);
+    let refused = from_input(&["time", "cut"], &forked);
     assert_ne!(refused.exit.as_u8(), 0);
 }
 
@@ -227,7 +280,7 @@ fn forecast_roster_preserves_all_five_lanes_and_pending_power() {
     let lanes = data["lanes"].as_array().unwrap();
     assert_eq!(lanes.len(), 5);
     for (index, lane) in lanes.iter().enumerate() {
-        assert_eq!(lane["id"], format!("RL-AGG-{:02}", index+1));
+        assert_eq!(lane["id"], format!("RL-AGG-{:02}", index + 1));
         assert_eq!(lane["power"]["status"], "Pending");
         assert!(lane["power"]["effective_sample_size"].is_null());
         assert!(lane["power"]["qualification_receipt"].is_null());
@@ -237,28 +290,58 @@ fn forecast_roster_preserves_all_five_lanes_and_pending_power() {
 #[test]
 fn refusal_catalogue_matches_the_plan_exit_distribution() {
     // Independent Appendix I.3 counts, not regenerated from the candidate rows.
-    let expected = BTreeMap::from([(2,2),(3,35),(4,39),(5,4),(6,15),(7,21),(8,24),(9,3)]);
+    let expected = BTreeMap::from([
+        (2, 2),
+        (3, 35),
+        (4, 39),
+        (5, 4),
+        (6, 15),
+        (7, 21),
+        (8, 24),
+        (9, 3),
+    ]);
     let rows = fquarry_cli::catalog::refusals().unwrap();
-    assert_eq!(rows.len(),143);
+    assert_eq!(rows.len(), 143);
     let mut counts = BTreeMap::new();
     for row in rows.values() {
         *counts.entry(row.exit).or_insert(0) += 1;
     }
-    assert_eq!(counts,expected);
-    let doc = invoke(&["robot-docs","refusal","FQUARRY-REF-492"]);
-    assert_eq!(doc.data.unwrap()["refusal"]["exit"],2);
+    assert_eq!(counts, expected);
+    let doc = invoke(&["robot-docs", "refusal", "FQUARRY-REF-492"]);
+    let doc_data = doc.data.unwrap();
+    assert_eq!(doc_data["refusal"]["exit"], 2);
+    assert_eq!(
+        doc_data["registry_digest"],
+        fquarry_core::refusal::REFUSAL_REGISTRY_CANONICAL_DIGEST
+    );
+    let rider_doc = invoke(&["robot-docs", "refusal", "FQUARRY-REF-269"])
+        .data
+        .unwrap();
+    assert_eq!(rider_doc["refusal"]["remedy_route"], "policy.rider-status");
+    assert_eq!(rider_doc["refusal"]["remedy_min_milestone"], "M0");
+    // Non-usage refusals project the registered robot-docs next action rather than a hardcoded tour.
+    let unavailable = invoke(&["forecast", "due", "--json"]);
+    assert_eq!(
+        unavailable.next_actions[0].argv,
+        ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-533"]
+    );
 }
 
 #[test]
 fn catalogue_tour_commands_parse_and_unavailable_forms_stay_visible() {
     let registry = fquarry_cli::registry::Registry::embedded().unwrap();
-    let tour = invoke(&["robot-docs","tour"]).data.unwrap();
+    let tour = invoke(&["robot-docs", "tour"]).data.unwrap();
     for step in tour["steps"].as_array().unwrap() {
-        let args:Vec<String> = step.as_array().unwrap().iter()
-            .skip(1).map(|arg|arg.as_str().unwrap().to_owned()).collect();
+        let args: Vec<String> = step
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|arg| arg.as_str().unwrap().to_owned())
+            .collect();
         registry.parse(&args).unwrap();
     }
-    let schemas = invoke(&["robot-docs","schemas"]).data.unwrap();
+    let schemas = invoke(&["robot-docs", "schemas"]).data.unwrap();
     let input: fquarry_cli::basis::UnitInput =
         serde_json::from_value(schemas["unit_example"].clone()).unwrap();
     assert!(input.synthetic);
@@ -268,11 +351,29 @@ fn catalogue_tour_commands_parse_and_unavailable_forms_stay_visible() {
 fn local_input_does_not_silently_ignore_external_selectors() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("input.json");
-    fs::write(&path, serde_json::to_vec(&fquarry_cli::catalog::unit_example()).unwrap()).unwrap();
-    let refused = invoke(&["unit", "explain", "--input", path.to_str().unwrap(), "--ref", "different"]);
+    fs::write(
+        &path,
+        serde_json::to_vec(&fquarry_cli::catalog::unit_example()).unwrap(),
+    )
+    .unwrap();
+    let refused = invoke(&[
+        "unit",
+        "explain",
+        "--input",
+        path.to_str().unwrap(),
+        "--ref",
+        "different",
+    ]);
     assert_eq!(refused.exit.as_u8(), 2);
     for selector in ["--head", "--receipt"] {
-        let refused = invoke(&["ledger", "show", "--input", path.to_str().unwrap(), selector, "different"]);
+        let refused = invoke(&[
+            "ledger",
+            "show",
+            "--input",
+            path.to_str().unwrap(),
+            selector,
+            "different",
+        ]);
         assert_eq!(refused.exit.as_u8(), 2, "{selector}");
         assert_eq!(refused.refusal.unwrap().code, "FQUARRY-REF-492");
     }
@@ -280,8 +381,14 @@ fn local_input_does_not_silently_ignore_external_selectors() {
 
 #[test]
 fn explicit_card_and_help_projections_have_real_content() {
-    let result = from_input(&["unit", "explain", "--show-card"], &fquarry_cli::catalog::unit_example());
-    assert_eq!(result.data.unwrap()["conversion_card"]["id"], "example-card");
+    let result = from_input(
+        &["unit", "explain", "--show-card"],
+        &fquarry_cli::catalog::unit_example(),
+    );
+    assert_eq!(
+        result.data.unwrap()["conversion_card"]["id"],
+        "example-card"
+    );
     let catalogue = invoke(&["unit", "explain", "--show-card"]);
     assert!(catalogue.data.unwrap()["conversion_card"].is_null());
     let help = invoke(&["robot-docs", "verb", "--help"]);

@@ -285,7 +285,10 @@ fn validate_scope_packages(scope: &ScopeDocument) -> Result<(), String> {
     let mut names = BTreeSet::new();
     for package in &scope.packages {
         if !valid_id(&package.name)
-            || !matches!(package.closure.as_str(), "main" | "ingest" | "mcp" | "oracle")
+            || !matches!(
+                package.closure.as_str(),
+                "main" | "ingest" | "mcp" | "oracle"
+            )
             || package.owner.trim().is_empty()
             || package.consumer.trim().is_empty()
             || package.required_evidence.trim().is_empty()
@@ -306,7 +309,10 @@ fn validate_scope_packages(scope: &ScopeDocument) -> Result<(), String> {
 fn validate_verb(row: &mut VerbSpec) -> Result<(), String> {
     if !valid_id(&row.id)
         || !valid_path(&row.path)
-        || !matches!(row.binary.as_str(), "fquarry" | "fquarry-verify" | "fquarry-mirror")
+        || !matches!(
+            row.binary.as_str(),
+            "fquarry" | "fquarry-verify" | "fquarry-mirror"
+        )
         || row.owner.trim().is_empty()
         || row.proof.trim().is_empty()
         || row.summary.trim().is_empty()
@@ -316,7 +322,10 @@ fn validate_verb(row: &mut VerbSpec) -> Result<(), String> {
         return Err(format!("invalid verb metadata for '{}'", row.id));
     }
     if row.worlds.is_empty()
-        || row.worlds.iter().any(|w| !matches!(w.as_str(), "Sim" | "Replay" | "Shadow" | "Reality"))
+        || row
+            .worlds
+            .iter()
+            .any(|w| !matches!(w.as_str(), "Sim" | "Replay" | "Shadow" | "Reality"))
         || row.worlds.iter().collect::<BTreeSet<_>>().len() != row.worlds.len()
         || row.aliases.iter().any(|a| !valid_path(a))
     {
@@ -339,7 +348,10 @@ fn validate_verb(row: &mut VerbSpec) -> Result<(), String> {
         }
         if let Some(values) = &mut option.values {
             let mut seen = BTreeSet::new();
-            if values.iter().any(|v| v.value.is_empty() || !seen.insert(v.value.clone())) {
+            if values
+                .iter()
+                .any(|v| v.value.is_empty() || !seen.insert(v.value.clone()))
+            {
                 return Err("invalid or duplicate option value".into());
             }
             values.sort_by(|a, b| a.value.cmp(&b.value));

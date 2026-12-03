@@ -46,7 +46,7 @@ if [[ -n "${XTASK_BIN:-}" ]]; then
   XTASK_EXE="$(resolve_bin "$XTASK_BIN")"
 else
   TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-  env RCH_CARGO_WRAPPER_BYPASS=1 cargo build --quiet -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p xtask
+  cargo build --quiet -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p xtask
   XTASK_EXE="${TARGET_DIR}/debug/xtask"
 fi
 if [[ ! -x "$XTASK_EXE" ]]; then
@@ -54,6 +54,7 @@ if [[ ! -x "$XTASK_EXE" ]]; then
   exit 5
 fi
 XTASK_CMD=("$XTASK_EXE")
+BIN_DIR="${BD007_BIN_DIR:-$(cd "$(dirname "$XTASK_EXE")" && pwd)}"
 
 # Keep temporary staging strictly outside $REPO_ROOT to avoid dirtying source-tree hashing or rch syncs.
 WORKDIR_BASE="${CARGO_TARGET_TMPDIR:-${CARGO_TARGET_DIR:-${TMPDIR:-/tmp}}}"
@@ -98,7 +99,7 @@ sanitize_exit_code() {
 json_field() {
   local file="$1"
   local field="$2"
-  python3 - "$file" "$field" <<'PY'
+  python3 -c '
 import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     obj = json.load(f)
@@ -120,11 +121,11 @@ elif isinstance(val, bool):
     print("true" if val else "false")
 else:
     print(val)
-PY
+' "$file" "$field"
 }
 
 build_detail_json() {
-  python3 - "$@" <<'PY'
+  python3 -c '
 import json, sys
 out = {}
 for item in sys.argv[1:]:
@@ -138,11 +139,11 @@ for item in sys.argv[1:]:
     else:
         out[k] = v
 print(json.dumps(out, separators=(",", ":"), sort_keys=True))
-PY
+' "$@"
 }
 
 build_digests_json() {
-  python3 - "$@" <<'PY'
+  python3 -c '
 import json, sys
 out = {}
 for item in sys.argv[1:]:
@@ -150,7 +151,7 @@ for item in sys.argv[1:]:
     if v:
         out[k] = v
 print(json.dumps(out, separators=(",", ":"), sort_keys=True))
-PY
+' "$@"
 }
 
 record_step() {
@@ -276,17 +277,72 @@ record_step "registry-check" "Reality" \
   "xtask registry-check --root . --registry registries/refusals.toml --json" \
   "$STEP_RC" "$STEP_REF" "$DUR" "$OUT_DIGESTS" "$DETAIL"
 
+# When invoked from inside an outer `cargo test --workspace`, isolate nested
+# `cargo test` builds from the outer build-directory lock so we never deadlock.
+NESTED_TARGET_ENV=()
+if [[ "${BD007_ISOLATE_CARGO_TARGET:-0}" == "1" ]]; then
+  NESTED_TARGET_ENV=("CARGO_TARGET_DIR=${WORKDIR}/nested_cargo_target")
+fi
+
+# Locate a freshly compiled test binary in the active Cargo target directory so
+# nested invocation from `cargo test --workspace` never deadlocks on Cargo's
+# build lock and never reuses a stale executable.
+find_fresh_test_bin() {
+  local pkg="$1"
+  local test_name="$2"
+  python3 -c '
+import glob, os, sys
+bin_dir, repo_root, pkg, test_name = sys.argv[1:5]
+patterns = [
+    os.path.join(bin_dir, "deps", f"{test_name}-*"),
+    os.path.join(bin_dir, "build", pkg, "*", "out", f"{test_name}-*"),
+]
+cands = []
+for pat in patterns:
+    for p in glob.glob(pat):
+        if os.path.isfile(p) and os.access(p, os.X_OK) and not p.endswith((".d", ".rmeta", ".rlib")):
+            cands.append(p)
+if not cands:
+    sys.exit(1)
+newest_bin = max(cands, key=os.path.getmtime)
+bin_mtime = os.path.getmtime(newest_bin)
+watch_roots = [
+    os.path.join(repo_root, "crates", pkg, "src"),
+    os.path.join(repo_root, "crates", pkg, "tests"),
+    os.path.join(repo_root, "crates", pkg, "Cargo.toml"),
+    os.path.join(repo_root, "registries", "refusals.toml"),
+]
+for root in watch_roots:
+    if os.path.isfile(root) and os.path.getmtime(root) > bin_mtime:
+        sys.exit(1)
+    if os.path.isdir(root):
+        for dp, _, fns in os.walk(root):
+            for fn in fns:
+                fp = os.path.join(dp, fn)
+                if os.path.getmtime(fp) > bin_mtime:
+                    sys.exit(1)
+print(newest_bin)
+' "$BIN_DIR" "$REPO_ROOT" "$pkg" "$test_name" 2>/dev/null || true
+}
+
 # ---------------------------------------------------------------------------
 # Step 3: app-i3-golden — independent App. I.3 143-code & exit-histogram golden
 # ---------------------------------------------------------------------------
 T0="$(now_ms)"
 GOLDEN_OUT="${WORKDIR}/app_i3_golden.out"
 set +e
-env RCH_CARGO_WRAPPER_BYPASS=1 cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
-  -p xtask --test refusals_registry_unit \
-  golden_app_i3_parity_and_exit_histogram_re_derived_from_plan -- --exact --nocapture \
-  > "$GOLDEN_OUT" 2>&1
-RC=$?
+if [[ -n "${BD007_SELF_TEST_BIN:-}" && -x "${BD007_SELF_TEST_BIN}" ]]; then
+  "${BD007_SELF_TEST_BIN}" \
+    golden_app_i3_parity_and_exit_histogram_re_derived_from_plan --exact --nocapture \
+    > "$GOLDEN_OUT" 2>&1
+  RC=$?
+else
+  env "${NESTED_TARGET_ENV[@]}" cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
+    -p xtask --test refusals_registry_unit \
+    golden_app_i3_parity_and_exit_histogram_re_derived_from_plan -- --exact --nocapture \
+    > "$GOLDEN_OUT" 2>&1
+  RC=$?
+fi
 set -e
 T1="$(now_ms)"
 DUR=$((T1 - T0))
@@ -310,14 +366,16 @@ record_step "app-i3-golden" "Reality" \
 # Step 4 (143 steps): code-fixture-101..877 — one step per registered code
 # ---------------------------------------------------------------------------
 CODES_LIST="${WORKDIR}/codes_and_exits.tsv"
-python3 - "$REFUSALS_FILE" > "$CODES_LIST" <<'PY'
+python3 -c '
 import sys, tomllib
 reg = tomllib.loads(open(sys.argv[1], encoding="utf-8").read())
 rows = sorted(reg["refusals"], key=lambda r: int(r["code"].removeprefix("FQUARRY-REF-")))
 for r in rows:
-    num = int(r["code"].removeprefix("FQUARRY-REF-"))
-    print(f"{num}\t{r['code']}\t{r['exit']}")
-PY
+    code = r["code"]
+    ex = r["exit"]
+    num = int(code.removeprefix("FQUARRY-REF-"))
+    print(f"{num}\t{code}\t{ex}")
+' "$REFUSALS_FILE" > "$CODES_LIST"
 
 while IFS=$'\t' read -r NUM CODE EXPECTED_CODE_EXIT; do
   STEP_NAME="code-fixture-${NUM}"
@@ -416,10 +474,16 @@ run_neg_control_step "neg-control-wire-exit-mismatch" "WIRE_EXIT_MISMATCH" "FQUA
 # ---------------------------------------------------------------------------
 T0="$(now_ms)"
 LOADER_OUT="${WORKDIR}/registry_loader.out"
+REGISTRY_UNIT_BIN="${BD007_REGISTRY_UNIT_BIN:-$(find_fresh_test_bin fquarry-core registry_unit)}"
 set +e
-env RCH_CARGO_WRAPPER_BYPASS=1 cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
-  -p fquarry-core --test registry_unit -- --nocapture > "$LOADER_OUT" 2>&1
-RC=$?
+if [[ -n "$REGISTRY_UNIT_BIN" && -x "$REGISTRY_UNIT_BIN" ]]; then
+  "$REGISTRY_UNIT_BIN" --nocapture > "$LOADER_OUT" 2>&1
+  RC=$?
+else
+  env "${NESTED_TARGET_ENV[@]}" cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
+    -p fquarry-core --test registry_unit -- --nocapture > "$LOADER_OUT" 2>&1
+  RC=$?
+fi
 set -e
 T1="$(now_ms)"
 DUR=$((T1 - T0))
@@ -444,10 +508,16 @@ record_step "registry-loader" "Reality" \
 # ---------------------------------------------------------------------------
 T0="$(now_ms)"
 BIND_OUT="${WORKDIR}/constant_binding.out"
+REFUSAL_BINDING_BIN="${BD007_REFUSAL_BINDING_BIN:-$(find_fresh_test_bin fquarry-core refusal_binding)}"
 set +e
-env RCH_CARGO_WRAPPER_BYPASS=1 cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
-  -p fquarry-core --test refusal_binding -- --nocapture > "$BIND_OUT" 2>&1
-RC=$?
+if [[ -n "$REFUSAL_BINDING_BIN" && -x "$REFUSAL_BINDING_BIN" ]]; then
+  "$REFUSAL_BINDING_BIN" --nocapture > "$BIND_OUT" 2>&1
+  RC=$?
+else
+  env "${NESTED_TARGET_ENV[@]}" cargo test -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
+    -p fquarry-core --test refusal_binding -- --nocapture > "$BIND_OUT" 2>&1
+  RC=$?
+fi
 set -e
 T1="$(now_ms)"
 DUR=$((T1 - T0))
@@ -496,13 +566,13 @@ fi
 
 # Planted negative B: reordering two steps MUST fail `e2e-log check` with exit 8.
 SWAPPED_LOG="${WORKDIR}/swapped_step_log.jsonl"
-python3 - "$STEP_LOG" "$SWAPPED_LOG" <<'PY'
+python3 -c '
 import sys
 lines = open(sys.argv[1], encoding="utf-8").readlines()
 assert len(lines) >= 4
 lines[1], lines[2] = lines[2], lines[1]
 open(sys.argv[2], "w", encoding="utf-8").writelines(lines)
-PY
+' "$STEP_LOG" "$SWAPPED_LOG"
 set +e
 "${XTASK_CMD[@]}" e2e-log check --log "$SWAPPED_LOG" --roster "$ROSTER_FILE" > "${WORKDIR}/swap_check.out" 2>&1
 SWAP_RC=$?

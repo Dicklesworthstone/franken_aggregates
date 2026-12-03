@@ -774,10 +774,13 @@ fn e2e_bd007_script_passes_all_154_hash_linked_steps_and_bundle_negatives() {
     let out_dir = TempDir::new().expect("create bd-007 e2e output dir");
     let step_log = out_dir.path().join("step_log.jsonl");
 
+    let self_bin = std::env::current_exe().expect("locate current test executable");
     let output = std::process::Command::new("bash")
         .arg(&script)
         .current_dir(&root)
         .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("BD007_SELF_TEST_BIN", &self_bin)
+        .env("BD007_ISOLATE_CARGO_TARGET", "1")
         .env("BD007_RUN_ID", "bd-007-unit-verify")
         .env("BD007_OUT_DIR", out_dir.path())
         .env("BD007_STEP_LOG", &step_log)

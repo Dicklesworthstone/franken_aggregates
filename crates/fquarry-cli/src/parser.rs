@@ -28,7 +28,9 @@ pub struct ParsedCommand {
 impl Registry {
     pub fn parse(&self, args: &[String]) -> Result<ParsedCommand, String> {
         if args.len() > 128
-            || args.iter().any(|arg| arg.len() > 4_096 || arg.chars().any(char::is_control))
+            || args
+                .iter()
+                .any(|arg| arg.len() > 4_096 || arg.chars().any(char::is_control))
             || args.iter().map(String::len).sum::<usize>() > 65_536
         {
             return Err("command exceeds argv limits or contains control characters".into());
@@ -38,7 +40,10 @@ impl Registry {
             for path in std::iter::once(&verb.path).chain(&verb.aliases) {
                 let words: Vec<_> = path.split(' ').collect();
                 if args.len() >= words.len()
-                    && args.iter().zip(&words).all(|(arg, word)| arg.as_str() == *word)
+                    && args
+                        .iter()
+                        .zip(&words)
+                        .all(|(arg, word)| arg.as_str() == *word)
                     && matched.is_none_or(|(_, previous)| words.len() > previous)
                 {
                     matched = Some((verb, words.len()));
@@ -78,7 +83,11 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
                 Some((name, value)) => (name, Some(value)),
                 None => (body, None),
             };
-            if verb.flags.iter().any(|flag| flag.strip_prefix("--") == Some(name)) {
+            if verb
+                .flags
+                .iter()
+                .any(|flag| flag.strip_prefix("--") == Some(name))
+            {
                 if inline.is_some() || !parsed.flags.insert(name.to_owned()) {
                     return Err(format!(
                         "repeated or valued boolean flag --{name} for '{}'",
@@ -87,15 +96,22 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
                 }
                 continue;
             }
-            let option = verb.options.iter().find(|option| option.name == name)
+            let option = verb
+                .options
+                .iter()
+                .find(|option| option.name == name)
                 .ok_or_else(|| format!("unknown flag --{name} for '{}'", verb.path))?;
             let value = if let Some(value) = inline {
                 value
             } else {
-                let value = args.get(index)
+                let value = args
+                    .get(index)
                     .filter(|value| value.as_str() == "-" || !value.starts_with('-'))
                     .ok_or_else(|| {
-                        format!("--{name} requires {} for '{}'", option.value_name, verb.path)
+                        format!(
+                            "--{name} requires {} for '{}'",
+                            option.value_name, verb.path
+                        )
                     })?;
                 index += 1;
                 value
@@ -103,8 +119,15 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
             if value.is_empty() {
                 return Err(format!("empty value for --{name}"));
             }
-            if parsed.options.insert(name.to_owned(), value.to_owned()).is_some() {
-                return Err(format!("repeated single-valued --{name} for '{}'", verb.path));
+            if parsed
+                .options
+                .insert(name.to_owned(), value.to_owned())
+                .is_some()
+            {
+                return Err(format!(
+                    "repeated single-valued --{name} for '{}'",
+                    verb.path
+                ));
             }
         } else {
             if argument.is_empty() {
@@ -118,13 +141,19 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
     if (!help && parsed.positional.len() < usize::from(positionals.minimum))
         || parsed.positional.len() > usize::from(positionals.maximum)
     {
-        return Err(format!("unexpected or missing positional argument for '{}'", verb.path));
+        return Err(format!(
+            "unexpected or missing positional argument for '{}'",
+            verb.path
+        ));
     }
     if let Some(option) = &positionals.bind_option
         && let Some(value) = parsed.positional.pop()
         && parsed.options.insert(option.clone(), value).is_some()
     {
-        return Err(format!("reference supplied more than once for '{}'", verb.path));
+        return Err(format!(
+            "reference supplied more than once for '{}'",
+            verb.path
+        ));
     }
     for option in &verb.options {
         if !help && option.required && !parsed.options.contains_key(&option.name) {
@@ -140,7 +169,8 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
         }
     }
     for group in &verb.mutually_exclusive {
-        let selected = group.iter()
+        let selected = group
+            .iter()
             .filter(|name| parsed.flags.contains(*name) || parsed.options.contains_key(*name))
             .count();
         if selected > 1 {

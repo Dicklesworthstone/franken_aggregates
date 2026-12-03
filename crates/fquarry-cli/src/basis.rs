@@ -12,7 +12,11 @@ use serde_json::{Value, json};
 use crate::queries::{QueryError, QueryOutput};
 
 fn invalid(message: impl Into<String>) -> QueryError {
-    QueryError { code: "FQUARRY-REF-491", exit: 8, message: message.into() }
+    QueryError {
+        code: "FQUARRY-REF-491",
+        exit: 8,
+        message: message.into(),
+    }
 }
 
 fn input<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, QueryError> {
@@ -33,7 +37,11 @@ fn require_synthetic(world: &WorldRef, synthetic: bool) -> Result<(), QueryError
 
 fn output(world: &WorldRef, data: Value) -> QueryOutput {
     QueryOutput {
-        data, world: world.wire_world(), synthetic: true, as_of: None, warnings: Vec::new(),
+        data,
+        world: world.wire_world(),
+        synthetic: true,
+        as_of: None,
+        warnings: Vec::new(),
     }
 }
 
@@ -65,30 +73,44 @@ pub fn explain_unit(bytes: &[u8]) -> Result<QueryOutput, QueryError> {
     }
     require_synthetic(&request.world, request.synthetic)?;
     let domain = |error: fquarry_core::units::UnitsError| QueryError {
-        code: error.code(), exit: error.exit_code(), message: error.to_string(),
+        code: error.code(),
+        exit: error.exit_code(),
+        message: error.to_string(),
     };
     let mut converted = request.source.clone();
     let mut pair = None;
     if let Some(conversion) = &request.moisture {
-        pair = Some(conversion.bridge.mass_pair(&request.source, &conversion.method, request.at)
-            .map_err(domain)?);
-        converted = conversion.bridge.convert(&request.source, &conversion.method, request.at)
+        pair = Some(
+            conversion
+                .bridge
+                .mass_pair(&request.source, &conversion.method, request.at)
+                .map_err(domain)?,
+        );
+        converted = conversion
+            .bridge
+            .convert(&request.source, &conversion.method, request.at)
             .map_err(domain)?;
     }
     if let Some(unit) = request.target_unit {
         converted.quantity = converted.quantity.convert_unit(unit).map_err(domain)?;
-        pair = pair.map(|pair| pair.convert_unit(unit)).transpose().map_err(domain)?;
+        pair = pair
+            .map(|pair| pair.convert_unit(unit))
+            .transpose()
+            .map_err(domain)?;
     }
-    Ok(output(&request.world, json!({
-        "schema": "fquarry.unit-result.v1",
-        "validation_scope": "CallerSuppliedSyntheticInput",
-        "evidence_class": "Assertion",
-        "independent_verification": false,
-        "source": request.source, "converted": converted, "mass_pair": pair,
-        "at": request.at, "input_authentication": "Unavailable",
-        "stock_effect": null,
-        "conversion_card": request.moisture.as_ref().map(|conversion| conversion.bridge.card()),
-    })))
+    Ok(output(
+        &request.world,
+        json!({
+            "schema": "fquarry.unit-result.v1",
+            "validation_scope": "CallerSuppliedSyntheticInput",
+            "evidence_class": "Assertion",
+            "independent_verification": false,
+            "source": request.source, "converted": converted, "mass_pair": pair,
+            "at": request.at, "input_authentication": "Unavailable",
+            "stock_effect": null,
+            "conversion_card": request.moisture.as_ref().map(|conversion| conversion.bridge.card()),
+        }),
+    ))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,14 +133,16 @@ pub fn explain_time(bytes: &[u8]) -> Result<QueryOutput, QueryError> {
     }
     require_synthetic(&request.cut.world, request.synthetic)?;
     let domain = |error: fquarry_core::time::TimeError| QueryError {
-        code: error.code(), exit: error.exit_code(), message: error.to_string(),
+        code: error.code(),
+        exit: error.exit_code(),
+        message: error.to_string(),
     };
     let cut = EvidenceCut::new(request.cut).map_err(domain)?;
     let eligibility = match &request.stamp {
         Some(stamp) => {
-            let membership = RecordedMembership::new(
-                cut.fields().recorded_head.clone(), request.membership,
-            ).map_err(domain)?;
+            let membership =
+                RecordedMembership::new(cut.fields().recorded_head.clone(), request.membership)
+                    .map_err(domain)?;
             Some(cut.eligibility(stamp, &membership).map_err(domain)?)
         }
         None => {
@@ -129,14 +153,17 @@ pub fn explain_time(bytes: &[u8]) -> Result<QueryOutput, QueryError> {
         }
     };
     let incomplete = cut.require_complete().is_err();
-    let mut result = output(&cut.fields().world, json!({
-        "schema": "fquarry.time-result.v1",
-        "validation_scope": "CallerSuppliedSyntheticInput",
-        "cut": cut, "stamp": request.stamp, "eligibility": eligibility,
-        "input_authentication": "Unavailable", "independent_verification": false,
-        "prospective_qualification": false,
-        "coverage_status": if incomplete { "Incomplete" } else { "CallerSuppliedComplete" },
-    }));
+    let mut result = output(
+        &cut.fields().world,
+        json!({
+            "schema": "fquarry.time-result.v1",
+            "validation_scope": "CallerSuppliedSyntheticInput",
+            "cut": cut, "stamp": request.stamp, "eligibility": eligibility,
+            "input_authentication": "Unavailable", "independent_verification": false,
+            "prospective_qualification": false,
+            "coverage_status": if incomplete { "Incomplete" } else { "CallerSuppliedComplete" },
+        }),
+    );
     if incomplete {
         result.warnings.push(fquarry_wire::envelope::DegradeReason {
             code: "FQUARRY-REF-309".into(),

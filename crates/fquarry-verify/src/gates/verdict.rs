@@ -18,7 +18,7 @@ use fquarry_wire::envelope::{
     DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire,
     NextAction, RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
 };
-use fquarry_wire::exact::{BoundedCounter, ExactRatio, PosixNanos};
+use fquarry_wire::exact::ExactRatio;
 use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::{FQUARRY_REF_491, WireDigest, WireError, WireErrorKind, WorldRef};
 use serde::de::MapAccess;
@@ -1015,9 +1015,9 @@ pub fn build_verdict_envelope_with_pending_action(
         as_of: EvidenceCutView {
             cut_id: Some(cut.to_string()),
             committed_head: Some("offline-verifier".to_string()),
-            valid_at: Some(PosixNanos(0)),
-            known_at: Some(PosixNanos(0)),
-            freshness_lag_ms: Some(BoundedCounter::new(0)?),
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
             completeness: report.scope_label.as_str().to_string(),
         },
         build: build_digest,
@@ -1108,9 +1108,9 @@ pub fn build_operational_error_envelope(
         as_of: EvidenceCutView {
             cut_id: Some("offline-verify-cut".to_string()),
             committed_head: Some("offline-verifier".to_string()),
-            valid_at: Some(PosixNanos(0)),
-            known_at: Some(PosixNanos(0)),
-            freshness_lag_ms: Some(BoundedCounter::new(0)?),
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
             completeness: "local in scope".to_string(),
         },
         build: build_digest,
