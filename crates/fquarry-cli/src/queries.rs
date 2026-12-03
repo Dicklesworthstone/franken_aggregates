@@ -154,7 +154,7 @@ impl From<MissingInput> for MissingValue {
 #[serde(tag = "kind", deny_unknown_fields)]
 enum AbsenceInput {
     Uninformative { class: AbsenceClass },
-    SensitiveSearch { search: SearchRecord, expected_search: WireDigest },
+    SensitiveSearch { search: Box<SearchRecord>, expected_search: WireDigest },
     BelowThreshold { lower: Qty, upper: Qty, threshold: SourceRecordId },
 }
 
@@ -174,7 +174,7 @@ impl ClaimInput {
                         AbsenceRecord::uninformative(self.scope.clone(), class)?,
                     AbsenceInput::SensitiveSearch { search, expected_search } =>
                         AbsenceRecord::sensitive_nondetection(self.scope.clone(),
-                            search.resolve(&expected_search)?)?,
+                            (*search).resolve(&expected_search)?)?,
                     AbsenceInput::BelowThreshold { lower, upper, threshold } =>
                         AbsenceRecord::below_threshold(self.scope.clone(), lower, upper, threshold)?,
                 };

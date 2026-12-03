@@ -163,27 +163,27 @@ pub(crate) fn execute(
     if !Path::new(cell).is_absolute() {
         return Err(usage("--cell must be an explicit absolute local path"));
     }
-    if command.path == "intake" {
-        if let Some(path) = command.options.get("initialize") {
-            let bytes = crate::read_local_bytes(path)?;
-            *provenance = crate::declared_input_context(command, &bytes);
-            let scenario =
-                intake::provision_synthetic(Path::new(cell), &bytes).map_err(runtime_error)?;
-            *provenance = Some((scenario.world.wire_world(), scenario.synthetic));
-            let mut envelope = crate::base(&command.path);
-            envelope.world = scenario.world.wire_world();
-            envelope.synthetic = scenario.synthetic;
-            envelope.status = Status::Prepared;
-            let mut request = intake::request_example(&scenario.scenario_digest);
-            request["world"] = json!(scenario.world);
-            request["at"] = json!(scenario.evaluated_at);
-            envelope.data = Some(json!({
-                "schema":"fquarry.intake-setup.v1", "scenario":scenario,
-                "next_request":request,
-                "independent_verification":false, "gate_status":"Pending",
-            }));
-            return Ok(envelope);
-        }
+    if command.path == "intake"
+        && let Some(path) = command.options.get("initialize")
+    {
+        let bytes = crate::read_local_bytes(path)?;
+        *provenance = crate::declared_input_context(command, &bytes);
+        let scenario =
+            intake::provision_synthetic(Path::new(cell), &bytes).map_err(runtime_error)?;
+        *provenance = Some((scenario.world.wire_world(), scenario.synthetic));
+        let mut envelope = crate::base(&command.path);
+        envelope.world = scenario.world.wire_world();
+        envelope.synthetic = scenario.synthetic;
+        envelope.status = Status::Prepared;
+        let mut request = intake::request_example(&scenario.scenario_digest);
+        request["world"] = json!(scenario.world);
+        request["at"] = json!(scenario.evaluated_at);
+        envelope.data = Some(json!({
+            "schema":"fquarry.intake-setup.v1", "scenario":scenario,
+            "next_request":request,
+            "independent_verification":false, "gate_status":"Pending",
+        }));
+        return Ok(envelope);
     }
 
     let control = execution_control(command)?;

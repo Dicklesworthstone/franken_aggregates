@@ -142,9 +142,12 @@ impl Inputs {
         }
         // Trust custody is part of the input contract, independent of the
         // runner's umask. The dedicated custody test still plants an unsafe mode.
+        // The loader also refuses a group-writable parent directory, and
+        // `tempfile::tempdir()` takes its mode from the umask too.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
             fs::set_permissions(
                 directory.path().join("trust.json"),
                 fs::Permissions::from_mode(0o600),

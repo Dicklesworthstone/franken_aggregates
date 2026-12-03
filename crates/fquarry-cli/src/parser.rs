@@ -120,24 +120,23 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
     {
         return Err(format!("unexpected or missing positional argument for '{}'", verb.path));
     }
-    if let Some(option) = &positionals.bind_option {
-        if let Some(value) = parsed.positional.pop() {
-            if parsed.options.insert(option.clone(), value).is_some() {
-                return Err(format!("reference supplied more than once for '{}'", verb.path));
-            }
-        }
+    if let Some(option) = &positionals.bind_option
+        && let Some(value) = parsed.positional.pop()
+        && parsed.options.insert(option.clone(), value).is_some()
+    {
+        return Err(format!("reference supplied more than once for '{}'", verb.path));
     }
     for option in &verb.options {
         if !help && option.required && !parsed.options.contains_key(&option.name) {
             return Err(format!("missing --{} for '{}'", option.name, verb.path));
         }
-        if let (Some(value), Some(allowed)) = (parsed.options.get(&option.name), &option.values) {
-            if !allowed.iter().any(|item| &item.value == value) {
-                return Err(format!(
-                    "unavailable value for --{} at the active milestone",
-                    option.name
-                ));
-            }
+        if let (Some(value), Some(allowed)) = (parsed.options.get(&option.name), &option.values)
+            && !allowed.iter().any(|item| &item.value == value)
+        {
+            return Err(format!(
+                "unavailable value for --{} at the active milestone",
+                option.name
+            ));
         }
     }
     for group in &verb.mutually_exclusive {
