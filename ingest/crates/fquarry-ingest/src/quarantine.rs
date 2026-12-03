@@ -562,12 +562,34 @@ fn has_zero_coerced_suppression(
             || ku.contains("VALUE")
             || ku.contains("EMPL")
             || ku.contains("QTY"))
-            && (v == "0" || v == "0.0")
+            && is_exact_zero_decimal(v)
         {
             has_zero_value = true;
         }
     }
     has_supp_flag && has_zero_value
+}
+
+fn is_exact_zero_decimal(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let stripped = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    for ch in stripped.chars() {
+        match ch {
+            '0' => saw_digit = true,
+            ',' => {}
+            '.' if !saw_dot => saw_dot = true,
+            _ => return false,
+        }
+    }
+    saw_digit
 }
 
 fn parse_typed_cell(

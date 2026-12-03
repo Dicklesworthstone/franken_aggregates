@@ -1056,3 +1056,89 @@ fn ten_thousand_row_quarantine_conservation_stress() {
     assert_eq!(out.report.structural_subtotals_tagged, 0);
     assert!(out.report.conserves_rows());
 }
+
+#[test]
+fn fresh_eyes_pass2_witnessed_residual_blocks_shared_ancestor_and_cas_rejects_traversal() {
+    // 1. WitnessedResidual MUST reject a residual Z sharing a strict EstimatorInput ancestor with X.
+    let mut y_node = node(
+        "state.y_total",
+        Some("g-y"),
+        vec![
+            ("state.x_observed", LineageRoleWire::ExactArithmeticDependency),
+            ("state.z_residual", LineageRoleWire::ExactArithmeticDependency),
+        ],
+        true,
+    );
+    y_node.residual_witness = Some(ResidualWitnessWire {
+        witness_id: "wit-tainted".into(),
+        observed_component_node: "state.x_observed".into(),
+        independent_residual_node: "state.z_residual".into(),
+        total_node: "state.y_total".into(),
+        subtraction_witness_digest: digest_of("sub"),
+        residual_independence_digest: digest_of("indep"),
+    });
+    let tainted_graph = vec![
+        node("msha.shared_hours", Some("g-msha"), vec![], true),
+        node(
+            "state.x_observed",
+            Some("g-x"),
+            vec![("msha.shared_hours", LineageRoleWire::EstimatorInput)],
+            true,
+        ),
+        node(
+            "state.z_residual",
+            Some("g-z"),
+            vec![("msha.shared_hours", LineageRoleWire::EstimatorInput)],
+            true,
+        ),
+        y_node,
+    ];
+    let err = prove_lineage_split(
+        "tainted-residual",
+        &tainted_graph,
+        &["state.x_observed".into()],
+        &["state.y_total".into()],
+        &SplitEvaluationPurpose::WitnessedResidual {
+            witness_id: "wit-tainted".into(),
+            x_observed: 900,
+            z_actual: 100,
+            z_hat: 80,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_270);
+    assert_eq!(err.exit_code, 3);
+
+    // 2. AdoptedCasStore rejects path traversal in source_id.
+    let tmp = TempDir::new().unwrap();
+    let cas = AdoptedCasStore::open(tmp.path()).unwrap();
+    let p_dig = sha256_wire_digest(b"payload");
+    let t_dig = sha256_wire_digest(b"terms");
+    let trav_err = cas
+        .adopt_verified_bytes(
+            "../../escape",
+            "2026",
+            "Live",
+            b"payload",
+            p_dig.as_str(),
+            b"terms",
+            t_dig.as_str(),
+        )
+        .unwrap_err();
+    assert_eq!(trav_err.code, FQUARRY_REF_267);
+    assert_eq!(trav_err.exit_code, 8);
+
+    // 3. Quarantine rejects "0.00" zero-coerced suppression (FQUARRY-REF-254, exit 3).
+    let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    let pa = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
+    let csv = "ROW_KIND,PERMIT_ID,DISCLOSURE_CODE,PRODUCTION_TONS\nPERMIT,P-1,W,0.00\n";
+    let supp_err = quarantine_bytes(
+        "pa.dep_im",
+        pa,
+        csv.as_bytes(),
+        &QuarantineOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(supp_err.code, FQUARRY_REF_254);
+    assert_eq!(supp_err.exit_code, 3);
+}

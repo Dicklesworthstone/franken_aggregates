@@ -361,11 +361,23 @@ pub fn apply_transition_group_atomic(
     budget: ReplayBudget,
     timestamps: &[i128],
 ) -> Result<(), ReplayBudgetError> {
+    if timestamps.is_empty() {
+        budget.validate()?;
+        return Ok(());
+    }
     let mut meter = ReplayBudgetMeter::new(budget)?;
     let mut next_ts = state.logical_time_ns;
     let mut hasher = blake3::Hasher::new();
     hasher.update(state.head_digest.as_str().as_bytes());
     for &ts in timestamps {
+        if ts < next_ts {
+            return Err(ReplayBudgetError::from_fault(
+                ReplayFault::SameTimestampProgress,
+                format!(
+                    "non-monotonic logical timestamp {ts} < prior {next_ts} in transition group"
+                ),
+            ));
+        }
         meter.charge_transition_at(ts)?;
         next_ts = ts;
         hasher.update(&ts.to_le_bytes());

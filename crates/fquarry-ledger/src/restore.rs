@@ -261,10 +261,36 @@ pub fn restore_clean_host(
     }
 
     for (rel, hex_val) in &backup.files_hex {
-        if rel.contains("..") || rel.starts_with('/') {
-            return Err(RestoreError::integrity("invalid relative path in backup"));
+        if rel.is_empty()
+            || rel.contains('\\')
+            || rel.contains('\0')
+            || rel == "LOCK"
+            || rel == "RECOVERY"
+        {
+            return Err(RestoreError::integrity(
+                "forbidden or malformed relative path in backup",
+            ));
         }
-        let target = clean_dir.join(rel);
+        let rel_path = Path::new(rel);
+        let mut normal_count = 0usize;
+        for comp in rel_path.components() {
+            match comp {
+                std::path::Component::Normal(seg)
+                    if seg != "LOCK" && seg != "RECOVERY" && !seg.is_empty() =>
+                {
+                    normal_count += 1;
+                }
+                _ => {
+                    return Err(RestoreError::integrity(
+                        "invalid path component in backup",
+                    ));
+                }
+            }
+        }
+        if normal_count == 0 {
+            return Err(RestoreError::integrity("empty relative path in backup"));
+        }
+        let target = clean_dir.join(rel_path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| RestoreError::integrity(e.to_string()))?;
         }

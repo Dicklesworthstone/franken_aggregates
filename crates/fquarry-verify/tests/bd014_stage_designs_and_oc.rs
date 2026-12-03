@@ -186,9 +186,13 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
     let bad_e = "FACT. Claim cites missing row (E000).\n";
     assert_eq!(lint_fact_anchors(bad_e, &mor_ids)[0].category, "invalid_mor_case_anchor");
 
-    // Negative control: URL without access date fails!
+    // Negative control: URL without access date (or impossible month 99) fails; named English date passes!
     let undated_url = "FACT. See https://example.gov/data without any access date.\n";
     assert_eq!(lint_fact_anchors(undated_url, &mor_ids)[0].category, "undated_url_anchor");
+    let bogus_iso = "FACT. See https://example.gov/data accessed 2026-99-99.\n";
+    assert_eq!(lint_fact_anchors(bogus_iso, &mor_ids)[0].category, "undated_url_anchor");
+    let named_date = "FACT. See https://example.gov/data accessed November 28, 2026.\n";
+    assert!(lint_fact_anchors(named_date, &mor_ids).is_empty());
 
     // Frozen fixture plan testing M0 lint scope, removed stage, producer slot, and script digest mismatch.
     let tmp = tempdir().unwrap();

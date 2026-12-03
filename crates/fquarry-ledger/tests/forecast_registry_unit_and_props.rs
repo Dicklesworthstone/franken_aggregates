@@ -570,3 +570,48 @@ proptest! {
         prop_assert!(cdf_next > alpha_f - 1e-15);
     }
 }
+
+#[test]
+fn fresh_eyes_pass2_rejects_duplicate_tape_entry_lane_mismatch_and_overwrite_resolved() {
+    let dir = tempdir().unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let (sk, trust) = fixture_keypair();
+    let (mut dup_tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cloned = dup_tape.entries[0].clone();
+    dup_tape.entries.push(cloned);
+    let cut = EvidenceCutId::new("cut.pass2.dup").unwrap();
+    let dup_err = import_day1_tape_into_cas(&cas, &dup_tape, &trust, &cut, None).unwrap_err();
+    assert_eq!((dup_err.code(), dup_err.exit_code()), ("FQUARRY-REF-222", 8));
+
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut imported = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None).unwrap();
+
+    // Snapshot with mismatched lane refuses FQUARRY-REF-222.
+    let bad_lane = MirrorSnapshotOutcome {
+        opportunity: "opp.bls.wpu1321.2026-12".into(),
+        lane: "RL-AGG-01".into(),
+        edition: "preliminary_first_print".into(),
+        artifact_digest: digest_of(b"snap-bad-lane"),
+        cell: "WPU1321:2026-12".into(),
+        publication_witness_id: "pub.1".into(),
+        earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
+        first_print_available: true,
+        actual_value_scaled: Some(31_200),
+        forecast_value_scaled: Some(31_250),
+        baseline_value_scaled: Some(31_000),
+        input_ancestor_upper_bound_ns: Some(PosixNanos(90)),
+    };
+    let lane_err = resolve_against_snapshot(&mut imported, &bad_lane).unwrap_err();
+    assert_eq!((lane_err.code(), lane_err.exit_code()), ("FQUARRY-REF-222", 8));
+
+    // First valid resolution succeeds; second attempt cannot overwrite Resolved receipt.
+    let mut good = bad_lane;
+    good.lane = "RL-AGG-03".into();
+    let r1 = resolve_against_snapshot(&mut imported, &good).unwrap();
+    assert_eq!(r1.closure, OpportunityDisposition::Resolved);
+    let overwrite_err = resolve_against_snapshot(&mut imported, &good).unwrap_err();
+    assert_eq!(
+        (overwrite_err.code(), overwrite_err.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+}

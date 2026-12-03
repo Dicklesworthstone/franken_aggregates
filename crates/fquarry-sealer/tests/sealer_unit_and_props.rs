@@ -22,6 +22,8 @@ use fquarry_sealer::custody::{
     check_os_layout, handle_ipc_request, probe_denied_file_read, send_signed_ipc_request,
     send_unauthenticated_ipc_probe, serve_one_connection, validate_launchd_plist,
 };
+#[cfg(unix)]
+use fquarry_sealer::custody::{current_effective_uid, peer_effective_uid};
 use fquarry_sealer::open::{
     DisclosureChannel, PAIRS_PER_CHANNEL, ReleaseProjection, TOTAL_REGISTERED_PAIRS,
     extract_bundle_occurrences, project_channel_bytes, registered_equivalent_pairs,
@@ -290,12 +292,45 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
     )
     .unwrap();
 
-    // Direct in-process unit checks for authentication negatives (wrong UID, wrong signer, unknown principal, wrong role).
+    // Direct in-process unit checks for authentication negatives (kernel peer UID mismatch,
+    // spoofed asserted UID, wrong signer).
     let req = sample_action_request("occ-ipc-01");
     let fixture = sample_fixture();
     let record = engine
         .seal_fixture(&SeedMaterial::from_bytes([0x55; 32]), &fixture)
         .unwrap();
+
+    // Planted negative: agent kernel UID (2002) asserts sealer principal + UID (2001), even with
+    // sealer's own valid signing key; kernel peer-UID check MUST refuse FQUARRY-REF-604 wrong_peer_uid.
+    let spoofed_sealer_env = SignedIpcEnvelope::sign(
+        "nonce-0",
+        "fqsealer",
+        2001,
+        "k-sealer",
+        IpcRequestPayload::ExecuteAction {
+            world_handle: record.world_handle.clone(),
+            request: req.clone(),
+        },
+        &sealer_key,
+    )
+    .unwrap();
+    match handle_ipc_request(&engine, &trust, "nonce-0", 2002, &spoofed_sealer_env) {
+        IpcResponse::Refused { refusal } => {
+            assert_eq!(
+                (
+                    refusal.code.as_str(),
+                    refusal.exit_code,
+                    refusal.reason.as_str()
+                ),
+                (FQUARRY_REF_604, 7, "wrong_peer_uid")
+            );
+            assert_eq!(
+                refusal.next_actions[0].argv,
+                ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-604"]
+            );
+        }
+        other => panic!("expected 604 wrong_peer_uid for mismatched kernel UID, got {other:?}"),
+    }
 
     let wrong_uid_env = SignedIpcEnvelope::sign(
         "nonce-1",
@@ -309,11 +344,15 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         &agent_key,
     )
     .unwrap();
-    match handle_ipc_request(&engine, &trust, "nonce-1", &wrong_uid_env) {
+    match handle_ipc_request(&engine, &trust, "nonce-1", 2002, &wrong_uid_env) {
         IpcResponse::Refused { refusal } => {
             assert_eq!(
-                (refusal.code.as_str(), refusal.exit_code),
-                (FQUARRY_REF_604, 7)
+                (
+                    refusal.code.as_str(),
+                    refusal.exit_code,
+                    refusal.reason.as_str()
+                ),
+                (FQUARRY_REF_604, 7, "wrong_peer_uid")
             );
             assert_eq!(
                 refusal.next_actions[0].argv,
@@ -335,26 +374,61 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         &rogue_key,
     )
     .unwrap();
-    match handle_ipc_request(&engine, &trust, "nonce-2", &wrong_signer_env) {
+    match handle_ipc_request(&engine, &trust, "nonce-2", 2002, &wrong_signer_env) {
         IpcResponse::Refused { refusal } => {
             assert_eq!(
-                (refusal.code.as_str(), refusal.exit_code),
-                (FQUARRY_REF_604, 7)
+                (
+                    refusal.code.as_str(),
+                    refusal.exit_code,
+                    refusal.reason.as_str()
+                ),
+                (FQUARRY_REF_604, 7, "wrong_signer")
             );
         }
         other => panic!("expected 604 refusal for wrong signer, got {other:?}"),
     }
 
-    // Live Unix domain socket round-trip covering:
-    // (1) authorized ExecuteAction (Agent), (2) authorized AuditorReplay (Auditor),
-    // (3) denied ReadRawTruth (Agent -> 604), (4) rejected host-import artifact (Agent -> 601),
-    // (5) unauthenticated raw probe (-> 604).
+    // Live Unix domain socket round-trip covering kernel peer-UID enforcement (`SO_PEERCRED` on
+    // Linux, `getpeereid` on macOS):
+    // (1) authorized ExecuteAction (Agent, matching kernel UID),
+    // (2) authorized AuditorReplay (Auditor, matching kernel UID),
+    // (3) denied ReadRawTruth (Agent -> 604),
+    // (4) rejected host-import artifact (Agent -> 601),
+    // (5) unauthenticated raw probe (-> 604),
+    // (6) planted negative: current-UID client asserts sealer principal with distinct registered UID
+    //     (even signed with sealer_key!) -> kernel peer-UID check refuses 604 wrong_peer_uid,
+    // (7) planted negative: current-UID agent asserts spoofed sealer UID -> 604 wrong_peer_uid.
     #[cfg(unix)]
     {
+        let my_uid = current_effective_uid();
+        let spoofed_sealer_uid = my_uid.wrapping_add(1);
+        let mut live_trust = IpcTrustTable::default();
+        live_trust.insert(AuthorizedPrincipal {
+            principal_id: "fqsealer".to_owned(),
+            expected_uid: spoofed_sealer_uid,
+            role: PrincipalRole::Sealer,
+            key_id: "k-sealer".to_owned(),
+            verifying_key_hex: encode_hex(sealer_key.verifying_key().as_bytes()),
+        });
+        live_trust.insert(AuthorizedPrincipal {
+            principal_id: "fqagent".to_owned(),
+            expected_uid: my_uid,
+            role: PrincipalRole::Agent,
+            key_id: "k-agent".to_owned(),
+            verifying_key_hex: encode_hex(agent_key.verifying_key().as_bytes()),
+        });
+        live_trust.insert(AuthorizedPrincipal {
+            principal_id: "fqauditor".to_owned(),
+            expected_uid: my_uid,
+            role: PrincipalRole::Auditor,
+            key_id: "k-auditor".to_owned(),
+            verifying_key_hex: encode_hex(auditor_key.verifying_key().as_bytes()),
+        });
+
         let listener = bind_ipc_listener(&sock_path, false).unwrap();
-        let trust_bg = trust.clone();
+        let trust_bg = live_trust;
         let server_thread = thread::spawn(move || {
-            for incoming in listener.incoming().take(5) {
+            for incoming in listener.incoming().take(7) {
                 let mut stream = incoming.unwrap();
                 serve_one_connection(&mut stream, &engine, &trust_bg).unwrap();
             }
@@ -363,7 +437,7 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         let r1 = send_signed_ipc_request(
             &sock_path,
             "fqagent",
-            2002,
+            my_uid,
             "k-agent",
             &agent_key,
             IpcRequestPayload::ExecuteAction {
@@ -389,7 +463,7 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         let r2 = send_signed_ipc_request(
             &sock_path,
             "fqauditor",
-            2003,
+            my_uid,
             "k-auditor",
             &auditor_key,
             IpcRequestPayload::AuditorReplay {
@@ -408,7 +482,7 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         let r3 = send_signed_ipc_request(
             &sock_path,
             "fqagent",
-            2002,
+            my_uid,
             "k-agent",
             &agent_key,
             IpcRequestPayload::ReadRawTruth {
@@ -430,7 +504,7 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
             other => panic!("expected 604 refusal on ReadRawTruth, got {other:?}"),
         }
 
-        let mut bad_req = req;
+        let mut bad_req = req.clone();
         bad_req
             .artifact
             .requested_host_imports
@@ -438,11 +512,11 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
         let r4 = send_signed_ipc_request(
             &sock_path,
             "fqagent",
-            2002,
+            my_uid,
             "k-agent",
             &agent_key,
             IpcRequestPayload::ExecuteAction {
-                world_handle: record.world_handle,
+                world_handle: record.world_handle.clone(),
                 request: bad_req,
             },
         )
@@ -470,6 +544,69 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
                 );
             }
             other => panic!("expected 604 refusal on unauthenticated probe, got {other:?}"),
+        }
+
+        // Planted negative 1 over live Unix socket: process running as `my_uid` asserts sealer
+        // principal + `spoofed_sealer_uid` (even with `sealer_key`!). Kernel peer-UID check MUST
+        // refuse with FQUARRY-REF-604 `wrong_peer_uid` (exit 7).
+        let r6 = send_signed_ipc_request(
+            &sock_path,
+            "fqsealer",
+            spoofed_sealer_uid,
+            "k-sealer",
+            &sealer_key,
+            IpcRequestPayload::ExecuteAction {
+                world_handle: record.world_handle.clone(),
+                request: req.clone(),
+            },
+        )
+        .unwrap();
+        match r6 {
+            IpcResponse::Refused { refusal } => {
+                assert_eq!(
+                    (
+                        refusal.code.as_str(),
+                        refusal.exit_code,
+                        refusal.reason.as_str()
+                    ),
+                    (FQUARRY_REF_604, 7, "wrong_peer_uid")
+                );
+                assert_eq!(
+                    refusal.next_actions[0].argv,
+                    ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-604"]
+                );
+            }
+            other => {
+                panic!("expected 604 wrong_peer_uid on kernel peer UID mismatch, got {other:?}")
+            }
+        }
+
+        // Planted negative 2 over live Unix socket: agent asserts spoofed sealer UID while
+        // connecting from `my_uid`. Kernel peer-UID check MUST refuse FQUARRY-REF-604 `wrong_peer_uid`.
+        let r7 = send_signed_ipc_request(
+            &sock_path,
+            "fqagent",
+            spoofed_sealer_uid,
+            "k-agent",
+            &agent_key,
+            IpcRequestPayload::ExecuteAction {
+                world_handle: record.world_handle,
+                request: req,
+            },
+        )
+        .unwrap();
+        match r7 {
+            IpcResponse::Refused { refusal } => {
+                assert_eq!(
+                    (
+                        refusal.code.as_str(),
+                        refusal.exit_code,
+                        refusal.reason.as_str()
+                    ),
+                    (FQUARRY_REF_604, 7, "wrong_peer_uid")
+                );
+            }
+            other => panic!("expected 604 wrong_peer_uid on spoofed asserted UID, got {other:?}"),
         }
 
         server_thread.join().unwrap();
@@ -678,6 +815,57 @@ fn layout_checks_catch_shared_groups_world_readable_dir_and_validate_macos_plist
         let tight = probe_denied_file_read(&secret_file, "secret.bin", current_uid).unwrap();
         assert_eq!(tight.target_mode_octal, "0600");
         assert_eq!(tight.refusal_code, FQUARRY_REF_604);
+        assert!(
+            !tight.os_denied,
+            "single-user self-check on own 0600 file must never report os_denied=true"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn kernel_peer_uid_and_denied_read_probe_enforce_real_os_uid() {
+    use std::os::unix::net::UnixStream;
+
+    let my_uid = current_effective_uid();
+    let (a, b) = UnixStream::pair().unwrap();
+    assert_eq!(peer_effective_uid(&a).unwrap(), my_uid);
+    assert_eq!(peer_effective_uid(&b).unwrap(), my_uid);
+
+    let tmp = TempDir::new().unwrap();
+    let sealed_dir = tmp.path().join("sealed");
+    let _vault = SealedVault::open(&sealed_dir).unwrap();
+    let secret_file = sealed_dir.join("secret.bin");
+    fs::write(&secret_file, b"sealed-secret").unwrap();
+    fs::set_permissions(&secret_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Planted negative: asserting a forged reader_uid != actual kernel euid refuses FQUARRY-REF-604.
+    let spoof_err =
+        probe_denied_file_read(&secret_file, "secret.bin", my_uid.wrapping_add(1)).unwrap_err();
+    assert_eq!(
+        (spoof_err.code(), spoof_err.exit_code()),
+        (FQUARRY_REF_604, 7)
+    );
+    assert_eq!(spoof_err.to_refusal().reason, "wrong_peer_uid");
+
+    // Single-user own-UID probe stays honest (`os_denied: false`).
+    let single = probe_denied_file_read(&secret_file, "secret.bin", my_uid).unwrap();
+    assert!(!single.os_denied);
+    assert_eq!(single.reader_uid, my_uid);
+    assert_eq!(single.owner_uid, my_uid);
+
+    // Non-root kernel EACCES check: an unreadable 0000 file yields `os_denied: true` (REF-604, exit 7).
+    // (Skipped only when running as root UID 0 where Linux CAP_DAC_OVERRIDE bypasses 0000.)
+    if my_uid != 0 {
+        fs::set_permissions(&secret_file, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = probe_denied_file_read(&secret_file, "secret.bin", my_uid);
+        fs::set_permissions(&secret_file, fs::Permissions::from_mode(0o600)).unwrap();
+        let witness = denied.unwrap();
+        assert!(witness.os_denied);
+        assert_eq!(witness.reader_uid, my_uid);
+        assert_eq!(witness.target_mode_octal, "denied_by_os");
+        assert_eq!(witness.refusal_code, FQUARRY_REF_604);
+        assert_eq!(witness.exit_code, 7);
     }
 }
 
@@ -820,4 +1008,91 @@ fn registered_120_pairs_cover_all_six_channels_deterministically() {
     for ch in DisclosureChannel::ALL {
         assert_eq!(counts[&ch], 20);
     }
+}
+
+#[test]
+fn fresh_eyes_pass2_auditor_replay_rejects_mismatched_action_and_macos_requires_label() {
+    let tmp = TempDir::new().unwrap();
+    let sealed_dir = tmp.path().join("sealed");
+    let engine = SealerEngine::open(
+        &sealed_dir,
+        "fqsealer",
+        "k-sealer",
+        SigningKey::from_bytes(&[0x33; 32]),
+        AdmissionAllowlist::m0_fixture_default(),
+    )
+    .unwrap();
+    let fixture = SealedCustodyFixture::new_synthetic(
+        SimRunId::new("run-pass2").unwrap(),
+        SimWorldId::new("world-pass2").unwrap(),
+        EvidenceCutId::new("cut-pass2").unwrap(),
+        "pub-pass2",
+        4,
+        "MARKER_PASS2",
+        "SECRET_PASS2",
+        11,
+    );
+    let record = engine
+        .seal_fixture(&SeedMaterial::from_bytes([0x44; 32]), &fixture)
+        .unwrap();
+    let req = SealedActionRequest {
+        occurrence: OccurrenceId::new("occ-pass2").unwrap(),
+        effect: DomainEffectKey::new("eff-pass2").unwrap(),
+        transition: EffectTransitionKey::new("trn-pass2").unwrap(),
+        artifact: FrozenArtifactDescriptor::m0_valid_fixture("art-pass2", b"policy-v1"),
+        action_code: "ready-first-dispatch".to_owned(),
+        requested_loads: 4,
+    };
+    engine.execute_action(&record.world_handle, &req).unwrap();
+
+    // Auditor replay with same occurrence but mutated action_code/score must refuse FQUARRY-REF-605.
+    let mut altered = req.clone();
+    altered.action_code = "fifo-dispatch".to_owned();
+    let err = engine
+        .auditor_replay(&record.world_handle, &altered)
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), (FQUARRY_REF_605, 8));
+
+    // MacOsLaunchdDaemon with plist present MUST still require a non-empty launchd_label.
+    #[cfg(unix)]
+    let current_uid = std::os::unix::fs::MetadataExt::uid(&fs::metadata(&sealed_dir).unwrap());
+    #[cfg(not(unix))]
+    let current_uid = 1000u32;
+    let plist_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("provisioning")
+        .join("macos_launchd.plist");
+    let bad_macos = OsLayoutSpec {
+        layout_kind: OsLayoutKind::MacOsLaunchdDaemon,
+        os_name: "macos".to_owned(),
+        target_triple: "aarch64-apple-darwin".to_owned(),
+        runner_kind: "local".to_owned(),
+        host: "mac-local".to_owned(),
+        toolchain: "stable".to_owned(),
+        sealer: OsPrincipalIdentity {
+            principal_id: "fqsealer".to_owned(),
+            username: "_fquarry_sealer".to_owned(),
+            uid: current_uid,
+            gid: 4001,
+            supplementary_gids: BTreeSet::new(),
+        },
+        agent: OsPrincipalIdentity {
+            principal_id: "fqagent".to_owned(),
+            username: "fqagent".to_owned(),
+            uid: current_uid + 1,
+            gid: 4002,
+            supplementary_gids: BTreeSet::new(),
+        },
+        auditor: OsPrincipalIdentity {
+            principal_id: "fqauditor".to_owned(),
+            username: "fqauditor".to_owned(),
+            uid: current_uid + 2,
+            gid: 4003,
+            supplementary_gids: BTreeSet::new(),
+        },
+        sealed_dir,
+        launchd_label: Some("   ".to_owned()),
+        launchd_plist_path: Some(plist_path),
+    };
+    let mac_err = check_os_layout(&bad_macos, true).unwrap_err();
+    assert_eq!((mac_err.code(), mac_err.exit_code()), (FQUARRY_REF_605, 8));
 }

@@ -585,6 +585,7 @@ name = "fquarry-cli"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "ed25519-dalek",
  "fquarry-core",
  "fquarry-ledger",
  "fquarry-runtime",
@@ -613,8 +614,10 @@ name = "fquarry-ledger"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "ed25519-dalek",
  "fquarry-core",
  "fquarry-wire",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -629,6 +632,7 @@ dependencies = [
  "fquarry-core",
  "fquarry-ledger",
  "fquarry-wire",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -643,6 +647,7 @@ dependencies = [
  "fquarry-core",
  "fquarry-ledger",
  "fquarry-wire",
+ "nix",
  "proptest",
  "serde",
  "serde_json",

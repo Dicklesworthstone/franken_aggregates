@@ -158,7 +158,7 @@ def parse_stage_rows(plan_text: str) -> list[dict]:
     section_text = m.group(0) if m else plan_text
     rows = []
     for line in section_text.splitlines():
-        if re.match(r"^\| M[0-4](?:–M[0-4])? \|", line):
+        if re.match(r"^\| M[0-4](?:[–-]M[0-4])? \|", line):
             c = _cells(line)
             if len(c) != 7:
                 continue
@@ -264,9 +264,10 @@ def lint_fact_anchors(markdown_text: str, mor_ids: set[str]) -> list[dict]:
 def _target_milestone_matches(row_milestone: str, target_milestone: str) -> bool:
     if row_milestone == target_milestone:
         return True
-    if "–" in row_milestone:
-        end = row_milestone.split("–", 1)[1]
-        return end == target_milestone
+    for sep in ("–", "-"):
+        if sep in row_milestone:
+            end = row_milestone.split(sep, 1)[1]
+            return end == target_milestone
     return False
 
 
@@ -403,10 +404,10 @@ def lint_stages(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="GATE-VERIFY-02 plan lint (BD-014)")
-    parser.add_argument("--plan", required=True, help="Path to plan Markdown")
-    parser.add_argument("--designs", required=True, help="Path to stage_designs.toml")
-    parser.add_argument("--power", required=True, help="Path to power_register.toml")
-    parser.add_argument("--mor-case", required=True, help="Path to MOR_CASE.md")
+    parser.add_argument("--plan", default=None, help="Path to plan Markdown")
+    parser.add_argument("--designs", default=None, help="Path to stage_designs.toml")
+    parser.add_argument("--power", default=None, help="Path to power_register.toml")
+    parser.add_argument("--mor-case", default=None, help="Path to MOR_CASE.md")
     parser.add_argument("--repo-root", default=".", help="Repository root for resolving OC script paths")
     parser.add_argument("--milestone", default="M0", help="Active milestone to lint (default M0)")
     parser.add_argument("--trust-root", default=None, help="Optional verifier TrustRoot JSON to verify producer registrations")
@@ -418,6 +419,10 @@ def main() -> int:
         p = pathlib.Path(args.blake3_file)
         print(blake3_hex(p.read_bytes()))
         return 0
+
+    for flag, val in (("--plan", args.plan), ("--designs", args.designs), ("--power", args.power), ("--mor-case", args.mor_case)):
+        if not val:
+            parser.error(f"{flag} is required unless --blake3-file is given")
 
     plan_path = pathlib.Path(args.plan)
     designs_path = pathlib.Path(args.designs)

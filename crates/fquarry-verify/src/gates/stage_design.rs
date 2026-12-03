@@ -93,7 +93,18 @@ pub fn parse_section_45_3_rows(plan_markdown: &str) -> Vec<Section45StageRow> {
 fn is_valid_milestone_label(s: &str) -> bool {
     matches!(
         s,
-        "M0" | "M1" | "M2" | "M3" | "M4" | "M0–M1" | "M1–M2" | "M2–M3" | "M3–M4"
+        "M0" | "M1"
+            | "M2"
+            | "M3"
+            | "M4"
+            | "M0–M1"
+            | "M1–M2"
+            | "M2–M3"
+            | "M3–M4"
+            | "M0-M1"
+            | "M1-M2"
+            | "M2-M3"
+            | "M3-M4"
     )
 }
 
@@ -343,6 +354,9 @@ fn target_milestone_matches(row_ms: &str, target_ms: &str) -> bool {
     if let Some((_, end)) = row_ms.split_once('–') {
         return end == target_ms;
     }
+    if let Some((_, end)) = row_ms.split_once('-') {
+        return end == target_ms;
+    }
     false
 }
 
@@ -402,10 +416,35 @@ pub fn lint_plan_stages(
                 entry_counts.0 += 1;
             }
             StageDesignKind::Statistical {
+                sampling_unit,
+                dependence,
+                hypotheses,
+                tail,
+                threshold,
+                allocated_error,
+                p_pass_at_good,
+                p_pass_at_bad,
                 script_path,
                 script_digest,
-                ..
             } => {
+                for (fname, fval) in [
+                    ("sampling_unit", sampling_unit),
+                    ("dependence", dependence),
+                    ("hypotheses", hypotheses),
+                    ("tail", tail),
+                    ("threshold", threshold),
+                    ("allocated_error", allocated_error),
+                    ("p_pass_at_good", p_pass_at_good),
+                    ("p_pass_at_bad", p_pass_at_bad),
+                ] {
+                    if fval.trim().is_empty() {
+                        issues.push(PlanLintIssue {
+                            category: "invalid_statistical_design".into(),
+                            target: row.stage_key.as_str().to_owned(),
+                            detail: format!("statistical design missing `{fname}`"),
+                        });
+                    }
+                }
                 let full_path = repo_root.join(script_path);
                 match fs::read(&full_path) {
                     Ok(bytes) => {
@@ -764,7 +803,33 @@ fn has_iso_or_named_date(para: &str) -> bool {
             && b[i + 8].is_ascii_digit()
             && b[i + 9].is_ascii_digit()
         {
-            return true;
+            let month = (b[i + 5] - b'0') * 10 + (b[i + 6] - b'0');
+            let day = (b[i + 8] - b'0') * 10 + (b[i + 9] - b'0');
+            if (1..=12).contains(&month) && (1..=31).contains(&day) {
+                return true;
+            }
+        }
+    }
+    // Also recognize named English access dates ("November 28, 2026", "Nov 28, 2026") matching tools/oc/plan_lint.py.
+    const MONTHS: &[&str] = &[
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tokens: Vec<&str> = para.split_whitespace().collect();
+    for win in tokens.windows(3) {
+        if MONTHS.iter().any(|m| win[0].starts_with(m))
+            && let Some(day_s) = win[1].strip_suffix(',')
+            && !day_s.is_empty()
+            && day_s.bytes().all(|c| c.is_ascii_digit())
+            && let Ok(day) = day_s.parse::<u8>()
+            && (1..=31).contains(&day)
+        {
+            let yr = win[2].trim_end_matches(['.', ')', ';', ',']);
+            if yr.len() == 4
+                && yr.starts_with("20")
+                && yr.bytes().all(|c| c.is_ascii_digit())
+            {
+                return true;
+            }
         }
     }
     false

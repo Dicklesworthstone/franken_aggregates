@@ -280,8 +280,12 @@ fn v1_original_vs_revised_versioned_replay_and_spec_roundtrip() {
     assert_eq!(p_orig.recorded_at, p_rev.recorded_at);
     assert_ne!(p_orig.output_digest, p_rev.output_digest);
 
-    // Purity check: identical inputs -> identical output!
+    // Purity check: identical inputs -> identical output; different valid_at -> distinct output_digest!
     assert_eq!(p_orig, replay_archived_event(&event, &orig_spec, &head).unwrap());
+    let mut shifted_event = event;
+    shifted_event.valid_at = PosixNanos(1_796_000_000_000_000_999);
+    let p_shifted = replay_archived_event(&shifted_event, &orig_spec, &head).unwrap();
+    assert_ne!(p_orig.output_digest, p_shifted.output_digest);
 }
 
 #[test]
@@ -348,6 +352,14 @@ fn b1_b2_b3_b4_p1_p2_replay_budget_controls() {
     assert_eq!(state.head_digest, head_after_4);
     assert_eq!(state.logical_time_ns, 200);
     assert_eq!(state.applied_transitions, 4);
+
+    // Empty group leaves committed head unchanged; backward timestamp rejected without mutating state!
+    apply_transition_group_atomic(&mut state, budget, &[]).unwrap();
+    assert_eq!(state.head_digest, head_after_4);
+    let err_back = apply_transition_group_atomic(&mut state, budget, &[250, 200]).unwrap_err();
+    assert_eq!(err_back.fault, Some(ReplayFault::SameTimestampProgress));
+    assert_eq!(state.head_digest, head_after_4);
+    assert_eq!(state.logical_time_ns, 200);
 
     // P2: registered pivot budget (12) -> accept 12th, refuse 13th (REF-237, exit 3)!
     let mut piv_meter = ReplayBudgetMeter::new(budget).unwrap();

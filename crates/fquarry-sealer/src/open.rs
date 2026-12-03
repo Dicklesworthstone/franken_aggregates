@@ -19,6 +19,7 @@ use fquarry_ledger::witness::{
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
+use fquarry_wire::exchange::ExpectedParent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -576,6 +577,19 @@ pub fn verify_external_coverage(
             "unsupported witness checkpoint signature algorithm",
         ));
     }
+    if checkpoint.producer.trim().is_empty()
+        || checkpoint.witness.trim().is_empty()
+        || checkpoint.producer == checkpoint.witness
+    {
+        return Err(SealerError::witness_unavailable(
+            "external witness checkpoint requires distinct non-empty producer and witness principals",
+        ));
+    }
+    if external_roster.context != bundle.context {
+        return Err(SealerError::witness_unavailable(
+            "external witness roster context (cell/world/cut) does not match custody replay bundle",
+        ));
+    }
 
     // 1. Verify external witness Ed25519 signature strictly.
     let preimage = checkpoint.signing_preimage().map_err(|e| {
@@ -622,6 +636,21 @@ pub fn verify_external_coverage(
 
     let observed_occurrences = extract_bundle_occurrences(bundle)?;
 
+    // Verify terminal head matches the hash-chained final frame in `bundle.records`.
+    let last_record = bundle.records.last().ok_or_else(|| {
+        SealerError::witness_unavailable("custody journal replay bundle contains zero records")
+    })?;
+    let last_frame_bytes = decode_hex_vec(&last_record.frame_hex)?;
+    let last_frame_digest =
+        WireDigest::parse_hex(blake3::hash(&last_frame_bytes).to_hex().as_str())
+            .map_err(|_| SealerError::witness_unavailable("frame digest encode failed"))?;
+    let expected_last_seq = (bundle.records.len() - 1) as u128;
+    if terminal.head != last_frame_digest || terminal.sequence.value() != expected_last_seq {
+        return Err(SealerError::witness_unavailable(
+            "custody journal terminal head or sequence disagrees with chained final frame",
+        ));
+    }
+
     // 3. Check 1-to-1 occurrence coverage between external roster and recorded bundle frames.
     if observed_occurrences.len() != external_roster.occurrences.len() {
         return Err(SealerError::witness_unavailable(format!(
@@ -665,11 +694,37 @@ pub fn extract_bundle_occurrences(
     bundle: &JournalReplayBundle,
 ) -> Result<Vec<ExpectedOccurrence>, SealerError> {
     let mut out = Vec::with_capacity(bundle.records.len());
-    for record in &bundle.records {
+    let mut prev_frame_digest: Option<WireDigest> = None;
+    for (idx, record) in bundle.records.iter().enumerate() {
         let frame_bytes = decode_hex_vec(&record.frame_hex)?;
         let frame = JournalFrame::decode(&frame_bytes, SEALER_BUDGET).map_err(|e| {
             SealerError::witness_unavailable(format!("invalid FMT-LEDGER-1 custody frame: {e}"))
         })?;
+        if frame.cell != bundle.context.cell
+            || frame.world != bundle.context.world
+            || frame.cut != bundle.context.cut
+        {
+            return Err(SealerError::witness_unavailable(
+                "custody replay frame context disagrees with bundle context",
+            ));
+        }
+        if frame.sequence.value() != idx as u128 {
+            return Err(SealerError::witness_unavailable(
+                "custody replay frame sequence is not contiguous from 0",
+            ));
+        }
+        match (&prev_frame_digest, &frame.previous) {
+            (None, ExpectedParent::Genesis) => {}
+            (Some(prev), ExpectedParent::Head(claimed)) if prev == claimed => {}
+            _ => {
+                return Err(SealerError::witness_unavailable(
+                    "custody replay frame parent hash chain is broken",
+                ));
+            }
+        }
+        let frame_digest = WireDigest::parse_hex(blake3::hash(&frame_bytes).to_hex().as_str())
+            .map_err(|_| SealerError::witness_unavailable("frame digest encode failed"))?;
+        prev_frame_digest = Some(frame_digest);
         let identity = frame.identity.ok_or_else(|| {
             SealerError::witness_unavailable("custody replay frame missing effect identity")
         })?;

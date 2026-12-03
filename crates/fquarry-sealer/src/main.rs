@@ -245,7 +245,12 @@ fn cmd_client(args: &[String]) -> Result<(), SealerError> {
     emit_json(&response);
     match response {
         IpcResponse::Refused { refusal } => {
-            std::process::exit(i32::from(refusal.exit_code));
+            let code = if refusal.exit_code == 0 || refusal.exit_code == 1 {
+                8
+            } else {
+                refusal.exit_code
+            };
+            std::process::exit(i32::from(code));
         }
         _ => Ok(()),
     }
@@ -265,7 +270,12 @@ fn cmd_unauth_probe(args: &[String]) -> Result<(), SealerError> {
     emit_json(&response);
     match response {
         IpcResponse::Refused { refusal } => {
-            std::process::exit(i32::from(refusal.exit_code));
+            let code = if refusal.exit_code == 0 || refusal.exit_code == 1 {
+                8
+            } else {
+                refusal.exit_code
+            };
+            std::process::exit(i32::from(code));
         }
         _ => Ok(()),
     }

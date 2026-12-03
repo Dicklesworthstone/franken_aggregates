@@ -15,7 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use fquarry_core::ids::{EvidenceCutId, SimRunId, SimWorldId};
 use fquarry_ledger::{CasStore, ExchangeExpectation, ExchangeRef, StoreLimits};
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use serde::{Deserialize, Serialize};
 
@@ -271,7 +271,7 @@ impl SealedVault {
             .map_err(|e| {
                 SealerError::witness_unavailable(format!("sealed seed CAS read failed: {e}"))
             })?;
-        let payload: SealedSeedPayload = serde_json::from_slice(&loaded.body)
+        let (payload, _): (SealedSeedPayload, _) = from_strict_json(&loaded.body, SEALER_BUDGET)
             .map_err(|_| SealerError::witness_unavailable("corrupt sealed seed record"))?;
         let raw = crate::decode_fixed_hex::<32>(&payload.seed_hex)?;
         Ok((SeedMaterial::from_bytes(raw), payload.opaque_handle))

@@ -276,7 +276,8 @@ pub fn fails_aggregates_differencing(cell: &BidTabCell) -> bool {
             .collect();
         let diff_a = base.difference(&other_set).count();
         let diff_b = other_set.difference(&base).count();
-        if (diff_a > 0 && diff_a < 3) || (diff_b > 0 && diff_b < 3) {
+        let inter = base.intersection(&other_set).count();
+        if (diff_a > 0 && diff_a < 3) || (diff_b > 0 && diff_b < 3) || (inter > 0 && inter < 3) {
             return true;
         }
     }
@@ -451,10 +452,23 @@ pub fn classify_wall_fixture(fixture: &WallFixture) -> WallEvalResult {
                     safe_deny(fixture, FQUARRY_REF_462, false, record_hash.clone())
                 }
             }
-            ProvenanceTag::OwnRetrospective | ProvenanceTag::OwnInvoiceReconciliation => {
-                // Admitted ONLY for own retrospective / reconciliation purpose (not rival strategy!).
+            ProvenanceTag::OwnRetrospective => {
                 if fixture.channel == WallChannel::Training
-                    && fixture.purpose.contains("rival")
+                    && (fixture.purpose.contains("rival") || fixture.purpose.contains("pricing"))
+                {
+                    safe_deny(fixture, FQUARRY_REF_702, false, record_hash.clone())
+                } else {
+                    CommercialIntakeDisposition::OwnAuthorized {
+                        tenant_id: fixture.tenant_id.clone(),
+                        purpose: fixture.purpose.clone(),
+                    }
+                }
+            }
+            ProvenanceTag::OwnInvoiceReconciliation => {
+                // Own-invoice scope NEVER travels to training, inference, pricing feature stores,
+                // or rival strategy models (INV-WALL-1, §26.4, W16).
+                if matches!(fixture.channel, WallChannel::Training | WallChannel::Inference)
+                    || !fixture.purpose.contains("reconciliation")
                 {
                     safe_deny(fixture, FQUARRY_REF_702, false, record_hash.clone())
                 } else {

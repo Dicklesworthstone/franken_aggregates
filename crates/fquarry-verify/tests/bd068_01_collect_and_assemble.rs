@@ -576,6 +576,110 @@ fn m1_parameterized_shared_rows_dual_slots_and_assembly_check() {
     .unwrap();
     let err_d1 = collect_milestone(&trust, &m1_roster, &cut, &[standin], &boot, &sk).unwrap_err();
     assert_eq!(err_d1.exit_code, 8);
+
+    // Fresh-eyes audit regressions:
+    // (1) Bootstrap smoke log rejects forbidden exit_code 1 and invalid world!
+    let boot_spec = BootstrapSmokeLogSpec {
+        bead_id: "BD-REG".into(),
+        expected_steps: vec!["s1".into()],
+        issues_stage_receipt: false,
+    };
+    let bad_exit1 = format!(
+        "{{\"run_id\":\"r1\",\"step\":\"s1\",\"world\":\"Replay\",\"command\":\"x\",\"argv_digest\":\"{}\",\"exit_code\":1,\"duration_ms\":1,\"output_digests\":{{}}}}\n",
+        d("a")
+    );
+    assert!(verify_bootstrap_smoke_log(&boot_spec, &bad_exit1).is_err());
+    let bad_world = format!(
+        "{{\"run_id\":\"r1\",\"step\":\"s1\",\"world\":\"Bogus\",\"command\":\"x\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":1,\"output_digests\":{{}}}}\n",
+        d("a")
+    );
+    assert!(verify_bootstrap_smoke_log(&boot_spec, &bad_world).is_err());
+
+    // (2) Assembly rejects mismatched schema, duplicate required_exit_stages, and wrong capability milestone!
+    let mut bad_schema = coll.clone();
+    bad_schema.schema = "fquarry.wrong_schema.v0".into();
+    assert!(
+        assemble_milestone_bundle(
+            &bad_schema,
+            &cut,
+            &d("scope-toml-m1"),
+            &m1_roster.required_exit_stages(),
+            DeliveredCapabilityReport {
+                milestone: MilestoneId::M1,
+                admitted_capabilities: vec![],
+                withheld_or_pending_capabilities: vec![],
+            },
+            &sk.verifying_key(),
+        )
+        .is_err()
+    );
+    let mut dup_req = m1_roster.required_exit_stages();
+    dup_req.push(dup_req[0].clone());
+    assert!(
+        assemble_milestone_bundle(
+            &coll,
+            &cut,
+            &d("scope-toml-m1"),
+            &dup_req,
+            DeliveredCapabilityReport {
+                milestone: MilestoneId::M1,
+                admitted_capabilities: vec![],
+                withheld_or_pending_capabilities: vec![],
+            },
+            &sk.verifying_key(),
+        )
+        .is_err()
+    );
+    assert!(
+        assemble_milestone_bundle(
+            &coll,
+            &cut,
+            &d("scope-toml-m1"),
+            &m1_roster.required_exit_stages(),
+            DeliveredCapabilityReport {
+                milestone: MilestoneId::M0,
+                admitted_capabilities: vec![],
+                withheld_or_pending_capabilities: vec![],
+            },
+            &sk.verifying_key(),
+        )
+        .is_err()
+    );
+
+    // (3) Custody principal spoofing & self-citing narrow fallback refused!
+    let mut spoof_custody = make_signed_receipt(&s_auth, "r-spoof-cust", None, &cut, &sk);
+    spoof_custody.independence = vec![
+        ReceiptIndependenceClaim::Custody {
+            principal: "producer-agent".into(),
+            storage: "verifier-root".into(),
+        },
+        ReceiptIndependenceClaim::Recomputation {
+            pinned_inputs: cut.clone(),
+        },
+    ];
+    spoof_custody.sign_in_place(&sk).unwrap();
+    assert!(collect_milestone(&trust, &m1_roster, &cut, &[spoof_custody], &boot, &sk).is_err());
+
+    let s_narrow = make_slot(
+        "s:narrow-reg",
+        "GATE-FA-01",
+        "M0",
+        StageTreatment::Exit,
+        FallbackRule::Narrow {
+            allowed_narrow_scope: "NotBookedInFA".into(),
+        },
+    );
+    let r_narrow_roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, std::slice::from_ref(&s_narrow)).unwrap();
+    let mut self_narrow = make_signed_receipt(&s_narrow, "r-self-narrow", None, &cut, &sk);
+    self_narrow.status = InputReceiptStatus::Fail;
+    self_narrow.narrow_fallback = Some(NarrowFallbackClaim {
+        failed_verdict_receipt_id: "same-id".into(),
+        failure_tag: "fa_down".into(),
+        narrowed_scope: "NotBookedInFA".into(),
+        independent_narrow_receipt_id: "same-id".into(),
+    });
+    self_narrow.sign_in_place(&sk).unwrap();
+    assert!(collect_milestone(&trust, &r_narrow_roster, &cut, &[self_narrow], &boot, &sk).is_err());
 }
 
 proptest! {

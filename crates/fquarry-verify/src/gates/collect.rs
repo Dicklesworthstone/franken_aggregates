@@ -11,7 +11,7 @@ use std::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{RunnerKind, VERIFY_BUDGET, decode_fixed_hex};
@@ -410,11 +410,33 @@ pub fn verify_bootstrap_smoke_log(
         if trimmed.is_empty() {
             continue;
         }
-        let rec: BootstrapSmokeRecord = serde_json::from_str(trimmed)
-            .map_err(|e| format!("bootstrap log {} line {}: invalid JSON: {e}", spec.bead_id, idx + 1))?;
+        let (rec, _): (BootstrapSmokeRecord, _) =
+            from_strict_json(trimmed.as_bytes(), VERIFY_BUDGET).map_err(|e| {
+                format!(
+                    "bootstrap log {} line {}: invalid strict JSON: {}",
+                    spec.bead_id,
+                    idx + 1,
+                    e.message
+                )
+            })?;
         if rec.run_id.trim().is_empty() || rec.command.trim().is_empty() {
             return Err(format!(
                 "bootstrap log {} line {}: missing required §40.3 run_id/command",
+                spec.bead_id,
+                idx + 1
+            ));
+        }
+        if !matches!(rec.world.as_str(), "Sim" | "Replay" | "Shadow" | "Reality") {
+            return Err(format!(
+                "bootstrap log {} line {}: invalid world `{}`",
+                spec.bead_id,
+                idx + 1,
+                rec.world
+            ));
+        }
+        if rec.exit_code == 1 {
+            return Err(format!(
+                "bootstrap log {} line {}: forbidden exit code 1 (§12.4)",
                 spec.bead_id,
                 idx + 1
             ));
@@ -565,9 +587,18 @@ pub fn collect_milestone(
         })
     };
 
+    // Canonicalize receipt inspection order so even error reports are 100% permutation-invariant!
+    let mut sorted_receipts: Vec<&StageReceiptInput> = receipts.iter().collect();
+    sorted_receipts.sort_by(|a, b| {
+        a.registered_stage
+            .cmp(&b.registered_stage)
+            .then_with(|| a.sub_roster.cmp(&b.sub_roster))
+            .then_with(|| a.receipt_id.cmp(&b.receipt_id))
+    });
+
     // 1. Check collector's own output stage is NEVER present in input receipts (§41.2).
     if let Some(ref own_stage) = roster.collector_output_stage {
-        for r in receipts {
+        for &r in &sorted_receipts {
             if &r.registered_stage == own_stage {
                 return Err(fail(
                     own_stage.as_str(),
@@ -583,7 +614,7 @@ pub fn collect_milestone(
     // 2. Check duplicate receipt_id across distinct stage slots / sub-rosters (one receipt cannot
     //    fill two stage slots!).
     let mut receipt_id_owners: BTreeMap<&str, (&WireDigest, Option<&str>)> = BTreeMap::new();
-    for r in receipts {
+    for &r in &sorted_receipts {
         let key = (&r.registered_stage, r.sub_roster.as_deref());
         if let Some(prev) = receipt_id_owners.insert(r.receipt_id.as_str(), key) {
             return Err(fail(
@@ -605,7 +636,7 @@ pub fn collect_milestone(
         .map(|s| (&s.registered_stage, s))
         .collect();
     let mut receipts_by_stage: BTreeMap<&WireDigest, Vec<&StageReceiptInput>> = BTreeMap::new();
-    for r in receipts {
+    for &r in &sorted_receipts {
         if !slot_by_stage.contains_key(&r.registered_stage) {
             return Err(fail(
                 r.registered_stage.as_str(),
@@ -621,13 +652,6 @@ pub fn collect_milestone(
             .entry(&r.registered_stage)
             .or_default()
             .push(r);
-    }
-    for list in receipts_by_stage.values_mut() {
-        list.sort_by(|a, b| {
-            a.sub_roster
-                .cmp(&b.sub_roster)
-                .then_with(|| a.receipt_id.cmp(&b.receipt_id))
-        });
     }
 
     // 4. Verify preregistered bootstrap & standalone clock smoke logs (no gate/milestone credit).
@@ -778,7 +802,18 @@ pub fn collect_milestone(
                         // Only admissible if trust-root fallback allows `narrow:` AND gate is NOT
                         // on §45.1 never-on-a-fallback list AND receipt carries a valid narrow proof!
                         match evaluate_narrow_fallback(slot, r) {
-                            Ok(narrowed) => narrowed_outcome = Some(narrowed),
+                            Ok(narrowed) => {
+                                if let Some(ref existing) = narrowed_outcome
+                                    && existing != &narrowed
+                                {
+                                    slot_fail = Some(format!(
+                                        "conflicting narrowed fallback proofs across sub-rosters of {}",
+                                        slot.gate
+                                    ));
+                                    break;
+                                }
+                                narrowed_outcome = Some(narrowed);
+                            }
                             Err(msg) => {
                                 slot_fail = Some(msg);
                                 break;
@@ -910,19 +945,28 @@ fn verify_single_receipt(
         ));
     }
 
-    // 6. Independence claims check: every receipt must declare at least Custody + Recomputation
-    //    (a UID change alone supplies Custody only, ADR-VERIFY-06).
-    let has_custody = r
-        .independence
-        .iter()
-        .any(|c| matches!(c, ReceiptIndependenceClaim::Custody { .. }));
-    let has_recomp = r
-        .independence
-        .iter()
-        .any(|c| matches!(c, ReceiptIndependenceClaim::Recomputation { .. }));
+    // 6. Independence claims check: every receipt must declare valid Custody (bound to the
+    //    verifier principal, distinct from producer, non-empty storage) + Recomputation (bound
+    //    to expected_cut; a UID change alone supplies Custody only, ADR-VERIFY-06).
+    let has_custody = r.independence.iter().any(|c| {
+        matches!(
+            c,
+            ReceiptIndependenceClaim::Custody { principal, storage }
+                if principal == &trust.verifier_principal
+                    && principal != &r.producer
+                    && !storage.trim().is_empty()
+        )
+    });
+    let has_recomp = r.independence.iter().any(|c| {
+        matches!(
+            c,
+            ReceiptIndependenceClaim::Recomputation { pinned_inputs }
+                if pinned_inputs == expected_cut
+        )
+    });
     if !has_custody || !has_recomp {
         return Err(format!(
-            "receipt `{}` lacks required Custody+Recomputation independence claims (UID change alone supplies Custody only)",
+            "receipt `{}` lacks valid Custody (verifier!=producer) + Recomputation (cut-bound) independence claims (ADR-VERIFY-06)",
             r.receipt_id
         ));
     }
@@ -1011,6 +1055,14 @@ fn evaluate_narrow_fallback(
     {
         return Err(format!(
             "narrowed fallback for {} must carry both failed verdict receipt and independent narrow receipt",
+            slot.gate
+        ));
+    }
+    if claim.independent_narrow_receipt_id == claim.failed_verdict_receipt_id
+        || claim.independent_narrow_receipt_id == r.receipt_id
+    {
+        return Err(format!(
+            "narrowed fallback for {} must cite a distinct independent narrow receipt id",
             slot.gate
         ));
     }
@@ -1122,6 +1174,35 @@ pub fn assemble_milestone_bundle(
             Vec::new(),
         ));
     }
+    if collection.schema != COLLECTION_RECEIPT_SCHEMA_V1 {
+        return Err(fail(
+            format!(
+                "unsupported collection receipt schema `{}`; expected `{COLLECTION_RECEIPT_SCHEMA_V1}`",
+                collection.schema
+            ),
+            Vec::new(),
+        ));
+    }
+    if delivered_capabilities.milestone != collection.milestone {
+        return Err(fail(
+            format!(
+                "delivered capability report milestone {} does not match collection milestone {}",
+                delivered_capabilities.milestone, collection.milestone
+            ),
+            Vec::new(),
+        ));
+    }
+
+    // Reject duplicate required_exit_stages entries in MilestoneScope.
+    let mut required_set: BTreeSet<WireDigest> = BTreeSet::new();
+    for stage in required_exit_stages {
+        if !required_set.insert(stage.clone()) {
+            return Err(fail(
+                format!("duplicate stage `{stage}` in MilestoneScope.required_exit_stages"),
+                vec![stage.clone()],
+            ));
+        }
+    }
 
     // 1. Independently verify the collection receipt signature (BD-025 checks BD-068's receipt!).
     collection
@@ -1157,10 +1238,20 @@ pub fn assemble_milestone_bundle(
         }
         match &rec.outcome {
             CollectedStageOutcome::Passed { .. } => {
-                covered.insert(rec.registered_stage.clone());
+                if !covered.insert(rec.registered_stage.clone()) {
+                    return Err(fail(
+                        format!("duplicate exit stage {} in collection receipt", rec.gate),
+                        vec![rec.registered_stage.clone()],
+                    ));
+                }
             }
             CollectedStageOutcome::PassedNarrowed { admitted_scope, .. } => {
-                covered.insert(rec.registered_stage.clone());
+                if !covered.insert(rec.registered_stage.clone()) {
+                    return Err(fail(
+                        format!("duplicate exit stage {} in collection receipt", rec.gate),
+                        vec![rec.registered_stage.clone()],
+                    ));
+                }
                 narrowed_stages.push(format!("{}:{admitted_scope}", rec.gate));
             }
             other => {
@@ -1171,11 +1262,16 @@ pub fn assemble_milestone_bundle(
             }
         }
     }
-    if let Some(ref own) = collection.collector_output_stage {
-        covered.insert(own.clone());
+    if let Some(ref own) = collection.collector_output_stage
+        && !covered.insert(own.clone())
+    {
+        return Err(fail(
+            "collector output stage duplicates an exit stage already in collection stage_records"
+                .into(),
+            vec![own.clone()],
+        ));
     }
 
-    let required_set: BTreeSet<WireDigest> = required_exit_stages.iter().cloned().collect();
     let missing: Vec<WireDigest> = required_set.difference(&covered).cloned().collect();
     if !missing.is_empty() {
         return Err(fail(

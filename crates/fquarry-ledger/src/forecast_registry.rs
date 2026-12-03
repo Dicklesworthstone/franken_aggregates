@@ -1428,6 +1428,15 @@ pub fn import_day1_tape_into_cas(
             cas_inputs_ref,
             cas_witness_ref,
         };
+        if registrations.contains_key(&commitment.opportunity) {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "duplicate commitment entry for opportunity `{}` in Day-1 tape",
+                    commitment.opportunity
+                ),
+                &commitment.lane,
+            ));
+        }
         dispositions
             .entry(commitment.opportunity.clone())
             .or_insert(OpportunityDisposition::Pending);
@@ -1511,6 +1520,27 @@ pub fn resolve_against_snapshot(
         })?
         .clone();
 
+    if snapshot.lane != reg.lane {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "snapshot lane `{}` disagrees with registered lane `{}` for opportunity `{}`",
+                snapshot.lane, reg.lane, snapshot.opportunity
+            ),
+            &reg.lane,
+        ));
+    }
+    if matches!(
+        tape.dispositions.get(&snapshot.opportunity),
+        Some(OpportunityDisposition::Resolved)
+    ) {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "opportunity `{}` is already resolved; later revisions never overwrite initial resolution target",
+                snapshot.opportunity
+            ),
+            &reg.lane,
+        ));
+    }
     // N6: wrong revision (edition mismatch vs predeclared target_vintage) -> FQUARRY-REF-222 (exit 8).
     if snapshot.edition != reg.target_vintage {
         return Err(ForecastRegistryError::chronology_or_roster(

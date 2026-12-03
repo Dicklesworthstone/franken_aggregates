@@ -103,18 +103,28 @@ pub fn replay_archived_event(
     struct DigestPreimage<'a> {
         source_id: &'a str,
         canonical_bytes_hex: &'a str,
+        mass_short_tons: ExactRatio,
+        valid_at: PosixNanos,
+        observed_at: PosixNanos,
+        recorded_at: PosixNanos,
         original_cut: &'a EvidenceCutId,
         source_head: &'a WireDigest,
         interpretation: &'a InterpretationSpec,
+        quantum_size_short_tons: ExactRatio,
         reporting_quanta: u128,
     }
     let preimage_bytes = to_jcs_bytes(
         &DigestPreimage {
             source_id: &event.source_id,
             canonical_bytes_hex: &event.canonical_bytes_hex,
+            mass_short_tons: event.mass_short_tons,
+            valid_at: event.valid_at,
+            observed_at: event.observed_at,
+            recorded_at: event.recorded_at,
             original_cut: &event.original_cut,
             source_head,
             interpretation: spec,
+            quantum_size_short_tons: quantum_size,
             reporting_quanta,
         },
         DecodeBudget::new(256 * 1024, 256 * 1024, 16, 4096),

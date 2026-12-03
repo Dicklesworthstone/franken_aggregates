@@ -29,7 +29,7 @@ use fquarry_verify::gates::verdict::{
 };
 use fquarry_verify::gates::verify::{VerifyContext, verify_bundle_file};
 use fquarry_verify::known_answers::blake3_wire_digest;
-use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::envelope::{ExitCode, NextAction, ScopeKind};
 
 fn build_digest() -> fquarry_wire::WireDigest {
@@ -332,6 +332,9 @@ fn parse_milestone_io_flags(
     while i < args.len() {
         match args[i].as_str() {
             "--milestone" => {
+                if milestone.is_some() {
+                    return Err(format!("flag `--milestone` may be specified only once in `{cmd}`"));
+                }
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| format!("missing value for `--milestone` in `{cmd}`"))?;
@@ -339,6 +342,9 @@ fn parse_milestone_io_flags(
                 i += 2;
             }
             "--input" => {
+                if input.is_some() {
+                    return Err(format!("flag `--input` may be specified only once in `{cmd}`"));
+                }
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| format!("missing value for `--input` in `{cmd}`"))?;
@@ -346,6 +352,9 @@ fn parse_milestone_io_flags(
                 i += 2;
             }
             "--out" => {
+                if out.is_some() {
+                    return Err(format!("flag `--out` may be specified only once in `{cmd}`"));
+                }
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| format!("missing value for `--out` in `{cmd}`"))?;
@@ -371,8 +380,15 @@ fn run_collect(args: &[String]) -> ProcessExitCode {
         Ok(v) => v,
         Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
     };
-    let raw = match fs::read_to_string(&input_path) {
-        Ok(s) => s,
+    let raw = match fs::read(&input_path) {
+        Ok(b) if b.len() <= VERIFY_BUDGET.max_encoded_bytes => b,
+        Ok(_) => {
+            return emit_error(
+                ExitCode::VerificationFailure,
+                "FQUARRY-REF-236",
+                "collect input exceeds bounded decode budget",
+            );
+        }
         Err(e) => {
             return emit_error(
                 ExitCode::FoundationIo,
@@ -381,13 +397,13 @@ fn run_collect(args: &[String]) -> ProcessExitCode {
             );
         }
     };
-    let inp: CollectCliInput = match serde_json::from_str(&raw) {
+    let (inp, _): (CollectCliInput, _) = match from_strict_json(&raw, VERIFY_BUDGET) {
         Ok(v) => v,
         Err(e) => {
             return emit_error(
                 ExitCode::VerificationFailure,
                 "FQUARRY-REF-232",
-                &format!("invalid collect input JSON: {e}"),
+                &format!("invalid collect input JSON: {}", e.message),
             );
         }
     };
@@ -436,8 +452,15 @@ fn run_assemble(args: &[String]) -> ProcessExitCode {
         Ok(v) => v,
         Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
     };
-    let raw = match fs::read_to_string(&input_path) {
-        Ok(s) => s,
+    let raw = match fs::read(&input_path) {
+        Ok(b) if b.len() <= VERIFY_BUDGET.max_encoded_bytes => b,
+        Ok(_) => {
+            return emit_error(
+                ExitCode::VerificationFailure,
+                "FQUARRY-REF-236",
+                "assemble input exceeds bounded decode budget",
+            );
+        }
         Err(e) => {
             return emit_error(
                 ExitCode::FoundationIo,
@@ -446,13 +469,13 @@ fn run_assemble(args: &[String]) -> ProcessExitCode {
             );
         }
     };
-    let inp: AssembleCliInput = match serde_json::from_str(&raw) {
+    let (inp, _): (AssembleCliInput, _) = match from_strict_json(&raw, VERIFY_BUDGET) {
         Ok(v) => v,
         Err(e) => {
             return emit_error(
                 ExitCode::VerificationFailure,
                 "FQUARRY-REF-232",
-                &format!("invalid assemble input JSON: {e}"),
+                &format!("invalid assemble input JSON: {}", e.message),
             );
         }
     };

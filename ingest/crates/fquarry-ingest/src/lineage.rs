@@ -183,10 +183,14 @@ pub fn prove_lineage_split(
     } = purpose
     {
         // Locate a holdout node carrying a matching `ResidualWitnessWire`.
-        let witness = hold_set
+        let (witness_hold_node, witness) = hold_set
             .iter()
-            .filter_map(|id| nodes.get(id).and_then(|n| n.residual_witness.as_ref()))
-            .find(|w| w.witness_id == *witness_id)
+            .filter_map(|id| {
+                nodes
+                    .get(id)
+                    .and_then(|n| n.residual_witness.as_ref().map(|w| (*id, w)))
+            })
+            .find(|(_, w)| w.witness_id == *witness_id)
             .ok_or_else(|| {
                 ref270(
                     "missing_residual_witness",
@@ -195,6 +199,33 @@ pub fn prove_lineage_split(
                     ),
                 )
             })?;
+        // Verify witness residual & observed component nodes exist in the graph with complete ancestry.
+        for req_node in [
+            witness.independent_residual_node.as_str(),
+            witness.observed_component_node.as_str(),
+            witness.total_node.as_str(),
+        ] {
+            verify_node_and_ancestors_complete(split_id, &nodes, req_node)?;
+        }
+        if witness.total_node != witness_hold_node {
+            return Err(ref270(
+                "residual_witness_total_mismatch",
+                format!(
+                    "ResidualWitnessWire `{witness_id}` total_node `{}` disagrees with holdout node `{witness_hold_node}`",
+                    witness.total_node
+                ),
+            ));
+        }
+        // Any OTHER holdout node not covered by this witness must still pass full strict checks.
+        let other_holdout: BTreeSet<&str> = hold_set
+            .iter()
+            .copied()
+            .filter(|&id| id != witness_hold_node)
+            .collect();
+        if !other_holdout.is_empty() {
+            check_strict_separation(&nodes, &cal_set, &other_holdout)?;
+            check_cross_split_roles(&nodes, &cal_set, &other_holdout, purpose, &mut notes)?;
+        }
         residual_score = Some(verify_witnessed_residual(
             witness,
             &nodes,
@@ -208,60 +239,28 @@ pub fn prove_lineage_split(
         ));
     } else {
         // Not a WitnessedResidual contract: check full circular dependency paths!
-        // Compute strict dependency closure (`ExactArithmeticDependency`, `EstimatorInput`) from both sides.
-        let cal_ancestors = collect_strict_ancestors(&nodes, &cal_set);
-        let hold_ancestors = collect_strict_ancestors(&nodes, &hold_set);
-
-        for h in &hold_set {
-            // Check if any holdout node is strictly derived from a calibration node or shared ancestor.
-            if let Some(path) = find_strict_path(&nodes, h, &cal_set) {
-                return Err(ref270(
-                    "circular_dependency_path",
-                    format!(
-                        "holdout node `{h}` has strict circular dependency on calibration split: {}",
-                        path.join(" -> ")
-                    ),
-                ));
-            }
-        }
-        for c in &cal_set {
-            if let Some(path) = find_strict_path(&nodes, c, &hold_set) {
-                return Err(ref270(
-                    "circular_dependency_path",
-                    format!(
-                        "calibration node `{c}` has strict circular dependency on holdout split: {}",
-                        path.join(" -> ")
-                    ),
-                ));
-            }
-        }
-        if let Some(shared_src) = cal_ancestors.intersection(&hold_ancestors).next() {
-            return Err(ref270(
-                "shared_estimator_or_arithmetic_ancestor",
-                format!(
-                    "calibration and holdout splits share strict dependency ancestor `{shared_src}` (ExactArithmeticDependency/EstimatorInput)"
-                ),
-            ));
-        }
+        check_strict_separation(&nodes, &cal_set, &hold_set)?;
 
         // Also check direct edges between calibration and holdout for the other 4 LineageRoles:
         // CommonPhysicalDriver, SharedSamplingUnit, SharedMeasurementError, MetadataOnly.
         check_cross_split_roles(&nodes, &cal_set, &hold_set, purpose, &mut notes)?;
     }
 
+    let sorted_cal: Vec<&str> = cal_set.iter().copied().collect();
+    let sorted_hold: Vec<&str> = hold_set.iter().copied().collect();
     #[derive(Serialize)]
     struct ProofPreimage<'a> {
         split_id: &'a str,
-        calibration_nodes: &'a [String],
-        holdout_nodes: &'a [String],
+        calibration_nodes: &'a [&'a str],
+        holdout_nodes: &'a [&'a str],
         purpose: &'a SplitEvaluationPurpose,
         residual_score: &'a Option<ExactResidualScore>,
     }
     let bytes = to_jcs_bytes(
         &ProofPreimage {
             split_id,
-            calibration_nodes,
-            holdout_nodes,
+            calibration_nodes: &sorted_cal,
+            holdout_nodes: &sorted_hold,
             purpose,
             residual_score: &residual_score,
         },
@@ -281,6 +280,88 @@ pub fn prove_lineage_split(
     })
 }
 
+fn verify_node_and_ancestors_complete<'a>(
+    split_id: &str,
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    start: &'a str,
+) -> Result<(), IngestError> {
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(start);
+    while let Some(curr) = queue.pop_front() {
+        if !visited.insert(curr) {
+            continue;
+        }
+        let Some(node) = nodes.get(curr) else {
+            return Err(ref270(
+                "unresolved_lineage_node",
+                format!("unresolved lineage node `{curr}` referenced by split `{split_id}`"),
+            ));
+        };
+        if !node.ancestry_complete {
+            return Err(ref270(
+                "unproved_ancestry",
+                format!(
+                    "node `{curr}` has ancestry_complete=false (unproved/unknown quarterly or source ancestry); keep exploratory"
+                ),
+            ));
+        }
+        for edge in &node.edges {
+            if !nodes.contains_key(edge.target.as_str()) {
+                return Err(ref270(
+                    "unresolved_edge_target",
+                    format!(
+                        "node `{curr}` references unresolved ancestor `{}` via {:?}",
+                        edge.target, edge.role
+                    ),
+                ));
+            }
+            queue.push_back(edge.target.as_str());
+        }
+    }
+    Ok(())
+}
+
+fn check_strict_separation<'a>(
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    cal_set: &BTreeSet<&'a str>,
+    hold_set: &BTreeSet<&'a str>,
+) -> Result<(), IngestError> {
+    let cal_ancestors = collect_strict_ancestors(nodes, cal_set);
+    let hold_ancestors = collect_strict_ancestors(nodes, hold_set);
+    for h in hold_set {
+        if let Some(path) = find_strict_path(nodes, h, cal_set) {
+            return Err(ref270(
+                "circular_dependency_path",
+                format!(
+                    "holdout node `{h}` has strict circular dependency on calibration split: {}",
+                    path.join(" -> ")
+                ),
+            ));
+        }
+    }
+    for c in cal_set {
+        if let Some(path) = find_strict_path(nodes, c, hold_set) {
+            return Err(ref270(
+                "circular_dependency_path",
+                format!(
+                    "calibration node `{c}` has strict circular dependency on holdout split: {}",
+                    path.join(" -> ")
+                ),
+            ));
+        }
+    }
+    if let Some(shared_src) = cal_ancestors.intersection(&hold_ancestors).next() {
+        return Err(ref270(
+            "shared_estimator_or_arithmetic_ancestor",
+            format!(
+                "calibration and holdout splits share strict dependency ancestor `{shared_src}` (ExactArithmeticDependency/EstimatorInput)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn verify_witnessed_residual(
     witness: &ResidualWitnessWire,
     nodes: &BTreeMap<&str, &MeasurementLineageWire>,
@@ -296,18 +377,27 @@ fn verify_witnessed_residual(
         ));
     }
     // Verify the residual node `Z` itself has NO circular `EstimatorInput`/`ExactArithmeticDependency`
-    // path into the calibration split (`X`).
-    if let Some(path) = find_strict_path(nodes, witness.independent_residual_node.as_str(), cal_set)
-    {
+    // path into the calibration split (`X`) AND shares NO strict dependency ancestor with `cal_set`!
+    let mut z_set = BTreeSet::new();
+    z_set.insert(witness.independent_residual_node.as_str());
+    if cal_set.contains(witness.independent_residual_node.as_str()) {
         return Err(ref270(
             "residual_component_not_independent",
             format!(
-                "residual component `{}` is not independent of calibration split: {}",
-                witness.independent_residual_node,
-                path.join(" -> ")
+                "residual component `{}` appears directly in calibration split",
+                witness.independent_residual_node
             ),
         ));
     }
+    check_strict_separation(nodes, cal_set, &z_set).map_err(|err| {
+        ref270(
+            "residual_component_not_independent",
+            format!(
+                "residual component `{}` is not independent of calibration split: {}",
+                witness.independent_residual_node, err.message
+            ),
+        )
+    })?;
     let y_total = x_observed.checked_add(z_actual).ok_or_else(|| {
         ref270("residual_overflow", "Y = X + Z overflowed i128")
     })?;

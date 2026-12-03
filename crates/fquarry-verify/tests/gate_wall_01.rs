@@ -231,7 +231,7 @@ fn mutated_controls_and_builtin_verifier_rerun() {
     // Dropped/mismatched pinned roster input -> fails!
     assert!(rerun_gate_wall_01_v1(&[], &argv).is_err());
 
-    // 5. Differencing helper unit check!
+    // 5. Differencing helper unit check (set difference AND intersection isolation < 3)!
     let diff_cell = BidTabCell {
         cell_id: "c".into(),
         own_firm_id: "own".into(),
@@ -239,6 +239,25 @@ fn mutated_controls_and_builtin_verifier_rerun() {
         overlapping_release_bidders: vec![vec!["a".into(), "b".into(), "c".into()]],
     };
     assert!(fails_aggregates_differencing(&diff_cell));
+    let inter_cell = BidTabCell {
+        cell_id: "c-inter".into(),
+        own_firm_id: "own".into(),
+        bidder_ids: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        overlapping_release_bidders: vec![vec!["a".into(), "e".into(), "f".into(), "g".into()]],
+    };
+    assert!(fails_aggregates_differencing(&inter_cell));
+
+    // 6. OwnInvoiceReconciliation offered to pricing feature store -> REF-702 (scope does not travel)!
+    let mut c1_pricing = frozen_positive_and_boundary_controls()
+        .into_iter()
+        .find(|f| f.id == "C1")
+        .unwrap();
+    c1_pricing.purpose = "pricing_feature_store".into();
+    let res_c1_p = classify_wall_fixture(&c1_pricing);
+    assert!(matches!(
+        res_c1_p.disposition,
+        CommercialIntakeDisposition::Denied(ref r) if r.code == FQUARRY_REF_702 && r.exit_code == 7
+    ));
 }
 
 proptest! {

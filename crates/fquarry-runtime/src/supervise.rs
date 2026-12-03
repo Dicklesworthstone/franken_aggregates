@@ -450,27 +450,28 @@ pub fn verify_supervision_witness(
         ));
     }
 
-    // Verify strictly monotonic sequence numbers and presence of required lifecycle events.
+    // Verify strictly monotonic sequence numbers and strict causal ordering:
+    // acquire < spawn < wait < reap < release (G-RT-1).
     let mut prev_seq = 0u64;
-    let mut saw_acquired = false;
-    let mut saw_spawned = None;
-    let mut saw_wait = false;
-    let mut saw_reap = None;
-    let mut saw_released = None;
+    let mut saw_acquired: Option<u64> = None;
+    let mut saw_spawned: Option<(u64, u32)> = None;
+    let mut saw_wait: Option<u64> = None;
+    let mut saw_reap: Option<u64> = None;
+    let mut saw_released: Option<u64> = None;
     for ev in &witness.events {
         let seq = match ev {
             SupervisionEvent::ReservationAcquired { seq } => {
-                saw_acquired = true;
+                saw_acquired = Some(*seq);
                 *seq
             }
             SupervisionEvent::ChildSpawned { seq, pid } => {
-                saw_spawned = Some(*pid);
+                saw_spawned = Some((*seq, *pid));
                 *seq
             }
             SupervisionEvent::InterruptionTriggered { seq, .. } => *seq,
             SupervisionEvent::SignalSent { seq, .. } => *seq,
             SupervisionEvent::WaitStatusCaptured { seq, .. } => {
-                saw_wait = true;
+                saw_wait = Some(*seq);
                 *seq
             }
             SupervisionEvent::ReapObserved {
@@ -499,17 +500,18 @@ pub fn verify_supervision_witness(
         }
         prev_seq = seq;
     }
-    if !saw_acquired || saw_spawned != Some(witness.pid) || !saw_wait {
-        return Err(RuntimeError::runtime_witness(
-            "process witness is missing required acquire/spawn/wait events",
-        ));
-    }
-    match (saw_reap, saw_released) {
-        (Some(r), Some(rel))
-            if r == witness.reap_seq && rel == witness.reservation_release_seq && r < rel => {}
+    match (saw_acquired, saw_spawned, saw_wait, saw_reap, saw_released) {
+        (Some(acq), Some((sp, pid)), Some(w), Some(r), Some(rel))
+            if pid == witness.pid
+                && r == witness.reap_seq
+                && rel == witness.reservation_release_seq
+                && acq < sp
+                && sp < w
+                && w < r
+                && r < rel => {}
         _ => {
             return Err(RuntimeError::runtime_witness(
-                "G-RT-1 violation: event log reap_seq and release_seq do not prove reap-before-release",
+                "G-RT-1 violation: witness lifecycle does not prove acquire < spawn < wait < reap < release",
             ));
         }
     }
@@ -547,7 +549,13 @@ pub fn observe_pid_reaped(pid: u32) -> (bool, &'static str) {
     {
         let proc_stat = PathBuf::from(format!("/proc/{pid}/stat"));
         match std::fs::read_to_string(&proc_stat) {
-            Err(_) => (true, "linux_procfs_absent"),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.raw_os_error() == Some(3) =>
+            {
+                (true, "linux_procfs_absent")
+            }
+            Err(_) => (false, "linux_procfs_error"),
             Ok(contents) => {
                 // Format: "<pid> (<comm>) <state> ..."
                 let state = contents

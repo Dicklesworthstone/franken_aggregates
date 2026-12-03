@@ -20,7 +20,7 @@ use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDi
 use fquarry_ledger::journal::{JournalContext, JournalLimits};
 use fquarry_ledger::witness::{JournalReplayBundle, ReplayBinding};
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::{SignedJsonPayload, to_jcs_bytes};
+use fquarry_wire::canonical::{SignedJsonPayload, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use serde::{Deserialize, Serialize};
 
@@ -540,7 +540,7 @@ impl SealerEngine {
                 "requested sealed fixture handle does not exist in custody",
             )
         })?;
-        let record: SealedFixtureRecord = serde_json::from_slice(&bytes)
+        let (record, _): (SealedFixtureRecord, _) = from_strict_json(&bytes, SEALER_BUDGET)
             .map_err(|_| SealerError::witness_unavailable("corrupt sealed fixture index record"))?;
         if &record.world_handle != world_handle {
             return Err(SealerError::witness_unavailable(
@@ -559,7 +559,7 @@ impl SealerEngine {
         let truth_bytes =
             self.vault
                 .load_sealed_json(&record.cut_id, SEALED_TRUTH_CAS_PURPOSE, &truth_ref)?;
-        let fixture: SealedCustodyFixture = serde_json::from_slice(&truth_bytes)
+        let (fixture, _): (SealedCustodyFixture, _) = from_strict_json(&truth_bytes, SEALER_BUDGET)
             .map_err(|_| SealerError::witness_unavailable("corrupt sealed truth payload"))?;
         let seed_ref = fquarry_ledger::ExchangeRef::from_digest(record.seed_cas_digest.clone());
         let (seed, seed_handle) = self.vault.load_world_seed(&record.cut_id, &seed_ref)?;
@@ -666,6 +666,33 @@ impl SealerEngine {
         let (public_score, custody_state_digest) =
             evaluate_sealed_fixture(&fixture, &seed, request)?;
 
+        let semantic_payload = serde_json::json!({
+            "schema": "fquarry.sealer.custody-action.v1",
+            "world_handle": record.world_handle.handle_id,
+            "artifact_digest": request.artifact.artifact_digest.as_str(),
+            "action_code": request.action_code,
+            "requested_loads": ExactU128(u128::from(request.requested_loads)),
+            "public_score_units": ExactU128(public_score),
+            "custody_state_digest": custody_state_digest.as_str(),
+        });
+        let semantic_bytes = to_jcs_bytes(&semantic_payload, SEALER_BUDGET).map_err(|e| {
+            SealerError::witness_unavailable(format!("custody payload encode failed: {e}"))
+        })?;
+        let expected_req = EffectRequest::new(
+            EffectIdentity {
+                occurrence: request.occurrence.clone(),
+                effect: request.effect.clone(),
+                transition: request.transition.clone(),
+                phase: EffectPhase::Fulfilled,
+                predecessor: None,
+            },
+            &semantic_bytes,
+            SEALER_BUDGET,
+        )
+        .map_err(|e| {
+            SealerError::witness_unavailable(format!("custody replay effect request invalid: {e}"))
+        })?;
+
         let cell = self.open_custody_cell_existing(&record)?;
         let verified = cell.read().map_err(|e| {
             SealerError::witness_unavailable(format!("auditor custody journal read failed: {e}"))
@@ -679,6 +706,13 @@ impl SealerEngine {
                     "requested occurrence not found in sealed custody journal",
                 )
             })?;
+        if entry.request().identity() != expected_req.identity()
+            || entry.request().fingerprint() != expected_req.fingerprint()
+        {
+            return Err(SealerError::witness_unavailable(
+                "custody journal entry identity or semantic fingerprint disagrees with deterministic auditor replay",
+            ));
+        }
 
         self.sign_attestation(
             &record,

@@ -179,6 +179,7 @@ impl AdoptedCasStore {
         terms_bytes: &[u8],
         expected_terms_sha256: &str,
     ) -> Result<AdoptedBlobRecord, IngestError> {
+        validate_safe_source_id(source_id)?;
         let actual_content = sha256_wire_digest(payload_bytes);
         let expected_content = WireDigest::parse_hex(expected_content_sha256).map_err(|e| {
             IngestError::new(
@@ -360,6 +361,7 @@ impl AdoptedCasStore {
 
     /// Read back an adopted record by `source_id`.
     pub fn load_record(&self, source_id: &str) -> Result<AdoptedBlobRecord, IngestError> {
+        validate_safe_source_id(source_id)?;
         let p = self.root.join("records").join(format!("{source_id}.json"));
         let bytes = fs::read(&p).map_err(|e| {
             IngestError::new(
@@ -437,20 +439,44 @@ impl AdoptedCasStore {
                 "fquarry data verify --corpus mvc-0",
             )
         })?;
-        let tamper_err = temp_cas
-            .read_verified(
-                &record.source_id,
-                &record.content_sha256,
-                &record.terms_sha256,
-            )
-            .expect_err("1-byte tamper must refuse FQUARRY-REF-267");
+        let tamper_err = match temp_cas.read_verified(
+            &record.source_id,
+            &record.content_sha256,
+            &record.terms_sha256,
+        ) {
+            Ok(_) => {
+                return Err(IngestError::new(
+                    FQUARRY_REF_267,
+                    8,
+                    "G-DATA-MIRROR",
+                    "perturb_tamper_not_detected",
+                    "1-byte tamper self-check unexpectedly succeeded instead of refusing FQUARRY-REF-267",
+                    "fquarry data verify --corpus mvc-0",
+                ));
+            }
+            Err(err) => err,
+        };
 
         // (b) Missing blob check using a distinct nonexistent digest (never deleting any file).
         let missing_digest =
             WireDigest::parse_hex(&"f".repeat(64)).expect("valid nonexistent digest");
-        let missing_err = temp_cas
-            .read_verified(&record.source_id, &missing_digest, &record.terms_sha256)
-            .expect_err("missing CAS blob must refuse FQUARRY-REF-267");
+        let missing_err = match temp_cas.read_verified(
+            &record.source_id,
+            &missing_digest,
+            &record.terms_sha256,
+        ) {
+            Ok(_) => {
+                return Err(IngestError::new(
+                    FQUARRY_REF_267,
+                    8,
+                    "G-DATA-MIRROR",
+                    "perturb_missing_not_detected",
+                    "missing CAS blob self-check unexpectedly succeeded instead of refusing FQUARRY-REF-267",
+                    "fquarry data verify --corpus mvc-0",
+                ));
+            }
+            Err(err) => err,
+        };
 
         Ok(PerturbCheckResult {
             one_byte_tamper_refusal: tamper_err.code,
@@ -459,4 +485,29 @@ impl AdoptedCasStore {
             missing_blob_exit: missing_err.exit_code,
         })
     }
+}
+
+fn validate_safe_source_id(source_id: &str) -> Result<(), IngestError> {
+    if source_id.is_empty()
+        || source_id.len() > 128
+        || source_id == "."
+        || source_id == ".."
+        || source_id.contains("..")
+        || source_id.contains('/')
+        || source_id.contains('\\')
+        || source_id.contains('\0')
+        || source_id
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(IngestError::new(
+            FQUARRY_REF_267,
+            8,
+            "G-DATA-MIRROR",
+            "invalid_source_id_path",
+            format!("invalid source_id `{source_id}`: must be a safe non-empty leaf identifier"),
+            "fquarry data catalog --show-status",
+        ));
+    }
+    Ok(())
 }

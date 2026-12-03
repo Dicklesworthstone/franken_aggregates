@@ -2,12 +2,15 @@
 //! authenticated bounded local Unix domain socket IPC (`BD-012`, `ADR-SEAL-01`, `INV-P1`).
 //!
 //! Security boundary:
-//! - `#![forbid(unsafe_code)]`: peer authentication binds a fresh per-connection challenge
-//!   nonce, Ed25519 `verify_strict` signature from the caller's `0600` principal key, and
-//!   expected OS UID/role in the sealer's trust table, alongside OS filesystem DAC (`0700`
-//!   sealed directory, zero shared group between sealer and agent OS principals).
-//! - Unauthenticated peers, wrong UIDs, wrong signers, and unauthorized roles refuse with
-//!   `FQUARRY-REF-604` (exit 7) carrying M0 remedy `fquarry robot-docs refusal FQUARRY-REF-604`.
+//! - `#![forbid(unsafe_code)]`: peer authentication verifies the peer process's real OS UID
+//!   directly from the kernel on the accepted Unix domain socket (`SO_PEERCRED` on Linux,
+//!   `getpeereid` on macOS), alongside a fresh per-connection challenge nonce, Ed25519
+//!   `verify_strict` signature from the caller's `0600` principal key, expected OS UID/role
+//!   in the sealer's trust table, and OS filesystem DAC (`0700` sealed directory, zero shared
+//!   group between sealer and agent OS principals).
+//! - Unauthenticated peers, wrong kernel or asserted UIDs, wrong signers, and unauthorized
+//!   roles refuse with `FQUARRY-REF-604` (exit 7) carrying M0 remedy
+//!   `fquarry robot-docs refusal FQUARRY-REF-604`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -184,18 +187,19 @@ pub fn check_os_layout(
     }
 
     // 3. macOS launchd plist validation when MacOsLaunchdDaemon or explicit plist supplied.
-    if spec.layout_kind == OsLayoutKind::MacOsLaunchdDaemon
-        && let Some(ref plist_path) = spec.launchd_plist_path
-    {
-        validate_launchd_plist(
-            plist_path,
-            spec.launchd_label.as_deref(),
-            &spec.sealer.username,
-        )?;
-    } else if spec.layout_kind == OsLayoutKind::MacOsLaunchdDaemon && spec.launchd_label.is_none() {
-        return Err(SealerError::witness_unavailable(
-            "macOS launchd layout requires a non-empty launchd_label",
-        ));
+    if spec.layout_kind == OsLayoutKind::MacOsLaunchdDaemon {
+        let Some(label) = spec
+            .launchd_label
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return Err(SealerError::witness_unavailable(
+                "macOS launchd layout requires a non-empty launchd_label",
+            ));
+        };
+        if let Some(ref plist_path) = spec.launchd_plist_path {
+            validate_launchd_plist(plist_path, Some(label), &spec.sealer.username)?;
+        }
     }
 
     let custody_mode = if distinct_uids {
@@ -308,6 +312,7 @@ pub fn audit_inherited_fds(allowed_fds: &[i32]) -> Result<InheritedHandleAudit, 
 
     let entries = fs::read_dir(fd_dir)
         .map_err(|e| SealerError::io(format!("failed reading fd directory: {e}")))?;
+    let proc_pid_fd = PathBuf::from(format!("/proc/{}/fd", std::process::id()));
     let mut fds = Vec::new();
     let mut self_dirfd: Option<i32> = None;
     for entry in entries {
@@ -315,12 +320,14 @@ pub fn audit_inherited_fds(allowed_fds: &[i32]) -> Result<InheritedHandleAudit, 
         if let Some(name) = entry.file_name().to_str()
             && let Ok(fd) = name.parse::<i32>()
         {
-            // While `entries` is still live, detect the transient dirfd opened by `read_dir`.
+            // While `entries` is still live, detect ONLY the transient dirfd opened by `read_dir`.
             let link_path = fd_dir.join(name);
-            let is_linux_self_dir = fs::read_link(&link_path)
-                .map(|target| target == fd_dir || target.ends_with("fd"))
-                .unwrap_or(false);
-            let is_posix_slot_self_dir = expected_dirfd == Some(fd)
+            let is_linux_self_dir = self_dirfd.is_none()
+                && fs::read_link(&link_path)
+                    .map(|target| target == fd_dir || target == proc_pid_fd)
+                    .unwrap_or(false);
+            let is_posix_slot_self_dir = self_dirfd.is_none()
+                && expected_dirfd == Some(fd)
                 && fs::metadata(&link_path)
                     .map(|m| m.is_dir())
                     .unwrap_or(false);
@@ -365,6 +372,50 @@ pub struct DeniedReadWitness {
     pub exit_code: u8,
 }
 
+/// Return the current process's effective OS UID directly from the kernel.
+#[cfg(unix)]
+pub fn current_effective_uid() -> u32 {
+    nix::unistd::Uid::effective().as_raw()
+}
+
+/// Query the connected peer process's real effective OS UID directly from the kernel on an
+/// accepted local Unix domain socket (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
+///
+/// Fails closed with `FQUARRY-REF-604` (exit 7) if the kernel rejects the query or the host
+/// OS has no supported peer-credential syscall.
+#[cfg(unix)]
+pub fn peer_effective_uid(stream: &UnixStream) -> Result<u32, SealerError> {
+    #[cfg(target_os = "linux")]
+    {
+        let cred = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
+            .map_err(|e| {
+                SealerError::sealed_truth_denied(
+                    "peer_cred_unavailable",
+                    format!("kernel SO_PEERCRED query failed: {e}"),
+                )
+            })?;
+        Ok(cred.uid())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (uid, _gid) = nix::unistd::getpeereid(stream).map_err(|e| {
+            SealerError::sealed_truth_denied(
+                "peer_cred_unavailable",
+                format!("kernel getpeereid query failed: {e}"),
+            )
+        })?;
+        Ok(uid.as_raw())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = stream;
+        Err(SealerError::sealed_truth_denied(
+            "peer_cred_unsupported",
+            "kernel Unix socket peer-UID verification requires Linux SO_PEERCRED or macOS getpeereid",
+        ))
+    }
+}
+
 /// Check OS-level denied-read enforcement for `target` when read by the current process
 /// (intended to run as the agent OS user under separated custody, or to verify mode `0600`/`0700`
 /// plus return `FQUARRY-REF-604` on single-user self-check).
@@ -374,6 +425,18 @@ pub fn probe_denied_file_read(
     reader_uid: u32,
 ) -> Result<DeniedReadWitness, SealerError> {
     let label = target_label.into();
+    #[cfg(unix)]
+    {
+        let actual_uid = current_effective_uid();
+        if reader_uid != actual_uid {
+            return Err(SealerError::sealed_truth_denied(
+                "wrong_peer_uid",
+                format!(
+                    "denied-read probe asserted reader_uid {reader_uid} does not match actual process effective UID {actual_uid}"
+                ),
+            ));
+        }
+    }
     match fs::File::open(target) {
         Err(err) if err.kind() == ErrorKind::PermissionDenied => Ok(DeniedReadWitness {
             schema: "fquarry.sealer.denied-read-witness.v1".to_owned(),
@@ -472,11 +535,13 @@ impl IpcTrustTable {
             .insert(principal.principal_id.clone(), principal);
     }
 
-    /// Authenticate a signed IPC envelope against a server-issued challenge nonce and
-    /// return the verified `AuthorizedPrincipal` or refuse with `FQUARRY-REF-604` (exit 7).
+    /// Authenticate a signed IPC envelope against a server-issued challenge nonce and the
+    /// OS-kernel-supplied peer UID (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
+    /// Returns the verified `AuthorizedPrincipal` or refuses with `FQUARRY-REF-604` (exit 7).
     pub fn authenticate(
         &self,
         expected_nonce: &str,
+        kernel_peer_uid: u32,
         envelope: &SignedIpcEnvelope,
     ) -> Result<&AuthorizedPrincipal, SealerError> {
         if envelope.schema != IPC_ENVELOPE_SCHEMA {
@@ -497,10 +562,16 @@ impl IpcTrustTable {
                 "principal is not registered in the sealer IPC trust table",
             ));
         };
-        if envelope.asserted_uid != registered.expected_uid {
+        if kernel_peer_uid != registered.expected_uid {
             return Err(SealerError::sealed_truth_denied(
                 "wrong_peer_uid",
-                "IPC peer UID does not match the registered principal UID",
+                "kernel peer UID does not match the registered principal UID",
+            ));
+        }
+        if envelope.asserted_uid != kernel_peer_uid {
+            return Err(SealerError::sealed_truth_denied(
+                "wrong_peer_uid",
+                "IPC envelope asserted UID does not match the kernel peer UID",
             ));
         }
         if envelope.key_id != registered.key_id {
@@ -541,8 +612,15 @@ pub struct IpcChallenge {
 impl IpcChallenge {
     pub fn next_for_server(server_verifying_key: &VerifyingKey) -> Self {
         let seq = CHALLENGE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut material = Vec::with_capacity(40);
+        let pid = std::process::id();
+        let now_nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut material = Vec::with_capacity(60);
         material.extend_from_slice(server_verifying_key.as_bytes());
+        material.extend_from_slice(&pid.to_be_bytes());
+        material.extend_from_slice(&now_nanos.to_be_bytes());
         material.extend_from_slice(&seq.to_be_bytes());
         let nonce = domain_digest("fquarry.sealer.ipc-nonce.v1", &material)
             .as_str()
@@ -657,14 +735,16 @@ pub enum IpcResponse {
     },
 }
 
-/// Dispatch one authenticated IPC request against `SealerEngine` and `IpcTrustTable`.
+/// Dispatch one authenticated IPC request against `SealerEngine` and `IpcTrustTable`
+/// using the OS-kernel-verified peer UID (`SO_PEERCRED` / `getpeereid`).
 pub fn handle_ipc_request(
     engine: &SealerEngine,
     trust: &IpcTrustTable,
     expected_nonce: &str,
+    kernel_peer_uid: u32,
     envelope: &SignedIpcEnvelope,
 ) -> IpcResponse {
-    let principal = match trust.authenticate(expected_nonce, envelope) {
+    let principal = match trust.authenticate(expected_nonce, kernel_peer_uid, envelope) {
         Ok(p) => p,
         Err(err) => {
             return IpcResponse::Refused {
@@ -823,22 +903,34 @@ pub fn serve_one_connection(
         .set_write_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| SealerError::io(format!("set_write_timeout failed: {e}")))?;
 
+    let peer_uid_res = peer_effective_uid(stream);
     let challenge = IpcChallenge::next_for_server(&engine.verifying_key());
     let challenge_bytes = to_jcs_bytes(&challenge, SEALER_BUDGET)
         .map_err(|e| SealerError::witness_unavailable(format!("challenge encode failed: {e}")))?;
     write_bounded_frame(stream, &challenge_bytes)?;
 
     let response = match read_bounded_frame(stream) {
-        Ok(frame) => match from_strict_json::<SignedIpcEnvelope>(&frame, SEALER_BUDGET) {
-            Ok((envelope, _)) => {
-                handle_ipc_request(engine, trust, &challenge.challenge_nonce, &envelope)
+        Ok(frame) => match peer_uid_res {
+            Ok(kernel_peer_uid) => {
+                match from_strict_json::<SignedIpcEnvelope>(&frame, SEALER_BUDGET) {
+                    Ok((envelope, _)) => handle_ipc_request(
+                        engine,
+                        trust,
+                        &challenge.challenge_nonce,
+                        kernel_peer_uid,
+                        &envelope,
+                    ),
+                    Err(_) => IpcResponse::Refused {
+                        refusal: SealerError::sealed_truth_denied(
+                            "malformed_ipc_envelope",
+                            "unauthenticated or malformed IPC request envelope",
+                        )
+                        .to_refusal(),
+                    },
+                }
             }
-            Err(_) => IpcResponse::Refused {
-                refusal: SealerError::sealed_truth_denied(
-                    "malformed_ipc_envelope",
-                    "unauthenticated or malformed IPC request envelope",
-                )
-                .to_refusal(),
+            Err(err) => IpcResponse::Refused {
+                refusal: err.to_refusal(),
             },
         },
         Err(err) => IpcResponse::Refused {

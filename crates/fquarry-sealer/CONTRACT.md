@@ -57,9 +57,10 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
 - **INV-P5 (Deterministic custody replay):** Independent authorized auditor replay of any sealed
   receipt within custody reproduces the exact same `ScopedAttestation` digest.
 - **INV-RT-1 & G-SCOPE-1:** `#![forbid(unsafe_code)]`; zero `asupersync::Cx`, zero `fquarry-runtime`,
-  zero `fquarry-cli`, zero `fquarry-verify`, and zero `fsqlite` edges. Peer authentication uses
-  per-principal `0600` Ed25519 challenge-response bound to expected OS UID alongside OS DAC
-  (`0700` sealed directory, zero shared group).
+  zero `fquarry-cli`, zero `fquarry-verify`, and zero `fsqlite` edges. Peer authentication verifies
+  the peer process's real OS UID directly from the kernel (`SO_PEERCRED` on Linux, `getpeereid` on
+  macOS) together with per-principal `0600` Ed25519 challenge-response bound to expected OS UID
+  and OS DAC (`0700` sealed directory, zero shared group).
 
 ## Refusals and M0 Remedies (INV-SURF-11)
 
