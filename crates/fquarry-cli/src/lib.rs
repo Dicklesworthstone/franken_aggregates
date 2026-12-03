@@ -5,6 +5,7 @@ pub mod basis;
 pub mod catalog;
 pub mod corpus_commands;
 pub mod data_commands;
+pub mod forecast_commands;
 pub mod parser;
 pub mod queries;
 pub mod registry;
@@ -472,6 +473,20 @@ pub fn run(args: &[String]) -> Envelope<Value> {
     ) && !command.flags.contains("help")
     {
         match corpus_commands::execute(&command) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else if matches!(
+        command.path.as_str(),
+        "forecast register"
+            | "forecast due"
+            | "forecast show"
+            | "forecast score"
+            | "forecast resolve"
+            | "forecast audit"
+    ) && !command.flags.contains("help")
+    {
+        match forecast_commands::execute(&command) {
             Ok(envelope) => return checked_next_actions(&registry, envelope),
             Err(error) => Err(error),
         }

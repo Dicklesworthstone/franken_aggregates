@@ -1,0 +1,46 @@
+{
+  "roster_id": "bd-020.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "import-tape",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "recompute-commitments",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "verify-witnesses",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "roster-coverage",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "controls-p1-n1-n8",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "refusal-remedies",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "dot-monitor",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    }
+  ]
+}

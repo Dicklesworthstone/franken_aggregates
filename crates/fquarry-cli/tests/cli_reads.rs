@@ -96,7 +96,7 @@ fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
 
 #[test]
 fn absent_integrations_and_unverified_freshness_are_not_successes() {
-    let unavailable = invoke(&["forecast", "due", "--json"]);
+    let unavailable = invoke(&["unit", "explain", "--ref", "stored-ref", "--json"]);
     assert_eq!(unavailable.exit.as_u8(), 4);
     assert_eq!(unavailable.refusal.unwrap().code, "FQUARRY-REF-533");
     let doctor = invoke(&["doctor", "--json"]);
@@ -320,7 +320,7 @@ fn refusal_catalogue_matches_the_plan_exit_distribution() {
     assert_eq!(rider_doc["refusal"]["remedy_route"], "policy.rider-status");
     assert_eq!(rider_doc["refusal"]["remedy_min_milestone"], "M0");
     // Non-usage refusals project the registered robot-docs next action rather than a hardcoded tour.
-    let unavailable = invoke(&["forecast", "due", "--json"]);
+    let unavailable = invoke(&["unit", "explain", "--ref", "stored-ref", "--json"]);
     assert_eq!(
         unavailable.next_actions[0].argv,
         ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-533"]

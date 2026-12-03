@@ -371,12 +371,12 @@ proof = "GATE-SURF-01"
 summary = "Inspect roster closure, vintages and chronology evidence."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-vintages", "--help"]
-options = [{ name = "lane", value_name = "ID", required = false }]
+options = [{ name = "lane", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "witness-config", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
@@ -392,12 +392,12 @@ proof = "GATE-SURF-01"
 summary = "Read eligible forecast opportunities and their intake cutoffs."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "lane", value_name = "ID", required = false }]
+options = [{ name = "lane", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
@@ -434,12 +434,12 @@ proof = "GATE-SURF-01"
 summary = "Register a forecast under a scoped independent witness."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["forecast-tape", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "opportunity", value_name = "ID", required = false }, { name = "dist", value_name = "FILE", required = false }, { name = "baseline", value_name = "ID", required = false }]
+options = [{ name = "opportunity", value_name = "ID", required = false }, { name = "dist", value_name = "FILE", required = false }, { name = "baseline", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "witness-config", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
@@ -455,12 +455,12 @@ proof = "GATE-SURF-01"
 summary = "Resolve a forecast from an admitted pinned snapshot."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["forecast-tape", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "lane", value_name = "ID", required = false }, { name = "snapshot", value_name = "DIGEST", required = false }]
+options = [{ name = "lane", value_name = "ID", required = false }, { name = "snapshot", value_name = "DIGEST", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "snapshot-file", value_name = "FILE", required = false }, { name = "witness-config", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
@@ -476,12 +476,12 @@ proof = "GATE-SURF-01"
 summary = "Read an author and lane's registered scoring results."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--help"]
-options = [{ name = "lane", value_name = "ID", required = false }, { name = "author", value_name = "ID", required = false }]
+flags = ["--json", "--require-promoted", "--help"]
+options = [{ name = "lane", value_name = "ID", required = false }, { name = "author", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
@@ -497,12 +497,12 @@ proof = "GATE-SURF-01"
 summary = "Read the frozen forecast and resolver status for an opportunity."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "opportunity", value_name = "ID", required = false }]
+options = [{ name = "opportunity", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []

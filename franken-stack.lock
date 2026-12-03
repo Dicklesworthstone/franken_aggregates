@@ -284,6 +284,27 @@ pin = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 row_class = "Required"
 fallback = "Audited Ed25519 sign/verify_strict implementation at another reviewed pin over the same JCS preimage"
 
+[[records]]
+consumer = "fquarry-ledger"
+posture = "Consume"
+closure = "main"
+source_digest = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+licence_digest = "34d2b5e4af35ec357da5ec0dadf5c8c5eb87b52be8a9e4c49651c9abee836950"
+use_scope = "ed25519-dalek =2.2.0 audited verify_strict for BD-020 Day-1 forecast intake witnesses and BD-058 authenticated backup manifests"
+call_site = "crates/fquarry-ledger/src/forecast_registry.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek"
+commit_or_version = "=2.2.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Audited Ed25519 verify_strict implementation at another reviewed pin over the same JCS preimage"
+
 # === Lift, Data, Worker, Oracle and Pattern pins consumed by M0 beads & BD-057 (App. F.1) ===
 
 [[records]]
