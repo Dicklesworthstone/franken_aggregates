@@ -50,6 +50,7 @@ use crate::monitors::{
     check_witness_run_binding,
 };
 use crate::oracles::pin_build::rerun_gate_verify_03_m0_v1;
+use crate::plan_evidence::rerun_gate_verify_04_m0_v1;
 use crate::oracles::{
     ComparisonRule, VerifiedIndependence, check_required_independence, validate_independence_claims,
 };
@@ -403,6 +404,7 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGateVerify03M0V1
             | RegisteredEntryPoint::BuiltinGateMatdb01V1
             | RegisteredEntryPoint::BuiltinGateFa01M0V1
+            | RegisteredEntryPoint::BuiltinGateVerify04M0V1
     ) {
         is_synthetic = true;
     }
@@ -1129,6 +1131,9 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateFa01M0V1 => {
             rerun_gate_fa_01_m0_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateVerify04M0V1 => {
+            rerun_gate_verify_04_m0_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::ExternalBinary {
             executable_path,
