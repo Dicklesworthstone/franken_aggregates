@@ -624,6 +624,13 @@ name = "fquarry-runtime"
 version = "0.1.0"
 dependencies = [
  "asupersync",
+ "blake3",
+ "fquarry-core",
+ "fquarry-ledger",
+ "fquarry-wire",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

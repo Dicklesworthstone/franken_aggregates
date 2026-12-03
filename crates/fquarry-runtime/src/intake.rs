@@ -1,0 +1,657 @@
+//! Bounded native intake through a region-owned `Cx` task (BD-010).
+//!
+//! Only an explicitly provisioned synthetic Sim root supplies openings, grants,
+//! obligation premises and the fixed admission instant. Requests supply proposed
+//! transitions, never authenticated authority. The ledger owns publication and
+//! retry identity; runtime cancellation is checked before its final barrier.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use asupersync::Cx;
+use asupersync::runtime::RuntimeBuilder;
+use asupersync::types::CancelKind;
+use fquarry_core::contract::authority::{AuthorityError, ReceiptQuery, authorize_receipt};
+use fquarry_core::contract::obligation::ObligationError;
+use fquarry_core::ids::{IdError, OccurrenceId, WorldRef};
+use fquarry_ledger::CasError;
+use fquarry_ledger::authorized_reservation::{
+    ObligationAuthoritySnapshot, authorized_reservation_status,
+    commit_obligation_checked_reservation_with_checkpoint, prepare_authorized_reservation,
+    replay_authorized_reservations,
+};
+use fquarry_ledger::cell::{Cell, CellError, RecoverySelection};
+use fquarry_ledger::effect::{
+    EffectError, EffectIdentity, EffectRequest, FrameDisposition, StoredDisposition,
+};
+use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, VerifiedJournal};
+use fquarry_ledger::reservation::{ReservationError, ReservationLimits, ReservationOperation};
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
+use fquarry_wire::exact::{ExactU128, PosixNanos};
+use fquarry_wire::{WireDigest, WireError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::scenario::{self, MANDATE, PRINCIPAL, Scenario};
+pub use crate::scenario::{ProvisionedScenario, provision_synthetic};
+
+pub const INPUT_SCHEMA: &str = "fquarry.intake.v1";
+pub const INPUT_BUDGET: DecodeBudget = DecodeBudget::new(512 * 1024, 512 * 1024, 32, 8192);
+
+/// A proposed action. The owner-provisioned scenario authenticates only modeled
+/// synthetic premises, not human identity, real permits or external observations.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeRequest {
+    pub schema: String,
+    pub synthetic: bool,
+    pub world: WorldRef,
+    pub scenario_digest: WireDigest,
+    pub identity: EffectIdentity,
+    pub at: PosixNanos,
+    pub operation: ReservationOperation,
+}
+
+#[derive(Clone, Debug)]
+pub struct RuntimeOutput {
+    pub data: Value,
+    pub world: WorldRef,
+    pub synthetic: bool,
+    pub mandate: String,
+    pub principal: String,
+    pub occurrence: OccurrenceId,
+    pub committed: bool,
+    pub disposition: Option<FrameDisposition>,
+}
+
+/// Cancellation is shared with the supervising caller. Deadlines are host time
+/// only and never advance the scenario's modeled admission instant.
+#[derive(Clone, Debug)]
+pub struct ExecutionControl {
+    cancelled: Arc<AtomicBool>,
+    timeout: Duration,
+}
+
+impl Default for ExecutionControl {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(30))
+    }
+}
+
+impl ExecutionControl {
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            timeout,
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    fn checkpoint(&self, cx: &Cx, started: Instant) -> Result<(), CellError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            cx.cancel_with(CancelKind::User, Some("intake cancelled by its supervisor"));
+        } else if started.elapsed() >= self.timeout {
+            cx.cancel_with(CancelKind::Timeout, Some("intake exceeded its host budget"));
+        }
+        cx.checkpoint()
+            .map_err(|_| CellError::PrePublicationAborted {
+                reason: "runtime cancelled or exceeded its host budget before publication",
+            })
+    }
+}
+
+/// Errors carry bounded diagnostic text, never source input or local file bytes.
+#[derive(Debug)]
+pub struct RuntimeError {
+    code: &'static str,
+    exit: u8,
+    message: String,
+}
+
+impl RuntimeError {
+    fn new(code: &'static str, exit: u8, message: impl AsRef<str>) -> Self {
+        Self {
+            code,
+            exit,
+            message: message.as_ref().chars().take(512).collect(),
+        }
+    }
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+    pub fn exit_code(&self) -> u8 {
+        self.exit
+    }
+    pub(crate) fn encoding(message: &str) -> Self {
+        Self::new("FQUARRY-REF-491", 8, message)
+    }
+    pub(crate) fn integrity(message: &str) -> Self {
+        Self::new("FQUARRY-REF-232", 8, message)
+    }
+    pub(crate) fn denied(message: &str) -> Self {
+        Self::new("FQUARRY-REF-301", 7, message)
+    }
+    pub(crate) fn usage(message: &str) -> Self {
+        Self::new("FQUARRY-REF-492", 2, message)
+    }
+    pub(crate) fn conflict(message: &str) -> Self {
+        Self::new("FQUARRY-REF-302", 6, message)
+    }
+    pub(crate) fn io(message: &str) -> Self {
+        Self::new("FQUARRY-REF-235", 5, message)
+    }
+    fn unknown(message: &str) -> Self {
+        Self::new("FQUARRY-REF-310", 9, message)
+    }
+}
+
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for RuntimeError {}
+
+macro_rules! domain_error {
+    ($($ty:ty),+ $(,)?) => { $(
+        impl From<$ty> for RuntimeError {
+            fn from(error: $ty) -> Self { Self::new(error.code(), error.exit_code(), error.to_string()) }
+        }
+    )+ };
+}
+domain_error!(
+    CasError,
+    CellError,
+    EffectError,
+    JournalError,
+    ReservationError,
+    AuthorityError,
+    ObligationError
+);
+
+impl From<WireError> for RuntimeError {
+    fn from(_: WireError) -> Self {
+        Self::encoding("invalid or over-budget runtime encoding")
+    }
+}
+impl From<IdError> for RuntimeError {
+    fn from(_: IdError) -> Self {
+        Self::encoding("invalid runtime identifier")
+    }
+}
+
+pub fn decode_request(bytes: &[u8]) -> Result<IntakeRequest, RuntimeError> {
+    let (request, _): (IntakeRequest, _) = from_strict_json(bytes, INPUT_BUDGET)?;
+    validate_request(&request)?;
+    Ok(request)
+}
+
+fn validate_request(request: &IntakeRequest) -> Result<(), RuntimeError> {
+    if request.schema != INPUT_SCHEMA {
+        return Err(RuntimeError::encoding("unsupported intake schema"));
+    }
+    if !request.synthetic || !matches!(request.world, WorldRef::Sim(..)) {
+        return Err(AuthorityError::WorldEffectDenied.into());
+    }
+    Ok(())
+}
+
+fn bind_request(scenario: &Scenario, request: &IntakeRequest) -> Result<(), RuntimeError> {
+    validate_request(request)?;
+    if scenario.world() != &request.world {
+        return Err(AuthorityError::WorldEffectDenied.into());
+    }
+    if scenario.digest != request.scenario_digest || scenario.evaluated_at() != request.at {
+        return Err(AuthorityError::StaleBasis(
+            "request does not bind the provisioned scenario and time",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub fn execute(root: &Path, request: &IntakeRequest) -> Result<RuntimeOutput, RuntimeError> {
+    execute_with_control(root, request, ExecutionControl::default())
+}
+
+pub fn execute_with_control(
+    root: &Path,
+    request: &IntakeRequest,
+    control: ExecutionControl,
+) -> Result<RuntimeOutput, RuntimeError> {
+    execute_native(root, request, control, || {})
+}
+
+fn execute_native<P>(
+    root: &Path,
+    request: &IntakeRequest,
+    control: ExecutionControl,
+    before_publish: P,
+) -> Result<RuntimeOutput, RuntimeError>
+where
+    P: FnOnce() + Send + 'static,
+{
+    validate_request(request)?;
+    scenario::validate_root(root)?;
+    let root = root.to_path_buf();
+    let request = request.clone();
+    let runtime = RuntimeBuilder::current_thread()
+        .build()
+        .map_err(|_| RuntimeError::new("FQUARRY-REF-532", 5, "native runtime could not start"))?;
+    runtime.block_on(async move {
+        let cx = Cx::current().ok_or_else(|| RuntimeError::new(
+            "FQUARRY-REF-530", 8, "native runtime context is unavailable"))?;
+        let mut task = cx.spawn(move |child| async move {
+            let started = Instant::now();
+            let scenario = scenario::load(&root)?;
+            bind_request(&scenario, &request)?;
+            let resource = scenario.config.request(
+                request.identity.clone(), request.at, request.operation.clone(), INPUT_BUDGET,
+            )?;
+            let prepared = prepare_authorized_reservation(
+                &scenario.config, &resource, &scenario.authority.charter,
+                &scenario.authority.path, scenario.actor.clone(), INPUT_BUDGET,
+            )?;
+            let cell = Cell::open_existing(root.join("cell"), scenario.config.context().clone(),
+                JournalLimits::default())?;
+            if let Err(aborted) = control.checkpoint(&child, started) {
+                return resolve_cancelled_request(&root, &scenario, &cell, &prepared, aborted);
+            }
+            let mut writer = cell.claim_writer()?;
+            let committed = commit_obligation_checked_reservation_with_checkpoint(
+                &mut writer, &scenario.config, &prepared, ReservationLimits::default(), INPUT_BUDGET,
+                |_| {
+                    // Resolve immutable owner state again at the actual publication fence.
+                    let current = scenario::load(&root).map_err(|_| AuthorityError::ScopeUnavailable)?;
+                    if current.digest != scenario.digest {
+                        return Err(AuthorityError::StaleBasis("scenario changed before admission").into());
+                    }
+                    Ok(ObligationAuthoritySnapshot {
+                        authority: current.authority, obligations: Some(current.obligations),
+                    })
+                },
+                || { before_publish(); control.checkpoint(&child, started) },
+            )?;
+            // No cancellation after possible publication. Recover the original identity
+            // if any later response construction fails; never report a clean abort.
+            let journal = cell.read().map_err(|_| RuntimeError::unknown(
+                "publication completed but the response snapshot is unavailable; query the original occurrence"))?;
+            let kind = match committed.kind {
+                AppendKind::Original => "Original", AppendKind::Alias => "Alias",
+                AppendKind::ExactRetry => "ExactRetry",
+            };
+            let mut output = output(&scenario, &journal, &request.identity.occurrence,
+                Some(&committed.result), Some(&request.identity), Some(kind), true)
+                .map_err(|_| RuntimeError::unknown(
+                    "publication completed but its projection is unavailable; query the original occurrence"))?;
+            output.data["cleanup_pending"] = json!(committed.cleanup_pending);
+            output.data["appended_frames"] = json!(if committed.kind == AppendKind::ExactRetry { "0" } else { "1" });
+            output.data["new_effect"] = json!(committed.kind == AppendKind::Original
+                && committed.result.disposition.has_effect());
+            output.data["request_fingerprint"] = json!(prepared.fingerprint());
+            Ok::<_, RuntimeError>(output)
+        }).map_err(|_| RuntimeError::new("FQUARRY-REF-532", 5,
+            "runtime could not admit its owned task"))?;
+        task.join(&cx).await.map_err(|_| RuntimeError::unknown(
+            "runtime task did not return a terminal result; query the original occurrence"))?
+    })
+}
+
+fn resolve_cancelled_request(
+    root: &Path,
+    scenario: &Scenario,
+    cell: &Cell,
+    request: &EffectRequest,
+    aborted: CellError,
+) -> Result<RuntimeOutput, RuntimeError> {
+    // A cancelled retry may have an older durable result. Only a verified absence
+    // permits a clean abort; current authority and conflicting payloads still apply.
+    let receipt =
+        authorized_reservation_status(cell, &scenario.config, request, INPUT_BUDGET, |_| {
+            let current = scenario::load(root).map_err(|_| AuthorityError::ScopeUnavailable)?;
+            if current.digest != scenario.digest {
+                return Err(AuthorityError::ScopeUnavailable.into());
+            }
+            Ok(current.authority)
+        })?;
+    let Some(receipt) = receipt else {
+        return Err(aborted.into());
+    };
+    let journal = cell.read().map_err(|_| {
+        RuntimeError::unknown(
+            "the original occurrence is recorded but its response snapshot is unavailable",
+        )
+    })?;
+    let mut result = output(
+        scenario,
+        &journal,
+        &request.identity().occurrence,
+        Some(&receipt),
+        Some(request.identity()),
+        Some("ExactRetry"),
+        true,
+    )
+    .map_err(|_| {
+        RuntimeError::unknown(
+            "the original occurrence is recorded but its projection is unavailable",
+        )
+    })?;
+    result.data["new_effect"] = json!(false);
+    result.data["request_fingerprint"] = json!(request.fingerprint());
+    Ok(result)
+}
+
+/// Deliver a durable result across an actual response boundary. A broken writer
+/// after publication is an unknown acknowledgement, never permission to re-key.
+pub fn execute_and_deliver<F>(
+    root: &Path,
+    request: &IntakeRequest,
+    deliver: F,
+) -> Result<RuntimeOutput, RuntimeError>
+where
+    F: FnOnce(&RuntimeOutput) -> io::Result<()>,
+{
+    let output = execute(root, request)?;
+    deliver(&output).map_err(|_| {
+        RuntimeError::unknown(
+            "durable result acknowledgement failed; query the original occurrence",
+        )
+    })?;
+    Ok(output)
+}
+
+/// Resolve an interrupted publication for its original occurrence. This is an
+/// explicit owner operation: it opens no new cell, never admits or re-executes
+/// an action, and checks current receipt access before all recovery barriers.
+pub fn recover(root: &Path, occurrence: &OccurrenceId) -> Result<RuntimeOutput, RuntimeError> {
+    recover_with_control(root, occurrence, ExecutionControl::default())
+}
+
+/// Recovery with a caller-selected cooperative host budget or cancellation token.
+/// Cancellation is checked under the recovery lock before any repair; an existing
+/// pending publication retains its unknown outcome until that recovery succeeds.
+pub fn recover_with_control(
+    root: &Path,
+    occurrence: &OccurrenceId,
+    control: ExecutionControl,
+) -> Result<RuntimeOutput, RuntimeError> {
+    scenario::validate_root(root)?;
+    let root = root.to_path_buf();
+    let occurrence = occurrence.clone();
+    let runtime = RuntimeBuilder::current_thread()
+        .build()
+        .map_err(|_| RuntimeError::new("FQUARRY-REF-532", 5, "native runtime could not start"))?;
+    runtime.block_on(async move {
+        let cx = Cx::current().ok_or_else(|| {
+            RuntimeError::new("FQUARRY-REF-530", 8, "native runtime context is unavailable")
+        })?;
+        let mut task = cx
+            .spawn(move |child| async move {
+                let started = Instant::now();
+                let scenario = scenario::load(&root)?;
+                let cell = Cell::open_for_recovery(
+                    root.join("cell"),
+                    scenario.config.context().clone(),
+                    JournalLimits::default(),
+                )?;
+                let snapshot = RefCell::new(None);
+                let recovered = cell.recover_occurrence_guarded(&occurrence, |journal| {
+                    check_receipt_access(&root, &scenario, &occurrence, journal)?;
+                    control.checkpoint(&child, started)?;
+                    snapshot.replace(Some(journal.clone()));
+                    Ok(())
+                })?;
+                // The selected prefix is now durable. Neither a later snapshot
+                // failure nor cancellation can turn it into a clean abort.
+                let journal = snapshot.into_inner().ok_or_else(|| {
+                    RuntimeError::unknown(
+                        "recovery completed but its response snapshot is unavailable; query the original occurrence",
+                    )
+                })?;
+                let entry = journal
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.request().identity().occurrence == occurrence);
+                let mut result = output(
+                    &scenario,
+                    &journal,
+                    &occurrence,
+                    recovered.result.as_ref(),
+                    entry.map(|entry| entry.request().identity()),
+                    Some("Recovery"),
+                    true,
+                )
+                .map_err(|_| {
+                    RuntimeError::unknown(
+                        "recovery completed but its projection is unavailable; query the original occurrence",
+                    )
+                })?;
+                let selection = match recovered.selection {
+                    RecoverySelection::OldHead => "OldHead",
+                    RecoverySelection::CandidateHead => "CandidateHead",
+                    RecoverySelection::NoPending => "NoPending",
+                };
+                result.data["recovery"] = json!({
+                    "selection":selection, "cleanup_pending":recovered.cleanup_pending,
+                });
+                result.data["cleanup_pending"] = json!(recovered.cleanup_pending);
+                result.data["new_effect"] = json!(false);
+                result.data["request_fingerprint"] =
+                    json!(entry.map(|entry| entry.request().fingerprint()));
+                Ok::<_, RuntimeError>(result)
+            })
+            .map_err(|_| {
+                RuntimeError::new("FQUARRY-REF-532", 5, "runtime could not admit its owned task")
+            })?;
+        task.join(&cx).await.map_err(|_| {
+            RuntimeError::unknown(
+                "recovery task did not return a terminal result; query the original occurrence",
+            )
+        })?
+    })
+}
+
+fn check_receipt_access(
+    root: &Path,
+    scenario: &Scenario,
+    occurrence: &OccurrenceId,
+    journal: &VerifiedJournal,
+) -> Result<(), CellError> {
+    let current = scenario::load(root).map_err(|_| AuthorityError::ScopeUnavailable)?;
+    if current.digest != scenario.digest {
+        return Err(AuthorityError::ScopeUnavailable.into());
+    }
+    let query = ReceiptQuery {
+        actor: current.authority.current.authenticated_actor.clone(),
+        workload: current.authority.current.authenticated_workload.clone(),
+        mandate: current.authority.path[0].fields().id.clone(),
+        company: current.authority.current.company.clone(),
+        world: current.world().clone(),
+        scope: current.authority.current.scope.clone(),
+        purpose: current.actor.purpose.clone(),
+        class: current.actor.class,
+        clock: current.actor.clock,
+        occurrence: occurrence.clone(),
+        payload: current.digest.clone(),
+    };
+    authorize_receipt(
+        &current.authority.charter,
+        &current.authority.path,
+        &query,
+        &current.authority.current,
+    )?;
+    replay_authorized_reservations(
+        &scenario.config,
+        journal,
+        ReservationLimits::default(),
+        INPUT_BUDGET,
+    )?;
+    Ok(())
+}
+
+/// A scoped read of an existing root. It creates no files, claims no writer and
+/// performs no repair. A pending publication remains unknown until explicit
+/// storage recovery; absence is reported only from a complete verified prefix.
+pub fn status(root: &Path, occurrence: &OccurrenceId) -> Result<RuntimeOutput, RuntimeError> {
+    let scenario = scenario::load(root)?;
+    let cell = Cell::open_existing(
+        root.join("cell"),
+        scenario.config.context().clone(),
+        JournalLimits::default(),
+    )?;
+    let snapshot = RefCell::new(None);
+    let receipt = cell.status_guarded(occurrence, |journal| {
+        check_receipt_access(root, &scenario, occurrence, journal)?;
+        snapshot.replace(Some(journal.clone()));
+        Ok(())
+    })?;
+    let journal = snapshot
+        .into_inner()
+        .ok_or_else(|| RuntimeError::integrity("status snapshot is missing"))?;
+    let identity = journal
+        .entries()
+        .iter()
+        .find(|entry| &entry.request().identity().occurrence == occurrence)
+        .map(|entry| entry.request().identity());
+    output(
+        &scenario,
+        &journal,
+        occurrence,
+        receipt.as_ref(),
+        identity,
+        None,
+        false,
+    )
+}
+
+fn output(
+    scenario: &Scenario,
+    journal: &VerifiedJournal,
+    occurrence: &OccurrenceId,
+    receipt: Option<&StoredDisposition>,
+    identity: Option<&EffectIdentity>,
+    kind: Option<&str>,
+    live_cx: bool,
+) -> Result<RuntimeOutput, RuntimeError> {
+    let state = replay_authorized_reservations(
+        &scenario.config,
+        journal,
+        ReservationLimits::default(),
+        INPUT_BUDGET,
+    )?;
+    let mut balances = BTreeMap::new();
+    for (id, resource) in scenario.config.resources() {
+        let balance = state
+            .resources()
+            .balance(id)
+            .ok_or_else(|| RuntimeError::integrity("resource projection is missing"))?;
+        balances.insert(
+            id,
+            json!({
+                "unit":resource.unit(), "quantum":resource.quantum(),
+                "physical":ExactU128(balance.physical), "reserved":ExactU128(balance.reserved),
+                "free":ExactU128(balance.free),
+            }),
+        );
+    }
+    let disposition = receipt.map(|value| value.disposition);
+    let effect_state = identity
+        .filter(|_| receipt.is_some())
+        .and_then(|identity| state.resources().effect_state(&identity.effect));
+    Ok(RuntimeOutput {
+        world: scenario.world().clone(),
+        synthetic: true,
+        mandate: MANDATE.into(),
+        principal: PRINCIPAL.into(),
+        occurrence: occurrence.clone(),
+        committed: disposition.is_some_and(FrameDisposition::has_effect),
+        disposition,
+        data: json!({
+            "schema":"fquarry.intake-result.v1", "synthetic":true,
+            "world":scenario.world(), "scenario_digest":scenario.digest,
+            "configuration_digest":scenario.config.digest(),
+            "evidence_cut":scenario.config.context().cut(), "cut":scenario.config.context().cut(),
+            "at":scenario.evaluated_at(),
+            "occurrence":occurrence, "effect":identity.map(|value| &value.effect),
+            "identity":identity, "receipt":receipt, "effect_state":effect_state,
+            "append_kind":kind, "appended_frames":"0",
+            "status":if receipt.is_some() { "Recorded" } else { "AbsentAtHead" },
+            "head":journal.tip().map(|tip| json!({"digest":tip.digest(),
+                "sequence":ExactU128(u128::from(tip.sequence()))})),
+            "balances":balances,
+            "authority_basis":"OwnerProvisionedSyntheticScenario",
+            "source_authentication":"StipulatedSynthetic",
+            "runtime":{"engine":"asupersync","version":crate::ASUPERSYNC_PIN_VERSION,
+                "live_cx":live_cx,"admission":"Pending"},
+        }),
+    })
+}
+
+/// Public, explicitly synthetic setup for robot-docs. Openings and ceilings are
+/// independent inputs; the request example is below both each of their limits.
+pub fn scenario_example() -> Value {
+    json!({
+        "schema":scenario::SCENARIO_SCHEMA,"synthetic":true,
+        "world":{"Sim":["synthetic-run","synthetic-world"]},
+        "company":"synthetic-company","evidence_cut":"synthetic-cut",
+        "scope":{"asset":"synthetic-quarry","support":"synthetic-shift",
+            "interval":{"start":"0","end":"1000"}},
+        "evaluated_at":"100",
+        "resources":[
+            {"id":"stock","unit":"dry-short-ton","quantum":"one-dry-short-ton",
+                "opening":"100","authority_ceiling":"100"},
+            {"id":"slots","unit":"minute","quantum":"one-loading-minute",
+                "opening":"80","authority_ceiling":"80"},
+            {"id":"headroom","unit":"cubic-metre","quantum":"one-cubic-metre",
+                "opening":"12","authority_ceiling":"12"}
+        ],
+        "permit_coverage":"Authorized","permit_enforcement":"NoActiveHold","mandate_revoked":false
+    })
+}
+
+pub fn request_example(scenario_digest: &WireDigest) -> Value {
+    json!({
+        "schema":INPUT_SCHEMA,"synthetic":true,
+        "world":{"Sim":["synthetic-run","synthetic-world"]},
+        "scenario_digest":scenario_digest,
+        "identity":{"occurrence":"reserve-1","effect":"shipment-1","transition":"reserve-1",
+            "phase":"Reserved","predecessor":null},
+        "at":"100", "operation":{"Reserve":{"amounts":{"stock":"60","slots":"45","headroom":"8"}}}
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_at_the_final_barrier_leaves_no_committed_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("scenario");
+        let provisioned =
+            provision_synthetic(&root, &serde_json::to_vec(&scenario_example()).unwrap()).unwrap();
+        let request = decode_request(
+            &serde_json::to_vec(&request_example(&provisioned.scenario_digest)).unwrap(),
+        )
+        .unwrap();
+        let control = ExecutionControl::default();
+        let cancel = control.clone();
+        let error = execute_native(&root, &request, control, move || cancel.cancel()).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+        let status = status(&root, &request.identity.occurrence).unwrap();
+        assert_eq!(status.data["status"], "AbsentAtHead");
+        assert_eq!(status.data["head"], Value::Null);
+        assert_eq!(status.data["balances"]["stock"]["physical"], "100");
+        assert_eq!(status.data["at"], "100");
+        assert!(execute(&root, &request).unwrap().committed);
+    }
+}

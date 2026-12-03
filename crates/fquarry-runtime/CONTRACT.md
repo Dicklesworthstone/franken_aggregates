@@ -1,44 +1,184 @@
-# CONTRACT — `fquarry-runtime` (`crates/fquarry-runtime`)
+# CONTRACT — `fquarry-runtime`
 
-Status: thin M0 candidate skeleton (`BD-001.02`, `WP-01`). Not `Implemented` in the plan §0.4 sense;
-candidate status only until `BD-010`/`BD-011` supply live `INT-AS-001` witnesses and `BD-066` admits
-`GATE-SUB-STABLE-01` and `GATE-STACK-USE-01` (§35.7).
+Candidate M0 runtime code for BD-010 / WP-04. Independent INT-AS-001, native target admission,
+GATE-SUB-STABLE-01 and GATE-STACK-USE-01 remain Pending. This crate does not issue a verifier's
+`Pass` or claim the full plan §0.4 definition of Implemented.
 
-## Purpose and Ownership
+## Ownership and dependencies
 
-- Sole owner of `asupersync` and `asupersync::Cx` in the `main` closure (`ADR-RT-01`, `INV-RT-1`).
-- Pinned dependency profile (`§35.4`): `asupersync = "=0.7.0"`, `default-features = false`,
-  `features = ["slim-runtime-profile", "process"]`.
-- Banned features kept strictly out of the resolved `main` feature union: `sqlite`,
-  `service-protocols`, `simd-intrinsics`, and `nightly-outcome-try`.
-- Future modules owned here (`§36.4`): regions/budgets/intake (`BD-010`), `supervise` (`BD-011`),
-  and M1 `fa_bridge` spike (`BD-042`, split to `fquarry-fa-bridge` at M4).
+- Sole owner of production `asupersync::Cx` use in the main closure (ADR-RT-01, INV-RT-1).
+- `asupersync = "=0.7.0"`, defaults disabled, `slim-runtime-profile` and `process` only.
+- Core owns authority, units, evidence and time; ledger owns canonical preparation, fencing,
+  root-last publication and retry identity. The runtime does not replace their admission rules.
+- This candidate adds existing local core/ledger/wire packages and the workspace's already
+  resolved serde, serde_json and blake3 dependencies. No new external version is selected.
 
-## Inputs and Outputs (BD-001.02 Candidate Skeleton)
+## Synthetic scenario provisioning
 
-- Inputs: none (compile-time candidate dependency anchor for `xtask check-stack-use` and candidate
-  builds on `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`).
-- Outputs: `candidate_profile() -> RuntimeCandidateProfile` exposing pinned version, feature list,
-  resolved `asupersync::Cx` and `asupersync::process::Command` type names, and `admitted: false`.
+`intake::provision_synthetic(root, bytes)` accepts a strict `fquarry.synthetic-scenario.v1`
+document. It names `synthetic: true`, a full core Sim world, company, evidence cut, resource
+scope and half-open validity interval, fixed evaluation instant, resource definitions, exact
+opening balances, exact authority ceilings, modeled permit coverage/enforcement and modeled
+mandate revocation.
 
-## Invariants
+The root must be an absolute local path without parent traversal. Provisioning requires a
+new directory and never overwrites or widens an existing root. On Unix the new root is mode
+0700 and its scenario control is mode 0600. The cell is initialized under `root/cell`; the
+canonical `SCENARIO.json` control is installed with create-new semantics, synced, and followed
+by directory and parent syncs. An interrupted initialization may leave an incomplete directory;
+neither provisioning nor intake silently resets it. Setup commits no business effect.
 
-- **INV-RT-1**: `main` resolves exactly one `asupersync` package ID per target; no other `main`
-  crate depends directly on `asupersync`.
-- **INV-SUB-1**: zero `franken_accounting`, `FrankenSim`, or `fsqlite` edges in `main`.
-- **ADR-SUB-03**: targets stable Rust on `main`; recorded M0 fallback is `nightly-2026-08-31` for
-  the identical feature profile if stable fails (admission decided by `BD-066`).
+The scenario digest covers the full typed canonical scenario with a versioned BLAKE3 domain.
+The receipt exposes that digest, the resource configuration digest, full world, evaluation
+instant, modeled mandate and modeled principal. Requests cannot submit openings, grants,
+current hold state, authority ceilings or arbitrary authority snapshots.
+
+**Trust boundary:** this is an isolated, owner-provisioned synthetic simulation. The owner must
+keep the root and its ancestors under trusted OS custody. Hashes bind content and detect
+mismatch; they do not authenticate a human, a tenant, a real permit, an external source or
+independent chronology. Synthetic witness and reviewer IDs are scenario premises. The fixed
+synthetic owner role is not a network authentication mechanism.
+
+## Intake request and publication
+
+`intake::decode_request` accepts bounded strict JSON with schema `fquarry.intake.v1`:
+
+- `synthetic: true` and full core `WorldRef::Sim`;
+- `scenario_digest`, matching the provisioned root;
+- `identity`: occurrence, business effect, transition, phase and predecessor;
+- `at`, matching the scenario's fixed evaluation instant;
+- `operation`: Reserve, Fulfil, Correct or Release, using the ledger's typed resource contract.
+
+Every resource axis is explicit. Quantities and timestamps use canonical decimal strings.
+Unknown fields, duplicate keys, invalid IDs and over-budget input are rejected. The common
+input budget is 512 KiB, nesting depth 32 and 8,192 keys. The resource and journal reducers
+apply their additional bounded limits.
+
+`execute` constructs a native current-thread runtime, obtains its live context, spawns a
+region-owned child and joins it. The child prepares the existing authorized reservation
+encoding and enters `commit_obligation_checked_reservation_with_checkpoint`. The current
+scenario is reloaded and digest-compared under the cell fence; grant and obligation admission
+uses that owned state and the freshly verified prefix.
+
+Exact retries return the stored disposition without a second frame or resource debit.
+A fresh occurrence alias of a successful transition adds a durable alias but no business
+effect. Changed bytes under an existing occurrence conflict. A feasible reserve, fulfil,
+correction or release uses the ledger's exact coupled resource arithmetic. Resource or
+authority-ceiling exhaustion produces a durable Refused disposition, consumes its occurrence,
+and does not consume resources or reserve its business transition against a later valid attempt.
+
+`RuntimeOutput` retains the full world, synthetic flag, mandate, principal, occurrence and
+stored disposition. Its data binds the current verified head and resource balances to their
+units and quanta. `new_effect` distinguishes original effects from retries; `appended_frames`
+is an exact decimal count of this request's original/alias frame.
+
+`effect_state` projects that receipt's business effect at the same verified head as the balances:
+the originating `reservation_transition`, `reserved_at`, remaining and released resource maps,
+and tickets keyed by their original fulfilment transition. Each ticket retains its current
+`revision`, modeled revision `at`, and replacement `amounts`. Quantities use the configured
+integer quanta. Completed reservations remain visible. An old or refused receipt keeps its own
+disposition while its effect's projection reflects later admitted transitions at the reported
+head; it is not a historical snapshot at that receipt. An absent occurrence or an effect with
+no admitted reservation has `effect_state: null`. This read grants no new permission or effect.
+
+## Cancellation, deadlines and acknowledgement loss
+
+`ExecutionControl` supplies a shared cancellation token and host timeout; `execute` uses
+a 30-second default. Checkpoints run after bounded scenario/request resolution before writer
+admission, and after immutable preparation immediately before the publication barrier. Cancellation and deadline
+checks use the live Cx. A proved pre-publication abort returns FQUARRY-REF-532, exit 5; immutable
+candidate objects may remain, but the committed head is unchanged.
+
+A cancelled retry first resolves its original request under current receipt authority. A stored
+result wins over cancellation, changed bytes remain a conflict, and a clean abort requires verified
+absence. An unresolved publication stays unknown instead of being reported as cancelled.
+
+Deadlines are cooperative. Synchronous filesystem reads, syncs or lock acquisition cannot be
+preempted by this candidate; a blocked OS operation may outlive the timeout. No host deadline
+advances modeled time or moves observations to an earlier evidence cut.
+
+There is no abort checkpoint after possible publication. A lost task result or failed response
+projection after publication preserves FQUARRY-REF-310, exit 9. `execute_and_deliver` invokes an
+actual response callback after obtaining the durable result; a failed callback also returns
+310/9. Recovery uses the original occurrence and cell, never a fresh posting identity.
+
+## Status read
+
+`status(root, occurrence)` opens an existing scenario and cell, resolves modeled receipt
+authority under the reader lock, and replays authorized resources before disclosing whether
+the occurrence exists. It reports the original disposition and a balance snapshot bound to the
+same head. `AbsentAtHead` is scoped to that complete verified prefix.
+
+Status creates no directories, claims no writer and performs no recovery or repair. A pending
+publication stays unknown until explicit recovery completes. A revoked modeled mandate cannot
+inspect either present or absent occurrences. A modeled obligation hold can block a new action
+while permitting an otherwise authorized read of its recorded result.
+
+## Explicit recovery
+
+`recover(root, occurrence)` runs as a separate owner operation through a live native Cx child;
+`recover_with_control` accepts the same cooperative host budget and cancellation token as intake.
+It uses the ledger's non-creating recovery opener, so a missing cell or interrupted initialization
+cannot be reset to genesis. Under the exclusive recovery lock it reloads the owner scenario,
+requires the same digest, validates current receipt authority and scoped resource replay, and
+checks the host budget before any object/control resync or marker cleanup. The default is 30 seconds.
+Cancellation or an expired budget with a pending marker preserves that marker and returns 310/9,
+even when the selected endpoint is the old head; only completed recovery can establish its durable absence.
+
+A pending publication must name the supplied original occurrence. Its selected journal verifies
+the recorded payload fingerprint and identity; no replacement request or new effect key is accepted.
+Recovery never re-executes admission, appends a frame, changes the selected head, or claims a new
+writer epoch. OldHead resolves to absence at the durable prior head; CandidateHead returns the
+original stored receipt, including a refused record or alias. Repeating recovery after cleanup
+returns NoPending with the same occurrence's current receipt or verified absence.
+
+The output uses `append_kind: Recovery`, `appended_frames: "0"` and `new_effect: false`, and adds
+`recovery.selection` and `recovery.cleanup_pending`. It projects the exact prefix observed under
+the recovery lock, after the ledger establishes its barriers. A cleanup failure can retain a
+marker and withhold ordinary reads while the selected result is known. Failure to establish those
+barriers preserves an unknown outcome; response construction failure after successful recovery
+also returns 310/9. No host deadline changes the modeled instant or evidence cut.
 
 ## Refusals
 
-| Code | Exit | Trigger | Next Action |
-|---|---:|---|---|
-| `FQUARRY-REF-530` | 8 | Pin, feature union, duplicate runtime ID, or runtime witness fails (`xtask check-stack-use`) | `fquarry doctor --json` |
+| Code | Exit | Boundary |
+|---|---:|---|
+| FQUARRY-REF-301 | 7 | Non-Sim, foreign-world or non-synthetic effect request |
+| FQUARRY-REF-302 | 6 | Changed scenario/time basis or attempted reinitialization |
+| FQUARRY-REF-303/307 | 7 | Modeled authority or receipt scope unavailable |
+| FQUARRY-REF-304 | 6 | Stored resource/authority-ceiling refusal, rendered by the intake caller |
+| FQUARRY-REF-305 | 7 | Modeled obligation evidence does not admit release |
+| FQUARRY-REF-306 | 6 | Conflicting request bytes or recovery under a different pending occurrence |
+| FQUARRY-REF-310 | 9 | Durable outcome/acknowledgement unknown; query original occurrence |
+| FQUARRY-REF-232/491 | 8 | Corrupt storage/control or invalid strict input encoding |
+| FQUARRY-REF-235 | 5 | Foundation I/O without established commit ambiguity |
+| FQUARRY-REF-530 | 8 | Live runtime context unavailable |
+| FQUARRY-REF-532 | 5 | Runtime start failure or proved pre-publication cancellation |
+| FQUARRY-REF-492 | 2 | Invalid root argument |
 
-## What This Candidate Skeleton Does Not Claim
+Core, ledger and wire retain their other typed refusal mappings.
 
-- Does NOT claim `GATE-SUB-STABLE-01`, `GATE-STACK-USE-01`, or `INT-AS-001` admission (`admitted`
-  is unconditionally `false`).
-- Does NOT execute live `Cx` intake, LabRuntime replay, subprocess supervision, or `fa --json`
-  reconciliation (owned by `BD-010`, `BD-011`, and `BD-042`).
-- Does NOT confer mandate, commit, execution, legal, qualification, or reserve-disclosure authority.
+## Known answers and remaining qualification
+
+The published example starts with 100 dry short tons, 80 loading minutes and 12 cubic metres
+of headroom. Reserving 60/45/8 leaves free balances 40/35/4 without changing physical balances.
+Fulfilling 20/15/3 and then 40/30/5 leaves physical balances 40/35/4 and zero reservation.
+Correcting the second ticket to 35/28/4 restores physical balances 45/37/5 and reservation
+5/2/1. Releasing that unused remainder leaves free balances 45/37/5.
+
+The focused native test surface covers these hand-derived quantities, real response loss,
+reopen, exact/alias retry, conflicts, stored capacity refusal, hold/revocation, deadline,
+final-barrier cancellation, input binding, control tampering and new-root-only provisioning.
+Recovery controls reconstitute old/candidate publication endpoints from actual admitted records,
+then assert original and alias receipt recovery, unchanged writer epochs, no second debit,
+same-occurrence retry after proved absence, and refusal of re-keying or forged markers. The ledger's
+separate fault tests exercise interruption at the actual head-replacement boundaries. These local
+controls are not power-loss experiments or independent storage qualification.
+Zero-timeout and already-cancelled recovery controls cover both endpoints without modifying the
+pending controls. Effect-state checks follow partial fulfilment, correction and release, then query
+old, refused and alias receipts to retain their original disposition alongside current resource state.
+
+Full LabRuntime 1,000-seed qualification, adverse schedule coverage, independent native
+witnesses on both targets, subprocess supervision/reaping (BD-011), sealer integration and
+external source/tenant authentication are not supplied by this candidate. No output grants
+real-world execution, legal, reserve, geotechnical or source-qualification authority.

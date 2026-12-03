@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 //! `fquarry-runtime` — sole `asupersync` owner in the `main` closure (ADR-RT-01, INV-RT-1).
 //!
-//! Status: thin M0 candidate skeleton published by BD-001.02 for GATE-SUB-STABLE-01 and
-//! GATE-STACK-USE-01 candidate graph/build verification. Nothing here claims admission:
-//! BD-010/BD-011 supply the live `Cx` intake and supervision witnesses, and BD-066 decides
-//! admission against the matching `INT-AS-001` receipt (§35.7).
+//! Candidate M0 synthetic intake uses the pinned runtime profile and the fenced
+//! authority/resource ledger. Independent INT-AS-001 witnesses, subprocess
+//! supervision (BD-011) and live stack admission (BD-066) remain Pending (§35.7).
+
+pub mod intake;
+mod scenario;
 
 /// Exact pinned `asupersync` crate release for the M0 candidate profile (§35.4).
 pub const ASUPERSYNC_PIN_VERSION: &str = "0.7.0";
