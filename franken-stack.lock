@@ -242,6 +242,48 @@ pin = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 row_class = "Required"
 fallback = "Audited Ed25519 verify_strict implementation at another reviewed pin over the same JCS preimage"
 
+[[records]]
+consumer = "fquarry-sealer"
+posture = "Consume"
+closure = "main"
+source_digest = "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
+licence_digest = "b7a6a1ef44aa3647db780392b4fa023c613fd9fa482678bb7a729e5fe385ca00"
+use_scope = "blake3 =1.8.8 audited digest primitive for sealed seed derivation, opaque handles, and attestation digests (BD-012, GATE-SEAL-01)"
+call_site = "crates/fquarry-sealer/src/seeds.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#blake3"
+commit_or_version = "=1.8.8"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Audited pure-Rust BLAKE3 implementation over the same domain-separated JCS preimages"
+
+[[records]]
+consumer = "fquarry-sealer"
+posture = "Consume"
+closure = "main"
+source_digest = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+licence_digest = "34d2b5e4af35ec357da5ec0dadf5c8c5eb87b52be8a9e4c49651c9abee836950"
+use_scope = "ed25519-dalek =2.2.0 audited Ed25519 challenge-response peer authentication and scoped attestation signatures (BD-012, GATE-SEAL-01)"
+call_site = "crates/fquarry-sealer/src/custody.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#ed25519-dalek"
+commit_or_version = "=2.2.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Audited Ed25519 sign/verify_strict implementation at another reviewed pin over the same JCS preimage"
+
 # === Lift, Data, Worker, Oracle and Pattern pins consumed by M0 beads & BD-057 (App. F.1) ===
 
 [[records]]

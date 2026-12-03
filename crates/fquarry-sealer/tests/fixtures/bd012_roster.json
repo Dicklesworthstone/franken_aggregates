@@ -1,0 +1,210 @@
+{
+  "roster_id": "bd-012.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "layout",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "seal-fixture",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "attestation_digest",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "positive",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "attestation_digest",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "replay",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "deny-file",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "deny-ipc",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "deny-handles",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "divergence_count",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "scan",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "reject-artifact",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "divergence_count",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple",
+        "total_pairs"
+      ],
+      "step": "pairs",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "planted_control_detected",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "planted-disclosure",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "attestation_digest",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "coverage",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "agent_principal",
+        "attestation_digest",
+        "auditor_principal",
+        "host",
+        "inputs_digest",
+        "layout_witness_digest",
+        "os",
+        "receipt_id",
+        "runner",
+        "sealer_principal",
+        "target_triple"
+      ],
+      "step": "missing-witness",
+      "world": "Sim"
+    }
+  ]
+}

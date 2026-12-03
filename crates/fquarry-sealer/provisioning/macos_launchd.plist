@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- DESIGN macOS arm64 launchd daemon layout for fquarry-sealer (BD-012, ADR-SEAL-01). -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.frankenaggregates.fquarry-sealer</string>
+    <key>UserName</key>
+    <string>_fquarry_sealer</string>
+    <key>GroupName</key>
+    <string>_fquarry_sealer</string>
+    <key>UMask</key>
+    <integer>63</integer>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/fquarry-sealer</string>
+        <string>serve</string>
+        <string>--sealed-dir</string>
+        <string>/var/lib/fquarry-sealer</string>
+        <string>--socket</string>
+        <string>/var/run/fquarry-sealer/sealer.sock</string>
+        <string>--trust</string>
+        <string>/var/lib/fquarry-sealer/ipc_trust.json</string>
+        <string>--sealer-key</string>
+        <string>/var/lib/fquarry-sealer/sealer.key</string>
+        <string>--allow-cross-uid</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/var/log/fquarry-sealer/stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/fquarry-sealer/stderr.log</string>
+</dict>
+</plist>

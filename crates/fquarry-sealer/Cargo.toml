@@ -1,0 +1,31 @@
+# M0 OS-separated sealer crate and binary (WP-05 / BD-012, plan §§32.3, 32.9, 36.4).
+# Owns sealed seeds, truth, scoped openings, custody boundary, authenticated bounded
+# local IPC, and the 6x20=120 observationally-equivalent pair disclosure harness.
+[package]
+name = "fquarry-sealer"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Dedicated OS-principal sealer for sealed seeds, truth, scoped openings, custody IPC, and GATE-SEAL-01 fixtures."
+
+[lib]
+name = "fquarry_sealer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fquarry-sealer"
+path = "src/main.rs"
+
+[dependencies]
+blake3.workspace = true
+ed25519-dalek.workspace = true
+fquarry-core = { path = "../fquarry-core" }
+fquarry-ledger = { path = "../fquarry-ledger" }
+fquarry-wire = { path = "../fquarry-wire" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
