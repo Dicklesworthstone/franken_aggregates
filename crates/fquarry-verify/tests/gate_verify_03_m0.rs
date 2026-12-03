@@ -352,3 +352,41 @@ proptest! {
         prop_assert!(is_unpinned);
     }
 }
+
+#[test]
+fn pass1_audit_regressions_reject_unknown_or_duplicate_toml_keys_and_pin_status_mismatch() {
+    use fquarry_verify::plan_evidence::decode_stack_lock_toml;
+
+    // 1. SourcePin with CheckedAtPinnedSource.pin != commit_or_version must fail validation.
+    let mut bad_pin = m0_gate_verify_03_fixtures().fa_pinned.pin;
+    bad_pin.evidence_status = EvidenceStatus::CheckedAtPinnedSource {
+        pin: "1db0c116997d5a8fcbd06483c1ecb48b9de44578".into(),
+        archive: None,
+    };
+    assert!(bad_pin.validate().is_err());
+
+    // 2. Strict TOML decoder rejects unknown keys, duplicate keys, and unescaped internal quotes.
+    let base = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("franken-stack.lock"),
+    )
+    .expect("read franken-stack.lock");
+    assert!(decode_stack_lock_toml(&base).is_ok());
+
+    let with_unknown = base.replacen(
+        "targets = []",
+        "targets = []\nsneaky_unknown = \"oops\"",
+        1,
+    );
+    assert!(decode_stack_lock_toml(&with_unknown).is_err());
+
+    let with_dup = base.replacen("consumer = \"fquarry-runtime\"", "consumer = \"fquarry-runtime\"\nconsumer = \"dup\"", 1);
+    assert!(decode_stack_lock_toml(&with_dup).is_err());
+
+    let with_unescaped_quote = base.replacen("consumer = \"fquarry-runtime\"", "consumer = \"bad\"quote\"", 1);
+    assert!(decode_stack_lock_toml(&with_unescaped_quote).is_err());
+}

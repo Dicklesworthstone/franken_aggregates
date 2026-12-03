@@ -144,6 +144,8 @@ pub enum DecisionCardError {
     IncompatibleWitness(String),
     MissingEvidenceCost,
     SideEffectAuthorityForbidden,
+    InvalidAccuracyRange,
+    IncompatibleMoneyBasis,
     EmptyField(&'static str),
     InconsistentRegretReduction {
         no_test_minor: i128,
@@ -167,6 +169,12 @@ impl fmt::Display for DecisionCardError {
             }
             Self::SideEffectAuthorityForbidden => {
                 write!(f, "ADJ-P-4 violation: DecisionCard cannot confer side-effect authority")
+            }
+            Self::InvalidAccuracyRange => {
+                write!(f, "DecisionCard evidence accuracy must lie in (0, 1]")
+            }
+            Self::IncompatibleMoneyBasis => {
+                write!(f, "DecisionCard regret and value_of_evidence MoneyBasis do not match")
             }
             Self::EmptyField(field) => write!(f, "DecisionCard field `{field}` must be non-empty"),
             Self::InconsistentRegretReduction {
@@ -213,6 +221,9 @@ impl DecisionCard {
         if self.action_set.proceed_variants.is_empty() {
             return Err(DecisionCardError::EmptyField("action_set.proceed_variants"));
         }
+        if self.action_set.safe_fallback.action_id.trim().is_empty() {
+            return Err(DecisionCardError::EmptyField("action_set.safe_fallback.action_id"));
+        }
         if self.evidence.compatible_witnesses.is_empty() {
             return Err(DecisionCardError::MissingCompatibleWitness);
         }
@@ -231,27 +242,37 @@ impl DecisionCard {
         if !self.action_set.evidence_options.is_empty() && self.evidence_cost.cost.is_none() {
             return Err(DecisionCardError::MissingEvidenceCost);
         }
+        if self.evidence_cost.accuracy <= ExactRatio::from_integer(0)
+            || self.evidence_cost.accuracy > ExactRatio::from_integer(1)
+        {
+            return Err(DecisionCardError::InvalidAccuracyRange);
+        }
         if self.authority.confers_side_effect_authority {
             return Err(DecisionCardError::SideEffectAuthorityForbidden);
         }
-        // Check exact regret reduction consistency for MinimaxExpectedRegret cards.
+        // Note: `NoClaimFlags` is zero-sized and unconditionally false by type construction (`ADR-SURF-02`).
+        // Check exact regret reduction consistency and MoneyBasis compatibility for MinimaxExpectedRegret cards.
         if self.evidence_cost.criterion == EvidenceValueCriterion::MinimaxExpectedRegret {
-            let expected_reduction = self
-                .evaluation
-                .no_test_worst_state_regret
-                .minor_units()
-                - self
-                    .evaluation
-                    .test_then_act_worst_state_expected_regret
-                    .minor_units();
-            if expected_reduction != self.evidence_cost.value_of_evidence.minor_units() {
+            let no_test = &self.evaluation.no_test_worst_state_regret;
+            let with_test = &self.evaluation.test_then_act_worst_state_expected_regret;
+            let voe = &self.evidence_cost.value_of_evidence;
+            if no_test.basis() != with_test.basis() || no_test.basis() != voe.basis() {
+                return Err(DecisionCardError::IncompatibleMoneyBasis);
+            }
+            let Some(expected_reduction) =
+                no_test.minor_units().checked_sub(with_test.minor_units())
+            else {
                 return Err(DecisionCardError::InconsistentRegretReduction {
-                    no_test_minor: self.evaluation.no_test_worst_state_regret.minor_units(),
-                    with_test_minor: self
-                        .evaluation
-                        .test_then_act_worst_state_expected_regret
-                        .minor_units(),
-                    claimed_reduction_minor: self.evidence_cost.value_of_evidence.minor_units(),
+                    no_test_minor: no_test.minor_units(),
+                    with_test_minor: with_test.minor_units(),
+                    claimed_reduction_minor: voe.minor_units(),
+                });
+            };
+            if expected_reduction != voe.minor_units() {
+                return Err(DecisionCardError::InconsistentRegretReduction {
+                    no_test_minor: no_test.minor_units(),
+                    with_test_minor: with_test.minor_units(),
+                    claimed_reduction_minor: voe.minor_units(),
                 });
             }
         }

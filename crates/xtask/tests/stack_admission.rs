@@ -502,3 +502,55 @@ proptest! {
         prop_assert_eq!(reopened, vec![idx]);
     }
 }
+
+#[test]
+fn pass1_audit_regressions_block_working_tree_with_archive_beta_channel_and_skipped_stable_fallback() {
+    use xtask::stack_use::RepoRef;
+
+    // 1. ObservedWorkingTree MUST be rejected even when archive_bundle is Some(...)!
+    let mut wt_with_archive = full_passing_m0_input();
+    let asu = wt_with_archive
+        .lock
+        .records
+        .iter_mut()
+        .find(|r| r.pin.locator.0.ends_with("#asupersync"))
+        .expect("asupersync");
+    asu.pin.archive_bundle = Some(Digest::of_domain_bytes("fake", b"archive"));
+    asu.pin.evidence_status = EvidenceStatus::ObservedWorkingTree {
+        repo: RepoRef("asupersync".into()),
+        tree: Digest::of_domain_bytes("wt", b"dirty"),
+    };
+    let rep1 = evaluate_live_stack_admission(&wt_with_archive);
+    assert_eq!(rep1.gate_stack_use_01.exit_code, EXIT_VERIFY_FAILURE);
+
+    // 2. Non-stable `beta` channel on a stable receipt MUST be refused!
+    let mut beta_inp = full_passing_m0_input();
+    beta_inp.stable_receipts[0].toolchain.channel = "beta".into();
+    let rep2 = evaluate_live_stack_admission(&beta_inp);
+    assert_eq!(rep2.gate_sub_stable_01.exit_code, EXIT_VERIFY_FAILURE);
+
+    // 3. ADJ-P-2 nightly fallback MUST NOT activate if stable receipts were simply omitted (not Failed)!
+    let mut skip_stable = full_passing_m0_input();
+    skip_stable.stable_receipts.clear();
+    skip_stable.stable_witnesses.clear();
+    let (n_mac, nw_mac) = sample_receipt_and_witness(
+        "aarch64-apple-darwin",
+        FALLBACK_NIGHTLY_CHANNEL,
+        "mminiold",
+        CandidateBuildStatus::Succeeded,
+    );
+    let (n_lin, nw_lin) = sample_receipt_and_witness(
+        "x86_64-unknown-linux-gnu",
+        FALLBACK_NIGHTLY_CHANNEL,
+        "ts1",
+        CandidateBuildStatus::Succeeded,
+    );
+    skip_stable.nightly_fallback_receipts = vec![n_mac, n_lin];
+    skip_stable.nightly_fallback_witnesses = vec![nw_mac, nw_lin];
+    let rep3 = evaluate_live_stack_admission(&skip_stable);
+    assert_eq!(rep3.gate_sub_stable_01.exit_code, EXIT_VERIFY_FAILURE);
+    assert!(matches!(
+        rep3.gate_sub_stable_01.selected_path,
+        SelectedToolchainPath::Unmet { .. }
+    ));
+}

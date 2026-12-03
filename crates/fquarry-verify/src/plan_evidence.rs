@@ -181,16 +181,34 @@ impl SourcePin {
                 ),
             });
         }
-        if let EvidenceStatus::CheckedAtPinnedSource { pin, .. } = &self.evidence_status
-            && !is_valid_full_commit_hex(pin)
-            && !is_valid_64_hex(pin)
-        {
-            return Err(StackLockDecodeError::InvalidField {
-                field: "pin.evidence_status.CheckedAtPinnedSource.pin",
-                detail: format!(
-                    "CheckedAtPinnedSource.pin `{pin}` must be a full 40-hex commit or 64-hex checksum"
-                ),
-            });
+        if let EvidenceStatus::CheckedAtPinnedSource { pin, archive } = &self.evidence_status {
+            if !is_valid_full_commit_hex(pin) && !is_valid_64_hex(pin) {
+                return Err(StackLockDecodeError::InvalidField {
+                    field: "pin.evidence_status.CheckedAtPinnedSource.pin",
+                    detail: format!(
+                        "CheckedAtPinnedSource.pin `{pin}` must be a full 40-hex commit or 64-hex checksum"
+                    ),
+                });
+            }
+            if is_valid_full_commit_hex(&self.commit_or_version) && pin != &self.commit_or_version {
+                return Err(StackLockDecodeError::InvalidField {
+                    field: "pin.evidence_status.CheckedAtPinnedSource.pin",
+                    detail: format!(
+                        "CheckedAtPinnedSource.pin `{pin}` disagrees with commit_or_version `{}`",
+                        self.commit_or_version
+                    ),
+                });
+            }
+            if let (Some(status_arch), Some(bundle_arch)) = (archive, &self.archive_bundle)
+                && status_arch != bundle_arch
+            {
+                return Err(StackLockDecodeError::InvalidField {
+                    field: "pin.evidence_status.CheckedAtPinnedSource.archive",
+                    detail: format!(
+                        "CheckedAtPinnedSource.archive `{status_arch}` disagrees with pin.archive_bundle `{bundle_arch}`"
+                    ),
+                });
+            }
         }
         Ok(())
     }
@@ -355,10 +373,22 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            let header = &line[1..line.len() - 1].trim();
-            if *header == "records.pin" {
+            let header = line[1..line.len() - 1].trim();
+            if header == "records.pin" {
+                if raw_records.is_empty() {
+                    return Err(StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "[records.pin] outside [[records]]".into(),
+                    });
+                }
                 section = Section::Pin;
-            } else if *header == "records.fallback" {
+            } else if header == "records.fallback" {
+                if raw_records.is_empty() {
+                    return Err(StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "[records.fallback] outside [[records]]".into(),
+                    });
+                }
                 section = Section::Fallback;
             } else if let Some(rest) = header.strip_prefix("records.pin.evidence_status.") {
                 let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
@@ -371,6 +401,14 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                             rest.to_owned(),
                         ));
                     }
+                    if let Some(existing) = &rec.ev_variant
+                        && existing != variant
+                    {
+                        return Err(StackLockDecodeError::Syntax {
+                            line: line_no,
+                            detail: format!("conflicting evidence_status `{variant}` after `{existing}`"),
+                        });
+                    }
                     rec.ev_variant = Some(variant.to_owned());
                     section = Section::EvidenceStatusDoc;
                 } else {
@@ -379,6 +417,12 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                         | "ObservedWorkingTree"
                         | "ReportedInCompanion"
                         | "NotReproducedHere" => {
+                            if rec.ev_variant.is_some() {
+                                return Err(StackLockDecodeError::Syntax {
+                                    line: line_no,
+                                    detail: format!("duplicate evidence_status section `{rest}`"),
+                                });
+                            }
                             rec.ev_variant = Some(rest.to_owned());
                             section = Section::EvidenceStatus;
                         }
@@ -407,9 +451,29 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
         let key = k_raw.trim().to_owned();
         let val = v_raw.trim().to_owned();
 
+        let insert_unique = |map: &mut BTreeMap<String, String>,
+                             k: String,
+                             v: String,
+                             ln: usize|
+         -> Result<(), StackLockDecodeError> {
+            if map.insert(k.clone(), v).is_some() {
+                return Err(StackLockDecodeError::Syntax {
+                    line: ln,
+                    detail: format!("duplicate key `{k}`"),
+                });
+            }
+            Ok(())
+        };
+
         match section {
             Section::Root => {
                 if key == "schema_version" {
+                    if schema_version.is_some() {
+                        return Err(StackLockDecodeError::Syntax {
+                            line: line_no,
+                            detail: "duplicate root key `schema_version`".into(),
+                        });
+                    }
                     schema_version = Some(parse_toml_string(&val, line_no)?);
                 } else {
                     return Err(StackLockDecodeError::Syntax {
@@ -423,35 +487,35 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                     line: line_no,
                     detail: "field outside [[records]]".into(),
                 })?;
-                rec.top.insert(key, val);
+                insert_unique(&mut rec.top, key, val, line_no)?;
             }
             Section::Pin => {
                 let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
                     line: line_no,
                     detail: "pin field outside [[records]]".into(),
                 })?;
-                rec.pin.insert(key, val);
+                insert_unique(&mut rec.pin, key, val, line_no)?;
             }
             Section::EvidenceStatus => {
                 let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
                     line: line_no,
                     detail: "evidence_status field outside [[records]]".into(),
                 })?;
-                rec.ev_fields.insert(key, val);
+                insert_unique(&mut rec.ev_fields, key, val, line_no)?;
             }
             Section::EvidenceStatusDoc => {
                 let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
                     line: line_no,
                     detail: "doc field outside [[records]]".into(),
                 })?;
-                rec.ev_doc_fields.insert(key, val);
+                insert_unique(&mut rec.ev_doc_fields, key, val, line_no)?;
             }
             Section::Fallback => {
                 let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
                     line: line_no,
                     detail: "fallback field outside [[records]]".into(),
                 })?;
-                rec.fallback.insert(key, val);
+                insert_unique(&mut rec.fallback, key, val, line_no)?;
             }
         }
     }
@@ -498,6 +562,56 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
             }
         };
 
+        let reject_unknown = |map: &BTreeMap<String, String>,
+                              allowed: &[&str],
+                              field: &'static str|
+         -> Result<(), StackLockDecodeError> {
+            for k in map.keys() {
+                if !allowed.contains(&k.as_str()) {
+                    return Err(StackLockDecodeError::InvalidField {
+                        field,
+                        detail: format!("unknown key `{k}` in record #{rec_idx}"),
+                    });
+                }
+            }
+            Ok(())
+        };
+
+        reject_unknown(
+            &raw.top,
+            &[
+                "consumer",
+                "posture",
+                "closure",
+                "source_digest",
+                "licence_digest",
+                "use_scope",
+                "call_site",
+                "plan_evidence_bundle",
+                "admission_witness",
+                "targets",
+            ],
+            "records",
+        )?;
+        if let Some(tval) = raw.top.get("targets")
+            && tval.trim() != "[]"
+        {
+            return Err(StackLockDecodeError::InvalidField {
+                field: "records.targets",
+                detail: format!("M0 stack lock expects `targets = []`, got `{tval}`"),
+            });
+        }
+        reject_unknown(
+            &raw.pin,
+            &["locator", "commit_or_version", "archive_bundle"],
+            "records.pin",
+        )?;
+        reject_unknown(
+            &raw.fallback,
+            &["row_class", "fallback", "kill_ref"],
+            "records.fallback",
+        )?;
+
         let consumer = req_str(&raw.top, "consumer")?;
         let posture = Posture::parse_strict(&req_str(&raw.top, "posture")?)?;
         let closure = ClosureId::parse_strict(&req_str(&raw.top, "closure")?)?;
@@ -517,23 +631,39 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
             field: "pin.evidence_status",
         })?;
         let evidence_status = match ev_variant {
-            "CheckedAtPinnedSource" => EvidenceStatus::CheckedAtPinnedSource {
-                pin: req_str(&raw.ev_fields, "pin")?,
-                archive: opt_digest(&raw.ev_fields, "archive")?,
-            },
-            "ObservedWorkingTree" => EvidenceStatus::ObservedWorkingTree {
-                repo: req_str(&raw.ev_fields, "repo")?,
-                tree: req_digest(&raw.ev_fields, "tree")?,
-            },
-            "ReportedInCompanion" => EvidenceStatus::ReportedInCompanion {
-                doc: PathDigest {
-                    path: req_str(&raw.ev_doc_fields, "path")?,
-                    digest: req_digest(&raw.ev_doc_fields, "digest")?,
-                },
-            },
-            "NotReproducedHere" => EvidenceStatus::NotReproducedHere {
-                why: req_str(&raw.ev_fields, "why")?,
-            },
+            "CheckedAtPinnedSource" => {
+                reject_unknown(&raw.ev_fields, &["pin", "archive"], "evidence_status")?;
+                reject_unknown(&raw.ev_doc_fields, &[], "evidence_status.doc")?;
+                EvidenceStatus::CheckedAtPinnedSource {
+                    pin: req_str(&raw.ev_fields, "pin")?,
+                    archive: opt_digest(&raw.ev_fields, "archive")?,
+                }
+            }
+            "ObservedWorkingTree" => {
+                reject_unknown(&raw.ev_fields, &["repo", "tree"], "evidence_status")?;
+                reject_unknown(&raw.ev_doc_fields, &[], "evidence_status.doc")?;
+                EvidenceStatus::ObservedWorkingTree {
+                    repo: req_str(&raw.ev_fields, "repo")?,
+                    tree: req_digest(&raw.ev_fields, "tree")?,
+                }
+            }
+            "ReportedInCompanion" => {
+                reject_unknown(&raw.ev_fields, &[], "evidence_status")?;
+                reject_unknown(&raw.ev_doc_fields, &["path", "digest"], "evidence_status.doc")?;
+                EvidenceStatus::ReportedInCompanion {
+                    doc: PathDigest {
+                        path: req_str(&raw.ev_doc_fields, "path")?,
+                        digest: req_digest(&raw.ev_doc_fields, "digest")?,
+                    },
+                }
+            }
+            "NotReproducedHere" => {
+                reject_unknown(&raw.ev_fields, &["why"], "evidence_status")?;
+                reject_unknown(&raw.ev_doc_fields, &[], "evidence_status.doc")?;
+                EvidenceStatus::NotReproducedHere {
+                    why: req_str(&raw.ev_fields, "why")?,
+                }
+            }
             other => {
                 return Err(StackLockDecodeError::UnknownEvidenceStatusVariant(
                     other.to_owned(),
@@ -632,6 +762,11 @@ fn parse_toml_string(raw: &str, line: usize) -> Result<String, StackLockDecodeEr
                         });
                     }
                 }
+            } else if c == '"' {
+                return Err(StackLockDecodeError::Syntax {
+                    line,
+                    detail: "unescaped quote inside TOML string".into(),
+                });
             } else {
                 out.push(c);
             }

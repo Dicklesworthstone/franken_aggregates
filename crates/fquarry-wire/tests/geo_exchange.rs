@@ -463,3 +463,46 @@ proptest! {
         prop_assert_eq!(err.exit_code, 4);
     }
 }
+
+#[test]
+fn pass1_audit_regressions_reject_support_mapping_mismatch_wrong_route_id_and_dup_lanes() {
+    let ctx = GeoQueryContext {
+        expected_purpose: PURPOSE,
+        expected_from: "yard-1",
+        expected_to: "gate-1",
+        cut_ns: PosixNanos(CUT_NS),
+        budget: DecodeBudget::standard(),
+    };
+    let art = base_artifact(vec![qualified_lane(
+        "lane-1",
+        "yard-1",
+        "gate-1",
+        window(START_NS, END_NS),
+    )]);
+    let (m, raw) = pack(&art, PURPOSE);
+
+    // 1. SupportMapping with mismatched mapping_id refuses REF-207!
+    let mut bad_map_id = supmap();
+    bad_map_id.mapping_id = "supmap:wrong:999".into();
+    let e1 = geo_verify(&m, &raw, &bad_map_id, &ctx, reqs_for).expect_err("bad mapping_id");
+    assert_eq!(e1.refusal_code, FQUARRY_REF_207);
+
+    // 2. SupportMapping with mismatched purpose refuses REF-207!
+    let mut bad_map_purp = supmap();
+    bad_map_purp.purpose = "other.purpose.v1".into();
+    let e2 = geo_verify(&m, &raw, &bad_map_purp, &ctx, reqs_for).expect_err("bad purpose");
+    assert_eq!(e2.refusal_code, FQUARRY_REF_207);
+
+    // 3. Certificate scope route_id != lane.id refuses REF-207!
+    let mut bad_route_lane = qualified_lane("lane-1", "yard-1", "gate-1", window(START_NS, END_NS));
+    bad_route_lane.legal[0].scope.route_id = "lane-other".into();
+    let (m3, raw3) = pack(&base_artifact(vec![bad_route_lane]), PURPOSE);
+    let e3 = geo_verify(&m3, &raw3, &supmap(), &ctx, reqs_for).expect_err("wrong route_id");
+    assert_eq!(e3.refusal_code, FQUARRY_REF_207);
+
+    // 4. Duplicate lane IDs refuse REF-207!
+    let l1 = qualified_lane("lane-1", "yard-1", "gate-1", window(START_NS, END_NS));
+    let (m4, raw4) = pack(&base_artifact(vec![l1.clone(), l1]), PURPOSE);
+    let e4 = geo_verify(&m4, &raw4, &supmap(), &ctx, reqs_for).expect_err("duplicate lane.id");
+    assert_eq!(e4.refusal_code, FQUARRY_REF_207);
+}

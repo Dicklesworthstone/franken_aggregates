@@ -203,3 +203,53 @@ proptest! {
         prop_assert_eq!(r1, r2);
     }
 }
+
+#[test]
+fn pass1_audit_regressions_honest_synthetic_flag_and_supersession_cycles_and_forged_card_flags() {
+    // 1. In-crate fixture INT-SLICE-001 MUST honestly report synthetic == true (ANTI-4 / RH-2)!
+    let summary = run_all_m0_slices(Digest::of_domain_bytes("build", b"audit-pass1"));
+    assert!(summary.slices[0].synthetic);
+
+    // 2. Dangling supersedes target refuses REF-101!
+    let dangling = vec![TicketRevisionEntry {
+        ticket_activity_id: "tkt:1".into(),
+        revision_id: "rev:2".into(),
+        supersedes: Some("rev:nonexistent".into()),
+        wet_centi_st: 2_300,
+        unresolved_alias: false,
+    }];
+    assert!(reconcile_ticket_population(&dangling, false).is_err());
+
+    // 3. Supersession cycle refuses REF-101!
+    let cycle = vec![
+        TicketRevisionEntry {
+            ticket_activity_id: "tkt:1".into(),
+            revision_id: "rev:1".into(),
+            supersedes: Some("rev:2".into()),
+            wet_centi_st: 2_500,
+            unresolved_alias: false,
+        },
+        TicketRevisionEntry {
+            ticket_activity_id: "tkt:1".into(),
+            revision_id: "rev:2".into(),
+            supersedes: Some("rev:1".into()),
+            wet_centi_st: 2_300,
+            unresolved_alias: false,
+        },
+    ];
+    assert!(reconcile_ticket_population(&cycle, false).is_err());
+
+    // 4. DecisionCard rejects invalid accuracy range and side-effect authority (`ADJ-P-4`).
+    let mut bad_acc = run_int_slice_004().expect("slice 004").card;
+    bad_acc.evidence_cost.accuracy = ExactRatio::new(105, 100).expect("105%");
+    assert_eq!(
+        bad_acc.validate(),
+        Err(fquarry_core::contract::DecisionCardError::InvalidAccuracyRange)
+    );
+    let mut bad_auth = run_int_slice_004().expect("slice 004").card;
+    bad_auth.authority.confers_side_effect_authority = true;
+    assert_eq!(
+        bad_auth.validate(),
+        Err(fquarry_core::contract::DecisionCardError::SideEffectAuthorityForbidden)
+    );
+}

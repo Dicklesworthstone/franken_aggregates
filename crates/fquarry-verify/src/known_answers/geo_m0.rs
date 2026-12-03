@@ -283,11 +283,31 @@ pub fn rerun_gate_geo_04_m0_v1(
     while i < argv.len() {
         match argv[i].as_str() {
             "--mode" => {
-                mode = argv.get(i + 1).map(String::as_str);
+                if mode.is_some() {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--mode (repeated)".into(),
+                    });
+                }
+                let Some(v) = argv.get(i + 1) else {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--mode (missing value)".into(),
+                    });
+                };
+                mode = Some(v.as_str());
                 i += 2;
             }
             "--cut" => {
-                cut = argv.get(i + 1).map(String::as_str);
+                if cut.is_some() {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--cut (repeated)".into(),
+                    });
+                }
+                let Some(v) = argv.get(i + 1) else {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--cut (missing value)".into(),
+                    });
+                };
+                cut = Some(v.as_str());
                 i += 2;
             }
             other => {
@@ -303,12 +323,20 @@ pub fn rerun_gate_geo_04_m0_v1(
         });
     }
     let expected = gate_geo_04_m0_roster_digest();
-    if !inputs
-        .iter()
-        .any(|inp| inp.name == "gate_geo_04_roster" && inp.digest == expected)
-    {
+    let mut roster_matches = 0usize;
+    for inp in inputs {
+        if inp.name == "gate_geo_04_roster" {
+            if inp.digest != expected {
+                return Err(VerifyFailure::RerunExecutionFailed {
+                    detail: "mismatched `gate_geo_04_roster` pinned input digest".into(),
+                });
+            }
+            roster_matches += 1;
+        }
+    }
+    if roster_matches != 1 {
         return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "missing or mismatched `gate_geo_04_roster` pinned input".into(),
+            detail: format!("expected exactly 1 `gate_geo_04_roster` input, got {roster_matches}"),
         });
     }
 

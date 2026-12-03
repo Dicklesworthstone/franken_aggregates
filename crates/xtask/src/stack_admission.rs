@@ -207,6 +207,17 @@ pub fn check_m0_pin_reachability(pin: &SourcePin) -> Result<(), StackViolation> 
         ));
     }
 
+    // ADR-VERIFY-03: ObservedWorkingTree NEVER qualifies for admission, even if archive_bundle is set!
+    if let EvidenceStatus::ObservedWorkingTree { repo, .. } = &pin.evidence_status {
+        return Err(StackViolation::new(
+            StackViolationKind::WorkingTreePinDisallowed,
+            format!(
+                "ObservedWorkingTree (`{}`) never qualifies for admission (ADR-VERIFY-03)",
+                repo.0
+            ),
+        ));
+    }
+
     if pin.archive_bundle.is_some() {
         return Ok(());
     }
@@ -458,25 +469,45 @@ pub fn verify_candidate_and_witness(
     }
 }
 
+fn is_valid_stable_channel(channel: &str) -> bool {
+    if channel == "stable" || channel.starts_with("stable-") {
+        return true;
+    }
+    let parts: Vec<&str> = channel.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn evaluate_target_pair(
     receipts: &[CandidateBuildReceipt],
     witnesses: &[RuntimeWitness],
-    expected_channel_prefix: Option<&str>,
+    require_stable_channel: bool,
     exact_channel: Option<&str>,
     registered_runner_hosts: &[String],
 ) -> (
     Vec<String>,
     Vec<ReceiptRef>,
     Vec<String>,
+    bool,
     Vec<StackViolation>,
 ) {
     let mut matched_targets = Vec::new();
     let mut matched_witness_ids = Vec::new();
     let mut failures = Vec::new();
+    let mut observed_explicit_build_failure = false;
     let mut violations = Vec::new();
 
     let mut receipt_by_target: BTreeMap<&str, &CandidateBuildReceipt> = BTreeMap::new();
     for rec in receipts {
+        if !ALLOWED_CANDIDATE_TARGETS.contains(&rec.target.0.as_str()) {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("unregistered build receipt target `{}`", rec.target.0),
+            ));
+            continue;
+        }
         if receipt_by_target
             .insert(rec.target.0.as_str(), rec)
             .is_some()
@@ -489,7 +520,19 @@ fn evaluate_target_pair(
     }
     let mut witness_by_target: BTreeMap<&str, &RuntimeWitness> = BTreeMap::new();
     for w in witnesses {
-        witness_by_target.insert(w.target.0.as_str(), w);
+        if !ALLOWED_CANDIDATE_TARGETS.contains(&w.target.0.as_str()) {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("unregistered RuntimeWitness target `{}`", w.target.0),
+            ));
+            continue;
+        }
+        if witness_by_target.insert(w.target.0.as_str(), w).is_some() {
+            violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("duplicate RuntimeWitness for target `{}`", w.target.0),
+            ));
+        }
     }
 
     // Require consistent profile & runtime package version across both targets.
@@ -517,14 +560,11 @@ fn evaluate_target_pair(
                 ),
             ));
         }
-        if let Some(prefix) = expected_channel_prefix
-            && !rec.toolchain.channel.starts_with(prefix)
-            && rec.toolchain.channel.contains("nightly")
-        {
+        if require_stable_channel && !is_valid_stable_channel(&rec.toolchain.channel) {
             violations.push(StackViolation::new(
                 StackViolationKind::InvalidLockSchema,
                 format!(
-                    "target `{target}` stable receipt unexpectedly used nightly channel `{}`",
+                    "target `{target}` stable receipt used non-stable channel `{}`",
                     rec.toolchain.channel
                 ),
             ));
@@ -532,6 +572,7 @@ fn evaluate_target_pair(
         match &rec.status {
             CandidateBuildStatus::Succeeded => {}
             CandidateBuildStatus::Failed { reason } => {
+                observed_explicit_build_failure = true;
                 let msg = format!("{target}: {reason}");
                 failures.push(msg.clone());
                 violations.push(StackViolation::new(
@@ -589,7 +630,13 @@ fn evaluate_target_pair(
         ));
     }
 
-    (matched_targets, matched_witness_ids, failures, violations)
+    (
+        matched_targets,
+        matched_witness_ids,
+        failures,
+        observed_explicit_build_failure,
+        violations,
+    )
 }
 
 /// Evaluate `GATE-SUB-STABLE-01` and `GATE-STACK-USE-01` (`BD-066`) from candidate build receipts,
@@ -597,14 +644,19 @@ fn evaluate_target_pair(
 /// Consume behavior evidence.
 pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveStackAdmissionReport {
     // --- Stage 1: GATE-SUB-STABLE-01 ---
-    let (stable_targets, stable_witness_ids, stable_failures, stable_violations) =
-        evaluate_target_pair(
-            &input.stable_receipts,
-            &input.stable_witnesses,
-            Some("stable"),
-            None,
-            &input.registered_runner_hosts,
-        );
+    let (
+        stable_targets,
+        stable_witness_ids,
+        stable_failures,
+        stable_explicitly_failed,
+        stable_violations,
+    ) = evaluate_target_pair(
+        &input.stable_receipts,
+        &input.stable_witnesses,
+        true,
+        None,
+        &input.registered_runner_hosts,
+    );
 
     let stable_passed =
         stable_targets.len() == ALLOWED_CANDIDATE_TARGETS.len() && stable_violations.is_empty();
@@ -616,16 +668,18 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
             stable_witness_ids,
             Vec::new(),
         )
-    } else if !stable_failures.is_empty() && !input.nightly_fallback_receipts.is_empty() {
-        // ADJ-P-2 nightly fallback: ONLY allowed when a stable build failed (and failure is retained),
-        // AND 2/2 native receipts succeed on exact `nightly-2026-08-31` with same profile & INT-AS-001 witnesses!
-        let (n_targets, n_witnesses, _n_failures, mut n_violations) = evaluate_target_pair(
-            &input.nightly_fallback_receipts,
-            &input.nightly_fallback_witnesses,
-            None,
-            Some(FALLBACK_NIGHTLY_CHANNEL),
-            &input.registered_runner_hosts,
-        );
+    } else if stable_explicitly_failed && !input.nightly_fallback_receipts.is_empty() {
+        // ADJ-P-2 nightly fallback: ONLY allowed when a stable build actually ran and FAILED
+        // (never when stable receipts were skipped/pending!), AND 2/2 native receipts succeed on
+        // exact `nightly-2026-08-31` with same profile & INT-AS-001 witnesses!
+        let (n_targets, n_witnesses, _n_failures, _n_failed, mut n_violations) =
+            evaluate_target_pair(
+                &input.nightly_fallback_receipts,
+                &input.nightly_fallback_witnesses,
+                false,
+                Some(FALLBACK_NIGHTLY_CHANNEL),
+                &input.registered_runner_hosts,
+            );
         if n_targets.len() == ALLOWED_CANDIDATE_TARGETS.len() && n_violations.is_empty() {
             (
                 SelectedToolchainPath::NightlyFallbackAdjP2 {
@@ -691,15 +745,19 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
     // --- Stage 2: GATE-STACK-USE-01 ---
     let lock_digest = canonical_json_digest(&input.lock)
         .unwrap_or_else(|_| Digest::of_domain_bytes("fquarry.bd066.lock", b""));
-    let evidence_by_crate: BTreeMap<&str, &ConsumeRowEvidence> = input
-        .row_evidence
-        .iter()
-        .map(|ev| (ev.crate_name.as_str(), ev))
-        .collect();
+    let mut stack_violations = Vec::new();
+    let mut evidence_by_crate: BTreeMap<&str, &ConsumeRowEvidence> = BTreeMap::new();
+    for ev in &input.row_evidence {
+        if evidence_by_crate.insert(ev.crate_name.as_str(), ev).is_some() {
+            stack_violations.push(StackViolation::new(
+                StackViolationKind::InvalidLockSchema,
+                format!("duplicate ConsumeRowEvidence entry for crate `{}`", ev.crate_name),
+            ));
+        }
+    }
 
     let mut admitted_lock = input.lock.clone();
     let mut decisions = Vec::new();
-    let mut stack_violations = Vec::new();
     let mut narrow_scope_active = false;
     let mut required_blocked = false;
 

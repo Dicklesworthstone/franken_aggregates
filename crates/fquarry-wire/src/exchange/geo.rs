@@ -441,14 +441,19 @@ fn validate_certificate_structure(
             lane.id, cert.scope.predicate_kind
         )));
     }
+    if cert.scope.route_id != lane.id {
+        return Err(GeoRefusal::ref_207(format!(
+            "lane `{}` certificate scope route_id `{}` != lane.id `{}`",
+            lane.id, cert.scope.route_id, lane.id
+        )));
+    }
     if cert.scope.direction_from != lane.from || cert.scope.direction_to != lane.to {
         return Err(GeoRefusal::ref_207(format!(
             "lane `{}` certificate direction ({} -> {}) conflicts with lane direction ({} -> {})",
             lane.id, cert.scope.direction_from, cert.scope.direction_to, lane.from, lane.to
         )));
     }
-    if cert.scope.route_id.trim().is_empty()
-        || cert.scope.vehicle_class.trim().is_empty()
+    if cert.scope.vehicle_class.trim().is_empty()
         || cert.scope.product_use.trim().is_empty()
         || cert.scope.service_predicate.trim().is_empty()
     {
@@ -575,11 +580,29 @@ pub fn validate_geo_envelope_and_structure(
         )));
     }
 
+    // Validate protected external producer provenance (ADR-GEO-02).
+    if artifact.producer.producer_id.trim().is_empty()
+        || artifact.producer.software_version.trim().is_empty()
+        || artifact.producer.transform_options.trim().is_empty()
+        || artifact.producer.region_of_applicability.trim().is_empty()
+        || artifact.producer.raw_source_lineage.is_empty()
+    {
+        return Err(GeoRefusal::ref_207(
+            "CompiledGeoArtifact producer provenance is incomplete (ADR-GEO-02)",
+        ));
+    }
+
     // N1: CRS, vertical datum, and transform validation -> FQUARRY-REF-130 (exit 3)!
     if !ADMITTED_HORIZONTAL_CRS.contains(&artifact.crs_horizontal.code.as_str()) {
         return Err(GeoRefusal::ref_130(format!(
             "unsuitable horizontal CRS `{}` (admitted: {:?})",
             artifact.crs_horizontal.code, ADMITTED_HORIZONTAL_CRS
+        )));
+    }
+    if !artifact.crs_horizontal.datum.starts_with("NAD83") {
+        return Err(GeoRefusal::ref_130(format!(
+            "unsuitable horizontal datum `{}` for admitted NAD83 CRS `{}`",
+            artifact.crs_horizontal.datum, artifact.crs_horizontal.code
         )));
     }
     if let Some(ref vert) = artifact.crs_vertical {
@@ -616,8 +639,15 @@ pub fn validate_geo_envelope_and_structure(
 
     let mut has_expected_forward = false;
     let mut has_only_reversed = false;
+    let mut seen_lane_ids = BTreeSet::new();
 
     for lane in &artifact.lanes {
+        if lane.id.trim().is_empty() || !seen_lane_ids.insert(lane.id.as_str()) {
+            return Err(GeoRefusal::ref_207(format!(
+                "CompiledGeoArtifact contains empty or duplicate lane id `{}`",
+                lane.id
+            )));
+        }
         if !node_ids.contains(lane.from.as_str()) || !node_ids.contains(lane.to.as_str()) {
             return Err(GeoRefusal::ref_207(format!(
                 "lane `{}` references undeclared node ({} -> {})",
@@ -917,6 +947,18 @@ pub fn geo_verify(
 ) -> Result<GeoVerifyReport, GeoRefusal> {
     let artifact = validate_geo_envelope_and_structure(manifest, raw_body, ctx)?;
     support_mapping.validate_against_artifact(&artifact)?;
+    if support_mapping.mapping_id != artifact.support_map {
+        return Err(GeoRefusal::ref_207(format!(
+            "SupportMapping mapping_id `{}` != artifact.support_map `{}`",
+            support_mapping.mapping_id, artifact.support_map
+        )));
+    }
+    if support_mapping.purpose != manifest.purpose {
+        return Err(GeoRefusal::ref_207(format!(
+            "SupportMapping purpose `{}` != manifest.purpose `{}`",
+            support_mapping.purpose, manifest.purpose
+        )));
+    }
 
     if !artifact.valid.contains(ctx.cut_ns) {
         return Err(GeoRefusal::ref_206(format!(
@@ -927,18 +969,35 @@ pub fn geo_verify(
         )));
     }
 
-    let Some(primary_lane) = artifact
+    let target_lanes: Vec<&DirectedLane> = artifact
         .lanes
         .iter()
-        .find(|l| l.from == ctx.expected_from && l.to == ctx.expected_to)
-    else {
+        .filter(|l| l.from == ctx.expected_from && l.to == ctx.expected_to)
+        .collect();
+    if target_lanes.is_empty() {
         return Err(GeoRefusal::ref_206(format!(
             "no directed lane connecting `{}` -> `{}`",
             ctx.expected_from, ctx.expected_to
         )));
-    };
-    let primary_reqs = required_predicates_for_lane(primary_lane);
-    evaluate_lane_firm_supply(primary_lane, &primary_reqs, ctx.cut_ns)?;
+    }
+    let mut target_qualified = false;
+    let mut first_target_refusal: Option<GeoRefusal> = None;
+    for lane in target_lanes {
+        let reqs = required_predicates_for_lane(lane);
+        match evaluate_lane_firm_supply(lane, &reqs, ctx.cut_ns) {
+            Ok(()) => target_qualified = true,
+            Err(r) => {
+                if first_target_refusal.is_none() {
+                    first_target_refusal = Some(r);
+                }
+            }
+        }
+    }
+    if !target_qualified {
+        return Err(first_target_refusal.unwrap_or_else(|| {
+            GeoRefusal::ref_206("no target-direction lane qualified for firm supply")
+        }));
+    }
 
     let mut qualified_lanes = Vec::new();
     for lane in &artifact.lanes {

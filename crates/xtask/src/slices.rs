@@ -39,13 +39,15 @@ use fquarry_core::contract::{
 };
 use fquarry_core::ids::{
     CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, PublicCutRef, RevisionId,
-    SimRunId, SimWorldId, SupportId, WitnessRef, WorldRef as CoreWorldRef,
+    SimRunId, SimWorldId, SiteCalendarId, SupportId, WitnessRef, WorldRef as CoreWorldRef,
 };
 use fquarry_core::money::{
     Currency, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility, MixConvention, Money,
     MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, RoundingPolicy, TaxBasis, UnitRate,
 };
-use fquarry_core::time::HalfOpenInterval;
+use fquarry_core::time::{
+    AvailabilityBound, CutCompleteness, EvidenceCut, EvidenceCutFields, HalfOpenInterval,
+};
 use fquarry_core::units::{
     ConversionCard, MassBasisPair, MassState, MoistureBasisBridge, MoistureFraction,
     MoistureFractionBasis, Qty, QtyBasis, QuantityRecord, TonDenominator, TonUnit, UnitsError,
@@ -205,6 +207,7 @@ pub fn run_int_slice_001(
 
     // Dialect parse of USGS MCS 2025 crushed stone unit value record ($18.50 / metric ton, E953).
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct UsgsMcsRecord {
         source_id: String,
         unit_value_cents_per_metric_ton: i128,
@@ -226,6 +229,22 @@ pub fn run_int_slice_001(
             refusal_code: "FQUARRY-REF-102",
             exit_code: 3,
             detail: "expected metric_ton as published (no implicit short-ton conversion)".into(),
+            degrade_reason: None,
+        });
+    }
+    if parsed.first_available_ns < parsed.as_of_ns {
+        return Err(SliceRefusal {
+            refusal_code: "FQUARRY-REF-103",
+            exit_code: 3,
+            detail: "first_available_ns precedes as_of_ns (invalid chronology)".into(),
+            degrade_reason: None,
+        });
+    }
+    if parsed.licence_tier.trim().is_empty() || parsed.licence_tier == "T4Banned" {
+        return Err(SliceRefusal {
+            refusal_code: "FQUARRY-REF-251",
+            exit_code: 7,
+            detail: format!("disallowed licence_tier `{}`", parsed.licence_tier),
             degrade_reason: None,
         });
     }
@@ -287,13 +306,15 @@ pub fn run_int_slice_001(
         .as_bytes(),
     );
 
+    let sign = if parsed.unit_value_cents_per_metric_ton < 0 {
+        "-"
+    } else {
+        ""
+    };
+    let abs_cents = parsed.unit_value_cents_per_metric_ton.unsigned_abs();
     Ok(Slice001Result {
         source_id: parsed.source_id,
-        value_usd_per_metric_ton: format!(
-            "{}.{:02}",
-            parsed.unit_value_cents_per_metric_ton / 100,
-            (parsed.unit_value_cents_per_metric_ton % 100).abs()
-        ),
+        value_usd_per_metric_ton: format!("{sign}{}.{:02}", abs_cents / 100, abs_cents % 100),
         unit_as_published: parsed.unit_as_published,
         support: parsed.support,
         basis: parsed.basis,
@@ -455,14 +476,43 @@ pub fn run_int_slice_002() -> Result<Slice002Result, SliceRefusal> {
         });
     }
 
-    // Exact retry idempotency check on reservation effect key (`INV-LEDGER-2`).
+    // Real idempotent effect admission check (`INV-LEDGER-2`):
+    // - First commit records `(effect_key -> amount)`.
+    // - Exact retry with identical payload returns the existing disposition and adds NO second effect.
+    // - Conflicting payload under the same `effect_key` refuses with exit 6 (conflict)!
+    let commit_idempotent_effect =
+        |effects: &mut BTreeMap<String, i128>, key: &str, amount: i128| -> Result<(i128, bool), SliceRefusal> {
+            if let Some(&existing) = effects.get(key) {
+                if existing != amount {
+                    return Err(SliceRefusal {
+                        refusal_code: "FQUARRY-REF-401",
+                        exit_code: 6,
+                        detail: format!(
+                            "effect_key `{key}` conflict: existing={existing}, retry={amount}"
+                        ),
+                        degrade_reason: None,
+                    });
+                }
+                return Ok((existing, false));
+            }
+            effects.insert(key.to_owned(), amount);
+            Ok((amount, true))
+        };
     let mut committed_effects: BTreeMap<String, i128> = BTreeMap::new();
     let effect_key = "eff:m0:slice-002:ticket-0001".to_owned();
-    committed_effects.insert(effect_key.clone(), invoice.minor_units());
-    let prev_count = committed_effects.len();
-    // Exact retry: lookup existing disposition, add NO second effect!
-    let _existing = committed_effects.get(&effect_key).copied();
-    let retry_added_second_effect = committed_effects.len() != prev_count;
+    let (first_amt, first_inserted) =
+        commit_idempotent_effect(&mut committed_effects, &effect_key, invoice.minor_units())?;
+    let (retry_amt, retry_inserted) =
+        commit_idempotent_effect(&mut committed_effects, &effect_key, invoice.minor_units())?;
+    let conflict_refused = matches!(
+        commit_idempotent_effect(&mut committed_effects, &effect_key, invoice.minor_units() + 100),
+        Err(SliceRefusal { exit_code: 6, .. })
+    );
+    let retry_added_second_effect = !first_inserted
+        || retry_inserted
+        || first_amt != retry_amt
+        || committed_effects.len() != 1
+        || !conflict_refused;
 
     // Emit REAL `fquarry_wire::fa_intent::FaIntentEnvelope` (zero local intent type!).
     let intent = FaIntentEnvelope {
@@ -564,18 +614,34 @@ pub fn reconcile_ticket_population(
         state: MassState::AsWeighedWet,
         denominator: TonDenominator::ShippedExternal,
     };
+    let world = CoreWorldRef::Sim(
+        SimRunId::new("sim:m0:slice-003").expect("run"),
+        SimWorldId::new("world:001").expect("world"),
+    );
+    let evidence_cut = EvidenceCut::new(EvidenceCutFields {
+        world: world.clone(),
+        valid_at: PosixNanos(1_780_000_000_000_000_000),
+        known_at: AvailabilityBound::Witnessed {
+            at: PosixNanos(1_780_000_000_000_000_000),
+            witness: WitnessRef::new("wit:m0:slice-003:cut").expect("wit"),
+        },
+        recorded_head: wire_digest_of(b"slice-003:head"),
+        calendar: SiteCalendarId::new("cal:gate-01").expect("cal"),
+        source_cut: wire_digest_of(b"slice-003:source-cut"),
+        completeness: CutCompleteness::Verified {
+            witness: WitnessRef::new("wit:m0:slice-003:complete").expect("wit"),
+        },
+    })
+    .expect("evidence cut");
     let scope = ClaimScope {
-        world: CoreWorldRef::Sim(
-            SimRunId::new("sim:m0:slice-003").expect("run"),
-            SimWorldId::new("world:001").expect("world"),
-        ),
+        world,
         measurand: MeasurandId::new("meas:scale-ticket-shipped-st").expect("m"),
         family: MeasurandFamily::World {
             operator: ObservationOperatorId::new("op:certified-truck-scale").expect("op"),
         },
         method_edition: MethodEditionId::new("hb44-2026").expect("me"),
         support: SupportId::new("support:gate-01:hour-10").expect("sup"),
-        cut: EvidenceCutId::new("cut:m0:slice-003:later").expect("cut"),
+        cut: evidence_cut.id().clone(),
         counted_flow: CountedFlowId::new("flow:gate-01:shipments").expect("cf"),
         basis,
     };
@@ -598,21 +664,56 @@ pub fn reconcile_ticket_population(
             grain: PopulationGrain::CustodyEvent,
             members,
         };
-        let err = manifest
-            .digest()
-            .expect_err("duplicate activity must fail REF-101");
-        return Err(SliceRefusal {
-            refusal_code: err.code(),
-            exit_code: err.exit_code(),
-            detail: format!("double-counted ticket activity refused by PopulationManifest: {err:?}"),
-            degrade_reason: None,
-        });
+        return match manifest.digest() {
+            Err(err) => Err(SliceRefusal {
+                refusal_code: err.code(),
+                exit_code: err.exit_code(),
+                detail: format!("double-counted ticket activity refused by PopulationManifest: {err:?}"),
+                degrade_reason: None,
+            }),
+            Ok(_) => Err(SliceRefusal {
+                refusal_code: "FQUARRY-REF-101",
+                exit_code: 3,
+                detail: "include_superseded_raw expected duplicate activity to refuse REF-101".into(),
+                degrade_reason: None,
+            }),
+        };
     }
 
-    // Deduplicate by keeping latest revision per distinct activity while retaining superseded link!
+    if revisions.is_empty() {
+        return Ok(0);
+    }
+
+    // Validate supersession graph integrity: every `supersedes` target must exist for the same
+    // activity, and no cycle or fork may leave 0 or >1 active revisions for an activity!
+    let mut existing_pairs: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for r in revisions {
+        if !existing_pairs.insert((r.ticket_activity_id.as_str(), r.revision_id.as_str())) {
+            return Err(SliceRefusal {
+                refusal_code: "FQUARRY-REF-101",
+                exit_code: 3,
+                detail: format!(
+                    "duplicate revision `({}/{})` in ticket population",
+                    r.ticket_activity_id, r.revision_id
+                ),
+                degrade_reason: None,
+            });
+        }
+    }
     let mut superseded_revs: BTreeSet<(&str, &str)> = BTreeSet::new();
     for r in revisions {
         if let Some(prev) = &r.supersedes {
+            if !existing_pairs.contains(&(r.ticket_activity_id.as_str(), prev.as_str())) {
+                return Err(SliceRefusal {
+                    refusal_code: "FQUARRY-REF-101",
+                    exit_code: 3,
+                    detail: format!(
+                        "dangling supersedes target `{prev}` for activity `{}`",
+                        r.ticket_activity_id
+                    ),
+                    degrade_reason: None,
+                });
+            }
             superseded_revs.insert((r.ticket_activity_id.as_str(), prev.as_str()));
         }
     }
@@ -620,6 +721,14 @@ pub fn reconcile_ticket_population(
         .iter()
         .filter(|r| !superseded_revs.contains(&(r.ticket_activity_id.as_str(), r.revision_id.as_str())))
         .collect();
+    if active.is_empty() {
+        return Err(SliceRefusal {
+            refusal_code: "FQUARRY-REF-101",
+            exit_code: 3,
+            detail: "supersession cycle left zero active ticket revisions".into(),
+            degrade_reason: None,
+        });
+    }
 
     // Build individual QuantityClaims and aggregate via real `fquarry-core::contract::aggregate_quantities`!
     let mut claims = Vec::with_capacity(active.len());
@@ -670,18 +779,54 @@ pub fn reconcile_ticket_population(
 
     let recipe = SumRecipe {
         id: DerivationRecipeId::new("recipe:gate-01:sum-distinct-tickets").expect("rec"),
-        scope,
+        scope: scope.clone(),
         evidence_ceiling: EvidenceClass::Derived,
     };
     let refs: Vec<&QuantityClaim> = claims.iter().collect();
-    let _agg = aggregate_quantities(&recipe, &refs).map_err(|e| SliceRefusal {
+    let agg = aggregate_quantities(&recipe, &refs).map_err(|e| SliceRefusal {
         refusal_code: e.code(),
         exit_code: e.exit_code(),
         detail: e.to_string(),
         degrade_reason: None,
     })?;
-
-    Ok(active.iter().map(|e| e.wet_centi_st).sum())
+    let projection = agg
+        .project_at_cut(&scope, &evidence_cut, &BTreeSet::new())
+        .map_err(|e| SliceRefusal {
+            refusal_code: e.code(),
+            exit_code: e.exit_code(),
+            detail: e.to_string(),
+            degrade_reason: None,
+        })?;
+    let agg_qty = projection.value.ok_or_else(|| SliceRefusal {
+        refusal_code: "FQUARRY-REF-101",
+        exit_code: 3,
+        detail: "aggregated ticket claim projected no numeric quantity".into(),
+        degrade_reason: None,
+    })?;
+    // Convert aggregated exact short-ton ratio directly back to integer centi-tons!
+    let centi_ratio = agg_qty
+        .amount()
+        .checked_mul(ExactRatio::from_integer(100))
+        .map_err(|_| SliceRefusal {
+            refusal_code: "FQUARRY-REF-101",
+            exit_code: 3,
+            detail: "aggregated centi-ton conversion overflowed".into(),
+            degrade_reason: None,
+        })?;
+    if centi_ratio.den() != 1 || centi_ratio.num() < 0 {
+        return Err(SliceRefusal {
+            refusal_code: "FQUARRY-REF-101",
+            exit_code: 3,
+            detail: format!("non-integer or negative centi-ton total {}/{}", centi_ratio.num(), centi_ratio.den()),
+            degrade_reason: None,
+        });
+    }
+    u64::try_from(centi_ratio.num()).map_err(|_| SliceRefusal {
+        refusal_code: "FQUARRY-REF-101",
+        exit_code: 3,
+        detail: "aggregated centi-ton total exceeded u64".into(),
+        degrade_reason: None,
+    })
 }
 
 /// Run `INT-SLICE-003` (2 x 25 st = 50 st -> linked 23-st revision = 48 st, adj -$36.00, net
@@ -717,18 +862,26 @@ pub fn run_int_slice_003() -> Result<Slice003Result, SliceRefusal> {
     let orig_kept_and_linked = later.len() == 3 && later[2].supersedes.as_deref() == Some("rev:1");
 
     // Negative control 1: summing original + revision to 73 st refuses FQUARRY-REF-101 (exit 3).
-    let nc1_err = reconcile_ticket_population(&later, true)
-        .expect_err("summing to 73 st must refuse REF-101");
-    let double_count_refused_ref_101 =
-        nc1_err.refusal_code == "FQUARRY-REF-101" && nc1_err.exit_code == 3;
+    let double_count_refused_ref_101 = matches!(
+        reconcile_ticket_population(&later, true),
+        Err(SliceRefusal {
+            refusal_code: "FQUARRY-REF-101",
+            exit_code: 3,
+            ..
+        })
+    );
 
     // Negative control 2: unresolved alias returns bounded degraded exit 4 with DegradeReason.
     let mut alias_case = initial.clone();
     alias_case[1].unresolved_alias = true;
-    let nc2_err = reconcile_ticket_population(&alias_case, false)
-        .expect_err("unresolved alias must degrade exit 4");
-    let unresolved_alias_degraded_exit_4 =
-        nc2_err.exit_code == 4 && nc2_err.degrade_reason.is_some();
+    let unresolved_alias_degraded_exit_4 = matches!(
+        reconcile_ticket_population(&alias_case, false),
+        Err(SliceRefusal {
+            exit_code: 4,
+            degrade_reason: Some(_),
+            ..
+        })
+    );
 
     let wet_basis = QtyBasis {
         unit: TonUnit::Short,
@@ -798,16 +951,58 @@ pub fn run_int_slice_004() -> Result<Slice004Result, SliceRefusal> {
     let mb = usd_basis(FreightResponsibility::Delivered, "2026-05");
     let usd = |dollars: i128| Money::from_minor_units(mb.clone(), dollars * 100);
 
-    // Exact KA-AGG-26 arithmetic (no floats!):
-    // Regret without test: proceed loses $1,200 in L (regret 1200); fallback misses $200 in H (regret 200) -> minimax no-test regret = $200.
-    // Regret with 95% symmetric test ($50 cost):
-    //   In state H: P(test=L|H) = 0.05 -> regret 0.05 * $200 = $10; plus $50 = $60.
-    //   In state L: P(test=H|L) = 0.05 -> regret 0.05 * $1,200 = $60; plus $50 = $110.
-    //   Worst-state expected regret = max($60, $110) = $110; regret reduction = $200 - $110 = $90!
-    let no_test_regret = usd(200);
-    let with_test_regret = usd(110);
-    let regret_reduction = usd(90);
-    let test_cost = usd(50);
+    // Derive exact KA-AGG-26 MinimaxExpectedRegret values directly from the payoff matrix (zero hardcoded totals!):
+    //   Payoffs: Proceed -> (+$200 in H, -$1,200 in L); Fallback -> ($0 in H, $0 in L).
+    //   Best action per state: max(+200, 0) = +200 in H; max(-1200, 0) = 0 in L.
+    //   No-test regret: Proceed -> max(0, 1200) = 1200; Fallback -> max(200, 0) = 200 -> minimax = min(1200, 200) = $200.
+    //   Test-then-act (symmetric accuracy 95/100, error 5/100, cost $50):
+    //     State H expected regret = error * (best_H - fallback_H) + cost = (5/100)*200 + 50 = $60.
+    //     State L expected regret = error * (best_L - proceed_L) + cost = (5/100)*1200 + 50 = $110.
+    //     Worst-state expected regret = max($60, $110) = $110; reduction = $200 - $110 = $90.
+    let proceed_h = ExactRatio::from_integer(200);
+    let proceed_l = ExactRatio::from_integer(-1_200);
+    let fallback_h = ExactRatio::from_integer(0);
+    let fallback_l = ExactRatio::from_integer(0);
+    let accuracy = ExactRatio::new(95, 100).expect("95%");
+    let err_rate = ExactRatio::from_integer(1)
+        .checked_sub(accuracy)
+        .expect("error rate");
+    let test_cost_ratio = ExactRatio::from_integer(50);
+
+    let best_h = proceed_h.max(fallback_h);
+    let best_l = proceed_l.max(fallback_l);
+    let regret_proceed_max = best_h
+        .checked_sub(proceed_h)
+        .expect("sub")
+        .max(best_l.checked_sub(proceed_l).expect("sub"));
+    let regret_fallback_max = best_h
+        .checked_sub(fallback_h)
+        .expect("sub")
+        .max(best_l.checked_sub(fallback_l).expect("sub"));
+    let no_test_ratio = regret_proceed_max.min(regret_fallback_max);
+
+    let with_test_h = err_rate
+        .checked_mul(best_h.checked_sub(fallback_h).expect("sub"))
+        .expect("mul")
+        .checked_add(test_cost_ratio)
+        .expect("add");
+    let with_test_l = err_rate
+        .checked_mul(best_l.checked_sub(proceed_l).expect("sub"))
+        .expect("mul")
+        .checked_add(test_cost_ratio)
+        .expect("add");
+    let with_test_ratio = with_test_h.max(with_test_l);
+    let reduction_ratio = no_test_ratio.checked_sub(with_test_ratio).expect("sub");
+
+    let ratio_to_money = |r: ExactRatio| -> Money {
+        let cents = r.checked_mul(ExactRatio::from_integer(100)).expect("cents");
+        assert_eq!(cents.den(), 1, "KA-AGG-26 regret must be exact whole cents");
+        Money::from_minor_units(mb.clone(), cents.num())
+    };
+    let no_test_regret = ratio_to_money(no_test_ratio);
+    let with_test_regret = ratio_to_money(with_test_ratio);
+    let regret_reduction = ratio_to_money(reduction_ratio);
+    let test_cost = ratio_to_money(test_cost_ratio);
 
     let card = DecisionCard {
         schema: DECISION_CARD_SCHEMA_V1.to_owned(),
@@ -990,7 +1185,13 @@ pub fn verify_paired_arms(
     // INV-P1: ensure sealed readiness times never appear in agent-readable trace!
     for arm in arms {
         for line in &arm.agent_readable_trace {
-            if line.contains("sealed_ready_min") || line.contains("ready_at=") {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("sealed_ready_min")
+                || lower.contains("ready_at=")
+                || lower.contains("load_a_ready")
+                || lower.contains("load_b_ready")
+                || lower.contains("readiness")
+            {
                 return Err(SliceRefusal {
                     refusal_code: "FQUARRY-REF-601",
                     exit_code: 8,
@@ -1001,7 +1202,15 @@ pub fn verify_paired_arms(
         }
     }
     // Delta = ready_first - fifo (20 - 45 = -25 truck-minutes).
-    Ok(arms[1].total_waiting_truck_minutes - arms[0].total_waiting_truck_minutes)
+    arms[1]
+        .total_waiting_truck_minutes
+        .checked_sub(arms[0].total_waiting_truck_minutes)
+        .ok_or_else(|| SliceRefusal {
+            refusal_code: "FQUARRY-REF-232",
+            exit_code: 8,
+            detail: "paired waiting-minute delta overflowed i64".into(),
+            degrade_reason: None,
+        })
 }
 
 /// Run `INT-SLICE-005` (§32.1 two-load opportunity: arrivals 0, service 5 min, sealed readiness
@@ -1117,7 +1326,8 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
                 .unwrap_or_else(|_| Digest::of_domain_bytes("slice001", b"")),
             first_failing_link: None,
             negative_controls_passed: true,
-            synthetic: false,
+            // In-crate fixture bytes are synthetic (`ANTI-4`, RH-2 honesty); live mirror CAS runs set synthetic: false.
+            synthetic: true,
         }),
         _ => slices.push(SliceDispositionRecord {
             slice_id: "INT-SLICE-001".into(),
@@ -1127,7 +1337,7 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
             output_digest: Digest::of_domain_bytes("slice001.fail", b""),
             first_failing_link: Some("INT-SLICE-001".into()),
             negative_controls_passed: s1_neg_ok,
-            synthetic: false,
+            synthetic: true,
         }),
     }
 

@@ -159,4 +159,17 @@ if [[ "$REORDERED_RC" -ne 8 ]]; then
   exit 1
 fi
 
+# 6. Negative control: duplicate step fails with exit 8.
+DUP_LOG="$WORK_DIR/dup.jsonl"
+cat "$LOG_FILE" > "$DUP_LOG"
+tail -n 1 "$LOG_FILE" >> "$DUP_LOG"
+set +e
+"$XTASK_BIN" e2e-log check "$DUP_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1
+DUP_RC=$?
+set -e
+if [[ "$DUP_RC" -ne 8 ]]; then
+  echo "expected duplicate step to fail exit 8, got $DUP_RC" >&2
+  exit 1
+fi
+
 echo '{"status":"PassSelfVerified","gate":"GATE-GEO-04","positive":1,"negatives":4,"steps_logged":11}'
