@@ -1,4 +1,8 @@
-//! Comparison rules and ADR-VERIFY-06 independence claim validation (`oracles`, §40.3, §40.5, §41.2).
+//! Comparison rules, ADR-VERIFY-06 independence claim validation, and BD-015 pin-build
+//! conformance (`oracles`, §40.3, §40.5, §41.2).
+
+#[path = "pin_build.rs"]
+pub mod pin_build;
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::exact::ExactRatio;

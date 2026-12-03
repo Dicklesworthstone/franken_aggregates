@@ -22,6 +22,7 @@ pub mod journal_replay;
 pub mod known_answers;
 pub mod monitors;
 pub mod oracles;
+pub mod plan_evidence;
 pub mod resource_replay;
 pub mod scores;
 

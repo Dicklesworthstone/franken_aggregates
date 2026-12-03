@@ -130,6 +130,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateWall01V1,
     /// Built-in deterministic read-only BD-023 M0 PX regression harness (`GATE-GYM-03`, PX-AGG-01..20 + PX-AGG-21 diagnostic + mutated controls).
     BuiltinGateGym03M0V1,
+    /// Built-in deterministic read-only BD-015 M0 pin-build conformance harness (`GATE-VERIFY-03`, pinned FA/FrankenSim positive + unpinned working-tree FA negative).
+    BuiltinGateVerify03M0V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,
