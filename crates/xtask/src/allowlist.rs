@@ -71,6 +71,20 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         gate: "GATE-CORE-01",
         kill_criterion: "Retire only if superseded by an admitted verifier-native registry validator enforcing all App. H.1 / App. I controls with parity receipts.",
     },
+    XtaskCommandSpec {
+        name: "sign-collection-receipt",
+        owner: "WP-06/BD-068.01",
+        consumer: "BD-068.01, BD-068, BD-025, tests/e2e/bd-068.01.sh",
+        gate: "GATE-VERIFY-01",
+        kill_criterion: "Retire only if superseded by a dedicated OS-isolated fquarry-verify-signer binary under its own OS user with byte-identical signature parity receipts.",
+    },
+    XtaskCommandSpec {
+        name: "slices",
+        owner: "WP-30/BD-054",
+        consumer: "BD-054, BD-055, BD-068, verification-runner",
+        gate: "INT-SLICE-001..005",
+        kill_criterion: "Retire only if superseded by a verifier-native vertical-slice harness with byte-identical M0/M1 disposition receipts.",
+    },
 ];
 
 /// Look up a command name in the `xtask` allowlist.

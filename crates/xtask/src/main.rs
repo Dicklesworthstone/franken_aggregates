@@ -15,8 +15,9 @@ use std::str::FromStr;
 use serde::Serialize;
 
 use xtask::allowlist::{ALLOWED_XTASK_COMMANDS, lookup_command, validate_command_allowlist};
-use xtask::canonical::{canonical_json_digest, to_canonical_json_string};
+use xtask::canonical::{Digest, canonical_json_digest, to_canonical_json_string};
 use xtask::controls::{run_all_frozen_controls, run_frozen_control};
+use xtask::slices::run_all_m0_slices;
 use xtask::scope::{
     EXIT_OK, EXIT_USAGE, EXIT_VERIFY_FAILURE, Milestone, NEXT_ACTION_CLI_USAGE,
     NEXT_ACTION_SCOPE_DIVERGENCE, REFUSAL_CLI_USAGE, REFUSAL_SCOPE_DIVERGENCE, ScopeCheckOptions,
@@ -89,6 +90,7 @@ fn run() -> i32 {
         "check-rider" => xtask::rider::run_cli(&args[1..]),
         "gen-refusals" => xtask::gen_refusals::run_gen_refusals_cli(&args[1..]),
         "registry-check" => xtask::gen_refusals::run_registry_check_cli(&args[1..]),
+        "slices" => run_slices_cmd(&args[1..]),
         "sign-collection-receipt" => xtask::sign_collection::run_cli(&args[1..]),
         other => {
             emit_refusal(
@@ -747,6 +749,76 @@ fn write_optional_file_with_refusal(
         return Err(EXIT_VERIFY_FAILURE);
     }
     Ok(())
+}
+
+fn run_slices_cmd(args: &[String]) -> i32 {
+    let mut output_path: Option<PathBuf> = None;
+    let mut only_slice: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--help" | "-h" => {
+                print_help();
+                return EXIT_OK;
+            }
+            "--output" => {
+                let Some(v) = args.get(i + 1) else {
+                    return usage_error("missing value for `--output`");
+                };
+                output_path = Some(PathBuf::from(v));
+                i += 2;
+            }
+            "--slice" => {
+                let Some(v) = args.get(i + 1) else {
+                    return usage_error("missing value for `--slice`");
+                };
+                only_slice = Some(v.clone());
+                i += 2;
+            }
+            other => return usage_error(&format!("unknown flag `{other}` for `slices`")),
+        }
+    }
+    let build_digest = Digest::of_domain_bytes(
+        "fquarry.xtask.slices.build",
+        format!("{}:{}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH).as_bytes(),
+    );
+    let mut summary = run_all_m0_slices(build_digest);
+    if let Some(ref sid) = only_slice {
+        summary.slices.retain(|s| &s.slice_id == sid);
+        if summary.slices.is_empty() {
+            return usage_error(&format!("unknown M0 slice `{sid}`"));
+        }
+        summary.all_passed = summary
+            .slices
+            .iter()
+            .all(|s| s.disposition == "PassSelfVerified" && s.negative_controls_passed);
+    }
+    let json = match to_canonical_json_string(&summary) {
+        Ok(j) => j,
+        Err(e) => {
+            emit_refusal(
+                REFUSAL_SCOPE_DIVERGENCE,
+                EXIT_VERIFY_FAILURE,
+                e,
+                NEXT_ACTION_SCOPE_DIVERGENCE,
+            );
+            return EXIT_VERIFY_FAILURE;
+        }
+    };
+    if let Err(code) = write_optional_file_with_refusal(
+        output_path.as_ref(),
+        &json,
+        REFUSAL_SCOPE_DIVERGENCE,
+        NEXT_ACTION_SCOPE_DIVERGENCE,
+    ) {
+        return code;
+    }
+    println!("{json}");
+    if summary.all_passed {
+        EXIT_OK
+    } else {
+        EXIT_VERIFY_FAILURE
+    }
 }
 
 fn usage_error(msg: &str) -> i32 {
