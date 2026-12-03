@@ -3,6 +3,7 @@
 //! Independent milestone admission and external source authentication remain pending.
 pub mod basis;
 pub mod catalog;
+pub mod corpus_commands;
 pub mod data_commands;
 pub mod parser;
 pub mod queries;
@@ -457,6 +458,20 @@ pub fn run(args: &[String]) -> Envelope<Value> {
     ) && !command.flags.contains("help")
     {
         match data_commands::execute(&command) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else if matches!(
+        command.path.as_str(),
+        "data catalog"
+            | "data dialect list"
+            | "data quarantine"
+            | "data verify"
+            | "corpus build"
+            | "corpus audit"
+    ) && !command.flags.contains("help")
+    {
+        match corpus_commands::execute(&command) {
             Ok(envelope) => return checked_next_actions(&registry, envelope),
             Err(error) => Err(error),
         }

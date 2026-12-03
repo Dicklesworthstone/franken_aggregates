@@ -49,6 +49,7 @@ fn main() {
         "rider_dispositions.toml",
         "sources.toml",
         "m0_week1_mirror.toml",
+        "dialects.toml",
     ] {
         paths.push(root.join("registries").join(registry));
     }

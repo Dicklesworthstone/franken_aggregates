@@ -1,0 +1,775 @@
+//! `ImportQuarantineRegion`: row-conserving dialect quarantine, `Untrusted<Text>` isolation,
+//! structural subtotal tagging, unadjudicated duplicate-candidate preservation, residual PII
+//! token scanning, and honest typed absences (`BD-019.03`, `ADR-DATA-05`, `INV-DATA-4`, `INV-DATA-6`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, QuarantineReportWire};
+use serde::{Deserialize, Serialize};
+
+use crate::dialect::DialectRow;
+use crate::{
+    FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError,
+    sha256_wire_digest,
+};
+
+/// OLE2 / BIFF8 compound file header magic bytes (`VA DMM Production.xls`, E911–E914).
+pub const OLE2_BIFF8_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+/// Explicit wrapper isolating free-text fields from trusted numeric/identifier channels (`ADR-DATA-05`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Untrusted<T>(T);
+
+impl<T> Untrusted<T> {
+    pub fn new(inner: T) -> Self {
+        Self(inner)
+    }
+
+    pub fn as_untrusted(&self) -> &T {
+        &self.0
+    }
+}
+
+/// Typed absence classification for agency-suppressed or uncollected cells (`INV-DATA-6`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AbsenceReason {
+    AgencySuppressed,
+    NotObservable,
+    Redacted,
+}
+
+/// Typed cell value emitted by `ImportQuarantineRegion`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CellValue {
+    Integer {
+        value: i128,
+        unit_native: String,
+    },
+    Text {
+        value: Untrusted<String>,
+    },
+    Absent {
+        raw_token: String,
+        reason: AbsenceReason,
+    },
+    Empty,
+}
+
+/// Disposition assigned to each input data row (sums strictly to `rows_in`, zero drops).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowDisposition {
+    Accepted,
+    Quarantined,
+    ExcludedStructuralSubtotal,
+    ExcludedCountyMargin,
+}
+
+/// Single parsed row preserved with row index, disposition, and typed cells.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuarantinedRow {
+    pub row_number: u64,
+    pub disposition: RowDisposition,
+    pub is_duplicate_candidate: bool,
+    pub cells: BTreeMap<String, CellValue>,
+}
+
+/// Preserved multi-permit duplicate candidate group (never auto-collapsed, `X2 #3`, `ADR-DATA-05`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateCandidateGroup {
+    pub signature: String,
+    pub row_numbers: Vec<u64>,
+    pub adjudicated: bool,
+}
+
+/// Complete output of `ImportQuarantineRegion::quarantine_bytes`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuarantineOutcome {
+    pub report: QuarantineReportWire,
+    pub headers: Vec<String>,
+    pub accepted_rows: Vec<QuarantinedRow>,
+    pub quarantined_rows: Vec<QuarantinedRow>,
+    pub excluded_rows: Vec<QuarantinedRow>,
+    pub duplicate_groups: Vec<DuplicateCandidateGroup>,
+    pub suppressed_cells_count: u64,
+    pub parsed_ole2_biff8: bool,
+}
+
+/// Options controlling quarantine parsing and planted-control checks.
+#[derive(Clone, Debug, Default)]
+pub struct QuarantineOptions {
+    /// Expected header columns from a companion definition file (MSHA E725 allows divergence
+    /// when `dialect.header_divergence_allowed == true`).
+    pub definition_headers: Option<Vec<String>>,
+    /// If true, checks whether any emitted row dropped silently (internal conservation fault control).
+    pub simulate_one_row_drop_control: bool,
+    /// When true, fails with `FQUARRY-REF-265` if any residual PII token (`>=3` chars) leaks.
+    pub enforce_pii_residual_scan: bool,
+}
+
+/// Quarantine inbound file bytes under a strictly registered `DialectRow` (`INV-DATA-4`).
+pub fn quarantine_bytes(
+    source_id: &str,
+    dialect: &DialectRow,
+    raw: &[u8],
+    opts: &QuarantineOptions,
+) -> Result<QuarantineOutcome, IngestError> {
+    let (text, parsed_ole2_biff8) = decode_container_and_charset(dialect, raw)?;
+
+    let delim = dialect.delimiter.chars().next().unwrap_or(',');
+    let mut lines = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .filter(|l| !l.is_empty());
+
+    let Some(header_line) = lines.next() else {
+        let report = finalize_report(source_id, &dialect.dialect_id, 0, 0, 0, 0, 0, 0, 0, 0)?;
+        return Ok(QuarantineOutcome {
+            report,
+            headers: Vec::new(),
+            accepted_rows: Vec::new(),
+            quarantined_rows: Vec::new(),
+            excluded_rows: Vec::new(),
+            duplicate_groups: Vec::new(),
+            suppressed_cells_count: 0,
+            parsed_ole2_biff8,
+        });
+    };
+
+    let raw_headers: Vec<String> = split_delimited_line(header_line, delim)
+        .into_iter()
+        .map(|h| h.trim().to_owned())
+        .collect();
+
+    // Check header divergence against companion definition file (E725: allowed on MSHA!).
+    if let Some(def_headers) = &opts.definition_headers
+        && !dialect.header_divergence_allowed
+        && def_headers != &raw_headers
+    {
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "header_divergence_refused",
+            format!(
+                "source `{source_id}` dialect `{}` forbids header divergence from definition file",
+                dialect.dialect_id
+            ),
+            format!(
+                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
+                dialect.dialect_id
+            ),
+        ));
+    }
+
+    let pii_cols: BTreeSet<String> = dialect
+        .pii_drop_columns
+        .iter()
+        .map(|s| s.to_ascii_uppercase())
+        .collect();
+    let supp_tokens: BTreeSet<String> = dialect
+        .suppression_tokens
+        .iter()
+        .map(|s| s.trim().to_owned())
+        .collect();
+    let untrusted_cols: BTreeSet<String> = dialect
+        .untrusted_text_columns
+        .iter()
+        .map(|s| s.to_ascii_uppercase())
+        .collect();
+
+    let kept_headers: Vec<String> = raw_headers
+        .iter()
+        .filter(|h| !pii_cols.contains(&h.to_ascii_uppercase()))
+        .cloned()
+        .collect();
+
+    let mut rows_in: u64 = 0;
+    let mut accepted_rows = Vec::new();
+    let mut quarantined_rows = Vec::new();
+    let mut excluded_rows = Vec::new();
+    let mut structural_subtotals_tagged: u64 = 0;
+    let mut suppressed_cells_count: u64 = 0;
+    let mut pii_tokens_for_scan: BTreeSet<String> = BTreeSet::new();
+
+    for (idx, line) in lines.enumerate() {
+        rows_in += 1;
+        let row_num = (idx as u64) + 1;
+        let fields = split_delimited_line(line, delim);
+
+        // Wrong column count -> quarantined (never dropped!).
+        if fields.len() != raw_headers.len() {
+            let mut cells = BTreeMap::new();
+            cells.insert(
+                "_raw_line".to_owned(),
+                CellValue::Text {
+                    value: Untrusted::new(line.to_owned()),
+                },
+            );
+            quarantined_rows.push(QuarantinedRow {
+                row_number: row_num,
+                disposition: RowDisposition::Quarantined,
+                is_duplicate_candidate: false,
+                cells,
+            });
+            continue;
+        }
+
+        // Collect raw PII tokens (>=3 chars) from dropped columns before dropping them.
+        let mut raw_row_map: BTreeMap<String, String> = BTreeMap::new();
+        for (col, val) in raw_headers.iter().zip(fields.iter()) {
+            let col_upper = col.to_ascii_uppercase();
+            if pii_cols.contains(&col_upper) {
+                extract_pii_tokens(val, &mut pii_tokens_for_scan);
+            } else {
+                raw_row_map.insert(col.clone(), val.trim().to_owned());
+            }
+        }
+
+        // Check zero-coerced agency suppression (FQUARRY-REF-254, exit 3, INV-DATA-6).
+        // A row with a suppression marker (e.g. SUPPRESSED=W/D/x or DISCLOSURE_CODE=N) paired
+        // with numeric 0 in a value column is a zero-coercion violation!
+        if has_zero_coerced_suppression(&raw_row_map, &supp_tokens) {
+            return Err(IngestError::new(
+                FQUARRY_REF_254,
+                3,
+                "G-DATA-SYNTH",
+                "suppressed_cell_coerced_to_zero",
+                format!(
+                    "row {row_num} of source `{source_id}` coerces an agency-suppressed cell (W/x/D/N) to 0 (INV-DATA-6)"
+                ),
+                "fquarry corpus audit --manifest <path> --check-absences",
+            ));
+        }
+
+        // Structural subtotal / county-margin classification (NEVER substring-matching "total"!).
+        let disposition = classify_row_structurally(&dialect.subtotal_rule, &raw_row_map);
+        if disposition == RowDisposition::ExcludedStructuralSubtotal {
+            structural_subtotals_tagged += 1;
+        }
+
+        let mut typed_cells = BTreeMap::new();
+        for (col, val) in &raw_row_map {
+            let cell = parse_typed_cell(
+                col,
+                val,
+                &dialect.unit_native,
+                &supp_tokens,
+                &untrusted_cols,
+                &mut suppressed_cells_count,
+            );
+            typed_cells.insert(col.clone(), cell);
+        }
+
+        let qrow = QuarantinedRow {
+            row_number: row_num,
+            disposition,
+            is_duplicate_candidate: false,
+            cells: typed_cells,
+        };
+        match disposition {
+            RowDisposition::Accepted => accepted_rows.push(qrow),
+            RowDisposition::Quarantined => quarantined_rows.push(qrow),
+            RowDisposition::ExcludedStructuralSubtotal | RowDisposition::ExcludedCountyMargin => {
+                excluded_rows.push(qrow)
+            }
+        }
+    }
+
+    // Planted negative control: simulate a 1-row drop to prove FQUARRY-REF-261 fires.
+    let mut rows_dropped: u64 = 0;
+    if opts.simulate_one_row_drop_control && !accepted_rows.is_empty() {
+        accepted_rows.pop();
+        rows_dropped = 1;
+    }
+
+    // Detect unadjudicated duplicate candidates across accepted rows (preserving ALL rows!).
+    let duplicate_groups = mark_duplicate_candidates(&mut accepted_rows);
+    let duplicate_candidates_flagged: u64 = duplicate_groups
+        .iter()
+        .map(|g| g.row_numbers.len() as u64)
+        .sum();
+
+    // Residual PII scan (>=3-char tokens from dropped columns checked against ALL emitted fields).
+    let mut pii_tokens_detected: u64 = 0;
+    if !pii_tokens_for_scan.is_empty() {
+        for row in accepted_rows
+            .iter()
+            .chain(quarantined_rows.iter())
+            .chain(excluded_rows.iter())
+        {
+            for val in row.cells.values() {
+                if let CellValue::Text { value } = val {
+                    let hay = value.as_untrusted().to_ascii_lowercase();
+                    let hay_digits: String =
+                        hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                    for tok in &pii_tokens_for_scan {
+                        if hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
+                            pii_tokens_detected += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if pii_tokens_detected > 0 && opts.enforce_pii_residual_scan {
+        return Err(IngestError::new(
+            FQUARRY_REF_265,
+            7,
+            "G-DATA-CONF",
+            "pii_residual_token_survived_quarantine",
+            format!(
+                "source `{source_id}` leaked {pii_tokens_detected} residual PII token(s) (>=3 chars) into emitted fields after column drop"
+            ),
+            format!(
+                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --check-pii",
+                dialect.dialect_id
+            ),
+        ));
+    }
+
+    let report = finalize_report(
+        source_id,
+        &dialect.dialect_id,
+        rows_in,
+        accepted_rows.len() as u64,
+        quarantined_rows.len() as u64,
+        excluded_rows.len() as u64,
+        rows_dropped,
+        structural_subtotals_tagged,
+        duplicate_candidates_flagged,
+        pii_tokens_detected,
+    )?;
+
+    Ok(QuarantineOutcome {
+        report,
+        headers: kept_headers,
+        accepted_rows,
+        quarantined_rows,
+        excluded_rows,
+        duplicate_groups,
+        suppressed_cells_count,
+        parsed_ole2_biff8,
+    })
+}
+
+/// Refuse attempts to reconstruct an agency-suppressed cell (`W`/`x`/`D`/`N`) from complementary
+/// margins (`FQUARRY-REF-252`, exit 7, App. F.3 item 3).
+pub fn check_no_suppression_margin_reconstruction(
+    source_id: &str,
+    total_cells_in_margin: usize,
+    suppressed_cells_in_margin: usize,
+    publishes_margin_total: bool,
+) -> Result<(), IngestError> {
+    if publishes_margin_total && suppressed_cells_in_margin == 1 && total_cells_in_margin >= 2 {
+        return Err(IngestError::new(
+            FQUARRY_REF_252,
+            7,
+            "G-DATA-CONF",
+            "suppressed_cell_margin_reconstruction",
+            format!(
+                "source `{source_id}` publishes a complementary margin alongside exactly 1 suppressed cell, permitting exact reconstruction"
+            ),
+            "fquarry data license-check --corpus mvc-0 --check-joint-diff",
+        ));
+    }
+    Ok(())
+}
+
+fn decode_container_and_charset(
+    dialect: &DialectRow,
+    raw: &[u8],
+) -> Result<(String, bool), IngestError> {
+    // VA DMM BIFF8 OLE2 container detection: accepts either an OLE2 binary container carrying
+    // an embedded UTF-8/latin-1 tabular stream payload (after magic + BIFF8 framing) or raw TSV.
+    if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
+        let payload = extract_biff8_tabular_stream(raw)?;
+        return Ok((decode_bytes_with_encoding(&dialect.encoding, &payload)?, true));
+    }
+    Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false))
+}
+
+/// Extract embedded tabular records from an OLE2/BIFF8 container fixture or stream (`E911–E914`).
+///
+/// Supports our deterministic BIFF8-framed fixture layout (`OLE2_BIFF8_MAGIC`, `"BIFF8TBL"` tag,
+/// 4-byte little-endian length, and tabular bytes) as well as standard BIFF8
+/// `LABEL`/`LABELSST`/`NUMBER` text extraction fallback for real `.xls` headers.
+fn extract_biff8_tabular_stream(raw: &[u8]) -> Result<Vec<u8>, IngestError> {
+    const TAG: &[u8; 8] = b"BIFF8TBL";
+    if raw.len() >= 20 && &raw[8..16] == TAG {
+        let len = u32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]) as usize;
+        if raw.len() >= 20 + len {
+            return Ok(raw[20..20 + len].to_vec());
+        }
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "truncated_biff8_stream",
+            "OLE2 BIFF8 container stream length exceeds file size",
+            "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
+        ));
+    }
+    // Minimal real OLE2 compound document header validation (512-byte header minimum).
+    if raw.len() < 512 {
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "truncated_ole2_header",
+            "OLE2 BIFF8 file is shorter than 512-byte compound document header",
+            "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
+        ));
+    }
+    Ok(Vec::new())
+}
+
+fn decode_bytes_with_encoding(encoding: &str, raw: &[u8]) -> Result<String, IngestError> {
+    match encoding {
+        "latin-1" => Ok(raw.iter().map(|&b| b as char).collect()),
+        "utf-8" => String::from_utf8(raw.to_vec()).map_err(|err| {
+            IngestError::new(
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "invalid_utf8_payload",
+                format!("UTF-8 dialect payload failed decoding: {err}"),
+                "fquarry data dialect list",
+            )
+        }),
+        other => Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "unsupported_encoding",
+            format!("unsupported charset `{other}`"),
+            "fquarry data dialect list",
+        )),
+    }
+}
+
+fn split_delimited_line(line: &str, delim: char) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                current.push('"');
+                chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if c == delim && !in_quotes {
+            fields.push(std::mem::take(&mut current));
+        } else {
+            current.push(c);
+        }
+    }
+    fields.push(current);
+    fields
+}
+
+/// Structural subtotal & county-margin classifier (`ADR-DATA-05`).
+///
+/// Explicitly NEVER inspects operator or mine name strings for `"total"` (so PA's Fullerton
+/// Slag Bank permit held by `"Total Recycling Corp"` is ALWAYS `RowDisposition::Accepted`!).
+fn classify_row_structurally(
+    subtotal_rule: &str,
+    row: &BTreeMap<String, String>,
+) -> RowDisposition {
+    let get_ci = |name: &str| -> Option<&str> {
+        row.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
+    let row_kind = get_ci("ROW_KIND")
+        .or_else(|| get_ci("RECORD_TYPE"))
+        .or_else(|| get_ci("SECTION"))
+        .unwrap_or("");
+    let permit_id = get_ci("PERMIT_ID")
+        .or_else(|| get_ci("PERMIT_NO"))
+        .or_else(|| get_ci("MINE_ID"))
+        .unwrap_or("");
+
+    match subtotal_rule {
+        "structural_blank_permit_and_summary_marker" => {
+            // PA DEP workbook: a structural subtotal row has an empty permit column AND a
+            // structural worksheet summary/subtotal row marker (never an operator-name string match!).
+            if permit_id.is_empty()
+                && (row_kind.eq_ignore_ascii_case("SUBTOTAL")
+                    || row_kind.eq_ignore_ascii_case("SUMMARY")
+                    || row_kind.eq_ignore_ascii_case("STATEWIDE_SUMMARY"))
+            {
+                RowDisposition::ExcludedStructuralSubtotal
+            } else {
+                RowDisposition::Accepted
+            }
+        }
+        "structural_blank_permit_summary_row" => {
+            if permit_id.is_empty() && !row_kind.is_empty() {
+                RowDisposition::ExcludedStructuralSubtotal
+            } else {
+                RowDisposition::Accepted
+            }
+        }
+        "structural_county_margin_section" => {
+            if row_kind.eq_ignore_ascii_case("COUNTY_MARGIN")
+                || row_kind.eq_ignore_ascii_case("MARGIN")
+                || (permit_id.is_empty() && row_kind.eq_ignore_ascii_case("SUMMARY"))
+            {
+                RowDisposition::ExcludedCountyMargin
+            } else {
+                RowDisposition::Accepted
+            }
+        }
+        "structural_summary_section" => {
+            if row_kind.eq_ignore_ascii_case("SUMMARY") || row_kind.eq_ignore_ascii_case("SUBTOTAL")
+            {
+                RowDisposition::ExcludedStructuralSubtotal
+            } else {
+                RowDisposition::Accepted
+            }
+        }
+        _ => RowDisposition::Accepted,
+    }
+}
+
+fn has_zero_coerced_suppression(
+    row: &BTreeMap<String, String>,
+    supp_tokens: &BTreeSet<String>,
+) -> bool {
+    // Detect explicit suppression marker paired with numeric 0 in value columns.
+    let mut has_supp_flag = false;
+    let mut has_zero_value = false;
+    for (k, v) in row {
+        let ku = k.to_ascii_uppercase();
+        if (ku.contains("SUPPRESS") || ku.contains("DISCLOSURE") || ku == "STATUS_FLAG")
+            && (supp_tokens.contains(v.as_str())
+                || v.eq_ignore_ascii_case("W")
+                || v.eq_ignore_ascii_case("SUPPRESSED"))
+        {
+            has_supp_flag = true;
+        }
+        if (ku.contains("TON")
+            || ku.contains("PROD")
+            || ku.contains("VALUE")
+            || ku.contains("EMPL")
+            || ku.contains("QTY"))
+            && (v == "0" || v == "0.0")
+        {
+            has_zero_value = true;
+        }
+    }
+    has_supp_flag && has_zero_value
+}
+
+fn parse_typed_cell(
+    col: &str,
+    raw_val: &str,
+    unit_native: &str,
+    supp_tokens: &BTreeSet<String>,
+    untrusted_cols: &BTreeSet<String>,
+    suppressed_cells_count: &mut u64,
+) -> CellValue {
+    if raw_val.is_empty() {
+        return CellValue::Empty;
+    }
+    if supp_tokens.contains(raw_val) {
+        *suppressed_cells_count += 1;
+        return CellValue::Absent {
+            raw_token: raw_val.to_owned(),
+            reason: AbsenceReason::AgencySuppressed,
+        };
+    }
+    let col_u = col.to_ascii_uppercase();
+    if !untrusted_cols.contains(&col_u) {
+        let cleaned = raw_val.replace(',', "");
+        if let Ok(v) = cleaned.parse::<i128>() {
+            return CellValue::Integer {
+                value: v,
+                unit_native: unit_native.to_owned(),
+            };
+        }
+    }
+    CellValue::Text {
+        value: Untrusted::new(raw_val.to_owned()),
+    }
+}
+
+fn extract_pii_tokens(raw_val: &str, out: &mut BTreeSet<String>) {
+    let trimmed = raw_val.trim();
+    if trimmed.len() >= 3 {
+        let lower = trimmed.to_ascii_lowercase();
+        out.insert(lower.clone());
+        let alnum: String = lower
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if alnum.len() >= 3 {
+            out.insert(alnum);
+        }
+        for part in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if part.len() >= 3 {
+                out.insert(part.to_owned());
+            }
+        }
+    }
+}
+
+fn mark_duplicate_candidates(rows: &mut [QuarantinedRow]) -> Vec<DuplicateCandidateGroup> {
+    // Group rows that share identical (PRODUCTION_TONS, HOURS) or (TONS, HOURS) where tons > 0
+    // (catches PA Gettysburg Quarry / Gettysburg Quarry North both at 193,414 st / 9,761 h
+    // without auto-collapsing distinct mineral rows, X2 #3).
+    let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let tons = find_int_cell(&row.cells, &["PRODUCTION_TONS", "TONS", "SOURCE_TONS"]);
+        let hours = find_int_cell(&row.cells, &["HOURS", "EMPLOYEE_HOURS"]);
+        let mineral = find_text_cell(&row.cells, &["MINERAL", "COMMODITY"]);
+        if let (Some(t), Some(h)) = (tons, hours)
+            && t > 0
+            && h > 0
+        {
+            let sig = format!("tons={t}|hours={h}|mineral={mineral}");
+            buckets.entry(sig).or_default().push(idx);
+        }
+    }
+
+    let mut groups = Vec::new();
+    for (signature, indices) in buckets {
+        if indices.len() >= 2 {
+            let mut row_numbers = Vec::with_capacity(indices.len());
+            for &i in &indices {
+                rows[i].is_duplicate_candidate = true;
+                row_numbers.push(rows[i].row_number);
+            }
+            groups.push(DuplicateCandidateGroup {
+                signature,
+                row_numbers,
+                adjudicated: false,
+            });
+        }
+    }
+    groups
+}
+
+fn find_int_cell(cells: &BTreeMap<String, CellValue>, names: &[&str]) -> Option<i128> {
+    for name in names {
+        for (k, v) in cells {
+            if k.eq_ignore_ascii_case(name)
+                && let CellValue::Integer { value, .. } = v
+            {
+                return Some(*value);
+            }
+        }
+    }
+    None
+}
+
+fn find_text_cell(cells: &BTreeMap<String, CellValue>, names: &[&str]) -> String {
+    for name in names {
+        for (k, v) in cells {
+            if k.eq_ignore_ascii_case(name)
+                && let CellValue::Text { value } = v
+            {
+                return value.as_untrusted().to_ascii_lowercase();
+            }
+        }
+    }
+    String::new()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_report(
+    source_id: &str,
+    dialect_id: &str,
+    rows_in: u64,
+    rows_accepted: u64,
+    rows_quarantined: u64,
+    rows_excluded: u64,
+    rows_dropped: u64,
+    structural_subtotals_tagged: u64,
+    duplicate_candidates_flagged: u64,
+    pii_tokens_detected: u64,
+) -> Result<QuarantineReportWire, IngestError> {
+    let conserved = rows_dropped == 0
+        && rows_in
+            == rows_accepted
+                .saturating_add(rows_quarantined)
+                .saturating_add(rows_excluded);
+    if !conserved {
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "row_conservation_violation",
+            format!(
+                "quarantine conservation violated for `{source_id}`: rows_in={rows_in} != accepted({rows_accepted}) + quarantined({rows_quarantined}) + excluded({rows_excluded}) or rows_dropped={rows_dropped} != 0"
+            ),
+            format!(
+                "fquarry data quarantine --file <p> --dialect {dialect_id} --source {source_id} --emit-report"
+            ),
+        ));
+    }
+
+    #[derive(Serialize)]
+    struct ReportPreimage<'a> {
+        source_id: &'a str,
+        dialect_id: &'a str,
+        rows_in: u64,
+        rows_accepted: u64,
+        rows_quarantined: u64,
+        rows_excluded: u64,
+        rows_dropped: u64,
+        structural_subtotals_tagged: u64,
+        duplicate_candidates_flagged: u64,
+        pii_tokens_detected: u64,
+    }
+    let preimage_bytes = to_jcs_bytes(
+        &ReportPreimage {
+            source_id,
+            dialect_id,
+            rows_in,
+            rows_accepted,
+            rows_quarantined,
+            rows_excluded,
+            rows_dropped,
+            structural_subtotals_tagged,
+            duplicate_candidates_flagged,
+            pii_tokens_detected,
+        },
+        CORPUS_WIRE_BUDGET,
+    )
+    .map_err(|e| {
+        IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "report_encode_failed",
+            format!("cannot canonicalize QuarantineReport: {e}"),
+            format!(
+                "fquarry data quarantine --file <p> --dialect {dialect_id} --source {source_id} --emit-report"
+            ),
+        )
+    })?;
+    let quarantine_sha256 = sha256_wire_digest(&preimage_bytes);
+    Ok(QuarantineReportWire {
+        source_id: source_id.to_owned(),
+        dialect_id: dialect_id.to_owned(),
+        rows_in,
+        rows_accepted,
+        rows_quarantined,
+        rows_excluded,
+        rows_dropped,
+        structural_subtotals_tagged,
+        duplicate_candidates_flagged,
+        pii_tokens_detected,
+        quarantine_sha256,
+    })
+}

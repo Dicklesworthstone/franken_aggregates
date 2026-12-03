@@ -14,6 +14,7 @@
 //!   carries signature material strictly as opaque metadata.
 
 pub mod canonical;
+pub mod corpus;
 pub mod envelope;
 pub mod exact;
 pub mod exchange;

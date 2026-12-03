@@ -1,0 +1,327 @@
+# FMT-DIALECT-1: Registered Inbound File Dialects for ImportQuarantineRegion
+# (`BD-019.03`, `ADR-DATA-05`, `INV-DATA-4`, App. H.1).
+#
+# Ownership:
+# - Schema, strict decoder, golden tests, and all MVC-0 source rows: BD-019.03 (`fquarry-ingest`).
+# - Synthetic example-export rows: appended later by BD-056.
+#
+# Rules enforced:
+# - Every inbound file parses under one registered `dialect_id`; unregistered dialects refuse
+#   `FQUARRY-REF-260` (exit 3).
+# - Subtotal detection uses explicit structural workbook/tabular rules — NEVER substring matching
+#   on `"total"` (preserving PA's Fullerton Slag Bank permit held by `Total Recycling Corp`).
+# - Personal contact and parcel owner columns listed in `pii_drop_columns` are stripped in
+#   `ImportQuarantineRegion` while holding raw tokens (>= 3 chars) in memory to run a residual
+#   scan across all emitted fields (`FQUARRY-REF-265`, exit 7).
+# - Suppressed cells (`suppression_tokens`) remain typed `Absence`/`Redacted`; zero-coercion
+#   refuses `FQUARRY-REF-254` (exit 3).
+
+schema_version = "FMT-DIALECT-1"
+registry_id = "fquarry-m0-dialects"
+milestone = "M0"
+
+[[dialects]]
+dialect_id = "msha_pipe_zip_v1"
+source_ids = ["msha.mines", "msha.ctrl_hist", "msha.hours", "msha.prod_quarterly"]
+encoding = "latin-1"
+delimiter = "|"
+line_ending = "crlf"
+container = "zip_or_text"
+header_divergence_allowed = true
+unit_native = "hours"
+mass_price_basis = "reported_administrative"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = []
+untrusted_text_columns = ["CURRENT_MINE_NAME", "CURRENT_OPERATOR_NAME", "CURRENT_CONTROLLER_NAME", "PRIMARY_SIC"]
+notes = "MSHA latin-1 pipe-delimited CRLF where actual headers diverge from definition file (E725); coal prod ignored."
+
+[[dialects]]
+dialect_id = "usgs_mis_pdf_v1"
+source_ids = ["usgs.mis_conagg"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "mt"
+mass_price_basis = "published_series_metric_tons"
+crs = "none"
+subtotal_rule = "structural_summary_section"
+pii_drop_columns = []
+suppression_tokens = ["W", "--", "NA"]
+untrusted_text_columns = ["STATE", "FOOTNOTE"]
+notes = "USGS MIS crushed stone/S&G; preserve W as typed Absence (E737, E739); EstimatorInput lineage to msha.hours."
+
+[[dialects]]
+dialect_id = "usgs_agg_ts_xlsx_v1"
+source_ids = ["usgs.agg_ts", "usgs.mis_conagg_xlsx"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "xlsx_or_csv"
+header_divergence_allowed = false
+unit_native = "mt"
+mass_price_basis = "published_series_metric_tons"
+crs = "none"
+subtotal_rule = "structural_blank_permit_summary_row"
+pii_drop_columns = []
+suppression_tokens = ["W", "x", "D", "--"]
+untrusted_text_columns = ["STATE", "END_USE", "NOTES"]
+notes = "USGS annual time series; preserve W as typed Absence; never coerce to 0 (FQUARRY-REF-254)."
+
+[[dialects]]
+dialect_id = "pa_dep_im_xlsx_v1"
+source_ids = ["pa.dep_im", "pa.dep_im.2025_summary"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "xlsx_or_csv"
+header_divergence_allowed = false
+unit_native = "source_ton_unverified"
+mass_price_basis = "native_publisher_source_tons"
+crs = "none"
+subtotal_rule = "structural_blank_permit_and_summary_marker"
+pii_drop_columns = []
+suppression_tokens = ["W", "D"]
+untrusted_text_columns = ["OPERATOR_NAME", "MINE_NAME", "COUNTY", "MINERAL"]
+notes = "PA DEP industrial minerals: structural subtotal rule ONLY (never substring 'total' — preserves Total Recycling Corp); preserve Gettysburg duplicate candidates (193,414 st / 9,761 h) and 2,000-t Potter delta (103,947,203 vs 103,945,203)."
+
+[[dialects]]
+dialect_id = "va_dmm_xls_biff8_v1"
+source_ids = ["va.dmm", "va.dmm.active_permits"]
+encoding = "latin-1"
+delimiter = "\t"
+line_ending = "crlf"
+container = "ole2_biff8_or_tsv"
+header_divergence_allowed = false
+unit_native = "source_ton_unverified"
+mass_price_basis = "native_publisher_source_tons"
+crs = "none"
+subtotal_rule = "structural_blank_permit_summary_row"
+pii_drop_columns = []
+suppression_tokens = ["W", "D"]
+untrusted_text_columns = ["COMPANY", "MINE_NAME", "COUNTY", "COMMODITY"]
+notes = "VA Energy DMM BIFF8 OLE2 workbook (saved 2026-04-08); 2025 baseline 68,927,119 source tons across 422 permit rows (E913)."
+
+[[dialects]]
+dialect_id = "ok_dom_pdf_v1"
+source_ids = ["ok.dom", "ok.dom.2020_company"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "source_ton_unverified"
+mass_price_basis = "native_publisher_source_tons"
+crs = "none"
+subtotal_rule = "structural_county_margin_section"
+pii_drop_columns = []
+suppression_tokens = ["W", "D"]
+untrusted_text_columns = ["OPERATOR", "COUNTY", "MINERAL"]
+notes = "OK DOM 2025 production summary (89,110,302 source tons, E920); keep county margin rows structurally separate from permit rows."
+
+[[dialects]]
+dialect_id = "txdot_rsqc_pdf_v1"
+source_ids = ["txdot.crsqc", "txdot.brsqc"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "agency_catalog_program_axis"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA", "--"]
+untrusted_text_columns = ["PRODUCER", "PIT_NAME", "COUNTY", "MATERIAL_CODE"]
+notes = "TxDOT CRSQC/BRSQC; mandatory agency_catalog_program axis (ADJ-X1-2); CoTE numeric refused (204)."
+
+[[dialects]]
+dialect_id = "dot_lettings_csv_v1"
+source_ids = ["txdot.bids", "wa.wsdot", "or.odot_dogami"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "csv_or_json"
+header_divergence_allowed = false
+unit_native = "usd_per_st"
+mass_price_basis = "contract_installed_bid_measurand"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["ITEM_DESC", "BIDDER_NAME", "DISTRICT"]
+notes = "DOT installed-bid measurand only (RL-AGG-04); separate letting/award/pub clocks; >=3 non-own bidders for pricing joins."
+
+[[dialects]]
+dialect_id = "bls_qcew_csv_v1"
+source_ids = ["bls.qcew", "bls.ppi"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "csv_or_json"
+header_divergence_allowed = false
+unit_native = "index"
+mass_price_basis = "bls_official_series"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["N", "D", "W", "x"]
+untrusted_text_columns = ["AREA_TITLE", "INDUSTRY_TITLE"]
+notes = "BLS QCEW/PPI; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0."
+
+[[dialects]]
+dialect_id = "eia_macro_csv_v1"
+source_ids = ["eia.diesel", "eia.power"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "csv_or_html_table"
+header_divergence_allowed = false
+unit_native = "index"
+mass_price_basis = "eia_retail_padd_and_industrial"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["W", "NA"]
+untrusted_text_columns = ["PADD_NAME", "STATE"]
+notes = "EIA diesel (<14d freshness) and industrial power cents/kWh (E826-E827)."
+
+[[dialects]]
+dialect_id = "sec_edgar_json_v1"
+source_ids = ["sec.edgar", "sec.edgar.sk1304", "sec.edgar.rule_1304"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "json_or_html"
+header_divergence_allowed = false
+unit_native = "st"
+mass_price_basis = "issuer_company_or_property_disclosure"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["ENTITY_NAME", "FILING_NOTE", "PROPERTY_NAME"]
+notes = "SEC EDGAR T3 facts-only extraction; preserves IssuerCompanyMetric / IssuerSummaryReserveTable / IssuerPropertyDisclosure support."
+
+[[dialects]]
+dialect_id = "doj_ftc_case_v1"
+source_ids = ["doj_ftc.doc_1999_2492", "doj_ftc.doc_cemex_rinker", "doj_ftc.doc_nj_asphalt"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_or_html_facts"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "antitrust_market_definition_fact"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["REDACTED"]
+untrusted_text_columns = ["CASE_NAME", "MARKET_DESC"]
+notes = "DOJ/FTC federal filings (T1) and NJ AG complaint E791 (T3 facts-only)."
+
+[[dialects]]
+dialect_id = "fmcsa_census_csv_v1"
+source_ids = ["fmcsa.census"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "carrier_fleet_registry"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = ["TELEPHONE", "CELL_PHONE", "FAX", "EMAIL_ADDRESS", "CONTACT_NAME", "COMPANY_OFFICER_1", "COMPANY_OFFICER_2"]
+suppression_tokens = []
+untrusted_text_columns = ["LEGAL_NAME", "DBA_NAME", "PHY_CITY", "PHY_STATE"]
+notes = "FMCSA Census: strip personal contact/phone/email columns and run residual >=3-char token scan over all emitted fields (FQUARRY-REF-265)."
+
+[[dialects]]
+dialect_id = "state_parcel_csv_v1"
+source_ids = ["tx.stratmap_parcels", "wa.parcels_2026", "wi.parcels_v12", "co.parcels"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "parcel_cadastral_attribute"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = ["OWNER_NAME", "OWNER_ADDR", "MAIL_ADDR", "MAILING_ADDRESS", "TAXPAYER_NAME"]
+suppression_tokens = []
+untrusted_text_columns = ["LAND_USE", "COUNTY", "PARCEL_NOTE"]
+notes = "State parcels (TX StratMap, WA 2026, WI V12, CO): drop parcel owner name/address columns and run residual >=3-char PII token scan (FQUARRY-REF-265)."
+
+[[dialects]]
+dialect_id = "tceq_nc_permit_json_v1"
+source_ids = ["tceq.apo", "nc.deq_dot"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "json"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "state_environmental_permit"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = ["CONTACT_PHONE", "CONTACT_EMAIL"]
+suppression_tokens = []
+untrusted_text_columns = ["SITE_NAME", "OPERATOR_NAME", "COUNTY"]
+notes = "TCEQ APO and NC DEQ DEMLR mining permits (MVC-0 included from net.ntad_usace)."
+
+[[dialects]]
+dialect_id = "scdot_qpl2_pdf_v1"
+source_ids = ["sc.scdot_qpl2"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "agency_qualified_products_list"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["PRODUCER", "SOURCE_NAME", "MATERIAL_CLASS"]
+notes = "MVC-0 non-Week-1 T3 facts-only source: SCDOT QPL-2 aggregate producers."
+
+[[dialects]]
+dialect_id = "iowa_dot_t203_html_v1"
+source_ids = ["ia.dot_t203"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "html_extracted_table"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "agency_approved_sources_table"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["PRODUCER", "LEDGE_NAME", "COUNTY"]
+notes = "MVC-0 non-Week-1 T3 facts-only source: Iowa DOT IM T203 aggregate sources."
+
+[[dialects]]
+dialect_id = "atri_costs_pdf_v1"
+source_ids = ["atri.costs"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "usd_per_st"
+mass_price_basis = "trucking_marginal_operating_cost_facts"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["COST_CATEGORY", "EDITION"]
+notes = "MVC-0 non-Week-1 T3 facts-only source: ATRI Operational Costs of Trucking factual summary metrics only."

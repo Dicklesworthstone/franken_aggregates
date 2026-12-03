@@ -1,0 +1,91 @@
+{
+  "roster_id": "bd-019.03.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "adopt",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-pa",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-va",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-ok",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-msha",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-pii-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-zero-suppression-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "quarantine-unregistered-dialect-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "dialect-list-remedy",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "perturb",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "ka-agg-33-suite",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "unknown-quarterly-ancestry",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "synthetic",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "corpus-build",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "corpus-audit",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["content_sha256", "dialect_id", "inputs_digest", "manifest_digest", "receipt_id", "rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "source_id"],
+      "step": "verify",
+      "world": "Replay"
+    }
+  ]
+}

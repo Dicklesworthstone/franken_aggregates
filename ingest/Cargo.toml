@@ -8,6 +8,7 @@
 resolver = "2"
 members = [
     "crates/fquarry-mirror",
+    "crates/fquarry-ingest",
 ]
 
 [workspace.package]

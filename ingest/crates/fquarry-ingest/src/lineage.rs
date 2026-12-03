@@ -1,0 +1,595 @@
+//! `G-DATA-CIRC`: Typed `LineageRole` measurement-lineage closure proof and `KA-AGG-33`'s
+//! seven dispositions (`BD-019.03`, `ADR-DATA-04`, `INV-DATA-5`, `ADJ-E1-21`).
+//!
+//! Evaluates a proposed `(calibration_nodes, holdout_nodes)` validation split against a
+//! declared `SplitEvaluationPurpose` and returns either a cryptographically hashed
+//! `LineageProofReport` or `FQUARRY-REF-270` (exit 3) naming the exact unresolved node
+//! or overlapping circular path.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::corpus::{
+    CORPUS_WIRE_BUDGET, LineageRoleWire, MeasurementLineageWire, ResidualWitnessWire,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{FQUARRY_REF_270, IngestError, sha256_wire_digest};
+
+/// Declared evaluation contract for a promoted validation split (`ADR-DATA-04`, `KA-AGG-33`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "purpose", rename_all = "snake_case")]
+pub enum SplitEvaluationPurpose {
+    /// Independent physical-output validation (e.g. VA development vs PA/OK state returns).
+    IndependentPhysicalValidation,
+    /// Same-site physical process comparison (`CommonPhysicalDriver`) with an explicit contract
+    /// acknowledging shared physical driver while verifying separate measurement instruments.
+    CommonPhysicalDriverContract {
+        contract_id: String,
+    },
+    /// Narrowed witnessed-residual contract `Y = X + Z` scored strictly on `Y - X = Z` vs `Z_hat`
+    /// (`KA-AGG-33` disposition (5), `ADJ-E1-21`).
+    WitnessedResidual {
+        witness_id: String,
+        x_observed: i128,
+        z_actual: i128,
+        z_hat: i128,
+    },
+    /// Blocked validation split respecting `SharedSamplingUnit` `measurement_group` boundaries
+    /// (`KA-AGG-33` disposition (6), e.g. PA Gettysburg Quarry / Gettysburg Quarry North).
+    BlockedSamplingGroup {
+        group_blocked_verified: bool,
+    },
+    /// Correlated-error validation carrying shared measurement-group covariance (`KA-AGG-33` (7)).
+    SharedErrorCovarianceCarried {
+        covariance_carried: bool,
+    },
+}
+
+/// Exact rational residual score computed for `KA-AGG-33` disposition (5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExactResidualScore {
+    pub abs_error_num: u128,
+    pub residual_den: u128,
+    pub full_y_den: u128,
+    /// Residual error in basis points (e.g. 20/100 = 2000 bps = 20.0%).
+    pub residual_error_bps: u64,
+    /// Would-be circular full-Y error in basis points (e.g. 20/1000 = 200 bps = 2.0%).
+    pub full_y_understated_bps: u64,
+}
+
+/// Outcome returned by `prove_lineage_split` when a promoted split passes `G-DATA-CIRC`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineageProofReport {
+    pub split_id: String,
+    pub promoted: bool,
+    pub proof_digest: WireDigest,
+    pub checked_calibration_nodes: usize,
+    pub checked_holdout_nodes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual_score: Option<ExactResidualScore>,
+    pub notes: Vec<String>,
+}
+
+/// Verify complete `LineageRole`-typed ancestor & measurement-group closure for a promoted split.
+///
+/// Enforces all seven `KA-AGG-33` dispositions + unknown-ancestry & cycle rejection (`INV-DATA-5`):
+/// 1. `EstimatorInput` (USGS annual/base ↔ MSHA hours) → refuses `FQUARRY-REF-270` (exit 3).
+/// 2. `CommonPhysicalDriver` (same-quarry belt & truck scales) → refuses `270` for
+///    `IndependentPhysicalValidation` unless an explicit `CommonPhysicalDriverContract` is declared.
+/// 3. `ExactArithmeticDependency` (copied reports across agencies) → refuses `270`.
+/// 4. `MetadataOnly` (coordinate/ID join) → permitted for independent physical scores.
+/// 5. Witnessed residual `Y = X + Z`: full-`Y` validation refuses `270`; `WitnessedResidual`
+///    verifies subtraction + independence witnesses and admits exact `|Z - Z_hat| / Z`.
+/// 6. `SharedSamplingUnit` (Gettysburg Quarry vs Gettysburg Quarry North): unblocked split refuses
+///    `270`; `BlockedSamplingGroup { group_blocked_verified: true }` with disjoint groups passes.
+/// 7. `SharedMeasurementError` (same scale-ticket stream): independent replicates refuse `270`;
+///    `SharedErrorCovarianceCarried { covariance_carried: true }` in one measurement group passes.
+///
+/// Plus: any missing node, `ancestry_complete == false`, or circular dependency cycle refuses `270`
+/// naming the exact unresolved node or overlapping path.
+pub fn prove_lineage_split(
+    split_id: &str,
+    graph: &[MeasurementLineageWire],
+    calibration_nodes: &[String],
+    holdout_nodes: &[String],
+    purpose: &SplitEvaluationPurpose,
+) -> Result<LineageProofReport, IngestError> {
+    if calibration_nodes.is_empty() || holdout_nodes.is_empty() {
+        return Err(ref270(
+            "empty_split",
+            format!("split `{split_id}` requires non-empty calibration and holdout node sets"),
+        ));
+    }
+
+    let mut nodes: BTreeMap<&str, &MeasurementLineageWire> = BTreeMap::new();
+    for node in graph {
+        if nodes.insert(node.field.as_str(), node).is_some() {
+            return Err(ref270(
+                "duplicate_lineage_node",
+                format!("duplicate lineage node `{}` in graph", node.field),
+            ));
+        }
+    }
+
+    let cal_set: BTreeSet<&str> = calibration_nodes.iter().map(String::as_str).collect();
+    let hold_set: BTreeSet<&str> = holdout_nodes.iter().map(String::as_str).collect();
+
+    // 1. Direct node overlap between calibration and holdout (except when covariance-carried
+    //    shared-error comparison explicitly keeps both nodes in one measurement group).
+    if let Some(overlap) = cal_set.intersection(&hold_set).next() {
+        return Err(ref270(
+            "direct_node_overlap",
+            format!("node `{overlap}` appears in both calibration and holdout splits"),
+        ));
+    }
+
+    // 2. Every calibration & holdout node and every transitively reachable ancestor MUST exist
+    //    in the graph and declare `ancestry_complete == true` (catches unknown quarterly ancestry!).
+    let mut visited_all = BTreeSet::new();
+    let mut queue: VecDeque<&str> = cal_set.iter().chain(hold_set.iter()).copied().collect();
+    while let Some(curr) = queue.pop_front() {
+        if !visited_all.insert(curr) {
+            continue;
+        }
+        let Some(node) = nodes.get(curr) else {
+            return Err(ref270(
+                "unresolved_lineage_node",
+                format!("unresolved lineage node `{curr}` referenced by split `{split_id}`"),
+            ));
+        };
+        if !node.ancestry_complete {
+            return Err(ref270(
+                "unproved_ancestry",
+                format!(
+                    "node `{curr}` has ancestry_complete=false (unproved/unknown quarterly or source ancestry); keep exploratory"
+                ),
+            ));
+        }
+        for edge in &node.edges {
+            if !nodes.contains_key(edge.target.as_str()) {
+                return Err(ref270(
+                    "unresolved_edge_target",
+                    format!(
+                        "node `{curr}` references unresolved ancestor `{}` via {:?}",
+                        edge.target, edge.role
+                    ),
+                ));
+            }
+            queue.push_back(edge.target.as_str());
+        }
+    }
+
+    // 3. Reject cycles on strict dependency edges (`ExactArithmeticDependency` / `EstimatorInput`).
+    if let Some(cycle_path) = find_dependency_cycle(&nodes, &visited_all) {
+        return Err(ref270(
+            "dependency_cycle",
+            format!(
+                "circular dependency cycle detected in split `{split_id}`: {}",
+                cycle_path.join(" -> ")
+            ),
+        ));
+    }
+
+    // 4. Witnessed residual evaluation (`KA-AGG-33` disposition 5, Y = X + Z).
+    let mut residual_score: Option<ExactResidualScore> = None;
+    let mut notes = Vec::new();
+    if let SplitEvaluationPurpose::WitnessedResidual {
+        witness_id,
+        x_observed,
+        z_actual,
+        z_hat,
+    } = purpose
+    {
+        // Locate a holdout node carrying a matching `ResidualWitnessWire`.
+        let witness = hold_set
+            .iter()
+            .filter_map(|id| nodes.get(id).and_then(|n| n.residual_witness.as_ref()))
+            .find(|w| w.witness_id == *witness_id)
+            .ok_or_else(|| {
+                ref270(
+                    "missing_residual_witness",
+                    format!(
+                        "WitnessedResidual contract `{witness_id}` lacks a signed ResidualWitnessWire on the holdout node"
+                    ),
+                )
+            })?;
+        residual_score = Some(verify_witnessed_residual(
+            witness,
+            &nodes,
+            &cal_set,
+            *x_observed,
+            *z_actual,
+            *z_hat,
+        )?);
+        notes.push(format!(
+            "admitted under narrowed WitnessedResidual contract `{witness_id}` (scoring Y-X=Z vs Z_hat; full-Y scoring remains forbidden)"
+        ));
+    } else {
+        // Not a WitnessedResidual contract: check full circular dependency paths!
+        // Compute strict dependency closure (`ExactArithmeticDependency`, `EstimatorInput`) from both sides.
+        let cal_ancestors = collect_strict_ancestors(&nodes, &cal_set);
+        let hold_ancestors = collect_strict_ancestors(&nodes, &hold_set);
+
+        for h in &hold_set {
+            // Check if any holdout node is strictly derived from a calibration node or shared ancestor.
+            if let Some(path) = find_strict_path(&nodes, h, &cal_set) {
+                return Err(ref270(
+                    "circular_dependency_path",
+                    format!(
+                        "holdout node `{h}` has strict circular dependency on calibration split: {}",
+                        path.join(" -> ")
+                    ),
+                ));
+            }
+        }
+        for c in &cal_set {
+            if let Some(path) = find_strict_path(&nodes, c, &hold_set) {
+                return Err(ref270(
+                    "circular_dependency_path",
+                    format!(
+                        "calibration node `{c}` has strict circular dependency on holdout split: {}",
+                        path.join(" -> ")
+                    ),
+                ));
+            }
+        }
+        if let Some(shared_src) = cal_ancestors.intersection(&hold_ancestors).next() {
+            return Err(ref270(
+                "shared_estimator_or_arithmetic_ancestor",
+                format!(
+                    "calibration and holdout splits share strict dependency ancestor `{shared_src}` (ExactArithmeticDependency/EstimatorInput)"
+                ),
+            ));
+        }
+
+        // Also check direct edges between calibration and holdout for the other 4 LineageRoles:
+        // CommonPhysicalDriver, SharedSamplingUnit, SharedMeasurementError, MetadataOnly.
+        check_cross_split_roles(&nodes, &cal_set, &hold_set, purpose, &mut notes)?;
+    }
+
+    #[derive(Serialize)]
+    struct ProofPreimage<'a> {
+        split_id: &'a str,
+        calibration_nodes: &'a [String],
+        holdout_nodes: &'a [String],
+        purpose: &'a SplitEvaluationPurpose,
+        residual_score: &'a Option<ExactResidualScore>,
+    }
+    let bytes = to_jcs_bytes(
+        &ProofPreimage {
+            split_id,
+            calibration_nodes,
+            holdout_nodes,
+            purpose,
+            residual_score: &residual_score,
+        },
+        CORPUS_WIRE_BUDGET,
+    )
+    .map_err(|e| ref270("proof_encode_failed", format!("cannot encode proof: {e}")))?;
+    let proof_digest = sha256_wire_digest(&bytes);
+
+    Ok(LineageProofReport {
+        split_id: split_id.to_owned(),
+        promoted: true,
+        proof_digest,
+        checked_calibration_nodes: cal_set.len(),
+        checked_holdout_nodes: hold_set.len(),
+        residual_score,
+        notes,
+    })
+}
+
+fn verify_witnessed_residual(
+    witness: &ResidualWitnessWire,
+    nodes: &BTreeMap<&str, &MeasurementLineageWire>,
+    cal_set: &BTreeSet<&str>,
+    x_observed: i128,
+    z_actual: i128,
+    z_hat: i128,
+) -> Result<ExactResidualScore, IngestError> {
+    if z_actual <= 0 || x_observed < 0 || z_hat < 0 {
+        return Err(ref270(
+            "invalid_residual_domain",
+            "witnessed residual requires x_observed >= 0, z_actual > 0, z_hat >= 0",
+        ));
+    }
+    // Verify the residual node `Z` itself has NO circular `EstimatorInput`/`ExactArithmeticDependency`
+    // path into the calibration split (`X`).
+    if let Some(path) = find_strict_path(nodes, witness.independent_residual_node.as_str(), cal_set)
+    {
+        return Err(ref270(
+            "residual_component_not_independent",
+            format!(
+                "residual component `{}` is not independent of calibration split: {}",
+                witness.independent_residual_node,
+                path.join(" -> ")
+            ),
+        ));
+    }
+    let y_total = x_observed.checked_add(z_actual).ok_or_else(|| {
+        ref270("residual_overflow", "Y = X + Z overflowed i128")
+    })?;
+    let abs_err = z_actual.abs_diff(z_hat);
+    let z_den = z_actual as u128;
+    let y_den = y_total as u128;
+    let residual_error_bps = u64::try_from((abs_err.saturating_mul(10_000)) / z_den).unwrap_or(u64::MAX);
+    let full_y_understated_bps = (abs_err.saturating_mul(10_000))
+        .checked_div(y_den)
+        .map_or(0, |v| u64::try_from(v).unwrap_or(u64::MAX));
+    Ok(ExactResidualScore {
+        abs_error_num: abs_err,
+        residual_den: z_den,
+        full_y_den: y_den,
+        residual_error_bps,
+        full_y_understated_bps,
+    })
+}
+
+fn check_cross_split_roles(
+    nodes: &BTreeMap<&str, &MeasurementLineageWire>,
+    cal_set: &BTreeSet<&str>,
+    hold_set: &BTreeSet<&str>,
+    purpose: &SplitEvaluationPurpose,
+    notes: &mut Vec<String>,
+) -> Result<(), IngestError> {
+    let mut cal_groups: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_groups: BTreeSet<&str> = BTreeSet::new();
+    for c in cal_set {
+        if let Some(g) = nodes.get(c).and_then(|n| n.measurement_group.as_deref()) {
+            cal_groups.insert(g);
+        }
+    }
+    for h in hold_set {
+        if let Some(g) = nodes.get(h).and_then(|n| n.measurement_group.as_deref()) {
+            hold_groups.insert(g);
+        }
+    }
+
+    // Inspect all directed edges crossing between calibration and holdout in either direction.
+    let mut saw_common_driver = false;
+    let mut saw_shared_sampling = false;
+    let mut saw_shared_error = false;
+    let mut saw_metadata_only = false;
+
+    for (src_set, dst_set) in [(cal_set, hold_set), (hold_set, cal_set)] {
+        for &src in src_set {
+            if let Some(node) = nodes.get(src) {
+                for edge in &node.edges {
+                    if !dst_set.contains(edge.target.as_str()) {
+                        continue;
+                    }
+                    match edge.role {
+                        LineageRoleWire::ExactArithmeticDependency
+                        | LineageRoleWire::EstimatorInput => {
+                            return Err(ref270(
+                                "direct_circular_edge",
+                                format!(
+                                    "circular {:?} edge between `{src}` and `{}`",
+                                    edge.role, edge.target
+                                ),
+                            ));
+                        }
+                        LineageRoleWire::CommonPhysicalDriver => {
+                            saw_common_driver = true;
+                        }
+                        LineageRoleWire::SharedSamplingUnit => {
+                            saw_shared_sampling = true;
+                        }
+                        LineageRoleWire::SharedMeasurementError => {
+                            saw_shared_error = true;
+                        }
+                        LineageRoleWire::MetadataOnly => {
+                            saw_metadata_only = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let shared_group: Option<&str> = cal_groups.intersection(&hold_groups).next().copied();
+
+    // KA-AGG-33 (2): CommonPhysicalDriver never auto-certifies independence without explicit contract.
+    if saw_common_driver {
+        match purpose {
+            SplitEvaluationPurpose::CommonPhysicalDriverContract { contract_id } => {
+                notes.push(format!(
+                    "CommonPhysicalDriver acknowledged under explicit evaluation contract `{contract_id}`"
+                ));
+            }
+            _ => {
+                return Err(ref270(
+                    "common_physical_driver_requires_contract",
+                    "CommonPhysicalDriver edges (e.g. same-quarry belt and truck scales) certify neither circularity nor independence without an explicit CommonPhysicalDriverContract",
+                ));
+            }
+        }
+    }
+
+    // KA-AGG-33 (6): SharedSamplingUnit (e.g. PA Gettysburg Quarry / Gettysburg Quarry North)
+    // refuses row-level split across the same sampling unit; passes only when blocked on disjoint
+    // measurement groups!
+    if saw_shared_sampling {
+        return Err(ref270(
+            "shared_sampling_unit_unblocked_split",
+            "SharedSamplingUnit edge crosses calibration and holdout (e.g. Gettysburg Quarry vs Gettysburg Quarry North); block split on site measurement_group",
+        ));
+    }
+    if let Some(grp) = shared_group {
+        match purpose {
+            SplitEvaluationPurpose::SharedErrorCovarianceCarried {
+                covariance_carried: true,
+            } if saw_shared_error => {
+                notes.push(format!(
+                    "SharedMeasurementError in measurement_group `{grp}` admitted with explicit covariance carried"
+                ));
+            }
+            _ => {
+                return Err(ref270(
+                    "shared_measurement_group_unblocked",
+                    format!(
+                        "calibration and holdout both contain nodes from measurement_group `{grp}`; split must be blocked on measurement_group or carry explicit shared-error covariance"
+                    ),
+                ));
+            }
+        }
+    } else if saw_shared_error {
+        match purpose {
+            SplitEvaluationPurpose::SharedErrorCovarianceCarried {
+                covariance_carried: true,
+            } => {
+                return Err(ref270(
+                    "shared_error_missing_common_measurement_group",
+                    "SharedMeasurementError requires both series in one declared measurement_group with covariance carried",
+                ));
+            }
+            _ => {
+                return Err(ref270(
+                    "shared_measurement_error_as_independent",
+                    "SharedMeasurementError (e.g. shared scale-ticket stream) cannot be scored as independent replicates (KA-AGG-33 (7))",
+                ));
+            }
+        }
+    }
+
+    if let SplitEvaluationPurpose::BlockedSamplingGroup {
+        group_blocked_verified: true,
+    } = purpose
+    {
+        notes.push("verified disjoint measurement_group blocking for SharedSamplingUnit".to_owned());
+    }
+
+    if saw_metadata_only {
+        notes.push(
+            "MetadataOnly join does not disqualify independent physical score (KA-AGG-33 (4))"
+                .to_owned(),
+        );
+    }
+
+    Ok(())
+}
+
+fn is_strict_circular_role(role: LineageRoleWire) -> bool {
+    matches!(
+        role,
+        LineageRoleWire::ExactArithmeticDependency | LineageRoleWire::EstimatorInput
+    )
+}
+
+fn collect_strict_ancestors<'a>(
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    roots: &BTreeSet<&'a str>,
+) -> BTreeSet<&'a str> {
+    let mut visited = BTreeSet::new();
+    let mut queue: VecDeque<&'a str> = roots.iter().copied().collect();
+    while let Some(curr) = queue.pop_front() {
+        if !visited.insert(curr) {
+            continue;
+        }
+        if let Some(node) = nodes.get(curr) {
+            for edge in &node.edges {
+                if is_strict_circular_role(edge.role) {
+                    queue.push_back(edge.target.as_str());
+                }
+            }
+        }
+    }
+    visited
+}
+
+fn find_strict_path<'a>(
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    start: &'a str,
+    targets: &BTreeSet<&'a str>,
+) -> Option<Vec<String>> {
+    let mut visited = BTreeSet::new();
+    let mut queue: VecDeque<(&'a str, Vec<String>)> = VecDeque::new();
+    queue.push_back((start, vec![start.to_owned()]));
+    visited.insert(start);
+
+    while let Some((curr, path)) = queue.pop_front() {
+        if let Some(node) = nodes.get(curr) {
+            for edge in &node.edges {
+                if !is_strict_circular_role(edge.role) {
+                    continue;
+                }
+                let next = edge.target.as_str();
+                let mut next_path = path.clone();
+                next_path.push(next.to_owned());
+                if targets.contains(next) {
+                    return Some(next_path);
+                }
+                if visited.insert(next) {
+                    queue.push_back((next, next_path));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_dependency_cycle<'a>(
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    subset: &BTreeSet<&'a str>,
+) -> Option<Vec<String>> {
+    // Standard 3-color DFS (0=unvisited, 1=visiting, 2=done) over strict dependency edges.
+    let mut color: BTreeMap<&'a str, u8> = BTreeMap::new();
+    let mut stack: Vec<&'a str> = Vec::new();
+    for &start in subset {
+        if color.get(start).copied().unwrap_or(0) == 0
+            && let Some(cycle) = dfs_cycle(start, nodes, &mut color, &mut stack)
+        {
+            return Some(cycle);
+        }
+    }
+    None
+}
+
+fn dfs_cycle<'a>(
+    u: &'a str,
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    color: &mut BTreeMap<&'a str, u8>,
+    stack: &mut Vec<&'a str>,
+) -> Option<Vec<String>> {
+    color.insert(u, 1);
+    stack.push(u);
+    if let Some(node) = nodes.get(u) {
+        for edge in &node.edges {
+            if !is_strict_circular_role(edge.role) {
+                continue;
+            }
+            let v = edge.target.as_str();
+            match color.get(v).copied().unwrap_or(0) {
+                1 => {
+                    let pos = stack.iter().position(|&x| x == v).unwrap_or(0);
+                    let mut cycle: Vec<String> =
+                        stack[pos..].iter().map(|s| (*s).to_owned()).collect();
+                    cycle.push(v.to_owned());
+                    return Some(cycle);
+                }
+                0 => {
+                    if let Some(cycle) = dfs_cycle(v, nodes, color, stack) {
+                        return Some(cycle);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    stack.pop();
+    color.insert(u, 2);
+    None
+}
+
+fn ref270(reason: &str, message: impl Into<String>) -> IngestError {
+    IngestError::new(
+        FQUARRY_REF_270,
+        3,
+        "G-DATA-CIRC",
+        reason,
+        message,
+        "fquarry corpus audit --manifest <path> --require-noncircular",
+    )
+}

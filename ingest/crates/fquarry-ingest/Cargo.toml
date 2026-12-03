@@ -1,0 +1,21 @@
+[package]
+name = "fquarry-ingest"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Dialect-governed quarantine, CAS adoption, typed measurement lineage (KA-AGG-33), synthetic partition, and FMT-CORPUS-1 MVC-0 compilation in the isolated ingest closure (BD-019.03)."
+
+[dependencies]
+fquarry-mirror = { path = "../fquarry-mirror" }
+fquarry-wire = { path = "../../../crates/fquarry-wire" }
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true

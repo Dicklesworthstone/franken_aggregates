@@ -161,16 +161,16 @@ proof = "GATE-SURF-01"
 summary = "Audit a corpus manifest and its typed absent values."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--check-absences", "--help"]
+flags = ["--json", "--check-absences", "--require-noncircular", "--help"]
 options = [{ name = "manifest", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["corpus", "audit", "--manifest", "mvc0.json", "--require-noncircular", "--check-absences", "--json"]]
 
 [[verbs]]
 id = "corpus.build"
@@ -182,7 +182,7 @@ proof = "GATE-SURF-01"
 summary = "Compile a corpus from admitted source artifacts."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["local-output", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
@@ -191,7 +191,7 @@ options = [{ name = "tier", value_name = "TIER", required = false }, { name = "o
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["corpus", "build", "--tier", "mvc-0", "--real-only", "--out", "mvc0.json", "--json"]]
 
 [[verbs]]
 id = "data.catalog"
@@ -203,16 +203,16 @@ proof = "GATE-SURF-01"
 summary = "Inspect an admitted source and its capture status."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-status", "--help"]
-options = [{ name = "source", value_name = "ID", required = false }]
+options = [{ name = "source", value_name = "ID", required = false }, { name = "region", value_name = "REGION", required = false }, { name = "tier", value_name = "TIER", required = false }, { name = "status", value_name = "STATUS", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "catalog", "--source", "msha.mines", "--show-status", "--json"]]
 
 [[verbs]]
 id = "data.dialect.list"
@@ -224,7 +224,7 @@ proof = "GATE-SURF-01"
 summary = "List registered import dialects for an admitted source."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
@@ -233,7 +233,7 @@ options = [{ name = "source", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "dialect", "list", "--source", "pa.dep_im", "--json"]]
 
 [[verbs]]
 id = "data.export"
@@ -308,16 +308,16 @@ proof = "GATE-SURF-01"
 summary = "Validate an input under a registered dialect and privacy policy."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["local-output", "stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--emit-report", "--help"]
+flags = ["--json", "--emit-report", "--check-pii", "--help"]
 options = [{ name = "file", value_name = "FILE", required = false }, { name = "dialect", value_name = "ID", required = false }, { name = "source", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "quarantine", "--file", "sample.csv", "--dialect", "pa_dep_im_xlsx_v1", "--source", "pa.dep_im", "--emit-report", "--check-pii", "--json"]]
 
 [[verbs]]
 id = "data.verify"
@@ -329,16 +329,16 @@ proof = "GATE-SURF-01"
 summary = "Verify an admitted data artifact against its pinned manifest."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--help"]
-options = [{ name = "ref", value_name = "ID", required = false }, { name = "manifest", value_name = "FILE", required = false }]
+flags = ["--json", "--perturb-check", "--help"]
+options = [{ name = "corpus", value_name = "ID", required = false }, { name = "ref", value_name = "ID", required = false }, { name = "manifest", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "verify", "--corpus", "mvc-0", "--perturb-check", "--json"]]
 
 [[verbs]]
 id = "doctor"
