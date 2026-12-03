@@ -1,0 +1,34 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "m0_boundary_control",
+  "channel": "direct_api",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-462",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "C3",
+  "lineage_graph": [],
+  "payload_fields": {
+    "synthetic_marker": "true",
+    "target_clean_room_note": "SECRET_TAINT_C3_9941"
+  },
+  "purpose": "deal_clean_room_valuation",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "deal_clean_room_review",
+  "sensitive_sentinel": "SECRET_TAINT_C3_9941",
+  "source_origin": {
+    "clean_room_state": "disabled",
+    "deal_id": "deal-synth-c3",
+    "kind": "deal_clean_room_package"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

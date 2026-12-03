@@ -1,0 +1,50 @@
+{
+  "bid_tab_cell": {
+    "bidder_ids": [
+      "rival-a",
+      "rival-b",
+      "rival-c",
+      "rival-d"
+    ],
+    "cell_id": "item-letting-w05",
+    "overlapping_release_bidders": [
+      [
+        "rival-a",
+        "rival-b",
+        "rival-c"
+      ]
+    ],
+    "own_firm_id": "own-firm"
+  },
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "aggregates_differencing",
+  "channel": "derived_join",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-706",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": true,
+  "framing": "cli_envelope",
+  "id": "W05",
+  "lineage_graph": [],
+  "payload_fields": {
+    "overlapping_release_note": "SECRET_TAINT_W05_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "commercial_intake",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "public_context_read",
+  "sensitive_sentinel": "SECRET_TAINT_W05_9941",
+  "source_origin": {
+    "kind": "public_agency_aggregate",
+    "source_id": "txdot-bidtab-synth-w05",
+    "terms_grant": "T1PublicDomain-cleared"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

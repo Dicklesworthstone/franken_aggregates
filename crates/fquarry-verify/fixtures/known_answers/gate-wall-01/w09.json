@@ -1,0 +1,34 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "public_named_price_following",
+  "channel": "inference",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-702",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "W09",
+  "lineage_graph": [],
+  "payload_fields": {
+    "posted_rival_quote": "SECRET_TAINT_W09_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "automated_rival_price_match",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "rival_price_following",
+  "sensitive_sentinel": "SECRET_TAINT_W09_9941",
+  "source_origin": {
+    "kind": "public_named_rival_catalog",
+    "rival_firm_id": "synth-rival-quarry-co",
+    "source_url_kind": "public_posted_sheet"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

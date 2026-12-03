@@ -3,29 +3,39 @@
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
-      "step": "load-frozen-roster",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
+      "step": "digest-frozen-fixtures",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
       "step": "run-adversarial-w01-w16",
       "world": "Shadow"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
       "step": "run-positives-p1-p4-and-controls-c1-c4",
       "world": "Sim"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
-      "step": "run-mutated-controls-and-props",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
+      "step": "run-mutated-controls",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
       "step": "verify-m0-remedy-and-market-m1-gate",
       "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest", "receipt_id"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "persistence_delta_digest"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
     }
   ]
 }

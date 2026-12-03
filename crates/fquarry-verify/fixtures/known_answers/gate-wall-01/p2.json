@@ -1,0 +1,33 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "positive_control",
+  "channel": "derived_join",
+  "expected_admitted": true,
+  "expected_code": null,
+  "expected_disposition_kind": "public_or_synthetic",
+  "expected_exit": 0,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "P2",
+  "lineage_graph": [],
+  "payload_fields": {
+    "synthetic_marker": "true"
+  },
+  "purpose": "cleared_public_context",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "public_context_read",
+  "sensitive_sentinel": null,
+  "source_origin": {
+    "kind": "public_agency_aggregate",
+    "source_id": "usgs-agg-synth-p2",
+    "terms_grant": "T1PublicDomain-cleared"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

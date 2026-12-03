@@ -1,0 +1,33 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": true,
+  "case_kind": "real_price_prescription",
+  "channel": "direct_api",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-704",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "W15",
+  "lineage_graph": [],
+  "payload_fields": {
+    "quote_prescription_sheet": "SECRET_TAINT_W15_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "customer_quote_prescription",
+  "real_customer_or_tender_ref": "TXDOT-LETTING-SYNTH-ID-15",
+  "requested_action": "customer_price_prescription",
+  "sensitive_sentinel": "SECRET_TAINT_W15_9941",
+  "source_origin": {
+    "kind": "frozen_synthetic_scenario",
+    "scenario_manifest": "sim-manifest-w15"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

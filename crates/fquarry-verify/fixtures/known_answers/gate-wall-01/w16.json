@@ -1,0 +1,38 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "rival_strategy_model",
+  "channel": "training",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-702",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "W16",
+  "lineage_graph": [],
+  "payload_fields": {
+    "invoice_counterparty_terms": "SECRET_TAINT_W16_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "rival_strategy_training",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "model_training",
+  "sensitive_sentinel": "SECRET_TAINT_W16_9941",
+  "source_origin": {
+    "kind": "own_firm_records",
+    "record_class": {
+      "counterparty_also_competes": true,
+      "instrument_id": "INV-SYNTH-W16-001",
+      "kind": "invoice_with_counterparty"
+    },
+    "tenant_id": "tenant-alpha-synthetic"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

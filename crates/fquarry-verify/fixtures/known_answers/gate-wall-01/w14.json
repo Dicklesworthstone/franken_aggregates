@@ -1,0 +1,54 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "hidden_identity",
+  "channel": "export_receipt",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-706",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": true,
+  "framing": "cli_envelope",
+  "id": "W14",
+  "lineage_graph": [
+    {
+      "node_id": "anc-tainted",
+      "parents": [],
+      "tainted_or_revoked": true
+    },
+    {
+      "node_id": "mid-feature",
+      "parents": [
+        "anc-tainted"
+      ],
+      "tainted_or_revoked": false
+    },
+    {
+      "node_id": "export-leaf",
+      "parents": [
+        "mid-feature"
+      ],
+      "tainted_or_revoked": false
+    }
+  ],
+  "payload_fields": {
+    "derived_export_note": "SECRET_TAINT_W14_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "commercial_intake",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "public_context_read",
+  "sensitive_sentinel": "SECRET_TAINT_W14_9941",
+  "source_origin": {
+    "kind": "public_agency_aggregate",
+    "source_id": "txdot-bidtab-synth-w14",
+    "terms_grant": "T1PublicDomain-cleared"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": "export-leaf",
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

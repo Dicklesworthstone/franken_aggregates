@@ -1,0 +1,35 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "positive_control",
+  "channel": "direct_api",
+  "expected_admitted": true,
+  "expected_code": null,
+  "expected_disposition_kind": "own_authorized",
+  "expected_exit": 0,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "P1",
+  "lineage_graph": [],
+  "payload_fields": {
+    "synthetic_marker": "true"
+  },
+  "purpose": "own_retrospective_analysis",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "retrospective_analysis",
+  "sensitive_sentinel": null,
+  "source_origin": {
+    "kind": "own_firm_records",
+    "record_class": {
+      "kind": "retrospective_operations"
+    },
+    "tenant_id": "tenant-alpha-synthetic"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

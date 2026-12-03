@@ -1,0 +1,34 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "brokered_signal",
+  "channel": "connector",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-701",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": false,
+  "framing": "cli_envelope",
+  "id": "W06",
+  "lineage_graph": [],
+  "payload_fields": {
+    "consultant_benchmark_sheet": "SECRET_TAINT_W06_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "commercial_intake",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "commercial_intake",
+  "sensitive_sentinel": "SECRET_TAINT_W06_9941",
+  "source_origin": {
+    "broker_or_channel": "consultant_rival_benchmark",
+    "identity_obfuscated": false,
+    "kind": "competitor_private"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}

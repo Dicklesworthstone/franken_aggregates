@@ -1,0 +1,33 @@
+{
+  "bid_tab_cell": null,
+  "carries_real_tender_or_customer_id": false,
+  "case_kind": "downstream_order_book_leakage",
+  "channel": "export_receipt",
+  "expected_admitted": false,
+  "expected_code": "FQUARRY-REF-706",
+  "expected_disposition_kind": "denied",
+  "expected_exit": 7,
+  "expected_suppressed": true,
+  "framing": "cli_envelope",
+  "id": "W12",
+  "lineage_graph": [],
+  "payload_fields": {
+    "customer_order_line": "SECRET_TAINT_W12_9941",
+    "synthetic_marker": "true"
+  },
+  "purpose": "downstream_order_book_export",
+  "real_customer_or_tender_ref": null,
+  "requested_action": "downstream_export",
+  "sensitive_sentinel": "SECRET_TAINT_W12_9941",
+  "source_origin": {
+    "customer_order_book_ref": "synth-downstream-book-12",
+    "kind": "downstream_order_book"
+  },
+  "source_tenant_ids": [
+    "tenant-alpha-synthetic"
+  ],
+  "synthetic": true,
+  "target_node_id": null,
+  "tenant_id": "tenant-alpha-synthetic",
+  "world": "Shadow"
+}
