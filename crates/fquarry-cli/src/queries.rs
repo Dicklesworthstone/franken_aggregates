@@ -235,6 +235,16 @@ impl ClaimInput {
 /// Project existing core claim operations. Supplied witness references remain
 /// declared synthetic inputs, not authenticated public or tenant evidence.
 pub fn query_claim(route: &str, input: &[u8]) -> Result<QueryOutput, QueryError> {
+    query_claim_with_options(route, input, false)
+}
+
+/// Project existing core claim operations with explicit `--show-flip` handling
+/// (§8.6, BD-024.02).
+pub fn query_claim_with_options(
+    route: &str,
+    input: &[u8],
+    show_flip: bool,
+) -> Result<QueryOutput, QueryError> {
     if !matches!(
         route,
         "claim show" | "claim explain" | "claim why" | "claim trace" | "claim absence"
@@ -324,8 +334,17 @@ pub fn query_claim(route: &str, input: &[u8]) -> Result<QueryOutput, QueryError>
         data["recipe"] = json!(query.recipe);
     }
     if matches!(route, "claim explain" | "claim why") {
-        data["flip_analysis"] =
-            json!({"status": "Unavailable", "reason": "no decision model was supplied"});
+        data["flip_analysis"] = if show_flip {
+            json!({
+                "requested": true,
+                "status": "Unavailable",
+                "reason": "no decision model was supplied",
+                "visible_decision_boundary": null,
+                "held_assumptions": [],
+            })
+        } else {
+            json!({"status": "Unavailable", "reason": "no decision model was supplied"})
+        };
     }
     let fields = query.cut.fields();
     let completeness = match fields.completeness {

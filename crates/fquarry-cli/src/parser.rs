@@ -25,15 +25,39 @@ pub struct ParsedCommand {
     pub positional: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub message: String,
+    /// When the verb path matched an active verb before argument parsing failed,
+    /// holds the canonical verb path so the renderer emits
+    /// `fquarry robot-docs verb <words...>` (§12.5, BD-024.02, BD-024.03).
+    pub matched_verb: Option<String>,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
 impl Registry {
     pub fn parse(&self, args: &[String]) -> Result<ParsedCommand, String> {
+        self.parse_detailed(args).map_err(|err| err.message)
+    }
+
+    pub fn parse_detailed(&self, args: &[String]) -> Result<ParsedCommand, ParseError> {
         if args.len() > 128
             || args
                 .iter()
                 .any(|arg| arg.len() > 4_096 || arg.chars().any(char::is_control))
             || args.iter().map(String::len).sum::<usize>() > 65_536
         {
-            return Err("command exceeds argv limits or contains control characters".into());
+            return Err(ParseError {
+                message: "command exceeds argv limits or contains control characters".into(),
+                matched_verb: None,
+            });
         }
         let mut matched: Option<(&VerbSpec, usize)> = None;
         for verb in self.verbs() {
@@ -54,8 +78,14 @@ impl Registry {
         if matched.is_none() && args.first().is_none_or(|first| first.starts_with('-')) {
             matched = self.find("triage").map(|verb| (verb, 0));
         }
-        let (verb, consumed) = matched.ok_or("unknown or unavailable command path")?;
-        parse_arguments(verb, &args[consumed..])
+        let (verb, consumed) = matched.ok_or_else(|| ParseError {
+            message: "unknown or unavailable command path".into(),
+            matched_verb: None,
+        })?;
+        parse_arguments(verb, &args[consumed..]).map_err(|message| ParseError {
+            message,
+            matched_verb: Some(verb.path.clone()),
+        })
     }
 }
 

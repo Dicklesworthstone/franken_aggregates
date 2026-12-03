@@ -1,0 +1,10 @@
+{
+  "name": "fquarry-js-conformance-fixture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-owner JavaScript MCP codec consumer fixture for GATE-SURF-02 signed-byte, exact BigInt, strict JSON, and Ed25519 parity (BD-024.01, reused by M1-M3).",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

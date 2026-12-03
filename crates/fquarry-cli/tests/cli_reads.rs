@@ -80,9 +80,6 @@ fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
     for args in [
         vec!["no-such-noun", "no-such-verb", "--json"],
         vec!["action", "simulate", "--json"],
-        vec!["unit", "explain", "--json", "--json"],
-        vec!["unit", "explain", "--unknown"],
-        vec!["claim", "why", "one", "--ref", "two"],
     ] {
         let envelope = invoke(&args);
         assert_eq!(envelope.exit.as_u8(), 2, "{args:?}");
@@ -91,6 +88,25 @@ fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
             envelope.next_actions[0].argv,
             ["fquarry", "robot-docs", "tour"]
         );
+    }
+    for (args, expected_remedy) in [
+        (
+            vec!["unit", "explain", "--json", "--json"],
+            vec!["fquarry", "robot-docs", "verb", "unit", "explain"],
+        ),
+        (
+            vec!["unit", "explain", "--unknown"],
+            vec!["fquarry", "robot-docs", "verb", "unit", "explain"],
+        ),
+        (
+            vec!["claim", "why", "one", "--ref", "two"],
+            vec!["fquarry", "robot-docs", "verb", "claim", "explain"],
+        ),
+    ] {
+        let envelope = invoke(&args);
+        assert_eq!(envelope.exit.as_u8(), 2, "{args:?}");
+        assert_eq!(envelope.refusal.as_ref().unwrap().code, "FQUARRY-REF-492");
+        assert_eq!(envelope.next_actions[0].argv, expected_remedy);
     }
 }
 

@@ -1,0 +1,70 @@
+{
+  "schema": "fquarry.gate-surf-02.roster.v1",
+  "milestone": "M0",
+  "gate": "GATE-SURF-02",
+  "classes": [
+    {
+      "exit": 0,
+      "route": "intake",
+      "fixture_id": "sim_intake_commit_ok",
+      "expected_code": null,
+      "description": "Normal owner-provisioned synthetic Sim intake committing one frame"
+    },
+    {
+      "exit": 2,
+      "route": "no-such-noun no-such-verb",
+      "fixture_id": "unknown_verb_usage",
+      "expected_code": "FQUARRY-REF-492",
+      "description": "Unknown verb refused by BD-002 generated parser with tour remedy"
+    },
+    {
+      "exit": 3,
+      "route": "unit explain",
+      "fixture_id": "unit_wrong_support_basis",
+      "expected_code": "FQUARRY-REF-102",
+      "description": "Missing/mismatched quantity support basis refused by BD-004 G-BASIS-1"
+    },
+    {
+      "exit": 4,
+      "route": "time cut",
+      "fixture_id": "time_cut_incomplete_source",
+      "expected_code": "FQUARRY-REF-309",
+      "description": "Incomplete source cut degraded with usable scoped projection"
+    },
+    {
+      "exit": 5,
+      "route": "unit explain",
+      "fixture_id": "local_input_missing_io",
+      "expected_code": "FQUARRY-REF-235",
+      "description": "Pre-publication local input I/O failure without commit ambiguity"
+    },
+    {
+      "exit": 6,
+      "route": "intake",
+      "fixture_id": "sim_intake_conflicting_payload",
+      "expected_code": "FQUARRY-REF-306",
+      "description": "Paired stale/conflicting payload on BD-010 Sim intake with action status recovery"
+    },
+    {
+      "exit": 7,
+      "route": "unit explain",
+      "fixture_id": "non_sim_world_on_local_route",
+      "expected_code": "FQUARRY-REF-307",
+      "description": "Non-Sim Reality payload refused on synthetic Sim-only local input route"
+    },
+    {
+      "exit": 8,
+      "route": "ledger verify",
+      "fixture_id": "tampered_journal_frame_readback",
+      "expected_code": "FQUARRY-REF-232",
+      "description": "Tampered journal frame on read-back refused with integrity verification failure"
+    },
+    {
+      "exit": 9,
+      "route": "intake",
+      "fixture_id": "sim_intake_withheld_ack",
+      "expected_code": "FQUARRY-REF-310",
+      "description": "Paired lost acknowledgement after publication on BD-010 Sim intake with original-occurrence recovery"
+    }
+  ]
+}

@@ -129,10 +129,13 @@ struct ScopePackage {
 }
 
 /// Validated, active fquarry routes only. Future routes and other binaries
-/// cannot be reached through this registry's parser or documentation list.
+/// cannot be reached through this registry's parser. Future `fquarry` verbs
+/// registered above the active milestone are kept separately for `INV-SCOPE-1`
+/// unavailable-only documentation lookup in `robot-docs verb`.
 #[derive(Clone, Debug)]
 pub struct Registry {
     verbs: Vec<VerbSpec>,
+    future_verbs: Vec<VerbSpec>,
     digest: WireDigest,
     milestone: Milestone,
     missing_bindings: Vec<String>,
@@ -201,6 +204,7 @@ impl Registry {
             .cloned()
             .collect();
         let mut effective = Vec::new();
+        let mut future_verbs = Vec::new();
         for mut row in rows.into_values() {
             if row.active && row.milestone <= scope.milestone && bindings.contains(&row.id) {
                 for option in &mut row.options {
@@ -209,6 +213,8 @@ impl Registry {
                     }
                 }
                 effective.push(row);
+            } else if row.binary == "fquarry" && row.milestone > scope.milestone {
+                future_verbs.push(row);
             }
         }
         #[derive(Serialize)]
@@ -237,6 +243,7 @@ impl Registry {
         effective.retain(|row| row.binary == "fquarry");
         Ok(Self {
             verbs: effective,
+            future_verbs,
             digest,
             milestone: scope.milestone,
             missing_bindings,
@@ -245,6 +252,19 @@ impl Registry {
 
     pub fn verbs(&self) -> &[VerbSpec] {
         &self.verbs
+    }
+
+    /// Verbs registered in `verbs.toml` for `fquarry` above the active milestone.
+    /// Never admitted to `parse()` or `find()`, and exposed by `robot-docs verb`
+    /// only with unavailable status and `fquarry robot-docs tour` (`INV-SCOPE-1`).
+    pub fn future_verbs(&self) -> &[VerbSpec] {
+        &self.future_verbs
+    }
+
+    pub fn find_future_verb(&self, path: &str) -> Option<&VerbSpec> {
+        self.future_verbs
+            .iter()
+            .find(|verb| verb.path == path || verb.aliases.iter().any(|a| a == path))
     }
 
     pub fn find(&self, id: &str) -> Option<&VerbSpec> {

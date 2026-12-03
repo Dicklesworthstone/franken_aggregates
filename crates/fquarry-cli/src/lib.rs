@@ -5,23 +5,22 @@ pub mod basis;
 pub mod catalog;
 pub mod corpus_commands;
 pub mod data_commands;
+pub mod envelope;
 pub mod forecast_commands;
 pub mod parser;
 pub mod queries;
 pub mod registry;
+pub mod remedy;
 pub mod rider_status;
 pub mod runtime_commands;
 
 use std::fs::File;
 use std::io::Read;
 
-use fquarry_wire::canonical::DecodeBudget;
 use fquarry_wire::envelope::{
-    DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire,
-    NextAction, RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
+    DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, NextAction, Status,
 };
-use fquarry_wire::noclaim::NoClaimFlags;
-use fquarry_wire::{WireDigest, WireError, WorldRef};
+use fquarry_wire::{WireError, WorldRef};
 use serde_json::{Value, json};
 
 use parser::ParsedCommand;
@@ -30,162 +29,37 @@ use registry::Registry;
 
 pub const MAX_INPUT_BYTES: usize = 512 * 1024;
 
-fn build_digest() -> WireDigest {
-    WireDigest::parse_hex(env!("FQUARRY_BUILD_DIGEST")).expect("build script emits a digest")
-}
-
 fn base(verb: &str) -> Envelope<Value> {
-    Envelope {
-        schema: ENVELOPE_SCHEMA_V1.into(),
-        verb: verb.into(),
-        world: WorldRef::Replay,
-        status: Status::Ok,
-        exit: ExitCode::Ok,
-        as_of: EvidenceCutView::unavailable(),
-        build: build_digest(),
-        mandate: None,
-        data: None,
-        claims: Vec::new(),
-        effect: None,
-        refusal: None,
-        warnings: Vec::new(),
-        certificate: None,
-        receipts: Vec::new(),
-        notices: Vec::new(),
-        licence_ceiling: LicenceTierWire::T3IsolatedOrFactsOnly,
-        synthetic: false,
-        next_actions: Vec::new(),
-        flags: NoClaimFlags::FALSE,
-    }
+    envelope::base_envelope(verb)
 }
 
 fn status(exit: ExitCode) -> Status {
-    match exit {
-        ExitCode::Ok => Status::Ok,
-        ExitCode::Usage => Status::UsageRefused,
-        ExitCode::DomainRefusal => Status::DomainRefused,
-        ExitCode::Degraded => Status::Degraded,
-        ExitCode::FoundationIo => Status::FoundationIoFailed,
-        ExitCode::ConflictOrStale => Status::ConflictOrStale,
-        ExitCode::SafetyOrAuthDenied => Status::AuthorizationDenied,
-        ExitCode::VerificationFailure => Status::VerificationFailed,
-        ExitCode::DurableOutcomeUnknown => Status::OutcomeUnknown,
-    }
+    envelope::status_for_exit(exit)
 }
 
 fn tour_action() -> NextAction {
-    NextAction {
-        argv: vec!["fquarry".into(), "robot-docs".into(), "tour".into()],
-        requires: ScopeKind::PublicRead,
-    }
+    envelope::tour_action()
 }
 
 fn failure(verb: &str, error: QueryError) -> Envelope<Value> {
-    let mut envelope = base(verb);
-    let (code, exit, message) = if error.exit == 9 && !matches!(verb, "intake" | "action status") {
-        // Ordinary reads own no effect identity. Runtime routes retain exit 9
-        // and recovery on the exact original cell and occurrence.
-        (
-            "FQUARRY-REF-238",
-            ExitCode::Degraded,
-            "the requested read cut is unavailable".to_owned(),
-        )
-    } else {
-        (
-            error.code,
-            ExitCode::from_u8(error.exit).unwrap_or(ExitCode::VerificationFailure),
-            error.message,
-        )
-    };
-    envelope.exit = exit;
-    envelope.status = status(exit);
-    let registered = fquarry_core::refusal::RefusalCode::from_code_str(code);
-    let kind = registered.map_or(RefusalKind::WireValidation, |r| r.kind());
-    let retry = registered.map_or(RetryClass::NeverBlindRetry, |r| r.retry());
-    let docs = registered.map_or_else(
-        || format!("fquarry robot-docs refusal {code}"),
-        |r| r.docs().to_string(),
-    );
-    envelope.refusal = Some(RefusalView {
-        code: code.into(),
-        kind,
-        why: message.chars().take(512).collect(),
-        evidence: Vec::new(),
-        scope: "local-read".into(),
-        reason: code.into(),
-        retry,
-        hint: None,
-        docs,
-    });
-    if code == parser::CLI_USAGE.code {
-        envelope.next_actions.push(tour_action());
-    } else if let Some(refusal_code) = registered {
-        envelope
-            .next_actions
-            .push(fquarry_core::refusal::robot_docs_next_action(refusal_code));
-    } else {
-        envelope.next_actions.push(tour_action());
-    }
-    envelope
+    envelope::failure_envelope(verb, error)
 }
 
 pub fn encoding_failure() -> Envelope<Value> {
-    failure(
-        "render",
-        QueryError {
-            code: "FQUARRY-REF-491",
-            exit: 8,
-            message: "response exceeds the wire contract or output budget".into(),
-        },
-    )
+    envelope::encoding_failure()
 }
 
 /// A lost response after a durable intake disposition retains its recovery identity.
-pub fn response_failure_exit(envelope: &Envelope<Value>) -> ExitCode {
-    if envelope.exit == ExitCode::DurableOutcomeUnknown
-        || (envelope.verb == "intake"
-            && envelope.data.as_ref().is_some_and(|data| {
-                matches!(
-                    envelope.status,
-                    Status::CommittedSim | Status::ConflictOrStale
-                ) || data.get("recovery").is_some()
-            }))
-    {
-        ExitCode::DurableOutcomeUnknown
-    } else {
-        ExitCode::FoundationIo
-    }
+pub fn response_failure_exit(env: &Envelope<Value>) -> ExitCode {
+    envelope::response_failure_exit(env)
 }
 
-pub fn encoding_failure_for(envelope: &Envelope<Value>) -> Envelope<Value> {
-    if response_failure_exit(envelope) != ExitCode::DurableOutcomeUnknown {
-        return encoding_failure();
-    }
-    let mut failure = failure(
-        &envelope.verb,
-        QueryError {
-            code: "FQUARRY-REF-310",
-            exit: 9,
-            message:
-                "the durable disposition could not be delivered; query the original occurrence"
-                    .into(),
-        },
-    );
-    failure.world = envelope.world;
-    failure.synthetic = envelope.synthetic;
-    failure.next_actions = envelope.next_actions.clone();
-    failure
+pub fn encoding_failure_for(env: &Envelope<Value>) -> Envelope<Value> {
+    envelope::encoding_failure_for(env)
 }
 
 pub fn usage(message: &str) -> Envelope<Value> {
-    failure(
-        "usage",
-        QueryError {
-            code: parser::CLI_USAGE.code,
-            exit: parser::CLI_USAGE.exit,
-            message: message.into(),
-        },
-    )
+    envelope::usage_envelope(message)
 }
 
 fn metadata(data: Value) -> QueryOutput {
@@ -349,16 +223,33 @@ fn execute(
         }))),
         "robot-docs verb" => {
             let path = command.positional.join(" ");
-            let verb = registry
+            if let Some(verb) = registry
                 .verbs()
                 .iter()
                 .find(|verb| verb.path == path || verb.aliases.contains(&path))
-                .ok_or_else(|| QueryError {
+            {
+                Ok(metadata(json!({"verb":verb,"registry":registry.digest()})))
+            } else if let Some(future) = registry.find_future_verb(&path) {
+                // INV-SCOPE-1 / §34.7 DESIGN: a registered verb above the active
+                // milestone is exposed only with its unavailable status, its
+                // unlock milestone, and permitted next action `fquarry robot-docs tour`.
+                Ok(metadata(json!({
+                    "status": "Unavailable",
+                    "available": false,
+                    "verb_id": future.id,
+                    "command": future.path,
+                    "unlock_milestone": future.milestone,
+                    "active_milestone": registry.milestone(),
+                    "registry": registry.digest(),
+                    "next_action": tour_action(),
+                })))
+            } else {
+                Err(QueryError {
                     code: "FQUARRY-REF-492",
                     exit: 2,
                     message: "command is absent from the active executable registry".into(),
-                })?;
-            Ok(metadata(json!({"verb":verb,"registry":registry.digest()})))
+                })
+            }
         }
         "robot-docs refusal" => {
             let code = command.positional.first().ok_or_else(unavailable)?;
@@ -414,9 +305,11 @@ fn execute(
             command.options.get("show-open").map(String::as_str),
             command.options.get("workflow").map(String::as_str),
         ),
-        path if path.starts_with("claim ") => {
-            queries::query_claim(path, &local_input(command, provenance)?)
-        }
+        path if path.starts_with("claim ") => queries::query_claim_with_options(
+            path,
+            &local_input(command, provenance)?,
+            command.flags.contains("show-flip"),
+        ),
         path if path.starts_with("ledger ") => queries::query_ledger(
             path,
             &local_input(command, provenance)?,
@@ -441,9 +334,15 @@ pub fn run(args: &[String]) -> Envelope<Value> {
             );
         }
     };
-    let command = match registry.parse(args) {
+    let command = match registry.parse_detailed(args) {
         Ok(command) => command,
-        Err(message) => return usage(&message),
+        Err(err) => {
+            let env = match err.matched_verb {
+                Some(verb_path) => envelope::known_verb_usage_envelope(&verb_path, &err.message),
+                None => envelope::usage_envelope(&err.message),
+            };
+            return checked_next_actions(&registry, env);
+        }
     };
     let mut provenance = None;
     let executed = if matches!(command.path.as_str(), "intake" | "action status")
@@ -532,28 +431,35 @@ pub fn run(args: &[String]) -> Envelope<Value> {
             envelope
         }
     };
-    if envelope.next_actions.is_empty() && command.path == "next" {
+    if envelope.next_actions.is_empty()
+        && (command.path == "next"
+            || (command.path == "robot-docs verb"
+                && envelope
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("status"))
+                    .and_then(Value::as_str)
+                    == Some("Unavailable")))
+    {
         envelope.next_actions.push(tour_action());
     }
     checked_next_actions(&registry, envelope)
 }
 
-fn checked_next_actions(registry: &Registry, mut envelope: Envelope<Value>) -> Envelope<Value> {
-    // Check emitted executable recovery against the exact parser used for intake.
-    if envelope.next_actions.iter().any(|action| {
-        action.argv.first().map(String::as_str) != Some("fquarry")
-            || registry.parse(&action.argv[1..]).is_err()
-    }) {
-        envelope.next_actions.clear();
+fn checked_next_actions(registry: &Registry, mut env: Envelope<Value>) -> Envelope<Value> {
+    // Apply G-NEXT-1 at the render boundary: every emitted recovery action must
+    // parse cleanly under the exact active parser and match the active world.
+    let ctx = remedy::RemedyScopeContext::for_world(env.world);
+    if env
+        .next_actions
+        .iter()
+        .any(|action| remedy::validate_next_action(registry, action, &ctx).is_err())
+    {
+        env.next_actions.clear();
     }
-    envelope
+    env
 }
 
-pub fn encode(envelope: &Envelope<Value>) -> Result<Vec<u8>, WireError> {
-    envelope.to_canonical_jcs_bytes(DecodeBudget::new(
-        2 * 1024 * 1024,
-        4 * 1024 * 1024,
-        48,
-        32768,
-    ))
+pub fn encode(env: &Envelope<Value>) -> Result<Vec<u8>, WireError> {
+    envelope::encode_canonical(env)
 }
