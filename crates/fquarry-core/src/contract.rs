@@ -8,8 +8,14 @@
 //! support calculations never establish coverage outside the declared worlds.
 
 pub mod authority;
+pub mod decision_card;
 pub mod obligation;
+pub mod support;
 pub mod uncertainty;
+
+pub use crate::ids::{ClusterId, GeoArtifactId};
+pub use decision_card::*;
+pub use support::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

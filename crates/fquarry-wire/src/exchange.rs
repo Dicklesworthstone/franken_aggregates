@@ -3,6 +3,8 @@
 //! Identifiers are wire projections. Storage, scope admission, producer authentication
 //! and source-access authorization belong to consumers, never to this leaf crate.
 
+pub mod geo;
+
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};

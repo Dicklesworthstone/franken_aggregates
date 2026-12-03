@@ -168,6 +168,10 @@ opaque_ids! {
     LogicalCancellationRuleRef,
     /// Independent verification receipt reference.
     VerificationReceiptId,
+    /// Compiled geography artifact identity (`BD-006`, §10.4).
+    GeoArtifactId,
+    /// Optional spatial or market cluster identity (`BD-006`, §10.4).
+    ClusterId,
 }
 
 /// Domain world identity (ADR-AUTH-01); each variant preserves its own cut/grant.

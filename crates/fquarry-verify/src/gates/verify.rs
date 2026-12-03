@@ -33,6 +33,7 @@ use crate::known_answers::cap::rerun_gate_cap_01_v1;
 use crate::known_answers::dep::rerun_gate_dep_01_v1;
 use crate::known_answers::disp::rerun_gate_disp_01_v1;
 use crate::known_answers::fa_pin::rerun_gate_fa_01_m0_v1;
+use crate::known_answers::geo_m0::rerun_gate_geo_04_m0_v1;
 use crate::known_answers::haul::rerun_gate_haul_01_v1;
 use crate::known_answers::int_num::rerun_int_num_001_v1;
 use crate::known_answers::logi::rerun_gate_logi_01_v1;
@@ -405,6 +406,7 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGateMatdb01V1
             | RegisteredEntryPoint::BuiltinGateFa01M0V1
             | RegisteredEntryPoint::BuiltinGateVerify04M0V1
+            | RegisteredEntryPoint::BuiltinGateGeo04M0V1
     ) {
         is_synthetic = true;
     }
@@ -1134,6 +1136,9 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateVerify04M0V1 => {
             rerun_gate_verify_04_m0_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateGeo04M0V1 => {
+            rerun_gate_geo_04_m0_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::ExternalBinary {
             executable_path,

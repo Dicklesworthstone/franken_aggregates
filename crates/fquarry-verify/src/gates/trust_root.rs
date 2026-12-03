@@ -138,6 +138,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateFa01M0V1,
     /// Built-in deterministic read-only BD-057 M0 PlanEvidenceBundle clean-host reproduction (`GATE-VERIFY-04`, all 15 BD-021 M0 batteries + BD-016 + 3 mutated controls).
     BuiltinGateVerify04M0V1,
+    /// Built-in deterministic read-only BD-052 M0 bounded geo oracle case (`GATE-GEO-04`, 1/1 positive P1 + 4/4 artifact negatives N1..N4).
+    BuiltinGateGeo04M0V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,
