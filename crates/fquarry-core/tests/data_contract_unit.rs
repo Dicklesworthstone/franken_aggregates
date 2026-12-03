@@ -1,0 +1,1070 @@
+//! Comprehensive unit, golden, negative-control, and property tests for
+//! `fquarry-core::data_contract` (`BD-019.02`, `GATE-DATA-01`, App. F.2–F.4).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fquarry_core::data_contract::guards::{
+    CleanRoomAdmission, ConfCheckRequest, ExportMode, LicenceCheckRequest, OperationAggregateCell,
+    ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, evaluate_g_data_conf, evaluate_g_data_lic,
+};
+use fquarry_core::data_contract::rights::{
+    AuthorityInstrumentRef, BanReason, CA_PRC_2207G_MIN_OPERATIONS, CompartmentId,
+    ConfidentialityPredicate, ConfidentialityPredicateKind, ConfidentialityPredicateSet,
+    DATA_CONTRACT_BUDGET, DataSourceRecord, DealCleanRoomRef, EndpointStatus, FQUARRY_REF_251,
+    FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264, FQUARRY_REF_460, FQUARRY_REF_462,
+    FQUARRY_REF_701, IsolationBoundary, LeadAgencyGroupingRef, LicenceSet, LicenceTier,
+    LicenceTierKey, LineageEdge, LineageRole, MeasurementLineage, MeasurementNodeRef, NoticeBundle,
+    NoticeEntry, PredicateScopeRef, ReleaseContextRef, SourceGrantRef, SourceObservationClass,
+    SupportScopeRef, TOARC_MIN_CLIENTS, TOARC_MIN_REPORTING, ToarcGroupingRuleRef, UnitBasisSpec,
+};
+use fquarry_core::data_contract::sources::{
+    decode_mirror_roster_strict, decode_sources_registry_strict,
+};
+use fquarry_core::ids::{EvidenceCutId, TenantId, WitnessRef};
+use fquarry_core::time::{AvailabilityBound, HalfOpenInterval};
+use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
+use fquarry_wire::exact::PosixNanos;
+use proptest::prelude::*;
+
+const MIRROR_ROSTER_TOML: &str = include_str!("../../../registries/m0_week1_mirror.toml");
+const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
+
+const T_NOW: PosixNanos = PosixNanos(1_795_996_800_000_000_000); // 2026-11-30T00:00:00Z
+const T_START: i128 = 1_767_225_600_000_000_000;
+const T_END: i128 = 1_893_456_000_000_000_000;
+
+fn mk_pred(kind: ConfidentialityPredicateKind, scope: &str) -> ConfidentialityPredicate {
+    ConfidentialityPredicate {
+        kind,
+        support: SupportScopeRef(scope.to_owned()),
+        applicability: PredicateScopeRef("artifact".to_owned()),
+        authority: AuthorityInstrumentRef("statute-or-grant".to_owned()),
+        release_context: ReleaseContextRef("test".to_owned()),
+    }
+}
+
+fn ca_pred(scope: &str) -> ConfidentialityPredicate {
+    mk_pred(
+        ConfidentialityPredicateKind::CaPrc2207g {
+            lead_agency_grouping: LeadAgencyGroupingRef("ca-smara-3plus".into()),
+        },
+        scope,
+    )
+}
+
+fn toarc_pred(scope: &str) -> ConfidentialityPredicate {
+    mk_pred(
+        ConfidentialityPredicateKind::ToarcMunicipal {
+            grouping: ToarcGroupingRuleRef("toarc-3c-2r".into()),
+        },
+        scope,
+    )
+}
+
+fn agency_supp_pred(code: &str, scope: &str) -> ConfidentialityPredicate {
+    mk_pred(
+        ConfidentialityPredicateKind::AgencySuppression {
+            code: code.to_owned(),
+        },
+        scope,
+    )
+}
+
+fn pii_pred(scope: &str) -> ConfidentialityPredicate {
+    mk_pred(ConfidentialityPredicateKind::PiiStripRequired, scope)
+}
+
+fn tenant_pred(tenant: &str, compartment: &str, scope: &str) -> ConfidentialityPredicate {
+    mk_pred(
+        ConfidentialityPredicateKind::TenantOperatorOnly {
+            tenant_id: TenantId::new(tenant).unwrap(),
+            compartment: CompartmentId(compartment.to_owned()),
+        },
+        scope,
+    )
+}
+
+fn dcr_pred(id: &str, scope: &str) -> ConfidentialityPredicate {
+    mk_pred(
+        ConfidentialityPredicateKind::DealCleanRoom {
+            clean_room: DealCleanRoomRef(id.to_owned()),
+        },
+        scope,
+    )
+}
+
+fn sample_grant(
+    source_id: &str,
+    artifact_class: &str,
+    purpose: &str,
+    recipient: &str,
+) -> SourceGrantRef {
+    SourceGrantRef {
+        grant_id: format!("grant.{source_id}"),
+        source_id: source_id.to_owned(),
+        cut_id: EvidenceCutId::new("cut.m0.test").unwrap(),
+        artifact_class: artifact_class.to_owned(),
+        purpose: purpose.to_owned(),
+        recipient: recipient.to_owned(),
+        valid_start_ns: PosixNanos(T_START),
+        valid_end_ns: PosixNanos(T_END),
+        terms_sha256: "a".repeat(64),
+    }
+}
+
+fn op_cell(id: &str, scope: &str, ops: &[&str], value: i128) -> OperationAggregateCell {
+    OperationAggregateCell {
+        cell_id: id.to_owned(),
+        scope_key: scope.to_owned(),
+        operation_ids: ops.iter().map(|s| (*s).to_owned()).collect(),
+        total_value: value,
+    }
+}
+
+fn base_conf_req<'a>(
+    predicates: &'a ConfidentialityPredicateSet,
+    purpose: ReleasePurpose,
+    empty_known: &'a BTreeMap<String, i128>,
+) -> ConfCheckRequest<'a> {
+    ConfCheckRequest {
+        corpus_id: "mvc-0",
+        predicates,
+        provenance_tags: &[],
+        purpose,
+        recipient_principal: "public-recipient",
+        recipient_tenant: None,
+        recipient_compartment: None,
+        pii_stripped_clean: false,
+        prior_released_cells: &[],
+        candidate_cells: &[],
+        known_single_operations: empty_known,
+        toarc_cells: &[],
+        clean_room_admission: None,
+    }
+}
+
+#[test]
+fn statutory_constants_and_canonical_rights_roundtrip() {
+    assert_eq!(CA_PRC_2207G_MIN_OPERATIONS, 3);
+    assert_eq!(TOARC_MIN_CLIENTS, 3);
+    assert_eq!(TOARC_MIN_REPORTING, 2);
+
+    let tiers = [
+        LicenceTier::T1PublicDomain,
+        LicenceTier::T2OpenAttribution {
+            licence_id: "CC-BY-4.0".to_owned(),
+            required_notice: "CA DOC DMR".to_owned(),
+            change_note: true,
+        },
+        LicenceTier::T3IsolatedOrFactsOnly {
+            boundary: IsolationBoundary::FactsOnlyNoRawExport,
+            max_verbatim_bytes: 256,
+        },
+        LicenceTier::T4Banned {
+            reason: BanReason::ShareAlikeDatabaseTaint,
+        },
+    ];
+    for tier in &tiers {
+        let bytes = to_jcs_bytes(tier, DATA_CONTRACT_BUDGET).unwrap();
+        let (decoded, _): (LicenceTier, _) = from_strict_json(&bytes, DATA_CONTRACT_BUDGET).unwrap();
+        assert_eq!(&decoded, tier);
+    }
+
+    let preds = ConfidentialityPredicateSet::empty()
+        .with_artifact_predicate(ca_pred("ca.dmr_mines"))
+        .with_artifact_predicate(agency_supp_pred("W", "bls.qcew"));
+    let p_bytes = to_jcs_bytes(&preds, DATA_CONTRACT_BUDGET).unwrap();
+    let (p_dec, _): (ConfidentialityPredicateSet, _) =
+        from_strict_json(&p_bytes, DATA_CONTRACT_BUDGET).unwrap();
+    assert_eq!(p_dec, preds);
+
+    let record = DataSourceRecord {
+        source_id: "msha.mines".to_owned(),
+        canonical_url: "https://arlweb.msha.gov/OpenGovernmentData/DataSets/Mines.zip".to_owned(),
+        publisher: "USDOL MSHA".to_owned(),
+        snapshot_receipt: WireDigest::parse_hex(&"c".repeat(64)).unwrap(),
+        valid_range: HalfOpenInterval::new(PosixNanos(T_START), PosixNanos(T_END)).unwrap(),
+        first_available: AvailabilityBound::Witnessed {
+            at: T_NOW,
+            witness: WitnessRef::new("wit.m0.msha").unwrap(),
+        },
+        retrieved_utc: T_NOW,
+        content_sha256: [0x11; 32],
+        terms_url: "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp".to_owned(),
+        terms_sha256: [0x22; 32],
+        vintage_tag: "2026-11-29".to_owned(),
+        is_observation: true,
+        observation_class: SourceObservationClass::PublisherSeries,
+        measurement_lineage: vec![MeasurementLineage {
+            field: MeasurementNodeRef("usgs.agg_ts:annual_tons".into()),
+            measurement_group: None,
+            edges: vec![LineageEdge {
+                target: MeasurementNodeRef("msha.hours:annual_hours".into()),
+                role: LineageRole::EstimatorInput,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        }],
+        unit_native: UnitBasisSpec::St,
+        licence: LicenceTier::T1PublicDomain,
+        grants: vec![sample_grant(
+            "msha.mines",
+            "derived_claims",
+            "public_analysis",
+            "public",
+        )],
+        confidentiality: ConfidentialityPredicateSet::empty(),
+        dialect_id: "msha_pipe_zip_v1".to_owned(),
+        health_body_canary: "msha_mine_id_latin1_pipe".to_owned(),
+    };
+    let r_bytes = to_jcs_bytes(&record, DATA_CONTRACT_BUDGET).unwrap();
+    let (r_dec, _): (DataSourceRecord, _) =
+        from_strict_json(&r_bytes, DATA_CONTRACT_BUDGET).unwrap();
+    assert_eq!(r_dec, record);
+    assert_eq!(EndpointStatus::Live, EndpointStatus::Live);
+}
+
+#[test]
+fn golden_decodes_real_m0_week1_mirror_and_sources_registries() {
+    let (mirror, mirror_digest) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML)
+        .expect("BD-018.01 frozen m0_week1_mirror.toml must decode unchanged");
+    assert_eq!(mirror.schema_version, "FMT-DATASRC-1");
+    assert!(
+        mirror.sources.len() >= 50,
+        "expected full Week-1 mirror roster"
+    );
+    let (_, mirror_digest_2) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML).unwrap();
+    assert_eq!(mirror_digest, mirror_digest_2);
+
+    let (sources, sources_digest) = decode_sources_registry_strict(SOURCES_TOML)
+        .expect("registries/sources.toml must decode strictly");
+    assert_eq!(sources.schema_version, "FMT-DATASRC-1");
+    assert!(
+        sources
+            .sources
+            .iter()
+            .any(|s| s.source_id == "osm.landuse_quarry")
+    );
+    assert!(
+        sources
+            .sources
+            .iter()
+            .any(|s| s.source_id == "doj_ftc.doc_nj_asphalt")
+    );
+    assert!(sources.sources.iter().any(|s| s.source_id == "ca.dmr_mines"));
+    assert!(
+        sources
+            .sources
+            .iter()
+            .any(|s| s.source_id == "overture.places")
+    );
+    let (_, sources_digest_2) = decode_sources_registry_strict(SOURCES_TOML).unwrap();
+    assert_eq!(sources_digest, sources_digest_2);
+}
+
+#[test]
+fn strict_sources_decoder_refuses_custom_floors_switches_duplicates_and_gov_t1() {
+    // Control (5): custom count floor fails strict decoding with FQUARRY-REF-252 (exit 7).
+    let with_floor = r#"
+schema_version = "FMT-DATASRC-1"
+registry_id = "bad-floor"
+milestone = "M0"
+[[sources]]
+source_id = "ca.dmr_mines"
+display_group = "ca"
+canonical_url = "https://gis.conservation.ca.gov/mines"
+publisher = "CA DOC DMR"
+terms_url = "https://catalog.data.gov/dataset/dmr-all-mines"
+dialect_id = "ca_dmr_v1"
+cadence = "Annual"
+licence = { tier = "T2OpenAttribution", licence_id = "CC-BY-4.0", required_notice = "CA DMR", change_note = true }
+expected_status = "Live"
+health_body_canary = "json_ok"
+min_operations = 2
+"#;
+    let err = decode_sources_registry_strict(with_floor).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    // Control (5): differencing toggle fails strict decoding with FQUARRY-REF-252 (exit 7).
+    let with_switch = with_floor.replace("min_operations = 2", "differencing_enabled = false");
+    let err = decode_sources_registry_strict(&with_switch).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    // App. E.1 rule (1): duplicate source_id with second LicenceTier fails decode.
+    let dup = r#"
+schema_version = "FMT-DATASRC-1"
+registry_id = "dup"
+milestone = "M0"
+[[sources]]
+source_id = "msha.mines"
+display_group = "msha"
+canonical_url = "https://arlweb.msha.gov/Mines.zip"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OGIMSHA.asp"
+dialect_id = "msha_v1"
+cadence = "Weekly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "ok"
+[[sources]]
+source_id = "msha.mines"
+display_group = "msha"
+canonical_url = "https://arlweb.msha.gov/Mines.zip"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OGIMSHA.asp"
+dialect_id = "msha_v1"
+cadence = "Weekly"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "ok"
+"#;
+    let err = decode_sources_registry_strict(dup).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    // App. E.1 rule (2): T1PublicDomain refused for private SEC filer exhibit on sec.gov.
+    let sec_t1 = r#"
+schema_version = "FMT-DATASRC-1"
+registry_id = "sec-bad-t1"
+milestone = "M0"
+[[sources]]
+source_id = "sec.edgar.sk1304"
+display_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/0001396009/ex96-1.htm"
+publisher = "SEC / private filer Vulcan Materials"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_json_v1"
+cadence = "Annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+"#;
+    let err = decode_sources_registry_strict(sec_t1).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_264);
+    assert_eq!(err.exit_code, 7);
+
+    // E791 NJ AG complaint given T1 inside federal display group must be refused.
+    let nj_t1 = r#"
+schema_version = "FMT-DATASRC-1"
+registry_id = "nj-bad-t1"
+milestone = "M0"
+[[sources]]
+source_id = "doj_ftc.doc_nj_asphalt"
+display_group = "doj_ftc.cis"
+canonical_url = "https://www.naag.org/wp-content/uploads/2026/11/NJ-Asphalt-Complaint.pdf"
+publisher = "NAAG / NJ Attorney General"
+terms_url = "https://www.naag.org/"
+dialect_id = "state_ag_case_pdf_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E791"]
+"#;
+    let err = decode_sources_registry_strict(nj_t1).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_264);
+    assert_eq!(err.exit_code, 7);
+}
+
+#[test]
+fn g_data_lic_controls_t4_t2_t3_and_grants() {
+    // T4Banned: OSM landuse=quarry polygon merge & paid series refuse REF-251 at constructor.
+    let osm_err = LicenceSet::try_from_source(
+        "osm.landuse_quarry",
+        &LicenceTier::T4Banned {
+            reason: BanReason::ShareAlikeDatabaseTaint,
+        },
+        "https://opendatacommons.org/licenses/odbl/1-0/",
+        Vec::new(),
+        Some("msha.mines + dot.ntad (T1PublicDomain)".to_owned()),
+    )
+    .unwrap_err();
+    assert_eq!(osm_err.code, FQUARRY_REF_251);
+    assert_eq!(osm_err.exit_code, 7);
+    assert!(osm_err.fix_cmd.contains("osm.landuse_quarry"));
+    assert!(osm_err.fix_cmd.contains("--show-clean-alternative"));
+    assert!(osm_err.clean_alternative.as_deref().unwrap().contains("T1"));
+
+    let paid_err = LicenceSet::try_from_source(
+        "dodge.paid_series",
+        &LicenceTier::T4Banned {
+            reason: BanReason::PaidProprietarySeries,
+        },
+        "https://www.construction.com/terms-of-use/",
+        Vec::new(),
+        Some("usgs.mis_conagg + bls.ppi (T1PublicDomain)".to_owned()),
+    )
+    .unwrap_err();
+    assert_eq!(paid_err.code, FQUARRY_REF_251);
+    assert_eq!(paid_err.exit_code, 7);
+
+    // T2: Overture Places requires FMT-NOTICE-1 + Apache-2.0 per-record licence + matching recipient.
+    let mut overture = LicenceSet::try_from_source(
+        "overture.places",
+        &LicenceTier::T2OpenAttribution {
+            licence_id: "CDLA-Permissive-2.0".to_owned(),
+            required_notice: "Overture Maps Foundation Places".to_owned(),
+            change_note: false,
+        },
+        "https://docs.overturemaps.org/attribution/",
+        vec![sample_grant(
+            "overture.places",
+            "derived_claims",
+            "public_analysis",
+            "recipient-a",
+        )],
+        None,
+    )
+    .unwrap();
+    let sources = vec!["overture.places".to_owned()];
+
+    // Missing FMT-NOTICE-1 -> REF-253
+    let err = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "overture-places-t2",
+        source_ids: &sources,
+        licence_set: &overture,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "recipient-a",
+        access_time: T_NOW,
+        notice_bundle: None,
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[("overture.places".into(), "Apache-2.0".into())],
+    })
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_253);
+    assert_eq!(err.exit_code, 7);
+
+    // Present FMT-NOTICE-1 but missing Apache-2.0 per-record entry -> REF-253
+    let incomplete_bundle =
+        NoticeBundle::build("overture-places-t2", "recipient-a", &overture).unwrap();
+    let err = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "overture-places-t2",
+        source_ids: &sources,
+        licence_set: &overture,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "recipient-a",
+        access_time: T_NOW,
+        notice_bundle: Some(&incomplete_bundle),
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[("overture.places".into(), "Apache-2.0".into())],
+    })
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_253);
+    assert_eq!(err.reason, "missing_per_record_licence");
+
+    // Add Apache-2.0 per-record entry -> passes for recipient-a, refused for changed recipient-b!
+    overture.notices.push(NoticeEntry {
+        source_id: "overture.places".to_owned(),
+        record_licence_id: "Apache-2.0".to_owned(),
+        attribution_text: "Apache-2.0 upstream POI records".to_owned(),
+        terms_url: "https://docs.overturemaps.org/attribution/".to_owned(),
+        change_note: None,
+    });
+    overture.canonicalize_notices();
+    let complete_bundle =
+        NoticeBundle::build("overture-places-t2", "recipient-a", &overture).unwrap();
+    evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "overture-places-t2",
+        source_ids: &sources,
+        licence_set: &overture,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "recipient-a",
+        access_time: T_NOW,
+        notice_bundle: Some(&complete_bundle),
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[("overture.places".into(), "Apache-2.0".into())],
+    })
+    .expect("complete T2 notice and covering grant must pass");
+
+    // Changed recipient on otherwise valid bundle -> REF-253
+    overture.grants.insert(sample_grant(
+        "overture.places",
+        "derived_claims",
+        "public_analysis",
+        "recipient-b",
+    ));
+    let err = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "overture-places-t2",
+        source_ids: &sources,
+        licence_set: &overture,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "recipient-b",
+        access_time: T_NOW,
+        notice_bundle: Some(&complete_bundle),
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[("overture.places".into(), "Apache-2.0".into())],
+    })
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_253);
+    assert_eq!(err.reason, "notice_recipient_changed");
+
+    // Expired access time fails grant check with REF-253
+    let err = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "overture-places-t2",
+        source_ids: &sources,
+        licence_set: &overture,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "recipient-a",
+        access_time: PosixNanos(T_END + 1),
+        notice_bundle: Some(&complete_bundle),
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[("overture.places".into(), "Apache-2.0".into())],
+    })
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_253);
+    assert_eq!(err.reason, "uncovered_source_grant");
+
+    // T3: raw CGS MS 52, raw TOARC, and raw E791 NJ AG complaint inside federal display group -> REF-264
+    for t3_src in ["ca.cgs", "on.toarc", "doj_ftc.doc_nj_asphalt"] {
+        let mut t3_set = LicenceSet::try_from_source(
+            t3_src,
+            &LicenceTier::T3IsolatedOrFactsOnly {
+                boundary: IsolationBoundary::FactsOnlyNoRawExport,
+                max_verbatim_bytes: 128,
+            },
+            "https://example.org/terms",
+            vec![sample_grant(
+                t3_src,
+                "derived_claims",
+                "public_analysis",
+                "public",
+            )],
+            None,
+        )
+        .unwrap();
+        let t1_set = LicenceSet::try_from_source(
+            "doj_ftc.doc_1999_2492",
+            &LicenceTier::T1PublicDomain,
+            "https://www.justice.gov/",
+            vec![sample_grant(
+                "doj_ftc.doc_1999_2492",
+                "derived_claims",
+                "public_analysis",
+                "public",
+            )],
+            None,
+        )
+        .unwrap();
+        t3_set = t3_set.join(&t1_set);
+        let ids = vec![t3_src.to_owned(), "doj_ftc.doc_1999_2492".to_owned()];
+
+        let raw_err = evaluate_g_data_lic(&LicenceCheckRequest {
+            corpus_id: t3_src,
+            source_ids: &ids,
+            licence_set: &t3_set,
+            export_mode: ExportMode::RawOrExpressive,
+            artifact_class: "derived_claims",
+            purpose: "public_analysis",
+            recipient: "public",
+            access_time: T_NOW,
+            notice_bundle: None,
+            verbatim_bytes: 0,
+            max_t3_verbatim_bytes: 128,
+            required_record_licences: &[],
+        })
+        .unwrap_err();
+        assert_eq!(raw_err.code, FQUARRY_REF_264);
+        assert_eq!(raw_err.exit_code, 7);
+
+        // DerivedClaimsOnly within verbatim cap succeeds.
+        evaluate_g_data_lic(&LicenceCheckRequest {
+            corpus_id: t3_src,
+            source_ids: &ids,
+            licence_set: &t3_set,
+            export_mode: ExportMode::DerivedClaimsOnly,
+            artifact_class: "derived_claims",
+            purpose: "public_analysis",
+            recipient: "public",
+            access_time: T_NOW,
+            notice_bundle: None,
+            verbatim_bytes: 64,
+            max_t3_verbatim_bytes: 128,
+            required_record_licences: &[],
+        })
+        .expect("derived-claims-only within verbatim cap must pass");
+    }
+}
+
+#[test]
+fn g_data_conf_ca_differencing_toarc_and_adj_e1_17_conjunctions() {
+    let empty_known = BTreeMap::new();
+    let ca_preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("ca.dmr"));
+
+    // Exact CA synthetic counterexample (P04-C08): 90 - 35 - 25 = 30 isolates op-3.
+    let mut known_two = BTreeMap::new();
+    known_two.insert("op-1".to_owned(), 35);
+    known_two.insert("op-2".to_owned(), 25);
+    let candidate = vec![op_cell("pub-3", "county-x", &["op-1", "op-2", "op-3"], 90)];
+    let mut req = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &known_two);
+    req.candidate_cells = &candidate;
+    let err = evaluate_g_data_conf(&req).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+    assert_eq!(err.reason, "ca_prc_2207g_differencing_recovery");
+
+    // Sequential snapshot differencing: {op1,op2,op3}=90 then {op1,op2,op3,op4}=120 isolates op4=30.
+    let seq_hist = vec![op_cell("snap-t1", "county-x", &["op-1", "op-2", "op-3"], 90)];
+    let seq_cand = vec![op_cell(
+        "snap-t2",
+        "county-x",
+        &["op-1", "op-2", "op-3", "op-4"],
+        120,
+    )];
+    let mut seq_req = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    seq_req.prior_released_cells = &seq_hist;
+    seq_req.candidate_cells = &seq_cand;
+    let err = evaluate_g_data_conf(&seq_req).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    // Safe non-differencing CA release (>=3 ops, no known sub-cells) passes.
+    let safe_cand = vec![op_cell("pub-safe", "county-y", &["op-1", "op-2", "op-3"], 90)];
+    let mut safe_req = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    safe_req.candidate_cells = &safe_cand;
+    evaluate_g_data_conf(&safe_req).expect("safe >=3 operation CA release must pass");
+
+    // TOARC municipal confidentiality (kept separate from CA PRC §2207(g)):
+    let toarc_preds =
+        ConfidentialityPredicateSet::empty().with_artifact_predicate(toarc_pred("on.toarc"));
+    let too_few_clients = [ToarcMunicipalCell {
+        municipality: "Muni-A".to_owned(),
+        client_count: 2,
+        reporting_tonnage_count: 2,
+    }];
+    let mut t_req = base_conf_req(&toarc_preds, ReleasePurpose::PublicExport, &empty_known);
+    t_req.toarc_cells = &too_few_clients;
+    assert_eq!(evaluate_g_data_conf(&t_req).unwrap_err().code, FQUARRY_REF_252);
+
+    let too_few_reporting = [ToarcMunicipalCell {
+        municipality: "Muni-B".to_owned(),
+        client_count: 3,
+        reporting_tonnage_count: 1,
+    }];
+    t_req.toarc_cells = &too_few_reporting;
+    assert_eq!(evaluate_g_data_conf(&t_req).unwrap_err().code, FQUARRY_REF_252);
+
+    let valid_toarc = [ToarcMunicipalCell {
+        municipality: "Muni-C".to_owned(),
+        client_count: 3,
+        reporting_tonnage_count: 2,
+    }];
+    t_req.toarc_cells = &valid_toarc;
+    evaluate_g_data_conf(&t_req).expect("TOARC >=3 clients & >=2 reporting must pass");
+
+    // ADJ-E1-17 control (1): TenantOperatorOnly + PiiStripRequired stays blocked from PublicExport
+    // even when pii_stripped_clean == true.
+    let tenant_pii = ConfidentialityPredicateSet::empty()
+        .with_artifact_predicate(tenant_pred("tenant-a", "TenantOperatorOnly", "mvc-2"))
+        .with_artifact_predicate(pii_pred("fmcsa"));
+    let mut c1 = base_conf_req(&tenant_pii, ReleasePurpose::PublicExport, &empty_known);
+    c1.pii_stripped_clean = true;
+    let err = evaluate_g_data_conf(&c1).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    // ADJ-E1-17 control (2): AgencySuppression + CaPrc2207g stays blocked even with >=3 operations.
+    let supp_ca = ca_preds.join(
+        &ConfidentialityPredicateSet::empty()
+            .with_artifact_predicate(agency_supp_pred("W", "bls.qcew")),
+    );
+    let mut c2 = base_conf_req(&supp_ca, ReleasePurpose::PublicExport, &empty_known);
+    c2.candidate_cells = &safe_cand;
+    let err = evaluate_g_data_conf(&c2).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.reason, "agency_suppression_active");
+
+    // ADJ-E1-17 control (3): order-invariant join.
+    let a = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("a"));
+    let b =
+        ConfidentialityPredicateSet::empty().with_artifact_predicate(agency_supp_pred("W", "b"));
+    assert_eq!(a.join(&b), b.join(&a));
+    assert_eq!(
+        a.join(&b).canonical_digest().unwrap(),
+        b.join(&a).canonical_digest().unwrap()
+    );
+
+    // ADJ-E1-17 control (4): narrowing without versioned revision_witness refuses REF-252.
+    let joined = a.join(&b);
+    let err = joined.narrow(&a, None).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_252);
+    assert_eq!(err.exit_code, 7);
+
+    let witness = WireDigest::parse_hex(&"d".repeat(64)).unwrap();
+    let narrowed = joined.narrow(&a, Some(witness.clone())).unwrap();
+    assert_eq!(narrowed.artifact_summary, a.artifact_summary);
+    assert_eq!(narrowed.revision_witness, Some(witness));
+}
+
+#[test]
+fn competition_wall_deal_clean_room_and_twin_calibration_controls() {
+    let empty_known = BTreeMap::new();
+    let empty_preds = ConfidentialityPredicateSet::empty();
+
+    // Rival private quote refuses REF-701 on upstream AND derived provenance (field-rename immune).
+    let derived_rival = [ProvenanceTag::DerivedFrom {
+        upstream_tags: vec![
+            ProvenanceTag::PublicAgencyRecord,
+            ProvenanceTag::NonPublicCompetitorSignal {
+                origin_ref: "renamed_column_benchmark_price".to_owned(),
+            },
+        ],
+    }];
+    let mut r701 = base_conf_req(
+        &empty_preds,
+        ReleasePurpose::TenantInternalAnalysis,
+        &empty_known,
+    );
+    r701.provenance_tags = &derived_rival;
+    let err = evaluate_g_data_conf(&r701).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_701);
+    assert_eq!(err.exit_code, 7);
+    assert_eq!(
+        err.m0_next_action().argv,
+        vec!["fquarry", "robot-docs", "refusal", "FQUARRY-REF-701"]
+    );
+
+    // Own invoice with competing counterparty passes as own transaction fact (ADJ-E1-24).
+    let own_invoice = [ProvenanceTag::OwnAuthorizedTransactionFact {
+        counterparty_also_competes: true,
+        instrument_id: "inv-2026-0441".to_owned(),
+    }];
+    let mut own_req = base_conf_req(
+        &empty_preds,
+        ReleasePurpose::TenantInternalAnalysis,
+        &empty_known,
+    );
+    own_req.provenance_tags = &own_invoice;
+    evaluate_g_data_conf(&own_req)
+        .expect("own invoice with competing counterparty must pass as own transaction fact");
+
+    // DealCleanRoom disabled (OPEN-CAP-4 default) -> REF-462 (never 252!).
+    let dcr_preds = ConfidentialityPredicateSet::empty()
+        .with_artifact_predicate(dcr_pred("deal-2026-01", "target"));
+    let mut reviewers = BTreeSet::new();
+    reviewers.insert("clean-room-reviewer-1".to_owned());
+
+    let dcr_disabled = CleanRoomAdmission {
+        clean_room_id: "deal-2026-01".to_owned(),
+        open_cap_4_enabled: false,
+        active_not_withdrawn: true,
+        admitted_reviewer_principals: reviewers.clone(),
+    };
+    let mut dcr_req = base_conf_req(
+        &dcr_preds,
+        ReleasePurpose::CleanRoomReviewerValuation,
+        &empty_known,
+    );
+    dcr_req.recipient_principal = "clean-room-reviewer-1";
+    dcr_req.clean_room_admission = Some(&dcr_disabled);
+    let err = evaluate_g_data_conf(&dcr_req).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_462);
+    assert_eq!(err.exit_code, 7);
+
+    // Admitted DealCleanRoom target fixture: CleanRoomReviewerValuation passes,
+    // CommercialPricing / ModelTraining / PublicExport refuse REF-462, withdrawn revokes access.
+    let dcr_active = CleanRoomAdmission {
+        clean_room_id: "deal-2026-01".to_owned(),
+        open_cap_4_enabled: true,
+        active_not_withdrawn: true,
+        admitted_reviewer_principals: reviewers,
+    };
+    dcr_req.clean_room_admission = Some(&dcr_active);
+    evaluate_g_data_conf(&dcr_req).expect("admitted clean-room reviewer valuation must pass");
+
+    for denied_purpose in [
+        ReleasePurpose::CommercialPricing,
+        ReleasePurpose::ModelTraining,
+        ReleasePurpose::PublicExport,
+    ] {
+        let mut denied = base_conf_req(&dcr_preds, denied_purpose, &empty_known);
+        denied.recipient_principal = "clean-room-reviewer-1";
+        denied.clean_room_admission = Some(&dcr_active);
+        let err = evaluate_g_data_conf(&denied).unwrap_err();
+        assert_eq!(err.code, FQUARRY_REF_462);
+        assert_eq!(err.exit_code, 7);
+    }
+
+    let dcr_withdrawn = CleanRoomAdmission {
+        active_not_withdrawn: false,
+        ..dcr_active
+    };
+    let mut withdrawn_req = base_conf_req(
+        &dcr_preds,
+        ReleasePurpose::CleanRoomReviewerValuation,
+        &empty_known,
+    );
+    withdrawn_req.recipient_principal = "clean-room-reviewer-1";
+    withdrawn_req.clean_room_admission = Some(&dcr_withdrawn);
+    assert_eq!(
+        evaluate_g_data_conf(&withdrawn_req).unwrap_err().code,
+        FQUARRY_REF_462
+    );
+
+    // TwinCalibration: succeeds for granted tenant; refuses cross-tenant, public recipient,
+    // and public generator with REF-460 (exit 7, never 252!).
+    let tenant_alpha = TenantId::new("tenant-alpha").unwrap();
+    let tenant_beta = TenantId::new("tenant-beta").unwrap();
+    let twin_preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(tenant_pred(
+        "tenant-alpha",
+        "TwinCalibration:plant-1",
+        "mvc-2",
+    ));
+    let mut twin_ok = base_conf_req(
+        &twin_preds,
+        ReleasePurpose::TwinCalibrationRun,
+        &empty_known,
+    );
+    twin_ok.recipient_principal = "tenant-alpha-cal";
+    twin_ok.recipient_tenant = Some(&tenant_alpha);
+    twin_ok.recipient_compartment = Some("TwinCalibration:plant-1");
+    evaluate_g_data_conf(&twin_ok).expect("TwinCalibration inside granted tenant must pass");
+
+    let mut cross_tenant = base_conf_req(
+        &twin_preds,
+        ReleasePurpose::TwinCalibrationRun,
+        &empty_known,
+    );
+    cross_tenant.recipient_principal = "tenant-beta-cal";
+    cross_tenant.recipient_tenant = Some(&tenant_beta);
+    cross_tenant.recipient_compartment = Some("TwinCalibration:plant-1");
+    let err = evaluate_g_data_conf(&cross_tenant).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_460);
+    assert_eq!(err.exit_code, 7);
+
+    for public_escape in [ReleasePurpose::PublicExport, ReleasePurpose::PublicGenerator] {
+        let mut esc = base_conf_req(&twin_preds, public_escape, &empty_known);
+        esc.recipient_principal = "tenant-alpha-cal";
+        esc.recipient_tenant = Some(&tenant_alpha);
+        esc.recipient_compartment = Some("TwinCalibration:plant-1");
+        let err = evaluate_g_data_conf(&esc).unwrap_err();
+        assert_eq!(err.code, FQUARRY_REF_460);
+        assert_eq!(err.exit_code, 7);
+    }
+}
+
+fn arb_pred() -> impl Strategy<Value = ConfidentialityPredicate> {
+    prop_oneof![
+        Just(ca_pred("ca")),
+        Just(toarc_pred("toarc")),
+        Just(agency_supp_pred("W", "usgs")),
+        Just(pii_pred("fmcsa")),
+        Just(tenant_pred("tenant-a", "TenantOperatorOnly", "mvc-2")),
+        Just(dcr_pred("deal-1", "target")),
+    ]
+}
+
+fn arb_pred_set() -> impl Strategy<Value = ConfidentialityPredicateSet> {
+    prop::collection::vec(arb_pred(), 0..6).prop_map(|items| {
+        let mut s = ConfidentialityPredicateSet::empty();
+        for p in items {
+            s = s.with_artifact_predicate(p);
+        }
+        s
+    })
+}
+
+fn arb_licence_set() -> impl Strategy<Value = LicenceSet> {
+    prop::collection::vec(
+        (
+            prop_oneof![
+                Just(LicenceTierKey::T1),
+                Just(LicenceTierKey::T2),
+                Just(LicenceTierKey::T3),
+            ],
+            "[a-z]{3,8}",
+            prop_oneof![
+                Just("CC-BY-4.0"),
+                Just("Apache-2.0"),
+                Just("CDLA-Permissive-2.0"),
+                Just("OGL-Ontario"),
+            ],
+        ),
+        0..5,
+    )
+    .prop_map(|items| {
+        let mut set = LicenceSet::empty();
+        for (k, src, lic_id) in items {
+            set.tiers.insert(k);
+            if k == LicenceTierKey::T2 {
+                set.notices.push(NoticeEntry {
+                    source_id: src.clone(),
+                    record_licence_id: lic_id.to_owned(),
+                    attribution_text: format!("Attribution for {src} ({lic_id})"),
+                    terms_url: format!("https://example.org/{src}"),
+                    change_note: None,
+                });
+            }
+        }
+        set.canonicalize_notices();
+        set
+    })
+}
+
+proptest! {
+    /// Property (a): join is commutative, associative, and idempotent on both
+    /// ConfidentialityPredicateSet and LicenceSet.
+    #[test]
+    fn prop_join_algebra_predicates_and_licences(
+        a in arb_pred_set(),
+        b in arb_pred_set(),
+        c in arb_pred_set(),
+        la in arb_licence_set(),
+        lb in arb_licence_set(),
+        lc in arb_licence_set(),
+    ) {
+        prop_assert_eq!(a.join(&b), b.join(&a));
+        prop_assert_eq!(a.join(&b).join(&c), a.join(&b.join(&c)));
+        prop_assert_eq!(a.join(&a), a.clone());
+
+        prop_assert_eq!(la.join(&lb), lb.join(&la));
+        prop_assert_eq!(la.join(&lb).join(&lc), la.join(&lb.join(&lc)));
+        prop_assert_eq!(la.join(&la), la.clone());
+    }
+
+    /// Property (b): satisfying PII stripping or CA >=3 floor never discharges another
+    /// active predicate in the conjunction.
+    #[test]
+    fn prop_satisfying_one_predicate_never_discharges_another(
+        pii_stripped in any::<bool>(),
+        other_idx in 0u8..3u8,
+    ) {
+        let other = match other_idx {
+            0 => tenant_pred("tenant-a", "TenantOperatorOnly", "mvc-2"),
+            1 => agency_supp_pred("W", "bls.qcew"),
+            _ => dcr_pred("deal-1", "target"),
+        };
+        let preds = ConfidentialityPredicateSet::empty()
+            .with_artifact_predicate(pii_pred("fmcsa"))
+            .with_artifact_predicate(ca_pred("ca"))
+            .with_artifact_predicate(other);
+        let safe_ca = [op_cell("c", "s", &["op-1", "op-2", "op-3"], 90)];
+        let empty_known = BTreeMap::new();
+        let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &empty_known);
+        req.pii_stripped_clean = pii_stripped;
+        req.candidate_cells = &safe_ca;
+        let err = evaluate_g_data_conf(&req).unwrap_err();
+        if other_idx == 2 {
+            prop_assert_eq!(err.code, FQUARRY_REF_462);
+        } else {
+            prop_assert_eq!(err.code, FQUARRY_REF_252);
+        }
+    }
+
+    /// Property (c): T4Banned is absorbing across any LicenceSet join.
+    #[test]
+    fn prop_t4_banned_is_absorbing(base in arb_licence_set()) {
+        let mut t4 = LicenceSet::empty();
+        t4.tiers.insert(LicenceTierKey::T4);
+        let joined = base.join(&t4);
+        prop_assert!(joined.tiers.contains(&LicenceTierKey::T4));
+        let err = evaluate_g_data_lic(&LicenceCheckRequest {
+            corpus_id: "prop-t4",
+            source_ids: &["osm.landuse_quarry".to_owned()],
+            licence_set: &joined,
+            export_mode: ExportMode::DerivedClaimsOnly,
+            artifact_class: "derived_claims",
+            purpose: "public_analysis",
+            recipient: "public",
+            access_time: T_NOW,
+            notice_bundle: None,
+            verbatim_bytes: 0,
+            max_t3_verbatim_bytes: 256,
+            required_record_licences: &[],
+        })
+        .unwrap_err();
+        prop_assert_eq!(err.code, FQUARRY_REF_251);
+        prop_assert_eq!(err.exit_code, 7);
+    }
+
+    /// Property (d): for any generated nested or paired release of 1..=20 operations with
+    /// integer values in [0, 10^6], whenever subtraction isolates a single operation's value,
+    /// G-DATA-CONF refuses FQUARRY-REF-252.
+    #[test]
+    fn prop_ca_differencing_catches_any_isolated_operation(
+        values in prop::collection::vec(0i128..=1_000_000i128, 3usize..=20usize),
+        drop_idx in 0usize..20usize,
+    ) {
+        let n = values.len();
+        let target = drop_idx % n;
+        let all_ops: BTreeSet<String> = (0..n).map(|i| format!("op-{i}")).collect();
+        let all_sum: i128 = values.iter().sum();
+        let mut sub_ops = all_ops.clone();
+        sub_ops.remove(&format!("op-{target}"));
+        let sub_sum: i128 = all_sum - values[target];
+
+        let history = [OperationAggregateCell {
+            cell_id: "hist-sub".to_owned(),
+            scope_key: "ca-county".to_owned(),
+            operation_ids: sub_ops,
+            total_value: sub_sum,
+        }];
+        let candidate = [OperationAggregateCell {
+            cell_id: "cand-all".to_owned(),
+            scope_key: "ca-county".to_owned(),
+            operation_ids: all_ops,
+            total_value: all_sum,
+        }];
+        let preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("ca"));
+        let empty_known = BTreeMap::new();
+        let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &empty_known);
+        req.prior_released_cells = &history;
+        req.candidate_cells = &candidate;
+        let err = evaluate_g_data_conf(&req).unwrap_err();
+        prop_assert_eq!(err.code, FQUARRY_REF_252);
+        prop_assert_eq!(err.exit_code, 7);
+    }
+
+    /// Property (e): FMT-NOTICE-1 output is byte-identical across any input order of the same LicenceSet.
+    #[test]
+    fn prop_fmt_notice_1_order_invariant(
+        entries in prop::collection::vec(("[a-z]{3,6}", "[A-Z0-9-]{3,8}", "[a-z][a-z ]{4,19}"), 1..8),
+    ) {
+        let mut set_fwd = LicenceSet::empty();
+        set_fwd.tiers.insert(LicenceTierKey::T2);
+        let mut set_rev = LicenceSet::empty();
+        set_rev.tiers.insert(LicenceTierKey::T2);
+
+        for (src, lic, txt) in &entries {
+            set_fwd.notices.push(NoticeEntry {
+                source_id: src.clone(),
+                record_licence_id: lic.clone(),
+                attribution_text: txt.clone(),
+                terms_url: format!("https://example.org/{src}"),
+                change_note: None,
+            });
+        }
+        for (src, lic, txt) in entries.iter().rev() {
+            set_rev.notices.push(NoticeEntry {
+                source_id: src.clone(),
+                record_licence_id: lic.clone(),
+                attribution_text: txt.clone(),
+                terms_url: format!("https://example.org/{src}"),
+                change_note: None,
+            });
+        }
+        let b1 = NoticeBundle::build("prop-notice", "public", &set_fwd).unwrap();
+        let b2 = NoticeBundle::build("prop-notice", "public", &set_rev).unwrap();
+        prop_assert_eq!(&b1.notice_txt, &b2.notice_txt);
+        prop_assert_eq!(&b1.attribution_map_json, &b2.attribution_map_json);
+        prop_assert_eq!(b1.bundle_digest, b2.bundle_digest);
+    }
+}

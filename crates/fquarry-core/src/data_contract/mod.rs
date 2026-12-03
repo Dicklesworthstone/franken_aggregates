@@ -2,7 +2,17 @@
 //!
 //! - `rider` (BD-019.01): `FMT-RIDER-1` (`RiderDisposition`), `G-LIC-RIDER`, `OPEN-LIC-1`
 //!   fail-closed default, and `fquarry policy rider-status` `FMT-ENV-1` envelope builder.
-//! - Rights, confidentiality, and competition-wall types (`LicenceTier`, `DataSourceRecord`, …)
-//!   are added beside `rider` by BD-019.02.
+//! - `rights` (BD-019.02): §38.4 licence tiers (`T1`–`T4`), `LicenceSet`, compositional
+//!   `ConfidentialityPredicateSet`, statutory constants, `DataSourceRecord`, `FMT-NOTICE-1`
+//!   deterministic notice bundle, and shared lineage/observation types.
+//! - `sources` (BD-019.02): strict `FMT-DATASRC-1` TOML decoders for `registries/sources.toml`
+//!   and `registries/m0_week1_mirror.toml` (accepting BD-018.01's frozen Week-1 roster unchanged).
+//! - `guards` (BD-019.02): `G-DATA-LIC` and `G-DATA-CONF` enforcement (including CA PRC §2207(g)
+//!   subtraction/differencing audit, TOARC municipal floor, ADJ-E1-17 predicate conjunctions,
+//!   provenance-tag competition wall `FQUARRY-REF-701`, `DealCleanRoom` `FQUARRY-REF-462`, and
+//!   `TwinCalibration` `FQUARRY-REF-460`).
 
+pub mod guards;
 pub mod rider;
+pub mod rights;
+pub mod sources;

@@ -3,6 +3,7 @@
 //! Independent milestone admission and external source authentication remain pending.
 pub mod basis;
 pub mod catalog;
+pub mod data_commands;
 pub mod parser;
 pub mod queries;
 pub mod registry;
@@ -447,6 +448,15 @@ pub fn run(args: &[String]) -> Envelope<Value> {
         && !command.flags.contains("help")
     {
         match runtime_commands::execute(&command, &mut provenance) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else if matches!(
+        command.path.as_str(),
+        "data license-check" | "data notice" | "data export"
+    ) && !command.flags.contains("help")
+    {
+        match data_commands::execute(&command) {
             Ok(envelope) => return checked_next_actions(&registry, envelope),
             Err(error) => Err(error),
         }

@@ -245,7 +245,7 @@ proof = "GATE-SURF-01"
 summary = "Export an authorized corpus under its licence and confidentiality constraints."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["local-output", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
@@ -254,7 +254,7 @@ options = [{ name = "corpus", value_name = "ID", required = false }, { name = "m
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "export", "--corpus", "mvc-0", "--mode", "derived-claims-only", "--json"]]
 
 [[verbs]]
 id = "data.license-check"
@@ -266,16 +266,16 @@ proof = "GATE-SURF-01"
 summary = "Inspect source licence and joint-release restrictions."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-clean-alternative", "--check-joint-diff", "--help"]
-options = [{ name = "source", value_name = "ID", required = false }, { name = "corpus", value_name = "ID", required = false }]
+options = [{ name = "source", value_name = "ID", required = false }, { name = "corpus", value_name = "ID", required = false }, { name = "export-path", value_name = "PATH", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "license-check", "--source", "osm.landuse_quarry", "--show-clean-alternative", "--json"], ["data", "license-check", "--corpus", "mvc-0", "--check-joint-diff", "--json"]]
 
 [[verbs]]
 id = "data.notice"
@@ -287,16 +287,16 @@ proof = "GATE-SURF-01"
 summary = "Inspect or emit the required corpus attribution notices."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
+handler_available = true
 effects = ["local-output", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--write-notices", "--help"]
-options = [{ name = "corpus", value_name = "ID", required = false }]
+options = [{ name = "corpus", value_name = "ID", required = false }, { name = "out", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["data", "notice", "--corpus", "mvc-0", "--write-notices", "--json"]]
 
 [[verbs]]
 id = "data.quarantine"

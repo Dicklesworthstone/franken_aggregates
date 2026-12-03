@@ -1,0 +1,106 @@
+{
+  "roster_id": "bd-019.02.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t4-osm-refusal",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t4-osm-remedy",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t4-paid-refusal",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t2-missing-notice-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t2-notice-remedy",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t2-changed-recipient-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t3-e791-raw-refusal",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "t3-derived-remedy",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "ca-diff-90-35-25-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "ca-diff-remedy",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "toarc-threshold-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "adj-e1-17-conjunction-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "rival-701-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "rival-701-m0-remedy",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "market-fence-audit-m0-exit2",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "deal-clean-room-462-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "twin-calibration-460-refusal",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "race",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["control_id", "guard_name", "inputs_digest", "notice_digest", "predicate_set_digest", "receipt_id"],
+      "step": "verify",
+      "world": "Replay"
+    }
+  ]
+}

@@ -47,6 +47,8 @@ fn main() {
         "refusal_docs.toml",
         "forecast_lanes.toml",
         "rider_dispositions.toml",
+        "sources.toml",
+        "m0_week1_mirror.toml",
     ] {
         paths.push(root.join("registries").join(registry));
     }

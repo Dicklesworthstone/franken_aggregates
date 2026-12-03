@@ -1,0 +1,643 @@
+# FMT-DATASRC-1: Source-rights catalog for FrankenAggregates (BD-019.02, ADR-DATA-01, App. E.1, App. F.2).
+#
+# Ownership:
+# - Schema, strict decoder, curated source rows and golden tests: BD-019.02 (`fquarry-core::data_contract`).
+# - Adopted `DataSourceRecord` snapshot entries (`admitted_snapshots`): appended after mirror adoption (BD-019.03).
+#
+# Rules enforced by `decode_sources_registry_strict`:
+# - App. E.1 rule (1): one `source_id`, one `LicenceTier`.
+# - App. E.1 rule (2): `T1PublicDomain` is NEVER inferred from a `.gov` host (private SEC filer exhibits and
+#   state AG complaints like E791 stay `T3IsolatedOrFactsOnly`).
+# - GATE-DATA-01 control (5) (`ADJ-E1-17`): strict `deny_unknown_fields` refuses any row attempting to supply
+#   a custom count floor (`min_operations`) or a differencing toggle (`differencing_enabled`) with FQUARRY-REF-252.
+# - `T4Banned` entries live in the catalog solely so `fquarry data license-check --show-clean-alternative`
+#   surfaces their clean `T1`/`T2` alternatives; any ingest or export constructor rejects them with FQUARRY-REF-251.
+
+schema_version = "FMT-DATASRC-1"
+registry_id = "fquarry-m0-sources"
+milestone = "M0"
+
+# ==============================================================================
+# T1PublicDomain — Verified U.S. Federal Works (17 U.S.C. §105) & CC0
+# ==============================================================================
+
+[[sources]]
+source_id = "msha.mines"
+display_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/Mines.zip"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Weekly Fri"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "msha_mine_id_latin1_pipe"
+mor_case_refs = ["E717", "E718", "E719", "E720", "E721", "E722", "E723"]
+
+[[sources]]
+source_id = "msha.hours"
+display_group = "msha.core"
+canonical_url = "https://arlweb.msha.gov/OpenGovernmentData/DataSets/MinesProdYearly.zip"
+publisher = "USDOL MSHA"
+terms_url = "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+dialect_id = "msha_pipe_zip_v1"
+cadence = "Weekly / qtrly (+~8 wk)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "msha_mine_id_latin1_pipe"
+mor_case_refs = ["E724", "E725", "E726", "E727", "E728", "E729", "E730", "E731"]
+
+[[sources]]
+source_id = "usgs.mis_conagg"
+display_group = "usgs.mis_ts"
+canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q2-conagg.pdf"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_mis_pdf_v1"
+cadence = "Quarterly (+~3 mo)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+confidentiality_predicates = ["AgencySuppression"]
+mor_case_refs = ["E739", "E740", "E741"]
+
+[[sources]]
+source_id = "usgs.agg_ts"
+display_group = "usgs.mis_ts"
+canonical_url = "https://www.usgs.gov/media/files/usgs-aggregates-time-series-data-state-type-and-end-use"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_agg_ts_xlsx_v1"
+cadence = "Annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "xlsx_nonempty"
+confidentiality_predicates = ["AgencySuppression"]
+mor_case_refs = ["E735", "E736", "E737", "E738"]
+
+[[sources]]
+source_id = "bls.ppi"
+display_group = "bls.eia_macro"
+canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Monthly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "bls_ppi_active_series"
+mor_case_refs = ["E822", "E823"]
+
+[[sources]]
+source_id = "bls.qcew"
+display_group = "bls.eia_macro"
+canonical_url = "https://data.bls.gov/cew/data/api/2026/1/industry/212312.csv"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_qcew_csv_v1"
+cadence = "Quarterly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["AgencySuppression"]
+mor_case_refs = ["E824"]
+
+[[sources]]
+source_id = "eia.diesel"
+display_group = "bls.eia_macro"
+canonical_url = "https://www.eia.gov/petroleum/gasdiesel/"
+publisher = "U.S. EIA"
+terms_url = "https://www.eia.gov/petroleum/gasdiesel/"
+dialect_id = "eia_diesel_html_v1"
+cadence = "Weekly (Mon)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "eia_diesel_fresh_14d"
+mor_case_refs = ["E826"]
+
+[[sources]]
+source_id = "dot.ntad"
+display_group = "net.ntad_usace"
+canonical_url = "https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_North_American_Rail_Network_Lines/FeatureServer/0"
+publisher = "USDOT BTS"
+terms_url = "https://geodata.bts.gov/"
+dialect_id = "ntad_arcgis_json_v1"
+cadence = "Quarterly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+mor_case_refs = ["E805", "E806"]
+
+[[sources]]
+source_id = "usace.water"
+display_group = "net.ntad_usace"
+canonical_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
+publisher = "USACE NDC"
+terms_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
+dialect_id = "usace_docks_arcgis_json_v1"
+cadence = "Continuous / annual"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+coverage_annotation = "Partial"
+health_body_canary = "arcgis_json_no_status_404"
+mor_case_refs = ["E803", "E804", "E807"]
+
+[[sources]]
+source_id = "dot.faf5_6"
+display_group = "net.ntad_usace"
+canonical_url = "https://faf.ornl.gov/faf5/dtt_total.aspx"
+publisher = "FHWA / BTS / ORNL"
+terms_url = "https://faf.ornl.gov/faf5/dtt_total.aspx"
+dialect_id = "faf_html_v1"
+cadence = "Annual / 5-yr"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E795", "E796"]
+
+[[sources]]
+source_id = "fmcsa.census"
+display_group = "fmcsa.carriers"
+canonical_url = "https://data.transportation.gov/resource/az4n-8mr2.csv"
+publisher = "USDOT FMCSA"
+terms_url = "https://data.transportation.gov/"
+dialect_id = "fmcsa_census_csv_v1"
+cadence = "Monthly"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["PiiStripRequired"]
+mor_case_refs = ["E811"]
+
+[[sources]]
+source_id = "sec.edgar.rule_1304"
+display_group = "sec.edgar_agg"
+canonical_url = "https://www.ecfr.gov/current/title-17/section-229.1304"
+publisher = "Office of the Federal Register (eCFR)"
+terms_url = "https://www.ecfr.gov/current/title-17/section-229.1304"
+dialect_id = "ecfr_html_v1"
+cadence = "Continuous"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E665", "E666", "E832"]
+
+[[sources]]
+source_id = "doj_ftc.doc_1999_2492"
+display_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/d9/atr/case-documents/attachments/1999/05/26/2492.pdf"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/d9/atr/case-documents/attachments/1999/05/26/2492.pdf"
+dialect_id = "doj_case_pdf_v1"
+cadence = "Static (1999)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E783"]
+
+[[sources]]
+source_id = "doj_ftc.doc_cemex_rinker"
+display_group = "doj_ftc.cis"
+canonical_url = "https://www.justice.gov/atr/case/us-v-cemex-and-rinker-group-ltd"
+publisher = "U.S. DOJ ATR"
+terms_url = "https://www.justice.gov/atr/case/us-v-cemex-and-rinker-group-ltd"
+dialect_id = "doj_case_html_v1"
+cadence = "Static"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E784"]
+
+# ==============================================================================
+# T2OpenAttribution — Open-Attribution Works Requiring FMT-NOTICE-1 at Export
+# ==============================================================================
+
+[[sources]]
+source_id = "ca.dmr_mines"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://gis.conservation.ca.gov/server/rest/services/MOL/MOLMinesNoAB/MapServer/0"
+publisher = "CA DOC DMR"
+terms_url = "https://catalog.data.gov/dataset/dmr-all-mines"
+dialect_id = "ca_dmr_arcgis_json_v1"
+cadence = "Ongoing"
+licence = { tier = "T2OpenAttribution", licence_id = "CC-BY-4.0", required_notice = "Contains data from California Department of Conservation, Division of Mine Reclamation (DMR All Mines), licensed under CC BY 4.0.", change_note = true }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+confidentiality_predicates = ["CaPrc2207g"]
+mor_case_refs = ["E881"]
+
+[[sources]]
+source_id = "overture.places"
+display_group = "spatial.open_poi"
+canonical_url = "https://docs.overturemaps.org/guides/places/"
+publisher = "Overture Maps Foundation"
+terms_url = "https://docs.overturemaps.org/attribution/"
+dialect_id = "overture_places_parquet_v1"
+cadence = "Monthly"
+licence = { tier = "T2OpenAttribution", licence_id = "CDLA-Permissive-2.0", required_notice = "Contains Overture Maps Foundation Places data licensed under CDLA-Permissive-2.0 plus per-record upstream notices (Apache-2.0 / CC0 / CDLA-Permissive-2.0).", change_note = false }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E770"]
+
+[[sources]]
+source_id = "on.mnr_ara"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open05/MapServer/17"
+publisher = "Ontario MNR"
+terms_url = "https://open.canada.ca/data/dataset/69b95513-a28a-4d0c-b70c-483ea17882f3"
+dialect_id = "on_mnr_arcgis_json_v1"
+cadence = "Ongoing"
+licence = { tier = "T2OpenAttribution", licence_id = "OGL-Ontario", required_notice = "Contains information licensed under the Open Government Licence - Ontario (Ministry of Natural Resources Aggregate Resources Inventory).", change_note = false }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+mor_case_refs = ["E843", "E844", "E845"]
+
+[[sources]]
+source_id = "ca.npri"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://open.canada.ca/data/en/dataset/40e01423-7728-429c-ac9d-2954385ccdfb"
+publisher = "ECCC"
+terms_url = "https://www.canada.ca/en/environment-climate-change/services/national-pollutant-release-inventory/report/pits-quarries-guide.html"
+dialect_id = "ca_npri_html_v1"
+cadence = "Annual"
+licence = { tier = "T2OpenAttribution", licence_id = "OGL-Canada-2.0", required_notice = "Contains information licensed under the Open Government Licence - Canada (Environment and Climate Change Canada NPRI).", change_note = false }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E833", "E834", "E838"]
+
+# ==============================================================================
+# T3IsolatedOrFactsOnly — Facts & Citations Only, Zero Raw Export (FQUARRY-REF-264)
+# ==============================================================================
+
+[[sources]]
+source_id = "pa.dep_im"
+display_group = "pa.dep_im"
+canonical_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsMines_ListedbyCounty.xlsx"
+publisher = "PA DEP"
+terms_url = "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+dialect_id = "pa_dep_im_xlsx_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "xlsx_nonempty"
+mor_case_refs = ["E905", "E906", "E907"]
+
+[[sources]]
+source_id = "va.dmm"
+display_group = "va.dmm_prod"
+canonical_url = "https://energy.virginia.gov/mineral-mining/documents/DATA/Production.xls"
+publisher = "VA Energy DMM"
+terms_url = "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+dialect_id = "va_dmm_xls_biff8_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "va_biff8_ole2"
+mor_case_refs = ["E911", "E912", "E913", "E914"]
+
+[[sources]]
+source_id = "ok.dom"
+display_group = "ok.dom_prod"
+canonical_url = "https://oklahoma.gov/content/dam/ok/en/mines/documents/mining-production-reports/2025%20Production%20Summary%207.9.26.pdf"
+publisher = "OK DOM"
+terms_url = "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+dialect_id = "ok_dom_pdf_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E920", "E921"]
+
+[[sources]]
+source_id = "txdot.crsqc"
+display_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/content/dam/docs/division/mtd/mpl/concrete-rated-source-quality-catalog.pdf"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_rsqc_pdf_v1"
+cadence = "Semiannual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E390", "E700", "E870", "E871"]
+
+[[sources]]
+source_id = "txdot.brsqc"
+display_group = "txdot.rsqc"
+canonical_url = "https://www.txdot.gov/content/dam/docs/division/mtd/mpl/bituminous-rated-source-quality-catalog.pdf"
+publisher = "TxDOT MTD"
+terms_url = "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+dialect_id = "txdot_rsqc_pdf_v1"
+cadence = "Semiannual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E289", "E390", "E701", "E869"]
+
+[[sources]]
+source_id = "txdot.bids"
+display_group = "dot.lettings"
+canonical_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+publisher = "TxDOT"
+terms_url = "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+dialect_id = "txdot_bids_html_v1"
+cadence = "Daily"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E872", "E873"]
+
+[[sources]]
+source_id = "wa.wsdot"
+display_group = "dot.lettings"
+canonical_url = "https://data.wsdot.wa.gov/arcgis/rest/services/Shared/GeotechData/FeatureServer/2"
+publisher = "WSDOT"
+terms_url = "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+dialect_id = "wsdot_geotech_arcgis_json_v1"
+cadence = "Continuous / at award"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+mor_case_refs = ["E889", "E890", "E891"]
+
+[[sources]]
+source_id = "or.odot_dogami"
+display_group = "dot.lettings"
+canonical_url = "https://www.oregon.gov/odot/business/pages/average_bid_item_prices.aspx"
+publisher = "ODOT"
+terms_url = "https://www.oregon.gov/odot/business/pages/average_bid_item_prices.aspx"
+dialect_id = "odot_bids_html_v1"
+cadence = "Monthly / annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E895"]
+
+[[sources]]
+source_id = "tceq.apo"
+display_group = "net.ntad_usace"
+canonical_url = "https://data.texas.gov/api/views/9ixa-7k3m.json"
+publisher = "TCEQ"
+terms_url = "https://www.tceq.texas.gov/goto/apo"
+dialect_id = "tceq_apo_socrata_json_v1"
+cadence = "Annual renewal"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "json_nonempty_no_soft_error"
+mor_case_refs = ["E874", "E875", "E876"]
+
+[[sources]]
+source_id = "nc.deq_dot"
+display_group = "net.ntad_usace"
+canonical_url = "https://services2.arcgis.com/kCu40SDxsCGcuUWO/arcgis/rest/services/NC_Mining_Permits/FeatureServer/0"
+publisher = "NC DEQ DEMLR"
+terms_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+dialect_id = "nc_demlr_arcgis_json_v1"
+cadence = "Ongoing"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "arcgis_json_no_status_404"
+mor_case_refs = ["E916", "E917", "E918"]
+
+[[sources]]
+source_id = "epa.ejscreen_pedp"
+display_group = "epa.ejscreen_pedp"
+canonical_url = "https://pedp-ejscreen.azurewebsites.net/"
+publisher = "PEDP (EPA 2024 mirror)"
+terms_url = "https://pedp-ejscreen.azurewebsites.net/"
+dialect_id = "pedp_ejscreen_html_v1"
+cadence = "Archived 2024"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "ArchivedSubstitute"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E767"]
+
+[[sources]]
+source_id = "sec.edgar"
+display_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_index_html_v1"
+cadence = "Nightly bulk / continuous"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+private_or_nonfederal_work = true
+mor_case_refs = ["E018", "E772", "E776", "E777", "E830", "E832"]
+
+[[sources]]
+source_id = "sec.edgar.sk1304"
+display_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/"
+publisher = "SEC / private filers (Item 1304 / Exhibit 96)"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_json_v1"
+cadence = "Annual / event-driven"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+private_or_nonfederal_work = true
+mor_case_refs = ["E665", "E666", "E832"]
+
+[[sources]]
+source_id = "doj_ftc.doc_nj_asphalt"
+display_group = "doj_ftc.cis"
+canonical_url = "https://www.naag.org/wp-content/uploads/2026/11/NJ-Asphalt-Complaint.pdf"
+publisher = "NAAG / NJ Attorney General"
+terms_url = "https://www.naag.org/wp-content/uploads/2026/11/NJ-Asphalt-Complaint.pdf"
+dialect_id = "state_ag_case_pdf_v1"
+cadence = "Static (2026-11)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+private_or_nonfederal_work = true
+mor_case_refs = ["E791"]
+
+[[sources]]
+source_id = "ca.cgs"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://www.conservation.ca.gov/cgs/Documents/Publications/Map-Sheets/MS_052-Aggregate-Sustainability-2026-Supplement-a11y.pdf"
+publisher = "CA CGS"
+terms_url = "https://www.conservation.ca.gov/cgs/minerals/mineral-production"
+dialect_id = "ca_cgs_ms52_pdf_v1"
+cadence = "~6-yr (2026 ed.)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+private_or_nonfederal_work = true
+mor_case_refs = ["E884", "E885", "E886", "E887"]
+
+[[sources]]
+source_id = "on.toarc"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://toarc.com/wp-content/uploads/2026/02/Stats_-2024_-Final.pdf"
+publisher = "TOARC"
+terms_url = "https://toarc.com/production-statistics/"
+dialect_id = "on_toarc_pdf_v1"
+cadence = "Annual (2026-02)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+confidentiality_predicates = ["ToarcMunicipal"]
+private_or_nonfederal_work = true
+mor_case_refs = ["E846", "E847", "E848", "E849"]
+
+[[sources]]
+source_id = "bc.potential"
+display_group = "at_risk.state_canadian"
+canonical_url = "https://www2.gov.bc.ca/gov/content/industry/mineral-exploration-mining/british-columbia-geological-survey/publications"
+publisher = "BC Geological Survey"
+terms_url = "https://www2.gov.bc.ca/gov/content/home/copyright"
+dialect_id = "bc_potential_pdf_v1"
+cadence = "Periodic"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+private_or_nonfederal_work = true
+mor_case_refs = ["E852"]
+
+[[sources]]
+source_id = "tx.stratmap_parcels"
+display_group = "state.parcels"
+canonical_url = "https://data.geographic.texas.gov/collection/?c=318be2f3-2d31-4287-b152-c0a2146c31e3"
+publisher = "TxGIO StratMap"
+terms_url = "https://geographic.texas.gov/site-policies/"
+dialect_id = "state_parcel_csv_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["PiiStripRequired"]
+mor_case_refs = ["E877"]
+
+[[sources]]
+source_id = "wa.parcels_2026"
+display_group = "state.parcels"
+canonical_url = "https://geo.wa.gov/datasets/wa-statewide-parcels"
+publisher = "WA OCIO Geospatial"
+terms_url = "https://geo.wa.gov/"
+dialect_id = "state_parcel_csv_v1"
+cadence = "Annual (2026)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["PiiStripRequired"]
+mor_case_refs = ["E892"]
+
+[[sources]]
+source_id = "wi.parcels_v12"
+display_group = "state.parcels"
+canonical_url = "https://www.sco.wisc.edu/parcels/data/"
+publisher = "WI State Cartographer's Office"
+terms_url = "https://www.sco.wisc.edu/parcels/data/"
+dialect_id = "state_parcel_csv_v1"
+cadence = "Annual (V12)"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["PiiStripRequired"]
+mor_case_refs = ["E933"]
+
+[[sources]]
+source_id = "co.parcels"
+display_group = "state.parcels"
+canonical_url = "https://data.colorado.gov/"
+publisher = "CO OIT GIS"
+terms_url = "https://data.colorado.gov/"
+dialect_id = "state_parcel_csv_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "csv_nonempty"
+confidentiality_predicates = ["PiiStripRequired"]
+mor_case_refs = ["E934"]
+
+[[sources]]
+source_id = "sc.scdot_qpl2"
+display_group = "mvc0.non_week1"
+canonical_url = "https://www.scdot.org/business/materials-research-qualified-products.aspx"
+publisher = "SCDOT"
+terms_url = "https://www.scdot.org/business/materials-research-qualified-products.aspx"
+dialect_id = "scdot_qpl2_pdf_v1"
+cadence = "Periodic"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E919"]
+
+[[sources]]
+source_id = "ia.dot_t203"
+display_group = "mvc0.non_week1"
+canonical_url = "https://iowadot.gov/erl/current/IM/content/t203.htm"
+publisher = "Iowa DOT"
+terms_url = "https://iowadot.gov/erl/current/IM/content/t203.htm"
+dialect_id = "iowa_dot_t203_html_v1"
+cadence = "Periodic"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+mor_case_refs = ["E930"]
+
+[[sources]]
+source_id = "atri.costs"
+display_group = "mvc0.non_week1"
+canonical_url = "https://truckingresearch.org/atri-research/operational-costs-of-trucking/"
+publisher = "ATRI"
+terms_url = "https://truckingresearch.org/atri-research/operational-costs-of-trucking/"
+dialect_id = "atri_costs_pdf_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+private_or_nonfederal_work = true
+mor_case_refs = ["E812"]
+
+# ==============================================================================
+# T4Banned — Absorbing Refusal Catalog Entries (FQUARRY-REF-251, exit 7)
+# ==============================================================================
+
+[[sources]]
+source_id = "osm.landuse_quarry"
+display_group = "banned.odbl"
+canonical_url = "https://www.openstreetmap.org/copyright"
+publisher = "OpenStreetMap Contributors"
+terms_url = "https://opendatacommons.org/licenses/odbl/1-0/"
+dialect_id = "banned_unadmitted_v1"
+cadence = "Continuous (Banned)"
+licence = { tier = "T4Banned", reason = "ShareAlikeDatabaseTaint" }
+expected_status = "Unavailable"
+coverage_annotation = "BannedUntilOpenData1"
+health_body_canary = "banned_never_fetched"
+clean_alternative = "msha.mines + dot.ntad (T1PublicDomain) or ca.dmr_mines (T2OpenAttribution CC-BY-4.0)"
+mor_case_refs = ["E768"]
+
+[[sources]]
+source_id = "overture.buildings"
+display_group = "banned.odbl"
+canonical_url = "https://docs.overturemaps.org/guides/buildings/"
+publisher = "Overture Maps Foundation (ODbL Buildings Theme)"
+terms_url = "https://docs.overturemaps.org/attribution/"
+dialect_id = "banned_unadmitted_v1"
+cadence = "Monthly (Banned)"
+licence = { tier = "T4Banned", reason = "ShareAlikeDatabaseTaint" }
+expected_status = "Unavailable"
+coverage_annotation = "BannedUntilOpenData1"
+health_body_canary = "banned_never_fetched"
+clean_alternative = "dot.ntad + usgs.agg_ts (T1PublicDomain) or overture.places (T2OpenAttribution CDLA-Permissive-2.0)"
+mor_case_refs = ["E770"]
+
+[[sources]]
+source_id = "dodge.paid_series"
+display_group = "banned.paid"
+canonical_url = "https://www.construction.com/"
+publisher = "Dodge Construction Network"
+terms_url = "https://www.construction.com/terms-of-use/"
+dialect_id = "banned_unadmitted_v1"
+cadence = "Commercial subscription (Banned)"
+licence = { tier = "T4Banned", reason = "PaidProprietarySeries" }
+expected_status = "Unavailable"
+coverage_annotation = "PaidSeriesBanned"
+health_body_canary = "banned_never_fetched"
+clean_alternative = "usgs.mis_conagg + bls.ppi + dot.faf5_6 (T1PublicDomain)"
+mor_case_refs = ["E771"]
