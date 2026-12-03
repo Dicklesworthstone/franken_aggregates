@@ -140,6 +140,17 @@ impl Inputs {
         ] {
             fs::write(directory.path().join(name), canonical(&value)).unwrap();
         }
+        // Trust custody is part of the input contract, independent of the
+        // runner's umask. The dedicated custody test still plants an unsafe mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                directory.path().join("trust.json"),
+                fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+        }
         Self {
             directory,
             expectation_digest: digest(&expectation_bytes),
@@ -390,4 +401,116 @@ fn journal_cli_preserves_trust_custody_and_rejects_symlink_input() {
 
     fs::set_permissions(inputs.path("trust.json"), fs::Permissions::from_mode(0o666)).unwrap();
     assert_refusal(&inputs.args(true), 7, "FQUARRY-REF-301");
+}
+
+fn authorized_resource_inputs(limit: &str) -> (Inputs, String) {
+    let (plain, pin) = Inputs::resources("60");
+    let resources = fs::read(plain.path("resources.json")).unwrap();
+    let world = json!({"Sim":["run:cli","world:cli"]});
+    let terms = |ceiling: &str| {
+        json!({
+            "permissions":["Reserve","ReadReceipt"],
+            "classes":["Dispatch"],"clocks":["Event"],
+            "scopes":[{"asset":"stockpile:cli","support":"support:cli"}],
+            "purpose":"deliver","validity":{"start":"0","end":"1000"},
+            "limits":{"stock":ceiling},
+        })
+    };
+    let semantics = canonical(&json!({
+        "schema":"fquarry.authorized-reservation.v1",
+        "resource":{"schema":"fquarry.reservation-request.v1","configuration":pin,
+            "event":"lease:cli","at":"100","operation":{"Reserve":{"amounts":{"stock":"60"}}}},
+        "charter":{"id":"charter:cli","root_mandate":"mandate:cli",
+            "accountable":"owner:cli","company":"synthetic-company","world":world,
+            "epoch":"1","baseline":"baseline:cli","objective":"objective:cli",
+            "escalation":"escalation:cli","terms":terms("80")},
+        "path":[{"id":"mandate:cli","charter":"charter:cli","parent":null,
+            "issuer":"owner:cli","holder":"operator:cli","workload":"dispatch-work",
+            "world":world,"revocation_epoch":"1","terms":terms(limit)}],
+        "actor":{"actor":"operator:cli","workload":"dispatch-work","purpose":"deliver",
+            "class":"Dispatch","clock":"Event","basis":{"evidence_cut":"cut:cli",
+                "read_versions":{"reservation-configuration":pin},"rule_epoch":"1",
+                "hold_epoch":"1","plan":null,"receipt":null}},
+    }));
+    let inputs = Inputs::with_semantics(std::str::from_utf8(&semantics).unwrap());
+    fs::write(inputs.path("resources.json"), resources).unwrap();
+    (inputs, pin)
+}
+
+#[test]
+fn journal_cli_reconstructs_recorded_authority_and_keeps_legacy_resource_output() {
+    let (inputs, pin) = authorized_resource_inputs("80");
+    let names = [
+        "bundle.json",
+        "expect.json",
+        "trust.json",
+        "checkpoint.json",
+        "resources.json",
+    ];
+    let before: Vec<_> = names
+        .iter()
+        .map(|name| fs::read(inputs.path(name)).unwrap())
+        .collect();
+    let mut args = inputs.resource_args(&pin);
+    args.push("--authority-history".into());
+    let (output, envelope) = run(&args);
+    assert_eq!(output.status.code(), Some(0), "{envelope}");
+    assert_eq!(envelope["data"]["gate_status"], "Pending");
+    assert_eq!(envelope["data"]["replay"]["aliases"], "1");
+    assert_eq!(
+        envelope["data"]["resources"]["balances"]["stock"]["reserved"],
+        "60"
+    );
+    let authority = &envelope["data"]["authority"];
+    assert_eq!(
+        authority["verification_scope"],
+        "RecordedGrantStructureAndExposure"
+    );
+    assert_eq!(authority["resources"], envelope["data"]["resources"]);
+    assert_eq!(authority["reservations"], "1");
+    let accounts = authority["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    for account in accounts {
+        assert_eq!(account["balances"]["stock"]["last_applied_ceiling"], "80");
+        assert_eq!(account["balances"]["stock"]["used"], "60");
+        assert_eq!(account["balances"]["stock"]["remaining"], "20");
+    }
+    for claim in [
+        "current_authority_checked",
+        "grant_authenticity_checked",
+        "holds_checked",
+        "source_reads_authenticated",
+    ] {
+        assert_eq!(authority[claim], false);
+    }
+    let after: Vec<_> = names
+        .iter()
+        .map(|name| fs::read(inputs.path(name)).unwrap())
+        .collect();
+    assert_eq!(before, after);
+    let (output, legacy) = run(&inputs.resource_args(&pin));
+    assert_eq!(output.status.code(), Some(0), "{legacy}");
+    assert!(legacy["data"].get("authority").is_none());
+    assert_eq!(legacy["data"]["resources"]["authority_checked"], false);
+}
+
+#[test]
+fn journal_cli_authority_mode_detects_a_grant_overrun_that_physical_resources_allow() {
+    let (inputs, pin) = authorized_resource_inputs("40");
+    let mut args = inputs.resource_args(&pin);
+    let (output, resource_only) = run(&args);
+    assert_eq!(output.status.code(), Some(0), "{resource_only}");
+    args.push("--authority-history".into());
+    assert_refusal(&args, 8, "FQUARRY-REF-232");
+}
+
+#[test]
+fn journal_cli_authority_mode_requires_resources_and_rejects_a_duplicate_switch() {
+    let (inputs, pin) = authorized_resource_inputs("80");
+    let mut missing = inputs.args(true);
+    missing.push("--authority-history".into());
+    assert_refusal(&missing, 2, "FQUARRY-REF-492");
+    let mut duplicate = inputs.resource_args(&pin);
+    duplicate.extend(["--authority-history".into(), "--authority-history".into()]);
+    assert_refusal(&duplicate, 2, "FQUARRY-REF-492");
 }

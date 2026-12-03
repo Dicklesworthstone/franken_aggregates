@@ -102,7 +102,7 @@ bounds, world/cut/build/class confusion, witness-key aliasing and strict input b
 ### Standalone journal command
 
 ```text
-fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX] [--json] BUNDLE
+fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX [--authority-history]] [--json] BUNDLE
 ```
 
 `--expect` supplies canonical `JournalReplayExpectation` bytes, including the complete
@@ -176,7 +176,7 @@ is the domain-separated configuration pin described above. Success adds the
 sealed resource report under `data.resources`; it preserves the nested journal
 status, synthetic flag, false claims and `gate_status = Pending`. Omitting the
 pair retains identity/coverage-only replay. The producer's
-`ledger replay --export-bundle` resource export can provide the canonical
+`ledger replay` query's `export` binding can provide the canonical
 configuration bytes, while the caller must still select the expected digest
 outside the reporter's control.
 
@@ -188,3 +188,67 @@ corrections, arithmetic overflow, stale chronology, altered scope/units/openings
 and malformed refused proposals. Additional controls cover aliases after
 discharge, zero-effect refusals, authorized resource-only projection, exact wire
 shapes, empty journals and terminal/roster failures.
+
+
+### Independent recorded authority and exposure (BD-009)
+
+`authority_replay::verify_authority_replay` extends the same single verified
+journal traversal with strict historical grant validation and cumulative exposure
+accounting. Its arguments match `verify_resource_replay`; the existing resource
+configuration and independent digest pin remain mandatory. It links no producer,
+core, ledger or runtime authority evaluator. The sealed report nests the unchanged
+resource report, so journal coverage, exact terminal, witness and chronology checks
+must all finish before any result is returned.
+
+The checker requires the supported `fquarry.authorized-reservation.v1` envelope.
+Every record, including aliases and refusals, has a strictly decoded charter,
+bounded mandate path and actor basis. Typed sets must have the producer wire
+ordering without duplicates; exact counters remain decimal strings. Recorded
+identifiers, scope/world references, intervals, complete resource-axis ceilings
+and the actor's evidence cut/configuration read are checked. Refused proposals
+need not be grant-feasible and do not create exposure accounts. Aliases retain
+their original effect and never re-admit a request against later grant state.
+
+For successful originals, the recorded company and Sim run/world must match.
+The checker verifies the charter's named root, parent links, unique path IDs,
+issuer-to-holder chain, leaf actor/workload, operation permission, purpose,
+half-open validity and exact asset/support pair. Each child must narrow every
+parent dimension and ceiling. Action class and clock must be a supported pair:
+Dispatch with Event/Hour, Plant with Hour/Week, or Commercial with Day/Quarter/Year.
+Development and Franchise requests remain unsupported because their distinct
+nonce/signature consumers are outside this historical slice.
+
+A successful reservation charges its charter and every mandate in the path.
+Sibling grants therefore share their ancestor's cumulative ceiling even when
+physical resources remain available. Fulfilments and corrections do not charge
+again. Successors must retain the original typed account lineage; a release
+refunds that lineage before comparison with its newly recorded ceilings, matching
+the historical grant transition. Charter and mandate accounts remain distinct
+even when their textual IDs match. Checked arithmetic and fixed bounds limit
+replay to 4,096 accounts, 4,096 retained reservation lineages, 32 mandates per
+request and 64 resource axes, within the existing journal byte/frame budget.
+
+Each account reports `last_applied_ceiling`, `used` and `remaining` per axis.
+The ceiling is from the latest successful recorded request touching that account;
+it is not a claim about a current grant. The report uses
+`verification_scope = RecordedGrantStructureAndExposure` and explicitly retains
+`current_authority_checked = grant_authenticity_checked = holds_checked =
+source_reads_authenticated = false`. The external expectation pin freezes the
+recorded grants but does not authenticate their issuance. No live revocation,
+current hold state, source-read truth, measured opening or execution authority is
+established, and no gate is closed.
+
+The standalone journal command opts into this check with `--authority-history`
+and the existing `--resources FILE --resources-digest HEX` pair. The switch is
+rejected without the pair or when repeated. Success retains `data.replay` and
+`data.resources` and adds the sealed `data.authority` report. Legacy invocations
+keep their output contract. Synthetic provenance and `gate_status = Pending`
+remain unchanged.
+
+The independently assembled tests cover lifecycle prefixes, aliases after
+discharge, refused requests without effects, shared sibling ceilings, individual
+axis limits, wrong-lineage release, parent attenuation, actor/root/issuer/world
+mismatches, class/clock and scope-pair constraints, half-open time, strict refused
+metadata, same-text typed accounts and release under a decreased ceiling.
+Compiled-binary controls cover the positive mode, a physically feasible grant
+overrun, legacy output, resource-pair requirements and duplicate switches.

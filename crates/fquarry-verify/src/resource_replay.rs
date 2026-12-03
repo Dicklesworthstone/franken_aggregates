@@ -184,6 +184,28 @@ pub fn verify_resource_replay(
     configuration: &ResourceConfiguration,
     expected_configuration_digest: &WireDigest,
 ) -> Result<ResourceReplayReport, JournalReplayError> {
+    verify_resource_replay_with_checks(
+        raw_bundle,
+        expected,
+        trust,
+        checkpoint,
+        configuration,
+        expected_configuration_digest,
+        |_| Ok(()),
+    )
+}
+
+/// Additional independent projections share one framing/resource traversal and
+/// cannot release a report before the terminal and witness checks finish.
+pub(crate) fn verify_resource_replay_with_checks(
+    raw_bundle: &[u8],
+    expected: &JournalReplayExpectation,
+    trust: &TrustRoot,
+    checkpoint: Option<&WitnessCheckpoint>,
+    configuration: &ResourceConfiguration,
+    expected_configuration_digest: &WireDigest,
+    mut check_record: impl FnMut(ReplayRecordView<'_>) -> Result<(), JournalReplayError>,
+) -> Result<ResourceReplayReport, JournalReplayError> {
     let digest = configuration.digest()?;
     if &digest != expected_configuration_digest {
         return Err(JournalReplayError::Coverage(
@@ -200,16 +222,17 @@ pub fn verify_resource_replay(
     }
     let mut reconstruction = Reconstruction::new(configuration, &digest);
     let journal = verify_with_record_checks(raw_bundle, expected, trust, checkpoint, |record| {
-        reconstruction.observe(record)
+        reconstruction.observe(record)?;
+        check_record(record)
     })?;
     reconstruction.finish(journal)
 }
 
-type Amounts = BTreeMap<String, ExactU128>;
+pub(crate) type Amounts = BTreeMap<String, ExactU128>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-enum Operation {
+pub(crate) enum Operation {
     Reserve { amounts: Amounts },
     Fulfil { amounts: Amounts },
     Correct { ticket: String, amounts: Amounts },
@@ -237,12 +260,12 @@ impl Operation {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Command {
+pub(crate) struct Command {
     schema: String,
     configuration: WireDigest,
     event: String,
-    at: PosixNanos,
-    operation: Operation,
+    pub(crate) at: PosixNanos,
+    pub(crate) operation: Operation,
 }
 
 /// Authority fields remain bounded opaque canonical evidence. Their existence

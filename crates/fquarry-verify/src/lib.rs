@@ -15,6 +15,7 @@
 //!   `GateVerdict::Pass(VerifiedPassProof)`; producer checks remain `PassSelfVerified`
 //!   (INV-VERIFY-1, ADJ-R1-3).
 
+pub mod authority_replay;
 pub mod gates;
 pub mod journal_replay;
 pub mod known_answers;

@@ -854,14 +854,14 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-03/BD-009"
 proof = "GATE-AUTH-04"
-summary = "Check journal history and optional independently pinned resource arithmetic."
+summary = "Check journal history, pinned resource arithmetic and optional recorded authority exposure."
 binary = "fquarry-verify"
 worlds = ["Sim", "Replay"]
 handler_available = true
 effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.journal-replay.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--help"]
+flags = ["--json", "--authority-history", "--help"]
 options = [{ name = "trust", value_name = "ROOT", required = true }, { name = "expect", value_name = "FILE", required = true }, { name = "expect-digest", value_name = "HEX", required = true }, { name = "checkpoint", value_name = "FILE", required = false }, { name = "resources", value_name = "FILE", required = false }, { name = "resources-digest", value_name = "HEX", required = false }]
 positionals = { name = "bundle", minimum = 1, maximum = 1 }
 aliases = []

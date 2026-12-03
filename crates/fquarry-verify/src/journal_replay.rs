@@ -309,7 +309,9 @@ pub fn verify_journal_replay(
 /// Crate-private resource reconstruction observes validated identity and bytes.
 /// Observations are tentative until terminal and witness checks also succeed;
 /// the resource consumer keeps all reconstruction state private until then.
+#[derive(Clone, Copy)]
 pub(crate) struct ReplayRecordView<'a> {
+    pub occurrence: &'a str,
     pub effect: &'a str,
     pub transition: &'a str,
     pub phase: Phase,
@@ -496,6 +498,7 @@ pub(crate) fn verify_with_record_checks(
             }
         }
         check_record(ReplayRecordView {
+            occurrence: &identity.occurrence,
             effect: &identity.effect,
             transition: &identity.transition,
             phase: identity.phase,

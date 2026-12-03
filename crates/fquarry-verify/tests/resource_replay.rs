@@ -1,6 +1,9 @@
 //! Independent protocol and hand-calculated resource controls, with no producer
 //! reducer, ledger decoder or candidate-generated expected balance.
 
+use fquarry_verify::authority_replay::{
+    AuthorityAccount, AuthorityReplayReport, verify_authority_replay,
+};
 use fquarry_verify::gates::bundle::PrincipalId;
 use fquarry_verify::gates::trust_root::{TRUST_ROOT_SCHEMA_V1, TrustRoot};
 use fquarry_verify::journal_replay::{
@@ -872,4 +875,540 @@ fn resource_report_cannot_escape_failed_terminal_or_occurrence_coverage() {
     let mut fixture = Fixture::new(&config, &events);
     fixture.expected.roster.occurrences.remove(2);
     assert_eq!(fixture.verify().unwrap_err().code(), "FQUARRY-REF-233");
+}
+
+// Independent recorded-authority controls share only the protocol fixture above.
+fn authority_terms(stock: u128) -> Value {
+    json!({"permissions":["Reserve","Fulfil","Correct","Release","ReadReceipt"],
+        "classes":["Dispatch"],"clocks":["Event"],
+        "scopes":[{"asset":"pile:one","support":"survey:one"}],"purpose":"deliver",
+        "validity":{"start":"0","end":"1000"},
+        "limits":{"stock":stock.to_string(),"slots":"80","headroom":"12"}})
+}
+
+fn with_authority(mut event: Event, leaf: &str) -> Event {
+    let pin = event.semantics["configuration"].clone();
+    let world = json!({"Sim":["run:resources","world:resources"]});
+    event.semantics = json!({"schema":"fquarry.authorized-reservation.v1",
+        "resource":event.semantics,
+        "charter":{"id":"charter:one","root_mandate":"mandate:root","accountable":"owner:one",
+            "company":"synthetic-company","world":world,"epoch":"1","baseline":"baseline:one",
+            "objective":"objective:one","escalation":"escalation:one","terms":authority_terms(80)},
+        "path":[
+            {"id":"mandate:root","charter":"charter:one","parent":null,"issuer":"owner:one",
+             "holder":"manager:one","workload":"manager-work","world":world,"revocation_epoch":"1",
+             "terms":authority_terms(80)},
+            {"id":leaf,"charter":"charter:one","parent":"mandate:root","issuer":"manager:one",
+             "holder":"operator:one","workload":"dispatch-work","world":world,"revocation_epoch":"1",
+             "terms":authority_terms(60)}],
+        "actor":{"actor":"operator:one","workload":"dispatch-work","purpose":"deliver",
+            "class":"Dispatch","clock":"Event","basis":{"evidence_cut":"cut:resources",
+                "read_versions":{"reservation-configuration":pin},"rule_epoch":"1",
+                "hold_epoch":"1","plan":null,"receipt":null}}});
+    event
+}
+
+fn authority_lifecycle(pin: &WireDigest) -> Vec<Event> {
+    lifecycle(pin)
+        .into_iter()
+        .map(|event| with_authority(event, "mandate:leaf"))
+        .collect()
+}
+
+impl Fixture {
+    fn verify_authority(&self) -> Result<AuthorityReplayReport, JournalReplayError> {
+        verify_authority_replay(
+            &canonical(&self.bundle),
+            &self.expected,
+            &self.trust,
+            None,
+            &self.configuration,
+            &self.pin,
+        )
+    }
+
+    fn assert_authority_refusal(&self, code: &str) {
+        // The physical reconstruction and complete journal are valid. The added
+        // historical grant/exposure boundary must detect this planted defect.
+        self.verify().unwrap();
+        assert_eq!(self.verify_authority().unwrap_err().code(), code);
+    }
+}
+
+fn authority_stock(
+    report: &AuthorityReplayReport,
+    account: AuthorityAccount,
+) -> (u128, u128, u128) {
+    let entry = report
+        .accounts()
+        .iter()
+        .find(|entry| entry.account == account)
+        .unwrap();
+    let balance = &entry.balances["stock"];
+    (
+        balance.last_applied_ceiling.value(),
+        balance.used.value(),
+        balance.remaining.value(),
+    )
+}
+
+#[test]
+fn authority_history_reconstructs_each_lifecycle_prefix_without_recharging_tickets() {
+    let config = configuration();
+    let events = authority_lifecycle(&configuration_pin(&config));
+    for end in 1..=events.len() {
+        let report = Fixture::new(&config, &events[..end])
+            .verify_authority()
+            .unwrap();
+        let used = if end == 5 { 55 } else { 60 };
+        assert_eq!(
+            authority_stock(&report, AuthorityAccount::Charter("charter:one".into())),
+            (80, used, 80 - used)
+        );
+        assert_eq!(
+            authority_stock(&report, AuthorityAccount::Mandate("mandate:root".into())),
+            (80, used, 80 - used)
+        );
+        assert_eq!(
+            authority_stock(&report, AuthorityAccount::Mandate("mandate:leaf".into())),
+            (60, used, 60 - used)
+        );
+        assert_eq!(report.reservations(), 1);
+        assert_eq!(report.accounts().len(), 3);
+        let wire = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            wire["verification_scope"],
+            "RecordedGrantStructureAndExposure"
+        );
+        for flag in [
+            "current_authority_checked",
+            "grant_authenticity_checked",
+            "holds_checked",
+            "source_reads_authenticated",
+        ] {
+            assert_eq!(wire[flag], false);
+        }
+    }
+    let report = Fixture::new(&config, &events).verify_authority().unwrap();
+    assert_eq!(balances(report.resources(), "stock"), (45, 0, 45));
+    assert_eq!(report.resources().tickets(), 2);
+}
+
+#[test]
+fn authority_aliases_and_refusals_do_not_charge_or_refund_ancestors() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let mut events = authority_lifecycle(&pin);
+    let mut alias = events[3].clone();
+    alias.occurrence = "authority:correction-alias".into();
+    alias.alias = Some(3);
+    events.push(alias);
+    let mut denied = with_authority(
+        event(
+            &pin,
+            "shipment:two",
+            "reserve:two",
+            "Reserve",
+            None,
+            60,
+            [50, 0, 0],
+            None,
+        ),
+        "mandate:second",
+    );
+    denied.disposition = "Refused";
+    denied.occurrence = "authority:too-large".into();
+    events.push(denied);
+    events.push(with_authority(
+        event(
+            &pin,
+            "shipment:two",
+            "reserve:two",
+            "Reserve",
+            None,
+            70,
+            [25, 0, 0],
+            None,
+        ),
+        "mandate:second",
+    ));
+    let report = Fixture::new(&config, &events).verify_authority().unwrap();
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Charter("charter:one".into())),
+        (80, 80, 0)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("mandate:leaf".into())),
+        (60, 55, 5)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("mandate:second".into())),
+        (60, 25, 35)
+    );
+    assert_eq!(report.accounts().len(), 4);
+    assert_eq!(report.resources().journal().aliases(), 1);
+    assert_eq!(balances(report.resources(), "stock"), (45, 25, 20));
+}
+
+#[test]
+fn physically_feasible_sibling_reservations_share_the_same_ancestor_ceiling() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let first = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "reserve:one",
+            "Reserve",
+            None,
+            10,
+            [60, 0, 0],
+            None,
+        ),
+        "mandate:first",
+    );
+    let second = with_authority(
+        event(
+            &pin,
+            "shipment:two",
+            "reserve:two",
+            "Reserve",
+            None,
+            20,
+            [20, 0, 0],
+            None,
+        ),
+        "mandate:second",
+    );
+    let mut events = vec![first, second];
+    let report = Fixture::new(&config, &events).verify_authority().unwrap();
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Charter("charter:one".into())),
+        (80, 80, 0)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("mandate:first".into())),
+        (60, 60, 0)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("mandate:second".into())),
+        (60, 20, 40)
+    );
+    events[1].semantics["resource"]["operation"]["Reserve"]["amounts"]["stock"] = json!("30");
+    Fixture::new(&config, &events).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn an_individual_grant_ceiling_can_bind_before_any_physical_resource_is_exhausted() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let over_stock = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "reserve:one",
+            "Reserve",
+            None,
+            10,
+            [61, 0, 0],
+            None,
+        ),
+        "mandate:leaf",
+    );
+    Fixture::new(&config, &[over_stock]).assert_authority_refusal("FQUARRY-REF-232");
+    let mut over_slots = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "reserve:one",
+            "Reserve",
+            None,
+            10,
+            [0, 41, 0],
+            None,
+        ),
+        "mandate:leaf",
+    );
+    over_slots.semantics["path"][1]["terms"]["limits"]["slots"] = json!("40");
+    Fixture::new(&config, &[over_slots]).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn a_successor_cannot_refund_a_different_authority_lineage() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let first = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "reserve:one",
+            "Reserve",
+            None,
+            10,
+            [60, 0, 0],
+            None,
+        ),
+        "mandate:first",
+    );
+    let release = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "release:one",
+            "Release",
+            Some("reserve:one"),
+            20,
+            [10, 0, 0],
+            None,
+        ),
+        "mandate:second",
+    );
+    Fixture::new(&config, &[first, release]).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn child_grants_cannot_widen_any_parent_dimension_even_when_stock_fits() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let original = authority_lifecycle(&pin).remove(0);
+    let changes = [
+        ("/path/1/terms/limits/stock", json!("81")),
+        ("/path/1/terms/validity/start", json!("-1")),
+        ("/path/1/terms/validity/end", json!("1001")),
+        ("/path/1/terms/classes", json!(["Dispatch", "Plant"])),
+        ("/path/1/terms/clocks", json!(["Event", "Hour"])),
+        ("/path/1/terms/purpose", json!("another-purpose")),
+        (
+            "/path/1/terms/scopes",
+            json!([
+            {"asset":"pile:one","support":"survey:one"},
+            {"asset":"pile:two","support":"survey:one"}]),
+        ),
+        (
+            "/path/0/terms/permissions",
+            json!(["Reserve", "Fulfil", "Release", "ReadReceipt"]),
+        ),
+    ];
+    for (path, value) in changes {
+        let mut changed = original.clone();
+        *changed.semantics.pointer_mut(path).unwrap() = value;
+        Fixture::new(&config, &[changed]).assert_authority_refusal("FQUARRY-REF-232");
+    }
+}
+
+#[test]
+fn authority_history_checks_root_parent_issuer_holder_workload_and_sim_identity() {
+    let config = configuration();
+    let original = authority_lifecycle(&configuration_pin(&config)).remove(0);
+    let changes = [
+        ("/charter/root_mandate", json!("other-root")),
+        ("/charter/company", json!("other-company")),
+        (
+            "/charter/world",
+            json!({"Sim":["other-run","world:resources"]}),
+        ),
+        ("/path/1/parent", json!("other-parent")),
+        ("/path/1/issuer", json!("other-issuer")),
+        ("/path/1/holder", json!("other-holder")),
+        ("/path/1/workload", json!("other-workload")),
+        ("/path/1/charter", json!("other-charter")),
+        (
+            "/path/1/world",
+            json!({"Sim":["run:resources","other-world"]}),
+        ),
+        ("/actor/purpose", json!("other-purpose")),
+    ];
+    for (path, value) in changes {
+        let mut changed = original.clone();
+        *changed.semantics.pointer_mut(path).unwrap() = value;
+        Fixture::new(&config, &[changed]).assert_authority_refusal("FQUARRY-REF-232");
+    }
+    let mut duplicate = original;
+    duplicate.semantics["path"][1] = duplicate.semantics["path"][0].clone();
+    Fixture::new(&config, &[duplicate]).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn authority_scopes_are_pairs_and_class_clock_admission_is_not_a_cartesian_product() {
+    let config = configuration();
+    let original = authority_lifecycle(&configuration_pin(&config)).remove(0);
+    for (class, clock) in [
+        ("Dispatch", "Event"),
+        ("Dispatch", "Hour"),
+        ("Plant", "Hour"),
+        ("Plant", "Week"),
+        ("Commercial", "Day"),
+        ("Commercial", "Quarter"),
+        ("Commercial", "Year"),
+    ] {
+        let mut event = original.clone();
+        event.semantics["actor"]["class"] = json!(class);
+        event.semantics["actor"]["clock"] = json!(clock);
+        for path in ["/charter/terms", "/path/0/terms", "/path/1/terms"] {
+            let terms = event.semantics.pointer_mut(path).unwrap();
+            terms["classes"] = json!([class]);
+            terms["clocks"] = json!([clock]);
+        }
+        Fixture::new(&config, &[event]).verify_authority().unwrap();
+    }
+    let mut cross_clock = original.clone();
+    cross_clock.semantics["actor"]["class"] = json!("Commercial");
+    cross_clock.semantics["actor"]["clock"] = json!("Hour");
+    for path in ["/charter/terms", "/path/0/terms", "/path/1/terms"] {
+        let terms = cross_clock.semantics.pointer_mut(path).unwrap();
+        terms["classes"] = json!(["Dispatch", "Commercial"]);
+        terms["clocks"] = json!(["Event", "Hour"]);
+    }
+    Fixture::new(&config, &[cross_clock]).assert_authority_refusal("FQUARRY-REF-232");
+    let mut cross_scope = original;
+    for path in ["/charter/terms", "/path/0/terms", "/path/1/terms"] {
+        cross_scope.semantics.pointer_mut(path).unwrap()["scopes"] = json!([
+            {"asset":"pile:one","support":"survey:other"},
+            {"asset":"pile:other","support":"survey:one"}]);
+    }
+    Fixture::new(&config, &[cross_scope]).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn grants_require_the_operation_permission_and_half_open_effective_time() {
+    let config = configuration();
+    let original = authority_lifecycle(&configuration_pin(&config)).remove(0);
+    for (field, value) in [
+        ("permissions", json!(["Fulfil", "ReadReceipt"])),
+        ("validity", json!({"start":"0","end":"10"})),
+        ("validity", json!({"start":"11","end":"1000"})),
+    ] {
+        let mut event = original.clone();
+        for path in ["/charter/terms", "/path/0/terms", "/path/1/terms"] {
+            event.semantics.pointer_mut(path).unwrap()[field] = value.clone();
+        }
+        Fixture::new(&config, &[event]).assert_authority_refusal("FQUARRY-REF-232");
+    }
+}
+
+#[test]
+fn authority_metadata_remains_strict_on_refusals_without_requiring_their_admission() {
+    let config = configuration();
+    let mut original = authority_lifecycle(&configuration_pin(&config)).remove(0);
+    original.disposition = "Refused";
+    for (path, value, code) in [
+        (
+            "/actor/basis/evidence_cut",
+            json!("another-cut"),
+            "FQUARRY-REF-233",
+        ),
+        (
+            "/actor/basis/read_versions/reservation-configuration",
+            json!("f".repeat(64)),
+            "FQUARRY-REF-233",
+        ),
+        ("/actor/actor", json!("operator:*"), "FQUARRY-REF-491"),
+        ("/path/1/terms/limits/stock", json!(60), "FQUARRY-REF-491"),
+        (
+            "/path/1/terms/permissions",
+            json!([
+                "Reserve",
+                "Reserve",
+                "Fulfil",
+                "Correct",
+                "Release",
+                "ReadReceipt"
+            ]),
+            "FQUARRY-REF-491",
+        ),
+    ] {
+        let mut changed = original.clone();
+        *changed.semantics.pointer_mut(path).unwrap() = value;
+        Fixture::new(&config, &[changed]).assert_authority_refusal(code);
+    }
+    let mut wildcard_occurrence = original.clone();
+    wildcard_occurrence.occurrence = "attempt:*".into();
+    Fixture::new(&config, &[wildcard_occurrence]).assert_authority_refusal("FQUARRY-REF-491");
+    let mut refused_infeasible_grant = original;
+    refused_infeasible_grant.semantics["path"][1]["terms"]["limits"]["stock"] = json!("81");
+    let report = Fixture::new(&config, &[refused_infeasible_grant])
+        .verify_authority()
+        .unwrap();
+    assert!(report.accounts().is_empty());
+    assert_eq!(report.reservations(), 0);
+    assert_eq!(balances(report.resources(), "stock"), (100, 0, 100));
+}
+
+#[test]
+fn same_textual_charter_and_mandate_ids_remain_distinct_exposure_accounts() {
+    let config = configuration();
+    let mut event = authority_lifecycle(&configuration_pin(&config)).remove(0);
+    event.semantics["charter"]["id"] = json!("account:shared");
+    event.semantics["charter"]["root_mandate"] = json!("account:shared");
+    event.semantics["path"][0]["id"] = json!("account:shared");
+    event.semantics["path"][0]["charter"] = json!("account:shared");
+    event.semantics["path"][1]["charter"] = json!("account:shared");
+    event.semantics["path"][1]["parent"] = json!("account:shared");
+    let report = Fixture::new(&config, &[event]).verify_authority().unwrap();
+    assert_eq!(report.accounts().len(), 3);
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Charter("account:shared".into())),
+        (80, 60, 20)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("account:shared".into())),
+        (80, 60, 20)
+    );
+}
+
+#[test]
+fn release_is_credited_before_comparing_a_decreased_recorded_ceiling() {
+    let config = configuration();
+    let pin = configuration_pin(&config);
+    let original = authority_lifecycle(&pin).remove(0);
+    let mut release = with_authority(
+        event(
+            &pin,
+            "shipment:one",
+            "release:one",
+            "Release",
+            Some("reserve:one"),
+            20,
+            [10, 0, 0],
+            None,
+        ),
+        "mandate:leaf",
+    );
+    for path in [
+        "/charter/terms/limits/stock",
+        "/path/0/terms/limits/stock",
+        "/path/1/terms/limits/stock",
+    ] {
+        *release.semantics.pointer_mut(path).unwrap() = json!("50");
+    }
+    let mut events = vec![original, release];
+    let report = Fixture::new(&config, &events).verify_authority().unwrap();
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Charter("charter:one".into())),
+        (50, 50, 0)
+    );
+    assert_eq!(
+        authority_stock(&report, AuthorityAccount::Mandate("mandate:leaf".into())),
+        (50, 50, 0)
+    );
+    events[1].semantics["resource"]["operation"]["Release"]["amounts"]["stock"] = json!("9");
+    Fixture::new(&config, &events).assert_authority_refusal("FQUARRY-REF-232");
+}
+
+#[test]
+fn historical_authority_report_requires_full_terminal_and_does_not_admit_reserved_classes() {
+    let config = configuration();
+    let events = authority_lifecycle(&configuration_pin(&config));
+    let mut fixture = Fixture::new(&config, &events);
+    fixture.expected.terminal.as_mut().unwrap().head = digest(b"unseen-authority-terminal");
+    assert_eq!(
+        fixture.verify_authority().unwrap_err().code(),
+        "FQUARRY-REF-233"
+    );
+    let mut reserved = events[0].clone();
+    reserved.semantics["actor"]["class"] = json!("Development");
+    Fixture::new(&config, &[reserved]).assert_authority_refusal("FQUARRY-REF-233");
+    let empty = Fixture::new(&config, &[]).verify_authority().unwrap();
+    assert!(empty.accounts().is_empty());
+    assert_eq!(empty.reservations(), 0);
 }

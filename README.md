@@ -86,7 +86,26 @@ newline. The independent checker reconstructs
 physical, reserved and free quantities from original reservations, current fulfilment tickets,
 linked corrections and releases. Aliases and recorded refusals do not debit resources. The result
 checks resource arithmetic; current authority, holds and the measurement of openings remain outside
-that claim. Neither mode issues a milestone gate `Pass`. See the
+that claim. For authorized-reservation journals, also check the recorded grant structure and
+shared ancestor exposure:
+
+~~~bash
+fquarry-verify journal --trust verifier-root.json --expect expected.json \
+  --expect-digest "$EXPECTED_DIGEST" --checkpoint checkpoint.json \
+  --resources resources.json --resources-digest "$CONFIGURATION_DIGEST" \
+  --authority-history --json replay.json
+~~~
+
+This mode checks recorded charter/mandate lineage, attenuation, effective scope and time, actor
+bindings, and cumulative resource exposure for every ancestor. For example, two sibling reservations
+of 60 and 30 can fit physical stock of 100 while exceeding a shared charter ceiling of 80. Fulfilment
+and corrections do not recharge that exposure; explicit releases credit the original lineage, and
+retry aliases leave it unchanged. Plain reservation journals lack the required grant records.
+
+The `data.authority` report is scoped to `RecordedGrantStructureAndExposure`. Its ceilings are those
+last applied in successful recorded transitions; it does not authenticate grant issuance, current
+authority, revocation/hold history or source reads. The existing resource report retains its own
+arithmetic-only scope. None of these modes issues a milestone gate `Pass`. See the
 [verifier contract](crates/fquarry-verify/CONTRACT.md) for the trust and replay boundaries.
 
 ## Why aggregates

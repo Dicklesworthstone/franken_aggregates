@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
+use fquarry_verify::authority_replay::verify_authority_replay;
 use fquarry_verify::gates::trust_root::{TrustRoot, TrustRootLoadError, load_trust_root};
 use fquarry_verify::gates::verdict::build_operational_error_envelope;
 use fquarry_verify::journal_replay::{
@@ -23,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::{build_digest, emit_json_and_exit};
 
-pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX] [--json] BUNDLE";
+pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX [--authority-history]] [--json] BUNDLE";
 
 struct Args {
     trust: PathBuf,
@@ -31,6 +32,7 @@ struct Args {
     expectation_digest: WireDigest,
     checkpoint: Option<PathBuf>,
     resources: Option<(PathBuf, WireDigest)>,
+    authority_history: bool,
     bundle: PathBuf,
 }
 
@@ -68,6 +70,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
     let mut options = BTreeMap::new();
     let mut bundle = None;
     let mut json_seen = false;
+    let mut authority_history = false;
     let mut index = 0;
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
@@ -81,6 +84,15 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
                     return Err(Failure::usage("journal option may be supplied only once"));
                 }
                 index += 2;
+            }
+            "--authority-history" => {
+                if authority_history {
+                    return Err(Failure::usage(
+                        "--authority-history may be supplied only once",
+                    ));
+                }
+                authority_history = true;
+                index += 1;
             }
             "--json" => {
                 if json_seen {
@@ -121,6 +133,11 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
             ));
         }
     };
+    if authority_history && resources.is_none() {
+        return Err(Failure::usage(
+            "--authority-history requires --resources and --resources-digest",
+        ));
+    }
     Ok(Args {
         trust: PathBuf::from(required("--trust")?),
         expectation: PathBuf::from(required("--expect")?),
@@ -129,6 +146,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         })?,
         checkpoint: options.get("--checkpoint").map(PathBuf::from),
         resources,
+        authority_history,
         bundle: bundle.ok_or_else(|| Failure::usage(USAGE))?,
     })
 }
@@ -213,6 +231,25 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
     if let Some((path, configuration_digest)) = args.resources {
         let configuration = decode_resource_configuration(&bounded_input(&path)?)
             .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+        if args.authority_history {
+            let report = verify_authority_replay(
+                &bundle,
+                &expected,
+                &trust,
+                checkpoint.as_ref(),
+                &configuration,
+                &configuration_digest,
+            )
+            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+            return Ok(render(
+                &expected,
+                &trust,
+                &args.expectation_digest,
+                report.resources().journal(),
+                Some(json!(report.resources())),
+                Some(json!(report)),
+            ));
+        }
         let report = verify_resource_replay(
             &bundle,
             &expected,
@@ -228,6 +265,7 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
             &args.expectation_digest,
             report.journal(),
             Some(json!(report)),
+            None,
         ))
     } else {
         let report = verify_journal_replay(&bundle, &expected, &trust, checkpoint.as_ref())
@@ -237,6 +275,7 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
             &trust,
             &args.expectation_digest,
             &report,
+            None,
             None,
         ))
     }
@@ -248,6 +287,7 @@ fn render(
     expectation_digest: &WireDigest,
     report: &JournalReplayReport,
     resources: Option<Value>,
+    authority: Option<Value>,
 ) -> Envelope<Value> {
     let as_of = EvidenceCutView {
         cut_id: Some(expected.context.cut.clone()),
@@ -264,6 +304,9 @@ fn render(
         "provisioning":"CallerSuppliedExternalPinAndVerifierOwnedTrustRoot","gate_status":"Pending"});
     if let Some(resources) = resources {
         data["resources"] = resources;
+    }
+    if let Some(authority) = authority {
+        data["authority"] = authority;
     }
     Envelope {
         schema: ENVELOPE_SCHEMA_V1.into(),
