@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
@@ -225,8 +225,11 @@ impl FrozenMilestoneRoster {
         }
         // Canonical deterministic order by (registered_stage, gate).
         input_slots.sort_by(|a, b| a.registered_stage.cmp(&b.registered_stage));
-        let bytes = to_jcs_bytes(&(&milestone, &collector_output_stage, &input_slots), VERIFY_BUDGET)
-            .map_err(|e| e.message)?;
+        let bytes = to_jcs_bytes(
+            &(&milestone, &collector_output_stage, &input_slots),
+            VERIFY_BUDGET,
+        )
+        .map_err(|e| e.message)?;
         let roster_digest = blake3_wire_digest(&bytes);
         Ok(Self {
             milestone,
@@ -357,13 +360,6 @@ impl StageReceiptInput {
         )
         .map_err(|e| e.message)?;
         Ok(domain_prefixed(STAGE_RECEIPT_SIGN_DOMAIN, &jcs))
-    }
-
-    pub fn sign_in_place(&mut self, sk: &SigningKey) -> Result<(), String> {
-        let pre = self.signing_preimage()?;
-        let sig = sk.sign(&pre);
-        self.signature_hex = hex_encode(&sig.to_bytes());
-        Ok(())
     }
 }
 
@@ -496,7 +492,8 @@ pub struct CollectedStageRecord {
     pub outcome: CollectedStageOutcome,
 }
 
-/// Signed whole-milestone collection receipt emitted by `fquarry-verify collect` (§41.2, §46.3).
+/// Whole-milestone collection receipt emitted unsigned by `fquarry-verify collect` (§41.2, §46.3)
+/// and signed out-of-process by `xtask sign-collection-receipt` before `fquarry-verify assemble`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectionReceipt {
     pub schema: String,
@@ -544,7 +541,14 @@ impl CollectionReceipt {
         to_jcs_bytes(self, VERIFY_BUDGET).map_err(|e| e.message)
     }
 
+    pub fn is_signed(&self) -> bool {
+        !self.signature_hex.is_empty()
+    }
+
     pub fn verify_signature(&self, vk: &VerifyingKey) -> Result<(), String> {
+        if self.signature_hex.is_empty() {
+            return Err("collection receipt is unsigned (empty signature_hex)".to_owned());
+        }
         let sig_bytes = decode_fixed_hex::<64>(&self.signature_hex)?;
         let sig = Signature::from_bytes(&sig_bytes);
         let pre = self.signing_preimage()?;
@@ -566,15 +570,15 @@ pub struct CollectionFailure {
 
 /// Execute whole-milestone collection over a frozen roster (`GATE-VERIFY-01`, BD-068.01).
 ///
-/// Order of supplied `receipts` has zero effect on the emitted verdict or canonical receipt bytes.
-#[allow(clippy::too_many_arguments)]
+/// Emits an unsigned canonical `CollectionReceipt` (`signature_hex == ""`) so `fquarry-verify`
+/// never touches signing key material (AC 10). Order of supplied `receipts` has zero effect on
+/// the emitted verdict or canonical receipt bytes.
 pub fn collect_milestone(
     trust: &CollectionTrust,
     roster: &FrozenMilestoneRoster,
     build_cut_digest: &WireDigest,
     receipts: &[StageReceiptInput],
     bootstrap_logs: &BTreeMap<String, String>,
-    verifier_signing_key: &SigningKey,
 ) -> Result<CollectionReceipt, Box<CollectionFailure>> {
     let fail = |stage: &str, reason: String, repro: Vec<String>, ok: Vec<WireDigest>| {
         Box::new(CollectionFailure {
@@ -662,7 +666,10 @@ pub fn collect_milestone(
         let Some(jsonl) = bootstrap_logs.get(&spec.bead_id) else {
             return Err(fail(
                 &spec.bead_id,
-                format!("missing preregistered bootstrap smoke log for {}", spec.bead_id),
+                format!(
+                    "missing preregistered bootstrap smoke log for {}",
+                    spec.bead_id
+                ),
                 vec![spec.bead_id.clone()],
                 Vec::new(),
             ));
@@ -836,7 +843,10 @@ pub fn collect_milestone(
                 status: format!("{:?}", supplied[0].status),
             },
             StageTreatment::Capability => {
-                if supplied.iter().all(|r| r.status == InputReceiptStatus::Pass) {
+                if supplied
+                    .iter()
+                    .all(|r| r.status == InputReceiptStatus::Pass)
+                {
                     CollectedStageOutcome::Passed {
                         receipt_ids: verified_ids,
                         admitted_scope: slot.scope.clone(),
@@ -844,7 +854,10 @@ pub fn collect_milestone(
                 } else {
                     CollectedStageOutcome::WithheldCapability {
                         receipt_id: verified_ids.into_iter().next(),
-                        reason: format!("capability {} withheld ({:?})", slot.gate, supplied[0].status),
+                        reason: format!(
+                            "capability {} withheld ({:?})",
+                            slot.gate, supplied[0].status
+                        ),
                     }
                 }
             }
@@ -879,7 +892,7 @@ pub fn collect_milestone(
         ));
     }
 
-    let mut receipt = CollectionReceipt {
+    let receipt = CollectionReceipt {
         schema: COLLECTION_RECEIPT_SCHEMA_V1.into(),
         milestone: roster.milestone,
         verifier_principal: trust.verifier_principal.clone(),
@@ -890,11 +903,6 @@ pub fn collect_milestone(
         bootstrap_checks,
         signature_hex: String::new(),
     };
-    let pre = receipt
-        .signing_preimage()
-        .map_err(|e| fail("collection_receipt", e, Vec::new(), valid_unaffected.clone()))?;
-    let sig = verifier_signing_key.sign(&pre);
-    receipt.signature_hex = hex_encode(&sig.to_bytes());
     Ok(receipt)
 }
 
@@ -1256,7 +1264,10 @@ pub fn assemble_milestone_bundle(
             }
             other => {
                 return Err(fail(
-                    format!("exit stage {} has non-passing outcome {:?}", rec.gate, other),
+                    format!(
+                        "exit stage {} has non-passing outcome {:?}",
+                        rec.gate, other
+                    ),
                     vec![rec.registered_stage.clone()],
                 ));
             }
@@ -1357,9 +1368,19 @@ pub struct SyntheticTreeScopeVerdict {
 /// - Invariant under arbitrary permutations of `present_packages` and `control_ids`.
 /// - Any added unscheduled package, removed required package, or added `.github/workflows/`
 ///   path flips exit code to `8` (`FQUARRY-REF-534`).
-pub fn evaluate_synthetic_tree_scope(manifest: &SyntheticTreeManifest) -> SyntheticTreeScopeVerdict {
-    let required: BTreeSet<&str> = manifest.required_packages.iter().map(String::as_str).collect();
-    let present: BTreeSet<&str> = manifest.present_packages.iter().map(String::as_str).collect();
+pub fn evaluate_synthetic_tree_scope(
+    manifest: &SyntheticTreeManifest,
+) -> SyntheticTreeScopeVerdict {
+    let required: BTreeSet<&str> = manifest
+        .required_packages
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let present: BTreeSet<&str> = manifest
+        .present_packages
+        .iter()
+        .map(String::as_str)
+        .collect();
     let mut workflows: Vec<&str> = manifest.workflow_paths.iter().map(String::as_str).collect();
     workflows.sort_unstable();
     let mut controls: Vec<&str> = manifest.control_ids.iter().map(String::as_str).collect();
@@ -1404,16 +1425,15 @@ pub fn evaluate_synthetic_tree_scope(manifest: &SyntheticTreeManifest) -> Synthe
     }
 }
 
-/// Construct a deterministic test-key stand-in receipt for BD-067's D1 negative control
-/// (signed by a non-trust-root test key; MUST be rejected by any real verifier trust root!).
-pub fn make_test_key_standin_receipt(
+/// Construct an unsigned test-key stand-in receipt template for BD-067's D1 negative control
+/// (tests sign it out-of-band with a non-trust-root key; MUST be rejected by any real verifier trust root).
+pub fn make_unsigned_test_standin_receipt(
     stage_key: &WireDigest,
     gate: &str,
     scope: &str,
     build_cut_digest: &WireDigest,
-    test_signing_key: &SigningKey,
-) -> Result<StageReceiptInput, String> {
-    let mut r = StageReceiptInput {
+) -> StageReceiptInput {
+    StageReceiptInput {
         receipt_id: format!("standin-d1-{gate}"),
         registered_stage: stage_key.clone(),
         sub_roster: None,
@@ -1441,9 +1461,7 @@ pub fn make_test_key_standin_receipt(
         sealed_attestation_digest: None,
         narrow_fallback: None,
         signature_hex: String::new(),
-    };
-    r.sign_in_place(test_signing_key)?;
-    Ok(r)
+    }
 }
 
 fn domain_prefixed(domain: &str, payload: &[u8]) -> Vec<u8> {
@@ -1452,15 +1470,5 @@ fn domain_prefixed(domain: &str, payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(tag.len() as u64).to_be_bytes());
     out.extend_from_slice(tag);
     out.extend_from_slice(payload);
-    out
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
     out
 }

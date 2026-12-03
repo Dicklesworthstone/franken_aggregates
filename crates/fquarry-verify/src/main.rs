@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode as ProcessExitCode;
 
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
 use fquarry_verify::gates::bundle::VERIFY_BUDGET;
 use fquarry_verify::gates::collect::{
     BootstrapSmokeLogSpec, CollectionReceipt, CollectionTrust, DeliveredCapabilityReport,
@@ -89,9 +89,13 @@ fn parse_hex_32(hex: &str, label: &str) -> Result<[u8; 32], String> {
     Ok(bytes)
 }
 
+fn parse_verifying_key_hex(hex: &str, label: &str) -> Result<VerifyingKey, String> {
+    let bytes = parse_hex_32(hex, label)?;
+    VerifyingKey::from_bytes(&bytes).map_err(|e| format!("invalid Ed25519 {label}: {e}"))
+}
+
 fn parse_authority_key_hex(hex: &str) -> Result<VerifyingKey, String> {
-    let bytes = parse_hex_32(hex, "--authority-key")?;
-    VerifyingKey::from_bytes(&bytes).map_err(|e| format!("invalid Ed25519 --authority-key: {e}"))
+    parse_verifying_key_hex(hex, "--authority-key")
 }
 
 fn parse_and_run(args: &[String]) -> ProcessExitCode {
@@ -298,9 +302,10 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CollectCliInput {
     verifier_principal: String,
-    verifier_signing_key_hex: String,
+    verifier_public_key_hex: String,
     allowed_runner_hosts: Vec<String>,
     build_cut_digest: fquarry_wire::WireDigest,
     slots: Vec<MilestoneStageSlot>,
@@ -312,6 +317,7 @@ struct CollectCliInput {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AssembleCliInput {
     verifier_public_key_hex: String,
     scope_gate_receipt_cut: fquarry_wire::WireDigest,
@@ -333,7 +339,9 @@ fn parse_milestone_io_flags(
         match args[i].as_str() {
             "--milestone" => {
                 if milestone.is_some() {
-                    return Err(format!("flag `--milestone` may be specified only once in `{cmd}`"));
+                    return Err(format!(
+                        "flag `--milestone` may be specified only once in `{cmd}`"
+                    ));
                 }
                 let val = args
                     .get(i + 1)
@@ -343,7 +351,9 @@ fn parse_milestone_io_flags(
             }
             "--input" => {
                 if input.is_some() {
-                    return Err(format!("flag `--input` may be specified only once in `{cmd}`"));
+                    return Err(format!(
+                        "flag `--input` may be specified only once in `{cmd}`"
+                    ));
                 }
                 let val = args
                     .get(i + 1)
@@ -353,7 +363,9 @@ fn parse_milestone_io_flags(
             }
             "--out" => {
                 if out.is_some() {
-                    return Err(format!("flag `--out` may be specified only once in `{cmd}`"));
+                    return Err(format!(
+                        "flag `--out` may be specified only once in `{cmd}`"
+                    ));
                 }
                 let val = args
                     .get(i + 1)
@@ -407,15 +419,18 @@ fn run_collect(args: &[String]) -> ProcessExitCode {
             );
         }
     };
-    let sk_bytes = match parse_hex_32(&inp.verifier_signing_key_hex, "verifier_signing_key_hex") {
-        Ok(b) => b,
+    let vk = match parse_verifying_key_hex(&inp.verifier_public_key_hex, "verifier_public_key_hex")
+    {
+        Ok(k) => k,
         Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
     };
-    let sk = SigningKey::from_bytes(&sk_bytes);
     let trust = CollectionTrust {
         verifier_principal: inp.verifier_principal,
-        verifier_verifying_key: sk.verifying_key(),
-        allowed_runner_hosts: inp.allowed_runner_hosts.into_iter().collect::<BTreeSet<_>>(),
+        verifier_verifying_key: vk,
+        allowed_runner_hosts: inp
+            .allowed_runner_hosts
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         registered_bootstrap_logs: inp.bootstrap_specs,
     };
     let roster = match FrozenMilestoneRoster::freeze(milestone, &inp.slots) {
@@ -428,18 +443,26 @@ fn run_collect(args: &[String]) -> ProcessExitCode {
         &inp.build_cut_digest,
         &inp.receipts,
         &inp.bootstrap_logs,
-        &sk,
     ) {
         Ok(receipt) => {
-            if let Some(out) = out_path
-                && let Ok(bytes) = receipt.canonical_jcs_bytes()
-                && let Err(e) = fs::write(&out, &bytes)
-            {
-                return emit_error(
-                    ExitCode::FoundationIo,
-                    "FQUARRY-REF-235",
-                    &format!("failed writing collection receipt: {e}"),
-                );
+            if let Some(out) = out_path {
+                let bytes = match receipt.canonical_jcs_bytes() {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return emit_error(
+                            ExitCode::VerificationFailure,
+                            "FQUARRY-REF-232",
+                            &format!("failed canonicalizing collection receipt: {e}"),
+                        );
+                    }
+                };
+                if let Err(e) = fs::write(&out, &bytes) {
+                    return emit_error(
+                        ExitCode::FoundationIo,
+                        "FQUARRY-REF-235",
+                        &format!("failed writing collection receipt: {e}"),
+                    );
+                }
             }
             emit_json_and_exit(&receipt, ExitCode::Ok)
         }
@@ -486,7 +509,8 @@ fn run_assemble(args: &[String]) -> ProcessExitCode {
             "collection receipt milestone does not match --milestone flag",
         );
     }
-    let vk = match parse_authority_key_hex(&inp.verifier_public_key_hex) {
+    let vk = match parse_verifying_key_hex(&inp.verifier_public_key_hex, "verifier_public_key_hex")
+    {
         Ok(k) => k,
         Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
     };

@@ -55,19 +55,26 @@ t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
 S2_DIG="$(sha256_file "$OUT_DIR/step2.log")"
 log_step "produce-three-receipts" "cargo test -p fquarry-verify treatments_and_receipts" 0 "$OUT_DIR/step2.log" "$((t1 - t0))" "signed-receipts" "$S2_DIG" "$S2_DIG" "self-verified-receipts"
 
-# Step 3: collect on M1/M0 synthetic milestones (exit 0)
+# Step 3: collect on M1/M0 synthetic milestones + AC 10 out-of-process signer roundtrip (exit 0)
 t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-cargo test -j 1 -p fquarry-verify --test bd068_01_collect_and_assemble m1_parameterized_shared_rows_dual_slots_and_assembly_check -- --nocapture >"$OUT_DIR/step3.log" 2>&1
+{
+  cargo test -j 1 -p fquarry-verify --test bd068_01_collect_and_assemble m1_parameterized_shared_rows_dual_slots_and_assembly_check -- --nocapture
+  BD068_01_XTASK_BIN="$XTASK_BIN" cargo test -j 1 -p fquarry-verify --test bd068_01_collect_and_assemble ac10_ -- --nocapture
+} >"$OUT_DIR/step3.log" 2>&1
 t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
 S3_DIG="$(sha256_file "$OUT_DIR/step3.log")"
-log_step "collect-three-stage-exit-0" "cargo test -p fquarry-verify collect_and_shared_rows" 0 "$OUT_DIR/step3.log" "$((t1 - t0))" "collect-exit-0" "$S3_DIG" "$S3_DIG" "self-verified-collect"
+log_step "collect-three-stage-exit-0" "cargo test -p fquarry-verify collect_and_ac10_xtask_signer_roundtrip" 0 "$OUT_DIR/step3.log" "$((t1 - t0))" "collect-exit-0" "$S3_DIG" "$S3_DIG" "self-verified-collect"
 
-# Step 4: assemble & permutation/mutation properties (exit 0)
+# Step 4: assemble, permutation/mutation properties, xtask signer custody tests, & AC 10 verify-only check (exit 0)
 t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-cargo test -j 1 -p fquarry-verify --test bd068_01_collect_and_assemble prop_ -- --nocapture >"$OUT_DIR/step4.log" 2>&1
+{
+  cargo test -j 1 -p fquarry-verify --test bd068_01_collect_and_assemble prop_ -- --nocapture
+  cargo test -j 1 -p xtask --test sign_collection_unit -- --nocapture
+  cargo test -j 1 -p fquarry-verify --test verify_unit verifier_never_imports_or_links_steplog_check_log_or_signing_key_ac10 -- --nocapture
+} >"$OUT_DIR/step4.log" 2>&1
 t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
 S4_DIG="$(sha256_file "$OUT_DIR/step4.log")"
-log_step "assemble-milestone-exit-0" "cargo test -p fquarry-verify assemble_and_props" 0 "$OUT_DIR/step4.log" "$((t1 - t0))" "assemble-exit-0" "$S4_DIG" "$S4_DIG" "self-verified-assemble"
+log_step "assemble-milestone-exit-0" "cargo test -p fquarry-verify assemble_props_ac10 + xtask sign_collection_unit" 0 "$OUT_DIR/step4.log" "$((t1 - t0))" "assemble-exit-0" "$S4_DIG" "$S4_DIG" "self-verified-assemble"
 
 # Step 5: negative controls (each returning exit 8 in collect_milestone + CLI invalid input exit 8)
 t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
