@@ -26,6 +26,7 @@ use crate::gates::verdict::{
     Ineligibility, ReceiptRef, VerificationReport, VerificationScopeLabel, VerifiedPassProof,
     VerifyFailure,
 };
+use crate::exploits::runner::rerun_gate_gym_03_m0_v1;
 use crate::known_answers::acct::rerun_gate_acct_01_v1;
 use crate::known_answers::blast::rerun_gate_blast_01_v1;
 use crate::known_answers::cap::rerun_gate_cap_01_v1;
@@ -395,6 +396,7 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGateTwin01V1
             | RegisteredEntryPoint::BuiltinIntNum001V1
             | RegisteredEntryPoint::BuiltinGateWall01V1
+            | RegisteredEntryPoint::BuiltinGateGym03M0V1
     ) {
         is_synthetic = true;
     }
@@ -1109,6 +1111,9 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateWall01V1 => {
             rerun_gate_wall_01_v1(&bundle.inputs, &bundle.argv)
+        }
+        RegisteredEntryPoint::BuiltinGateGym03M0V1 => {
+            rerun_gate_gym_03_m0_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::ExternalBinary {
             executable_path,

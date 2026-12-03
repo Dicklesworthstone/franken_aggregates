@@ -128,6 +128,8 @@ pub enum RegisteredEntryPoint {
     BuiltinIntNum001V1,
     /// Built-in deterministic read-only BD-022 M0 competition-wall adversarial battery (`GATE-WALL-01`, W01..W16 + P1..P4 + C1..C4).
     BuiltinGateWall01V1,
+    /// Built-in deterministic read-only BD-023 M0 PX regression harness (`GATE-GYM-03`, PX-AGG-01..20 + PX-AGG-21 diagnostic + mutated controls).
+    BuiltinGateGym03M0V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,
