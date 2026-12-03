@@ -1,0 +1,27 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "Q"
+case_id = "INT-Q-09"
+step_id = "int-q-09"
+synthetic = true
+world = "Sim"
+comparison_class = "certified_rational_bracket"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §17.8; BD-021.06 TALLY-02 two-sided power"
+derivation = """
+Two-sided alpha = 0.01 power at 2,000 dry st bias with sigma^2 = 11,258,464:
+  power = Phi(-z_0.995 - 2000/sigma) + 1 - Phi(z_0.995 - 2000/sigma) = 0.024622.
+Reuses BD-021.06 tally::evaluate_normal_power and certifies an outward-rounded rational bracket [lo, hi]
+by propagating certified brackets on z_0.995, sqrt(11,258,464), and both normal tail CDFs, proving both
+endpoints round identically to 0.024622 and enclose the tally Fp output.
+"""
+
+[inputs]
+kind = "normal_two_sided_power"
+var_total = "11258464/1"
+alpha = "1/100"
+probe_bias = "2000/1"
+
+[expected]
+plan_printed = "0.024622"
+plan_places = 6
+tolerance = "1/1000000"

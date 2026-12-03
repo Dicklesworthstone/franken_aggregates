@@ -1,0 +1,30 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "Z"
+case_id = "INT-Z-07"
+step_id = "int-z-07"
+synthetic = true
+world = "Sim"
+comparison_class = "certified_rational_bracket"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, App. D.8:15264-15266; lines 13666-13670"
+derivation = """
+One-sided 95% Clopper-Pearson zero-failure upper bound for n = 299:
+  u(n) = 1 - 0.05^(1/299) = 1 - (1/20)^(1/299).
+At 70-digit Decimal precision: u(299) = 0.00996914679289927099...
+Plan printed figure: 1.00% (0.00997); 10-digit derivation: 0.0099691468.
+Verifier certifies exact rational bracket [lo, hi] via exact integer exponentiation:
+  20 * (1 - hi)^299 < 1 < 20 * (1 - lo)^299,
+with both endpoints rounding identically to 0.00997 (and 0.0099691468) and width <= 1/100000.
+"""
+
+[inputs]
+kind = "zero_failure_bound"
+n = 299
+alpha = "1/20"
+
+[expected]
+plan_printed = "0.00997"
+plan_places = 5
+plan_pct_display = "1.00%"
+derivation_10dp = "0.0099691468"
+tolerance = "1/100000"

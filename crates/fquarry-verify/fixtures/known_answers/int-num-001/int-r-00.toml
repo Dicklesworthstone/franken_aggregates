@@ -1,0 +1,39 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "R"
+case_id = "INT-R-00"
+step_id = "int-r-00"
+synthetic = true
+world = "Sim"
+comparison_class = "exact_rational"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §41.3:13673-13684, App. D.8:15264-15266"
+derivation = """
+Superiority alpha spending alpha_i = 0.05 / [i(i + 1)] = 1 / [20 i (i + 1)]:
+  alpha_1 = 1/40 = 0.025, alpha_2 = 1/120 = 0.00833..., alpha_3 = 1/240 = 0.00417...,
+  alpha_4 = 1/400 = 0.0025, alpha_10 = 1/2200 = 0.000455...
+Telescoping partial sum through K = 100 requests:
+  sum_{i=1..100} alpha_i = 0.05 * 100 / 101 = 5/101 = 0.049505 exactly.
+"""
+
+[inputs]
+kind = "alpha_spending_schedule"
+alpha_total = "1/20"
+k_total = 100
+probe_1 = 1
+probe_2 = 2
+probe_3 = 3
+probe_4 = 4
+probe_5 = 10
+
+[expected]
+alpha_1_exact = "1/40"
+alpha_2_exact = "1/120"
+alpha_3_exact = "1/240"
+alpha_4_exact = "1/400"
+alpha_10_exact = "1/2200"
+exact_num = "5"
+exact_den = "101"
+plan_printed = "0.049505"
+plan_places = 6
+derivation_10dp = "0.0495049505"
+tolerance = "1/1000000"

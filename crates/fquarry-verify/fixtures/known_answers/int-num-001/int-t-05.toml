@@ -1,0 +1,28 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "T"
+case_id = "INT-T-05"
+step_id = "int-t-05"
+synthetic = true
+world = "Sim"
+comparison_class = "exact_rational"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7; B6 §6.9; line 9531"
+derivation = """
+Exact binomial upper tail P(X >= 20 | n = 30, p = 3/4) = sum_{k=20..30} C(30, k) p^k (1-p)^(30-k).
+Exact reduced rational: 515512639156383981/576460752303423488.
+Plan printed figure (5 dp): 0.89427; 10-digit derivation: 0.8942718773.
+"""
+
+[inputs]
+kind = "binomial_upper_tail"
+n = 30
+c = 20
+p = "3/4"
+
+[expected]
+exact_num = "515512639156383981"
+exact_den = "576460752303423488"
+plan_printed = "0.89427"
+plan_places = 5
+derivation_10dp = "0.8942718773"
+tolerance = "1/100000"

@@ -124,6 +124,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateTally01V1,
     /// Built-in deterministic read-only BD-021.14 M0 twin battery (`GATE-TWIN-01`, TWIN-B01..B12, TWIN-A1..A3, TWIN-P1..P5 + mutated controls).
     BuiltinGateTwin01V1,
+    /// Built-in deterministic read-only BD-021.15 M0 verifier-side numeric-integrity battery (`INT-NUM-001`, Parts Z/T/S/R/C/Q 53 fixtures + Part P serial-reference disposition + 7 mutated/refusal controls; `fquarry-oracles`/Part H/Part L deferred pending owner approval).
+    BuiltinIntNum001V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,

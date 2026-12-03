@@ -1,0 +1,28 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "S"
+case_id = "INT-S-04"
+step_id = "int-s-04"
+synthetic = true
+world = "Sim"
+comparison_class = "exact_rational"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §41.3:13671-13672, 13865-13867"
+derivation = """
+Small-failure gate exact probability [P(X <= 1 | n = 100, p = 1/20)]^1.
+Plan printed figure (3 dp): 0.037; 10-digit derivation: 0.0370812093.
+"""
+
+[inputs]
+kind = "binomial_cdf_power"
+n = 100
+c = 1
+p = "1/20"
+panel_power = 1
+
+[expected]
+exact_num = "470060172610104534145862199606019215428748883829170263052716420955688222457515195803638946093897608147071104318371443250589735901"
+exact_den = "12676506002282294014967032053760000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+plan_printed = "0.037"
+plan_places = 3
+derivation_10dp = "0.0370812093"
+tolerance = "1/1000"

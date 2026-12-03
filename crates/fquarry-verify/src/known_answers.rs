@@ -10,6 +10,7 @@ pub mod cap;
 pub mod dep;
 pub mod disp;
 pub mod haul;
+pub mod int_num;
 pub mod logi;
 pub mod logi_int;
 pub mod mkt;

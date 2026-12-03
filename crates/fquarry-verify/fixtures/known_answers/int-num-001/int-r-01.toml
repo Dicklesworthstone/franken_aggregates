@@ -1,0 +1,27 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "R"
+case_id = "INT-R-01"
+step_id = "int-r-01"
+synthetic = true
+world = "Sim"
+comparison_class = "exact_rational"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §41.3:13673-13684"
+derivation = """
+Repeated-test exact rational power: 1 - (1 - 1/40)^100.
+Plan printed figure (5 dp): 0.92048; 10-digit derivation: 0.9204827101.
+"""
+
+[inputs]
+kind = "complement_or_survival_power"
+n = 100
+p = "1/40"
+complement = true
+
+[expected]
+exact_num = "14791586860036433632046933678359451465912457092078656247479744429329552264231306874856411087246014646790574250000570997306642094798853883707863746884975652883999"
+exact_den = "16069380442589902755419620923411626025222029937827928353013760000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+plan_printed = "0.92048"
+plan_places = 5
+derivation_10dp = "0.9204827101"
+tolerance = "1/100000"

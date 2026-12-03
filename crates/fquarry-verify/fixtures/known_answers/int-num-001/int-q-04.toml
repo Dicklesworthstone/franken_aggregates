@@ -1,0 +1,24 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "Q"
+case_id = "INT-Q-04"
+step_id = "int-q-04"
+synthetic = true
+world = "Sim"
+comparison_class = "certified_rational_bracket"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §17.8; BD-021.06 TALLY-06 joint"
+derivation = """
+df = 2 chi-square survival p = exp(-chi2 / 2) at chi2 = 49/4.
+Plan printed figure (6 dp): 0.002187; registered tolerance: 1/1000000.
+Reuses BD-021.06 tally::chi2_df2_sf and independently certifies an exact rational Taylor-remainder bracket [lo, hi]
+for 1 / exp(chi2 / 2) whose endpoints both round to 0.002187 and enclose the tally Fp output.
+"""
+
+[inputs]
+kind = "chi2_df2_sf"
+chi2 = "49/4"
+
+[expected]
+plan_printed = "0.002187"
+plan_places = 6
+tolerance = "1/1000000"

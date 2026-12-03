@@ -1,0 +1,25 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "C"
+case_id = "INT-C-10"
+step_id = "int-c-10"
+synthetic = true
+world = "Sim"
+comparison_class = "exact_integer"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7; lines 1716-1725, 10324-10331, 13697-13699"
+derivation = """
+Exact integer cutoff search: largest a with P(Bin(2000, 7/100) <= a) <= 1/120.
+Verified over exact rationals: P(X <= 112) <= 1/120 < P(X <= 113).
+"""
+
+[inputs]
+kind = "binomial_cutoff_search"
+n = 2000
+p = "7/100"
+alpha = "1/120"
+
+[expected]
+cutoff = 112
+plan_printed = "112"
+plan_places = 0
+tolerance = "0/1"

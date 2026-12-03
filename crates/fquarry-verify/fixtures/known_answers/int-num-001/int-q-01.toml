@@ -1,0 +1,24 @@
+schema_version = "fquarry.int_num_001.fixture.v1"
+gate_id = "INT-NUM-001"
+part = "Q"
+case_id = "INT-Q-01"
+step_id = "int-q-01"
+synthetic = true
+world = "Sim"
+comparison_class = "certified_rational_bracket"
+anchor = "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md §35.7, §17.8; BD-021.06 TALLY-01"
+derivation = """
+df = 1 chi-square survival p = erfc(sqrt(chi2 / 2)) at chi2 = 125000/351827.
+Plan printed figure (6 dp): 0.551135; registered tolerance: 1/1000000.
+Reuses BD-021.06 tally::chi2_df1_sf and independently certifies an outward-rounded rational bracket [lo, hi]
+whose endpoints both round to 0.551135 and enclose the tally Fp output.
+"""
+
+[inputs]
+kind = "chi2_df1_sf"
+chi2 = "125000/351827"
+
+[expected]
+plan_printed = "0.551135"
+plan_places = 6
+tolerance = "1/1000000"
