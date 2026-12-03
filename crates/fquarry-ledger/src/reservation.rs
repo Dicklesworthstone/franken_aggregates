@@ -158,6 +158,33 @@ pub struct ReservationConfig {
     digest: WireDigest,
 }
 
+fn configuration_bytes(
+    context: &JournalContext,
+    scope: &ReservationScope,
+    resources: &BTreeMap<String, ResourceSpec>,
+) -> Result<Vec<u8>, ReservationError> {
+    #[derive(Serialize)]
+    struct ConfigBinding<'a> {
+        schema: &'static str,
+        cell: &'a str,
+        world: &'a fquarry_core::ids::WorldRef,
+        cut: &'a fquarry_core::ids::EvidenceCutId,
+        scope: &'a ReservationScope,
+        resources: &'a BTreeMap<String, ResourceSpec>,
+    }
+    Ok(to_jcs_bytes(
+        &ConfigBinding {
+            schema: CONFIG_SCHEMA,
+            cell: context.cell(),
+            world: context.world(),
+            cut: context.cut(),
+            scope,
+            resources,
+        },
+        DecodeBudget::standard(),
+    )?)
+}
+
 impl ReservationConfig {
     pub fn new(
         context: JournalContext,
@@ -185,26 +212,7 @@ impl ReservationConfig {
                 return Err(ReservationError::Invalid("duplicate physical resource ID"));
             }
         }
-        #[derive(Serialize)]
-        struct ConfigBinding<'a> {
-            schema: &'static str,
-            cell: &'a str,
-            world: &'a fquarry_core::ids::WorldRef,
-            cut: &'a fquarry_core::ids::EvidenceCutId,
-            scope: &'a ReservationScope,
-            resources: &'a BTreeMap<String, ResourceSpec>,
-        }
-        let encoded = to_jcs_bytes(
-            &ConfigBinding {
-                schema: CONFIG_SCHEMA,
-                cell: context.cell(),
-                world: context.world(),
-                cut: context.cut(),
-                scope: &scope,
-                resources: &indexed,
-            },
-            DecodeBudget::standard(),
-        )?;
+        let encoded = configuration_bytes(&context, &scope, &indexed)?;
         let mut hash = blake3::Hasher::new();
         hash.update(CONFIG_DOMAIN);
         hash.update(&encoded);
@@ -223,6 +231,16 @@ impl ReservationConfig {
 
     pub fn digest(&self) -> &WireDigest {
         &self.digest
+    }
+
+    /// Export the bounded canonical configuration used by the digest and requests.
+    ///
+    /// These bytes include the exact openings, units, physical scope and full
+    /// Sim-world context. They can be passed to an independent resource replay
+    /// checker, which must obtain its expected digest separately. Export does not
+    /// authenticate the openings, establish authority or qualify the replay.
+    pub fn configuration_bytes(&self) -> Result<Vec<u8>, ReservationError> {
+        configuration_bytes(&self.context, &self.scope, &self.resources)
     }
 
     pub fn scope(&self) -> &ReservationScope {

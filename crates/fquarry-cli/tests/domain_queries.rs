@@ -21,7 +21,7 @@ use fquarry_ledger::reservation::{
 };
 use fquarry_ledger::reservation_cell::admit_reservation;
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::DecodeBudget;
+use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -291,6 +291,8 @@ fn ledger_replay_reconstructs_resources_without_redebiting_aliases_or_mutating_s
     let before = snapshot(&root);
     for route in ["ledger show", "ledger trace", "ledger verify", "ledger replay"] {
         let result = query_ledger(route, &input, false, false).unwrap();
+        assert!(result.data.get("resource_configuration").is_none());
+        assert!(result.data.get("resource_configuration_digest").is_none());
         assert_eq!(result.data["frames"], "3");
         assert_eq!(result.data["original_effects"], "2");
         assert_eq!(result.data["aliases"], "1");
@@ -353,8 +355,39 @@ fn journal_export_preserves_original_and_alias_bytes_at_the_selected_head() {
     assert_eq!(output.data["replay_binding_assurance"],
         "CallerSuppliedMetadataRequiresIndependentExpectation");
     assert_eq!(output.data["reservation_projection"]["balances"]["stock"]["physical"], "80");
+    let configuration = &output.data["resource_configuration"];
+    let exported = to_jcs_bytes(configuration, DecodeBudget::standard()).unwrap();
+    assert_eq!(exported, config.configuration_bytes().unwrap());
+    assert_eq!(configuration["schema"], "fquarry.reservation-config.v1");
+    assert_eq!(
+        configuration["world"],
+        json!({"Sim":["synthetic-run", "synthetic-world"]}),
+    );
+    // The portable configuration carries the opening, not the replayed balance.
+    assert_eq!(configuration["resources"]["stock"]["opening"], "100");
+    assert!(configuration["resources"]["stock"].get("physical").is_none());
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"fquarry.reservation-config.v1\0");
+    hash.update(&exported);
+    assert_eq!(
+        output.data["resource_configuration_digest"],
+        json!(hash.finalize().to_hex().as_str()),
+    );
+    assert_eq!(
+        output.data["resource_configuration_digest"],
+        json!(config.digest()),
+    );
+    assert_eq!(output.data["independent_verification"], false);
     assert_eq!(output.data["appended_frames"], "0");
     assert_eq!(snapshot(&root), before);
+
+    let mut without_configuration = input.clone();
+    without_configuration["reservation"] = Value::Null;
+    let bundle_only =
+        query_ledger("ledger replay", &bytes(&without_configuration), false, false).unwrap();
+    assert!(bundle_only.data.get("replay_bundle").is_some());
+    assert!(bundle_only.data.get("resource_configuration").is_none());
+    assert!(bundle_only.data.get("resource_configuration_digest").is_none());
 
     // A historical export is explicitly bounded at the selected old prefix.
     input["expected_tip"] = json!({"digest": old.digest(), "sequence": old.sequence().to_string()});

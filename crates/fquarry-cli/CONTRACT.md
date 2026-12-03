@@ -30,6 +30,15 @@ The response adds `data.replay_bundle`, its canonical BLAKE3 `replay_bundle_dige
 available only through `ledger replay`, uses the explicitly selected verified prefix, and
 does not append, repair or debit resources. The normal query's scope and head checks apply.
 
+When the query also supplies a reservation configuration and its replay succeeds, export adds
+`data.resource_configuration` and `data.resource_configuration_digest`. The former is the exact
+`fquarry.reservation-config.v1` digest preimage, including original openings rather than current
+balances; the latter is the unchanged domain-separated digest bound into journal requests.
+Canonicalize the exported object with RFC 8785 before saving it for `fquarry-verify journal
+--resources FILE --resources-digest HEX`. The expected configuration digest must still be
+provisioned independently of this export. Other ledger routes and exports without a supplied
+configuration omit both fields.
+
 The caller saves `data.replay_bundle` as canonical JSON and presents it to the separate
 `fquarry-verify journal` binary with an independently supplied expectation, pinned expectation
 digest, trust root and optional signed checkpoint. The producer export never creates that

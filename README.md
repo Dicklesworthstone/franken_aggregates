@@ -79,7 +79,10 @@ fquarry-verify journal --trust verifier-root.json --expect expected.json \
 
 `resources.json` is the canonical `fquarry.reservation-config.v1` object (cell, complete world,
 cut, scope and resource definitions). `CONFIGURATION_DIGEST` is its domain-separated configuration
-digest, provisioned outside the reporter's write scope. The independent checker reconstructs
+digest, provisioned outside the reporter's write scope. A successful `ledger replay` export with a
+reservation configuration includes `data.resource_configuration` and
+`data.resource_configuration_digest`; save the object using RFC 8785 canonical JSON, with no trailing
+newline. The independent checker reconstructs
 physical, reserved and free quantities from original reservations, current fulfilment tickets,
 linked corrections and releases. Aliases and recorded refusals do not debit resources. The result
 checks resource arithmetic; current authority, holds and the measurement of openings remain outside

@@ -314,6 +314,10 @@ fn configuration_binding_is_order_independent_and_covers_every_opening_axis() {
         spec("headroom", 12), spec("slots", 80), spec("stock", 100),
     ]).unwrap();
     assert_eq!(original.digest(), reordered.digest());
+    assert_eq!(
+        original.configuration_bytes().unwrap(),
+        reordered.configuration_bytes().unwrap(),
+    );
     let request = reserve(&original, "shipment:A", amounts(60, 45, 8));
     let mut changed_scope = scope();
     changed_scope.asset = EntityId::new("asset:other").unwrap();
@@ -328,6 +332,10 @@ fn configuration_binding_is_order_independent_and_covers_every_opening_axis() {
         ReservationConfig::new(context(), changed_scope, vec![spec("stock", 100), spec("slots", 80), spec("headroom", 12)]).unwrap(),
         ReservationConfig::new(context(), scope(), vec![changed_quantum, spec("slots", 80), spec("headroom", 12)]).unwrap(),
     ] {
+        assert_ne!(
+            original.configuration_bytes().unwrap(),
+            changed.configuration_bytes().unwrap(),
+        );
         let error = changed.validate_request(&request, DecodeBudget::standard()).unwrap_err();
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-231", 6));
     }
@@ -337,6 +345,7 @@ fn configuration_binding_is_order_independent_and_covers_every_opening_axis() {
 fn one_resource_configuration_has_an_independently_spelled_canonical_binding() {
     let config = ReservationConfig::new(context(), scope(), vec![spec("stock", 100)]).unwrap();
     let literal = br#"{"cell":"company:fixture","cut":"cut:fixture","resources":{"stock":{"id":"stock","opening":"100","quantum":"quantum:one-dry-short-ton@1","unit":"dry-short-ton"}},"schema":"fquarry.reservation-config.v1","scope":{"asset":"asset:fixture","interval":{"end":"1000","start":"0"},"support":"support:fixture"},"world":{"Sim":["run:fixture","world:fixture"]}}"#;
+    assert_eq!(config.configuration_bytes().unwrap(), literal);
     let mut hash = blake3::Hasher::new();
     hash.update(b"fquarry.reservation-config.v1\0");
     hash.update(literal);

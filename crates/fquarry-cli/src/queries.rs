@@ -430,6 +430,17 @@ pub fn query_ledger(
                 "authority_record_math_checked": reservation.authorized,
                 "current_authority_verified": false,
             });
+            if query.export.is_some() {
+                // Export the exact digest preimage only after the caller's
+                // pinned configuration has successfully replayed this prefix.
+                // It remains a supplied opening, not independently measured stock.
+                let (configuration, _): (Value, _) = from_strict_json(
+                    &config.configuration_bytes()?,
+                    DecodeBudget::standard(),
+                )?;
+                data["resource_configuration"] = configuration;
+                data["resource_configuration_digest"] = json!(config.digest());
+            }
         }
     }
     let mut warnings = Vec::new();
