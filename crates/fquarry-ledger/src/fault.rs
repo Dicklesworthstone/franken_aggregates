@@ -8,9 +8,13 @@
 //!   BD-059 supplies independent M1 OS/device profile witnesses.
 
 use std::collections::BTreeSet;
+use std::error::Error as StdError;
 use std::fmt;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EvidenceCutId, OccurrenceId, SimRunId, SimWorldId,
@@ -66,7 +70,10 @@ impl StorageFailure {
     }
 
     pub const fn witnessed_at_m0(self) -> bool {
-        !matches!(self.m0_disposition(), M0DurabilityDisposition::UnwitnessedAtM0)
+        !matches!(
+            self.m0_disposition(),
+            M0DurabilityDisposition::UnwitnessedAtM0
+        )
     }
 }
 
@@ -112,6 +119,123 @@ pub enum BarrierSide {
     AfterAck,
 }
 
+/// Real fault-injection hook threaded through `LocalFs`/`CasStore`, `JournalStore::prepare`,
+/// and `CellWriter::commit_inner` at every [`PublicationBoundary`] seam.
+///
+/// Tracks actual trigger counts, fired boundaries, and truncated/torn bytes written so
+/// [`FaultCaseOutcome::fault_fired_at_boundary`] is never fabricated.
+#[derive(Debug)]
+pub struct BoundaryFaultHook {
+    target: PublicationBoundary,
+    failure: StorageFailure,
+    fired_count: AtomicU64,
+    truncated_bytes_written: AtomicU64,
+    fired_boundaries: Mutex<Vec<PublicationBoundary>>,
+}
+
+impl BoundaryFaultHook {
+    pub fn new(target: PublicationBoundary, failure: StorageFailure) -> Self {
+        Self {
+            target,
+            failure,
+            fired_count: AtomicU64::new(0),
+            truncated_bytes_written: AtomicU64::new(0),
+            fired_boundaries: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub const fn target(&self) -> PublicationBoundary {
+        self.target
+    }
+
+    pub const fn failure(&self) -> StorageFailure {
+        self.failure
+    }
+
+    pub fn trigger_count(&self) -> u64 {
+        self.fired_count.load(Ordering::SeqCst)
+    }
+
+    pub fn truncated_bytes_written(&self) -> u64 {
+        self.truncated_bytes_written.load(Ordering::SeqCst)
+    }
+
+    pub fn fired_at(&self, boundary: PublicationBoundary) -> bool {
+        self.fired_boundaries
+            .lock()
+            .map(|guard| guard.contains(&boundary))
+            .unwrap_or(false)
+    }
+
+    pub(crate) const fn simulates_process_crash(&self) -> bool {
+        matches!(self.failure, StorageFailure::ProcessCrash)
+    }
+
+    fn record_and_build_error(
+        &self,
+        boundary: PublicationBoundary,
+        operation: &'static str,
+    ) -> CasError {
+        self.fired_count.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.fired_boundaries.lock() {
+            guard.push(boundary);
+        }
+        let source = match self.failure {
+            StorageFailure::NoSpace => io::Error::new(
+                io::ErrorKind::StorageFull,
+                format!("No space left on device (ENOSPC) at {boundary:?}"),
+            ),
+            StorageFailure::IoError => {
+                io::Error::other(format!("I/O error on flush/sync/write at {boundary:?}"))
+            }
+            StorageFailure::ProcessCrash => io::Error::new(
+                io::ErrorKind::Interrupted,
+                format!("simulated abrupt process crash at {boundary:?}"),
+            ),
+            other => io::Error::other(format!("injected {other:?} at {boundary:?}")),
+        };
+        CasError::Io { operation, source }
+    }
+
+    pub(crate) fn inject_error(
+        &self,
+        boundary: PublicationBoundary,
+        operation: &'static str,
+    ) -> Option<CasError> {
+        if self.target != boundary {
+            return None;
+        }
+        Some(self.record_and_build_error(boundary, operation))
+    }
+
+    /// Write either the full staged bytes (when this boundary is not targeted) or a real
+    /// truncated/torn prefix followed by the injected storage error when targeted.
+    pub(crate) fn write_staged_bytes(
+        &self,
+        boundary: PublicationBoundary,
+        file: &mut File,
+        bytes: &[u8],
+        operation: &'static str,
+    ) -> Result<(), CasError> {
+        if self.target != boundary {
+            return file
+                .write_all(bytes)
+                .map_err(|source| CasError::Io { operation, source });
+        }
+        // Perform a genuine torn/truncated prefix write onto the staged file before failing.
+        let cut = if bytes.len() >= 2 { bytes.len() / 2 } else { 0 };
+        if cut > 0 {
+            file.write_all(&bytes[..cut])
+                .map_err(|source| CasError::Io { operation, source })?;
+            file.flush()
+                .map_err(|source| CasError::Io { operation, source })?;
+        }
+        self.truncated_bytes_written
+            .fetch_add(cut as u64, Ordering::SeqCst);
+        Err(self.record_and_build_error(boundary, operation))
+    }
+}
+
 /// One scheduled case in the independently registered GATE-LEDGER-03 M0 fault schedule.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,8 +262,10 @@ impl IndependentFaultSchedule {
     pub fn digest(&self) -> Result<WireDigest, FaultError> {
         let bytes = to_jcs_bytes(self, DecodeBudget::new(256 * 1024, 256 * 1024, 16, 4096))
             .map_err(|e| FaultError::integrity(e.message))?;
-        Ok(WireDigest::parse_hex(blake3::hash(&bytes).to_hex().as_str())
-            .expect("BLAKE3 emits canonical digest"))
+        Ok(
+            WireDigest::parse_hex(blake3::hash(&bytes).to_hex().as_str())
+                .expect("BLAKE3 emits canonical digest"),
+        )
     }
 
     /// Check matrix completeness (Control F6): every scheduled case must appear in `executed_ids`.
@@ -173,11 +299,15 @@ pub struct FaultCaseOutcome {
     pub side: BarrierSide,
     pub failure: StorageFailure,
     pub fault_fired_at_boundary: bool,
+    pub hook_trigger_count: u64,
+    pub truncated_bytes_written: u64,
     pub head_before: Option<WireDigest>,
     pub value_before: u64,
     pub immediate_exit_code: u8,
     pub immediate_refusal_code: Option<String>,
     pub writer_suspended_while_ambiguous: bool,
+    pub live_writer_suspended: bool,
+    pub cleanup_pending: bool,
     pub head_after_recovery: Option<WireDigest>,
     pub value_after_recovery: u64,
     pub recovery_selection: Option<String>,
@@ -203,7 +333,11 @@ impl FaultError {
 
 impl fmt::Display for FaultError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (exit {}): {}", self.code, self.exit_code, self.message)
+        write!(
+            f,
+            "{} (exit {}): {}",
+            self.code, self.exit_code, self.message
+        )
     }
 }
 
@@ -245,26 +379,36 @@ pub fn committed_increment_value(cell: &Cell) -> Result<u64, CellError> {
     Ok(count)
 }
 
+fn error_chain_has_io_kind(error: &(dyn StdError + 'static), kind: io::ErrorKind) -> bool {
+    let mut current: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(err) = current {
+        if let Some(io_err) = err.downcast_ref::<io::Error>()
+            && io_err.kind() == kind
+        {
+            return true;
+        }
+        current = err.source();
+    }
+    false
+}
+
 /// Execute one scheduled fault case on a fresh real BD-008 [`Cell`] directory (`0 -> 1` increment),
-/// verifying exact §13.4 / §13.7 failure semantics for F1–F5 and Corruption quarantine:
-///
-/// - **Pre-replacement (`BeforeReplacement`)**:
-///   - `ProcessCrash` (F1): aborts cleanly before HEAD changes -> old head / value `0`.
-///   - `NoSpace` / `IoError` (F4): returns `FQUARRY-REF-235` (exit 5), preserves old head / `0`.
-/// - **Between replacement and final durability (`BetweenReplacementAndFinalDurability`)**:
-///   - `ProcessCrash` (F2) or `NoSpace`/`IoError` (F5): HEAD replacement may have landed with
-///     pending `RECOVERY` marker; writer is suspended (`cell.claim_writer()` / `cell.read()`
-///     returns `FQUARRY-REF-310` / exit 9 until exact occurrence reconciliation via
-///     `cell.recover_occurrence(...)`, which resolves to EITHER old head / `0` OR fully
-///     validated new head / `1`!).
-/// - **After ACK (`AfterAck`)**:
-///   - Commit acknowledged (F3): recovered value is ALWAYS `1`!
-/// - **Corruption**:
-///   - Corrupts a stored frame/head byte on disk -> read refuses with `FQUARRY-REF-232` (exit 8)
-///     and quarantines the lane!
+/// injecting the real fault at `case.boundary` through `CasStore`, `JournalStore::prepare`, and
+/// `CellWriter::commit_inner`.
 pub fn run_fault_case_on_cell(
     cell_dir: &Path,
     case: &FaultScheduleCase,
+) -> Result<FaultCaseOutcome, FaultError> {
+    let hook = BoundaryFaultHook::new(case.boundary, case.failure);
+    run_fault_case_with_hook(cell_dir, case, &hook)
+}
+
+/// Execute one scheduled fault case with an explicitly supplied [`BoundaryFaultHook`], failing
+/// closed if the hook fails to trigger at `case.boundary`.
+pub fn run_fault_case_with_hook(
+    cell_dir: &Path,
+    case: &FaultScheduleCase,
+    hook: &BoundaryFaultHook,
 ) -> Result<FaultCaseOutcome, FaultError> {
     if case.boundary.side() != case.side {
         return Err(FaultError::integrity(format!(
@@ -295,41 +439,119 @@ pub fn run_fault_case_on_cell(
         .tip()
         .cloned();
     let head_before = head_before_tip.as_ref().map(|t| t.digest().clone());
-    let value_before = committed_increment_value(&cell)
-        .map_err(|e| FaultError::integrity(e.to_string()))?;
+    let value_before =
+        committed_increment_value(&cell).map_err(|e| FaultError::integrity(e.to_string()))?;
 
-    // Corruption lane quarantine control.
+    // Corruption lane quarantine control across HEAD, frame object, body object, and RECOVERY.
     if case.failure == StorageFailure::Corruption {
         let mut writer = cell
             .claim_writer()
             .map_err(|e| FaultError::integrity(e.to_string()))?;
-        writer
+        let committed = writer
             .commit(head_before_tip.as_ref(), &req, |_, _| {
                 Ok(FrameDisposition::Committed)
             })
             .map_err(|e| FaultError::integrity(e.to_string()))?;
         drop(writer);
-        // Flip one byte in HEAD to simulate on-disk corruption.
-        let head_path = cell_dir.join("HEAD");
-        let mut bytes = fs::read(&head_path).map_err(|e| FaultError::integrity(e.to_string()))?;
-        if let Some(last) = bytes.last_mut() {
-            *last ^= 0xFF;
-        }
-        fs::write(&head_path, bytes).map_err(|e| FaultError::integrity(e.to_string()))?;
-        let err = Cell::open_existing(cell_dir, ctx, JournalLimits::default())
-            .and_then(|reopened| reopened.read().map(|_| ()))
-            .expect_err("corrupted HEAD must quarantine lane with REF-232");
+
+        let journal = cell
+            .read()
+            .map_err(|e| FaultError::integrity(e.to_string()))?;
+        let tip_entry = journal
+            .entries()
+            .last()
+            .ok_or_else(|| FaultError::integrity("committed cell unexpectedly empty"))?;
+        let body_digest = tip_entry.frame().body.as_str().to_owned();
+        let frame_digest = committed.tip.digest().as_str().to_owned();
+
+        let (mutated_bytes, recovery_corrupted) = match case.boundary {
+            PublicationBoundary::BodyWrite | PublicationBoundary::BodySync => {
+                let target = cell_dir.join("objects").join(&body_digest);
+                let mut bytes =
+                    fs::read(&target).map_err(|e| FaultError::integrity(e.to_string()))?;
+                let cut = bytes.len() / 2;
+                bytes.truncate(cut);
+                fs::write(&target, &bytes).map_err(|e| FaultError::integrity(e.to_string()))?;
+                (cut.max(1) as u64, false)
+            }
+            PublicationBoundary::FrameWrite | PublicationBoundary::FrameSync => {
+                let target = cell_dir.join("objects").join(&frame_digest);
+                let mut bytes =
+                    fs::read(&target).map_err(|e| FaultError::integrity(e.to_string()))?;
+                let cut = bytes.len() / 2;
+                bytes.truncate(cut);
+                fs::write(&target, &bytes).map_err(|e| FaultError::integrity(e.to_string()))?;
+                (cut.max(1) as u64, false)
+            }
+            PublicationBoundary::RecoveryMarkerWrite
+            | PublicationBoundary::RecoveryMarkerSync
+            | PublicationBoundary::RecoveryMarkerCleanup => {
+                let torn = b"{\"schema\":\"fquarry.cell-recovery.v1\"";
+                fs::write(cell_dir.join("RECOVERY"), torn)
+                    .map_err(|e| FaultError::integrity(e.to_string()))?;
+                (torn.len() as u64, true)
+            }
+            PublicationBoundary::HeadTempWrite
+            | PublicationBoundary::HeadTempSync
+            | PublicationBoundary::HeadAtomicRename
+            | PublicationBoundary::FinalDirSync => {
+                let head_path = cell_dir.join("HEAD");
+                let mut bytes =
+                    fs::read(&head_path).map_err(|e| FaultError::integrity(e.to_string()))?;
+                if let Some(last) = bytes.last_mut() {
+                    *last ^= 0xFF;
+                }
+                fs::write(&head_path, &bytes).map_err(|e| FaultError::integrity(e.to_string()))?;
+                (1u64, false)
+            }
+        };
+
+        let read_err = if recovery_corrupted {
+            // Corrupt RECOVERY must block normal opens (exit 9) AND quarantine recovery (REF-232, exit 8).
+            let open_err = Cell::open_existing(cell_dir, ctx.clone(), JournalLimits::default())
+                .err()
+                .ok_or_else(|| {
+                    FaultError::integrity("corrupted RECOVERY unexpectedly allowed open_existing")
+                })?;
+            if open_err.exit_code() != 9 {
+                return Err(FaultError::integrity(format!(
+                    "expected exit 9 on pending corrupted RECOVERY open, got {}",
+                    open_err.exit_code()
+                )));
+            }
+            Cell::open_for_recovery(cell_dir, ctx.clone(), JournalLimits::default())
+                .and_then(|c| c.recover().map(|_| ()))
+                .err()
+                .ok_or_else(|| {
+                    FaultError::integrity("corrupted RECOVERY must fail recovery with REF-232")
+                })?
+        } else {
+            Cell::open_existing(cell_dir, ctx.clone(), JournalLimits::default())
+                .and_then(|reopened| reopened.read().map(|_| ()))
+                .err()
+                .ok_or_else(|| {
+                    FaultError::integrity("corrupted cell must quarantine lane with REF-232")
+                })?
+        };
+        let writer_blocked = Cell::open(cell_dir, ctx, JournalLimits::default())
+            .and_then(|reopened| reopened.claim_writer().map(|_| ()))
+            .is_err();
+
         return Ok(FaultCaseOutcome {
             case_id: case.case_id.clone(),
             boundary: case.boundary,
             side: case.side,
             failure: case.failure,
-            fault_fired_at_boundary: true,
+            fault_fired_at_boundary: mutated_bytes > 0,
+            hook_trigger_count: u64::from(mutated_bytes > 0),
+            truncated_bytes_written: mutated_bytes,
             head_before,
             value_before,
-            immediate_exit_code: err.exit_code(),
-            immediate_refusal_code: Some(err.code().to_owned()),
-            writer_suspended_while_ambiguous: true,
+            immediate_exit_code: read_err.exit_code(),
+            immediate_refusal_code: Some(read_err.code().to_owned()),
+            writer_suspended_while_ambiguous: writer_blocked,
+            live_writer_suspended: writer_blocked,
+            cleanup_pending: false,
             head_after_recovery: None,
             value_after_recovery: 0,
             recovery_selection: Some("Quarantined".into()),
@@ -337,39 +559,87 @@ pub fn run_fault_case_on_cell(
         });
     }
 
+    let mut writer = cell
+        .claim_writer()
+        .map_err(|e| FaultError::integrity(e.to_string()))?;
+    let commit_res = writer.commit_with_fault_hook(
+        head_before_tip.as_ref(),
+        &req,
+        |_, _| Ok(FrameDisposition::Committed),
+        hook,
+    );
+
+    let hook_trigger_count = hook.trigger_count();
+    let truncated_bytes_written = hook.truncated_bytes_written();
+    let fault_fired_at_boundary = hook.fired_at(case.boundary) && hook_trigger_count == 1;
+    if !fault_fired_at_boundary {
+        return Err(FaultError::integrity(format!(
+            "fault hook did not fire at scheduled boundary {:?} (trigger_count={hook_trigger_count})",
+            case.boundary
+        )));
+    }
+
+    let live_writer_suspended = if writer.is_suspended() {
+        let retry_err = writer
+            .commit(head_before_tip.as_ref(), &req, |_, _| {
+                Ok(FrameDisposition::Committed)
+            })
+            .err()
+            .ok_or_else(|| {
+                FaultError::integrity("suspended live CellWriter unexpectedly allowed commit")
+            })?;
+        retry_err.code() == "FQUARRY-REF-310" && retry_err.exit_code() == 9
+    } else {
+        false
+    };
+    drop(writer);
+
     match case.side {
         BarrierSide::BeforeReplacement => {
-            // Inject failure cleanly BEFORE HEAD atomic replacement via Cell's pre-publication
-            // checkpoint barrier (real BD-008 writer seam!).
-            let mut writer = cell
-                .claim_writer()
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let injected_err = match case.failure {
-                StorageFailure::NoSpace => CellError::Storage(CasError::Io {
-                    operation: "ENOSPC at pre-replacement boundary",
-                    source: std::io::Error::other("No space left on device (ENOSPC)"),
-                }),
-                StorageFailure::IoError => CellError::Storage(CasError::Io {
-                    operation: "failed flush / I/O error at pre-replacement boundary",
-                    source: std::io::Error::other("I/O error on flush/sync"),
-                }),
-                StorageFailure::ProcessCrash => CellError::PrePublicationAborted {
-                    reason: "process crash before atomic head replacement",
-                },
-                _ => unreachable!(),
-            };
-            let err = writer
-                .commit_guarded_with_checkpoint(
-                    head_before_tip.as_ref(),
-                    &req,
-                    |_, _| Ok(()),
-                    |_, _| Ok(FrameDisposition::Committed),
-                    || Err(injected_err),
-                )
-                .expect_err("pre-replacement fault must abort before HEAD replace");
-            drop(writer);
+            let err = commit_res.err().ok_or_else(|| {
+                FaultError::integrity("pre-replacement fault hook did not abort commit")
+            })?;
+            if case.failure == StorageFailure::NoSpace
+                && !error_chain_has_io_kind(&err, io::ErrorKind::StorageFull)
+            {
+                return Err(FaultError::integrity(
+                    "ENOSPC fault did not propagate StorageFull I/O error",
+                ));
+            }
 
-            // Reopen fresh cell and confirm old head / value 0!
+            let recovery_present = cell_dir.join("RECOVERY").exists();
+            let (recovery_selection, writer_suspended_while_ambiguous) = if recovery_present {
+                // HeadTempWrite/HeadTempSync occur after RECOVERY is installed on disk:
+                // verify live writer suspended, normal open refuses exit 9, and recovery
+                // resolves strictly to OldHead.
+                let open_err = Cell::open_existing(cell_dir, ctx.clone(), JournalLimits::default())
+                    .err()
+                    .ok_or_else(|| {
+                        FaultError::integrity(
+                            "pending RECOVERY after HeadTemp failure must refuse open_existing",
+                        )
+                    })?;
+                if open_err.exit_code() != 9 || !live_writer_suspended {
+                    return Err(FaultError::integrity(
+                        "HeadTemp failure with pending RECOVERY did not enforce exit 9 suspension",
+                    ));
+                }
+                let rec_cell =
+                    Cell::open_for_recovery(cell_dir, ctx.clone(), JournalLimits::default())
+                        .map_err(|e| FaultError::integrity(e.to_string()))?;
+                let recovered = rec_cell
+                    .recover_occurrence_guarded(&req.identity().occurrence, |_| Ok(()))
+                    .map_err(|e| FaultError::integrity(e.to_string()))?;
+                let sel = match recovered.selection {
+                    RecoverySelection::OldHead => "OldHead",
+                    RecoverySelection::CandidateHead => "CandidateHead",
+                    RecoverySelection::NoPending => "NoPending",
+                };
+                (sel, true)
+            } else {
+                ("OldHeadUnchanged", live_writer_suspended)
+            };
+
             let reopened = Cell::open_existing(cell_dir, ctx, JournalLimits::default())
                 .map_err(|e| FaultError::integrity(e.to_string()))?;
             let head_after = reopened
@@ -392,85 +662,70 @@ pub fn run_fault_case_on_cell(
                 boundary: case.boundary,
                 side: case.side,
                 failure: case.failure,
-                fault_fired_at_boundary: true,
+                fault_fired_at_boundary,
+                hook_trigger_count,
+                truncated_bytes_written,
                 head_before,
                 value_before,
                 immediate_exit_code: imm_exit,
                 immediate_refusal_code: imm_code,
-                writer_suspended_while_ambiguous: false,
+                writer_suspended_while_ambiguous,
+                live_writer_suspended,
+                cleanup_pending: false,
                 head_after_recovery: head_after,
                 value_after_recovery: val_after,
-                recovery_selection: Some("OldHeadUnchanged".into()),
+                recovery_selection: Some(recovery_selection.into()),
                 acknowledged: false,
             })
         }
         BarrierSide::BetweenReplacementAndFinalDurability => {
-            // Reconstitute the exact publication window between atomic HEAD replacement and
-            // final directory sync / marker cleanup: write pending RECOVERY marker on real cell.
-            let old_head_bytes = fs::read(cell_dir.join("HEAD"))
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let mut writer = cell
-                .claim_writer()
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            writer
-                .commit(head_before_tip.as_ref(), &req, |_, _| {
-                    Ok(FrameDisposition::Committed)
-                })
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            drop(writer);
-
-            let old_val: serde_json::Value = serde_json::from_slice(&old_head_bytes)
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let cand_val: serde_json::Value = serde_json::from_slice(
-                &fs::read(cell_dir.join("HEAD"))
-                    .map_err(|e| FaultError::integrity(e.to_string()))?,
-            )
-            .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let fence_val: serde_json::Value = serde_json::from_slice(
-                &fs::read(cell_dir.join("FENCE"))
-                    .map_err(|e| FaultError::integrity(e.to_string()))?,
-            )
-            .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let marker = serde_json::json!({
-                "schema": "fquarry.cell-recovery.v1",
-                "old": old_val["tip"],
-                "candidate": cand_val["tip"],
-                "occurrence": req.identity().occurrence,
-                "epoch": fence_val["epoch"],
-            });
-            let marker_bytes =
-                to_jcs_bytes(&marker, DecodeBudget::new(65536, 65536, 16, 1024))
-                    .map_err(|e| FaultError::integrity(e.message))?;
-            fs::write(cell_dir.join("RECOVERY"), marker_bytes)
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            // For HeadAtomicRename interrupted before rename persisted, keep old HEAD;
-            // for FinalDirSync interrupted after rename persisted, keep candidate HEAD!
-            if case.boundary == PublicationBoundary::HeadAtomicRename {
-                fs::write(cell_dir.join("HEAD"), &old_head_bytes)
-                    .map_err(|e| FaultError::integrity(e.to_string()))?;
+            let err = commit_res.err().ok_or_else(|| {
+                FaultError::integrity(
+                    "BetweenReplacementAndFinalDurability fault hook did not return unknown outcome",
+                )
+            })?;
+            if err.code() != "FQUARRY-REF-310" || err.exit_code() != 9 {
+                return Err(FaultError::integrity(format!(
+                    "expected FQUARRY-REF-310 exit 9 at {:?}, got {} (exit {})",
+                    case.boundary,
+                    err.code(),
+                    err.exit_code()
+                )));
+            }
+            if case.failure == StorageFailure::NoSpace
+                && !error_chain_has_io_kind(&err, io::ErrorKind::StorageFull)
+            {
+                return Err(FaultError::integrity(
+                    "F5 ENOSPC did not propagate StorageFull through unknown outcome source",
+                ));
             }
 
-            // While pending RECOVERY exists, ordinary open_existing, read, and writer claim MUST
-            // suspend with exit 9 (`FQUARRY-REF-310`)!
             let open_existing_err =
                 Cell::open_existing(cell_dir, ctx.clone(), JournalLimits::default())
-                    .expect_err("open_existing with pending RECOVERY must refuse with exit 9");
+                    .err()
+                    .ok_or_else(|| {
+                        FaultError::integrity(
+                            "open_existing with pending RECOVERY must refuse with exit 9",
+                        )
+                    })?;
             let reopened = Cell::open(cell_dir, ctx.clone(), JournalLimits::default())
                 .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let read_err = reopened
-                .read()
-                .expect_err("possibly published head must refuse reads with exit 9");
-            let writer_err = reopened
-                .claim_writer()
-                .expect_err("writer must remain suspended until exact occurrence reconciliation");
-            let suspended = open_existing_err.exit_code() == 9
+            let read_err = reopened.read().err().ok_or_else(|| {
+                FaultError::integrity("possibly published head must refuse reads with exit 9")
+            })?;
+            let writer_err = reopened.claim_writer().err().ok_or_else(|| {
+                FaultError::integrity(
+                    "writer claim must remain suspended until exact occurrence reconciliation",
+                )
+            })?;
+            let suspended = live_writer_suspended
+                && open_existing_err.exit_code() == 9
                 && read_err.exit_code() == 9
                 && writer_err.exit_code() == 9;
 
-            // Now reconcile on the original occurrence!
-            let rec_cell =
-                Cell::open_for_recovery(cell_dir, ctx.clone(), JournalLimits::default())
-                    .map_err(|e| FaultError::integrity(e.to_string()))?;
+            // Reconcile on the original occurrence!
+            let rec_cell = Cell::open_for_recovery(cell_dir, ctx.clone(), JournalLimits::default())
+                .map_err(|e| FaultError::integrity(e.to_string()))?;
             let recovered = rec_cell
                 .recover_occurrence_guarded(&req.identity().occurrence, |_| Ok(()))
                 .map_err(|e| FaultError::integrity(e.to_string()))?;
@@ -494,12 +749,16 @@ pub fn run_fault_case_on_cell(
                 boundary: case.boundary,
                 side: case.side,
                 failure: case.failure,
-                fault_fired_at_boundary: true,
+                fault_fired_at_boundary,
+                hook_trigger_count,
+                truncated_bytes_written,
                 head_before,
                 value_before,
-                immediate_exit_code: read_err.exit_code(),
-                immediate_refusal_code: Some(read_err.code().to_owned()),
+                immediate_exit_code: err.exit_code(),
+                immediate_refusal_code: Some(err.code().to_owned()),
                 writer_suspended_while_ambiguous: suspended,
+                live_writer_suspended,
+                cleanup_pending: false,
                 head_after_recovery: head_after,
                 value_after_recovery: val_after,
                 recovery_selection: Some(sel.into()),
@@ -507,16 +766,28 @@ pub fn run_fault_case_on_cell(
             })
         }
         BarrierSide::AfterAck => {
-            // F3: every acknowledged increment MUST recover value 1!
-            let mut writer = cell
-                .claim_writer()
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            let committed = writer
-                .commit(head_before_tip.as_ref(), &req, |_, _| {
-                    Ok(FrameDisposition::Committed)
-                })
-                .map_err(|e| FaultError::integrity(e.to_string()))?;
-            drop(writer);
+            // F3: commit succeeds and acknowledges durability even when marker cleanup fails,
+            // surfacing cleanup_pending == true; post-ACK recovery cleans up the marker and
+            // preserves value_before + 1.
+            let committed = commit_res.map_err(|e| FaultError::integrity(e.to_string()))?;
+            if !committed.cleanup_pending {
+                return Err(FaultError::integrity(
+                    "RecoveryMarkerCleanup fault fired without setting cleanup_pending",
+                ));
+            }
+            if cell_dir.join("RECOVERY").exists() {
+                let rec_cell =
+                    Cell::open_for_recovery(cell_dir, ctx.clone(), JournalLimits::default())
+                        .map_err(|e| FaultError::integrity(e.to_string()))?;
+                let recovered = rec_cell
+                    .recover_occurrence_guarded(&req.identity().occurrence, |_| Ok(()))
+                    .map_err(|e| FaultError::integrity(e.to_string()))?;
+                if recovered.selection != RecoverySelection::CandidateHead {
+                    return Err(FaultError::integrity(
+                        "post-ACK recovery did not select the acknowledged CandidateHead",
+                    ));
+                }
+            }
             let reopened = Cell::open_existing(cell_dir, ctx, JournalLimits::default())
                 .map_err(|e| FaultError::integrity(e.to_string()))?;
             let head_after = reopened
@@ -531,12 +802,16 @@ pub fn run_fault_case_on_cell(
                 boundary: case.boundary,
                 side: case.side,
                 failure: case.failure,
-                fault_fired_at_boundary: true,
+                fault_fired_at_boundary,
+                hook_trigger_count,
+                truncated_bytes_written,
                 head_before,
                 value_before,
                 immediate_exit_code: 0,
                 immediate_refusal_code: None,
                 writer_suspended_while_ambiguous: false,
+                live_writer_suspended,
+                cleanup_pending: committed.cleanup_pending,
                 head_after_recovery: head_after,
                 value_after_recovery: val_after,
                 recovery_selection: Some(format!("{:?}", committed.kind)),

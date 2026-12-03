@@ -30,6 +30,20 @@ pub struct ReplayBudget {
 }
 
 impl ReplayBudget {
+    /// Default ledger replay budget aligned with `JournalLimits::default()`.
+    pub const fn default_ledger() -> Self {
+        Self {
+            encoded_bytes: 16 * 1024 * 1024,
+            decoded_bytes: 16 * 1024 * 1024,
+            nesting: 32,
+            references_per_node: 4,
+            total_references: 4096 * 4,
+            checked_arithmetic_steps: 4096 * 16,
+            pivots_or_iterations: 4096,
+            same_timestamp_transitions: 4096,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ReplayBudgetError> {
         if self.encoded_bytes == 0
             || self.decoded_bytes == 0
@@ -114,7 +128,11 @@ impl ReplayBudgetError {
 
 impl fmt::Display for ReplayBudgetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (exit {}): {}", self.code, self.exit_code, self.message)
+        write!(
+            f,
+            "{} (exit {}): {}",
+            self.code, self.exit_code, self.message
+        )
     }
 }
 
@@ -132,18 +150,32 @@ pub struct ReplayBudgetMeter {
 
 impl ReplayBudgetMeter {
     pub fn new(budget: ReplayBudget) -> Result<Self, ReplayBudgetError> {
+        Self::from_committed(budget, None, 0)
+    }
+
+    /// Initialize a meter carrying forward committed same-timestamp transition progress
+    /// so repeated calls at the same logical timestamp cannot bypass `same_timestamp_transitions`.
+    pub fn from_committed(
+        budget: ReplayBudget,
+        last_timestamp: Option<i128>,
+        same_ts_used: u64,
+    ) -> Result<Self, ReplayBudgetError> {
         budget.validate()?;
         Ok(Self {
             budget,
             arith_used: 0,
             pivots_used: 0,
-            last_timestamp: None,
-            same_ts_used: 0,
+            last_timestamp,
+            same_ts_used,
         })
     }
 
     pub const fn budget(&self) -> ReplayBudget {
         self.budget
+    }
+
+    pub const fn timestamp_progress(&self) -> (Option<i128>, u64) {
+        (self.last_timestamp, self.same_ts_used)
     }
 
     /// Control B1: streaming bounded decode of a run-length compressed byte stream
@@ -170,15 +202,12 @@ impl ReplayBudgetMeter {
         let mut out = Vec::with_capacity(max_dec.min(4096));
         for &[count_u8, byte] in encoded.as_chunks::<2>().0 {
             let count = usize::from(count_u8);
-            let next_len = out
-                .len()
-                .checked_add(count)
-                .ok_or_else(|| {
-                    ReplayBudgetError::from_fault(
-                        ReplayFault::DecodeBudget,
-                        "decoded byte count overflow",
-                    )
-                })?;
+            let next_len = out.len().checked_add(count).ok_or_else(|| {
+                ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    "decoded byte count overflow",
+                )
+            })?;
             if next_len > max_dec {
                 return Err(ReplayBudgetError::from_fault(
                     ReplayFault::DecodeBudget,
@@ -195,8 +224,12 @@ impl ReplayBudgetMeter {
         Ok(out)
     }
 
-    /// Control B2: active-path cycle detection + traversal budget check (`nesting`,
-    /// `references_per_node`, `total_references`) on an arbitrary reference graph.
+    /// Control B2: active-path cycle detection + memoized downward-height nesting and
+    /// traversal budget check (`nesting`, `references_per_node`, `total_references`) on
+    /// an arbitrary reference graph.
+    ///
+    /// Memoizes each visited node's maximum downward path height so `budget.nesting` holds
+    /// on DAGs regardless of key traversal order.
     pub fn check_reference_graph(
         &self,
         graph: &BTreeMap<String, Vec<String>>,
@@ -214,18 +247,18 @@ impl ReplayBudgetMeter {
                 ));
             }
         }
-        let mut visited = BTreeSet::new();
-        let mut active = BTreeSet::new();
+        let mut heights: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut active: BTreeSet<&str> = BTreeSet::new();
 
         fn dfs<'a>(
             node: &'a str,
             depth: u32,
             graph: &'a BTreeMap<String, Vec<String>>,
             budget: &ReplayBudget,
-            visited: &mut BTreeSet<&'a str>,
+            heights: &mut BTreeMap<&'a str, u32>,
             active: &mut BTreeSet<&'a str>,
             total_edges: &mut u64,
-        ) -> Result<(), ReplayBudgetError> {
+        ) -> Result<u32, ReplayBudgetError> {
             if active.contains(node) {
                 return Err(ReplayBudgetError::from_fault(
                     ReplayFault::ReferenceCycle,
@@ -235,13 +268,27 @@ impl ReplayBudgetMeter {
             if depth > budget.nesting {
                 return Err(ReplayBudgetError::from_fault(
                     ReplayFault::DecodeBudget,
-                    format!("reference nesting depth {depth} exceeds limit {}", budget.nesting),
+                    format!(
+                        "reference nesting depth {depth} exceeds limit {}",
+                        budget.nesting
+                    ),
                 ));
             }
-            if visited.contains(node) {
-                return Ok(());
+            if let Some(&subtree_height) = heights.get(node) {
+                let total_depth = depth.saturating_add(subtree_height);
+                if total_depth > budget.nesting {
+                    return Err(ReplayBudgetError::from_fault(
+                        ReplayFault::DecodeBudget,
+                        format!(
+                            "reference nesting depth {total_depth} exceeds limit {}",
+                            budget.nesting
+                        ),
+                    ));
+                }
+                return Ok(subtree_height);
             }
             active.insert(node);
+            let mut max_height = 0u32;
             if let Some(children) = graph.get(node) {
                 for child in children {
                     *total_edges = total_edges.saturating_add(1);
@@ -254,20 +301,34 @@ impl ReplayBudgetMeter {
                             ),
                         ));
                     }
-                    dfs(
+                    let child_height = dfs(
                         child.as_str(),
-                        depth + 1,
+                        depth.saturating_add(1),
                         graph,
                         budget,
-                        visited,
+                        heights,
                         active,
                         total_edges,
                     )?;
+                    let via_child = child_height.saturating_add(1);
+                    if via_child > max_height {
+                        max_height = via_child;
+                    }
+                    let total_depth = depth.saturating_add(max_height);
+                    if total_depth > budget.nesting {
+                        return Err(ReplayBudgetError::from_fault(
+                            ReplayFault::DecodeBudget,
+                            format!(
+                                "reference nesting depth {total_depth} exceeds limit {}",
+                                budget.nesting
+                            ),
+                        ));
+                    }
                 }
             }
             active.remove(node);
-            visited.insert(node);
-            Ok(())
+            heights.insert(node, max_height);
+            Ok(max_height)
         }
 
         for node in graph.keys() {
@@ -276,7 +337,7 @@ impl ReplayBudgetMeter {
                 0,
                 graph,
                 &self.budget,
-                &mut visited,
+                &mut heights,
                 &mut active,
                 &mut total_edges,
             )?;
@@ -324,36 +385,58 @@ impl ReplayBudgetMeter {
     }
 
     /// Control P1: charge 1 transition at logical timestamp `ts` (`FQUARRY-REF-237`, exit 3 at
-    /// `same_timestamp_transitions + 1`).
+    /// `same_timestamp_transitions + 1` or on backward timestamp regression).
     pub fn charge_transition_at(&mut self, ts: i128) -> Result<u64, ReplayBudgetError> {
-        if self.last_timestamp == Some(ts) {
-            if self.same_ts_used >= self.budget.same_timestamp_transitions {
+        if let Some(prev) = self.last_timestamp {
+            if ts < prev {
                 return Err(ReplayBudgetError::from_fault(
                     ReplayFault::SameTimestampProgress,
-                    format!(
-                        "same-timestamp cascade at ts={ts}: transition {} exceeds limit {}",
-                        self.same_ts_used + 1,
-                        self.budget.same_timestamp_transitions
-                    ),
+                    format!("non-monotonic logical timestamp {ts} < prior {prev}"),
                 ));
             }
-            self.same_ts_used += 1;
-        } else {
-            self.last_timestamp = Some(ts);
-            self.same_ts_used = 1;
+            if ts == prev {
+                if self.same_ts_used >= self.budget.same_timestamp_transitions {
+                    return Err(ReplayBudgetError::from_fault(
+                        ReplayFault::SameTimestampProgress,
+                        format!(
+                            "same-timestamp cascade at ts={ts}: transition {} exceeds limit {}",
+                            self.same_ts_used + 1,
+                            self.budget.same_timestamp_transitions
+                        ),
+                    ));
+                }
+                self.same_ts_used += 1;
+                return Ok(self.same_ts_used);
+            }
         }
+        self.last_timestamp = Some(ts);
+        self.same_ts_used = 1;
         Ok(self.same_ts_used)
     }
 }
 
 /// Atomic same-timestamp transition-group runner (Control P1): commits the entire group ONLY
-/// if every transition stays within `same_timestamp_transitions`; on failure leaves the
-/// committed head digest and logical clock strictly unchanged and returns the fault separately!
+/// if every transition stays within `same_timestamp_transitions` (including transitions
+/// already committed at `logical_time_ns` by earlier calls); on failure leaves the committed
+/// head digest, logical clock, and same-timestamp counter strictly unchanged!
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedLogicalState {
     pub head_digest: WireDigest,
     pub logical_time_ns: i128,
     pub applied_transitions: u64,
+    /// Committed transitions already applied at `logical_time_ns`, carried across calls.
+    pub same_timestamp_count: u64,
+}
+
+impl CommittedLogicalState {
+    pub fn new(head_digest: WireDigest, logical_time_ns: i128) -> Self {
+        Self {
+            head_digest,
+            logical_time_ns,
+            applied_transitions: 0,
+            same_timestamp_count: 0,
+        }
+    }
 }
 
 pub fn apply_transition_group_atomic(
@@ -365,7 +448,13 @@ pub fn apply_transition_group_atomic(
         budget.validate()?;
         return Ok(());
     }
-    let mut meter = ReplayBudgetMeter::new(budget)?;
+    let prior_ts = if state.same_timestamp_count > 0 {
+        Some(state.logical_time_ns)
+    } else {
+        None
+    };
+    let mut meter =
+        ReplayBudgetMeter::from_committed(budget, prior_ts, state.same_timestamp_count)?;
     let mut next_ts = state.logical_time_ns;
     let mut hasher = blake3::Hasher::new();
     hasher.update(state.head_digest.as_str().as_bytes());
@@ -386,6 +475,12 @@ pub fn apply_transition_group_atomic(
     state.head_digest = WireDigest::parse_hex(hasher.finalize().to_hex().as_str())
         .expect("BLAKE3 emits canonical digest");
     state.logical_time_ns = next_ts;
-    state.applied_transitions += timestamps.len() as u64;
+    state.applied_transitions = state
+        .applied_transitions
+        .checked_add(timestamps.len() as u64)
+        .ok_or_else(|| {
+            ReplayBudgetError::arithmetic_overflow("applied_transitions count overflow")
+        })?;
+    state.same_timestamp_count = meter.timestamp_progress().1;
     Ok(())
 }

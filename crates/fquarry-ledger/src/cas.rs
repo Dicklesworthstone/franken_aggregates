@@ -12,6 +12,7 @@ use fquarry_wire::exchange::{
 
 use crate::CasError;
 use crate::backend::LocalFs;
+use crate::fault::{BoundaryFaultHook, PublicationBoundary};
 
 /// Both encoded bytes and the structure of canonical JSON are explicitly bounded.
 #[derive(Clone, Copy, Debug)]
@@ -231,6 +232,25 @@ impl CasStore {
         let reference = digest(bytes)?;
         self.backend
             .publish_body(&reference, bytes, self.limits.body.max_encoded_bytes)?;
+        Ok(reference)
+    }
+
+    pub(crate) fn put_journal_object_with_fault(
+        &self,
+        bytes: &[u8],
+        write_boundary: PublicationBoundary,
+        sync_boundary: PublicationBoundary,
+        fault: Option<&BoundaryFaultHook>,
+    ) -> Result<WireDigest, CasError> {
+        let reference = digest(bytes)?;
+        self.backend.publish_body_with_fault(
+            &reference,
+            bytes,
+            self.limits.body.max_encoded_bytes,
+            write_boundary,
+            sync_boundary,
+            fault,
+        )?;
         Ok(reference)
     }
 

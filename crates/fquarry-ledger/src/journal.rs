@@ -5,6 +5,7 @@
 //! durability. Verification is scoped to the caller's independently selected tip;
 //! it cannot establish source coverage, authority or current-head freshness.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
@@ -15,13 +16,15 @@ use fquarry_core::time::{
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::exchange::ExpectedParent;
-use fquarry_wire::{WireDigest, WireError};
+use fquarry_wire::{WireDigest, WireError, WireErrorKind};
 use serde::{Deserialize, Serialize};
 
 use crate::effect::{
     EffectError, EffectIndex, EffectPreflight, EffectRequest, FrameDisposition, StoredDisposition,
 };
+use crate::fault::{BoundaryFaultHook, PublicationBoundary};
 use crate::frame::{JOURNAL_FRAME_SCHEMA_V1, JournalFrame, frame_digest};
+use crate::replay::budget::{ReplayBudget, ReplayBudgetError, ReplayBudgetMeter, ReplayFault};
 use crate::{CasError, CasStore, StoreLimits};
 
 const PAYLOAD_SCHEMA: &str = "fquarry.journal-effect.v1";
@@ -113,6 +116,8 @@ pub struct JournalLimits {
     pub max_frames: usize,
     /// Sum of all frame and payload bytes traversed, charged before payload reads.
     pub max_replay_bytes: usize,
+    /// Canonical §13.4 `ReplayBudget` enforced during journal replay (`G-REPLAY-BUDGET-1`).
+    pub replay_budget: ReplayBudget,
 }
 
 impl Default for JournalLimits {
@@ -123,11 +128,19 @@ impl Default for JournalLimits {
             semantics: DecodeBudget::new(512 * 1024, 512 * 1024, 32, 16_384),
             max_frames: 4096,
             max_replay_bytes: 16 * 1024 * 1024,
+            replay_budget: ReplayBudget::default_ledger(),
         }
     }
 }
 
 impl JournalLimits {
+    /// Tighten these journal limits with an explicit §13.4 [`ReplayBudget`].
+    pub fn with_replay_budget(mut self, budget: ReplayBudget) -> Result<Self, ReplayBudgetError> {
+        budget.validate()?;
+        self.replay_budget = budget;
+        Ok(self)
+    }
+
     fn validate(self) -> Result<(), CasError> {
         for budget in [self.frame, self.payload, self.semantics] {
             if budget.max_encoded_bytes == 0
@@ -142,7 +155,10 @@ impl JournalLimits {
                 ));
             }
         }
-        if self.max_frames == 0 || self.max_replay_bytes == 0 {
+        if self.max_frames == 0
+            || self.max_replay_bytes == 0
+            || self.replay_budget.validate().is_err()
+        {
             return Err(CasError::InvalidConfiguration(
                 "invalid journal replay budget",
             ));
@@ -340,12 +356,26 @@ impl JournalStore {
     }
 
     /// Re-read the complete expected prefix, verify every frame and body, and
-    /// rebuild original and alias identities in chronological order.
+    /// rebuild original and alias identities in chronological order under the
+    /// configured [`ReplayBudget`].
     pub fn verify(
         &self,
         context: &JournalContext,
         tip: Option<&JournalTip>,
     ) -> Result<VerifiedJournal, JournalError> {
+        self.verify_with_budget(context, tip, self.limits.replay_budget)
+    }
+
+    /// Re-read the complete expected prefix under an explicit §13.4 [`ReplayBudget`],
+    /// metering encoded/decoded bytes, JSON nesting, reference graph traversal/cycles,
+    /// checked-arithmetic steps, and per-frame iterations via [`ReplayBudgetMeter`].
+    pub fn verify_with_budget(
+        &self,
+        context: &JournalContext,
+        tip: Option<&JournalTip>,
+        budget: ReplayBudget,
+    ) -> Result<VerifiedJournal, JournalError> {
+        let mut meter = ReplayBudgetMeter::new(budget)?;
         let mut verified = VerifiedJournal {
             context: context.clone(),
             tip: tip.cloned(),
@@ -359,18 +389,77 @@ impl JournalStore {
         if u128::from(tip.sequence) + 1 > self.limits.max_frames as u128 {
             return Err(CasError::BudgetExceeded("journal frame budget exhausted").into());
         }
+
+        let frame_budget = clamp_decode_budget(self.limits.frame, budget);
+        let payload_budget = clamp_decode_budget(self.limits.payload, budget);
+        let semantics_budget = clamp_decode_budget(self.limits.semantics, budget);
+        let mut encoded_total: i128 = 0;
+        let mut decoded_total: i128 = 0;
+        let mut seen_frames: BTreeSet<WireDigest> = BTreeSet::new();
+        let mut ref_graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut parent_edges: u64 = 0;
+
         let mut expected_digest = tip.digest.clone();
         let mut expected_sequence = tip.sequence;
         let mut newer_epoch = None;
 
         loop {
-            let remaining = self.limits.max_replay_bytes - verified.replay_bytes;
-            let raw = self.cas.read_journal_object(
-                &expected_digest,
-                self.limits.frame.max_encoded_bytes.min(remaining),
-            )?;
+            if !seen_frames.insert(expected_digest.clone()) {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::ReferenceCycle,
+                    format!(
+                        "journal frame reference cycle detected at `{}`",
+                        expected_digest.as_str()
+                    ),
+                )
+                .into());
+            }
+            // Charge one replay iteration per traversed frame (Control P2).
+            meter.charge_pivot()?;
+
+            let remaining_limit = self.limits.max_replay_bytes - verified.replay_bytes;
+            let remaining_encoded = usize::try_from(
+                budget
+                    .encoded_bytes
+                    .saturating_sub(encoded_total.max(0) as u64),
+            )
+            .unwrap_or(usize::MAX);
+            let read_cap = frame_budget
+                .max_encoded_bytes
+                .min(remaining_limit)
+                .min(remaining_encoded);
+            let raw = self
+                .cas
+                .read_journal_object(&expected_digest, read_cap)
+                .map_err(|err| {
+                    map_decode_budget_cas_err(err, "frame encoded byte budget exceeded")
+                })?;
             verified.replay_bytes = self.limits.charge(verified.replay_bytes, raw.len())?;
-            let frame = JournalFrame::decode(&raw, self.limits.frame)?;
+            encoded_total = meter.checked_add_i128(encoded_total, raw.len() as i128)?;
+            if encoded_total as u64 > budget.encoded_bytes {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    format!(
+                        "journal encoded bytes {encoded_total} exceeds ReplayBudget {}",
+                        budget.encoded_bytes
+                    ),
+                )
+                .into());
+            }
+            decoded_total = meter.checked_add_i128(decoded_total, raw.len() as i128)?;
+            if decoded_total as u64 > budget.decoded_bytes {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    format!(
+                        "journal decoded bytes {decoded_total} exceeds ReplayBudget {}",
+                        budget.decoded_bytes
+                    ),
+                )
+                .into());
+            }
+
+            let frame = JournalFrame::decode(&raw, frame_budget)
+                .map_err(|err| map_decode_budget_cas_err(err, "frame decode budget exceeded"))?;
             context.check(&frame)?;
             if frame.sequence.value() != u128::from(expected_sequence) {
                 return Err(CasError::Integrity("journal sequence gap or reorder").into());
@@ -384,10 +473,40 @@ impl JournalStore {
             let body_bytes = usize::try_from(frame.body_bytes.value()).map_err(|_| {
                 CasError::BudgetExceeded("journal body length is not representable")
             })?;
-            if body_bytes > self.limits.payload.max_encoded_bytes {
-                return Err(CasError::BudgetExceeded("journal payload exceeds byte budget").into());
+            if body_bytes > payload_budget.max_encoded_bytes {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    format!(
+                        "journal payload {} bytes exceeds budget {}",
+                        body_bytes, payload_budget.max_encoded_bytes
+                    ),
+                )
+                .into());
             }
             verified.replay_bytes = self.limits.charge(verified.replay_bytes, body_bytes)?;
+            encoded_total = meter.checked_add_i128(encoded_total, body_bytes as i128)?;
+            if encoded_total as u64 > budget.encoded_bytes {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    format!(
+                        "journal encoded bytes {encoded_total} exceeds ReplayBudget {}",
+                        budget.encoded_bytes
+                    ),
+                )
+                .into());
+            }
+            decoded_total = meter.checked_add_i128(decoded_total, body_bytes as i128)?;
+            if decoded_total as u64 > budget.decoded_bytes {
+                return Err(ReplayBudgetError::from_fault(
+                    ReplayFault::DecodeBudget,
+                    format!(
+                        "journal decoded bytes {decoded_total} exceeds ReplayBudget {}",
+                        budget.decoded_bytes
+                    ),
+                )
+                .into());
+            }
+
             let body = self
                 .cas
                 .read_journal_object(&frame.body, body_bytes)
@@ -403,8 +522,11 @@ impl JournalStore {
                 );
             }
             let (payload, canonical): (JournalPayload, Vec<u8>) =
-                from_strict_json(&body, self.limits.payload)?;
-            if canonical != body || to_jcs_bytes(&payload, self.limits.payload)? != body {
+                from_strict_json(&body, payload_budget).map_err(map_decode_budget_wire_err)?;
+            if canonical != body
+                || to_jcs_bytes(&payload, payload_budget).map_err(map_decode_budget_wire_err)?
+                    != body
+            {
                 return Err(CasError::Integrity(
                     "journal payload is not in its canonical wire shape",
                 )
@@ -418,9 +540,9 @@ impl JournalStore {
                 .clone()
                 .ok_or(CasError::Integrity("effect journal record has no identity"))?;
             let request = EffectRequest::new(
-                identity,
+                identity.clone(),
                 payload.semantics.as_bytes(),
-                self.limits.semantics,
+                semantics_budget,
             )
             .map_err(replay_error)?;
             if request.body() != payload.semantics.as_bytes() {
@@ -435,6 +557,20 @@ impl JournalStore {
                     CasError::Integrity("alias frame and original disposition differ").into(),
                 );
             }
+
+            // Record real frame->body and transition->predecessor references for graph check.
+            let frame_node = format!("frame:{}", expected_digest.as_str());
+            let body_node = format!("body:{}", frame.body.as_str());
+            ref_graph.insert(frame_node, vec![body_node]);
+            if let Some(pred) = &identity.predecessor {
+                let tx_node = format!("tx:{}", identity.transition.as_str());
+                let pred_node = format!("tx:{}", pred.as_str());
+                let list = ref_graph.entry(tx_node).or_default();
+                if !list.contains(&pred_node) {
+                    list.push(pred_node);
+                }
+            }
+
             let previous = frame.previous.clone();
             let recorded_at = StoredDisposition {
                 frame: expected_digest.clone(),
@@ -450,12 +586,36 @@ impl JournalStore {
             match previous {
                 ExpectedParent::Genesis => break,
                 ExpectedParent::Head(parent) => {
+                    parent_edges = parent_edges.saturating_add(1);
+                    if parent_edges > budget.total_references {
+                        return Err(ReplayBudgetError::from_fault(
+                            ReplayFault::DecodeBudget,
+                            format!(
+                                "journal parent references {parent_edges} exceeds ReplayBudget {}",
+                                budget.total_references
+                            ),
+                        )
+                        .into());
+                    }
                     expected_sequence = expected_sequence
                         .checked_sub(1)
                         .ok_or(CasError::Integrity("journal extends before genesis"))?;
                     expected_digest = parent;
                 }
             }
+        }
+
+        let graph_edges = meter.check_reference_graph(&ref_graph)?;
+        if graph_edges.saturating_add(parent_edges) > budget.total_references {
+            return Err(ReplayBudgetError::from_fault(
+                ReplayFault::DecodeBudget,
+                format!(
+                    "total journal references {} exceeds ReplayBudget {}",
+                    graph_edges.saturating_add(parent_edges),
+                    budget.total_references
+                ),
+            )
+            .into());
         }
 
         verified.entries.reverse();
@@ -508,6 +668,18 @@ impl JournalStore {
         epoch: u64,
         request: &EffectRequest,
         disposition: FrameDisposition,
+    ) -> Result<PreparedAppend, JournalError> {
+        self.prepare_with_fault(context, base, epoch, request, disposition, None)
+    }
+
+    pub(crate) fn prepare_with_fault(
+        &self,
+        context: &JournalContext,
+        base: Option<&JournalTip>,
+        epoch: u64,
+        request: &EffectRequest,
+        disposition: FrameDisposition,
+        fault: Option<&BoundaryFaultHook>,
     ) -> Result<PreparedAppend, JournalError> {
         let mut verified = self.verify(context, base)?;
         let (kind, original) = match verified.index.preflight(request)? {
@@ -602,14 +774,66 @@ impl JournalStore {
             // must not silently repair missing or corrupt retained evidence.
             self.verify(context, Some(&tip))?;
         }
-        self.cas.put_journal_object(&body)?;
-        self.cas.put_journal_object(&encoded)?;
+        self.cas.put_journal_object_with_fault(
+            &body,
+            PublicationBoundary::BodyWrite,
+            PublicationBoundary::BodySync,
+            fault,
+        )?;
+        self.cas.put_journal_object_with_fault(
+            &encoded,
+            PublicationBoundary::FrameWrite,
+            PublicationBoundary::FrameSync,
+            fault,
+        )?;
         Ok(PreparedAppend {
             base: base.cloned(),
             tip,
             result,
             kind,
         })
+    }
+}
+
+fn clamp_decode_budget(base: DecodeBudget, replay: ReplayBudget) -> DecodeBudget {
+    let enc = usize::try_from(replay.encoded_bytes)
+        .unwrap_or(usize::MAX)
+        .min(base.max_encoded_bytes);
+    let dec = usize::try_from(replay.decoded_bytes)
+        .unwrap_or(usize::MAX)
+        .min(base.max_decoded_bytes);
+    let nest = usize::try_from(replay.nesting)
+        .unwrap_or(usize::MAX)
+        .min(base.max_nesting);
+    DecodeBudget::new(enc, dec, nest, base.max_keys)
+}
+
+fn map_decode_budget_cas_err(err: CasError, context_msg: &str) -> JournalError {
+    match err {
+        CasError::BudgetExceeded(reason) => {
+            JournalError::ReplayBudget(ReplayBudgetError::from_fault(
+                ReplayFault::DecodeBudget,
+                format!("{context_msg}: {reason}"),
+            ))
+        }
+        CasError::Wire(wire_err) if wire_err.kind == WireErrorKind::DecodeBudgetExceeded => {
+            JournalError::ReplayBudget(ReplayBudgetError::from_fault(
+                ReplayFault::DecodeBudget,
+                format!("{context_msg}: {}", wire_err.message),
+            ))
+        }
+        other => JournalError::Storage(other),
+    }
+}
+
+fn map_decode_budget_wire_err(err: WireError) -> JournalError {
+    if err.kind == WireErrorKind::DecodeBudgetExceeded {
+        JournalError::ReplayBudget(ReplayBudgetError::from_fault(
+            ReplayFault::DecodeBudget,
+            err.message,
+        ))
+    } else {
+        JournalError::Storage(CasError::Wire(err))
     }
 }
 
@@ -625,6 +849,7 @@ fn replay_error(error: EffectError) -> CasError {
 pub enum JournalError {
     Storage(CasError),
     Effect(EffectError),
+    ReplayBudget(ReplayBudgetError),
 }
 
 impl JournalError {
@@ -632,6 +857,7 @@ impl JournalError {
         match self {
             Self::Storage(error) => error.code(),
             Self::Effect(error) => error.code(),
+            Self::ReplayBudget(error) => error.code,
         }
     }
 
@@ -639,6 +865,7 @@ impl JournalError {
         match self {
             Self::Storage(error) => error.exit_code(),
             Self::Effect(error) => error.exit_code(),
+            Self::ReplayBudget(error) => error.exit_code,
         }
     }
 }
@@ -655,6 +882,12 @@ impl From<EffectError> for JournalError {
     }
 }
 
+impl From<ReplayBudgetError> for JournalError {
+    fn from(value: ReplayBudgetError) -> Self {
+        Self::ReplayBudget(value)
+    }
+}
+
 impl From<WireError> for JournalError {
     fn from(value: WireError) -> Self {
         Self::Storage(CasError::Wire(value))
@@ -666,6 +899,7 @@ impl fmt::Display for JournalError {
         match self {
             Self::Storage(error) => error.fmt(f),
             Self::Effect(error) => error.fmt(f),
+            Self::ReplayBudget(error) => error.fmt(f),
         }
     }
 }
@@ -675,6 +909,7 @@ impl std::error::Error for JournalError {
         match self {
             Self::Storage(error) => Some(error),
             Self::Effect(error) => Some(error),
+            Self::ReplayBudget(error) => Some(error),
         }
     }
 }

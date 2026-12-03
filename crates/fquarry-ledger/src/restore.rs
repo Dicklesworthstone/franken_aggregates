@@ -4,10 +4,14 @@
 //! Owns the canonical §13.4 `BackupManifest` type (M0 form: `checkpoint` is `"genesis"` or
 //! empty; BD-059 reuses this exact type at M1 with checkpoint-anchored backups).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use fquarry_wire::WireDigest;
@@ -115,7 +119,11 @@ impl RestoreError {
 
 impl fmt::Display for RestoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (exit {}): {}", self.code, self.exit_code, self.message)
+        write!(
+            f,
+            "{} (exit {}): {}",
+            self.code, self.exit_code, self.message
+        )
     }
 }
 
@@ -177,7 +185,8 @@ pub fn create_authenticated_backup(
 /// independently witnessed expected head, then restore it into a clean host directory (`R1`–`R2`).
 ///
 /// Refuses write resumption on:
-/// - invalid signature or tampered payload (`FQUARRY-REF-232`, exit 8),
+/// - invalid signature, malformed/mismatched `checkpoint`/`committed_tail`, or tampered payload
+///   (`FQUARRY-REF-232`, exit 8),
 /// - unauthorized reader build version (`FQUARRY-REF-233`, exit 8),
 /// - gap between backup head and independently witnessed expected head (`FQUARRY-REF-233`, exit 8).
 pub fn restore_clean_host(
@@ -201,12 +210,22 @@ pub fn restore_clean_host(
         .verify_strict(&preimage, &sig)
         .map_err(|_| RestoreError::integrity("backup manifest signature verification failed"))?;
 
+    // M0 checkpoint contract (§13.4): checkpoint must be `"genesis"` or empty.
+    if backup.manifest.checkpoint != "genesis" && !backup.manifest.checkpoint.is_empty() {
+        return Err(RestoreError::integrity(format!(
+            "unsupported M0 backup checkpoint `{}` (expected `genesis` or empty)",
+            backup.manifest.checkpoint
+        )));
+    }
+    let declared_tail_len = parse_committed_tail_len(&backup.manifest.committed_tail)?;
+
     // Verify reader build authentication.
-    if !backup
-        .manifest
-        .readers
-        .iter()
-        .any(|r| r == active_reader_version)
+    if active_reader_version.is_empty()
+        || !backup
+            .manifest
+            .readers
+            .iter()
+            .any(|r| r == active_reader_version)
     {
         return Err(RestoreError::witness_or_reader(format!(
             "active reader build `{active_reader_version}` is not authorized by backup manifest"
@@ -239,19 +258,21 @@ pub fn restore_clean_host(
             "clean-host restore target directory must not already exist",
         ));
     }
+    let mut dirs_to_sync: BTreeSet<PathBuf> = BTreeSet::new();
     fs::create_dir_all(clean_dir.join("objects"))
         .map_err(|e| RestoreError::integrity(e.to_string()))?;
     fs::create_dir_all(clean_dir.join("exchanges"))
         .map_err(|e| RestoreError::integrity(e.to_string()))?;
+    dirs_to_sync.insert(clean_dir.to_path_buf());
+    dirs_to_sync.insert(clean_dir.join("objects"));
+    dirs_to_sync.insert(clean_dir.join("exchanges"));
+
     // Install the clean host's permanent LOCK inode BEFORE placing restored control files.
     {
-        let mut opts = fs::OpenOptions::new();
+        let mut opts = OpenOptions::new();
         opts.read(true).write(true).create_new(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
+        opts.mode(0o600);
         let lock_file = opts
             .open(clean_dir.join("LOCK"))
             .map_err(|e| RestoreError::integrity(e.to_string()))?;
@@ -281,9 +302,7 @@ pub fn restore_clean_host(
                     normal_count += 1;
                 }
                 _ => {
-                    return Err(RestoreError::integrity(
-                        "invalid path component in backup",
-                    ));
+                    return Err(RestoreError::integrity("invalid path component in backup"));
                 }
             }
         }
@@ -293,25 +312,93 @@ pub fn restore_clean_host(
         let target = clean_dir.join(rel_path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| RestoreError::integrity(e.to_string()))?;
+            dirs_to_sync.insert(parent.to_path_buf());
         }
         let raw = decode_hex_vec(hex_val)
             .ok_or_else(|| RestoreError::integrity("invalid hex payload in backup"))?;
-        fs::write(&target, raw).map_err(|e| RestoreError::integrity(e.to_string()))?;
+        write_file_synced(&target, &raw)?;
     }
 
-    // Re-verify full journal replay from genesis on the restored clean host and confirm head matches witness!
+    // Fsync every restored directory (children before parent) and the restore target's parent dir.
+    let mut ordered_dirs: Vec<PathBuf> = dirs_to_sync.into_iter().collect();
+    ordered_dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in &ordered_dirs {
+        sync_directory(dir)?;
+    }
+    if let Some(parent) = clean_dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        sync_directory(parent)?;
+    }
+
+    // Re-verify full journal replay from genesis on the restored clean host and confirm head,
+    // committed_tail count, and genesis continuity match the authenticated manifest!
     let cell = Cell::open_existing(clean_dir, context.clone(), JournalLimits::default())
         .map_err(|e| RestoreError::integrity(e.to_string()))?;
     let journal = cell
         .read()
         .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    let restored_head = journal.tip().map(|t| t.digest().clone());
-    if restored_head.as_ref() != Some(expected_witnessed_head) {
+    let tip = journal.tip().ok_or_else(|| {
+        RestoreError::integrity("restored cell has no committed journal head after replay")
+    })?;
+    if tip.digest() != expected_witnessed_head {
         return Err(RestoreError::witness_or_reader(
             "restored journal head does not match independently witnessed head",
         ));
     }
+    let replayed_len = journal.entries().len();
+    if replayed_len != declared_tail_len {
+        return Err(RestoreError::integrity(format!(
+            "backup manifest committed_tail `{}` does not match replayed journal length `0..{replayed_len}`",
+            backup.manifest.committed_tail
+        )));
+    }
+    if tip.sequence().checked_add(1) != Some(replayed_len as u64) {
+        return Err(RestoreError::integrity(
+            "restored journal tip sequence does not match contiguous genesis committed_tail",
+        ));
+    }
     Ok(cell)
+}
+
+fn parse_committed_tail_len(committed_tail: &str) -> Result<usize, RestoreError> {
+    let rest = committed_tail.strip_prefix("0..").ok_or_else(|| {
+        RestoreError::integrity(format!(
+            "malformed M0 committed_tail `{committed_tail}` (expected `0..<N>` from genesis)"
+        ))
+    })?;
+    let count: usize = rest.parse().map_err(|_| {
+        RestoreError::integrity(format!(
+            "malformed M0 committed_tail count in `{committed_tail}`"
+        ))
+    })?;
+    if count == 0 || format!("0..{count}") != committed_tail {
+        return Err(RestoreError::integrity(format!(
+            "non-canonical or empty M0 committed_tail `{committed_tail}`"
+        )));
+    }
+    Ok(count)
+}
+
+fn write_file_synced(path: &Path, bytes: &[u8]) -> Result<(), RestoreError> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts
+        .open(path)
+        .map_err(|e| RestoreError::integrity(format!("create restored file: {e}")))?;
+    file.write_all(bytes)
+        .map_err(|e| RestoreError::integrity(format!("write restored file: {e}")))?;
+    file.sync_all()
+        .map_err(|e| RestoreError::integrity(format!("fsync restored file: {e}")))?;
+    Ok(())
+}
+
+fn sync_directory(dir: &Path) -> Result<(), RestoreError> {
+    File::open(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| RestoreError::integrity(format!("fsync restored directory: {e}")))
 }
 
 fn collect_dir_files(

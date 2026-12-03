@@ -41,12 +41,13 @@ use crate::CasError;
 use crate::effect::{
     EffectError, EffectPreflight, EffectRequest, FrameDisposition, StoredDisposition,
 };
+use crate::fault::{BoundaryFaultHook, PublicationBoundary};
 use crate::journal::{
     AppendKind, JournalContext, JournalError, JournalLimits, JournalStore, JournalTip,
     VerifiedJournal,
 };
-
 use crate::read_cut::{CutSelector, HeadObservations, ReadCutRequest, ReadSnapshot};
+use crate::replay::budget::ReplayBudget;
 
 pub const FQUARRY_REF_310: &str = "FQUARRY-REF-310";
 pub const FQUARRY_REF_532: &str = "FQUARRY-REF-532";
@@ -365,6 +366,28 @@ impl Cell {
     pub fn read(&self) -> Result<VerifiedJournal, CellError> {
         let _guard = self.lock(false)?;
         Ok(self.active_locked()?.2)
+    }
+
+    /// Return a verified snapshot of the actual active head under an explicit
+    /// §13.4 [`ReplayBudget`] (`G-REPLAY-BUDGET-1`).
+    pub fn read_with_budget(&self, budget: ReplayBudget) -> Result<VerifiedJournal, CellError> {
+        let _guard = self.lock(false)?;
+        self.check_context()?;
+        if regular_present(&self.path("RECOVERY"))? {
+            return Err(CellError::unknown(
+                "cell requires explicit occurrence recovery",
+                None,
+            ));
+        }
+        let head: HeadDisk = self.read_control("HEAD")?;
+        let tip = head.to_tip()?;
+        let fence: FenceDisk = self.read_control("FENCE")?;
+        let epoch = fence.value()?;
+        let verified = self
+            .journal
+            .verify_with_budget(&self.context, tip.as_ref(), budget)?;
+        check_epoch(&verified, epoch)?;
+        Ok(verified)
     }
 
     /// Inspect a receipt only after a current-access check under the reader
@@ -748,10 +771,20 @@ impl Cell {
     }
 
     fn install_control(&self, name: &str, bytes: &[u8]) -> Result<(), CasError> {
+        self.install_control_with_fault(name, bytes, None, None)
+    }
+
+    fn install_control_with_fault(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        boundaries: Option<(PublicationBoundary, PublicationBoundary)>,
+        fault: Option<&BoundaryFaultHook>,
+    ) -> Result<(), CasError> {
         if regular_present(&self.path(name))? {
             return Err(CasError::Integrity("new cell control already exists"));
         }
-        let stage = stage_control(&self.root, bytes)?;
+        let stage = stage_control_with_fault(&self.root, bytes, boundaries, fault)?;
         fs::hard_link(&stage.path, self.path(name))
             .map_err(|e| CasError::io("install new cell control", e))?;
         drop(stage);
@@ -768,7 +801,19 @@ impl Cell {
     }
 
     fn clear_marker(&self) -> Result<(), CasError> {
+        self.clear_marker_with_fault(None)
+    }
+
+    fn clear_marker_with_fault(&self, fault: Option<&BoundaryFaultHook>) -> Result<(), CasError> {
         require_regular(&self.path("RECOVERY"))?;
+        if let Some(err) = fault.and_then(|hook| {
+            hook.inject_error(
+                PublicationBoundary::RecoveryMarkerCleanup,
+                "remove completed recovery marker",
+            )
+        }) {
+            return Err(err);
+        }
         fs::remove_file(self.path("RECOVERY"))
             .map_err(|e| CasError::io("remove completed recovery marker", e))?;
         sync_directory(&self.root)
@@ -867,7 +912,29 @@ impl CellWriter {
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
         P: FnOnce() -> Result<(), CellError>,
     {
-        self.commit_inner(Some(expected), request, guard, admit, before_publish)
+        self.commit_inner(Some(expected), request, guard, admit, before_publish, None)
+    }
+
+    /// Execute the real publication path with a [`BoundaryFaultHook`] threaded through
+    /// `CasStore`, `JournalStore::prepare`, and `CellWriter::commit_inner` (`GATE-LEDGER-03`).
+    pub fn commit_with_fault_hook<F>(
+        &mut self,
+        expected: Option<&JournalTip>,
+        request: &EffectRequest,
+        admit: F,
+        fault: &BoundaryFaultHook,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, JournalError>,
+    {
+        self.commit_inner(
+            Some(expected),
+            request,
+            |_, _| Ok(()),
+            |journal, request| admit(journal, request).map_err(CellError::from),
+            || Ok(()),
+            Some(fault),
+        )
     }
 
     /// Admit against a scoped read set instead of requiring equality of the
@@ -902,7 +969,7 @@ impl CellWriter {
         F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
         P: FnOnce() -> Result<(), CellError>,
     {
-        self.commit_inner(None, request, guard, admit, before_publish)
+        self.commit_inner(None, request, guard, admit, before_publish, None)
     }
 
     fn commit_inner<G, F, P>(
@@ -912,6 +979,7 @@ impl CellWriter {
         guard: G,
         admit: F,
         before_publish: P,
+        fault: Option<&BoundaryFaultHook>,
     ) -> Result<CommittedAppend, CellError>
     where
         G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
@@ -952,12 +1020,13 @@ impl CellWriter {
                 admit(&verified, request)?
             }
         };
-        let prepared = self.cell.journal.prepare(
+        let prepared = self.cell.journal.prepare_with_fault(
             &self.cell.context,
             base.as_ref(),
             self.epoch,
             request,
             disposition,
+            fault,
         )?;
         let marker = RecoveryDisk {
             schema: RECOVERY_SCHEMA.into(),
@@ -973,11 +1042,27 @@ impl CellWriter {
         // After this checkpoint, own the synchronous publication to conclusion.
         before_publish()?;
         // The marker's namespace is durable before HEAD can possibly change.
-        if let Err(error) = self.cell.install_control("RECOVERY", &marker_bytes) {
+        if let Err(error) = self.cell.install_control_with_fault(
+            "RECOVERY",
+            &marker_bytes,
+            Some((
+                PublicationBoundary::RecoveryMarkerWrite,
+                PublicationBoundary::RecoveryMarkerSync,
+            )),
+            fault,
+        ) {
             self.suspended = true;
             return Err(error.into());
         }
-        let stage = match stage_control(&self.cell.root, &head_bytes) {
+        let mut stage = match stage_control_with_fault(
+            &self.cell.root,
+            &head_bytes,
+            Some((
+                PublicationBoundary::HeadTempWrite,
+                PublicationBoundary::HeadTempSync,
+            )),
+            fault,
+        ) {
             Ok(stage) => stage,
             Err(error) => {
                 self.suspended = true;
@@ -995,6 +1080,19 @@ impl CellWriter {
         }
         // From the attempted rename until the HEAD directory barrier, failure is
         // an unknown outcome. The complete durable marker remains reader-visible.
+        if let Some(hook) = fault
+            && let Some(error) =
+                hook.inject_error(PublicationBoundary::HeadAtomicRename, "replace active head")
+        {
+            if hook.simulates_process_crash() {
+                stage.keep_on_drop = true;
+            }
+            self.suspended = true;
+            return Err(CellError::unknown(
+                "head replacement outcome is unknown",
+                Some(error.into()),
+            ));
+        }
         if let Err(error) = fs::rename(&stage.path, self.cell.path("HEAD")) {
             self.suspended = true;
             return Err(CellError::unknown(
@@ -1009,6 +1107,16 @@ impl CellWriter {
             return Err(CellError::unknown(
                 "injected loss before the head barrier",
                 None,
+            ));
+        }
+        if let Some(hook) = fault
+            && let Some(error) =
+                hook.inject_error(PublicationBoundary::FinalDirSync, "head namespace barrier")
+        {
+            self.suspended = true;
+            return Err(CellError::unknown(
+                "head namespace barrier failed",
+                Some(error.into()),
             ));
         }
         if let Err(error) = sync_directory(&self.cell.root) {
@@ -1026,10 +1134,10 @@ impl CellWriter {
             let _ = fs::remove_file(self.cell.path("RECOVERY"));
             true
         } else {
-            self.cell.clear_marker().is_err()
+            self.cell.clear_marker_with_fault(fault).is_err()
         };
         #[cfg(not(test))]
-        let cleanup_pending = self.cell.clear_marker().is_err();
+        let cleanup_pending = self.cell.clear_marker_with_fault(fault).is_err();
         Ok(CommittedAppend {
             base,
             tip: prepared.tip,
@@ -1140,16 +1248,29 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, CasError> {
 
 struct StagedControl {
     path: PathBuf,
+    keep_on_drop: bool,
 }
 
 impl Drop for StagedControl {
     fn drop(&mut self) {
+        if self.keep_on_drop {
+            return;
+        }
         // Only the unique name created by this operation is eligible for cleanup.
         let _ = fs::remove_file(&self.path);
     }
 }
 
 fn stage_control(root: &Path, bytes: &[u8]) -> Result<StagedControl, CasError> {
+    stage_control_with_fault(root, bytes, None, None)
+}
+
+fn stage_control_with_fault(
+    root: &Path,
+    bytes: &[u8],
+    boundaries: Option<(PublicationBoundary, PublicationBoundary)>,
+    fault: Option<&BoundaryFaultHook>,
+) -> Result<StagedControl, CasError> {
     if bytes.len() > CONTROL_BUDGET.max_encoded_bytes {
         return Err(CasError::BudgetExceeded(
             "cell control exceeds encoded budget",
@@ -1164,9 +1285,34 @@ fn stage_control(root: &Path, bytes: &[u8]) -> Result<StagedControl, CasError> {
         options.mode(0o600);
         match options.open(&path) {
             Ok(mut file) => {
-                let stage = StagedControl { path };
-                file.write_all(bytes)
-                    .map_err(|e| CasError::io("write staged cell control", e))?;
+                let mut stage = StagedControl {
+                    path,
+                    keep_on_drop: false,
+                };
+                if let (Some(hook), Some((write_boundary, _))) = (fault, boundaries) {
+                    if let Err(err) = hook.write_staged_bytes(
+                        write_boundary,
+                        &mut file,
+                        bytes,
+                        "write staged cell control",
+                    ) {
+                        if hook.simulates_process_crash() {
+                            stage.keep_on_drop = true;
+                        }
+                        return Err(err);
+                    }
+                } else {
+                    file.write_all(bytes)
+                        .map_err(|e| CasError::io("write staged cell control", e))?;
+                }
+                if let (Some(hook), Some((_, sync_boundary))) = (fault, boundaries)
+                    && let Some(err) = hook.inject_error(sync_boundary, "sync staged cell control")
+                {
+                    if hook.simulates_process_crash() {
+                        stage.keep_on_drop = true;
+                    }
+                    return Err(err);
+                }
                 file.sync_all()
                     .map_err(|e| CasError::io("sync staged cell control", e))?;
                 return Ok(stage);

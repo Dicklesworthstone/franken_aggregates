@@ -11,6 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use fquarry_wire::WireDigest;
 
 use crate::CasError;
+use crate::fault::{BoundaryFaultHook, PublicationBoundary};
 
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -23,8 +24,8 @@ impl LocalFs {
     /// Inspect an existing store without creating or syncing any namespace.
     pub(crate) fn open_existing(root: &Path) -> Result<Self, CasError> {
         check_directory(root)?;
-        let root = fs::canonicalize(root)
-            .map_err(|e| CasError::io("resolve store directory", e))?;
+        let root =
+            fs::canonicalize(root).map_err(|e| CasError::io("resolve store directory", e))?;
         for name in ["objects", "exchanges"] {
             check_directory(&root.join(name))?;
         }
@@ -83,7 +84,26 @@ impl LocalFs {
         bytes: &[u8],
         limit: usize,
     ) -> Result<(), CasError> {
-        self.publish("objects", digest, bytes, limit)
+        self.publish("objects", digest, bytes, limit, None, None)
+    }
+
+    pub(crate) fn publish_body_with_fault(
+        &self,
+        digest: &WireDigest,
+        bytes: &[u8],
+        limit: usize,
+        write_boundary: PublicationBoundary,
+        sync_boundary: PublicationBoundary,
+        fault: Option<&BoundaryFaultHook>,
+    ) -> Result<(), CasError> {
+        self.publish(
+            "objects",
+            digest,
+            bytes,
+            limit,
+            Some((write_boundary, sync_boundary)),
+            fault,
+        )
     }
 
     pub(crate) fn publish_manifest(
@@ -92,7 +112,7 @@ impl LocalFs {
         bytes: &[u8],
         limit: usize,
     ) -> Result<(), CasError> {
-        self.publish("exchanges", digest, bytes, limit)
+        self.publish("exchanges", digest, bytes, limit, None, None)
     }
 
     fn namespace(&self, name: &str) -> Result<PathBuf, CasError> {
@@ -118,6 +138,8 @@ impl LocalFs {
         digest: &WireDigest,
         bytes: &[u8],
         limit: usize,
+        boundaries: Option<(PublicationBoundary, PublicationBoundary)>,
+        fault: Option<&BoundaryFaultHook>,
     ) -> Result<(), CasError> {
         if bytes.len() > limit {
             return Err(CasError::BudgetExceeded("object exceeds its byte budget"));
@@ -133,16 +155,35 @@ impl LocalFs {
             Err(error) => return Err(CasError::io("inspect immutable destination", error)),
         }
 
-        let (stage, mut file) = create_stage(&directory, digest)?;
-        file.write_all(bytes)
-            .map_err(|e| CasError::io("write staged artifact", e))?;
+        let (mut stage, mut file) = create_stage(&directory, digest)?;
+        if let (Some(hook), Some((write_boundary, _))) = (fault, boundaries) {
+            if let Err(err) =
+                hook.write_staged_bytes(write_boundary, &mut file, bytes, "write staged artifact")
+            {
+                if hook.simulates_process_crash() {
+                    stage.keep_on_drop = true;
+                }
+                return Err(err);
+            }
+        } else {
+            file.write_all(bytes)
+                .map_err(|e| CasError::io("write staged artifact", e))?;
+        }
+        if let (Some(hook), Some((_, sync_boundary))) = (fault, boundaries)
+            && let Some(err) = hook.inject_error(sync_boundary, "sync staged artifact")
+        {
+            if hook.simulates_process_crash() {
+                stage.keep_on_drop = true;
+            }
+            return Err(err);
+        }
         file.sync_all()
             .map_err(|e| CasError::io("sync staged artifact", e))?;
         drop(file);
 
         // A hard link atomically installs the final name without replacing any
         // existing object. Both names are in one directory on the same filesystem.
-        match fs::hard_link(&stage.0, &destination) {
+        match fs::hard_link(&stage.path, &destination) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(CasError::io("promote immutable artifact", error)),
@@ -156,13 +197,19 @@ impl LocalFs {
 }
 
 /// Only an owned staging filename is cleaned up; final names are never removed.
-struct StagedFile(PathBuf);
+struct StagedFile {
+    path: PathBuf,
+    keep_on_drop: bool,
+}
 
 impl Drop for StagedFile {
     fn drop(&mut self) {
+        if self.keep_on_drop {
+            return;
+        }
         // Cleanup is best effort. A crash or cleanup failure may leave a staging
         // name, which readers ignore; it is never treated as a published artifact.
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -180,7 +227,15 @@ fn create_stage(directory: &Path, digest: &WireDigest) -> Result<(StagedFile, Fi
         #[cfg(unix)]
         options.mode(0o600);
         match options.open(&path) {
-            Ok(file) => return Ok((StagedFile(path), file)),
+            Ok(file) => {
+                return Ok((
+                    StagedFile {
+                        path,
+                        keep_on_drop: false,
+                    },
+                    file,
+                ));
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(CasError::io("create staged artifact", error)),
         }

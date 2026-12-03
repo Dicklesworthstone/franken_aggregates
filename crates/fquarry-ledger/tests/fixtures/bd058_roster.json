@@ -1,5 +1,5 @@
 {
-  "roster_id": "bd-058.e2e.v1",
+  "roster_id": "bd-058.e2e.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
@@ -8,8 +8,68 @@
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["boundary", "failure", "head_after", "head_before", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
-      "step": "fault-matrix-f1-f5",
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f1_body_write_crash",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_body_sync_enospc",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_frame_write_enospc",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_frame_sync_io",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f1_recovery_marker_crash",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_recovery_marker_sync_io",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_head_temp_enospc",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f4_head_temp_sync_io",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f2_head_rename_crash",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f2_final_dir_sync_crash",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f5_final_dir_sync_enospc",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f5_final_dir_sync_io",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["boundary", "failure", "fault_fired_at_boundary", "head_after", "head_before", "hook_trigger_count", "inputs_digest", "receipt_id", "side", "value_after", "value_before"],
+      "step": "fault-f3_ack_committed",
       "world": "Sim"
     },
     {
