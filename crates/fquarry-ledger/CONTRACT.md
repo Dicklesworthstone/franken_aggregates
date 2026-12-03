@@ -534,6 +534,32 @@ The direct regression roster in `tests/read_only_open.rs` checks complete-prefix
 reads, namespace and byte preservation, missing initialization, wrong contexts,
 corrupt frames, pending recovery and Unix symlink/read-permission boundaries.
 
+## Guarded occurrence recovery
+
+`Cell::open_for_recovery` opens only an initialized, existing namespace and permits a pending
+publication marker. It creates no directory, lock, control or immutable object and performs no
+repair or sync. It validates the supplied context and required controls; the marker and selected
+prefix remain subject to the actual recovery operation. Missing initialization cannot become a new
+genesis through this route.
+
+`recover_occurrence_guarded` validates the selected old or candidate prefix, then calls its trusted
+current-access/domain guard under the exclusive cell lock, before resyncing immutable objects or
+controls and before marker cleanup. The guard can bind retained payload fingerprints through the
+verified effect index. A denied guard leaves the pending publication unavailable. After access is
+admitted, a different requested occurrence returns FQUARRY-REF-306 (exit 6) without repair.
+
+Recovery never admits or re-executes a business action, appends a frame, changes the head selection or
+claims a new writer epoch. An old-head resolution returns proved absence at that head; a candidate-head
+resolution returns the original stored disposition. Repeating recovery with no pending marker returns
+the same requested occurrence's receipt or absence under current access. Selected-prefix I/O failure
+while a marker exists remains FQUARRY-REF-310 (exit 9); an invalid marker is a verification failure and
+is preserved. The lower-level `recover` method retains its trusted whole-cell maintenance contract.
+
+Cell tests exercise faults on both sides of head replacement, observe the guard's exclusive lock,
+deny access before exposing an occurrence mismatch, reject re-keying and a changed fingerprint, and
+prove unchanged heads, writer epochs and one original receipt through repeated recovery. These are
+local producer checks; no independent durability or native runtime admission is implied.
+
 ## Obligation checks at the publication fence
 
 `commit_obligation_checked_reservation` extends the authorized reservation path with a resolved

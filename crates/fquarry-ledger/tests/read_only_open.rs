@@ -76,6 +76,9 @@ fn missing_store_is_not_created_by_any_existing_opener() {
     assert!(
         Cell::open_existing(&root, context("synthetic-run"), JournalLimits::default()).is_err()
     );
+    assert!(
+        Cell::open_for_recovery(&root, context("synthetic-run"), JournalLimits::default()).is_err()
+    );
     assert!(!root.exists());
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
 }
@@ -101,6 +104,9 @@ fn bare_cas_cannot_be_initialized_as_a_cell_by_a_reader() {
     let before = snapshot(&root);
     assert!(
         Cell::open_existing(&root, context("synthetic-run"), JournalLimits::default()).is_err()
+    );
+    assert!(
+        Cell::open_for_recovery(&root, context("synthetic-run"), JournalLimits::default()).is_err()
     );
     assert_eq!(snapshot(&root), before);
     for name in ["LOCK", "CONTEXT", "HEAD", "FENCE"] {
@@ -138,18 +144,18 @@ fn wrong_context_and_missing_controls_are_refused_without_repair() {
     let root = directory.path().join("cell");
     let (correct, _) = populated(&root);
     let before = snapshot(&root);
-    let error = Cell::open_existing(
-        &root,
-        context("different-run"),
-        JournalLimits::default(),
-    )
-    .unwrap_err();
+    let error =
+        Cell::open_existing(&root, context("different-run"), JournalLimits::default()).unwrap_err();
+    assert_eq!(error.code(), "FQUARRY-REF-231");
+    let error = Cell::open_for_recovery(&root, context("different-run"), JournalLimits::default())
+        .unwrap_err();
     assert_eq!(error.code(), "FQUARRY-REF-231");
     assert_eq!(snapshot(&root), before);
 
     fs::rename(root.join("FENCE"), root.join("FENCE.saved")).unwrap();
     let incomplete = snapshot(&root);
-    assert!(Cell::open_existing(&root, correct, JournalLimits::default()).is_err());
+    assert!(Cell::open_existing(&root, correct.clone(), JournalLimits::default()).is_err());
+    assert!(Cell::open_for_recovery(&root, correct, JournalLimits::default()).is_err());
     assert_eq!(snapshot(&root), incomplete);
     assert!(!root.join("FENCE").exists());
 }
@@ -174,9 +180,13 @@ fn pending_recovery_is_preserved_and_never_run_by_a_reader() {
     let (context, _) = populated(&root);
     fs::write(root.join("RECOVERY"), b"unresolved-marker").unwrap();
     let before = snapshot(&root);
-    let error = Cell::open_existing(&root, context, JournalLimits::default()).unwrap_err();
+    let error = Cell::open_existing(&root, context.clone(), JournalLimits::default()).unwrap_err();
     assert_eq!(error.code(), "FQUARRY-REF-310");
     assert_eq!(error.exit_code(), 9);
+    let cell = Cell::open_for_recovery(&root, context, JournalLimits::default()).unwrap();
+    assert_eq!(cell.read().unwrap_err().exit_code(), 9);
+    // Opening permits explicit inspection of a pending cell, but never trusts
+    // or cleans the deliberately malformed marker by itself.
     assert_eq!(snapshot(&root), before);
 }
 
@@ -194,7 +204,11 @@ fn shared_cell_reads_require_no_write_access_to_the_lock() {
     assert_eq!(cell.read().unwrap().tip(), Some(&tip));
     assert_eq!(snapshot(&root), before);
     assert_eq!(
-        fs::metadata(root.join("LOCK")).unwrap().permissions().mode() & 0o777,
+        fs::metadata(root.join("LOCK"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o400
     );
 }
@@ -216,5 +230,10 @@ fn symlinked_store_or_namespace_is_not_followed() {
     fs::create_dir(other.join("exchanges")).unwrap();
     symlink(root.join("objects"), other.join("objects")).unwrap();
     assert!(JournalStore::open_existing(&other, JournalLimits::default()).is_err());
-    assert!(fs::symlink_metadata(other.join("objects")).unwrap().file_type().is_symlink());
+    assert!(
+        fs::symlink_metadata(other.join("objects"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 }

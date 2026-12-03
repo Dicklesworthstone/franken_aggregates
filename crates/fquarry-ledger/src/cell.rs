@@ -251,6 +251,34 @@ impl Cell {
         Ok(cell)
     }
 
+    /// Inspect an initialized namespace without creating or repairing anything,
+    /// while permitting an unresolved publication marker. The selected prefix
+    /// and marker are checked again under the exclusive recovery lock; this
+    /// constructor alone supplies neither a disposition nor recovery authority.
+    pub fn open_for_recovery(
+        root: impl AsRef<Path>,
+        context: JournalContext,
+        limits: JournalLimits,
+    ) -> Result<Self, CellError> {
+        let context_disk = ContextDisk::for_context(&context)?;
+        let journal = JournalStore::open_existing(root.as_ref(), limits)?;
+        let root = fs::canonicalize(root.as_ref())
+            .map_err(|e| CasError::io("resolve cell directory", e))?;
+        let cell = Self {
+            root,
+            context,
+            context_disk,
+            journal,
+        };
+        {
+            let _guard = cell.lock(false)?;
+            cell.check_context()?;
+            cell.read_control::<HeadDisk>("HEAD")?.to_tip()?;
+            cell.read_control::<FenceDisk>("FENCE")?.value()?;
+        }
+        Ok(cell)
+    }
+
     /// Initialize explicit genesis controls, or open an existing cell.
     ///
     /// CONTEXT is installed last. A missing control in an initialized or partially
@@ -403,27 +431,59 @@ impl Cell {
         self.recover_with_barrier(sync_directory)
     }
 
+    /// Resolve the original occurrence only after current access and domain
+    /// validation under the exclusive recovery lock. The guard sees the verified
+    /// selected prefix before any object/control sync or marker cleanup, and
+    /// must be side-effect-free and non-reentrant. It may additionally bind a
+    /// retained request fingerprint through the prefix's effect index.
+    ///
+    /// A pending marker for another occurrence is refused after the guard. With
+    /// no marker, return this occurrence's existing receipt or verified absence.
+    /// No admission callback, new frame, writer epoch or business effect is made.
+    pub fn recover_occurrence_guarded<G>(
+        &self,
+        occurrence: &OccurrenceId,
+        guard: G,
+    ) -> Result<RecoveryOutcome, CellError>
+    where
+        G: FnOnce(&VerifiedJournal) -> Result<(), CellError>,
+    {
+        self.recover_with_guard_and_barrier(Some(occurrence), guard, sync_directory)
+    }
+
     fn recover_with_barrier(
         &self,
         barrier: impl FnOnce(&Path) -> Result<(), CasError>,
     ) -> Result<RecoveryOutcome, CellError> {
+        self.recover_with_guard_and_barrier(None, |_| Ok(()), barrier)
+    }
+
+    fn recover_with_guard_and_barrier(
+        &self,
+        occurrence: Option<&OccurrenceId>,
+        guard: impl FnOnce(&VerifiedJournal) -> Result<(), CellError>,
+        barrier: impl FnOnce(&Path) -> Result<(), CasError>,
+    ) -> Result<RecoveryOutcome, CellError> {
         let _guard = self.lock(true)?;
         let pending = regular_present(&self.path("RECOVERY"))?;
-        self.recover_locked(pending, barrier).map_err(|error| {
-            if pending && error.exit_code() == 5 {
-                CellError::unknown(
-                    "recovery could not establish the selected head barrier",
-                    Some(error),
-                )
-            } else {
-                error
-            }
-        })
+        self.recover_locked(pending, occurrence, guard, barrier)
+            .map_err(|error| {
+                if pending && error.exit_code() == 5 {
+                    CellError::unknown(
+                        "recovery could not establish the selected head barrier",
+                        Some(error),
+                    )
+                } else {
+                    error
+                }
+            })
     }
 
     fn recover_locked(
         &self,
         pending: bool,
+        expected_occurrence: Option<&OccurrenceId>,
+        guard: impl FnOnce(&VerifiedJournal) -> Result<(), CellError>,
         barrier: impl FnOnce(&Path) -> Result<(), CasError>,
     ) -> Result<RecoveryOutcome, CellError> {
         self.check_context()?;
@@ -459,7 +519,7 @@ impl Cell {
                 }
             }
         };
-        let verified = self.journal.resync(&self.context, actual.as_ref())?;
+        let verified = self.journal.verify(&self.context, actual.as_ref())?;
         check_epoch(&verified, epoch)?;
         if let Some(marker) = &marker
             && selection == RecoverySelection::OldHead
@@ -490,8 +550,19 @@ impl Cell {
                 .into());
             }
         }
+        guard(&verified)?;
+        if let (Some(expected), Some(pending)) = (expected_occurrence, occurrence.as_ref())
+            && expected != pending
+        {
+            return Err(EffectError::Conflict(
+                "recovery must retain the pending publication's original occurrence",
+            )
+            .into());
+        }
+        let occurrence = expected_occurrence.cloned().or(occurrence);
         // Make the selected reachable prefix and control namespace durable before
         // making it visible to readers who require an absent recovery marker.
+        self.journal.resync(&self.context, actual.as_ref())?;
         self.sync_control("HEAD")?;
         self.sync_control("FENCE")?;
         self.sync_control("CONTEXT")?;
@@ -1224,12 +1295,7 @@ mod tests {
                     assert!(canceled.get());
                     assert_eq!(fs::read(cell.path("HEAD")).unwrap(), head_before);
                     assert!(!regular_present(&cell.path("RECOVERY")).unwrap());
-                    assert!(
-                        fs::read_dir(cell.path("objects"))
-                            .unwrap()
-                            .next()
-                            .is_some()
-                    );
+                    assert!(fs::read_dir(cell.path("objects")).unwrap().next().is_some());
                     Err(CellError::PrePublicationAborted {
                         reason: "cancellation arrived during admission",
                     })
@@ -1276,10 +1342,29 @@ mod tests {
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-235", 5));
         assert!(writer.is_suspended());
         assert_eq!(cell.read().unwrap_err().exit_code(), 9);
-        let recovery = cell.recover().unwrap();
+        let reopened = Cell::open_for_recovery(
+            temp.path().join("cell"),
+            context(),
+            JournalLimits::default(),
+        )
+        .unwrap();
+        let occurrence = OccurrenceId::new("attempt-1").unwrap();
+        let recovery = reopened
+            .recover_occurrence_guarded(&occurrence, |journal| {
+                assert!(journal.entries().is_empty());
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(recovery.selection, RecoverySelection::OldHead);
         assert_eq!(recovery.tip, None);
         assert_eq!(recovery.result, None);
+        assert_eq!(recovery.occurrence.as_ref(), Some(&occurrence));
+        let repeated = reopened
+            .recover_occurrence_guarded(&occurrence, |_| Ok(()))
+            .unwrap();
+        assert_eq!(repeated.selection, RecoverySelection::NoPending);
+        assert_eq!(repeated.occurrence.as_ref(), Some(&occurrence));
+        assert_eq!(repeated.result, None);
         assert_eq!(cell.read().unwrap().entries().len(), 0);
         assert_eq!(
             writer
@@ -1316,7 +1401,7 @@ mod tests {
         assert_eq!(checkpoints.get(), 1);
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-310", 9));
         assert!(writer.is_suspended());
-        let reopened = Cell::open(
+        let reopened = Cell::open_for_recovery(
             temp.path().join("cell"),
             context(),
             JournalLimits::default(),
@@ -1324,7 +1409,13 @@ mod tests {
         .unwrap();
         assert_eq!(reopened.read().unwrap_err().exit_code(), 9);
         assert_eq!(reopened.claim_writer().unwrap_err().exit_code(), 9);
-        let recovery = reopened.recover().unwrap();
+        let occurrence = OccurrenceId::new("attempt-1").unwrap();
+        let recovery = reopened
+            .recover_occurrence_guarded(&occurrence, |journal| {
+                journal.effect_index().preflight(&request("attempt-1"))?;
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(recovery.selection, RecoverySelection::CandidateHead);
         assert_eq!(
             recovery.occurrence,
@@ -1332,6 +1423,12 @@ mod tests {
         );
         assert!(recovery.result.is_some());
         assert_eq!(reopened.read().unwrap().entries().len(), 1);
+        let repeated = reopened
+            .recover_occurrence_guarded(&occurrence, |_| Ok(()))
+            .unwrap();
+        assert_eq!(repeated.selection, RecoverySelection::NoPending);
+        assert_eq!(repeated.result, recovery.result);
+        assert_eq!(repeated.tip, recovery.tip);
         assert_eq!(
             writer
                 .commit(None, &request("attempt-1"), admit)
@@ -1348,6 +1445,98 @@ mod tests {
         assert_eq!(retry.kind, AppendKind::ExactRetry);
         assert_eq!(Some(retry.result), recovery.result);
         assert_eq!(reopened.read().unwrap().entries().len(), 1);
+    }
+
+    #[test]
+    fn recovery_guard_is_exclusive_and_precedes_occurrence_disclosure_and_repair() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let mut writer = cell.claim_writer().unwrap();
+        writer.fault = Some(FaultPoint::AfterHeadReplace);
+        assert_eq!(
+            writer
+                .commit(None, &request("attempt-1"), admit)
+                .unwrap_err()
+                .exit_code(),
+            9
+        );
+        let controls = ["HEAD", "FENCE", "CONTEXT", "RECOVERY"];
+        let before = controls.map(|name| fs::read(cell.path(name)).unwrap());
+        let wrong = OccurrenceId::new("another-occurrence").unwrap();
+        let error = cell
+            .recover_with_guard_and_barrier(
+                Some(&wrong),
+                |journal| {
+                    assert_eq!(journal.entries().len(), 1);
+                    let contender = File::open(cell.path("LOCK")).unwrap();
+                    assert!(matches!(
+                        contender.try_lock_shared(),
+                        Err(fs::TryLockError::WouldBlock)
+                    ));
+                    Err(AuthorityError::ScopeUnavailable.into())
+                },
+                |_| panic!("denied recovery must not reach its publication barrier"),
+            )
+            .unwrap_err();
+        // Access denial wins over the wrong-occurrence distinction.
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-307", 7));
+        assert_eq!(
+            controls.map(|name| fs::read(cell.path(name)).unwrap()),
+            before
+        );
+        assert_eq!(cell.read().unwrap_err().exit_code(), 9);
+        assert_eq!(cell.claim_writer().unwrap_err().exit_code(), 9);
+    }
+
+    #[test]
+    fn recovery_rejects_rekeying_and_a_guarded_fingerprint_conflict() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let command = request("attempt-1");
+        let mut writer = cell.claim_writer().unwrap();
+        writer.fault = Some(FaultPoint::AfterHeadReplace);
+        assert_eq!(
+            writer
+                .commit(None, &command, admit)
+                .unwrap_err()
+                .exit_code(),
+            9
+        );
+        let marker = fs::read(cell.path("RECOVERY")).unwrap();
+        let head = fs::read(cell.path("HEAD")).unwrap();
+        let fence = fs::read(cell.path("FENCE")).unwrap();
+        let wrong = OccurrenceId::new("new-attempt").unwrap();
+        let error = cell
+            .recover_occurrence_guarded(&wrong, |_| Ok(()))
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-306", 6));
+        let changed = EffectRequest::new(
+            command.identity().clone(),
+            br#"{"quantity":"21","unit":"dry-short-ton"}"#,
+            DecodeBudget::standard(),
+        )
+        .unwrap();
+        let error = cell
+            .recover_occurrence_guarded(&command.identity().occurrence, |journal| {
+                journal.effect_index().preflight(&changed)?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-306", 6));
+        assert_eq!(fs::read(cell.path("RECOVERY")).unwrap(), marker);
+        assert_eq!(fs::read(cell.path("HEAD")).unwrap(), head);
+        assert_eq!(fs::read(cell.path("FENCE")).unwrap(), fence);
+        let recovered = cell
+            .recover_occurrence_guarded(&command.identity().occurrence, |journal| {
+                journal.effect_index().preflight(&command)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(recovered.selection, RecoverySelection::CandidateHead);
+        assert!(recovered.result.is_some());
+        assert_eq!(cell.read().unwrap().entries().len(), 1);
+        assert_eq!(fs::read(cell.path("HEAD")).unwrap(), head);
+        assert_eq!(fs::read(cell.path("FENCE")).unwrap(), fence);
     }
 
     #[test]
