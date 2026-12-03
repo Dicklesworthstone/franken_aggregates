@@ -14,5 +14,7 @@ pub mod forecast_day1;
 pub mod gen_refusals;
 pub mod rider;
 pub mod scope;
+pub mod sign_collection;
 pub mod smokelog;
+pub mod stack_admission;
 pub mod stack_use;

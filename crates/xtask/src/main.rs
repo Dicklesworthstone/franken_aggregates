@@ -22,6 +22,7 @@ use xtask::scope::{
     NEXT_ACTION_SCOPE_DIVERGENCE, REFUSAL_CLI_USAGE, REFUSAL_SCOPE_DIVERGENCE, ScopeCheckOptions,
     TargetTriple, run_scope_check,
 };
+use xtask::stack_admission::{LiveStackAdmissionInput, evaluate_live_stack_admission};
 use xtask::stack_use::{
     CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED, REFUSAL_STACK_USE_FAILED,
     StackCheckOptions, build_candidate_receipt_with_options, evaluate_candidate_receipt,
@@ -88,6 +89,7 @@ fn run() -> i32 {
         "check-rider" => xtask::rider::run_cli(&args[1..]),
         "gen-refusals" => xtask::gen_refusals::run_gen_refusals_cli(&args[1..]),
         "registry-check" => xtask::gen_refusals::run_registry_check_cli(&args[1..]),
+        "sign-collection-receipt" => xtask::sign_collection::run_cli(&args[1..]),
         other => {
             emit_refusal(
                 REFUSAL_CLI_USAGE,
@@ -376,6 +378,7 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
     let mut run_controls = false;
     let mut candidate_receipt = false;
     let mut build_status_raw: Option<String> = None;
+    let mut admit_input_path: Option<PathBuf> = None;
 
     let mut idx = 0usize;
     while idx < args.len() {
@@ -453,6 +456,13 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                     return usage_error("missing value for `--build-status`");
                 };
                 build_status_raw = Some(val.clone());
+                idx += 2;
+            }
+            "--admit-input" => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error("missing value for `--admit-input`");
+                };
+                admit_input_path = Some(PathBuf::from(val));
                 idx += 2;
             }
             "--allow-fallback-nightly" => {
@@ -569,6 +579,59 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                 EXIT_VERIFY_FAILURE
             }
         };
+    }
+
+    if let Some(admit_path) = admit_input_path {
+        let raw = match fs::read_to_string(&admit_path) {
+            Ok(s) => s,
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    format!(
+                        "failed reading `--admit-input` `{}`: {e}",
+                        admit_path.display()
+                    ),
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                return EXIT_VERIFY_FAILURE;
+            }
+        };
+        let input: LiveStackAdmissionInput = match serde_json::from_str(&raw) {
+            Ok(inp) => inp,
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    format!("invalid LiveStackAdmissionInput JSON: {e}"),
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                return EXIT_VERIFY_FAILURE;
+            }
+        };
+        let report = evaluate_live_stack_admission(&input);
+        let json = match to_canonical_json_string(&report) {
+            Ok(j) => j,
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    e,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                return EXIT_VERIFY_FAILURE;
+            }
+        };
+        if let Err(code) = write_optional_file_with_refusal(
+            output_path.as_ref(),
+            &json,
+            REFUSAL_STACK_USE_FAILED,
+            NEXT_ACTION_STACK_USE_FAILED,
+        ) {
+            return code;
+        }
+        println!("{json}");
+        return report.exit_code;
     }
 
     if candidate_receipt {
@@ -754,5 +817,8 @@ fn print_help() {
     );
     println!(
         "  xtask registry-check  [--root <dir>] [--registry <path>] [--run-controls | --control <NC1..NC5>] [--output <path>]"
+    );
+    println!(
+        "  xtask sign-collection-receipt --key <0600-seed-file> --input <unsigned-receipt.json> [--out <signed-receipt.json>]"
     );
 }
