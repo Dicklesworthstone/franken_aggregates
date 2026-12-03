@@ -1,0 +1,36 @@
+{
+  "roster_id": "bd-068.01.collect-assemble.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "register-synthetic-roster",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "produce-three-receipts",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "collect-three-stage-exit-0",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "assemble-milestone-exit-0",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "neg-controls-exit-8",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id"],
+      "step": "verify-m0-drivers-and-scope",
+      "world": "Replay"
+    }
+  ]
+}

@@ -1,0 +1,475 @@
+//! Unit, known-answer, negative-control, producer-registration, and property tests
+//! for BD-014 (`GATE-VERIFY-02` stage designs, `registries/power_register.toml`,
+//! `tools/oc/oc_suite.py`, and `tools/oc/plan_lint.py`).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use fquarry_verify::gates::stage_design::{
+    PowerRegisterRow, Section45StageRow, StageDesignEntry, StageDesignKind, compute_stage_key,
+    lint_fact_anchors, lint_plan_stages, parse_mor_case_ids, parse_power_register_toml,
+    parse_section_45_3_rows, parse_stage_designs_toml,
+};
+use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_wire::WireDigest;
+use proptest::prelude::*;
+use tempfile::tempdir;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn real_plan_stage_rows_and_python_blake3_parity() {
+    let root = repo_root();
+    let plan = fs::read_to_string(root.join("COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md"))
+        .expect("read plan");
+    let rows = parse_section_45_3_rows(&plan);
+    assert_eq!(rows.len(), 161, "§45.3 has exactly 161 7-column stage rows");
+    let m0_exits: Vec<&Section45StageRow> = rows
+        .iter()
+        .filter(|r| r.milestone == "M0" && r.treatment == "exit")
+        .collect();
+    assert_eq!(m0_exits.len(), 40, "M0 has exactly 40 exit stage rows");
+
+    // Verify registries/stage_designs.toml & registries/power_register.toml pass Rust lint.
+    let designs = parse_stage_designs_toml(
+        &fs::read_to_string(root.join("registries/stage_designs.toml")).unwrap(),
+    )
+    .unwrap();
+    let power = parse_power_register_toml(
+        &fs::read_to_string(root.join("registries/power_register.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(designs.len(), 161);
+    assert!(power.len() >= 6);
+
+    let summary = lint_plan_stages(&rows, &designs, &power, &root, "M0", None);
+    assert!(summary.passed, "real M0 stage lint failed: {:?}", summary.issues);
+    assert_eq!(summary.exit_code, 0);
+
+    // Byte-for-byte BLAKE3 parity check between Rust `blake3_wire_digest` and Python `tools/oc/plan_lint.py`!
+    let oc_bytes = fs::read(root.join("tools/oc/oc_suite.py")).unwrap();
+    let rust_digest = blake3_wire_digest(&oc_bytes);
+    let out = Command::new("python3")
+        .args([
+            "-I",
+            root.join("tools/oc/plan_lint.py").to_str().unwrap(),
+            "--plan",
+            "x",
+            "--designs",
+            "x",
+            "--power",
+            "x",
+            "--mor-case",
+            "x",
+            "--blake3-file",
+            root.join("tools/oc/oc_suite.py").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run plan_lint --blake3-file");
+    assert!(out.status.success());
+    let py_digest = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    assert_eq!(py_digest, rust_digest.as_str());
+}
+
+#[test]
+fn tools_oc_suite_reproduces_all_12_known_answer_rows_under_python3_isolated() {
+    let root = repo_root();
+    let out = Command::new("python3")
+        .args([
+            "-I",
+            root.join("tools/oc/oc_suite.py").to_str().unwrap(),
+            "--check",
+        ])
+        .output()
+        .expect("run tools/oc/oc_suite.py --check");
+    assert!(
+        out.status.success(),
+        "oc_suite.py failed: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["passed"], true);
+    assert_eq!(val["mismatches"].as_array().unwrap().len(), 0);
+    assert_eq!(val["property_failures"].as_array().unwrap().len(), 0);
+
+    // Explicitly assert every printed value from the BD-014 §40.7/§41.3 table:
+    let c = &val["computed"];
+    assert_eq!(c["zero_failure_px_pct"]["20"], 13.91);
+    assert_eq!(c["zero_failure_px_pct"]["59"], 4.95);
+    assert_eq!(c["zero_failure_px_pct"]["72"], 4.08);
+    assert_eq!(c["zero_failure_px_pct"]["100"], 2.95);
+    assert_eq!(c["zero_failure_px_pct"]["299"], 1.0);
+    assert_eq!(c["plant_promotion_single"]["0.005"], 0.91);
+    assert_eq!(c["plant_promotion_single"]["0.01"], 0.736);
+    assert_eq!(c["plant_promotion_single"]["0.02"], 0.403);
+    assert_eq!(c["plant_promotion_single"]["0.05"], 0.037);
+    assert_eq!(c["plant_promotion_two_panels"]["0.005"], 0.828);
+    assert_eq!(c["plant_promotion_two_panels"]["0.01"], 0.541);
+    assert_eq!(c["plant_promotion_two_panels"]["0.02"], 0.163);
+    assert_eq!(c["plant_promotion_two_panels"]["0.05"], 0.0014);
+    assert_eq!(c["rejected_0_of_72_x_2"]["0.005"], 0.486);
+    assert_eq!(c["rejected_0_of_72_x_2"]["0.01"], 0.235);
+    assert_eq!(c["request_alpha_sequence"]["1"], 0.025);
+    assert_eq!(c["request_alpha_sequence"]["10"], 0.000455);
+    assert_eq!(c["dot_contract_lane"]["m_47_effective_items"], 341.8);
+    assert_eq!(c["dot_contract_lane"]["m_46_effective_items"], 339.7);
+    assert_eq!(c["lifetime_alpha_px22"]["naive_100"], 0.92048);
+    assert_eq!(c["lifetime_alpha_px22"]["spent_100"], 0.049505);
+    assert_eq!(c["joint_coverage_ka31"], 0.0059205);
+    assert_eq!(c["rare_regime_ka34"]["pooled_p"], 0.0278);
+    assert_eq!(c["rare_regime_ka34"]["p_pass_x_le_80_n_2000"], 0.999309);
+    assert_eq!(c["ever_alarm_repeated_looks"], 0.95245);
+    assert_eq!(c["fa1_dispatch_pilot"]["two_sided_238_icc_005_days"], 12.8);
+    assert_eq!(c["fa1_dispatch_pilot"]["two_sided_238_icc_020_days"], 48.36);
+    assert_eq!(c["fa1_dispatch_pilot"]["one_sided_197_icc_005_days"], 10.6);
+    assert_eq!(c["fa1_dispatch_pilot"]["one_sided_197_icc_020_days"], 40.03);
+    assert_eq!(c["kat_agg_16_feed_sizing"]["r_111_bytes"], 8168);
+    assert_eq!(c["kat_agg_16_feed_sizing"]["r_112_bytes"], 8241);
+}
+
+#[test]
+fn power_register_loader_rejects_any_missing_required_field() {
+    let base = [
+        "stage_key = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+        "gate = \"GATE-FCST-03\"",
+        "milestone = \"M0\"",
+        "n_req = \"342\"",
+        "mde = \"0.02\"",
+        "rho = \"0.05\"",
+        "tail = \"upper\"",
+        "projected_date = \"2028-11-30\"",
+        "script_path = \"tools/oc/oc_suite.py\"",
+        "script_digest = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"",
+    ];
+    for drop_field in ["n_req", "mde", "rho", "tail", "projected_date"] {
+        let mut lines = vec!["[[rows]]"];
+        for l in &base {
+            if !l.starts_with(drop_field) {
+                lines.push(l);
+            }
+        }
+        let err = parse_power_register_toml(&lines.join("\n")).unwrap_err();
+        assert!(err.contains(drop_field), "expected error naming `{drop_field}`, got `{err}`");
+    }
+}
+
+#[test]
+fn negative_controls_producer_slots_and_m0_lint_scope() {
+    let root = repo_root();
+    let mor_ids = parse_mor_case_ids(&fs::read_to_string(root.join("MOR_CASE.md")).unwrap());
+    assert!(mor_ids.len() >= 900);
+    assert!(mor_ids.contains("E001"));
+    assert!(!mor_ids.contains("E000"));
+
+    // All 4 valid FACT anchor forms pass!
+    let valid_facts = "\
+FACT. Short ton conversion verified (E001).\n\n\
+FACT. Pin checked at crates/fquarry-wire/src/lib.rs:12@397a6ce.\n\n\
+FACT. Build checked with `cargo test -p fquarry-verify`.\n\n\
+FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n";
+    assert!(lint_fact_anchors(valid_facts, &mor_ids).is_empty());
+
+    // Negative control: FACT without anchor fails!
+    let no_anchor = "FACT. Crushed stone is heavy and has no anchor at all.\n";
+    assert_eq!(lint_fact_anchors(no_anchor, &mor_ids)[0].category, "unanchored_fact");
+
+    // Negative control: FACT with nonexistent E### in MOR_CASE.md fails!
+    let bad_e = "FACT. Claim cites missing row (E000).\n";
+    assert_eq!(lint_fact_anchors(bad_e, &mor_ids)[0].category, "invalid_mor_case_anchor");
+
+    // Negative control: URL without access date fails!
+    let undated_url = "FACT. See https://example.gov/data without any access date.\n";
+    assert_eq!(lint_fact_anchors(undated_url, &mor_ids)[0].category, "undated_url_anchor");
+
+    // Frozen fixture plan testing M0 lint scope, removed stage, producer slot, and script digest mismatch.
+    let tmp = tempdir().unwrap();
+    let script_rel = "tools/oc/mock_oc.py";
+    fs::create_dir_all(tmp.path().join("tools/oc")).unwrap();
+    fs::write(tmp.path().join(script_rel), b"print(1)\n").unwrap();
+    let good_script_dig = blake3_wire_digest(b"print(1)\n");
+
+    let fixture_plan = "\
+### 45.3 Stage register\n\
+| M0 | GATE-CORE-01 | core units | exit | WP-02 | BD-004 | date moves |\n\
+| M0 | GATE-FCST-03 | DOT monitor | monitor | WP-09 | BD-020 | monitor only |\n\
+| M0 | GATE-WALL-01 | W01-W16 wall | exit | WP-11 | BD-022 | date moves |\n\
+| M1 | GATE-PLANT-02 | plant promo | exit | WP-14 | BD-033 | date moves |\n\
+### 45.4 End\n";
+    let rows = parse_section_45_3_rows(fixture_plan);
+    assert_eq!(rows.len(), 4);
+
+    let designs = vec![
+        StageDesignEntry {
+            stage_key: rows[0].stage_key.clone(),
+            milestone: "M0".into(),
+            gate: "GATE-CORE-01".into(),
+            treatment: "exit".into(),
+            wp: "WP-02".into(),
+            bead: "BD-004".into(),
+            fallback: "date moves".into(),
+            design: StageDesignKind::Deterministic {
+                expected_roster: "roster:core".into(),
+                mutated_controls: "controls:core".into(),
+            },
+        },
+        StageDesignEntry {
+            stage_key: rows[1].stage_key.clone(),
+            milestone: "M0".into(),
+            gate: "GATE-FCST-03".into(),
+            treatment: "monitor".into(),
+            wp: "WP-09".into(),
+            bead: "BD-020".into(),
+            fallback: "monitor only".into(),
+            design: StageDesignKind::Statistical {
+                sampling_unit: "month".into(),
+                dependence: "icc=0.05".into(),
+                hypotheses: "H0<=0.05".into(),
+                tail: "upper".into(),
+                threshold: "341.8".into(),
+                allocated_error: "0.05".into(),
+                p_pass_at_good: "0.95".into(),
+                p_pass_at_bad: "0.05".into(),
+                script_path: script_rel.into(),
+                script_digest: good_script_dig.clone(),
+            },
+        },
+        StageDesignEntry {
+            stage_key: rows[2].stage_key.clone(),
+            milestone: "M0".into(),
+            gate: "GATE-WALL-01".into(),
+            treatment: "exit".into(),
+            wp: "WP-11".into(),
+            bead: "BD-022".into(),
+            fallback: "date moves".into(),
+            design: StageDesignKind::ProducerRegistered {
+                producer: "BD-022".into(),
+            },
+        },
+        StageDesignEntry {
+            stage_key: rows[3].stage_key.clone(),
+            milestone: "M1".into(),
+            gate: "GATE-PLANT-02".into(),
+            treatment: "exit".into(),
+            wp: "WP-14".into(),
+            bead: "BD-033".into(),
+            fallback: "date moves".into(),
+            design: StageDesignKind::ProducerSlot {
+                producer: "BD-033".into(),
+                design_milestone: "M1".into(),
+            },
+        },
+    ];
+    let power = vec![PowerRegisterRow {
+        stage_key: rows[1].stage_key.clone(),
+        gate: "GATE-FCST-03".into(),
+        milestone: "M0".into(),
+        n_req: "342".into(),
+        mde: "0.02".into(),
+        rho: "0.05".into(),
+        tail: "upper".into(),
+        projected_date: "2028-11-30".into(),
+        script_path: script_rel.into(),
+        script_digest: good_script_dig,
+    }];
+
+    // With BD-022 present in trust root -> PASS!
+    let mut tr_with = BTreeSet::new();
+    tr_with.insert(rows[2].stage_key.clone());
+    assert!(lint_plan_stages(&rows, &designs, &power, tmp.path(), "M0", Some(&tr_with)).passed);
+
+    // Producer registration removed from trust root -> FAIL naming GATE-WALL-01's stage key!
+    let tr_empty = BTreeSet::new();
+    let res_prod = lint_plan_stages(&rows, &designs, &power, tmp.path(), "M0", Some(&tr_empty));
+    assert!(!res_prod.passed);
+    assert_eq!(res_prod.exit_code, 8);
+    assert_eq!(res_prod.issues[0].category, "missing_producer_registration");
+    assert_eq!(res_prod.issues[0].target, rows[2].stage_key.as_str());
+
+    // Removed stage design -> FAIL naming uncovered key!
+    let res_uncov = lint_plan_stages(&rows, &designs[1..], &power, tmp.path(), "M0", Some(&tr_with));
+    assert!(!res_uncov.passed);
+    assert_eq!(res_uncov.issues[0].category, "uncovered_stage_key");
+    assert_eq!(res_uncov.issues[0].target, rows[0].stage_key.as_str());
+
+    // Later stage without producer -> FAIL!
+    let mut bad_later_prod = designs.clone();
+    bad_later_prod[3].design = StageDesignKind::ProducerSlot {
+        producer: String::new(),
+        design_milestone: "M1".into(),
+    };
+    let res_lp = lint_plan_stages(&rows, &bad_later_prod, &power, tmp.path(), "M0", Some(&tr_with));
+    assert!(!res_lp.passed);
+    assert_eq!(res_lp.issues[0].category, "missing_later_producer");
+
+    // Later stage without design_milestone -> FAIL!
+    let mut bad_later_ms = designs.clone();
+    bad_later_ms[3].design = StageDesignKind::ProducerSlot {
+        producer: "BD-033".into(),
+        design_milestone: String::new(),
+    };
+    let res_lm = lint_plan_stages(&rows, &bad_later_ms, &power, tmp.path(), "M0", Some(&tr_with));
+    assert!(!res_lm.passed);
+    assert_eq!(res_lm.issues[0].category, "missing_design_milestone");
+
+    // Script digest mismatch -> FAIL!
+    let mut bad_dig = designs.clone();
+    if let StageDesignKind::Statistical {
+        ref mut script_digest,
+        ..
+    } = bad_dig[1].design
+    {
+        *script_digest = WireDigest::parse_hex(&"00".repeat(32)).unwrap();
+    }
+    let res_sd = lint_plan_stages(&rows, &bad_dig, &power, tmp.path(), "M0", Some(&tr_with));
+    assert!(!res_sd.passed);
+    assert_eq!(res_sd.issues[0].category, "script_digest_mismatch");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    // Property (a): lint passes iff every M0 stage key has a design and every M1 stage has its producer slot.
+    #[test]
+    fn prop_stage_coverage_passes_iff_all_covered(
+        m0_count in 1usize..=8,
+        m1_count in 1usize..=6,
+        drop_idx in proptest::option::of(0usize..14),
+    ) {
+        let mut rows = Vec::new();
+        let mut designs = Vec::new();
+        for i in 0..m0_count {
+            let gate = format!("GATE-M0-{i:02}");
+            let bead = format!("BD-{:03}", i + 1);
+            let k = compute_stage_key("M0", &gate, "scope", "exit", &bead);
+            rows.push(Section45StageRow {
+                stage_key: k.clone(),
+                milestone: "M0".into(),
+                gate: gate.clone(),
+                scope: "scope".into(),
+                treatment: "exit".into(),
+                wp: "WP-01".into(),
+                bead: bead.clone(),
+                fallback: "date moves".into(),
+            });
+            designs.push(StageDesignEntry {
+                stage_key: k,
+                milestone: "M0".into(),
+                gate,
+                treatment: "exit".into(),
+                wp: "WP-01".into(),
+                bead,
+                fallback: "date moves".into(),
+                design: StageDesignKind::Deterministic {
+                    expected_roster: "r".into(),
+                    mutated_controls: "c".into(),
+                },
+            });
+        }
+        for j in 0..m1_count {
+            let gate = format!("GATE-M1-{j:02}");
+            let bead = format!("BD-{:03}", j + 100);
+            let k = compute_stage_key("M1", &gate, "scope", "exit", &bead);
+            rows.push(Section45StageRow {
+                stage_key: k.clone(),
+                milestone: "M1".into(),
+                gate: gate.clone(),
+                scope: "scope".into(),
+                treatment: "exit".into(),
+                wp: "WP-12".into(),
+                bead: bead.clone(),
+                fallback: "date moves".into(),
+            });
+            designs.push(StageDesignEntry {
+                stage_key: k,
+                milestone: "M1".into(),
+                gate,
+                treatment: "exit".into(),
+                wp: "WP-12".into(),
+                bead: bead.clone(),
+                fallback: "date moves".into(),
+                design: StageDesignKind::ProducerSlot {
+                    producer: bead,
+                    design_milestone: "M1".into(),
+                },
+            });
+        }
+
+        let total = rows.len();
+        let mut dropped_key = None;
+        if let Some(d) = drop_idx {
+            let idx = d % total;
+            dropped_key = Some(designs.remove(idx).stage_key);
+        }
+        let summary = lint_plan_stages(&rows, &designs, &[], Path::new("."), "M0", None);
+        if let Some(dk) = dropped_key {
+            prop_assert!(!summary.passed);
+            prop_assert!(summary.issues.iter().any(|is| is.target == dk.as_str()));
+        } else {
+            prop_assert!(summary.passed);
+        }
+    }
+
+    // Property (b): FACT paragraph passes iff it contains at least one valid anchor of the 4 forms.
+    #[test]
+    fn prop_fact_paragraph_passes_iff_anchored(anchor_kind in 0u8..5, body in "[a-z ]{5,40}") {
+        let mut mor_ids = BTreeSet::new();
+        mor_ids.insert("E123".to_owned());
+        let para = match anchor_kind {
+            0 => format!("FACT. {body} (E123)."),
+            1 => format!("FACT. {body} at src/lib.rs:42@deadbee."),
+            2 => format!("FACT. {body} via `cargo test -p fquarry-verify`."),
+            3 => format!("FACT. {body} https://example.gov/doc accessed 2026-11-28."),
+            _ => format!("FACT. {body} without any citation."),
+        };
+        let issues = lint_fact_anchors(&para, &mor_ids);
+        if anchor_kind < 4 {
+            prop_assert!(issues.is_empty(), "expected pass for anchor_kind={anchor_kind}: {issues:?}");
+        } else {
+            prop_assert!(!issues.is_empty());
+        }
+    }
+
+    // Property (c): for n in 1..=1000, 1 - 0.05^(1/n) is strictly decreasing in n.
+    #[test]
+    fn prop_zero_failure_bound_strictly_decreasing(n in 1u32..1000) {
+        let b1 = 1.0_f64 - 0.05_f64.powf(1.0 / f64::from(n));
+        let b2 = 1.0_f64 - 0.05_f64.powf(1.0 / f64::from(n + 1));
+        prop_assert!(b2 < b1, "expected bound({})={} < bound({})={}", n + 1, b2, n, b1);
+    }
+
+    // Property (d): for i in 1..=1000, exact rational Σ_{j=1..i} 1/(20*j*(j+1)) == i / (20*(i+1)).
+    #[test]
+    fn prop_alpha_telescoping_sum_exact_rational(k in 1u128..=1000) {
+        // Compute exact fraction sum_num / sum_den with GCD reduction at each step.
+        fn gcd(mut a: u128, mut b: u128) -> u128 {
+            while b != 0 {
+                let t = a % b;
+                a = b;
+                b = t;
+            }
+            a
+        }
+        let mut num: u128 = 0;
+        let mut den: u128 = 1;
+        for j in 1..=k {
+            let term_den = 20 * j * (j + 1);
+            let new_num = num * term_den + den;
+            let new_den = den * term_den;
+            let g = gcd(new_num, new_den);
+            num = new_num / g;
+            den = new_den / g;
+        }
+        let g_closed = gcd(k, 20 * (k + 1));
+        prop_assert_eq!(num, k / g_closed);
+        prop_assert_eq!(den, (20 * (k + 1)) / g_closed);
+    }
+}

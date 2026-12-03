@@ -130,32 +130,24 @@ fn current_repo_tree_passes_in_bootstrap_mode_and_emits_clean_build_manifest() {
 }
 
 #[test]
-fn current_repo_tree_has_all_m0_crates_and_fails_exact_m0_only_until_exit_stages_land() {
+fn current_repo_tree_passes_exact_m0_allowlist_and_stage_registry() {
     let root = repo_root();
-    let mut opts = ScopeCheckOptions::bootstrap(root, clean_allowlisted_env());
+    let mut opts = ScopeCheckOptions::bootstrap(root.clone(), clean_allowlisted_env());
     opts.exact_milestone = Some(Milestone::M0);
+    opts.stage_registry_path = Some(root.join("registries/m0_stage_keys.toml"));
     opts.strict_env_allowlist = true;
 
     let report = run_scope_check(&opts);
-    assert_eq!(report.exit_code, EXIT_VERIFY_FAILURE);
     assert_eq!(
-        report.refusal_code.as_deref(),
-        Some(REFUSAL_SCOPE_DIVERGENCE)
-    );
-    assert!(
-        !report
-            .violations
-            .iter()
-            .any(|v| v.kind == ViolationKind::MissingRequiredCrate),
-        "all M0 allowlisted crates across main (7), ingest (2), and oracle (1) are present: {:?}",
+        report.exit_code, EXIT_OK,
+        "exact M0 scope check against registries/m0_stage_keys.toml must pass with zero violations: {:?}",
         report.violations
     );
-    assert!(
-        report
-            .violations
-            .iter()
-            .any(|v| v.kind == ViolationKind::MissingRequiredExitStages)
-    );
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    assert!(matches!(
+        report.verdict,
+        ProducerVerdict::PassSelfVerified { .. }
+    ));
 }
 
 #[test]

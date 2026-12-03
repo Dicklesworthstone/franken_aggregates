@@ -10,12 +10,19 @@
 
 mod journal_cli;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode as ProcessExitCode;
 
-use ed25519_dalek::VerifyingKey;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use fquarry_verify::gates::bundle::VERIFY_BUDGET;
+use fquarry_verify::gates::collect::{
+    BootstrapSmokeLogSpec, CollectionReceipt, CollectionTrust, DeliveredCapabilityReport,
+    FrozenMilestoneRoster, MilestoneId, MilestoneStageSlot, StageReceiptInput,
+    assemble_milestone_bundle, collect_milestone,
+};
 use fquarry_verify::gates::verdict::{
     FQUARRY_REF_492, build_operational_error_envelope, build_verdict_envelope_with_pending_action,
     truncate_utf8_bounded,
@@ -57,10 +64,10 @@ fn emit_error(code: ExitCode, refusal_code: &str, msg: &str) -> ProcessExitCode 
     }
 }
 
-fn parse_authority_key_hex(hex: &str) -> Result<VerifyingKey, String> {
+fn parse_hex_32(hex: &str, label: &str) -> Result<[u8; 32], String> {
     if hex.len() != 64 {
         return Err(format!(
-            "expected 64 lowercase hex chars for --authority-key, got {}",
+            "expected 64 lowercase hex chars for {label}, got {}",
             hex.len()
         ));
     }
@@ -70,15 +77,20 @@ fn parse_authority_key_hex(hex: &str) -> Result<VerifyingKey, String> {
         let hi = match raw[2 * i] {
             b'0'..=b'9' => raw[2 * i] - b'0',
             b'a'..=b'f' => raw[2 * i] - b'a' + 10,
-            _ => return Err("invalid lowercase hex digit in --authority-key".to_string()),
+            _ => return Err(format!("invalid lowercase hex digit in {label}")),
         };
         let lo = match raw[2 * i + 1] {
             b'0'..=b'9' => raw[2 * i + 1] - b'0',
             b'a'..=b'f' => raw[2 * i + 1] - b'a' + 10,
-            _ => return Err("invalid lowercase hex digit in --authority-key".to_string()),
+            _ => return Err(format!("invalid lowercase hex digit in {label}")),
         };
         *slot = (hi << 4) | lo;
     }
+    Ok(bytes)
+}
+
+fn parse_authority_key_hex(hex: &str) -> Result<VerifyingKey, String> {
+    let bytes = parse_hex_32(hex, "--authority-key")?;
     VerifyingKey::from_bytes(&bytes).map_err(|e| format!("invalid Ed25519 --authority-key: {e}"))
 }
 
@@ -95,19 +107,23 @@ fn parse_and_run(args: &[String]) -> ProcessExitCode {
             let mut stdout = io::stdout().lock();
             let _ = writeln!(
                 stdout,
-                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>\n  {}",
+                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>\n  {}\n  fquarry-verify collect --milestone <M0..M4> --input <collect.json> [--out <receipt.json>]\n  fquarry-verify assemble --milestone <M0..M4> --input <assemble.json> [--out <milestone.json>]",
                 journal_cli::USAGE,
             );
             ProcessExitCode::from(ExitCode::Ok.as_u8())
         }
         "bundle" => run_bundle(&args[1..]),
         "journal" => journal_cli::run(&args[1..]),
+        "collect" => run_collect(&args[1..]),
+        "assemble" => run_assemble(&args[1..]),
         other => {
             let safe = truncate_utf8_bounded(other, 128);
             emit_error(
                 ExitCode::Usage,
                 FQUARRY_REF_492,
-                &format!("unknown subcommand `{safe}`; expected `bundle` or `journal`"),
+                &format!(
+                    "unknown subcommand `{safe}`; expected `bundle`, `journal`, `collect`, or `assemble`"
+                ),
             )
         }
     }
@@ -278,6 +294,201 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
             }
         }
         Err(err) => emit_error(err.exit_code(), err.refusal_code(), &err.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct CollectCliInput {
+    verifier_principal: String,
+    verifier_signing_key_hex: String,
+    allowed_runner_hosts: Vec<String>,
+    build_cut_digest: fquarry_wire::WireDigest,
+    slots: Vec<MilestoneStageSlot>,
+    receipts: Vec<StageReceiptInput>,
+    #[serde(default)]
+    bootstrap_specs: Vec<BootstrapSmokeLogSpec>,
+    #[serde(default)]
+    bootstrap_logs: BTreeMap<String, String>,
+}
+
+#[derive(serde::Deserialize)]
+struct AssembleCliInput {
+    verifier_public_key_hex: String,
+    scope_gate_receipt_cut: fquarry_wire::WireDigest,
+    scope_allowlist_digest: fquarry_wire::WireDigest,
+    required_exit_stages: Vec<fquarry_wire::WireDigest>,
+    delivered_capabilities: DeliveredCapabilityReport,
+    collection_receipt: CollectionReceipt,
+}
+
+fn parse_milestone_io_flags(
+    args: &[String],
+    cmd: &str,
+) -> Result<(MilestoneId, PathBuf, Option<PathBuf>), String> {
+    let mut milestone: Option<MilestoneId> = None;
+    let mut input: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--milestone" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("missing value for `--milestone` in `{cmd}`"))?;
+                milestone = Some(MilestoneId::parse(val)?);
+                i += 2;
+            }
+            "--input" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("missing value for `--input` in `{cmd}`"))?;
+                input = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--out" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("missing value for `--out` in `{cmd}`"))?;
+                out = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--json" => i += 1,
+            other => {
+                return Err(format!(
+                    "unknown argument `{}` for `fquarry-verify {cmd}`",
+                    truncate_utf8_bounded(other, 64)
+                ));
+            }
+        }
+    }
+    let m = milestone.ok_or_else(|| format!("missing `--milestone <M0..M4>` for `{cmd}`"))?;
+    let inp = input.ok_or_else(|| format!("missing `--input <path>` for `{cmd}`"))?;
+    Ok((m, inp, out))
+}
+
+fn run_collect(args: &[String]) -> ProcessExitCode {
+    let (milestone, input_path, out_path) = match parse_milestone_io_flags(args, "collect") {
+        Ok(v) => v,
+        Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
+    };
+    let raw = match fs::read_to_string(&input_path) {
+        Ok(s) => s,
+        Err(e) => {
+            return emit_error(
+                ExitCode::FoundationIo,
+                "FQUARRY-REF-235",
+                &format!("cannot read collect input: {e}"),
+            );
+        }
+    };
+    let inp: CollectCliInput = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return emit_error(
+                ExitCode::VerificationFailure,
+                "FQUARRY-REF-232",
+                &format!("invalid collect input JSON: {e}"),
+            );
+        }
+    };
+    let sk_bytes = match parse_hex_32(&inp.verifier_signing_key_hex, "verifier_signing_key_hex") {
+        Ok(b) => b,
+        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
+    };
+    let sk = SigningKey::from_bytes(&sk_bytes);
+    let trust = CollectionTrust {
+        verifier_principal: inp.verifier_principal,
+        verifier_verifying_key: sk.verifying_key(),
+        allowed_runner_hosts: inp.allowed_runner_hosts.into_iter().collect::<BTreeSet<_>>(),
+        registered_bootstrap_logs: inp.bootstrap_specs,
+    };
+    let roster = match FrozenMilestoneRoster::freeze(milestone, &inp.slots) {
+        Ok(r) => r,
+        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-233", &e),
+    };
+    match collect_milestone(
+        &trust,
+        &roster,
+        &inp.build_cut_digest,
+        &inp.receipts,
+        &inp.bootstrap_logs,
+        &sk,
+    ) {
+        Ok(receipt) => {
+            if let Some(out) = out_path
+                && let Ok(bytes) = receipt.canonical_jcs_bytes()
+                && let Err(e) = fs::write(&out, &bytes)
+            {
+                return emit_error(
+                    ExitCode::FoundationIo,
+                    "FQUARRY-REF-235",
+                    &format!("failed writing collection receipt: {e}"),
+                );
+            }
+            emit_json_and_exit(&receipt, ExitCode::Ok)
+        }
+        Err(failure) => emit_json_and_exit(&failure, ExitCode::VerificationFailure),
+    }
+}
+
+fn run_assemble(args: &[String]) -> ProcessExitCode {
+    let (milestone, input_path, out_path) = match parse_milestone_io_flags(args, "assemble") {
+        Ok(v) => v,
+        Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
+    };
+    let raw = match fs::read_to_string(&input_path) {
+        Ok(s) => s,
+        Err(e) => {
+            return emit_error(
+                ExitCode::FoundationIo,
+                "FQUARRY-REF-235",
+                &format!("cannot read assemble input: {e}"),
+            );
+        }
+    };
+    let inp: AssembleCliInput = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return emit_error(
+                ExitCode::VerificationFailure,
+                "FQUARRY-REF-232",
+                &format!("invalid assemble input JSON: {e}"),
+            );
+        }
+    };
+    if inp.collection_receipt.milestone != milestone {
+        return emit_error(
+            ExitCode::VerificationFailure,
+            "FQUARRY-REF-233",
+            "collection receipt milestone does not match --milestone flag",
+        );
+    }
+    let vk = match parse_authority_key_hex(&inp.verifier_public_key_hex) {
+        Ok(k) => k,
+        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
+    };
+    match assemble_milestone_bundle(
+        &inp.collection_receipt,
+        &inp.scope_gate_receipt_cut,
+        &inp.scope_allowlist_digest,
+        &inp.required_exit_stages,
+        inp.delivered_capabilities,
+        &vk,
+    ) {
+        Ok(receipt) => {
+            if let Some(out) = out_path
+                && let Ok(bytes) = receipt.canonical_jcs_bytes()
+                && let Err(e) = fs::write(&out, &bytes)
+            {
+                return emit_error(
+                    ExitCode::FoundationIo,
+                    "FQUARRY-REF-235",
+                    &format!("failed writing milestone receipt: {e}"),
+                );
+            }
+            emit_json_and_exit(&receipt, ExitCode::Ok)
+        }
+        Err(failure) => emit_json_and_exit(&failure, ExitCode::VerificationFailure),
     }
 }
 

@@ -1,0 +1,41 @@
+{
+  "roster_id": "bd-014.gate-verify-02.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "run-oc-suite",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "lint-m0-plan-cut",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "neg-removed-stage-design",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "neg-unanchored-fact",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "neg-bad-mor-case-e-id",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "neg-undated-url",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
+      "step": "neg-script-digest-mismatch",
+      "world": "Replay"
+    }
+  ]
+}

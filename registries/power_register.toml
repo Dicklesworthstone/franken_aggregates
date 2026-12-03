@@ -1,0 +1,77 @@
+# Statistical gate power register (BD-014, App. H.1, Lesson L8, §40.7 & §41.3).
+# Every statistical stage names n_req, mde, rho, tail, projected_date, and pinned tools/oc/ script.
+
+schema = "fquarry.power_register.v1"
+edition = "2026.12.03-m0"
+
+[[rows]]
+stage_key = "101028591da4ca58a97a9a810e4d2c0ababf901230b70caf3c3d406daaf8d7b1"
+gate = "GATE-FCST-03"
+milestone = "M0"
+n_req = "342 effective items (24 months x 47 items, ICC=0.05)"
+mde = "0.020 (0.05 vs 0.07 rate)"
+rho = "0.05"
+tail = "upper_one_sided"
+projected_date = "2028-11-30"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
+
+[[rows]]
+stage_key = "c5cd51387c98183a4c632d853ce33ef52ede360d04d619a22d00fef48441a60f"
+gate = "GATE-GYM-03"
+milestone = "M0"
+n_req = "20 probes (0 failures: 13.91% upper 95% bound)"
+mde = "0.1391"
+rho = "0.00"
+tail = "upper_one_sided"
+projected_date = "2026-12-31"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
+
+[[rows]]
+stage_key = "a738062637bbdfe9901057e8548888a07e88f4000fec2ed7de344370028baf82"
+gate = "GATE-GYM-03"
+milestone = "M1"
+n_req = "59 probes (0 failures: 4.95% upper 95% bound)"
+mde = "0.0495"
+rho = "0.00"
+tail = "upper_one_sided"
+projected_date = "2027-06-30"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
+
+[[rows]]
+stage_key = "00a97e54027f474678f4b0a2e7e60c59aa59ba98944f595e315d20a34bffca9e"
+gate = "GATE-PLANT-02"
+milestone = "M1"
+n_req = "2 independent archetype panels x 100 cases (X<=1 each)"
+mde = "0.015 (p=0.005: 0.828 vs p=0.05: 0.0014)"
+rho = "0.00"
+tail = "upper_one_sided"
+projected_date = "2027-06-30"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
+
+[[rows]]
+stage_key = "f9d0c19398b926b92acf49247d88ba2273cb8dd6c4f01a35e0d7a5ebc9d4a2e4"
+gate = "GATE-FCST-02"
+milestone = "M1"
+n_req = "2000 pooled checks (0.98*0.01+0.02*0.90=0.0278; X<=80: 0.999309)"
+mde = "0.0278"
+rho = "0.00"
+tail = "upper_one_sided"
+projected_date = "2027-06-30"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
+
+[[rows]]
+stage_key = "d3a7223ac3a783da9328a60166ba21be955afbafbbe7b898184e8f7a5185e3a5"
+gate = "GATE-STUDY-01"
+milestone = "M2"
+n_req = "238 eff loads two-sided (13/49 days) or 197 one-sided (11/41 days)"
+mde = "0.25 SD (alpha_1=0.025)"
+rho = "0.05-0.20"
+tail = "two_sided_or_one_sided"
+projected_date = "2027-12-31"
+script_path = "tools/oc/oc_suite.py"
+script_digest = "8463bc8ea014423fdfa5b968b82694349ad1d984a8c3f91ddbd27f4a09305a15"
