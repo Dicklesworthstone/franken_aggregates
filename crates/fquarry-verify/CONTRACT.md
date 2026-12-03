@@ -102,7 +102,7 @@ bounds, world/cut/build/class confusion, witness-key aliasing and strict input b
 ### Standalone journal command
 
 ```text
-fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--json] BUNDLE
+fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX] [--json] BUNDLE
 ```
 
 `--expect` supplies canonical `JournalReplayExpectation` bytes, including the complete
@@ -123,3 +123,68 @@ checkpoints fail. No result grants external-trust provenance or a gate Pass.
 `tests/journal_cli.rs` executes the compiled binary against independently assembled
 synthetic inputs, covering both successful modes, pin substitution, malformed/missing
 inputs, argument ambiguity, byte bounds, symlink refusal and Unix trust custody.
+
+### Independent resource arithmetic (BD-009)
+
+`resource_replay::verify_resource_replay` additionally reconstructs reservation
+resources from the same verified bytes. It links no producer, core, ledger or
+runtime reducer. The existing `JournalReplayExpectation` v1 stays unchanged; the
+caller supplies a canonical `ResourceConfiguration` and independently pinned
+configuration digest. That digest is BLAKE3 of
+`b"fquarry.reservation-config.v1\0"` followed by the complete RFC 8785 configuration
+object, exactly the binding carried in reservation requests. It covers cell,
+Sim run/world, evidence cut, asset, support, half-open interval, every resource ID,
+unit, quantum and opening. The pin is not a raw-file hash, and its provenance
+remains the caller's responsibility. A matching pin does not establish a measured
+opening or independently authenticated custody.
+
+The checker uses exact unsigned integer quanta on at most 64 resource axes and
+the existing 4 MiB/4,096-record journal budget. Every request, including refusals
+and aliases, must bind the configuration and contain every axis explicitly,
+matching event/transition, operation/phase, predecessor shape and scoped time.
+Unknown or mixed plain/authorized reservation schemas fail. Refused proposals
+need not be feasible and never change balances. Aliases refer to the original
+successful disposition and never apply or re-admit an effect against later state.
+
+For successful originals, the checker tracks original promises, explicit releases
+and current ticket debit vectors independently of the producer's incremental
+balance state. It derives `physical = opening - delivered`,
+`reserved = promised - released - delivered`, and
+`free = opening - promised + released`. All arithmetic is checked. Coupled
+reservations must fit every axis; fulfilments and releases must fit the residual
+promise. Corrections replace one original ticket's current vector, follow its
+current revision and time, and apply only the net debit. Upward corrections and
+zero-vector voids are supported within the original promise. A no-op correction,
+correction after any discharge, stale revision, repeated reservation of a retained
+business effect, or impossible committed balance fails. Finished reservations
+and ticket identities remain retained for duplicate protection.
+
+Authorized envelopes are projected only onto their resource command. Their
+charter, bounded mandate path and actor must have the supported outer shape;
+their authority semantics and hold state are not validated. A sealed
+`ResourceReplayReport` explicitly reports `verification_scope = ResourceArithmeticOnly`
+and `authority_checked = holds_checked = measured_opening_verified = false`.
+Its nested journal report retains the original witness/chronology status and
+synthetic provenance. Resource reconstruction cannot return a report until the
+full terminal, independent occurrence roster and supplied checkpoint pass.
+Nothing here issues a gate Pass, confers execution authority or closes BD-009.
+
+The standalone `journal` command opts into this reconstruction with
+`--resources FILE --resources-digest HEX`. The pair is required together and
+uses the same bounded regular-file admission as the journal inputs. The digest
+is the domain-separated configuration pin described above. Success adds the
+sealed resource report under `data.resources`; it preserves the nested journal
+status, synthetic flag, false claims and `gate_status = Pending`. Omitting the
+pair retains identity/coverage-only replay. The producer's
+`ledger replay --export-bundle` resource export can provide the canonical
+configuration bytes, while the caller must still select the expected digest
+outside the reporter's control.
+
+`tests/resource_replay.rs` independently assembles protocol bytes and freezes
+hand-derived balances for coupled reserve/partial fulfil/second fulfil/correct/
+release prefixes. Negative controls preserve valid journal framing and request
+coverage while planting overbooking, excessive fulfilment/release, invalid
+corrections, arithmetic overflow, stale chronology, altered scope/units/openings,
+and malformed refused proposals. Additional controls cover aliases after
+discharge, zero-effect refusals, authorized resource-only projection, exact wire
+shapes, empty journals and terminal/roster failures.

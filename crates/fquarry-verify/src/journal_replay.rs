@@ -303,6 +303,28 @@ pub fn verify_journal_replay(
     trust: &TrustRoot,
     checkpoint: Option<&WitnessCheckpoint>,
 ) -> Result<JournalReplayReport, JournalReplayError> {
+    verify_with_record_checks(raw_bundle, expected, trust, checkpoint, |_| Ok(()))
+}
+
+/// Crate-private resource reconstruction observes validated identity and bytes.
+/// Observations are tentative until terminal and witness checks also succeed;
+/// the resource consumer keeps all reconstruction state private until then.
+pub(crate) struct ReplayRecordView<'a> {
+    pub effect: &'a str,
+    pub transition: &'a str,
+    pub phase: Phase,
+    pub predecessor: Option<&'a str>,
+    pub semantics: &'a [u8],
+    pub applies_effect: bool,
+}
+
+pub(crate) fn verify_with_record_checks(
+    raw_bundle: &[u8],
+    expected: &JournalReplayExpectation,
+    trust: &TrustRoot,
+    checkpoint: Option<&WitnessCheckpoint>,
+    mut check_record: impl FnMut(ReplayRecordView<'_>) -> Result<(), JournalReplayError>,
+) -> Result<JournalReplayReport, JournalReplayError> {
     use JournalReplayError::{Coverage, Integrity};
     let bundle: JournalReplayBundle = strict(raw_bundle)?;
     if bundle.records.len() > MAX_FRAMES || expected.roster.occurrences.len() > MAX_FRAMES {
@@ -473,6 +495,14 @@ pub fn verify_journal_replay(
                 }
             }
         }
+        check_record(ReplayRecordView {
+            effect: &identity.effect,
+            transition: &identity.transition,
+            phase: identity.phase,
+            predecessor: identity.predecessor.as_deref(),
+            semantics: payload.semantics.as_bytes(),
+            applies_effect: payload.original.is_none() && frame.disposition != Disposition::Refused,
+        })?;
         terminal = Some(JournalTerminal {
             head: frame_hash.clone(),
             sequence: frame.sequence,
@@ -592,7 +622,7 @@ fn check_checkpoint(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Phase {
+pub(crate) enum Phase {
     Reserved,
     Fulfilled,
     Settled,

@@ -6,12 +6,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
-use fquarry_verify::gates::trust_root::{TrustRootLoadError, load_trust_root};
+use fquarry_verify::gates::trust_root::{TrustRoot, TrustRootLoadError, load_trust_root};
 use fquarry_verify::gates::verdict::build_operational_error_envelope;
 use fquarry_verify::journal_replay::{
-    REPLAY_BUDGET, decode_checkpoint, decode_expectation, verify_journal_replay,
+    JournalReplayExpectation, JournalReplayReport, REPLAY_BUDGET, decode_checkpoint,
+    decode_expectation, verify_journal_replay,
 };
 use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_verify::resource_replay::{decode_resource_configuration, verify_resource_replay};
 use fquarry_wire::envelope::{
     ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire, Status,
 };
@@ -21,13 +23,14 @@ use serde_json::{Value, json};
 
 use super::{build_digest, emit_json_and_exit};
 
-pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--json] BUNDLE";
+pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX] [--json] BUNDLE";
 
 struct Args {
     trust: PathBuf,
     expectation: PathBuf,
     expectation_digest: WireDigest,
     checkpoint: Option<PathBuf>,
+    resources: Option<(PathBuf, WireDigest)>,
     bundle: PathBuf,
 }
 
@@ -68,7 +71,8 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
     let mut index = 0;
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
-            "--trust" | "--expect" | "--expect-digest" | "--checkpoint" => {
+            "--trust" | "--expect" | "--expect-digest" | "--checkpoint" | "--resources"
+            | "--resources-digest" => {
                 let value = args
                     .get(index + 1)
                     .filter(|value| !value.starts_with('-'))
@@ -100,6 +104,23 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
             .copied()
             .ok_or_else(|| Failure::usage(USAGE))
     };
+    let resources = match (
+        options.get("--resources"),
+        options.get("--resources-digest"),
+    ) {
+        (Some(path), Some(pin)) => Some((
+            PathBuf::from(path),
+            WireDigest::parse_hex(pin).map_err(|_| {
+                Failure::usage("--resources-digest requires 64 lowercase hexadecimal digits")
+            })?,
+        )),
+        (None, None) => None,
+        _ => {
+            return Err(Failure::usage(
+                "--resources and --resources-digest must be supplied together",
+            ));
+        }
+    };
     Ok(Args {
         trust: PathBuf::from(required("--trust")?),
         expectation: PathBuf::from(required("--expect")?),
@@ -107,6 +128,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
             Failure::usage("--expect-digest requires 64 lowercase hexadecimal digits")
         })?,
         checkpoint: options.get("--checkpoint").map(PathBuf::from),
+        resources,
         bundle: bundle.ok_or_else(|| Failure::usage(USAGE))?,
     })
 }
@@ -187,13 +209,46 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
                 .map_err(|e| Failure::invalid(e.code(), e.to_string()))
         })
         .transpose()?;
-    let report = verify_journal_replay(
-        &bounded_input(&args.bundle)?,
-        &expected,
-        &trust,
-        checkpoint.as_ref(),
-    )
-    .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+    let bundle = bounded_input(&args.bundle)?;
+    if let Some((path, configuration_digest)) = args.resources {
+        let configuration = decode_resource_configuration(&bounded_input(&path)?)
+            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+        let report = verify_resource_replay(
+            &bundle,
+            &expected,
+            &trust,
+            checkpoint.as_ref(),
+            &configuration,
+            &configuration_digest,
+        )
+        .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+        Ok(render(
+            &expected,
+            &trust,
+            &args.expectation_digest,
+            report.journal(),
+            Some(json!(report)),
+        ))
+    } else {
+        let report = verify_journal_replay(&bundle, &expected, &trust, checkpoint.as_ref())
+            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+        Ok(render(
+            &expected,
+            &trust,
+            &args.expectation_digest,
+            &report,
+            None,
+        ))
+    }
+}
+
+fn render(
+    expected: &JournalReplayExpectation,
+    trust: &TrustRoot,
+    expectation_digest: &WireDigest,
+    report: &JournalReplayReport,
+    resources: Option<Value>,
+) -> Envelope<Value> {
     let as_of = EvidenceCutView {
         cut_id: Some(expected.context.cut.clone()),
         committed_head: report
@@ -204,7 +259,13 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
         freshness_lag_ms: None,
         completeness: "Unknown".into(),
     };
-    Ok(Envelope {
+    let mut data = json!({"replay":report,"expectation_digest":expectation_digest,
+        "trust_root":trust.trust_root_id,"verifier_principal":trust.verifier_principal,
+        "provisioning":"CallerSuppliedExternalPinAndVerifierOwnedTrustRoot","gate_status":"Pending"});
+    if let Some(resources) = resources {
+        data["resources"] = resources;
+    }
+    Envelope {
         schema: ENVELOPE_SCHEMA_V1.into(),
         verb: "journal replay".into(),
         world: WorldRef::Sim,
@@ -213,11 +274,7 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
         as_of,
         build: build_digest(),
         mandate: None,
-        data: Some(
-            json!({"replay":report,"expectation_digest":args.expectation_digest,
-            "trust_root":trust.trust_root_id,"verifier_principal":trust.verifier_principal,
-            "provisioning":"CallerSuppliedExternalPinAndVerifierOwnedTrustRoot","gate_status":"Pending"}),
-        ),
+        data: Some(data),
         claims: Vec::new(),
         effect: None,
         refusal: None,
@@ -229,7 +286,7 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
         synthetic: true,
         next_actions: Vec::new(),
         flags: NoClaimFlags::FALSE,
-    })
+    }
 }
 
 pub fn run(args: &[String]) -> ProcessExitCode {

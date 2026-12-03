@@ -49,11 +49,14 @@ struct Inputs {
 
 impl Inputs {
     fn new() -> Self {
+        Self::with_semantics(r#"{"dry_short_tons":"60","event":"lease:cli","unit":"dry-st"}"#)
+    }
+
+    fn with_semantics(semantics: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let context = json!({"cell":"synthetic-company","world":{"Sim":["run:cli","world:cli"]},"cut":"cut:cli"});
         let binding = json!({"build":"a".repeat(64),"interpretation":"b".repeat(64),
             "class":"Exact","target":"synthetic-test-target","synthetic":true});
-        let semantics = r#"{"dry_short_tons":"60","event":"lease:cli","unit":"dry-st"}"#;
         let identity = json!({"effect":"shipment:cli","transition":"lease:cli",
             "phase":"Reserved","predecessor":null});
         let identity_bytes = canonical(&identity);
@@ -150,6 +153,36 @@ impl Inputs {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    fn resources(amount: &str) -> (Self, String) {
+        let configuration = json!({
+            "schema":"fquarry.reservation-config.v1",
+            "cell":"synthetic-company", "world":{"Sim":["run:cli","world:cli"]}, "cut":"cut:cli",
+            "scope":{"asset":"stockpile:cli", "support":"support:cli", "interval":{"start":"0","end":"1000"}},
+            "resources":{"stock":{"id":"stock","unit":"dry-short-ton","quantum":"1","opening":"100"}},
+        });
+        let bytes = canonical(&configuration);
+        // Pin the exact producer preimage independently of the implementation under test.
+        let pin = digest(&[b"fquarry.reservation-config.v1\0".as_slice(), &bytes].concat());
+        let semantics = canonical(&json!({
+            "schema":"fquarry.reservation-request.v1", "configuration":pin,
+            "event":"lease:cli", "at":"100", "operation":{"Reserve":{"amounts":{"stock":amount}}},
+        }));
+        let inputs = Self::with_semantics(std::str::from_utf8(&semantics).unwrap());
+        fs::write(inputs.path("resources.json"), bytes).unwrap();
+        (inputs, pin)
+    }
+
+    fn resource_args(&self, pin: &str) -> Vec<String> {
+        let mut args = self.args(true);
+        args.extend([
+            "--resources".into(),
+            self.path("resources.json"),
+            "--resources-digest".into(),
+            pin.into(),
+        ]);
+        args
     }
 
     fn args(&self, witnessed: bool) -> Vec<String> {
@@ -274,6 +307,73 @@ fn journal_cli_bounds_regular_input_bytes_before_decoding() {
     let mut directory = inputs.args(false);
     *directory.last_mut().unwrap() = inputs.directory.path().to_str().unwrap().into();
     assert_refusal(&directory, 8, "FQUARRY-REF-236");
+}
+
+#[test]
+fn journal_cli_independently_reconstructs_resources_without_reapplying_aliases() {
+    let (inputs, pin) = Inputs::resources("60");
+    let (output, envelope) = run(&inputs.resource_args(&pin));
+    assert_eq!(output.status.code(), Some(0), "{envelope}");
+    assert_eq!(envelope["data"]["replay"]["aliases"], "1");
+    let report = &envelope["data"]["resources"];
+    assert_eq!(report["configuration"], pin);
+    assert_eq!(report["verification_scope"], "ResourceArithmeticOnly");
+    assert_eq!(report["journal_kind"], "PlainReservation");
+    assert_eq!(report["balances"]["stock"]["physical"], "100");
+    assert_eq!(report["balances"]["stock"]["reserved"], "60");
+    assert_eq!(report["balances"]["stock"]["free"], "40");
+    assert_eq!(report["open_reservations"], "1");
+    for claim in [
+        "authority_checked",
+        "holds_checked",
+        "measured_opening_verified",
+    ] {
+        assert_eq!(report[claim], false);
+    }
+    assert_eq!(envelope["data"]["gate_status"], "Pending");
+    // Existing history-only callers retain their original output contract.
+    let (output, legacy) = run(&inputs.args(false));
+    assert_eq!(output.status.code(), Some(0), "{legacy}");
+    assert!(legacy["data"].get("resources").is_none());
+}
+
+#[test]
+fn journal_cli_rejects_unpinned_or_reinterpreted_resource_configuration() {
+    let (inputs, pin) = Inputs::resources("60");
+    assert_refusal(&inputs.resource_args(&"0".repeat(64)), 8, "FQUARRY-REF-233");
+    let mut changed: Value =
+        serde_json::from_slice(&fs::read(inputs.path("resources.json")).unwrap()).unwrap();
+    changed["resources"]["stock"]["opening"] = json!("200");
+    fs::write(inputs.path("resources.json"), canonical(&changed)).unwrap();
+    assert_refusal(&inputs.resource_args(&pin), 8, "FQUARRY-REF-233");
+    fs::write(inputs.path("resources.json"), b"{}").unwrap();
+    assert_refusal(&inputs.resource_args(&pin), 8, "FQUARRY-REF-491");
+
+    for suffix in [
+        vec!["--resources".into(), inputs.path("resources.json")],
+        vec!["--resources-digest".into(), pin.clone()],
+        vec![
+            "--resources".into(),
+            inputs.path("resources.json"),
+            "--resources-digest".into(),
+            "A".repeat(64),
+        ],
+    ] {
+        let mut args = inputs.args(false);
+        args.extend(suffix);
+        assert_refusal(&args, 2, "FQUARRY-REF-492");
+    }
+    let mut duplicate = inputs.resource_args(&pin);
+    duplicate.extend(["--resources".into(), inputs.path("resources.json")]);
+    assert_refusal(&duplicate, 2, "FQUARRY-REF-492");
+}
+
+#[test]
+fn journal_cli_resource_mode_rejects_a_validly_framed_overcommitment() {
+    let (inputs, pin) = Inputs::resources("101");
+    let (output, history) = run(&inputs.args(true));
+    assert_eq!(output.status.code(), Some(0), "{history}");
+    assert_refusal(&inputs.resource_args(&pin), 8, "FQUARRY-REF-232");
 }
 
 #[cfg(unix)]

@@ -68,8 +68,22 @@ fquarry-verify journal --trust trust-root.json --expect expected.json \
 Provision the expectation and its BLAKE3 digest outside the reporter's write scope; the producer
 does not generate the expected complete roster. A valid signed checkpoint permits
 `VerifiedWithinScope`; omitting it permits only `LocalHistorical` with unwitnessed chronology.
-The verifier checks bytes, identities and coverage against supplied roots; it does not rerun the
-resource reducer or issue a milestone gate `Pass`. See the
+The verifier checks bytes, identities and coverage against supplied roots. Add an independently
+pinned resource configuration to reconstruct the reservation arithmetic as well:
+
+~~~bash
+fquarry-verify journal --trust verifier-root.json --expect expected.json \
+  --expect-digest "$EXPECTED_DIGEST" --checkpoint checkpoint.json \
+  --resources resources.json --resources-digest "$CONFIGURATION_DIGEST" --json replay.json
+~~~
+
+`resources.json` is the canonical `fquarry.reservation-config.v1` object (cell, complete world,
+cut, scope and resource definitions). `CONFIGURATION_DIGEST` is its domain-separated configuration
+digest, provisioned outside the reporter's write scope. The independent checker reconstructs
+physical, reserved and free quantities from original reservations, current fulfilment tickets,
+linked corrections and releases. Aliases and recorded refusals do not debit resources. The result
+checks resource arithmetic; current authority, holds and the measurement of openings remain outside
+that claim. Neither mode issues a milestone gate `Pass`. See the
 [verifier contract](crates/fquarry-verify/CONTRACT.md) for the trust and replay boundaries.
 
 ## Why aggregates
