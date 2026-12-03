@@ -250,8 +250,27 @@ MOR_CASE.md                                    neutral evidence case file (E### 
 MOR_CLAIMS.jsonl                               audited claims from the modes-of-reasoning run
 MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md
 deep_research_prompt*.md, deep-research-results-chatgpt*.md   owner documents (unverified; errors recorded)
+franken-stack.lock                             admitted StackUseRecord entries across closures
 .beads/issues.jsonl                            the bead graph (br workspace, prefix fq)
 .mor/run-20261128T193000Z/                     modes-of-reasoning run: raw passes, audits, final snapshot
+crates/                                        main closure (7 counted M0 crates + uncounted xtask):
+  fquarry-wire/    canonical JCS, FMT-ENV-1 envelope, NoClaimFlags, FMT-CORPUS-1, step-log wire DTOs
+  fquarry-core/    units, time, ids, money, claim/contract, refusal registry, data_contract
+  fquarry-ledger/  CAS, journals, fenced cells, forecast_registry, fault matrix, clean-host restore, replay
+  fquarry-runtime/ asupersync Cx intake, subprocess supervision (WorkerRegion), 1,000-seed LabRuntime harness
+  fquarry-sealer/  separate OS principal custody, Ed25519 challenge-response IPC, 6-channel disclosure harness
+  fquarry-verify/  offline verifier, trust root, known-answer batteries (incl. GATE-WALL-01), stage designs, collect/assemble
+  fquarry-cli/     robot-first CLI (all 40 M0 verbs wired via registries/verbs.toml)
+  xtask/           scope/allowlist/stack-use/refusal-codegen/e2e-log tooling (uncounted)
+ingest/                                        ingest closure (2 counted M0 crates):
+  crates/fquarry-mirror/  non-agent Week-1 source capture & raw CAS mirror
+  crates/fquarry-ingest/  dialect quarantine, PII/suppression screens, CAS adoption, MVC-0 compile/audit
+oracle/                                        dev-only oracle closure (1 counted M0 crate: fquarry-oracles)
+registries/                                    canonical TOML registries (verbs, refusals, scope, sources, dialects,
+                                               forecast_lanes, m0_week1_mirror, rider_dispositions,
+                                               stage_designs, power_register, m0_stage_keys)
+tools/oc/                                      isolated python3 -I operating-characteristic & GATE-VERIFY-02 plan lint scripts
+tests/e2e/                                     BD-017 hash-linked e2e harnesses and M0 collector/assembly drivers
 planning/
   plan_parts/      the plan's source parts; assemble_plan.py builds the plan from these
   research/        nine research reports (R1–R8) and their evidence rows
@@ -263,6 +282,11 @@ planning/
   tools/           assembler, register generator and audits
   PLAN_SPINE.md, STATE.md
 ```
+
+*Status note (plan §0.4, ADJ-R1-3):* All M0 allowlisted crates (`main` 7/7 + `xtask`, `ingest` 2/2, `oracle` 1/1),
+40/40 M0 CLI verbs, and 40/40 M0 `required_exit_stages` exist in-tree and pass local/RCH producer self-checks
+(`PassSelfVerified`). No capability is *implemented* in the plan §0.4 sense until its gate records an independent
+`fquarry-verify` `Pass` receipt under a separate verifier principal.
 
 `planning/brenner/` also contains the session's own local git directory and bead workspace (prefix `bb`). Its
 files are tracked here, but its `.git` directory is not.

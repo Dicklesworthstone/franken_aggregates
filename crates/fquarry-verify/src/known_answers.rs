@@ -18,6 +18,7 @@ pub mod plant;
 pub mod qual;
 pub mod tally;
 pub mod twin;
+pub mod wall;
 pub use logi_int as logi02;
 
 use std::collections::BTreeMap;

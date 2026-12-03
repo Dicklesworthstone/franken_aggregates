@@ -681,15 +681,20 @@ Before committing code: `ubs $(git diff --name-only --cached)`. Fix true positiv
 ## Current Repository State
 
 The directory holds:
-- the comprehensive plan (§0–§47, Appendices A–J);
-- the owner documents, `MOR_CASE.md`, `MOR_CLAIMS.jsonl` and the modes-of-reasoning report at the root;
-- the planning record in `planning/`: the spine, research, Brenner passes and rulings, the idea wizard, reviews and
-  the generator tools in `planning/tools/`.
+- the comprehensive plan (§0–§47, Appendices A–J), `MOR_CASE.md`, `MOR_CLAIMS.jsonl`, and `planning/`;
+- the three M0 Cargo closures (`main`: 7 counted crates `fquarry-wire`, `fquarry-core`, `fquarry-ledger`,
+  `fquarry-runtime`, `fquarry-sealer`, `fquarry-verify`, `fquarry-cli` plus uncounted `xtask`; `ingest/`: 2 counted
+  crates `fquarry-mirror`, `fquarry-ingest`; `oracle/`: `fquarry-oracles`);
+- canonical TOML registries in `registries/` (including all 40 M0 verbs in `verbs.toml` and all 40 M0
+  `required_exit_stages` in `scope.toml` / `m0_stage_keys.toml`), `franken-stack.lock`, isolated `python3 -I`
+  operating-characteristic and plan-lint scripts in `tools/oc/`, and BD-017 hash-linked e2e scripts in `tests/e2e/`.
 
-It is a public git repository (`github.com/Dicklesworthstone/franken_aggregates`; `main`, mirrored to `master`).
+It is a public git repository (`github.com/Dicklesworthstone/franken_aggregates`; `main`, mirrored to `master`;
+no feature branches and no git worktrees ever per Rule 2).
 `planning/brenner/` has its own `.git` and its own beads (prefix `bb`, Brenner hypotheses, not work items). Its files
-are tracked by the outer repository; leave its `.git` and beads alone. Nothing is *implemented* in the plan §0.4
-sense: every capability is DESIGN or TARGET until its gate records an independent `Pass`.
+are tracked by the outer repository; leave its `.git` and beads alone. Producer/RCH self-checks emit `PassSelfVerified`
+only; nothing is *implemented* in the plan §0.4 sense until its gate records an independent `fquarry-verify` `Pass`
+receipt.
 
 ---
 
