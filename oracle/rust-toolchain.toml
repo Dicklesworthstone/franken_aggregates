@@ -1,0 +1,6 @@
+# Oracle closure toolchain pin (ADR-SUB-02, ADR-SUB-03, franken-stack.lock).
+# Matches frankenscipy v0.5.1 (3056a0dbf7649af593e1787547837eae1bd00edd),
+# isolating nightly portable_simd from the stable main closure.
+[toolchain]
+channel = "nightly-2026-08-31"
+components = ["rustfmt", "clippy"]

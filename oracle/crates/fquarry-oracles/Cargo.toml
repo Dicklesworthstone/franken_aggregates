@@ -1,0 +1,26 @@
+[package]
+name = "fquarry-oracles"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Dev-only oracle closure runner for INT-NUM-001 (HiGHS, SciPy, pinned fsci-* =0.5.1)"
+
+[dependencies]
+blake3.workspace = true
+fquarry-wire.workspace = true
+fsci-interpolate.workspace = true
+fsci-linalg.workspace = true
+fsci-opt.workspace = true
+fsci-runtime.workspace = true
+fsci-special.workspace = true
+fsci-stats.workspace = true
+highs.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+proptest = "1.6"
+tempfile = "3.15"
