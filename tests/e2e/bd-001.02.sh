@@ -37,6 +37,11 @@ SMOKE_LOG_DIR="$(dirname "$SMOKE_LOG_PATH")"
 SMOKE_LOG_BASE="$(basename "$SMOKE_LOG_PATH" .jsonl)"
 RUN_ID="${RUN_ID:-bd-001.02-$(date -u +%Y%m%dT%H%M%SZ)}"
 CARGO_BIN="${BD00102_CARGO_BIN:-cargo}"
+EXPLICIT_CARGO_STUB="${BD00102_CARGO_BIN:-}"
+RCH_BIN="${BD00102_RCH_BIN:-rch}"
+RCH_BASE="${BD00102_RCH_BASE:-}"
+TARGET_AARCH64="${BD00102_TARGET_AARCH64:-aarch64-apple-darwin}"
+TARGET_X86_64="${BD00102_TARGET_X86_64:-x86_64-unknown-linux-gnu}"
 FALLBACK_NIGHTLY_CHANNEL="nightly-2026-08-31"
 
 CLI_RUNNER_KIND=""
@@ -96,10 +101,31 @@ if [[ -n "$RUNNER_HOST" ]]; then
   RUNNER_ARGS+=(--runner-host "$RUNNER_HOST")
 fi
 
+# Resolve host triple before locating pre-built xtask (never compile locally on the orchestrator).
+host_target_triple() {
+  local arch os
+  arch="$(uname -m)"
+  os="$(uname -s)"
+  case "${arch}:${os}" in
+    arm64:Darwin|aarch64:Darwin) echo "aarch64-apple-darwin" ;;
+    x86_64:Linux) echo "x86_64-unknown-linux-gnu" ;;
+    aarch64:Linux) echo "aarch64-unknown-linux-gnu" ;;
+    x86_64:Darwin) echo "x86_64-apple-darwin" ;;
+    *) echo "${arch}-unknown-${os}" ;;
+  esac
+}
+
+HOST_TARGET="$(host_target_triple)"
+
 if [[ -n "${XTASK_BIN:-}" ]]; then
   XTASK_CMD=("$XTASK_BIN")
+elif [[ -x "${REPO_ROOT}/target/${HOST_TARGET}/debug/xtask" ]]; then
+  XTASK_CMD=("${REPO_ROOT}/target/${HOST_TARGET}/debug/xtask")
+elif [[ -x "${REPO_ROOT}/target/debug/xtask" ]]; then
+  XTASK_CMD=("${REPO_ROOT}/target/debug/xtask")
 else
-  XTASK_CMD=(cargo run --quiet -p xtask --)
+  echo "bd-001.02.sh: pre-built xtask binary required (set XTASK_BIN=<path> or build via rch --target ${HOST_TARGET}); refusing local cargo run on ${HOST_TARGET}" >&2
+  exit 5
 fi
 
 mkdir -p "$SMOKE_LOG_DIR"
@@ -127,6 +153,7 @@ BLAKE3_HELPER="$WORKDIR/blake3_file.py"
 RECORD_STEP_HELPER="$WORKDIR/record_step.py"
 TRUNCATE_LOG_HELPER="$WORKDIR/truncate_log.py"
 FIRST_ERR_HELPER="$WORKDIR/first_err.py"
+PARSE_RCH_WORKER_HELPER="$WORKDIR/parse_rch_worker.py"
 VALIDATE_LOG_HELPER="$WORKDIR/validate_log.py"
 
 printf '%s\n' 'import struct, sys
@@ -257,20 +284,6 @@ now_ms() {
   python3 -c 'import time; print(int(time.monotonic() * 1000))'
 }
 
-host_target_triple() {
-  local arch os
-  arch="$(uname -m)"
-  os="$(uname -s)"
-  case "${arch}:${os}" in
-    arm64:Darwin|aarch64:Darwin) echo "aarch64-apple-darwin" ;;
-    x86_64:Linux) echo "x86_64-unknown-linux-gnu" ;;
-    aarch64:Linux) echo "aarch64-unknown-linux-gnu" ;;
-    x86_64:Darwin) echo "x86_64-apple-darwin" ;;
-    *) echo "${arch}-unknown-${os}" ;;
-  esac
-}
-
-HOST_TARGET="$(host_target_triple)"
 FAILURES_FILE="$WORKDIR/failures.txt"
 : > "$FAILURES_FILE"
 
@@ -453,7 +466,8 @@ run_with_clean_cargo_env() {
     case "$var_name" in
       CARGO_PROFILE_*|CARGO_CFG_*|RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|\
       CARGO_ENCODED_RUSTFLAGS|CARGO_RUSTFLAGS|RUSTDOCFLAGS|\
-      CARGO_TARGET_*_RUSTFLAGS|CARGO_TARGET_*_LINKER|CARGO_TARGET_*_RUNNER)
+      CARGO_TARGET_*_RUSTFLAGS|CARGO_TARGET_*_LINKER|CARGO_TARGET_*_RUNNER|\
+      RCH_CARGO_WRAPPER_BYPASS)
         unset_args+=(-u "$var_name")
         ;;
     esac
@@ -534,10 +548,11 @@ record_xtask_step "graph-x86_64" 0 "NONE" "NONE" "x86_64-unknown-linux-gnu" "NON
   ${META_X86_64_ARGS[@]+"${META_X86_64_ARGS[@]}"}
 
 # Steps 4 & 5: candidate build receipts for aarch64-apple-darwin and x86_64-unknown-linux-gnu.
-# Native target runs real `cargo build -p fquarry-runtime` (with RCH_CARGO_WRAPPER_BYPASS=1 on the
-# child cargo command only, so `env -i` on an rch worker never triggers recursive rch shim offload)
-# and copies a bounded log beside SMOKE_LOG_PATH. Any build_status other than `Succeeded` (including
-# `Failed` and `PendingRunnerBuild`) fails the step (exit 8, FQUARRY-REF-530) and the overall run.
+# Dispatches each candidate build through `rch` with an explicit `--target` whenever `rch` is
+# available on the host running this script (never runs local cargo builds on the orchestrator,
+# never sets RCH_CARGO_WRAPPER_BYPASS=1, and never fabricates a runner host). Records the real
+# worker id from `[RCH] remote <id> (...)` as the runner host and writes `Succeeded` ONLY on
+# exit 0 with a confirmed remote worker id. Keeps `PendingRunnerBuild` when `rch` is unavailable.
 printf '%s\n' 'import sys
 src, dst = sys.argv[1], sys.argv[2]
 data = open(src, "rb").read()
@@ -564,6 +579,49 @@ chosen = next(
 )
 print(chosen[:240].replace("\n", " "))' > "$FIRST_ERR_HELPER"
 
+printf '%s\n' 'import re, sys
+
+text = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+state = "NO_REMOTE_LINE"
+worker = ""
+remote_exit = ""
+
+for raw_line in text.splitlines():
+    line = raw_line.strip()
+    if not line.startswith("[RCH]"):
+        continue
+    m_ok = re.match(r"^\[RCH\]\s+remote\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+\([^)]*\)\s*$", line)
+    if m_ok and m_ok.group(1) not in ("required", "local"):
+        state, worker, remote_exit = "OK", m_ok.group(1), "0"
+        continue
+    m_fail = re.match(r"^\[RCH\]\s+remote\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+failed\s+\(exit\s+(\d+)\)", line)
+    if m_fail and m_fail.group(1) not in ("required", "local"):
+        state, worker, remote_exit = "REMOTE_FAILED", m_fail.group(1), m_fail.group(2)
+        continue
+    m_unc = re.match(r"^\[RCH\]\s+remote\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+completion\s+unconfirmed\b", line)
+    if m_unc and m_unc.group(1) not in ("required", "local"):
+        state, worker, remote_exit = "UNCONFIRMED", m_unc.group(1), ""
+        continue
+    m_stop = re.match(r"^\[RCH\]\s+remote\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+(?:stopped|failed)\b", line)
+    if m_stop and m_stop.group(1) not in ("required", "local"):
+        state, worker, remote_exit = "DISPATCH_FAILED", m_stop.group(1), ""
+        continue
+    if re.match(r"^\[RCH\]\s+local\b", line):
+        state, worker, remote_exit = "LOCAL_FORBIDDEN", "", ""
+        continue
+    if re.match(r"^\[RCH\]\s+remote\s+required;", line):
+        state, worker, remote_exit = "DISPATCH_FAILED", "", ""
+        continue
+
+print(f"{state}|{worker}|{remote_exit}")' > "$PARSE_RCH_WORKER_HELPER"
+
+is_allowed_candidate_target() {
+  case "$1" in
+    aarch64-apple-darwin|x86_64-unknown-linux-gnu) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 run_candidate_build_step() {
   local step_name="$1"
   local target_triple="$2"
@@ -571,66 +629,146 @@ run_candidate_build_step() {
   local meta_args=("$@")
 
   local persisted_log="NONE"
-  local stable_failed=0
-  local status_arg="pending:cross-os target ${target_triple} requires native ${target_triple} runner (current host ${HOST_TARGET})"
-  if [[ "$HOST_TARGET" == "$target_triple" && "${BD00102_OFFLINE:-0}" != "1" ]] && command -v "$CARGO_BIN" >/dev/null 2>&1; then
-    local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
-    persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.cargo.log"
-    local build_rc=0
-    set +e
-    RCH_CARGO_WRAPPER_BYPASS=1 run_with_clean_cargo_env "$CARGO_BIN" build -p fquarry-runtime >"$raw_build_log" 2>&1
-    build_rc=$?
-    set -e
-    python3 "$TRUNCATE_LOG_HELPER" "$raw_build_log" "$persisted_log"
-    if (( build_rc == 0 )); then
-      status_arg="succeeded"
+  local stable_compile_failed=0
+  local build_mode="pending"
+  local step_runner_args=()
+  if (( ${#RUNNER_ARGS[@]} > 0 )); then
+    step_runner_args=("${RUNNER_ARGS[@]}")
+  fi
+  local status_arg="pending:rch unavailable on host ${HOST_TARGET} for target ${target_triple}"
+
+  if [[ "${BD00102_OFFLINE:-0}" == "1" ]]; then
+    status_arg="pending:offline mode (BD00102_OFFLINE=1) skipped candidate build for ${target_triple}"
+  elif [[ -n "$EXPLICIT_CARGO_STUB" && -z "${BD00102_RCH_BIN:-}" ]]; then
+    build_mode="cargo_stub"
+    status_arg="pending:cross-os target ${target_triple} requires native ${target_triple} runner (current host ${HOST_TARGET})"
+    if [[ "$HOST_TARGET" == "$target_triple" ]] && command -v "$EXPLICIT_CARGO_STUB" >/dev/null 2>&1; then
+      local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
+      persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.cargo.log"
+      local build_rc=0
+      set +e
+      run_with_clean_cargo_env "$EXPLICIT_CARGO_STUB" build -p fquarry-runtime >"$raw_build_log" 2>&1
+      build_rc=$?
+      set -e
+      python3 "$TRUNCATE_LOG_HELPER" "$raw_build_log" "$persisted_log"
+      if (( build_rc == 0 )); then
+        status_arg="succeeded"
+      else
+        stable_compile_failed=1
+        local first_err
+        first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
+        status_arg="failed:cargo build -p fquarry-runtime exited ${build_rc} (log: $(basename "$persisted_log")): ${first_err}"
+      fi
+    fi
+  elif [[ "${BD00102_USE_RCH:-1}" != "0" ]] && command -v "$RCH_BIN" >/dev/null 2>&1; then
+    build_mode="rch"
+    if ! is_allowed_candidate_target "$target_triple"; then
+      status_arg="failed:rch dispatch refused unsupported target triple ${target_triple}"
     else
-      stable_failed=1
-      local first_err
-      first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
-      status_arg="failed:cargo build -p fquarry-runtime exited ${build_rc} (log: $(basename "$persisted_log")): ${first_err}"
+      local base_commit="${RCH_BASE:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)}"
+      if [[ -z "$base_commit" ]]; then
+        status_arg="failed:rch dispatch could not resolve git HEAD commit for --clean-overlay --base"
+      else
+        local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
+        persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.cargo.log"
+        local build_rc=0
+        set +e
+        RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary RCH_QUEUE_WHEN_BUSY=1 \
+          run_with_clean_cargo_env "$RCH_BIN" exec \
+            --clean-overlay --base "$base_commit" --no-overlay -- \
+            cargo build --locked -j 1 -p fquarry-runtime --target "$target_triple" \
+            >"$raw_build_log" 2>&1
+        build_rc=$?
+        set -e
+        python3 "$TRUNCATE_LOG_HELPER" "$raw_build_log" "$persisted_log"
+        local rch_parsed rch_state rch_worker rch_remote_exit
+        rch_parsed="$(python3 "$PARSE_RCH_WORKER_HELPER" "$raw_build_log")"
+        IFS='|' read -r rch_state rch_worker rch_remote_exit <<<"$rch_parsed"
+        if [[ -n "$rch_worker" && -n "$RUNNER_KIND" ]]; then
+          step_runner_args=(--runner-kind "$RUNNER_KIND" --runner-host "$rch_worker")
+        fi
+        if (( build_rc == 0 )) && [[ "$rch_state" == "OK" && -n "$rch_worker" ]]; then
+          status_arg="succeeded"
+        elif (( build_rc != 0 )) && [[ "$rch_state" == "REMOTE_FAILED" && "$rch_remote_exit" == "101" ]]; then
+          stable_compile_failed=1
+          local first_err
+          first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
+          status_arg="failed:cargo build --locked -j 1 -p fquarry-runtime --target ${target_triple} exited ${build_rc} on rch worker ${rch_worker} (log: $(basename "$persisted_log")): ${first_err}"
+        else
+          local first_err
+          first_err="$(python3 "$FIRST_ERR_HELPER" "$persisted_log")"
+          status_arg="failed:rch dispatch for ${target_triple} did not confirm remote exit 0 (rc=${build_rc}, state=${rch_state}, worker=${rch_worker:-none}, log: $(basename "$persisted_log")): ${first_err}"
+        fi
+      fi
     fi
   fi
 
   # Always record the stable candidate receipt (a failed stable build stays recorded and is never overwritten).
   record_xtask_step "$step_name" 0 "NONE" "Succeeded" "$target_triple" "$persisted_log" \
     check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
-    ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
+    ${step_runner_args[@]+"${step_runner_args[@]}"} \
     --candidate-receipt --build-status "$status_arg" \
     ${meta_args[@]+"${meta_args[@]}"}
 
-  # Plan §35.7 / AC #2: ONLY when a native stable build fails (and runner identity is present),
-  # also build and record the `nightly-2026-08-31` fallback candidate for the exact same profile.
-  if (( stable_failed == 1 )) && [[ -n "$RUNNER_KIND" ]]; then
+  # Plan §35.7 / AC #2: ONLY when a stable build reaches compilation and fails (and runner identity
+  # is present), also build and record the `nightly-2026-08-31` fallback candidate for the same profile.
+  if (( stable_compile_failed == 1 )) && [[ -n "$RUNNER_KIND" ]]; then
     local nightly_step="${step_name}-${FALLBACK_NIGHTLY_CHANNEL}"
     local nightly_raw_log="$WORKDIR/${nightly_step}.cargo.raw.log"
     local nightly_persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${nightly_step}.cargo.log"
+    local nightly_runner_args=("${step_runner_args[@]}")
     local nightly_rc=0
-    set +e
-    RCH_CARGO_WRAPPER_BYPASS=1 run_with_clean_cargo_env "$CARGO_BIN" "+${FALLBACK_NIGHTLY_CHANNEL}" build -p fquarry-runtime >"$nightly_raw_log" 2>&1
-    nightly_rc=$?
-    set -e
-    python3 "$TRUNCATE_LOG_HELPER" "$nightly_raw_log" "$nightly_persisted_log"
     local nightly_status_arg
-    if (( nightly_rc == 0 )); then
-      nightly_status_arg="succeeded"
+    if [[ "$build_mode" == "rch" ]]; then
+      local base_commit="${RCH_BASE:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)}"
+      set +e
+      RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary RCH_QUEUE_WHEN_BUSY=1 \
+        run_with_clean_cargo_env "$RCH_BIN" exec \
+          --clean-overlay --base "$base_commit" --no-overlay -- \
+          cargo "+${FALLBACK_NIGHTLY_CHANNEL}" build --locked -j 1 -p fquarry-runtime --target "$target_triple" \
+          >"$nightly_raw_log" 2>&1
+      nightly_rc=$?
+      set -e
+      python3 "$TRUNCATE_LOG_HELPER" "$nightly_raw_log" "$nightly_persisted_log"
+      local n_parsed n_state n_worker _
+      n_parsed="$(python3 "$PARSE_RCH_WORKER_HELPER" "$nightly_raw_log")"
+      IFS='|' read -r n_state n_worker _ <<<"$n_parsed"
+      if [[ -n "$n_worker" ]]; then
+        nightly_runner_args=(--runner-kind "$RUNNER_KIND" --runner-host "$n_worker")
+      fi
+      if (( nightly_rc == 0 )) && [[ "$n_state" == "OK" && -n "$n_worker" ]]; then
+        nightly_status_arg="succeeded"
+      else
+        local nightly_first_err
+        nightly_first_err="$(python3 "$FIRST_ERR_HELPER" "$nightly_persisted_log")"
+        nightly_status_arg="failed:rch dispatch for nightly ${target_triple} failed (rc=${nightly_rc}, state=${n_state}, worker=${n_worker:-none}, log: $(basename "$nightly_persisted_log")): ${nightly_first_err}"
+      fi
     else
-      local nightly_first_err
-      nightly_first_err="$(python3 "$FIRST_ERR_HELPER" "$nightly_persisted_log")"
-      nightly_status_arg="failed:cargo +${FALLBACK_NIGHTLY_CHANNEL} build -p fquarry-runtime exited ${nightly_rc} (log: $(basename "$nightly_persisted_log")): ${nightly_first_err}"
+      set +e
+      run_with_clean_cargo_env "$EXPLICIT_CARGO_STUB" "+${FALLBACK_NIGHTLY_CHANNEL}" build -p fquarry-runtime >"$nightly_raw_log" 2>&1
+      nightly_rc=$?
+      set -e
+      python3 "$TRUNCATE_LOG_HELPER" "$nightly_raw_log" "$nightly_persisted_log"
+      if (( nightly_rc == 0 )); then
+        nightly_status_arg="succeeded"
+      else
+        local nightly_first_err
+        nightly_first_err="$(python3 "$FIRST_ERR_HELPER" "$nightly_persisted_log")"
+        nightly_status_arg="failed:cargo +${FALLBACK_NIGHTLY_CHANNEL} build -p fquarry-runtime exited ${nightly_rc} (log: $(basename "$nightly_persisted_log")): ${nightly_first_err}"
+      fi
     fi
     record_xtask_step "$nightly_step" 0 "NONE" "Succeeded" "$target_triple" "$nightly_persisted_log" \
       check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
-      ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
+      ${nightly_runner_args[@]+"${nightly_runner_args[@]}"} \
       --allow-fallback-nightly --toolchain-override "$FALLBACK_NIGHTLY_CHANNEL" \
       --candidate-receipt --build-status "$nightly_status_arg" \
       ${meta_args[@]+"${meta_args[@]}"}
   fi
 }
 
-run_candidate_build_step "build-aarch64" "aarch64-apple-darwin" \
+run_candidate_build_step "build-aarch64" "$TARGET_AARCH64" \
   ${META_AARCH64_ARGS[@]+"${META_AARCH64_ARGS[@]}"}
-run_candidate_build_step "build-x86_64" "x86_64-unknown-linux-gnu" \
+run_candidate_build_step "build-x86_64" "$TARGET_X86_64" \
   ${META_X86_64_ARGS[@]+"${META_X86_64_ARGS[@]}"}
 
 # Steps 6..11: frozen negative controls NC1..NC6 (each exit 8 + FQUARRY-REF-530).
@@ -696,7 +834,9 @@ for step_name in base_steps:
         rec = next((r for r in records if r.get("step") == step_name), None)
         bs = rec.get("detail", {}).get("build_status") if isinstance(rec, dict) else None
         if isinstance(bs, dict) and "Failed" in bs:
-            expected_steps.append(f"{step_name}{fallback_suffix}")
+            reason = bs["Failed"].get("reason", "") if isinstance(bs["Failed"], dict) else ""
+            if not reason.startswith("rch dispatch"):
+                expected_steps.append(f"{step_name}{fallback_suffix}")
 
 seen = []
 schema_errors = []

@@ -572,6 +572,7 @@ fn clean_smoke_command(script: &Path) -> Command {
     for (k, _) in std::env::vars() {
         if k.starts_with("CARGO_PROFILE_")
             || k.starts_with("CARGO_CFG_")
+            || k.starts_with("BD00102_")
             || matches!(
                 k.as_str(),
                 "RUSTFLAGS"
@@ -581,6 +582,7 @@ fn clean_smoke_command(script: &Path) -> Command {
                     | "RUSTDOCFLAGS"
                     | "FQUARRY_RUNNER_KIND"
                     | "FQUARRY_RUNNER_HOST"
+                    | "RCH_CARGO_WRAPPER_BYPASS"
             )
         {
             cmd.env_remove(&k);
@@ -801,4 +803,361 @@ fn smoke_script_refuses_unset_runner_kind_without_fabricating_rch_worker() {
         !log_text.contains("rch-bd-001-02"),
         "smoke log must never contain legacy fabricated host `rch-bd-001-02`"
     );
+}
+
+#[test]
+fn candidate_receipt_refuses_wrong_target_triple_even_when_build_status_succeeded() {
+    let root = repo_root();
+    let mut opts = StackCheckOptions::for_repo(
+        root.clone(),
+        TargetTriple("x86_64-pc-windows-msvc".to_string()),
+        clean_env(),
+    );
+    opts.runner_kind_raw = "RchWorker".to_string();
+    opts.runner_host = "rch-audit-01".to_string();
+
+    let err = build_candidate_receipt_with_options(
+        &opts,
+        xtask::stack_use::CandidateBuildStatus::Succeeded,
+    )
+    .expect_err("wrong target triple must never produce a Succeeded CandidateBuildReceipt");
+    assert!(
+        err.contains("unsupported candidate target triple"),
+        "unexpected error: {err}"
+    );
+
+    // Same check through the live `xtask` CLI binary: exits 8 with FQUARRY-REF-530 and no receipt.
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .current_dir(&root)
+        .args([
+            "check-stack-use",
+            "--root",
+            root.to_str().expect("utf-8 root"),
+            "--target",
+            "bogus-unknown-triple",
+            "--runner-kind",
+            "RchWorker",
+            "--runner-host",
+            "rch-audit-01",
+            "--candidate-receipt",
+            "--build-status",
+            "succeeded",
+        ])
+        .output()
+        .expect("run xtask check-stack-use with wrong target triple");
+    assert_eq!(output.status.code(), Some(EXIT_VERIFY_FAILURE));
+    let doc: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON refusal envelope");
+    assert_eq!(doc["refusal_code"].as_str(), Some(REFUSAL_STACK_USE_FAILED));
+    assert!(doc.get("receipt").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = repo_root();
+    let tmp = isolated_tempdir_outside_repo();
+
+    // Stub `rch` asserting strict remote flags, clean-overlay, locked `-p fquarry-runtime --target`,
+    // and zero RCH_CARGO_WRAPPER_BYPASS=1; routes darwin -> mminiold and linux -> ts1.
+    let fake_rch = tmp.path().join("fake_rch_ok.sh");
+    fs::write(
+        &fake_rch,
+        "#!/usr/bin/env bash\n\
+         set -euo pipefail\n\
+         if [[ \"${RCH_REQUIRE_REMOTE:-}\" != \"1\" ]]; then\n\
+           echo 'missing RCH_REQUIRE_REMOTE=1' >&2; exit 2\n\
+         fi\n\
+         if [[ -n \"${RCH_CARGO_WRAPPER_BYPASS:-}\" ]]; then\n\
+           echo 'forbidden RCH_CARGO_WRAPPER_BYPASS set' >&2; exit 2\n\
+         fi\n\
+         args=\"$*\"\n\
+         case \"$args\" in\n\
+           *\"exec --clean-overlay --base \"*\"--no-overlay -- cargo build --locked -j 1 -p fquarry-runtime --target aarch64-apple-darwin\"*)\n\
+             echo '   Compiling fquarry-runtime v0.1.0'\n\
+             echo '[RCH] remote mminiold (1.2s)'\n\
+             exit 0\n\
+             ;;\n\
+           *\"exec --clean-overlay --base \"*\"--no-overlay -- cargo build --locked -j 1 -p fquarry-runtime --target x86_64-unknown-linux-gnu\"*)\n\
+             echo '   Compiling fquarry-runtime v0.1.0'\n\
+             echo '[RCH] remote ts1 (2.3s)'\n\
+             exit 0\n\
+             ;;\n\
+           *)\n\
+             echo \"unexpected rch argv: $args\" >&2\n\
+             exit 2\n\
+             ;;\n\
+         esac\n",
+    )
+    .expect("write fake rch ok");
+    let mut perms = fs::metadata(&fake_rch).expect("stat").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_rch, perms).expect("chmod +x");
+
+    let smoke_log = tmp.path().join("rch_dispatch_ok.jsonl");
+    let mut cmd = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"));
+    let output = cmd
+        .arg("--runner-kind")
+        .arg("RchWorker")
+        .current_dir(&root)
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("SMOKE_LOG_PATH", &smoke_log)
+        .env("BD00102_RCH_BIN", &fake_rch)
+        .env(
+            "BD00102_RCH_BASE",
+            "09e8ba2c7dca655c41203222842d61a2b6bb1167",
+        )
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .output()
+        .expect("run bd-001.02.sh via fake rch");
+
+    assert_eq!(
+        output.status.code(),
+        Some(EXIT_OK),
+        "rch-dispatched smoke run must exit 0; stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let log_text = fs::read_to_string(&smoke_log).expect("read smoke log");
+    let records: Vec<serde_json::Value> = log_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid jsonl"))
+        .collect();
+    assert_eq!(records.len(), 11);
+
+    let aarch64 = records
+        .iter()
+        .find(|r| r["step"].as_str() == Some("build-aarch64"))
+        .expect("build-aarch64 step");
+    assert_eq!(aarch64["exit_code"].as_i64(), Some(i64::from(EXIT_OK)));
+    assert_eq!(
+        aarch64["detail"]["build_status"].as_str(),
+        Some("Succeeded")
+    );
+    assert_eq!(
+        aarch64["detail"]["runner_receipt_id"].as_str(),
+        Some("RchWorker@mminiold")
+    );
+
+    let x86_64 = records
+        .iter()
+        .find(|r| r["step"].as_str() == Some("build-x86_64"))
+        .expect("build-x86_64 step");
+    assert_eq!(x86_64["exit_code"].as_i64(), Some(i64::from(EXIT_OK)));
+    assert_eq!(x86_64["detail"]["build_status"].as_str(), Some("Succeeded"));
+    assert_eq!(
+        x86_64["detail"]["runner_receipt_id"].as_str(),
+        Some("RchWorker@ts1")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn smoke_script_planted_negatives_wrong_triple_dispatch_failure_local_fallback_and_rch_unavailable()
+{
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = repo_root();
+    let tmp = isolated_tempdir_outside_repo();
+
+    // Helper: stub `rch` that fails dispatch on aarch64 (exit 103) and succeeds on x86_64.
+    let fake_rch_fail = tmp.path().join("fake_rch_dispatch_fail.sh");
+    fs::write(
+        &fake_rch_fail,
+        "#!/usr/bin/env bash\n\
+         case \"$*\" in\n\
+           *\"--target aarch64-apple-darwin\"*)\n\
+             echo '[RCH] remote required; refusing local fallback ([RCH-I001] no admissible workers)' >&2\n\
+             exit 103\n\
+             ;;\n\
+           *\"--target x86_64-unknown-linux-gnu\"*)\n\
+             echo '[RCH] remote ts1 (1.1s)'\n\
+             exit 0\n\
+             ;;\n\
+           *) exit 2 ;;\n\
+         esac\n",
+    )
+    .expect("write fake_rch_fail");
+    let mut perms = fs::metadata(&fake_rch_fail).expect("stat").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_rch_fail, perms).expect("chmod +x");
+
+    // (a) Wrong triple planted negative: must exit 8 and NEVER produce Succeeded.
+    let wrong_triple_log = tmp.path().join("planted_wrong_triple.jsonl");
+    let wrong_out = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"))
+        .arg("--runner-kind")
+        .arg("RchWorker")
+        .current_dir(&root)
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("SMOKE_LOG_PATH", &wrong_triple_log)
+        .env("BD00102_RCH_BIN", &fake_rch_fail)
+        .env(
+            "BD00102_RCH_BASE",
+            "09e8ba2c7dca655c41203222842d61a2b6bb1167",
+        )
+        .env("BD00102_TARGET_AARCH64", "x86_64-pc-windows-msvc")
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .output()
+        .expect("run wrong-triple planted negative");
+    assert_eq!(wrong_out.status.code(), Some(EXIT_VERIFY_FAILURE));
+    let wt_recs: Vec<serde_json::Value> = fs::read_to_string(&wrong_triple_log)
+        .expect("read wrong triple log")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    let wt_a64 = wt_recs
+        .iter()
+        .find(|r| r["step"].as_str() == Some("build-aarch64"))
+        .expect("build-aarch64");
+    assert_eq!(
+        wt_a64["exit_code"].as_i64(),
+        Some(i64::from(EXIT_VERIFY_FAILURE))
+    );
+    assert_eq!(
+        wt_a64["refusal_code"].as_str(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert_ne!(wt_a64["detail"]["build_status"].as_str(), Some("Succeeded"));
+
+    // (b) Dispatch failure (exit 103): must exit 8 and NEVER produce Succeeded on aarch64.
+    let fail_log = tmp.path().join("planted_dispatch_fail.jsonl");
+    let fail_out = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"))
+        .arg("--runner-kind")
+        .arg("RchWorker")
+        .current_dir(&root)
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("SMOKE_LOG_PATH", &fail_log)
+        .env("BD00102_RCH_BIN", &fake_rch_fail)
+        .env(
+            "BD00102_RCH_BASE",
+            "09e8ba2c7dca655c41203222842d61a2b6bb1167",
+        )
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .output()
+        .expect("run dispatch-failure planted negative");
+    assert_eq!(fail_out.status.code(), Some(EXIT_VERIFY_FAILURE));
+    let fail_recs: Vec<serde_json::Value> = fs::read_to_string(&fail_log)
+        .expect("read fail log")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    let f_a64 = fail_recs
+        .iter()
+        .find(|r| r["step"].as_str() == Some("build-aarch64"))
+        .expect("build-aarch64");
+    assert_eq!(
+        f_a64["exit_code"].as_i64(),
+        Some(i64::from(EXIT_VERIFY_FAILURE))
+    );
+    assert_eq!(
+        f_a64["refusal_code"].as_str(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(f_a64["detail"]["build_status"].get("Failed").is_some());
+    let f_x64 = fail_recs
+        .iter()
+        .find(|r| r["step"].as_str() == Some("build-x86_64"))
+        .expect("build-x86_64");
+    assert_eq!(f_x64["detail"]["build_status"].as_str(), Some("Succeeded"));
+    assert_eq!(
+        f_x64["detail"]["runner_receipt_id"].as_str(),
+        Some("RchWorker@ts1")
+    );
+
+    // (c) Silent local fallback (`[RCH] local (...)` with exit 0): MUST NOT produce Succeeded!
+    let fake_rch_local = tmp.path().join("fake_rch_local.sh");
+    fs::write(
+        &fake_rch_local,
+        "#!/usr/bin/env bash\necho '[RCH] local (fallback)'\nexit 0\n",
+    )
+    .expect("write fake_rch_local");
+    let mut perms2 = fs::metadata(&fake_rch_local).expect("stat").permissions();
+    perms2.set_mode(0o755);
+    fs::set_permissions(&fake_rch_local, perms2).expect("chmod +x");
+    let local_log = tmp.path().join("planted_local_fallback.jsonl");
+    let local_out = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"))
+        .arg("--runner-kind")
+        .arg("RchWorker")
+        .current_dir(&root)
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("SMOKE_LOG_PATH", &local_log)
+        .env("BD00102_RCH_BIN", &fake_rch_local)
+        .env(
+            "BD00102_RCH_BASE",
+            "09e8ba2c7dca655c41203222842d61a2b6bb1167",
+        )
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .output()
+        .expect("run silent-local-fallback planted negative");
+    assert_eq!(local_out.status.code(), Some(EXIT_VERIFY_FAILURE));
+    let local_recs: Vec<serde_json::Value> = fs::read_to_string(&local_log)
+        .expect("read local log")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    for step in ["build-aarch64", "build-x86_64"] {
+        let rec = local_recs
+            .iter()
+            .find(|r| r["step"].as_str() == Some(step))
+            .expect(step);
+        assert_eq!(
+            rec["exit_code"].as_i64(),
+            Some(i64::from(EXIT_VERIFY_FAILURE))
+        );
+        assert!(rec["detail"]["build_status"].get("Failed").is_some());
+    }
+
+    // (d) `rch` unavailable (`BD00102_USE_RCH=0`): keeps PendingRunnerBuild, zero local builds.
+    let unavail_log = tmp.path().join("planted_rch_unavail.jsonl");
+    let unavail_out = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"))
+        .arg("--runner-kind")
+        .arg("RchWorker")
+        .current_dir(&root)
+        .env("CARGO_TARGET_TMPDIR", tmp.path())
+        .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
+        .env("SMOKE_LOG_PATH", &unavail_log)
+        .env("BD00102_USE_RCH", "0")
+        .env("BD00102_SKIP_METADATA", "1")
+        .env("BD00102_OFFLINE", "0")
+        .output()
+        .expect("run rch-unavailable check");
+    assert_eq!(unavail_out.status.code(), Some(EXIT_VERIFY_FAILURE));
+    let unavail_recs: Vec<serde_json::Value> = fs::read_to_string(&unavail_log)
+        .expect("read unavail log")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    for step in ["build-aarch64", "build-x86_64"] {
+        let rec = unavail_recs
+            .iter()
+            .find(|r| r["step"].as_str() == Some(step))
+            .expect(step);
+        assert_eq!(
+            rec["exit_code"].as_i64(),
+            Some(i64::from(EXIT_VERIFY_FAILURE))
+        );
+        assert!(
+            rec["detail"]["build_status"]
+                .get("PendingRunnerBuild")
+                .is_some(),
+            "expected PendingRunnerBuild for {step}, got {}",
+            rec["detail"]["build_status"]
+        );
+    }
 }

@@ -48,6 +48,10 @@ pub const TOML_MIT_LICENSE_BLAKE3: &str =
 /// Recorded M0 fallback nightly toolchain channel (§35.7, ADR-SUB-03, AGENTS.md Pins).
 pub const FALLBACK_NIGHTLY_CHANNEL: &str = "nightly-2026-08-31";
 
+/// Admitted M0 candidate build targets (plan §35.4, AGENTS.md Pins, BD-001.02 AC #2).
+pub const ALLOWED_CANDIDATE_TARGETS: &[&str] =
+    &["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
+
 /// Features banned from `asupersync` in the `main` closure profile (§35.4).
 pub const BANNED_ASUPERSYNC_FEATURES: &[&str] = &[
     "sqlite",
@@ -1786,6 +1790,12 @@ pub fn build_candidate_receipt_with_options(
     stack_opts: &StackCheckOptions,
     status: CandidateBuildStatus,
 ) -> Result<CandidateBuildReceipt, String> {
+    if !ALLOWED_CANDIDATE_TARGETS.contains(&stack_opts.target.0.as_str()) {
+        return Err(format!(
+            "unsupported candidate target triple `{}` (expected one of {:?})",
+            stack_opts.target.0, ALLOWED_CANDIDATE_TARGETS
+        ));
+    }
     let mut scope_opts =
         ScopeCheckOptions::bootstrap(stack_opts.root.clone(), stack_opts.env_map.clone());
     scope_opts.runner_kind_raw = stack_opts.runner_kind_raw.clone();
