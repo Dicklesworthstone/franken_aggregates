@@ -5,12 +5,11 @@ end to end. It also includes a national and metro digital twin built from free p
 built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
 FrankenSim and its materials database.
 
-> **Status: M0 candidate Rust code and a read-only CLI are present; milestone gates remain pending.**
+> **Status: M0 candidate Rust code, local read commands and synthetic intake are present; milestone gates remain pending.**
 > The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
 > and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
-> The CLI exposes synthetic local calculations, bounded reads and immutable journal exports. A separate
-> offline verifier checks replay bytes, external rosters and signed terminal witnesses. Live runtime intake,
-> independent milestone qualification and the complete simulator/gym remain unfinished. Candidate source is not a claim
+> The CLI exposes synthetic local calculations, bounded reads and owner-provisioned Sim intake with durable
+> retry/status recovery. Independent milestone qualification and the complete simulator/gym remain unfinished. Candidate source is not a claim
 > that the plan's implementation or milestone gates have passed.
 
 ## Try the candidate CLI
@@ -48,6 +47,7 @@ and other unfinished integrations return an explicit unavailable result.
 
 The [CLI contract](crates/fquarry-cli/CONTRACT.md) documents the exact input families, required ledger
 head selection, synthetic-input restrictions, degradation, and the limits of prefix verification.
+
 
 ### Export and check an immutable journal
 
@@ -107,6 +107,44 @@ last applied in successful recorded transitions; it does not authenticate grant 
 authority, revocation/hold history or source reads. The existing resource report retains its own
 arithmetic-only scope. None of these modes issues a milestone gate `Pass`. See the
 [verifier contract](crates/fquarry-verify/CONTRACT.md) for the trust and replay boundaries.
+
+### Run a synthetic resource reservation
+
+The registered intake route uses a real native runtime task and durable company cell. First save the
+`synthetic_intake.scenario_example` from `fquarry robot-docs schemas --json` as `scenario.json`.
+Initialize a **new** absolute path and save the returned `data.next_request` as `request.json`:
+
+~~~bash
+fquarry intake --cell /absolute/path/to/new-cell --initialize scenario.json --json
+fquarry intake --cell /absolute/path/to/new-cell --input request.json --json
+fquarry action status --cell /absolute/path/to/new-cell --occurrence reserve-1 --json
+~~~
+
+The published scenario opens with 100 dry short tons, 80 loading minutes and 12 cubic metres of headroom.
+Its example request reserves 60, 45 and 8 respectively, leaving 40, 35 and 4 free. Repeating the same
+request returns its stored disposition without a second debit. Setup pins the resource and authority
+limits separately from requests. These are explicitly synthetic premises at the scenario's fixed
+evaluation instant; independent runtime qualification remains pending.
+
+If publication is interrupted, retain the original occurrence and explicitly resolve it:
+
+~~~bash
+fquarry intake --cell /absolute/path/to/new-cell --recover --occurrence reserve-1 --json
+~~~
+
+Recovery checks current owner access under the exclusive cell lock and resolves the selected
+old or candidate head. It returns the stored receipt or proved absence, appends no frame and
+admits no new effect. Repeating it is safe; `action status` remains read-only.
+
+Submit and recovery accept `--timeout-ms 0..30000` (default 30000). This is a cooperative host
+deadline checked before publication or recovery barriers; it does not advance the modeled clock
+or interrupt blocked operating-system I/O. A deadline on a recorded retry still returns its
+original receipt. An interrupted publication remains exit 9 until recovery resolves it.
+
+Submit, status and recovery also return `data.effect_state` when that effect has an admitted
+reservation. It includes the original reservation transition, remaining and released resource
+amounts, and each fulfilment ticket's current revision and quantities. This projection belongs
+to `data.head`; an older occurrence's receipt retains its original disposition.
 
 ## Why aggregates
 

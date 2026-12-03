@@ -22,7 +22,7 @@ fn main() {
         root.join("Cargo.toml"), root.join("Cargo.lock"),
         root.join("rust-toolchain.toml"), manifest.join("build.rs"),
     ];
-    for package in ["fquarry-cli", "fquarry-core", "fquarry-ledger", "fquarry-wire"] {
+    for package in ["fquarry-cli", "fquarry-core", "fquarry-ledger", "fquarry-runtime", "fquarry-wire"] {
         let directory = root.join("crates").join(package);
         paths.push(directory.join("Cargo.toml"));
         let source = directory.join("src");

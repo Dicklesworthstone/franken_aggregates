@@ -78,8 +78,8 @@ fn future_routes_and_other_binaries_never_enter_the_main_parser() {
     ] {
         assert!(registry.parse(&invalid).is_err());
     }
-    let known = registry.parse(&args(&["action", "status", "--occurrence", "original"])).unwrap();
-    assert!(!registry.find(&known.id).unwrap().handler_available);
+    let known = registry.parse(&args(&["action", "status", "--cell", "/synthetic-cell", "--occurrence", "original"])).unwrap();
+    assert!(registry.find(&known.id).unwrap().handler_available);
 }
 
 #[test]

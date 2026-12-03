@@ -20,6 +20,68 @@ establish independent verification, complete opportunity coverage, real-world tr
 authority to perform an action. Reservation replay additionally checks the selected reducer's
 domain laws against its explicitly supplied opening configuration.
 
+## Synthetic runtime intake (BD-010)
+
+`intake --cell /absolute/new-root --initialize scenario.json` creates an explicitly synthetic
+Sim scenario in a new directory. It never replaces an existing root. Setup fixes the world,
+company, physical resource definitions, exact openings, authority ceilings, scope, modeled
+permit evidence and evaluation instant. Its response is `Prepared`, with the scenario digest
+and a bound example request. `robot-docs schemas` publishes the complete setup and request shapes.
+
+`intake --cell /absolute/root --input request.json` proposes a reservation, fulfilment, linked
+correction or release through `fquarry-runtime` and the existing fenced authority/obligation
+reducer. The strict request pins the scenario digest, full Sim world and evaluation instant;
+it cannot supply grants, openings or current authority. The runtime executes the admitted work
+in a native asupersync task and checks cancellation before the publication barrier. Its
+candidate source does not establish independent runtime or milestone admission.
+
+Successful effects render `CommittedSim` with the stored occurrence, receipt, exact resource
+balances, head and append kind. Exact retry returns the original disposition with zero new
+frames. A fresh occurrence for the same business transition creates only its alias record.
+Changed semantics under an existing occurrence return FQUARRY-REF-306 (exit 6). Resource or
+authority-ceiling denials are durably recorded and render FQUARRY-REF-304 (exit 6), retaining
+their receipt and unchanged balances.
+
+The same verified snapshot supplies `data.effect_state`: original reservation transition and
+instant, remaining and released amounts, and fulfilment tickets keyed by their original
+transition with current revision, instant and amounts. It is null when no reservation exists
+for the effect. The projection is current at `data.head`, even when the requested occurrence's
+stored receipt predates a later fulfilment, correction or release; it grants no new authority.
+
+`action status --cell /absolute/root --occurrence ID` is a guarded read. It never creates,
+repairs, recovers or claims a writer on the cell. It returns the recorded disposition, or
+`AbsentAtHead` only after checking the complete active prefix. An unresolved publication stays
+FQUARRY-REF-310 (exit 9); the executable recovery action preserves that exact cell and occurrence.
+Status successfully reading an old refusal returns exit 0 and does not imply a new effect.
+
+`intake --cell /absolute/root --recover --occurrence ID` explicitly resolves that original
+publication under the exclusive recovery lock after checking current owner access and the
+selected prefix's resource interpretation. It neither initializes a missing cell, claims a
+writer epoch nor appends another effect. Its response is `Ok`, including for a previously
+refused request, with `data.recovery.selection` (`OldHead`, `CandidateHead` or `NoPending`),
+`cleanup_pending`, zero appended frames and `new_effect = false`. It returns the original
+receipt or `AbsentAtHead`. A pending marker for another occurrence is refused without repair.
+`--recover` requires `--occurrence` and is exclusive with `--initialize` and `--input`.
+An unresolved status or intake response supplies this exact recovery argv.
+
+Submit and recovery accept `--timeout-ms MILLISECONDS`, an integer from 0 through 30000 with
+default 30000; initialization rejects that option. This is a cooperative host-time deadline
+checked inside the live task before publication or recovery barriers. It neither advances the
+scenario instant nor imposes an operating-system I/O watchdog. Zero permits a deterministic
+expired-budget request. Only a verified absent occurrence returns FQUARRY-REF-532 (exit 5);
+an exact retry returns its stored disposition and a conflicting retry stays FQUARRY-REF-306.
+Expired recovery of a pending publication preserves its control files and returns
+FQUARRY-REF-310 (exit 9), with an executable recovery action using the default budget.
+
+Response serialization or a broken output pipe after a durable intake disposition or completed
+recovery retains exit 9. The caller queries the original occurrence; a failed response does not authorize a
+fresh effect identity. Setup and intake accept bounded local regular files or standard input.
+All no-claim flags remain false. Authority and permit evidence are owner-provisioned synthetic
+premises, and the immutable setup cannot serve as live tenant authorization or real-world evidence.
+
+Direct executable regressions are in `tests/runtime_intake.rs`; runtime and storage tests
+add interruption, held/revoked authority and linked resource lifecycle controls.
+
 ## Portable journal export (BD-009)
 
 The existing `ledger replay --input query.json` route accepts an optional `export` object
@@ -242,8 +304,9 @@ documentation uses Reality; synthetic computations retain their Sim label.
 | 236 / 8 | Input or archival budget exceeded |
 | 232 / 8 | Invalid ledger object or reservation configuration |
 
-Core domain errors retain their registered code and exit. This read surface creates no new
-uncertain transaction and emits no exit 9; an existing unresolved cell is a degraded read.
+Core domain errors retain their registered code and exit. Ledger query routes create no new
+uncertain transaction; an existing unresolved cell is a degraded read. Runtime intake and
+original-occurrence status/recovery retain exit 9 as specified above.
 
 `registries/refusal_docs.toml` supplies documentation, not the complete BD-007 refusal API or
 a grant. Executable recovery remains a parser-checked documentation action. Forecast lanes

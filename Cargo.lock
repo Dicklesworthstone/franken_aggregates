@@ -587,6 +587,7 @@ dependencies = [
  "blake3",
  "fquarry-core",
  "fquarry-ledger",
+ "fquarry-runtime",
  "fquarry-wire",
  "proptest",
  "serde",

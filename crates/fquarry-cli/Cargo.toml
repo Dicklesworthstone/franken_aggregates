@@ -13,6 +13,7 @@ path = "src/main.rs"
 blake3.workspace = true
 fquarry-core = { path = "../fquarry-core" }
 fquarry-ledger = { path = "../fquarry-ledger" }
+fquarry-runtime = { path = "../fquarry-runtime" }
 fquarry-wire = { path = "../fquarry-wire" }
 serde.workspace = true
 serde_json.workspace = true

@@ -35,16 +35,16 @@ proof = "INT-AS-001"
 summary = "Resolve the stored disposition on the original occurrence."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
-handler_available = false
-effects = ["stdout"]
+handler_available = true
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "occurrence", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = true }, { name = "occurrence", value_name = "ID", required = true }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["action", "status", "--cell", "/path/to/synthetic-cell", "--occurrence", "load-001", "--json"]]
 
 [[verbs]]
 id = "capabilities"
@@ -515,19 +515,19 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-04/BD-010"
 proof = "INT-AS-001"
-summary = "Admit an ordinary simulated intake through the live runtime boundary."
+summary = "Admit simulated intake or recover its original occurrence through the live runtime boundary."
 binary = "fquarry"
 worlds = ["Sim"]
-handler_available = false
-effects = ["journal", "stdout"]
+handler_available = true
+effects = ["local-input-read", "synthetic-scenario", "journal", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
-flags = ["--json", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "occurrence", value_name = "ID", required = false }]
+flags = ["--json", "--recover", "--help"]
+options = [{ name = "cell", value_name = "DIR", required = true }, { name = "input", value_name = "FILE", required = false }, { name = "initialize", value_name = "FILE", required = false }, { name = "occurrence", value_name = "ID", required = false }, { name = "timeout-ms", value_name = "MILLISECONDS", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = []
-examples = []
+mutually_exclusive = [["initialize", "input", "recover"], ["initialize", "occurrence"], ["initialize", "timeout-ms"]]
+examples = [["intake", "--cell", "/path/to/synthetic-cell", "--initialize", "scenario.json", "--json"], ["intake", "--cell", "/path/to/synthetic-cell", "--input", "request.json", "--json"], ["intake", "--cell", "/path/to/synthetic-cell", "--recover", "--occurrence", "ORIGINAL_ID", "--json"]]
 
 [[verbs]]
 id = "ledger.replay"

@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
-//! M0 read surface over the existing typed kernels and immutable local journals.
-//! No mutation route or authenticated source resolver is admitted by this crate.
+//! M0 typed reads and explicitly synthetic intake through the owned runtime.
+//! Independent milestone admission and external source authentication remain pending.
 pub mod basis;
 pub mod catalog;
 pub mod parser;
 pub mod queries;
 pub mod registry;
 pub mod rider_status;
+pub mod runtime_commands;
 
 use std::fs::File;
 use std::io::Read;
@@ -65,9 +66,9 @@ fn tour_action() -> NextAction {
 
 fn failure(verb: &str, error: QueryError) -> Envelope<Value> {
     let mut envelope = base(verb);
-    let (code, exit, message) = if error.exit == 9 {
-        // This surface is read-only and owns no effect identity. Existing uncertain
-        // cells stay unavailable; this read must not invent an unknown transaction.
+    let (code, exit, message) = if error.exit == 9 && !matches!(verb, "intake" | "action status") {
+        // Ordinary reads own no effect identity. Runtime routes retain exit 9
+        // and recovery on the exact original cell and occurrence.
         ("FQUARRY-REF-238", ExitCode::Degraded, "the requested read cut is unavailable".to_owned())
     } else {
         (error.code, ExitCode::from_u8(error.exit).unwrap_or(ExitCode::VerificationFailure), error.message)
@@ -91,6 +92,35 @@ pub fn encoding_failure() -> Envelope<Value> {
         code: "FQUARRY-REF-491", exit: 8,
         message: "response exceeds the wire contract or output budget".into(),
     })
+}
+
+/// A lost response after a durable intake disposition retains its recovery identity.
+pub fn response_failure_exit(envelope: &Envelope<Value>) -> ExitCode {
+    if envelope.exit == ExitCode::DurableOutcomeUnknown
+        || (envelope.verb == "intake"
+            && envelope.data.as_ref().is_some_and(|data| {
+                matches!(envelope.status, Status::CommittedSim | Status::ConflictOrStale)
+                    || data.get("recovery").is_some()
+            }))
+    {
+        ExitCode::DurableOutcomeUnknown
+    } else {
+        ExitCode::FoundationIo
+    }
+}
+
+pub fn encoding_failure_for(envelope: &Envelope<Value>) -> Envelope<Value> {
+    if response_failure_exit(envelope) != ExitCode::DurableOutcomeUnknown {
+        return encoding_failure();
+    }
+    let mut failure = failure(&envelope.verb, QueryError {
+        code: "FQUARRY-REF-310", exit: 9,
+        message: "the durable disposition could not be delivered; query the original occurrence".into(),
+    });
+    failure.world = envelope.world;
+    failure.synthetic = envelope.synthetic;
+    failure.next_actions = envelope.next_actions.clone();
+    failure
 }
 
 pub fn usage(message: &str) -> Envelope<Value> {
@@ -138,6 +168,12 @@ fn local_input(
             message: "a local input cannot be combined with a stored reference selector".into(),
         });
     }
+    let bytes = read_local_bytes(path)?;
+    *provenance = declared_input_context(command, &bytes);
+    Ok(bytes)
+}
+
+fn read_local_bytes(path: &str) -> Result<Vec<u8>, QueryError> {
     let io_error = |_: std::io::Error| QueryError {
         code: "FQUARRY-REF-235", exit: 5, message: "local input could not be read".into(),
     };
@@ -162,7 +198,6 @@ fn local_input(
         return Err(QueryError { code: "FQUARRY-REF-236", exit: 8,
             message: "local input exceeds its 512 KiB budget".into() });
     }
-    *provenance = declared_input_context(command, &bytes);
     Ok(bytes)
 }
 
@@ -219,7 +254,9 @@ fn execute(
             "local_input":"pass a bounded JSON file with --input FILE, or --input - for stdin",
             "synthetic_inputs":"unit, time and claim inputs are explicitly synthetic Sim data",
             "ledger_reads":"read existing initialized Sim cells without mutation or repair",
-            "admission":"independent verification and live runtime intake remain Pending",
+            "synthetic_intake":"initialize a new owner-provisioned Sim cell, then submit requests bound to its scenario digest",
+            "intake_contracts":"fquarry robot-docs schemas",
+            "admission":"independent milestone verification remains Pending",
         }))),
         "robot-docs verb" => {
             let path = command.positional.join(" ");
@@ -243,8 +280,9 @@ fn execute(
         "robot-docs schemas" => Ok(metadata(json!({
             "envelope":ENVELOPE_SCHEMA_V1, "argv":registry.verbs(),
             "input_schemas":["fquarry.unit-query.v1","fquarry.time-query.v1",
-                "fquarry.claim-query.v1","fquarry.ledger-query.v1"],
+                "fquarry.claim-query.v1","fquarry.ledger-query.v1","fquarry.intake.v1"],
             "unit_example":catalog::unit_example(),
+            "synthetic_intake":runtime_commands::input_contracts(),
             "exact_numbers":"canonical decimal strings; ratios use reduced num/den strings",
             "unavailable_cut":{"cut_id":null,"committed_head":null,"valid_at":null,
                 "known_at":null,"freshness_lag_ms":null,"completeness":"Unavailable"},
@@ -295,7 +333,17 @@ pub fn run(args: &[String]) -> Envelope<Value> {
         Err(message) => return usage(&message),
     };
     let mut provenance = None;
-    let mut envelope = match execute(&registry, &command, &mut provenance) {
+    let executed = if matches!(command.path.as_str(), "intake" | "action status")
+        && !command.flags.contains("help")
+    {
+        match runtime_commands::execute(&command, &mut provenance) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else {
+        execute(&registry, &command, &mut provenance)
+    };
+    let mut envelope = match executed {
         Ok(output) => {
             let mut envelope = base(&command.path);
             envelope.data = Some(output.data);
@@ -320,12 +368,17 @@ pub fn run(args: &[String]) -> Envelope<Value> {
                 envelope.world = world;
                 envelope.synthetic = synthetic;
             }
+            runtime_commands::attach_recovery(&command, &mut envelope);
             envelope
         }
     };
     if envelope.next_actions.is_empty() && command.path == "next" {
         envelope.next_actions.push(tour_action());
     }
+    checked_next_actions(&registry, envelope)
+}
+
+fn checked_next_actions(registry: &Registry, mut envelope: Envelope<Value>) -> Envelope<Value> {
     // Check emitted executable recovery against the exact parser used for intake.
     if envelope.next_actions.iter().any(|action| {
         action.argv.first().map(String::as_str) != Some("fquarry")

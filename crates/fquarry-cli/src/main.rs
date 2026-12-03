@@ -12,17 +12,17 @@ fn main() -> ExitCode {
     let (exit, mut bytes) = match fquarry_cli::encode(&envelope) {
         Ok(bytes) => (envelope.exit.as_u8(), bytes),
         Err(_) => {
-            let fallback = fquarry_cli::encoding_failure();
+            let fallback = fquarry_cli::encoding_failure_for(&envelope);
             match fquarry_cli::encode(&fallback) {
                 Ok(bytes) => (fallback.exit.as_u8(), bytes),
-                Err(_) => return ExitCode::from(8),
+                Err(_) => return ExitCode::from(fallback.exit.as_u8()),
             }
         }
     };
     bytes.push(b'\n');
     if io::stdout().lock().write_all(&bytes).is_err() {
         // A broken response channel cannot carry a second error envelope.
-        return ExitCode::from(5);
+        return ExitCode::from(fquarry_cli::response_failure_exit(&envelope).as_u8());
     }
     ExitCode::from(exit)
 }

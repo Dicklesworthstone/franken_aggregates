@@ -1,0 +1,265 @@
+//! Owner-provisioned synthetic intake; requests never supply grants or openings.
+use std::path::Path;
+use std::time::Duration;
+
+use fquarry_core::ids::OccurrenceId;
+use fquarry_ledger::effect::FrameDisposition;
+use fquarry_runtime::intake::{self, ExecutionControl, RuntimeError, RuntimeOutput};
+use fquarry_wire::envelope::{
+    AuthenticatedEffectView, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
+    ScopeKind, Status,
+};
+use fquarry_wire::{WireDigest, WorldRef};
+use serde_json::{Value, json};
+
+use crate::parser::ParsedCommand;
+use crate::queries::QueryError;
+
+fn usage(message: &str) -> QueryError {
+    QueryError {
+        code: "FQUARRY-REF-492",
+        exit: 2,
+        message: message.into(),
+    }
+}
+
+const MAX_TIMEOUT_MS: u64 = 30_000;
+
+fn execution_control(command: &ParsedCommand) -> Result<ExecutionControl, QueryError> {
+    let milliseconds = match command.options.get("timeout-ms") {
+        Some(value) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value <= MAX_TIMEOUT_MS)
+            .ok_or_else(|| usage("--timeout-ms must be an integer from 0 through 30000"))?,
+        None => MAX_TIMEOUT_MS,
+    };
+    Ok(ExecutionControl::new(Duration::from_millis(milliseconds)))
+}
+
+fn runtime_error(error: RuntimeError) -> QueryError {
+    QueryError {
+        code: error.code(),
+        exit: error.exit_code(),
+        message: error.to_string(),
+    }
+}
+
+fn status_action(cell: &str, occurrence: &str) -> NextAction {
+    NextAction {
+        argv: vec![
+            "fquarry".into(),
+            "action".into(),
+            "status".into(),
+            "--cell".into(),
+            cell.into(),
+            format!("--occurrence={occurrence}"),
+            "--json".into(),
+        ],
+        requires: ScopeKind::ScopedRead,
+    }
+}
+
+fn recovery_action(cell: &str, occurrence: &str, exit: ExitCode) -> NextAction {
+    if exit != ExitCode::DurableOutcomeUnknown {
+        return status_action(cell, occurrence);
+    }
+    NextAction {
+        argv: vec![
+            "fquarry".into(),
+            "intake".into(),
+            "--cell".into(),
+            cell.into(),
+            "--recover".into(),
+            format!("--occurrence={occurrence}"),
+            "--json".into(),
+        ],
+        requires: ScopeKind::OwnerAction,
+    }
+}
+
+pub(crate) fn attach_recovery(command: &ParsedCommand, envelope: &mut Envelope<Value>) {
+    if !matches!(command.path.as_str(), "intake" | "action status")
+        || !matches!(
+            envelope.exit,
+            ExitCode::DurableOutcomeUnknown | ExitCode::ConflictOrStale
+        )
+    {
+        return;
+    }
+    if let (Some(cell), Some(occurrence)) = (
+        command.options.get("cell"),
+        command.options.get("occurrence"),
+    ) {
+        envelope.next_actions = vec![recovery_action(cell, occurrence, envelope.exit)];
+    }
+}
+
+fn render_output(command: &ParsedCommand, output: RuntimeOutput) -> Envelope<Value> {
+    let is_intake = command.path == "intake";
+    let is_admission = is_intake && !command.flags.contains("recover");
+    let mut envelope = if is_admission && output.disposition == Some(FrameDisposition::Refused) {
+        crate::failure(&command.path, QueryError {
+            code: "FQUARRY-REF-304", exit: 6,
+            message: "the recorded request exceeds the scenario's available resources or authority limits".into(),
+        })
+    } else {
+        crate::base(&command.path)
+    };
+    envelope.world = output.world.wire_world();
+    envelope.synthetic = output.synthetic;
+    envelope.mandate = Some(MandateView {
+        mandate_id: output.mandate,
+        principal: output.principal,
+        scope: "OwnerProvisionedSyntheticScenario".into(),
+    });
+    if is_admission && output.committed {
+        envelope.status = Status::CommittedSim;
+        if let Some(effect) = output.data.get("effect").and_then(Value::as_str) {
+            envelope.effect = Some(AuthenticatedEffectView {
+                occurrence_id: output.occurrence.as_str().into(),
+                domain_effect_key: effect.into(),
+                disposition: "CommittedSim".into(),
+            });
+        }
+    }
+    if let Some(head) = output
+        .data
+        .get("head")
+        .and_then(|head| head.get("digest"))
+        .and_then(Value::as_str)
+    {
+        envelope.as_of = EvidenceCutView {
+            cut_id: output
+                .data
+                .get("cut")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            committed_head: Some(head.into()),
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
+            completeness: "LocalSyntheticJournal".into(),
+        };
+    }
+    if is_intake {
+        envelope.next_actions = vec![status_action(
+            &command.options["cell"],
+            output.occurrence.as_str(),
+        )];
+    }
+    envelope.data = Some(output.data);
+    envelope
+}
+
+pub(crate) fn execute(
+    command: &ParsedCommand,
+    provenance: &mut Option<(WorldRef, bool)>,
+) -> Result<Envelope<Value>, QueryError> {
+    let cell = command
+        .options
+        .get("cell")
+        .ok_or_else(|| usage("missing --cell DIR"))?;
+    if !Path::new(cell).is_absolute() {
+        return Err(usage("--cell must be an explicit absolute local path"));
+    }
+    if command.path == "intake" {
+        if let Some(path) = command.options.get("initialize") {
+            let bytes = crate::read_local_bytes(path)?;
+            *provenance = crate::declared_input_context(command, &bytes);
+            let scenario =
+                intake::provision_synthetic(Path::new(cell), &bytes).map_err(runtime_error)?;
+            *provenance = Some((scenario.world.wire_world(), scenario.synthetic));
+            let mut envelope = crate::base(&command.path);
+            envelope.world = scenario.world.wire_world();
+            envelope.synthetic = scenario.synthetic;
+            envelope.status = Status::Prepared;
+            let mut request = intake::request_example(&scenario.scenario_digest);
+            request["world"] = json!(scenario.world);
+            request["at"] = json!(scenario.evaluated_at);
+            envelope.data = Some(json!({
+                "schema":"fquarry.intake-setup.v1", "scenario":scenario,
+                "next_request":request,
+                "independent_verification":false, "gate_status":"Pending",
+            }));
+            return Ok(envelope);
+        }
+    }
+
+    let control = execution_control(command)?;
+    let (occurrence, result) =
+        if command.path == "action status" || command.flags.contains("recover") {
+            let occurrence = OccurrenceId::new(
+                command
+                    .options
+                    .get("occurrence")
+                    .ok_or_else(|| usage("missing --occurrence ID"))?,
+            )
+            .map_err(|_| usage("invalid occurrence identity"))?;
+            *provenance = Some((WorldRef::Sim, true));
+            let result = if command.flags.contains("recover") {
+                intake::recover_with_control(Path::new(cell), &occurrence, control)
+            } else {
+                intake::status(Path::new(cell), &occurrence)
+            };
+            (occurrence, result)
+        } else {
+            if !command.options.contains_key("input") {
+                return Err(usage(
+                    "intake requires --input FILE, --initialize FILE, or --recover --occurrence ID",
+                ));
+            }
+            let bytes = crate::local_input(command, provenance)?;
+            let request = intake::decode_request(&bytes).map_err(runtime_error)?;
+            *provenance = Some((request.world.wire_world(), request.synthetic));
+            if command
+                .options
+                .get("occurrence")
+                .is_some_and(|id| id != request.identity.occurrence.as_str())
+            {
+                return Err(usage(
+                    "--occurrence must equal the request's original occurrence",
+                ));
+            }
+            let result = intake::execute_with_control(Path::new(cell), &request, control);
+            (request.identity.occurrence, result)
+        };
+    Ok(match result {
+        Ok(output) => render_output(command, output),
+        Err(error) => {
+            let mut envelope = crate::failure(&command.path, runtime_error(error));
+            if let Some((world, synthetic)) = provenance {
+                envelope.world = *world;
+                envelope.synthetic = *synthetic;
+            }
+            if matches!(
+                envelope.exit,
+                ExitCode::DurableOutcomeUnknown | ExitCode::ConflictOrStale
+            ) {
+                envelope.next_actions =
+                    vec![recovery_action(cell, occurrence.as_str(), envelope.exit)];
+            }
+            envelope
+        }
+    })
+}
+
+/// Complete examples are generated by the same runtime contract used by intake.
+pub fn input_contracts() -> Value {
+    let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder digest");
+    json!({
+        "scenario_example":intake::scenario_example(),
+        "request_example":intake::request_example(&placeholder),
+        "setup":["fquarry","intake","--cell","/path/to/new-cell","--initialize","scenario.json","--json"],
+        "submit":["fquarry","intake","--cell","/path/to/new-cell","--input","request.json","--json"],
+        "status":["fquarry","action","status","--cell","/path/to/new-cell","--occurrence","ORIGINAL_ID","--json"],
+        "recover":["fquarry","intake","--cell","/path/to/new-cell","--recover","--occurrence","ORIGINAL_ID","--json"],
+        "timeout_ms":{"option":"--timeout-ms", "default":"30000", "minimum":"0", "maximum":"30000",
+            "scope":"submit and recover only; cooperative host deadline, not a modeled-time advance or an OS I/O watchdog",
+            "expiry":"verified absent requests abort before publication; recorded retries retain their original receipt; unresolved recovery remains unknown"},
+        "recovery":"resolve an interrupted publication under owner authorization with the original occurrence; no new effect is admitted",
+        "binding":"copy the scenario_digest from setup; setup also returns a bound next_request",
+        "authority":"grants, openings and modeled obligations are fixed by separate owner setup; requests cannot replace them",
+        "scope":"synthetic Sim only; no external action or milestone admission",
+    })
+}
