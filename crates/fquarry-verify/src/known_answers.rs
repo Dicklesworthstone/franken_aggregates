@@ -9,6 +9,7 @@ pub mod blast;
 pub mod cap;
 pub mod dep;
 pub mod disp;
+pub mod fa_pin;
 pub mod haul;
 pub mod int_num;
 pub mod logi;

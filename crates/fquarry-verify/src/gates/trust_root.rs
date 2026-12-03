@@ -134,6 +134,8 @@ pub enum RegisteredEntryPoint {
     BuiltinGateVerify03M0V1,
     /// Built-in deterministic read-only BD-021.08 M0 matdb dual-pack battery (`GATE-MATDB-01`, MATDB-01/02 + N1..N5 + I1 + mutated controls).
     BuiltinGateMatdb01V1,
+    /// Built-in deterministic read-only BD-016 M0 FA pin battery (`GATE-FA-01`, KAT-AGG-16 + TRUNK negative + KAT-AGG-19 local half + native Ineligible).
+    BuiltinGateFa01M0V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.
     ExternalBinary {
         executable_path: String,
