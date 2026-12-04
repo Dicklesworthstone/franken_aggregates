@@ -1,0 +1,46 @@
+{
+  "roster_id": "bd-021.08.gate-matdb-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "digest-frozen-fixtures",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "build-dual-packs-and-readback",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "run-negatives-n1-n5",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "run-integrity-i1",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "run-mutated-controls",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "run-registered-entrypoint",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id", "synthetic"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    }
+  ]
+}

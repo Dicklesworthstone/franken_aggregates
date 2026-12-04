@@ -14,7 +14,9 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-use crate::gates::bundle::{FixtureProvenance, OutputDigest, PathDigest, PinnedInput, VERIFY_BUDGET};
+use crate::gates::bundle::{
+    FixtureProvenance, OutputDigest, PathDigest, PinnedInput, VERIFY_BUDGET,
+};
 use crate::gates::verdict::VerifyFailure;
 use crate::known_answers::{
     acct, blake3_wire_digest, blast, cap, dep, disp, fa_pin, haul, int_num, logi, logi_int, matdb,
@@ -394,7 +396,10 @@ pub fn materialize_missing_source_premise(source: &SourceReceiptRef) -> PremiseE
             label: PremiseLabel::Open,
             anchor: source.locator.clone(),
             source_id: Some(source.source_id.clone()),
-            summary: format!("missing source `{}` recorded as explicit unresolved premise", source.source_id),
+            summary: format!(
+                "missing source `{}` recorded as explicit unresolved premise",
+                source.source_id
+            ),
         },
         status: Some(EvidenceStatus::NotReproducedHere {
             why: format!("source `{}` absent from bundle receipts", source.source_id),
@@ -459,7 +464,10 @@ impl PlanEvidenceBundle {
     }
 
     /// Encode canonical JCS bytes after verifying schema and bundle digest.
-    pub fn to_canonical_jcs_bytes(&self, budget: DecodeBudget) -> Result<Vec<u8>, PlanEvidenceError> {
+    pub fn to_canonical_jcs_bytes(
+        &self,
+        budget: DecodeBudget,
+    ) -> Result<Vec<u8>, PlanEvidenceError> {
         self.verify_bundle_integrity()?;
         to_jcs_bytes(self, budget).map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))
     }
@@ -610,7 +618,10 @@ impl fmt::Display for PlanEvidenceError {
             Self::Canonicalization(d) => write!(f, "canonicalization error: {d}"),
             Self::UnsupportedSchema(s) => write!(f, "unsupported PlanEvidenceBundle schema `{s}`"),
             Self::BundleDigestMismatch { expected, actual } => {
-                write!(f, "bundle digest mismatch: expected {expected}, actual {actual}")
+                write!(
+                    f,
+                    "bundle digest mismatch: expected {expected}, actual {actual}"
+                )
             }
             Self::HostNotClean(d) => write!(f, "clean-host absence check failed: {d}"),
             Self::InvalidPin { pin_id, detail } => write!(f, "invalid pin `{pin_id}`: {detail}"),
@@ -626,10 +637,7 @@ impl fmt::Display for PlanEvidenceError {
             Self::MissingArchive {
                 pin_id,
                 archive_path,
-            } => write!(
-                f,
-                "pin `{pin_id}` missing bundled archive `{archive_path}`"
-            ),
+            } => write!(f, "pin `{pin_id}` missing bundled archive `{archive_path}`"),
             Self::ArchiveDigestMismatch {
                 pin_id,
                 expected,
@@ -638,7 +646,9 @@ impl fmt::Display for PlanEvidenceError {
                 f,
                 "pin `{pin_id}` archive digest mismatch: expected {expected}, actual {actual}"
             ),
-            Self::UnresolvedPin(id) => write!(f, "unresolved pin `{id}` (neither remote nor archive)"),
+            Self::UnresolvedPin(id) => {
+                write!(f, "unresolved pin `{id}` (neither remote nor archive)")
+            }
             Self::MissingBuildFile { path } => write!(f, "missing clean build input `{path}`"),
             Self::CompileInputDigestMismatch {
                 path,
@@ -657,7 +667,9 @@ impl fmt::Display for PlanEvidenceError {
                 "build manifest digest mismatch for `{target}`: expected {expected}, rebuilt {rebuilt}"
             ),
             Self::DuplicatePremise(id) => write!(f, "duplicate premise `{id}`"),
-            Self::UntaggedPremise(id) => write!(f, "untagged premise `{id}` (missing EvidenceStatus)"),
+            Self::UntaggedPremise(id) => {
+                write!(f, "untagged premise `{id}` (missing EvidenceStatus)")
+            }
             Self::FactUnsupportedEvidenceStatus {
                 premise_id,
                 variant,
@@ -780,7 +792,9 @@ pub fn validate_premises_and_sources(
 
     for entry in premises {
         if entry.premise.premise_id.trim().is_empty() {
-            return Err(PlanEvidenceError::UntaggedPremise("<empty-premise-id>".into()));
+            return Err(PlanEvidenceError::UntaggedPremise(
+                "<empty-premise-id>".into(),
+            ));
         }
         if !seen_ids.insert(entry.premise.premise_id.as_str()) {
             return Err(PlanEvidenceError::DuplicatePremise(
@@ -805,8 +819,21 @@ pub fn validate_premises_and_sources(
         }
     }
 
+    let mut seen_sources = BTreeSet::new();
     let mut missing_sources = Vec::new();
     for src in sources {
+        if src.source_id.trim().is_empty() || !seen_sources.insert(src.source_id.as_str()) {
+            return Err(PlanEvidenceError::InvalidPin {
+                pin_id: src.source_id.clone(),
+                detail: "empty or duplicate source_id in PlanEvidenceBundle.sources".into(),
+            });
+        }
+        if src.present && src.receipt_digest.is_none() {
+            return Err(PlanEvidenceError::UnrecordedMissingSource(format!(
+                "{} (marked present=true without receipt_digest)",
+                src.source_id
+            )));
+        }
         if !src.present {
             if !unresolved_source_ids.contains(&src.source_id) {
                 return Err(PlanEvidenceError::UnrecordedMissingSource(
@@ -862,11 +889,7 @@ pub fn rerun_single_m0_battery(battery_id: &str) -> Result<Vec<OutputDigest>, Pl
             &det_argv(qual::GATE_QUAL_01_CUT),
         ),
         "BD-021.08" => matdb::rerun_gate_matdb_01_v1(
-            &[PinnedInput {
-                name: "gate_matdb_01_roster".into(),
-                digest: matdb::gate_matdb_01_m0_roster_digest(),
-                provenance: FixtureProvenance::SealedGenerated,
-            }],
+            &matdb::gate_matdb_01_pinned_inputs(),
             &[
                 "--mode".into(),
                 "gate-matdb-01-m0-v1".into(),
@@ -953,10 +976,14 @@ pub fn reproduce_plan_evidence_bundle_clean_host(
     bundle.verify_bundle_integrity()?;
 
     if bundle.pins.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection("pins".into()));
+        return Err(PlanEvidenceError::MissingRequiredBundleSection(
+            "pins".into(),
+        ));
     }
     if bundle.builds.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection("builds".into()));
+        return Err(PlanEvidenceError::MissingRequiredBundleSection(
+            "builds".into(),
+        ));
     }
     if bundle.research_scripts.is_empty() {
         return Err(PlanEvidenceError::MissingRequiredBundleSection(
@@ -1001,11 +1028,15 @@ pub fn reproduce_plan_evidence_bundle_clean_host(
     // 2. Rebuild and verify every clean-build manifest (Cargo.lock + compile inputs).
     let mut verified_build_digests = BTreeMap::new();
     for build in &bundle.builds {
+        let key = format!("{:?}:{}", build.closure, build.target_triple);
+        if verified_build_digests.contains_key(&key) {
+            return Err(PlanEvidenceError::InvalidPin {
+                pin_id: key,
+                detail: "duplicate CleanBuildManifestRef for same closure/target".into(),
+            });
+        }
         let digest = build.verify_against_files(&ctx.build_files)?;
-        verified_build_digests.insert(
-            format!("{:?}:{}", build.closure, build.target_triple),
-            digest,
-        );
+        verified_build_digests.insert(key, digest);
     }
 
     // 3. Validate all premises (`INV-VERIFY-8`) and missing-source accounting.
@@ -1016,7 +1047,12 @@ pub fn reproduce_plan_evidence_bundle_clean_host(
     let mut battery_map: BTreeMap<&str, &KnownAnswerArtifactRef> = BTreeMap::new();
     let mut covered_ids = BTreeSet::new();
     for ka in &bundle.known_answers {
-        battery_map.insert(ka.battery_id.as_str(), ka);
+        if battery_map.insert(ka.battery_id.as_str(), ka).is_some() {
+            return Err(PlanEvidenceError::BatteryRerunFailed {
+                battery_id: ka.battery_id.clone(),
+                detail: "duplicate KnownAnswerArtifactRef battery_id in bundle".into(),
+            });
+        }
         for cid in &ka.covered_ids {
             covered_ids.insert(cid.as_str());
         }
@@ -1093,13 +1129,14 @@ pub fn verify_three_mutated_controls(
 ) -> Result<MutatedControlsSummary, String> {
     // MC1: Substituted HEAD for a pin (FrankenSim remote/archive substitution).
     let mut mc1_bundle = bundle.clone();
-    if let Some(pin) = mc1_bundle
+    let Some(pin) = mc1_bundle
         .pins
         .iter_mut()
         .find(|p| p.pin_id == "FrankenSim")
-    {
-        pin.commit_or_version = "HEAD".into();
-    }
+    else {
+        return Err("MC1 cannot mutate missing `FrankenSim` pin".to_string());
+    };
+    pin.commit_or_version = "HEAD".into();
     mc1_bundle.bundle_digest = mc1_bundle
         .compute_bundle_digest()
         .map_err(|e| e.to_string())?;
@@ -1172,8 +1209,12 @@ fn path_digest_bytes(path: &str, bytes: &[u8]) -> PathDigest {
 }
 
 fn read_repo_file_digest(repo_root: &Path, rel: &str) -> Result<(PathDigest, Vec<u8>), String> {
-    let bytes = fs::read(repo_root.join(rel))
-        .map_err(|e| format!("failed reading `{rel}` under `{}`: {e}", repo_root.display()))?;
+    let bytes = fs::read(repo_root.join(rel)).map_err(|e| {
+        format!(
+            "failed reading `{rel}` under `{}`: {e}",
+            repo_root.display()
+        )
+    })?;
     Ok((path_digest_bytes(rel, &bytes), bytes))
 }
 
@@ -1223,7 +1264,14 @@ fn build_all_m0_known_answer_refs() -> Result<Vec<KnownAnswerArtifactRef>, PlanE
         (
             "BD-021.05",
             "GATE-PLANT-01",
-            &["KA-AGG-02", "KA-AGG-04", "KA-AGG-05", "KA-AGG-14", "LP-D", "LP-E"],
+            &[
+                "KA-AGG-02",
+                "KA-AGG-04",
+                "KA-AGG-05",
+                "KA-AGG-14",
+                "LP-D",
+                "LP-E",
+            ],
             &["FrankenSim", "highs"],
         ),
         (
@@ -1232,12 +1280,7 @@ fn build_all_m0_known_answer_refs() -> Result<Vec<KnownAnswerArtifactRef>, PlanE
             &["KA-AGG-18"],
             &["frankenscipy"],
         ),
-        (
-            "BD-021.07",
-            "GATE-QUAL-01",
-            &["KA-AGG-15"],
-            &["FrankenSim"],
-        ),
+        ("BD-021.07", "GATE-QUAL-01", &["KA-AGG-15"], &["FrankenSim"]),
         (
             "BD-021.08",
             "GATE-MATDB-01",
@@ -1359,7 +1402,10 @@ pub fn assemble_m0_plan_evidence_bundle(
     );
     let fa_ref_remote = "https://github.com/Dicklesworthstone/franken_accounting.git".to_string();
     verified_remote_commits.insert(
-        ("franken_accounting_manifest_ref".into(), fa_ref_remote.clone()),
+        (
+            "franken_accounting_manifest_ref".into(),
+            fa_ref_remote.clone(),
+        ),
         FA_MANIFEST_REFERENCE_COMMIT.into(),
     );
     let crates_io = "registry+https://github.com/rust-lang/crates.io-index".to_string();
@@ -1455,88 +1501,96 @@ pub fn assemble_m0_plan_evidence_bundle(
         },
     ];
 
-    let (plan, mor_case, assembler, main_lock, gen_refusals, research_scripts, registries, blob_digests) =
-        if let Some(root) = repo_root {
-            let (plan_pd, _) =
-                read_repo_file_digest(root, "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md")?;
-            let (mor_pd, _) = read_repo_file_digest(root, "MOR_CASE.md")?;
-            let (asm_pd, _) = read_repo_file_digest(root, "planning/tools/assemble_plan.py")?;
-            let (lock_pd, lock_bytes) = read_repo_file_digest(root, "Cargo.lock")?;
-            let (gen_pd, gen_bytes) =
-                read_repo_file_digest(root, "crates/fquarry-core/src/refusal/generated.rs")?;
-            let (stack_pd, _) = read_repo_file_digest(root, "franken-stack.lock")?;
-            build_files.insert(lock_pd.path.clone(), lock_bytes);
-            build_files.insert(gen_pd.path.clone(), gen_bytes);
+    let (
+        plan,
+        mor_case,
+        assembler,
+        main_lock,
+        gen_refusals,
+        research_scripts,
+        registries,
+        blob_digests,
+    ) = if let Some(root) = repo_root {
+        let (plan_pd, _) =
+            read_repo_file_digest(root, "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md")?;
+        let (mor_pd, _) = read_repo_file_digest(root, "MOR_CASE.md")?;
+        let (asm_pd, _) = read_repo_file_digest(root, "planning/tools/assemble_plan.py")?;
+        let (lock_pd, lock_bytes) = read_repo_file_digest(root, "Cargo.lock")?;
+        let (gen_pd, gen_bytes) =
+            read_repo_file_digest(root, "crates/fquarry-core/src/refusal/generated.rs")?;
+        let (stack_pd, _) = read_repo_file_digest(root, "franken-stack.lock")?;
+        build_files.insert(lock_pd.path.clone(), lock_bytes);
+        build_files.insert(gen_pd.path.clone(), gen_bytes);
 
-            let mut scripts = Vec::new();
-            let scripts_dir = root.join("planning/brenner/deliverables/scripts");
-            let mut script_names: Vec<String> = fs::read_dir(&scripts_dir)
-                .map_err(|e| format!("reading scripts dir: {e}"))?
-                .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("py"))
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect();
-            script_names.sort();
-            for name in script_names {
-                let rel = format!("planning/brenner/deliverables/scripts/{name}");
-                let (pd, _) = read_repo_file_digest(root, &rel)?;
-                scripts.push(pd);
-            }
+        let mut scripts = Vec::new();
+        let scripts_dir = root.join("planning/brenner/deliverables/scripts");
+        let mut script_names: Vec<String> = fs::read_dir(&scripts_dir)
+            .map_err(|e| format!("reading scripts dir: {e}"))?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("py"))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        script_names.sort();
+        for name in script_names {
+            let rel = format!("planning/brenner/deliverables/scripts/{name}");
+            let (pd, _) = read_repo_file_digest(root, &rel)?;
+            scripts.push(pd);
+        }
 
-            let mut regs = Vec::new();
-            let regs_dir = root.join("registries");
-            let mut reg_names: Vec<String> = fs::read_dir(&regs_dir)
-                .map_err(|e| format!("reading registries dir: {e}"))?
-                .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml"))
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect();
-            reg_names.sort();
-            for name in reg_names {
-                let rel = format!("registries/{name}");
-                let (pd, _) = read_repo_file_digest(root, &rel)?;
-                regs.push(pd);
-            }
+        let mut regs = Vec::new();
+        let regs_dir = root.join("registries");
+        let mut reg_names: Vec<String> = fs::read_dir(&regs_dir)
+            .map_err(|e| format!("reading registries dir: {e}"))?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml"))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        reg_names.sort();
+        for name in reg_names {
+            let rel = format!("registries/{name}");
+            let (pd, _) = read_repo_file_digest(root, &rel)?;
+            regs.push(pd);
+        }
 
-            (
-                plan_pd,
-                mor_pd,
-                asm_pd,
-                lock_pd,
-                gen_pd,
-                scripts,
-                regs,
-                vec![stack_pd, fa_archive_pd, fs_archive_pd],
-            )
-        } else {
-            let lock_bytes = b"version = 4\n# deterministic-m0-main-lock\n".to_vec();
-            let gen_bytes = b"// deterministic-m0-generated-refusals\n".to_vec();
-            let lock_pd = path_digest_bytes("Cargo.lock", &lock_bytes);
-            let gen_pd = path_digest_bytes("crates/fquarry-core/src/refusal/generated.rs", &gen_bytes);
-            build_files.insert(lock_pd.path.clone(), lock_bytes);
-            build_files.insert(gen_pd.path.clone(), gen_bytes);
+        (
+            plan_pd,
+            mor_pd,
+            asm_pd,
+            lock_pd,
+            gen_pd,
+            scripts,
+            regs,
+            vec![stack_pd, fa_archive_pd, fs_archive_pd],
+        )
+    } else {
+        let lock_bytes = b"version = 4\n# deterministic-m0-main-lock\n".to_vec();
+        let gen_bytes = b"// deterministic-m0-generated-refusals\n".to_vec();
+        let lock_pd = path_digest_bytes("Cargo.lock", &lock_bytes);
+        let gen_pd = path_digest_bytes("crates/fquarry-core/src/refusal/generated.rs", &gen_bytes);
+        build_files.insert(lock_pd.path.clone(), lock_bytes);
+        build_files.insert(gen_pd.path.clone(), gen_bytes);
 
-            (
-                path_digest_bytes(
-                    "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
-                    b"plan-sha256:32b8acc67263853c",
-                ),
-                path_digest_bytes("MOR_CASE.md", b"mor-case-983-rows"),
-                path_digest_bytes("planning/tools/assemble_plan.py", b"assemble-plan-v1"),
-                lock_pd,
-                gen_pd,
-                vec![path_digest_bytes(
-                    "planning/brenner/deliverables/scripts/b8_money_checks.py",
-                    b"b8-money-checks",
-                )],
-                vec![
-                    path_digest_bytes("registries/refusals.toml", b"refusals-v1"),
-                    path_digest_bytes("registries/scope.toml", b"scope-v1"),
-                    path_digest_bytes("registries/verbs.toml", b"verbs-v1"),
-                ],
-                vec![fa_archive_pd, fs_archive_pd],
-            )
-        };
+        (
+            path_digest_bytes(
+                "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
+                b"plan-sha256:32b8acc67263853c",
+            ),
+            path_digest_bytes("MOR_CASE.md", b"mor-case-983-rows"),
+            path_digest_bytes("planning/tools/assemble_plan.py", b"assemble-plan-v1"),
+            lock_pd,
+            gen_pd,
+            vec![path_digest_bytes(
+                "planning/brenner/deliverables/scripts/b8_money_checks.py",
+                b"b8-money-checks",
+            )],
+            vec![
+                path_digest_bytes("registries/refusals.toml", b"refusals-v1"),
+                path_digest_bytes("registries/scope.toml", b"scope-v1"),
+                path_digest_bytes("registries/verbs.toml", b"verbs-v1"),
+            ],
+            vec![fa_archive_pd, fs_archive_pd],
+        )
+    };
 
     let mut build_manifest = CleanBuildManifestRef {
         closure: ClosureId::Main,
@@ -1653,9 +1707,7 @@ pub fn assemble_m0_plan_evidence_bundle(
         premises,
         bundle_digest: blake3_wire_digest(b"pending"),
     };
-    bundle.bundle_digest = bundle
-        .compute_bundle_digest()
-        .map_err(|e| e.to_string())?;
+    bundle.bundle_digest = bundle.compute_bundle_digest().map_err(|e| e.to_string())?;
 
     let ctx = CleanHostContext {
         host_id: host_id.to_owned(),
@@ -1692,11 +1744,31 @@ pub fn rerun_gate_verify_04_m0_v1(
     while i < argv.len() {
         match argv[i].as_str() {
             "--mode" => {
-                mode = argv.get(i + 1).map(String::as_str);
+                if mode.is_some() {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--mode (repeated)".into(),
+                    });
+                }
+                let Some(v) = argv.get(i + 1) else {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--mode (missing value)".into(),
+                    });
+                };
+                mode = Some(v.as_str());
                 i += 2;
             }
             "--cut" => {
-                cut = argv.get(i + 1).map(String::as_str);
+                if cut.is_some() {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--cut (repeated)".into(),
+                    });
+                }
+                let Some(v) = argv.get(i + 1) else {
+                    return Err(VerifyFailure::DisallowedArgument {
+                        arg: "--cut (missing value)".into(),
+                    });
+                };
+                cut = Some(v.as_str());
                 i += 2;
             }
             other => {
@@ -1712,12 +1784,22 @@ pub fn rerun_gate_verify_04_m0_v1(
         });
     }
     let expected_roster = gate_verify_04_m0_roster_digest();
-    if !inputs
-        .iter()
-        .any(|inp| inp.name == "gate_verify_04_roster" && inp.digest == expected_roster)
-    {
+    let mut roster_matches = 0usize;
+    for inp in inputs {
+        if inp.name == "gate_verify_04_roster" {
+            if inp.digest != expected_roster {
+                return Err(VerifyFailure::RerunExecutionFailed {
+                    detail: "mismatched `gate_verify_04_roster` pinned input digest".into(),
+                });
+            }
+            roster_matches += 1;
+        }
+    }
+    if roster_matches != 1 {
         return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "missing or mismatched `gate_verify_04_roster` pinned input".into(),
+            detail: format!(
+                "expected exactly 1 `gate_verify_04_roster` input, got {roster_matches}"
+            ),
         });
     }
 
@@ -1731,11 +1813,10 @@ pub fn rerun_gate_verify_04_m0_v1(
     let controls = verify_three_mutated_controls(&bundle, &ctx)
         .map_err(|detail| VerifyFailure::RerunExecutionFailed { detail })?;
 
-    let report_jcs = to_jcs_bytes(&report, VERIFY_BUDGET).map_err(|e| {
-        VerifyFailure::RerunExecutionFailed {
+    let report_jcs =
+        to_jcs_bytes(&report, VERIFY_BUDGET).map_err(|e| VerifyFailure::RerunExecutionFailed {
             detail: e.to_string(),
-        }
-    })?;
+        })?;
     let controls_jcs = to_jcs_bytes(&controls, VERIFY_BUDGET).map_err(|e| {
         VerifyFailure::RerunExecutionFailed {
             detail: e.to_string(),

@@ -1,0 +1,45 @@
+[
+  {
+    "claim_id": "claim.m0.synth.0050317.018.brsqc.soundness",
+    "identity": {
+      "agency_catalog_program": "BRSQC",
+      "material_code": "018",
+      "producer_code": "0050317",
+      "property_name": "magnesium_sulfate_soundness_pct"
+    },
+    "is_cote_field": false,
+    "project_flag": "*",
+    "source_locator": "synthetic://m0/matdb/project_authored_v1#row=1",
+    "unit": "percent_loss",
+    "unit_verified": true,
+    "value_raw": "31"
+  },
+  {
+    "claim_id": "claim.m0.synth.0050317.018.crsqc.soundness",
+    "identity": {
+      "agency_catalog_program": "CRSQC",
+      "material_code": "018",
+      "producer_code": "0050317",
+      "property_name": "magnesium_sulfate_soundness_pct"
+    },
+    "is_cote_field": false,
+    "source_locator": "synthetic://m0/matdb/project_authored_v1#row=2",
+    "unit": "percent_loss",
+    "unit_verified": true,
+    "value_raw": "12"
+  },
+  {
+    "claim_id": "claim.m0.synth.0050317.018.crsqc.cote",
+    "identity": {
+      "agency_catalog_program": "CRSQC",
+      "material_code": "018",
+      "producer_code": "0050317",
+      "property_name": "cote_raw"
+    },
+    "is_cote_field": true,
+    "source_locator": "synthetic://m0/matdb/project_authored_v1#row=3",
+    "unit": "unverified_cote_reporting_unit",
+    "unit_verified": false,
+    "value_raw": "5.4"
+  }
+]

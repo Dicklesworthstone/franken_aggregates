@@ -1,0 +1,11 @@
+[
+  {
+    "claim_id": "claim.m0.synth.constitutive.limestone.bond_wi",
+    "model": "bond_work_index_v1",
+    "parameter": "wi_kwh_per_st",
+    "source_locator": "synthetic://m0/constitutive/project_authored_v1#row=1",
+    "unit": "kWh/st",
+    "validity_range": "50..1500_um",
+    "value_raw": "12.5"
+  }
+]
