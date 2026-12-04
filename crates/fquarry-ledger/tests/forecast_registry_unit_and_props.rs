@@ -1,26 +1,32 @@
+#![forbid(unsafe_code)]
 //! Unit tests, GATE-FCST-01 controls (P1 + N1–N8), GATE-FCST-03 DOT monitor,
-//! shared inferential/alarm type tests, exact-binomial cutoff tests, and property
-//! tests for `fquarry-ledger::forecast_registry` (BD-020).
+//! shared inferential/alarm type tests, exact-binomial cutoff tests, property tests,
+//! and planted negatives for all 9 BD-020 review defects (`fq-fys`, `#43313`).
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::num::NonZeroU64;
+use std::path::Path;
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::cas::{CasStore, StoreLimits};
 use fquarry_ledger::forecast_registry::{
-    AlarmEventSpec, ByteManifestDigest, CalibrationEligibility, CalibrationRecord,
-    CalibrationRegistry, ClaimFamilyId, ClaimFamilyRegistry, ClaimFamilySpec,
-    COMMITMENT_SIGNING_PURPOSE, EProcessSpec, ExternalAvailabilityBound,
-    FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA, ForecastCommitment, ForecastInvestigation,
-    InferentialDisposition, IntakeWitnessRecord, LeadClass, MirrorSnapshotOutcome, NullFamilySpec,
-    NullScope, OpportunityDisposition, OpportunityRoster, OpportunityRow, RawDay1Tape,
-    RawTapeEntry, SelectionCalibrationSupport, SpendEntry, StreamRole, TimeProofSource,
-    WITNESS_KEY_PREFIX_ED25519, WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature,
-    WitnessTrustConfig, alpha_for_index, audit_roster_coverage, binomial_cdf,
-    decode_commitment_strict, dot_effective_observations, dot_min_monthly_items,
-    dual_chronology_eligible, exact_binomial_cutoff, import_day1_tape_into_cas,
-    register_gate_fcst_03_dot_monitor, resolve_against_snapshot, FrozenScoringBaseline,
+    AlarmEventSpec, ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE,
+    CalibrationEligibility, CalibrationRecord, CalibrationRegistry, ClaimFamilyId,
+    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, EProcessSpec,
+    ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
+    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastTapeStore,
+    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass,
+    MirrorSnapshotOutcome, NullFamilySpec, NullScope, OpportunityDisposition, OpportunityRoster,
+    OpportunityRow, PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, RawDay1Tape,
+    RawTapeEntry, RowDispositionRecord, SelectionCalibrationSupport, SpendEntry, StreamRole,
+    TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
+    WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
+    audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
+    dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
+    exact_binomial_cutoff, import_day1_tape_into_cas, load_external_witness_trust_config,
+    read_bd048_tape_dir, register_gate_fcst_03_dot_monitor, resolve_against_snapshot,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -57,6 +63,91 @@ fn fixture_keypair() -> (SigningKey, WitnessTrustConfig) {
     (sk, trust)
 }
 
+fn make_signed_pub_witness(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    witness_id: &str,
+    artifact_digest: &WireDigest,
+    edition: &str,
+    disclosure_lo: Option<PosixNanos>,
+) -> PublicationWitnessRecord {
+    let mut pw = PublicationWitnessRecord {
+        witness_id: witness_id.into(),
+        witness_principal: trust.witness_principal.clone(),
+        trust_root_id: trust.trust_root_id.clone(),
+        artifact_digest: artifact_digest.clone(),
+        edition: edition.into(),
+        purpose: PUBLICATION_SIGNING_PURPOSE.into(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        earliest_disclosure_lower_bound_ns: disclosure_lo,
+        proof_digest: digest_of(b"pub-witness-proof"),
+        signature: None,
+    };
+    let sig = sk.sign(&pw.signing_preimage().unwrap());
+    pw.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sig.to_bytes()),
+    });
+    pw
+}
+
+struct SnapshotSpec<'a> {
+    opp: &'a str,
+    lane: &'a str,
+    edition: &'a str,
+    disclosure_lo: Option<i128>,
+    first_print_available: bool,
+    actual_scaled: i128,
+    ancestor_upper: Option<i128>,
+}
+
+impl SnapshotSpec<'static> {
+    fn bls_first_print() -> Self {
+        Self {
+            opp: "opp.bls.wpu1321.2026-12",
+            lane: "RL-AGG-03",
+            edition: "preliminary_first_print",
+            disclosure_lo: Some(300),
+            first_print_available: true,
+            actual_scaled: 31_200,
+            ancestor_upper: Some(90),
+        }
+    }
+}
+
+fn make_snapshot_and_artifact(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    spec: SnapshotSpec<'_>,
+) -> (MirrorSnapshotOutcome, Vec<u8>) {
+    let artifact_bytes =
+        format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual_scaled).into_bytes();
+    let artifact_digest = digest_of(&artifact_bytes);
+    let disc = spec.disclosure_lo.map(PosixNanos);
+    let pub_wit = make_signed_pub_witness(
+        sk,
+        trust,
+        "pub.bls.2026-12.first",
+        &artifact_digest,
+        spec.edition,
+        disc,
+    );
+    let snap = MirrorSnapshotOutcome {
+        opportunity: spec.opp.into(),
+        lane: spec.lane.into(),
+        edition: spec.edition.into(),
+        artifact_digest,
+        cell: "WPU1321:2026-12".into(),
+        publication_witness_id: "pub.bls.2026-12.first".into(),
+        publication_witness: Some(pub_wit),
+        earliest_disclosure_lower_bound_ns: disc,
+        first_print_available: spec.first_print_available,
+        actual_value_scaled: Some(spec.actual_scaled),
+        input_ancestor_upper_bound_ns: spec.ancestor_upper.map(PosixNanos),
+    };
+    (snap, artifact_bytes)
+}
+
 fn build_signed_tape(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
@@ -87,15 +178,18 @@ fn build_signed_tape(
         resolver: "resolver.bls.wpu1321.v1".into(),
         due: true,
     };
+    let lanes_digest = canonical_forecast_lanes_digest();
     let roster = OpportunityRoster {
         schema: FORECAST_ROSTER_SCHEMA.into(),
         roster_id: "roster.day1.fixture.v1".into(),
         roster_principal: "independent-roster-fixer".into(),
-        lanes_file_digest: digest_of(b"lanes-v1"),
+        lanes_file_digest: lanes_digest.clone(),
         synthetic: false,
         rows: vec![row],
     };
-    let (roster_raw_bytes, roster_digest) = roster.canonical_bytes_and_digest().unwrap();
+    let (roster_raw_bytes, roster_digest) = roster
+        .canonical_bytes_and_digest(Some(&lanes_digest))
+        .unwrap();
 
     let dist_bytes = b"{\"median_scaled\":\"31250\"}".to_vec();
     let base_bytes = b"{\"median_scaled\":\"31000\"}".to_vec();
@@ -112,7 +206,10 @@ fn build_signed_tape(
         unit: "index_points".into(),
         target_vintage: "preliminary_first_print".into(),
         model: digest_of(b"model-v1"),
-        distribution_manifest: ByteManifestDigest::from_bytes(StreamRole::Distribution, &dist_bytes),
+        distribution_manifest: ByteManifestDigest::from_bytes(
+            StreamRole::Distribution,
+            &dist_bytes,
+        ),
         baseline: "seasonal_persistence_v1".into(),
         baseline_manifest: ByteManifestDigest::from_bytes(StreamRole::Baseline, &base_bytes),
         input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
@@ -123,7 +220,8 @@ fn build_signed_tape(
         },
         resolver: "resolver.bls.wpu1321.v1".into(),
     };
-    let (commitment_raw_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    let (commitment_raw_bytes, commitment_digest) =
+        commitment.canonical_bytes_and_digest().unwrap();
 
     let mut witness = IntakeWitnessRecord {
         witness_id: "wit.day1.001".into(),
@@ -158,6 +256,77 @@ fn build_signed_tape(
         is_original_capture: true,
     };
     (tape, roster_digest, commitment_digest)
+}
+
+fn write_bd048_tape_on_disk(
+    tape_dir: &Path,
+    tape: &RawDay1Tape,
+    trust: &WitnessTrustConfig,
+) -> Day1TapeHeader {
+    let lanes_digest = canonical_forecast_lanes_digest();
+    let roster_digest = digest_of(&tape.roster_raw_bytes);
+    fs::create_dir_all(tape_dir.join("commitments")).unwrap();
+    fs::create_dir_all(tape_dir.join("witnesses")).unwrap();
+    fs::create_dir_all(tape_dir.join("dispositions")).unwrap();
+    fs::write(tape_dir.join("roster.json"), &tape.roster_raw_bytes).unwrap();
+
+    let mut idx = Vec::new();
+    for entry in &tape.entries {
+        let (comm, comm_jcs, comm_dig) =
+            decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+        let opp_dir = tape_dir.join("commitments").join(&comm.opportunity);
+        fs::create_dir_all(&opp_dir).unwrap();
+        fs::write(opp_dir.join("commitment.json"), &comm_jcs).unwrap();
+        fs::write(opp_dir.join("distribution.bin"), &entry.distribution_bytes).unwrap();
+        fs::write(opp_dir.join("baseline.bin"), &entry.baseline_bytes).unwrap();
+        fs::write(opp_dir.join("as_of_inputs.bin"), &entry.input_bytes).unwrap();
+        let wit_rel = format!("witnesses/{}.json", comm.opportunity);
+        fs::write(tape_dir.join(&wit_rel), &entry.witness_raw_bytes).unwrap();
+        idx.push(TapeEntryIndex {
+            opportunity: comm.opportunity.clone(),
+            kind: "commitment".into(),
+            manifest_path: format!("commitments/{}/commitment.json", comm.opportunity),
+            manifest_digest: comm_dig,
+            witness_path: Some(wit_rel),
+            witness_digest: Some(digest_of(&entry.witness_raw_bytes)),
+            distribution_path: Some(format!("commitments/{}/distribution.bin", comm.opportunity)),
+            baseline_path: Some(format!("commitments/{}/baseline.bin", comm.opportunity)),
+            input_path: Some(format!("commitments/{}/as_of_inputs.bin", comm.opportunity)),
+        });
+    }
+    for (opp, rec) in &tape.explicit_dispositions {
+        let rel = format!("dispositions/{opp}.json");
+        let bytes = to_jcs_bytes(rec, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+        fs::write(tape_dir.join(&rel), &bytes).unwrap();
+        idx.push(TapeEntryIndex {
+            opportunity: opp.clone(),
+            kind: "disposition".into(),
+            manifest_path: rel,
+            manifest_digest: digest_of(&bytes),
+            witness_path: None,
+            witness_digest: None,
+            distribution_path: None,
+            baseline_path: None,
+            input_path: None,
+        });
+    }
+    let header = Day1TapeHeader {
+        schema: FORECAST_TAPE_HEADER_SCHEMA.into(),
+        codec_version: CODEC_VERSION.into(),
+        digest_algorithm: DIGEST_ALGORITHM.into(),
+        lanes_file_digest: lanes_digest,
+        roster_digest,
+        synthetic: false,
+        trust_status: TapeTrustStatus::for_roster(false, Some(trust)),
+        due_rows: (tape.entries.len() + tape.explicit_dispositions.len()) as u64,
+        committed_rows: tape.entries.len() as u64,
+        disposition_rows: tape.explicit_dispositions.len() as u64,
+        open_rows: 0,
+        entries: idx,
+    };
+    let h_bytes = to_jcs_bytes(&header, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    fs::write(tape_dir.join("tape_header.json"), h_bytes).unwrap();
+    header
 }
 
 #[test]
@@ -199,31 +368,24 @@ fn gate_fcst_01_controls_p1_n1_through_n8_and_baseline_conflict_221() {
     let (sk, trust) = fixture_keypair();
     let cut = EvidenceCutId::new("cut.bd020.test").unwrap();
 
-    // P1: exact-byte CAS import + first-print resolution -> 1/1 scored & closed_ratio == 1!
+    // P1: exact-byte CAS import + first-print resolution -> 1/1 scored from CAS & closed_ratio == 1!
     let cas_p1 = CasStore::open(dir.path().join("cas_p1"), StoreLimits::default()).unwrap();
-    let (tape_p1, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-    let mut imported = import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None).unwrap();
-    let snap_p1 = MirrorSnapshotOutcome {
-        opportunity: "opp.bls.wpu1321.2026-12".into(),
-        lane: "RL-AGG-03".into(),
-        edition: "preliminary_first_print".into(),
-        artifact_digest: digest_of(b"bls-first-print-2026-12"),
-        cell: "WPU1321:2026-12".into(),
-        publication_witness_id: "pub.bls.2026-12.first".into(),
-        earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
-        first_print_available: true,
-        actual_value_scaled: Some(31_200),
-        forecast_value_scaled: Some(31_250),
-        baseline_value_scaled: Some(31_000),
-        input_ancestor_upper_bound_ns: Some(PosixNanos(90)),
-    };
-    let receipt_p1 = resolve_against_snapshot(&mut imported, &snap_p1).unwrap();
+    let (tape_p1, roster_dig, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut imported =
+        import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None, false, None).unwrap();
+    let (snap_p1, art_p1) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let (receipt_p1, _) =
+        resolve_against_snapshot(&cas_p1, &mut imported, &snap_p1, &art_p1, &trust, false).unwrap();
     assert!(receipt_p1.scored);
     assert_eq!(receipt_p1.closure, OpportunityDisposition::Resolved);
     assert_eq!(receipt_p1.edition, "preliminary_first_print");
+    assert_eq!(receipt_p1.forecast_value_scaled, Some(31_250));
+    assert_eq!(receipt_p1.baseline_value_scaled, Some(31_000));
+    assert_eq!(receipt_p1.actual_value_scaled, Some(31_200));
     assert_eq!(receipt_p1.abs_error_forecast_scaled, Some(50));
     assert_eq!(receipt_p1.abs_error_baseline_scaled, Some(200));
-    let cov_p1 = audit_roster_coverage(&imported, true).unwrap();
+    let cov_p1 = audit_roster_coverage(&imported, None, true).unwrap();
     assert!(cov_p1.closed_ratio_equals_one);
     assert_eq!((cov_p1.closed_dispositions, cov_p1.due_roster_rows), (1, 1));
 
@@ -233,68 +395,572 @@ fn gate_fcst_01_controls_p1_n1_through_n8_and_baseline_conflict_221() {
         &tape_p1,
         &trust,
         &cut,
-        Some("alternate_comparator_v2"),
+        Some(("opp.bls.wpu1321.2026-12", "alternate_comparator_v2")),
+        false,
+        None,
     )
     .unwrap_err();
-    assert_eq!((err_221.code(), err_221.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(
+        (err_221.code(), err_221.exit_code()),
+        ("FQUARRY-REF-221", 6)
+    );
 
     // N1: late intake (witness_upper == deadline) -> FQUARRY-REF-308 (exit 8).
     let (tape_n1, _, _) = build_signed_tape(&sk, &trust, 200, 200, Some(300), Some(90));
-    let err_n1 = import_day1_tape_into_cas(&cas_p1, &tape_n1, &trust, &cut, None).unwrap_err();
+    let err_n1 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n1, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n1.code(), err_n1.exit_code()), ("FQUARRY-REF-308", 8));
 
-    // N2: valid time proof over different inputs (input stream altered after signing) -> REF-308 (exit 8).
+    // N2 (FIXED per Defect #9): update input_manifest to match swapped input_bytes so stream check
+    // passes, then reuse the old witness signed for the ORIGINAL inputs -> witness check refuses 308!
     let (mut tape_n2, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-    tape_n2.entries[0].input_bytes = b"{\"as_of\":\"2026-12-99\"}".to_vec();
-    let err_n2 = import_day1_tape_into_cas(&cas_p1, &tape_n2, &trust, &cut, None).unwrap_err();
+    let new_inputs = b"{\"as_of\":\"2026-12-99\"}".to_vec();
+    let (mut comm_n2, _, _) =
+        decode_commitment_strict(&tape_n2.entries[0].commitment_raw_bytes).unwrap();
+    comm_n2.input_manifest = ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &new_inputs);
+    let (comm_n2_bytes, _) = comm_n2.canonical_bytes_and_digest().unwrap();
+    tape_n2.entries[0].input_bytes = new_inputs;
+    tape_n2.entries[0].commitment_raw_bytes = comm_n2_bytes;
+    let err_n2 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n2, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n2.code(), err_n2.exit_code()), ("FQUARRY-REF-308", 8));
+    assert!(
+        err_n2.message().contains("commitment_digest"),
+        "N2 must fail at witness binding, got: {}",
+        err_n2.message()
+    );
 
-    // N3: valid time proof signed for a DIFFERENT opportunity -> REF-308 (exit 8).
+    // N3 (FIXED per Defect #9): valid signed witness created for a DIFFERENT `opportunity` ID
+    // attached to `opp.bls.wpu1321.2026-12` -> witness check refuses 308!
     let (mut tape_n3, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-    let mut other_c = String::from_utf8(tape_n3.entries[0].commitment_raw_bytes.clone()).unwrap();
-    other_c = other_c.replacen("seg.2026.q4", "seg.other.opp", 1);
-    tape_n3.entries[0].commitment_raw_bytes = other_c.into_bytes();
-    let err_n3 = import_day1_tape_into_cas(&cas_p1, &tape_n3, &trust, &cut, None).unwrap_err();
+    let (mut other_comm, _, _) =
+        decode_commitment_strict(&tape_n3.entries[0].commitment_raw_bytes).unwrap();
+    other_comm.opportunity = "opp.bls.wpu1321.2027-01".into();
+    other_comm.roster_digest = roster_dig;
+    let (_, other_comm_digest) = other_comm.canonical_bytes_and_digest().unwrap();
+    let mut other_wit = IntakeWitnessRecord {
+        witness_id: "wit.other.opp".into(),
+        witness_principal: trust.witness_principal.clone(),
+        trust_root_id: trust.trust_root_id.clone(),
+        commitment_digest: other_comm_digest,
+        purpose: COMMITMENT_SIGNING_PURPOSE.into(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        upper_time_bound_ns: Some(PosixNanos(100)),
+        proof_digest: digest_of(b"other-proof"),
+        signature: None,
+    };
+    let other_sig = sk.sign(&other_wit.signing_preimage().unwrap());
+    other_wit.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&other_sig.to_bytes()),
+    });
+    tape_n3.entries[0].witness_raw_bytes =
+        to_jcs_bytes(&other_wit, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let err_n3 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n3, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n3.code(), err_n3.exit_code()), ("FQUARRY-REF-308", 8));
+    assert!(err_n3.message().contains("commitment_digest"));
 
     // N4: pre-capture omission (due roster row omitted from entries & dispositions) -> REF-222 (exit 8).
     let (mut tape_n4, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
     tape_n4.entries.clear();
-    let imported_n4 = import_day1_tape_into_cas(&cas_p1, &tape_n4, &trust, &cut, None).unwrap();
-    let err_n4 = audit_roster_coverage(&imported_n4, true).unwrap_err();
+    let imported_n4 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n4, &trust, &cut, None, false, None).unwrap();
+    let err_n4 = audit_roster_coverage(&imported_n4, None, true).unwrap_err();
     assert_eq!((err_n4.code(), err_n4.exit_code()), ("FQUARRY-REF-222", 8));
 
-    // N5: early publication (slipped release published before forecast intake) -> REF-222 (exit 8).
+    // N5: early publication (both at import and at resolution via tighter snapshot disclosure bound).
     let (tape_n5, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(95), Some(80));
-    let err_n5 = import_day1_tape_into_cas(&cas_p1, &tape_n5, &trust, &cut, None).unwrap_err();
+    let err_n5 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n5, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n5.code(), err_n5.exit_code()), ("FQUARRY-REF-222", 8));
 
+    let mut imported_n5_res =
+        import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None, false, None).unwrap();
+    let (snap_n5, art_n5) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            disclosure_lo: Some(95),
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let err_n5_res = resolve_against_snapshot(
+        &cas_p1,
+        &mut imported_n5_res,
+        &snap_n5,
+        &art_n5,
+        &trust,
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err_n5_res.code(), err_n5_res.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
     // N6: wrong revision (4-month revised edition offered for preliminary target) -> REF-222 (exit 8).
-    let mut snap_n6 = snap_p1.clone();
-    snap_n6.edition = "revised_4m_print".into();
-    let err_n6 = resolve_against_snapshot(&mut imported, &snap_n6).unwrap_err();
+    let mut imported_n6 =
+        import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None, false, None).unwrap();
+    let (snap_n6, art_n6) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            edition: "revised_4m_print",
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let err_n6 =
+        resolve_against_snapshot(&cas_p1, &mut imported_n6, &snap_n6, &art_n6, &trust, false)
+            .unwrap_err();
     assert_eq!((err_n6.code(), err_n6.exit_code()), ("FQUARRY-REF-222", 8));
 
     // N7: future ancestor (known_at upper > witness upper) -> REF-222 (exit 8).
     let (tape_n7, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(150));
-    let err_n7 = import_day1_tape_into_cas(&cas_p1, &tape_n7, &trust, &cut, None).unwrap_err();
+    let err_n7 =
+        import_day1_tape_into_cas(&cas_p1, &tape_n7, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n7.code(), err_n7.exit_code()), ("FQUARRY-REF-222", 8));
 
     // N8 (separate control outside 7/7): archive recovery missing first print -> Unresolved, score withheld!
-    let mut imported_n8 = import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None).unwrap();
-    let mut snap_n8 = snap_p1;
-    snap_n8.first_print_available = false;
-    let rec_n8 = resolve_against_snapshot(&mut imported_n8, &snap_n8).unwrap();
+    let mut imported_n8 =
+        import_day1_tape_into_cas(&cas_p1, &tape_p1, &trust, &cut, None, false, None).unwrap();
+    let (snap_n8, art_n8) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            first_print_available: false,
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let (rec_n8, _) =
+        resolve_against_snapshot(&cas_p1, &mut imported_n8, &snap_n8, &art_n8, &trust, false)
+            .unwrap();
     assert!(!rec_n8.scored);
     assert_eq!(rec_n8.closure, OpportunityDisposition::Unresolved);
     assert!(rec_n8.abs_error_forecast_scaled.is_none());
 }
 
+/// Planted negative for Defect #1: post-outcome forecast/baseline forgery, snapshot artifact
+/// mismatch, publication witness forgery / HostClock, and disclosure-bound loosening.
+#[test]
+fn planted_negative_defect1_no_post_outcome_forgery_and_cas_scored_only() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.bd020.def1").unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+
+    // 1a. MirrorSnapshotOutcome rejects injected `forecast_value_scaled` / `baseline_value_scaled` fields.
+    let (snap_ok, art_ok) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let mut raw_val = serde_json::to_value(&snap_ok).unwrap();
+    raw_val
+        .as_object_mut()
+        .unwrap()
+        .insert("forecast_value_scaled".into(), serde_json::json!(31_200));
+    let injected = serde_json::to_vec(&raw_val).unwrap();
+    assert!(
+        from_strict_json::<MirrorSnapshotOutcome>(
+            &injected,
+            DecodeBudget::new(65536, 65536, 16, 1024)
+        )
+        .is_err(),
+        "MirrorSnapshotOutcome MUST refuse caller-supplied forecast_value_scaled"
+    );
+
+    // 1b. Tampered archived artifact bytes (1-byte mismatch vs artifact_digest) -> REF-222.
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut imp = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
+    let mut bad_art = art_ok.clone();
+    bad_art[0] ^= 0x01;
+    let err_art =
+        resolve_against_snapshot(&cas, &mut imp, &snap_ok, &bad_art, &trust, false).unwrap_err();
+    assert_eq!(
+        (err_art.code(), err_art.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // 1c. Missing publication witness or HostClock publication witness -> REF-222.
+    let mut snap_no_pw = snap_ok.clone();
+    snap_no_pw.publication_witness = None;
+    let err_no_pw =
+        resolve_against_snapshot(&cas, &mut imp, &snap_no_pw, &art_ok, &trust, false).unwrap_err();
+    assert_eq!(
+        (err_no_pw.code(), err_no_pw.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    let mut snap_host_pw = snap_ok.clone();
+    snap_host_pw
+        .publication_witness
+        .as_mut()
+        .unwrap()
+        .time_proof_source = TimeProofSource::HostClock;
+    let err_host_pw =
+        resolve_against_snapshot(&cas, &mut imp, &snap_host_pw, &art_ok, &trust, false)
+            .unwrap_err();
+    assert_eq!(
+        (err_host_pw.code(), err_host_pw.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // 1d. Snapshot actual_value_scaled disagreeing with archived artifact -> REF-222.
+    let mut snap_lie_actual = snap_ok.clone();
+    snap_lie_actual.actual_value_scaled = Some(31_250);
+    let err_lie =
+        resolve_against_snapshot(&cas, &mut imp, &snap_lie_actual, &art_ok, &trust, false)
+            .unwrap_err();
+    assert_eq!(
+        (err_lie.code(), err_lie.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // 1e. Conservative min disclosure bound: snapshot trying to loosen a tighter roster bound fails N5.
+    let (tape_tight, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(105), Some(90));
+    let mut imp_tight =
+        import_day1_tape_into_cas(&cas, &tape_tight, &trust, &cut, None, false, None).unwrap();
+    // Mutate in-memory row to simulate a tightened bound <= witness_upper; snapshot claims 999999.
+    imp_tight.roster.rows[0].earliest_disclosure_lower_bound_ns = Some(PosixNanos(95));
+    let (snap_loose, art_loose) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            disclosure_lo: Some(999_999),
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let err_loose =
+        resolve_against_snapshot(&cas, &mut imp_tight, &snap_loose, &art_loose, &trust, false)
+            .unwrap_err();
+    assert_eq!(
+        (err_loose.code(), err_loose.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+}
+
+/// Planted negative for Defect #2: explicit external trust config only, never deriving
+/// `allow_synthetic` from untrusted `roster.synthetic`, and rejecting empty witness/trust IDs.
+#[test]
+fn planted_negative_defect2_external_trust_config_and_non_empty_witness_ids() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.bd020.def2").unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+
+    // 2a. Absent external trust config refuses REF-308 (never falls back to tape dir).
+    let err_absent =
+        load_external_witness_trust_config(None, None, false, "RL-AGG-03").unwrap_err();
+    assert_eq!(
+        (err_absent.code(), err_absent.exit_code()),
+        ("FQUARRY-REF-308", 8)
+    );
+
+    // 2b. Untrusted synthetic roster + synthetic trust root refused when caller `allow_synthetic == false`.
+    let (mut syn_tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&syn_tape.roster_raw_bytes).unwrap();
+    roster.synthetic = true;
+    syn_tape.roster_raw_bytes =
+        to_jcs_bytes(&roster, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let syn_trust = WitnessTrustConfig {
+        trust_root_id: "trust.syn".into(),
+        witness_principal: "syn-wit".into(),
+        verification_endpoint_or_key: "synthetic-placeholder".into(),
+        synthetic_fixture_only: true,
+    };
+    let err_syn = import_day1_tape_into_cas(&cas, &syn_tape, &syn_trust, &cut, None, false, None)
+        .unwrap_err();
+    assert_eq!(
+        (err_syn.code(), err_syn.exit_code()),
+        ("FQUARRY-REF-308", 8)
+    );
+
+    // 2c. Empty witness_id / trust_root_id / witness_principal refused REF-308.
+    let empty_trust = WitnessTrustConfig {
+        trust_root_id: "".into(),
+        witness_principal: "".into(),
+        verification_endpoint_or_key: trust.verification_endpoint_or_key.clone(),
+        synthetic_fixture_only: false,
+    };
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let err_empty =
+        import_day1_tape_into_cas(&cas, &tape, &empty_trust, &cut, None, false, None).unwrap_err();
+    assert_eq!(
+        (err_empty.code(), err_empty.exit_code()),
+        ("FQUARRY-REF-308", 8)
+    );
+}
+
+/// Planted negative for Defect #3: atomic pre-validation (zero CAS writes on failure),
+/// append-only persisted hash-chained journal across reopen, tamper detection, silent rewrite
+/// refusal, and closed-disposition immutability (including `Unresolved` N8).
+#[test]
+fn planted_negative_defect3_append_only_store_atomic_prevalidation_and_immutability() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.bd020.def3").unwrap();
+
+    // 3a. Atomic pre-validation: if entry 1 fails, ZERO objects are written for entry 0 or roster!
+    let atomic_cas_dir = dir.path().join("atomic_cas");
+    let cas_atomic = CasStore::open(&atomic_cas_dir, StoreLimits::default()).unwrap();
+    let (mut bad_tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (late_tape, _, _) = build_signed_tape(&sk, &trust, 200, 200, Some(300), Some(90));
+    bad_tape.entries.push(late_tape.entries[0].clone());
+    assert!(
+        import_day1_tape_into_cas(&cas_atomic, &bad_tape, &trust, &cut, None, false, None).is_err()
+    );
+    let obj_count = fs::read_dir(atomic_cas_dir.join("objects"))
+        .unwrap()
+        .count();
+    let exc_count = fs::read_dir(atomic_cas_dir.join("exchanges"))
+        .unwrap()
+        .count();
+    assert_eq!(
+        (obj_count, exc_count),
+        (0, 0),
+        "failed import MUST write zero bytes to CAS"
+    );
+
+    // 3b. Persisted append-only ForecastTapeStore: import -> resolve N8 (Unresolved) -> reopen ->
+    //     cannot overwrite Unresolved with Resolved!
+    let store_n8_dir = dir.path().join("store_n8");
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut store_n8 =
+        ForecastTapeStore::import_or_verify(&store_n8_dir, &tape, &trust, &cut, false, None)
+            .unwrap();
+    let (snap_n8, art_n8) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            first_print_available: false,
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let r_n8 = store_n8
+        .resolve_against_snapshot(&snap_n8, &art_n8, &trust, false)
+        .unwrap();
+    assert_eq!(r_n8.closure, OpportunityDisposition::Unresolved);
+
+    // Reopen persisted store from disk and try to overwrite `Unresolved` with `Resolved` -> REF-222!
+    let mut reopened = ForecastTapeStore::open_existing(&store_n8_dir).unwrap();
+    assert_eq!(
+        reopened.state().dispositions.get("opp.bls.wpu1321.2026-12"),
+        Some(&OpportunityDisposition::Unresolved)
+    );
+    let (snap_p1, art_p1) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let err_overwrite = reopened
+        .resolve_against_snapshot(&snap_p1, &art_p1, &trust, false)
+        .unwrap_err();
+    assert_eq!(
+        (err_overwrite.code(), err_overwrite.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // 3c. Silent entry deletion on disk detected on re-import -> REF-222!
+    let mut deleted_tape = tape.clone();
+    deleted_tape.entries.clear();
+    let err_del = ForecastTapeStore::import_or_verify(
+        &store_n8_dir,
+        &deleted_tape,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err_del.code(), err_del.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // 3d. 1-byte tamper of journal.jsonl detected on open_existing -> REF-222!
+    let jpath = store_n8_dir.join("journal.jsonl");
+    let mut jbytes = fs::read(&jpath).unwrap();
+    jbytes[10] ^= 0x01;
+    fs::write(&jpath, jbytes).unwrap();
+    let err_tamper = ForecastTapeStore::open_existing(&store_n8_dir).unwrap_err();
+    assert_eq!(
+        (err_tamper.code(), err_tamper.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+}
+
+/// Planted negative for Defect #4, #5, #6, #8: bare `Resolved` disposition rejected,
+/// `!is_original_capture` fails coverage, `known_at.upper_bound_ns = None` & `StrictForesight`
+/// `valid_at` rejected, BD-048 on-disk layout parity & bad `lanes_file_digest` rejected, and
+/// `INV-FCST-4` idempotent retry + conflicting payload rejection.
+#[test]
+fn planted_negative_defects_4_5_6_8_coverage_chronology_bd048_and_claim_family_spend() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.bd020.def4568").unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+
+    // Defect #4a: bare `Resolved` in explicit_dispositions rejected REF-222!
+    let (mut tape_bare_res, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    tape_bare_res.entries.clear();
+    tape_bare_res.explicit_dispositions.insert(
+        "opp.bls.wpu1321.2026-12".into(),
+        RowDispositionRecord {
+            opportunity: "opp.bls.wpu1321.2026-12".into(),
+            kind: OpportunityDisposition::Resolved,
+            evidence_summary: "forged bare resolved".into(),
+            evidence_digest: None,
+            refusal_code: None,
+        },
+    );
+    let err_bare = import_day1_tape_into_cas(&cas, &tape_bare_res, &trust, &cut, None, false, None)
+        .unwrap_err();
+    assert_eq!(
+        (err_bare.code(), err_bare.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // Defect #4b: `!is_original_capture` fails `audit_roster_coverage(..., true)` even when closed!
+    let (mut tape_non_orig, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    tape_non_orig.is_original_capture = false;
+    let mut imp_non_orig =
+        import_day1_tape_into_cas(&cas, &tape_non_orig, &trust, &cut, None, false, None).unwrap();
+    let (snap_p1, art_p1) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let _ = resolve_against_snapshot(&cas, &mut imp_non_orig, &snap_p1, &art_p1, &trust, false)
+        .unwrap();
+    let err_orig = audit_roster_coverage(&imp_non_orig, None, true).unwrap_err();
+    assert_eq!(
+        (err_orig.code(), err_orig.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // Defect #5a: `known_at = { lower_bound_ns: Some(500), upper_bound_ns: None }` with witness 100 -> REF-222!
+    let (mut tape_none_hi, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), None);
+    let (mut comm_nh, _, _) =
+        decode_commitment_strict(&tape_none_hi.entries[0].commitment_raw_bytes).unwrap();
+    comm_nh.known_at = ExternalAvailabilityBound {
+        lower_bound_ns: Some(PosixNanos(500)),
+        upper_bound_ns: None,
+    };
+    let (c_nh_bytes, c_nh_dig) = comm_nh.canonical_bytes_and_digest().unwrap();
+    let mut w_nh: IntakeWitnessRecord =
+        serde_json::from_slice(&tape_none_hi.entries[0].witness_raw_bytes).unwrap();
+    w_nh.commitment_digest = c_nh_dig;
+    let s_nh = sk.sign(&w_nh.signing_preimage().unwrap());
+    w_nh.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&s_nh.to_bytes()),
+    });
+    tape_none_hi.entries[0].commitment_raw_bytes = c_nh_bytes;
+    tape_none_hi.entries[0].witness_raw_bytes =
+        to_jcs_bytes(&w_nh, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let err_nh = import_day1_tape_into_cas(&cas, &tape_none_hi, &trust, &cut, None, false, None)
+        .unwrap_err();
+    assert_eq!((err_nh.code(), err_nh.exit_code()), ("FQUARRY-REF-222", 8));
+
+    // Defect #5b: `StrictForesight` with `witness_upper >= valid_at` -> REF-222!
+    let (mut tape_sf, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut r_sf: OpportunityRoster = serde_json::from_slice(&tape_sf.roster_raw_bytes).unwrap();
+    r_sf.rows[0].lead_class = LeadClass::StrictForesight;
+    let (r_sf_bytes, r_sf_dig) = r_sf
+        .canonical_bytes_and_digest(Some(&canonical_forecast_lanes_digest()))
+        .unwrap();
+    tape_sf.roster_raw_bytes = r_sf_bytes;
+    let (mut c_sf, _, _) =
+        decode_commitment_strict(&tape_sf.entries[0].commitment_raw_bytes).unwrap();
+    c_sf.roster_digest = r_sf_dig;
+    c_sf.lead_class = LeadClass::StrictForesight;
+    c_sf.valid_at = PosixNanos(100); // witness_upper == valid_at (not strictly before period start!)
+    let (c_sf_bytes, c_sf_dig) = c_sf.canonical_bytes_and_digest().unwrap();
+    let mut w_sf: IntakeWitnessRecord =
+        serde_json::from_slice(&tape_sf.entries[0].witness_raw_bytes).unwrap();
+    w_sf.commitment_digest = c_sf_dig;
+    let s_sf = sk.sign(&w_sf.signing_preimage().unwrap());
+    w_sf.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&s_sf.to_bytes()),
+    });
+    tape_sf.entries[0].commitment_raw_bytes = c_sf_bytes;
+    tape_sf.entries[0].witness_raw_bytes =
+        to_jcs_bytes(&w_sf, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let err_sf =
+        import_day1_tape_into_cas(&cas, &tape_sf, &trust, &cut, None, false, None).unwrap_err();
+    assert_eq!((err_sf.code(), err_sf.exit_code()), ("FQUARRY-REF-222", 8));
+
+    // Defect #6: canonical BD-048 layout read succeeds; bogus `lanes_file_digest` fails REF-222!
+    let (good_tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let bd048_dir = dir.path().join("bd048_tape");
+    let _hdr = write_bd048_tape_on_disk(&bd048_dir, &good_tape, &trust);
+    let read_back = read_bd048_tape_dir(&bd048_dir, &trust, false, None).unwrap();
+    assert_eq!(read_back.entries.len(), 1);
+    assert!(read_back.is_original_capture);
+
+    // Bogus lanes_file_digest on roster -> REF-222!
+    let mut bad_lanes_roster: OpportunityRoster =
+        serde_json::from_slice(&good_tape.roster_raw_bytes).unwrap();
+    bad_lanes_roster.lanes_file_digest = digest_of(b"fake-lanes");
+    let err_lanes = bad_lanes_roster
+        .validate(Some(&canonical_forecast_lanes_digest()))
+        .unwrap_err();
+    assert_eq!(
+        (err_lanes.code(), err_lanes.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
+
+    // Defect #8: INV-FCST-4 idempotent retry + conflicting payload rejection + persistence!
+    let store_cf_dir = dir.path().join("store_cf");
+    let mut store_cf =
+        ForecastTapeStore::import_or_verify(&store_cf_dir, &good_tape, &trust, &cut, false, None)
+            .unwrap();
+    let monitor = register_gate_fcst_03_dot_monitor(0).unwrap();
+    store_cf
+        .register_claim_family(monitor.claim_family.clone())
+        .unwrap();
+    let spend1 = SpendEntry {
+        family: monitor.claim_family.id.clone(),
+        index: NonZeroU64::new(1).unwrap(),
+        request: "req-1".into(),
+        canonical_request: digest_of(b"payload-v1"),
+        alpha: alpha_for_index(NonZeroU64::new(1).unwrap()).unwrap(),
+        disposition: InferentialDisposition::Admitted,
+    };
+    let (c1, is_new1) = store_cf.record_spend(spend1.clone()).unwrap();
+    assert!(is_new1);
+    assert_eq!(c1.index.get(), 1);
+    // Exact retry returns committed admission idempotently without consuming index 2!
+    let (c1_retry, is_new_retry) = store_cf.record_spend(spend1).unwrap();
+    assert!(!is_new_retry);
+    assert_eq!(c1_retry.index.get(), 1);
+    assert_eq!(
+        store_cf
+            .state()
+            .claim_families
+            .spends_for(&monitor.claim_family.id)
+            .len(),
+        1
+    );
+    // Reusing `request = "req-1"` with a DIFFERENT `canonical_request` conflicts (REF-221, exit 6)!
+    let spend_conflict = SpendEntry {
+        family: monitor.claim_family.id.clone(),
+        index: NonZeroU64::new(2).unwrap(),
+        request: "req-1".into(),
+        canonical_request: digest_of(b"payload-tampered-v2"),
+        alpha: alpha_for_index(NonZeroU64::new(2).unwrap()).unwrap(),
+        disposition: InferentialDisposition::Admitted,
+    };
+    let err_cf = store_cf.record_spend(spend_conflict).unwrap_err();
+    assert_eq!((err_cf.code(), err_cf.exit_code()), ("FQUARRY-REF-221", 6));
+
+    // Reopen from disk and confirm committed spend persisted across restart!
+    let reopened_cf = ForecastTapeStore::open_existing(&store_cf_dir).unwrap();
+    assert_eq!(
+        reopened_cf
+            .state()
+            .claim_families
+            .spends_for(&monitor.claim_family.id)
+            .len(),
+        1
+    );
+}
+
 #[test]
 fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
-    // Exact-binomial cutoffs (§11.4, §11.7 acceptance criteria):
-    // n=2000, p_bad=0.05 -> j=1: (80, 1/40), j=2: (76, 1/120)
-    // n=2000, p_bad=0.07 -> j=1: (117, 1/40), j=2: (112, 1/120)
     let p05 = ExactRatio::reduced(5, 100).unwrap();
     let p07 = ExactRatio::reduced(7, 100).unwrap();
     let (c05_1, a1) = exact_binomial_cutoff(2_000, p05, NonZeroU64::new(1).unwrap()).unwrap();
@@ -305,7 +971,6 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
     assert_eq!((c05_2, a2.num(), a2.den()), (76, 1, 120));
     assert_eq!((c07_1, c07_2), (117, 112));
 
-    // GATE-FCST-03 DOT monitor sizing & KILL-FCST-1
     assert_eq!(dot_min_monthly_items(341.0, 24, 0.05), Some(47));
     assert!(dot_effective_observations(24, 47, 0.05) >= 341.0);
     let monitor = register_gate_fcst_03_dot_monitor(180).unwrap();
@@ -317,11 +982,16 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
     assert_eq!(monitor.skill_claim_status, "Pending");
     assert!(!monitor.monitor_blocks_milestone);
 
-    // Missing witness blocks prospective score immediately (308/8); unmet target refuses promotion (223/4).
     let err_no_wit = monitor.evaluate_promotion_eligibility(false).unwrap_err();
-    assert_eq!((err_no_wit.code(), err_no_wit.exit_code()), ("FQUARRY-REF-308", 8));
+    assert_eq!(
+        (err_no_wit.code(), err_no_wit.exit_code()),
+        ("FQUARRY-REF-308", 8)
+    );
     let err_info = monitor.evaluate_promotion_eligibility(true).unwrap_err();
-    assert_eq!((err_info.code(), err_info.exit_code()), ("FQUARRY-REF-223", 4));
+    assert_eq!(
+        (err_info.code(), err_info.exit_code()),
+        ("FQUARRY-REF-223", 4)
+    );
 
     // Shared types canonical JCS round-trip & registry checks:
     let (nf_bytes, _) = monitor.null_family.to_canonical_jcs().unwrap();
@@ -345,7 +1015,6 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
         from_strict_json(&cf_bytes, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
     assert_eq!(cf_rt, monitor.claim_family);
 
-    // SpendEntry::family refuses unregistered ClaimFamilyId.
     let mut cf_reg = ClaimFamilyRegistry::default();
     let unreg_id = ClaimFamilyId::new("cf.unregistered").unwrap();
     let bad_spend = SpendEntry {
@@ -356,9 +1025,14 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
         alpha: alpha_for_index(NonZeroU64::new(1).unwrap()).unwrap(),
         disposition: InferentialDisposition::Admitted,
     };
-    assert_eq!(cf_reg.record_spend(bad_spend).unwrap_err().code(), "FQUARRY-REF-222");
-    cf_reg.register_family(monitor.claim_family.clone()).unwrap();
+    assert_eq!(
+        cf_reg.record_spend(bad_spend).unwrap_err().code(),
+        "FQUARRY-REF-222"
+    );
     cf_reg
+        .register_family(monitor.claim_family.clone())
+        .unwrap();
+    let (_, is_new) = cf_reg
         .record_spend(SpendEntry {
             family: monitor.claim_family.id.clone(),
             index: NonZeroU64::new(1).unwrap(),
@@ -368,9 +1042,9 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
             disposition: InferentialDisposition::Admitted,
         })
         .unwrap();
+    assert!(is_new);
     assert_eq!(cf_reg.spends_for(&monitor.claim_family.id).len(), 1);
 
-    // SelectionCalibrationSupport 7-field round-trip + CalibrationRecord refuses unregistered ref.
     let sup = SelectionCalibrationSupport {
         selection_rule: "top_decile_bottleneck_v1".into(),
         benefit_band: "0..500_usd_per_load".into(),
@@ -398,12 +1072,14 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
         dependence: "block_design.monthly_icc".into(),
         eligibility: CalibrationEligibility::Pending,
     };
-    assert_eq!(cal_reg.record_calibration(rec.clone()).unwrap_err().code(), "FQUARRY-REF-222");
+    assert_eq!(
+        cal_reg.record_calibration(rec.clone()).unwrap_err().code(),
+        "FQUARRY-REF-222"
+    );
     cal_reg.register_support("sel.support.001", sup).unwrap();
     cal_reg.record_calibration(rec).unwrap();
     assert_eq!(cal_reg.records().len(), 1);
 
-    // ForecastInvestigation round-trip (ADR-FCST-04).
     let inv = ForecastInvestigation {
         investigation_id: "inv.001".into(),
         lane: "RL-AGG-04".into(),
@@ -444,7 +1120,7 @@ proptest! {
         let idx = idx.min(buf.len() - 1);
         buf[idx] ^= 0x01;
         let cut = EvidenceCutId::new("cut.prop.tamper").unwrap();
-        let res = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None);
+        let res = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None);
         prop_assert!(res.is_err());
     }
 
@@ -468,27 +1144,25 @@ proptest! {
         let (sk, trust) = fixture_keypair();
         let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
         let cut = EvidenceCutId::new("cut.prop.rev").unwrap();
-        let mut imported = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None).unwrap();
-        let snap = MirrorSnapshotOutcome {
-            opportunity: "opp.bls.wpu1321.2026-12".into(),
-            lane: "RL-AGG-03".into(),
-            edition: format!("revised_print_v{rev_num}"),
-            artifact_digest: digest_of(format!("rev-{rev_num}").as_bytes()),
-            cell: "WPU1321:2026-12".into(),
-            publication_witness_id: "pub.rev".into(),
-            earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
-            first_print_available: true,
-            actual_value_scaled: Some(31_200),
-            forecast_value_scaled: Some(31_250),
-            baseline_value_scaled: Some(31_000),
-            input_ancestor_upper_bound_ns: Some(PosixNanos(90)),
-        };
-        let err = resolve_against_snapshot(&mut imported, &snap).unwrap_err();
+        let mut imported =
+            import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
+        let edition = format!("revised_print_v{rev_num}");
+        let (snap, art) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                edition: &edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let err = resolve_against_snapshot(&cas, &mut imported, &snap, &art, &trust, false)
+            .unwrap_err();
         prop_assert_eq!(err.code(), "FQUARRY-REF-222");
         prop_assert_eq!(err.exit_code(), 8);
     }
 
-    // Property (d): omitted and open due rows keep closed_ratio_equals_one == false; closing all gives true.
+    // Property (d): omitted and open due rows keep closed_ratio_equals_one == false; evidenced
+    // closed dispositions (Declined, never bare Resolved!) on original capture close iff all closed.
     #[test]
     fn prop_roster_disposition_ratio_equals_one_iff_every_due_row_closed(
         states in prop::collection::vec(0u8..3, 1..12),
@@ -496,6 +1170,7 @@ proptest! {
         let dir = tempdir().unwrap();
         let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
         let (_, trust) = fixture_keypair();
+        let lanes_digest = canonical_forecast_lanes_digest();
         let mut rows = Vec::new();
         let mut disps = BTreeMap::new();
         for (i, &st) in states.iter().enumerate() {
@@ -523,8 +1198,30 @@ proptest! {
                 due: true,
             });
             match st {
-                0 => { disps.insert(opp, OpportunityDisposition::Resolved); }
-                1 => { disps.insert(opp, OpportunityDisposition::Pending); }
+                0 => {
+                    disps.insert(
+                        opp.clone(),
+                        RowDispositionRecord {
+                            opportunity: opp,
+                            kind: OpportunityDisposition::Declined,
+                            evidence_summary: "evidenced out-of-scope letting decline".into(),
+                            evidence_digest: Some(digest_of(b"evid")),
+                            refusal_code: None,
+                        },
+                    );
+                }
+                1 => {
+                    disps.insert(
+                        opp.clone(),
+                        RowDispositionRecord {
+                            opportunity: opp,
+                            kind: OpportunityDisposition::Pending,
+                            evidence_summary: "awaiting release".into(),
+                            evidence_digest: None,
+                            refusal_code: None,
+                        },
+                    );
+                }
                 _ => {} // omitted (N4)
             }
         }
@@ -532,11 +1229,13 @@ proptest! {
             schema: FORECAST_ROSTER_SCHEMA.into(),
             roster_id: "roster.prop".into(),
             roster_principal: "fixer".into(),
-            lanes_file_digest: digest_of(b"lanes"),
-            synthetic: true,
+            lanes_file_digest: lanes_digest.clone(),
+            synthetic: false,
             rows,
         };
-        let (roster_raw_bytes, _) = roster.canonical_bytes_and_digest().unwrap();
+        let (roster_raw_bytes, _) = roster
+            .canonical_bytes_and_digest(Some(&lanes_digest))
+            .unwrap();
         let tape = RawDay1Tape {
             roster_raw_bytes,
             entries: vec![],
@@ -544,15 +1243,15 @@ proptest! {
             is_original_capture: true,
         };
         let cut = EvidenceCutId::new("cut.prop.cov").unwrap();
-        let imported = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None).unwrap();
-        let audit = audit_roster_coverage(&imported, false).unwrap();
+        let imported =
+            import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
+        let audit = audit_roster_coverage(&imported, None, false).unwrap();
         let all_closed = states.iter().all(|&s| s == 0);
         prop_assert_eq!(audit.closed_ratio_equals_one, all_closed);
-        prop_assert_eq!(audit_roster_coverage(&imported, true).is_ok(), all_closed);
+        prop_assert_eq!(audit_roster_coverage(&imported, None, true).is_ok(), all_closed);
     }
 
-    // Property (e): exact binomial cutoff satisfies P(Bin(n, p_bad) <= a_j) <= alpha_j < P(Bin(n, p_bad) <= a_j + 1)
-    // for j in 1..=50 and n in {500, 1000, 2000}.
+    // Property (e): exact binomial cutoff satisfies P(Bin(n, p_bad) <= a_j) <= alpha_j < P(Bin(n, p_bad) <= a_j + 1).
     #[test]
     fn prop_exact_binomial_cutoff_bracket(
         j_raw in 1u64..=50,
@@ -580,36 +1279,41 @@ fn fresh_eyes_pass2_rejects_duplicate_tape_entry_lane_mismatch_and_overwrite_res
     let cloned = dup_tape.entries[0].clone();
     dup_tape.entries.push(cloned);
     let cut = EvidenceCutId::new("cut.pass2.dup").unwrap();
-    let dup_err = import_day1_tape_into_cas(&cas, &dup_tape, &trust, &cut, None).unwrap_err();
-    assert_eq!((dup_err.code(), dup_err.exit_code()), ("FQUARRY-REF-222", 8));
+    let dup_err =
+        import_day1_tape_into_cas(&cas, &dup_tape, &trust, &cut, None, false, None).unwrap_err();
+    assert_eq!(
+        (dup_err.code(), dup_err.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
 
     let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-    let mut imported = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None).unwrap();
+    let mut imported =
+        import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
 
     // Snapshot with mismatched lane refuses FQUARRY-REF-222.
-    let bad_lane = MirrorSnapshotOutcome {
-        opportunity: "opp.bls.wpu1321.2026-12".into(),
-        lane: "RL-AGG-01".into(),
-        edition: "preliminary_first_print".into(),
-        artifact_digest: digest_of(b"snap-bad-lane"),
-        cell: "WPU1321:2026-12".into(),
-        publication_witness_id: "pub.1".into(),
-        earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
-        first_print_available: true,
-        actual_value_scaled: Some(31_200),
-        forecast_value_scaled: Some(31_250),
-        baseline_value_scaled: Some(31_000),
-        input_ancestor_upper_bound_ns: Some(PosixNanos(90)),
-    };
-    let lane_err = resolve_against_snapshot(&mut imported, &bad_lane).unwrap_err();
-    assert_eq!((lane_err.code(), lane_err.exit_code()), ("FQUARRY-REF-222", 8));
+    let (bad_lane, bad_art) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            lane: "RL-AGG-01",
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let lane_err =
+        resolve_against_snapshot(&cas, &mut imported, &bad_lane, &bad_art, &trust, false)
+            .unwrap_err();
+    assert_eq!(
+        (lane_err.code(), lane_err.exit_code()),
+        ("FQUARRY-REF-222", 8)
+    );
 
     // First valid resolution succeeds; second attempt cannot overwrite Resolved receipt.
-    let mut good = bad_lane;
-    good.lane = "RL-AGG-03".into();
-    let r1 = resolve_against_snapshot(&mut imported, &good).unwrap();
+    let (good, good_art) = make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let (r1, _) =
+        resolve_against_snapshot(&cas, &mut imported, &good, &good_art, &trust, false).unwrap();
     assert_eq!(r1.closure, OpportunityDisposition::Resolved);
-    let overwrite_err = resolve_against_snapshot(&mut imported, &good).unwrap_err();
+    let overwrite_err =
+        resolve_against_snapshot(&cas, &mut imported, &good, &good_art, &trust, false).unwrap_err();
     assert_eq!(
         (overwrite_err.code(), overwrite_err.exit_code()),
         ("FQUARRY-REF-222", 8)

@@ -1,24 +1,30 @@
+#![forbid(unsafe_code)]
 //! M0 `fquarry forecast` route handlers (`register`, `due`, `show`, `score`, `resolve`,
 //! `audit`) backed by `fquarry-ledger::forecast_registry` (BD-020, §11.6).
 //!
-//! Agents cannot edit witness or outcome records: these routes strictly read, verify,
-//! import, or resolve immutable manifests and emit §11.6 typed refusals + remedies:
-//! - `FQUARRY-REF-221` (exit 6) -> `fquarry forecast show --opportunity ID`
-//! - `FQUARRY-REF-222` (exit 8) -> `fquarry forecast audit --lane L --show-vintages`
-//! - `FQUARRY-REF-223` (exit 4) -> `fquarry forecast lanes --show-power`
-//! - `FQUARRY-REF-308` (exit 8) -> `fquarry forecast due --lane L`
+//! Security & honesty guarantees:
+//! - Witness trust roots are loaded ONLY from explicit `--witness-config` or
+//!   `FQUARRY_FORECAST_WITNESS_CONFIG` (never from `tape_dir/trust_root.json`).
+//! - Day-1 tapes are read strictly in canonical BD-048 layout (`tape_header.json`,
+//!   `roster.json`, `commitments/<opp>/*`, `witnesses/<opp>.json`, `dispositions/<opp>.json`)
+//!   and persisted into an append-only hash-chained [`ForecastTapeStore`].
+//! - Resolutions verify archived snapshot bytes + publication witness, score strictly from
+//!   committed CAS streams, persist immutable receipts, and never overwrite closed rows.
+//! - Emits exact §11.6 typed refusals + remedies:
+//!   - `FQUARRY-REF-221` (exit 6) -> `fquarry forecast show --opportunity ID`
+//!   - `FQUARRY-REF-222` (exit 8) -> `fquarry forecast audit --lane L --show-vintages`
+//!   - `FQUARRY-REF-223` (exit 4) -> `fquarry forecast lanes --show-power`
+//!   - `FQUARRY-REF-308` (exit 8) -> `fquarry forecast due --lane L`
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fquarry_core::ids::EvidenceCutId;
-use fquarry_ledger::cas::{CasStore, StoreLimits};
 use fquarry_ledger::forecast_registry::{
-    EXPECTED_LANE_IDS, ForecastCommitment, ForecastRegistryError, ImportedForecastTape,
-    MirrorSnapshotOutcome, OpportunityDisposition, OpportunityRoster, RawDay1Tape, RawTapeEntry,
-    WitnessTrustConfig, audit_roster_coverage, decode_commitment_strict, import_day1_tape_into_cas,
-    register_gate_fcst_03_dot_monitor, resolve_against_snapshot,
+    EXPECTED_LANE_IDS, ForecastRegistryError, ForecastTapeStore, MirrorSnapshotOutcome,
+    OpportunityDisposition, OpportunityRoster, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
+    audit_roster_coverage, canonical_forecast_lanes_digest, load_external_witness_trust_config,
+    read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
 };
 use fquarry_wire::WorldRef;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
@@ -76,106 +82,51 @@ fn render_registry_error(
     env
 }
 
-/// Load a Day-1 tape directory (`roster.json`, `trust_root.json`, optional `dispositions.json`,
-/// optional `entries/` with `<opp>/{commitment.json,distribution.bin,baseline.bin,inputs.bin,witness.json}`).
-fn load_tape_from_dir(
+fn resolve_external_trust(
+    command: &ParsedCommand,
+    lane: &str,
+) -> Result<WitnessTrustConfig, ForecastRegistryError> {
+    let cli_path = command.options.get("witness-config").map(Path::new);
+    let env_path = std::env::var(WITNESS_CONFIG_ENV_VAR).ok();
+    // CLI live routes NEVER enable synthetic fixture mode automatically.
+    load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)
+}
+
+fn import_or_verify_bd048_store(
     tape_dir: &Path,
-    witness_config_override: Option<&Path>,
-    baseline_override: Option<&str>,
-) -> Result<(ImportedForecastTape, PathBuf), Result<ForecastRegistryError, QueryError>> {
+    trust: &WitnessTrustConfig,
+) -> Result<ForecastTapeStore, Result<ForecastRegistryError, QueryError>> {
     if !tape_dir.is_dir() {
         return Err(Err(io_err(format!(
             "forecast tape directory `{}` does not exist",
             tape_dir.display()
         ))));
     }
-    let roster_raw_bytes = fs::read(tape_dir.join("roster.json")).map_err(|e| {
-        Err(io_err(format!(
-            "unable to read `{}`: {e}",
-            tape_dir.join("roster.json").display()
-        )))
-    })?;
-    let trust_path = witness_config_override
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| tape_dir.join("trust_root.json"));
-    let trust_raw = fs::read(&trust_path).map_err(|_| {
-        Ok(ForecastRegistryError::unwitnessed_or_late(
-            format!(
-                "independent witness trust root `{}` unavailable (OPEN-FCST-1)",
-                trust_path.display()
-            ),
-            "RL-AGG-01",
-        ))
-    })?;
-    let trust_jcs = canonicalize_jcs(&trust_raw, TAPE_BUDGET)
-        .map_err(|e| Ok(ForecastRegistryError::wire(e.message)))?;
-    let (trust, _): (WitnessTrustConfig, _) =
-        from_strict_json(&trust_jcs, TAPE_BUDGET).map_err(|e| Ok(ForecastRegistryError::wire(e.message)))?;
-
-    let mut explicit_dispositions: BTreeMap<String, OpportunityDisposition> = BTreeMap::new();
-    let disp_path = tape_dir.join("dispositions.json");
-    if disp_path.is_file() {
-        let raw = fs::read(&disp_path)
-            .map_err(|e| Err(io_err(format!("unable to read dispositions.json: {e}"))))?;
-        let jcs = canonicalize_jcs(&raw, TAPE_BUDGET)
-            .map_err(|e| Ok(ForecastRegistryError::wire(e.message)))?;
-        let (parsed, _): (BTreeMap<String, OpportunityDisposition>, _) =
-            from_strict_json(&jcs, TAPE_BUDGET)
-                .map_err(|e| Ok(ForecastRegistryError::wire(e.message)))?;
-        explicit_dispositions = parsed;
-    }
-
-    let mut entries = Vec::new();
-    let entries_dir = tape_dir.join("entries");
-    if entries_dir.is_dir() {
-        let mut dirs: Vec<PathBuf> = fs::read_dir(&entries_dir)
-            .map_err(|e| Err(io_err(format!("unable to read entries/: {e}"))))?
-            .filter_map(|e| e.ok().map(|de| de.path()))
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for dir in dirs {
-            let read_req = |name: &str| -> Result<Vec<u8>, Result<ForecastRegistryError, QueryError>> {
-                fs::read(dir.join(name)).map_err(|e| {
-                    Err(io_err(format!(
-                        "missing `{name}` in `{}`: {e}",
-                        dir.display()
-                    )))
-                })
-            };
-            entries.push(RawTapeEntry {
-                commitment_raw_bytes: read_req("commitment.json")?,
-                distribution_bytes: read_req("distribution.bin")?,
-                baseline_bytes: read_req("baseline.bin")?,
-                input_bytes: read_req("inputs.bin")?,
-                witness_raw_bytes: read_req("witness.json")?,
-            });
+    let raw_tape = read_bd048_tape_dir(tape_dir, trust, false, None).map_err(|e| {
+        if e.exit_code() == 5 {
+            Err(io_err(e.message().to_owned()))
+        } else {
+            Ok(e)
         }
-    }
-
-    let cas_root = tape_dir.join("cas");
-    let cas = CasStore::open(&cas_root, StoreLimits::default())
-        .map_err(|e| Err(io_err(format!("CAS open failed: {e}"))))?;
+    })?;
     let cut = EvidenceCutId::new("cut.bd020.day1-import")
         .map_err(|_| Err(io_err("invalid import evidence cut id")))?;
-    let tape = RawDay1Tape {
-        roster_raw_bytes,
-        entries,
-        explicit_dispositions,
-        is_original_capture: !tape_dir.join("NOT_ORIGINAL_CAPTURE").exists(),
-    };
-    let imported = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, baseline_override)
-        .map_err(Ok)?;
-    Ok((imported, cas_root))
+    let store_dir = ForecastTapeStore::store_dir_for_tape(tape_dir);
+    ForecastTapeStore::import_or_verify(&store_dir, &raw_tape, trust, &cut, false, None).map_err(
+        |e| {
+            if e.exit_code() == 5 {
+                Err(io_err(e.message().to_owned()))
+            } else {
+                Ok(e)
+            }
+        },
+    )
 }
 
 fn load_roster_only(tape_dir: &Path) -> Result<(OpportunityRoster, String), QueryError> {
-    let raw = fs::read(tape_dir.join("roster.json")).map_err(|e| {
-        io_err(format!(
-            "unable to read `{}`: {e}",
-            tape_dir.join("roster.json").display()
-        ))
-    })?;
+    let roster_path = tape_dir.join("roster.json");
+    let raw = fs::read(&roster_path)
+        .map_err(|e| io_err(format!("unable to read `{}`: {e}", roster_path.display())))?;
     let jcs = canonicalize_jcs(&raw, TAPE_BUDGET).map_err(|e| QueryError {
         code: "FQUARRY-REF-491",
         exit: 8,
@@ -187,12 +138,63 @@ fn load_roster_only(tape_dir: &Path) -> Result<(OpportunityRoster, String), Quer
             exit: 8,
             message: e.message,
         })?;
-    let (_, digest) = roster.canonical_bytes_and_digest().map_err(|e| QueryError {
-        code: e.code(),
-        exit: e.exit_code(),
-        message: e.message().to_owned(),
-    })?;
+    let expected_lanes = canonical_forecast_lanes_digest();
+    let (_, digest) = roster
+        .canonical_bytes_and_digest(Some(&expected_lanes))
+        .map_err(|e| QueryError {
+            code: e.code(),
+            exit: e.exit_code(),
+            message: e.message().to_owned(),
+        })?;
     Ok((roster, digest.as_str().to_owned()))
+}
+
+/// Locate the archived resolving artifact bytes corresponding to a `MirrorSnapshotOutcome`.
+///
+/// Checks in deterministic order inside the snapshot file's directory:
+/// 1. `<snap_dir>/<artifact_digest>.json`
+/// 2. `<snap_dir>/<artifact_digest>.bin`
+/// 3. `<snap_file>.artifact.json`
+fn load_snapshot_artifact_bytes(
+    snap_file: &Path,
+    artifact_digest_hex: &str,
+    lane: &str,
+) -> Result<(PathBuf, Vec<u8>), ForecastRegistryError> {
+    let parent = snap_file.parent().unwrap_or_else(|| Path::new("."));
+    let mut candidates = vec![
+        parent.join(format!("{artifact_digest_hex}.json")),
+        parent.join(format!("{artifact_digest_hex}.bin")),
+    ];
+    if let Some(fname) = snap_file.file_name().and_then(|n| n.to_str()) {
+        candidates.push(parent.join(format!("{fname}.artifact.json")));
+    }
+    for cand in &candidates {
+        if let Ok(meta) = fs::symlink_metadata(cand) {
+            if !meta.file_type().is_file() {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "archived snapshot artifact `{}` must be a regular non-symlink file",
+                        cand.display()
+                    ),
+                    lane,
+                ));
+            }
+            let bytes = fs::read(cand).map_err(|e| {
+                ForecastRegistryError::io(format!(
+                    "unable to read archived snapshot artifact `{}`: {e}",
+                    cand.display()
+                ))
+            })?;
+            return Ok((cand.clone(), bytes));
+        }
+    }
+    Err(ForecastRegistryError::chronology_or_roster(
+        format!(
+            "archived snapshot artifact bytes for `{artifact_digest_hex}` not found alongside `{}` (ADR-FCST-02)",
+            snap_file.display()
+        ),
+        lane,
+    ))
 }
 
 /// Dispatch all six M0 `forecast.*` verbs owned by BD-020 (§11.6).
@@ -228,7 +230,40 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     env.world = WorldRef::Reality;
 
     if let Some(dir) = command.options.get("tape-dir") {
-        let (roster, digest) = load_roster_only(Path::new(dir))?;
+        let tape_path = Path::new(dir);
+        let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
+        if ForecastTapeStore::exists_at(&store_dir) {
+            let store = match ForecastTapeStore::open_existing(&store_dir) {
+                Ok(s) => s,
+                Err(e) => return Ok(render_registry_error(command, e, WorldRef::Reality, false)),
+            };
+            let state = store.state();
+            env.synthetic = state.roster.synthetic;
+            let rows: Vec<Value> = state
+                .roster
+                .rows
+                .iter()
+                .filter(|r| r.due && lane_filter.is_none_or(|l| r.lane == l))
+                .map(|r| {
+                    json!({
+                        "opportunity": r,
+                        "disposition": state.dispositions.get(&r.opportunity),
+                    })
+                })
+                .collect();
+            env.data = Some(json!({
+                "schema": "fquarry.forecast-due.v1",
+                "roster_id": state.roster.roster_id,
+                "roster_digest": state.roster_digest,
+                "journal_head": store.head().head_digest,
+                "lane_filter": lane_filter,
+                "due_count": rows.len(),
+                "opportunities": rows,
+            }));
+            return Ok(env);
+        }
+
+        let (roster, digest) = load_roster_only(tape_path)?;
         env.synthetic = roster.synthetic;
         let rows: Vec<&fquarry_ledger::forecast_registry::OpportunityRow> = roster
             .rows
@@ -246,7 +281,8 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
         return Ok(env);
     }
 
-    // Without --tape-dir, return the registered public monitor lanes + GATE-FCST-03 status.
+    // Without --tape-dir, return the registered public monitor lanes + GATE-FCST-03 status
+    // (remedy target of FQUARRY-REF-308).
     let dot = register_gate_fcst_03_dot_monitor(0).map_err(|e| QueryError {
         code: e.code(),
         exit: e.exit_code(),
@@ -280,14 +316,33 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
         .options
         .get("opportunity")
         .ok_or_else(|| usage("forecast show requires --opportunity ID"))?;
-    let tape_dir = command.options.get("tape-dir").map(Path::new);
+    let Some(dir) = command.options.get("tape-dir") else {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "cannot inspect frozen opportunity `{opp}` without --tape-dir DIR (fail closed; never echo unverified opportunity IDs)"
+                ),
+                "RL-AGG-01",
+            ),
+            WorldRef::Reality,
+            false,
+        ));
+    };
+
+    let tape_path = Path::new(dir);
+    let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
     let mut env = crate::base(&command.path);
     env.world = WorldRef::Reality;
 
-    if let Some(dir) = tape_dir {
-        let (roster, digest) = load_roster_only(dir)?;
-        env.synthetic = roster.synthetic;
-        let Some(row) = roster.row_by_id(opp) else {
+    if ForecastTapeStore::exists_at(&store_dir) {
+        let store = match ForecastTapeStore::open_existing(&store_dir) {
+            Ok(s) => s,
+            Err(e) => return Ok(render_registry_error(command, e, WorldRef::Reality, false)),
+        };
+        let state = store.state();
+        env.synthetic = state.roster.synthetic;
+        let Some(row) = state.roster.row_by_id(opp) else {
             return Ok(render_registry_error(
                 command,
                 ForecastRegistryError::chronology_or_roster(
@@ -295,23 +350,40 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
                     "RL-AGG-01",
                 ),
                 WorldRef::Reality,
-                roster.synthetic,
+                state.roster.synthetic,
             ));
         };
         env.data = Some(json!({
             "schema": "fquarry.forecast-show.v1",
-            "roster_digest": digest,
+            "roster_digest": state.roster_digest,
+            "journal_head": store.head().head_digest,
             "opportunity": row,
+            "registration": state.registrations.get(opp),
+            "disposition": state.dispositions.get(opp),
+            "receipt": state.receipts.get(opp),
             "witness_editable_by_agent": false,
             "outcome_editable_by_agent": false,
         }));
         return Ok(env);
     }
 
+    let (roster, digest) = load_roster_only(tape_path)?;
+    env.synthetic = roster.synthetic;
+    let Some(row) = roster.row_by_id(opp) else {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::chronology_or_roster(
+                format!("opportunity `{opp}` not found in frozen roster"),
+                "RL-AGG-01",
+            ),
+            WorldRef::Reality,
+            roster.synthetic,
+        ));
+    };
     env.data = Some(json!({
         "schema": "fquarry.forecast-show.v1",
-        "opportunity": opp,
-        "status": "PassTapeDirToInspectFrozenRow",
+        "roster_digest": digest,
+        "opportunity": row,
         "witness_editable_by_agent": false,
         "outcome_editable_by_agent": false,
     }));
@@ -324,101 +396,131 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         .get("opportunity")
         .ok_or_else(|| usage("forecast register requires --opportunity ID"))?;
     let baseline = command.options.get("baseline").map(String::as_str);
-    let witness_cfg = command.options.get("witness-config").map(Path::new);
 
-    if let Some(dir) = command.options.get("tape-dir") {
-        let imported = match load_tape_from_dir(Path::new(dir), witness_cfg, baseline) {
-            Ok((imp, _)) => imp,
-            Err(Ok(reg_err)) => {
-                return Ok(render_registry_error(command, reg_err, WorldRef::Reality, false));
-            }
-            Err(Err(qerr)) => return Err(qerr),
-        };
-        let mut env = crate::base(&command.path);
-        env.world = WorldRef::Reality;
-        env.synthetic = imported.roster.synthetic;
+    let Some(dir) = command.options.get("tape-dir") else {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::unwitnessed_or_late(
+                format!(
+                    "cannot register `{opp}` without an independently witnessed BD-048 --tape-dir and external --witness-config (OPEN-FCST-1)"
+                ),
+                "RL-AGG-01",
+            ),
+            WorldRef::Reality,
+            false,
+        ));
+    };
 
-        let Some(reg) = imported.registrations.get(opp) else {
+    let trust = match resolve_external_trust(command, "RL-AGG-01") {
+        Ok(t) => t,
+        Err(err) => {
+            return Ok(render_registry_error(
+                command,
+                err,
+                WorldRef::Reality,
+                false,
+            ));
+        }
+    };
+
+    let store = match import_or_verify_bd048_store(Path::new(dir), &trust) {
+        Ok(s) => s,
+        Err(Ok(reg_err)) => {
+            return Ok(render_registry_error(
+                command,
+                reg_err,
+                WorldRef::Reality,
+                false,
+            ));
+        }
+        Err(Err(qerr)) => return Err(qerr),
+    };
+    let state = store.state();
+    let mut env = crate::base(&command.path);
+    env.world = WorldRef::Reality;
+    env.synthetic = state.roster.synthetic;
+
+    let Some(reg) = state.registrations.get(opp) else {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::unwitnessed_or_late(
+                format!("no independently witnessed commitment found for `{opp}`"),
+                "RL-AGG-01",
+            ),
+            WorldRef::Reality,
+            state.roster.synthetic,
+        ));
+    };
+    let row = state.roster.row_by_id(opp).expect("validated row");
+
+    // Scope --baseline conflict check strictly to the requested `--opportunity` (never globally).
+    if let Some(offered_base) = baseline
+        && (offered_base != row.scoring_baseline.baseline_id || offered_base != reg.baseline)
+    {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::baseline_conflict(
+                format!(
+                    "scoring baseline `{offered_base}` conflicts with frozen baseline `{}` for `{opp}`",
+                    row.scoring_baseline.baseline_id
+                ),
+                opp,
+            ),
+            WorldRef::Reality,
+            state.roster.synthetic,
+        ));
+    }
+
+    if let Some(dist_path) = command.options.get("dist") {
+        let dist_bytes = fs::read(dist_path)
+            .map_err(|e| io_err(format!("unable to read --dist `{dist_path}`: {e}")))?;
+        let actual_digest =
+            fquarry_wire::WireDigest::parse_hex(blake3::hash(&dist_bytes).to_hex().as_str())
+                .expect("valid blake3");
+        if actual_digest != reg.distribution {
             return Ok(render_registry_error(
                 command,
                 ForecastRegistryError::unwitnessed_or_late(
-                    format!("no independently witnessed commitment found for `{opp}`"),
-                    "RL-AGG-01",
+                    format!(
+                        "distribution stream digest {actual_digest} does not match committed {}",
+                        reg.distribution
+                    ),
+                    &reg.lane,
                 ),
                 WorldRef::Reality,
-                imported.roster.synthetic,
+                state.roster.synthetic,
             ));
-        };
-        if let Some(dist_path) = command.options.get("dist") {
-            let dist_bytes = fs::read(dist_path)
-                .map_err(|e| io_err(format!("unable to read --dist `{dist_path}`: {e}")))?;
-            let actual_digest =
-                fquarry_wire::WireDigest::parse_hex(blake3::hash(&dist_bytes).to_hex().as_str())
-                    .expect("valid blake3");
-            if actual_digest != reg.distribution {
-                return Ok(render_registry_error(
-                    command,
-                    ForecastRegistryError::unwitnessed_or_late(
-                        format!(
-                            "distribution stream digest {actual_digest} does not match committed {}",
-                            reg.distribution
-                        ),
-                        &reg.lane,
-                    ),
-                    WorldRef::Reality,
-                    imported.roster.synthetic,
-                ));
-            }
         }
-        let row = imported.roster.row_by_id(opp).expect("validated row");
-        env.data = Some(json!({
-            "schema": "fquarry.forecast-register.v1",
-            "opportunity": reg.opportunity,
-            "lane": reg.lane,
-            "frozen_commitment_digest": reg.commitment,
-            "roster_digest": imported.roster_digest,
-            "effective_cutoff_ns": row.intake_deadline_ns,
-            "witness_id": reg.witness,
-            "witness_upper_bound_ns": reg.witness_upper_bound_ns,
-            "evidence_cut": reg.inputs,
-            "baseline": reg.baseline,
-            "witness_disposition": "VerifiedIndependentWitness",
-            "cas_refs": {
-                "commitment": reg.cas_commitment_ref,
-                "distribution": reg.cas_distribution_ref,
-                "baseline": reg.cas_baseline_ref,
-                "inputs": reg.cas_inputs_ref,
-                "witness": reg.cas_witness_ref,
-            },
-        }));
-        return Ok(env);
     }
 
-    // Standalone commitment check if --dist points to a raw ForecastCommitment JSON without witness -> REF-308.
-    if let Some(dist_path) = command.options.get("dist") {
-        let bytes = fs::read(dist_path)
-            .map_err(|e| io_err(format!("unable to read --dist `{dist_path}`: {e}")))?;
-        if let Ok((c, _, _)) = decode_commitment_strict(&bytes) {
-            let _: ForecastCommitment = c;
-        }
-    }
-    Ok(render_registry_error(
-        command,
-        ForecastRegistryError::unwitnessed_or_late(
-            format!("cannot register `{opp}` without an independently witnessed --tape-dir and trust root (OPEN-FCST-1)"),
-            "RL-AGG-01",
-        ),
-        WorldRef::Reality,
-        false,
-    ))
+    env.data = Some(json!({
+        "schema": "fquarry.forecast-register.v1",
+        "opportunity": reg.opportunity,
+        "lane": reg.lane,
+        "frozen_commitment_digest": reg.commitment,
+        "roster_digest": state.roster_digest,
+        "journal_head": store.head().head_digest,
+        "journal_seq": store.head().seq,
+        "effective_cutoff_ns": row.intake_deadline_ns,
+        "witness_id": reg.witness,
+        "witness_upper_bound_ns": reg.witness_upper_bound_ns,
+        "evidence_cut": reg.inputs,
+        "baseline": reg.baseline,
+        "witness_disposition": "VerifiedIndependentWitness",
+        "cas_refs": {
+            "commitment": reg.cas_commitment_ref,
+            "distribution": reg.cas_distribution_ref,
+            "baseline": reg.cas_baseline_ref,
+            "inputs": reg.cas_inputs_ref,
+            "witness": reg.cas_witness_ref,
+        },
+    }));
+    Ok(env)
 }
 
 fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let lane = command
-        .options
-        .get("lane")
-        .map(String::as_str)
-        .unwrap_or("RL-AGG-01");
+    let req_lane = command.options.get("lane").map(String::as_str);
+    let err_lane = req_lane.unwrap_or("RL-AGG-01");
     let tape_dir = command
         .options
         .get("tape-dir")
@@ -427,55 +529,114 @@ fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError
         .options
         .get("snapshot-file")
         .ok_or_else(|| usage("forecast resolve requires --snapshot-file FILE"))?;
-    let witness_cfg = command.options.get("witness-config").map(Path::new);
 
-    let (mut imported, _) = match load_tape_from_dir(Path::new(tape_dir), witness_cfg, None) {
-        Ok(res) => res,
+    let trust = match resolve_external_trust(command, err_lane) {
+        Ok(t) => t,
+        Err(err) => {
+            return Ok(render_registry_error(
+                command,
+                err,
+                WorldRef::Reality,
+                false,
+            ));
+        }
+    };
+
+    let mut store = match import_or_verify_bd048_store(Path::new(tape_dir), &trust) {
+        Ok(s) => s,
         Err(Ok(reg_err)) => {
-            return Ok(render_registry_error(command, reg_err, WorldRef::Reality, false));
+            return Ok(render_registry_error(
+                command,
+                reg_err,
+                WorldRef::Reality,
+                false,
+            ));
         }
         Err(Err(qerr)) => return Err(qerr),
     };
 
-    let snap_raw = fs::read(snap_file)
+    let snap_path = Path::new(snap_file);
+    let snap_raw = fs::read(snap_path)
         .map_err(|e| io_err(format!("unable to read snapshot `{snap_file}`: {e}")))?;
     let snap_jcs = canonicalize_jcs(&snap_raw, TAPE_BUDGET).map_err(|e| QueryError {
         code: "FQUARRY-REF-491",
         exit: 8,
         message: e.message,
     })?;
-    let (snapshot, _): (MirrorSnapshotOutcome, _) =
-        from_strict_json(&snap_jcs, TAPE_BUDGET).map_err(|e| QueryError {
+    let (snapshot, _): (MirrorSnapshotOutcome, _) = from_strict_json(&snap_jcs, TAPE_BUDGET)
+        .map_err(|e| QueryError {
             code: "FQUARRY-REF-491",
             exit: 8,
             message: e.message,
         })?;
-    if let Some(expected_snap) = command.options.get("snapshot")
-        && snapshot.artifact_digest.as_str() != expected_snap
+
+    // Enforce CLI `--lane` matches snapshot lane when provided.
+    if let Some(lane_opt) = req_lane
+        && snapshot.lane != lane_opt
     {
         return Ok(render_registry_error(
             command,
             ForecastRegistryError::chronology_or_roster(
                 format!(
-                    "--snapshot digest `{expected_snap}` does not match snapshot artifact {}",
-                    snapshot.artifact_digest
+                    "--lane `{lane_opt}` disagrees with snapshot lane `{}` for `{}`",
+                    snapshot.lane, snapshot.opportunity
                 ),
-                lane,
+                lane_opt,
             ),
             WorldRef::Reality,
-            imported.roster.synthetic,
+            store.state().roster.synthetic,
         ));
     }
 
-    match resolve_against_snapshot(&mut imported, &snapshot) {
+    // Load & hash actual archived snapshot artifact bytes (never echo JSON digest alone!).
+    let (_artifact_path, artifact_bytes) = match load_snapshot_artifact_bytes(
+        snap_path,
+        snapshot.artifact_digest.as_str(),
+        err_lane,
+    ) {
+        Ok(v) => v,
+        Err(err) => {
+            if err.exit_code() == 5 {
+                return Err(io_err(err.message().to_owned()));
+            }
+            return Ok(render_registry_error(
+                command,
+                err,
+                WorldRef::Reality,
+                store.state().roster.synthetic,
+            ));
+        }
+    };
+    let actual_artifact_hex = blake3::hash(&artifact_bytes).to_hex().to_string();
+    if let Some(expected_snap) = command.options.get("snapshot")
+        && (actual_artifact_hex != *expected_snap
+            || snapshot.artifact_digest.as_str() != expected_snap)
+    {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "--snapshot digest `{expected_snap}` does not match archived artifact bytes {actual_artifact_hex} (declared {})",
+                    snapshot.artifact_digest
+                ),
+                err_lane,
+            ),
+            WorldRef::Reality,
+            store.state().roster.synthetic,
+        ));
+    }
+
+    match store.resolve_against_snapshot(&snapshot, &artifact_bytes, &trust, false) {
         Ok(receipt) => {
             let mut env = crate::base(&command.path);
             env.world = WorldRef::Reality;
-            env.synthetic = imported.roster.synthetic;
+            env.synthetic = store.state().roster.synthetic;
             env.data = Some(json!({
                 "schema": "fquarry.forecast-resolve.v1",
-                "roster_digest": imported.roster_digest,
-                "evidence_cut": imported.evidence_cut,
+                "roster_digest": store.state().roster_digest,
+                "evidence_cut": store.state().evidence_cut,
+                "journal_head": store.head().head_digest,
+                "journal_seq": store.head().seq,
                 "receipt": receipt,
             }));
             Ok(env)
@@ -484,107 +645,374 @@ fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError
             command,
             err,
             WorldRef::Reality,
-            imported.roster.synthetic,
+            store.state().roster.synthetic,
         )),
     }
 }
 
 fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let lane = command
-        .options
-        .get("lane")
-        .map(String::as_str)
-        .unwrap_or("RL-AGG-04");
-    let author = command.options.get("author").map(String::as_str);
+    let lane_opt = command.options.get("lane").map(String::as_str);
+    let effective_lane = lane_opt.unwrap_or("RL-AGG-04");
+    let author_opt = command.options.get("author").map(String::as_str);
+    let require_promoted = command.flags.contains("require-promoted");
 
-    let dot = register_gate_fcst_03_dot_monitor(0).map_err(|e| QueryError {
-        code: e.code(),
-        exit: e.exit_code(),
-        message: e.message().to_owned(),
-    })?;
+    if let Some(dir) = command.options.get("tape-dir") {
+        let tape_path = Path::new(dir);
+        if !tape_path.is_dir() {
+            return Err(io_err(format!(
+                "forecast tape directory `{}` does not exist",
+                tape_path.display()
+            )));
+        }
+        let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
+        let store = if ForecastTapeStore::exists_at(&store_dir) {
+            match ForecastTapeStore::open_existing(&store_dir) {
+                Ok(s) => s,
+                Err(e) => return Ok(render_registry_error(command, e, WorldRef::Reality, false)),
+            }
+        } else {
+            let trust = match resolve_external_trust(command, effective_lane) {
+                Ok(t) => t,
+                Err(err) => {
+                    return Ok(render_registry_error(
+                        command,
+                        err,
+                        WorldRef::Reality,
+                        false,
+                    ));
+                }
+            };
+            match import_or_verify_bd048_store(tape_path, &trust) {
+                Ok(s) => s,
+                Err(Ok(reg_err)) => {
+                    return Ok(render_registry_error(
+                        command,
+                        reg_err,
+                        WorldRef::Reality,
+                        false,
+                    ));
+                }
+                Err(Err(qerr)) => return Err(qerr),
+            }
+        };
 
-    // If caller requests promoted skill claim before target information (341 effective items),
-    // refuse with FQUARRY-REF-223 (exit 4) -> `fquarry forecast lanes --show-power`.
-    if command.flags.contains("require-promoted")
-        && let Err(err) = dot.evaluate_promotion_eligibility(true)
-    {
-        return Ok(render_registry_error(command, err, WorldRef::Reality, false));
+        let state = store.state();
+        let matching_regs: Vec<_> = state
+            .registrations
+            .values()
+            .filter(|r| {
+                lane_opt.is_none_or(|l| r.lane == l) && author_opt.is_none_or(|a| r.author == a)
+            })
+            .collect();
+        let matching_receipts: Vec<_> = matching_regs
+            .iter()
+            .filter_map(|r| state.receipts.get(&r.opportunity))
+            .collect();
+
+        let scored_receipts: Vec<_> = matching_receipts
+            .iter()
+            .copied()
+            .filter(|rcpt| rcpt.scored && rcpt.closure == OpportunityDisposition::Resolved)
+            .collect();
+        let unresolved_count = matching_receipts
+            .iter()
+            .filter(|rcpt| rcpt.closure == OpportunityDisposition::Unresolved)
+            .count();
+        let pending_count = matching_regs
+            .iter()
+            .filter(|r| {
+                matches!(
+                    state.dispositions.get(&r.opportunity),
+                    Some(OpportunityDisposition::Pending) | None
+                )
+            })
+            .count();
+
+        let sum_abs_forecast: u128 = scored_receipts
+            .iter()
+            .filter_map(|r| r.abs_error_forecast_scaled)
+            .sum();
+        let sum_abs_baseline: u128 = scored_receipts
+            .iter()
+            .filter_map(|r| r.abs_error_baseline_scaled)
+            .sum();
+        let net_mae_improvement_scaled: i128 =
+            (sum_abs_baseline as i128) - (sum_abs_forecast as i128);
+
+        // Witness-verified iff at least one verified original-capture registration exists in scope.
+        let witness_verified = state.is_original_capture && !matching_regs.is_empty();
+
+        // Count audited effective RL-AGG-04 items directly from persisted scored receipts.
+        let rl04_scored_items: u64 = state
+            .registrations
+            .values()
+            .filter(|r| r.lane == "RL-AGG-04" && author_opt.is_none_or(|a| r.author == a))
+            .filter_map(|r| state.receipts.get(&r.opportunity))
+            .filter(|rcpt| rcpt.scored && rcpt.closure == OpportunityDisposition::Resolved)
+            .count() as u64;
+
+        let dot_monitor = if effective_lane == "RL-AGG-04" {
+            let dot =
+                register_gate_fcst_03_dot_monitor(rl04_scored_items).map_err(|e| QueryError {
+                    code: e.code(),
+                    exit: e.exit_code(),
+                    message: e.message().to_owned(),
+                })?;
+            if require_promoted
+                && let Err(err) = dot.evaluate_promotion_eligibility(witness_verified)
+            {
+                return Ok(render_registry_error(
+                    command,
+                    err,
+                    WorldRef::Reality,
+                    state.roster.synthetic,
+                ));
+            }
+            Some(dot)
+        } else {
+            if require_promoted {
+                let err = if !witness_verified {
+                    ForecastRegistryError::unwitnessed_or_late(
+                        format!(
+                            "missing verified independent witness registrations for `{effective_lane}`"
+                        ),
+                        effective_lane,
+                    )
+                } else {
+                    ForecastRegistryError::promotion_or_coverage_missing(format!(
+                        "lane `{effective_lane}` power/dependence qualification stays Pending (OPEN-FCST-2)"
+                    ))
+                };
+                return Ok(render_registry_error(
+                    command,
+                    err,
+                    WorldRef::Reality,
+                    state.roster.synthetic,
+                ));
+            }
+            None
+        };
+
+        let mut env = crate::base(&command.path);
+        env.world = WorldRef::Reality;
+        env.synthetic = state.roster.synthetic;
+        env.data = Some(json!({
+            "schema": "fquarry.forecast-score.v1",
+            "lane": effective_lane,
+            "author": author_opt,
+            "roster_digest": state.roster_digest,
+            "journal_head": store.head().head_digest,
+            "witness_verified": witness_verified,
+            "registered_count": matching_regs.len(),
+            "resolved_count": matching_receipts.len(),
+            "scored_count": scored_receipts.len(),
+            "unresolved_count": unresolved_count,
+            "pending_count": pending_count,
+            "sum_abs_error_forecast_scaled": sum_abs_forecast.to_string(),
+            "sum_abs_error_baseline_scaled": sum_abs_baseline.to_string(),
+            "net_mae_improvement_scaled": net_mae_improvement_scaled.to_string(),
+            "claim_ceiling": "PublicMonitorLaneOnly",
+            "operating_skill_claim": false,
+            "dot_monitor": dot_monitor,
+        }));
+        return Ok(env);
     }
+
+    // Without --tape-dir: no witnessed tape is loaded, so promotion MUST fail closed (`308` if
+    // unwitnessed per KILL-FCST-1); non-promoted queries on RL-AGG-04 report the registered
+    // monitor spec with `witness_verified: false` and `audited_effective_items: 0`.
+    if require_promoted {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::unwitnessed_or_late(
+                format!(
+                    "missing verified witnessed --tape-dir blocks `{effective_lane}` prospective promotion immediately (KILL-FCST-1)"
+                ),
+                effective_lane,
+            ),
+            WorldRef::Reality,
+            false,
+        ));
+    }
+
+    let dot_monitor = if effective_lane == "RL-AGG-04" {
+        Some(
+            register_gate_fcst_03_dot_monitor(0).map_err(|e| QueryError {
+                code: e.code(),
+                exit: e.exit_code(),
+                message: e.message().to_owned(),
+            })?,
+        )
+    } else {
+        None
+    };
 
     let mut env = crate::base(&command.path);
     env.world = WorldRef::Reality;
     env.data = Some(json!({
         "schema": "fquarry.forecast-score.v1",
-        "lane": lane,
-        "author": author,
+        "lane": effective_lane,
+        "author": author_opt,
+        "witness_verified": false,
+        "registered_count": 0,
+        "resolved_count": 0,
+        "scored_count": 0,
         "claim_ceiling": "PublicMonitorLaneOnly",
         "operating_skill_claim": false,
-        "dot_monitor": dot,
+        "dot_monitor": dot_monitor,
     }));
     Ok(env)
 }
 
 fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     let lane_filter = command.options.get("lane").map(String::as_str);
+    let err_lane = lane_filter.unwrap_or("RL-AGG-01");
     let show_vintages = command.flags.contains("show-vintages");
-    let witness_cfg = command.options.get("witness-config").map(Path::new);
 
-    if let Some(dir) = command.options.get("tape-dir") {
-        let (imported, _) = match load_tape_from_dir(Path::new(dir), witness_cfg, None) {
-            Ok(res) => res,
-            Err(Ok(reg_err)) => {
-                return Ok(render_registry_error(command, reg_err, WorldRef::Reality, false));
+    let Some(dir) = command.options.get("tape-dir") else {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::chronology_or_roster(
+                "forecast audit requires --tape-dir DIR to verify persisted roster coverage and vintages",
+                err_lane,
+            ),
+            WorldRef::Reality,
+            false,
+        ));
+    };
+
+    let tape_path = Path::new(dir);
+    let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
+    let store = if ForecastTapeStore::exists_at(&store_dir) {
+        // If caller also supplied an external trust config, verify on-disk BD-048 tape matches
+        // the committed journal; otherwise verify the persisted append-only journal & CAS directly.
+        let has_trust = command.options.contains_key("witness-config")
+            || std::env::var(WITNESS_CONFIG_ENV_VAR)
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+        if has_trust {
+            let trust = match resolve_external_trust(command, err_lane) {
+                Ok(t) => t,
+                Err(err) => {
+                    return Ok(render_registry_error(
+                        command,
+                        err,
+                        WorldRef::Reality,
+                        false,
+                    ));
+                }
+            };
+            match import_or_verify_bd048_store(tape_path, &trust) {
+                Ok(s) => s,
+                Err(Ok(reg_err)) => {
+                    return Ok(render_registry_error(
+                        command,
+                        reg_err,
+                        WorldRef::Reality,
+                        false,
+                    ));
+                }
+                Err(Err(qerr)) => return Err(qerr),
             }
-            Err(Err(qerr)) => return Err(qerr),
-        };
-        let audit = match audit_roster_coverage(&imported, false) {
-            Ok(a) => a,
+        } else {
+            match ForecastTapeStore::open_existing(&store_dir) {
+                Ok(s) => s,
+                Err(err) => {
+                    return Ok(render_registry_error(
+                        command,
+                        err,
+                        WorldRef::Reality,
+                        false,
+                    ));
+                }
+            }
+        }
+    } else {
+        let trust = match resolve_external_trust(command, err_lane) {
+            Ok(t) => t,
             Err(err) => {
                 return Ok(render_registry_error(
                     command,
                     err,
                     WorldRef::Reality,
-                    imported.roster.synthetic,
+                    false,
                 ));
             }
         };
-        let vintages: Vec<Value> = imported
-            .roster
-            .rows
-            .iter()
-            .filter(|r| lane_filter.is_none_or(|l| r.lane == l))
-            .map(|r| {
-                json!({
-                    "opportunity": r.opportunity,
-                    "lane": r.lane,
-                    "target_vintage": r.outcome_vintage,
-                    "disposition": imported.dispositions.get(&r.opportunity),
-                    "intake_deadline_ns": r.intake_deadline_ns,
-                    "earliest_disclosure_lower_bound_ns": r.earliest_disclosure_lower_bound_ns,
-                })
-            })
-            .collect();
-        let mut env = crate::base(&command.path);
-        env.world = WorldRef::Reality;
-        env.synthetic = imported.roster.synthetic;
-        env.data = Some(json!({
-            "schema": "fquarry.forecast-audit.v1",
-            "roster_digest": imported.roster_digest,
-            "evidence_cut": imported.evidence_cut,
-            "coverage": audit,
-            "show_vintages": show_vintages,
-            "vintages": if show_vintages { Value::Array(vintages) } else { Value::Null },
-        }));
-        return Ok(env);
+        match import_or_verify_bd048_store(tape_path, &trust) {
+            Ok(s) => s,
+            Err(Ok(reg_err)) => {
+                return Ok(render_registry_error(
+                    command,
+                    reg_err,
+                    WorldRef::Reality,
+                    false,
+                ));
+            }
+            Err(Err(qerr)) => return Err(qerr),
+        }
+    };
+
+    let state = store.state();
+    let audit = match audit_roster_coverage(state, lane_filter, false) {
+        Ok(a) => a,
+        Err(err) => {
+            return Ok(render_registry_error(
+                command,
+                err,
+                WorldRef::Reality,
+                state.roster.synthetic,
+            ));
+        }
+    };
+    // Refuse N4 pre-capture omissions immediately on audit (`FQUARRY-REF-222`, exit 8).
+    if !audit.omitted_due_opportunities.is_empty() {
+        return Ok(render_registry_error(
+            command,
+            ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "pre-capture omission (N4): due roster rows absent from dispositions: {}",
+                    audit.omitted_due_opportunities.join(", ")
+                ),
+                err_lane,
+            ),
+            WorldRef::Reality,
+            state.roster.synthetic,
+        ));
     }
+
+    let vintages: Vec<Value> = state
+        .roster
+        .rows
+        .iter()
+        .filter(|r| lane_filter.is_none_or(|l| r.lane == l))
+        .map(|r| {
+            json!({
+                "opportunity": r.opportunity,
+                "lane": r.lane,
+                "target_vintage": r.outcome_vintage,
+                "disposition": state.dispositions.get(&r.opportunity),
+                "receipt": state.receipts.get(&r.opportunity),
+                "intake_deadline_ns": r.intake_deadline_ns,
+                "earliest_disclosure_lower_bound_ns": r.earliest_disclosure_lower_bound_ns,
+            })
+        })
+        .collect();
 
     let mut env = crate::base(&command.path);
     env.world = WorldRef::Reality;
+    env.synthetic = state.roster.synthetic;
     env.data = Some(json!({
         "schema": "fquarry.forecast-audit.v1",
+        "roster_digest": state.roster_digest,
+        "evidence_cut": state.evidence_cut,
+        "journal_head": store.head().head_digest,
+        "journal_seq": store.head().seq,
+        "is_original_capture": state.is_original_capture,
         "lane_filter": lane_filter,
+        "coverage": audit,
         "show_vintages": show_vintages,
-        "note": "pass --tape-dir DIR to audit roster coverage and vintages on an imported tape",
+        "vintages": if show_vintages { Value::Array(vintages) } else { Value::Null },
     }));
     Ok(env)
 }

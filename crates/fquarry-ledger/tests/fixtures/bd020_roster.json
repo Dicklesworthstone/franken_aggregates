@@ -41,6 +41,11 @@
       "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
       "step": "verify-bundle",
       "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["commitment_digest", "evidence_cut_id", "inputs_digest", "receipt_id", "roster_digest", "witness_id"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
     }
   ]
 }

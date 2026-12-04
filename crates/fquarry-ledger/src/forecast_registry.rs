@@ -1,5 +1,7 @@
-//! Forecast registry, Day-1 exact-byte tape import, chronology resolver, GATE-FCST-03 DOT
-//! monitor, and shared inferential-accounting types (BD-020, WP-09, plan §11.4–§11.7).
+#![forbid(unsafe_code)]
+//! Forecast registry, BD-048 Day-1 exact-byte tape import, persisted append-only
+//! hash-chained tape store, chronology resolver, GATE-FCST-03 DOT monitor, and
+//! shared inferential-accounting types (BD-020, WP-09, plan §11.4–§11.7).
 //!
 //! Single canonical owner for:
 //! - §11.4 forecast types (`LaneSpec`, `OpportunityRoster`, `ForecastCommitment`,
@@ -7,33 +9,58 @@
 //!   `ForecastInvestigation`, `ClaimFamilyId`, `ClaimFamilySpec`, `SelectionCalibrationSupport`).
 //! - §11.7 alarm & monitor specs (`NullScope`, `NullFamilySpec`, `AlarmEventSpec`, `EProcessSpec`).
 //! - Exact-binomial null-gate cutoff helper `exact_binomial_cutoff` (`α_j = 1 / [20 * j * (j+1)]`).
-//! - Exact-byte import of BD-048 Day-1 forecast tapes into [`CasStore`] with commitment
-//!   recomputation, stream length/digest verification, Ed25519 witness verification, and
-//!   dual time-inequality checks (`G-FCST-1`, `G-FCST-2`, `ADR-DATA-07`).
+//! - Exact-byte import of BD-048 Day-1 forecast tapes into [`CasStore`] + append-only
+//!   hash-chained [`ForecastTapeStore`], enforcing:
+//!   - zero post-outcome forgery (scores decoded strictly from committed CAS streams,
+//!     conservative `min` disclosure bound, verified snapshot artifact bytes & publication witness);
+//!   - explicit external witness trust-root config only (never loaded from inside untrusted
+//!     tape directories; never deriving `allow_synthetic` from untrusted roster fields);
+//!   - atomic pre-validation before any CAS or journal write, plus full hash-chain & CAS
+//!     verification on every reopen and immutable closed dispositions;
+//!   - `INV-FCST-2` evidenced coverage audit (original-capture check, no bare `Resolved`),
+//!     `INV-FCST-4` idempotent/conflict-detecting `ClaimFamilyRegistry`, and `GATE-FCST-03`
+//!     DOT monitor (`RL-AGG-04`, `KILL-FCST-1`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::num::NonZeroU64;
+use std::path::{Component, Path, PathBuf};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::{ExactRatio, PosixNanos};
+use fquarry_wire::exact::{ExactRatio, MAX_SAFE_JSON_INT, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use fquarry_wire::{WireDigest, WireError};
 use serde::{Deserialize, Serialize};
 
-use crate::cas::{CasStore, ExchangeExpectation, ExchangeRef};
+use crate::cas::{CasStore, ExchangeExpectation, ExchangeRef, StoreLimits};
 
 pub const FORECAST_LANES_SCHEMA: &str = "fquarry.forecast_lanes.v1";
 pub const FORECAST_ROSTER_SCHEMA: &str = "fquarry.forecast_roster.v1";
 pub const FORECAST_COMMITMENT_SCHEMA: &str = "fquarry.forecast_commitment.v1";
+pub const FORECAST_TAPE_HEADER_SCHEMA: &str = "fquarry.day1_forecast_tape.v1";
 pub const INTAKE_WITNESS_SCHEMA: &str = "fquarry.forecast_intake_witness.v1";
 pub const INTAKE_WITNESS_SIGNING_DOMAIN_TAG: &str = "fquarry.forecast.intake_witness.sig.v1";
 pub const COMMITMENT_SIGNING_PURPOSE: &str = "forecast_intake_witness";
+pub const PUBLICATION_WITNESS_SCHEMA: &str = "fquarry.forecast_publication_witness.v1";
+pub const PUBLICATION_WITNESS_SIGNING_DOMAIN_TAG: &str =
+    "fquarry.forecast.publication_witness.sig.v1";
+pub const PUBLICATION_SIGNING_PURPOSE: &str = "forecast_publication_witness";
+pub const FORECAST_TAPE_FRAME_SCHEMA: &str = "fquarry.forecast_tape_frame.v1";
+pub const FORECAST_TAPE_HEAD_SCHEMA: &str = "fquarry.forecast_tape_head.v1";
 pub const CODEC_VERSION: &str = "rfc8785-jcs-v1";
+pub const DIGEST_ALGORITHM: &str = "blake3-256";
 pub const WITNESS_SIGNATURE_ALGORITHM_ED25519: &str = "ed25519";
 pub const WITNESS_KEY_PREFIX_ED25519: &str = "ed25519:";
+pub const WITNESS_CONFIG_ENV_VAR: &str = "FQUARRY_FORECAST_WITNESS_CONFIG";
+
+/// Embedded canonical bytes of `registries/forecast_lanes.toml` for exact `lanes_file_digest` checks.
+pub const CANONICAL_FORECAST_LANES_TOML: &str =
+    include_str!("../../../registries/forecast_lanes.toml");
+
 pub const EXPECTED_LANE_IDS: [&str; 5] = [
     "RL-AGG-01",
     "RL-AGG-02",
@@ -42,16 +69,20 @@ pub const EXPECTED_LANE_IDS: [&str; 5] = [
     "RL-AGG-05",
 ];
 
-/// Refusal codes from §11.6.
+/// Refusal codes from §11.6 and foundation I/O (§13.6).
 pub const FQUARRY_REF_221: &str = "FQUARRY-REF-221";
 pub const FQUARRY_REF_222: &str = "FQUARRY-REF-222";
 pub const FQUARRY_REF_223: &str = "FQUARRY-REF-223";
+pub const FQUARRY_REF_235: &str = "FQUARRY-REF-235";
 pub const FQUARRY_REF_308: &str = "FQUARRY-REF-308";
 pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
 
-/// Bounded JSON decode budget for forecast manifests, witnesses, and snapshots.
+/// Bounded JSON decode budget for forecast manifests, witnesses, frames, and snapshots.
 pub const FORECAST_BUDGET: DecodeBudget =
     DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
+
+/// Maximum number of frames replayed in one forecast tape journal.
+const MAX_TAPE_JOURNAL_FRAMES: usize = 16_384;
 
 /// Forbidden preimage fields that must stay outside `ForecastCommitment` (§11.4).
 pub const FORBIDDEN_PREIMAGE_FIELDS: &[&str] = &[
@@ -69,6 +100,11 @@ pub const FORBIDDEN_PREIMAGE_FIELDS: &[&str] = &[
     "journal_head",
     "signature",
 ];
+
+/// Canonical BLAKE3-256 digest of `registries/forecast_lanes.toml`.
+pub fn canonical_forecast_lanes_digest() -> WireDigest {
+    digest_blake3(CANONICAL_FORECAST_LANES_TOML.as_bytes())
+}
 
 // ---------------------------------------------------------------------------
 // Typed error with exact §11.6 refusal code, exit code, and remedy next action
@@ -130,6 +166,15 @@ impl ForecastRegistryError {
         }
     }
 
+    pub fn io(msg: impl Into<String>) -> Self {
+        Self {
+            code: FQUARRY_REF_235,
+            exit_code: 5,
+            message: msg.into().into_boxed_str(),
+            next_action: "fquarry doctor --json".into(),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         self.code
     }
@@ -174,6 +219,207 @@ impl From<crate::CasError> for ForecastRegistryError {
 fn digest_blake3(bytes: &[u8]) -> WireDigest {
     WireDigest::parse_hex(blake3::hash(bytes).to_hex().as_str())
         .expect("BLAKE3 emits canonical 64-hex digest")
+}
+
+/// Reject path-traversal, empty, or unsafe characters in `OpportunityId` values (BD-048 parity).
+pub fn validate_safe_opportunity_id(opp: &str, lane: &str) -> Result<(), ForecastRegistryError> {
+    if opp.is_empty()
+        || opp == "."
+        || opp == ".."
+        || !opp
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "invalid opportunity id `{opp}`: only [A-Za-z0-9._-] permitted (no path separators or traversal)"
+            ),
+            lane,
+        ));
+    }
+    Ok(())
+}
+
+/// Reject absolute paths, parent-dir (`..`) traversal, or backslashes in tape-relative paths.
+pub fn validate_safe_tape_rel_path<'a>(
+    rel: &'a str,
+    lane: &str,
+) -> Result<&'a Path, ForecastRegistryError> {
+    if rel.is_empty() || rel.contains('\\') {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!("invalid tape relative path `{rel}`"),
+            lane,
+        ));
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!("tape path `{rel}` must be relative"),
+            lane,
+        ));
+    }
+    for comp in p.components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("tape path `{rel}` contains forbidden path component"),
+                lane,
+            ));
+        }
+    }
+    Ok(p)
+}
+
+/// Parse a canonical base-10 signed integer string (`"0"` or optional `"-"` + `[1-9][0-9]*`).
+pub fn parse_canonical_i128_str(s: &str, field: &str) -> Result<i128, ForecastRegistryError> {
+    if s.is_empty() {
+        return Err(ForecastRegistryError::wire(format!(
+            "empty canonical integer string for `{field}`"
+        )));
+    }
+    if s == "0" {
+        return Ok(0);
+    }
+    let bytes = s.as_bytes();
+    let digits = if bytes[0] == b'-' { &bytes[1..] } else { bytes };
+    if digits.is_empty() || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(ForecastRegistryError::wire(format!(
+            "non-canonical integer string `{s}` for `{field}`"
+        )));
+    }
+    s.parse::<i128>()
+        .map_err(|_| ForecastRegistryError::wire(format!("i128 overflow in `{field}`: `{s}`")))
+}
+
+/// Parse a canonical base-10 `u128` string (rejecting signs, whitespace, or leading zeros).
+pub fn parse_canonical_u128_str(s: &str, field: &str) -> Result<u128, ForecastRegistryError> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ForecastRegistryError::wire(format!(
+            "invalid canonical u128 string for `{field}`: `{s}`"
+        )));
+    }
+    if s.len() > 1 && s.starts_with('0') {
+        return Err(ForecastRegistryError::wire(format!(
+            "non-canonical leading zero in `{field}`: `{s}`"
+        )));
+    }
+    s.parse::<u128>()
+        .map_err(|_| ForecastRegistryError::wire(format!("u128 overflow in `{field}`: `{s}`")))
+}
+
+mod opt_i128_str {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<i128>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(n) => s.serialize_some(&n.to_string()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i128>, D::Error> {
+        let opt = Option::<String>::deserialize(d)?;
+        match opt {
+            None => Ok(None),
+            Some(raw) => super::parse_canonical_i128_str(&raw, "i128_str")
+                .map(Some)
+                .map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+mod opt_u128_str {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<u128>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(n) => s.serialize_some(&n.to_string()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
+        let opt = Option::<String>::deserialize(d)?;
+        match opt {
+            None => Ok(None),
+            Some(raw) => super::parse_canonical_u128_str(&raw, "u128_str")
+                .map(Some)
+                .map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+/// Decode a committed scaled forecast or baseline value from pinned CAS bytes.
+///
+/// Expected canonical JSON object: `{"median_scaled": "<canonical base-10 i128>"}`
+/// (with optional extra metadata fields disallowed? Only strict JSON with `"median_scaled"`).
+pub fn decode_committed_scaled_value(
+    bytes: &[u8],
+    role: StreamRole,
+    lane: &str,
+) -> Result<i128, ForecastRegistryError> {
+    let jcs = canonicalize_jcs(bytes, FORECAST_BUDGET)?;
+    let val: serde_json::Value = serde_json::from_slice(&jcs).map_err(|e| {
+        ForecastRegistryError::chronology_or_roster(
+            format!("invalid JSON in committed {role:?} stream: {e}"),
+            lane,
+        )
+    })?;
+    let obj = val.as_object().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            format!("committed {role:?} stream must be a JSON object"),
+            lane,
+        )
+    })?;
+    let raw_scaled = obj.get("median_scaled").ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            format!("committed {role:?} stream missing required `median_scaled` field"),
+            lane,
+        )
+    })?;
+    let s = raw_scaled.as_str().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            format!(
+                "committed {role:?} `median_scaled` must be a canonical base-10 integer string"
+            ),
+            lane,
+        )
+    })?;
+    parse_canonical_i128_str(s, "median_scaled")
+}
+
+/// Decode an archived snapshot's actual scaled outcome from raw verified artifact bytes.
+///
+/// Expected strict JSON object carrying `"actual_value_scaled": "<canonical base-10 i128>"`.
+pub fn decode_archived_actual_scaled(
+    bytes: &[u8],
+    lane: &str,
+) -> Result<i128, ForecastRegistryError> {
+    let jcs = canonicalize_jcs(bytes, FORECAST_BUDGET)?;
+    let val: serde_json::Value = serde_json::from_slice(&jcs).map_err(|e| {
+        ForecastRegistryError::chronology_or_roster(
+            format!("invalid JSON in archived snapshot artifact: {e}"),
+            lane,
+        )
+    })?;
+    let obj = val.as_object().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "archived snapshot artifact must be a JSON object",
+            lane,
+        )
+    })?;
+    let raw_scaled = obj.get("actual_value_scaled").ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "archived snapshot artifact missing `actual_value_scaled`",
+            lane,
+        )
+    })?;
+    let s = raw_scaled.as_str().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "archived snapshot `actual_value_scaled` must be a canonical base-10 integer string",
+            lane,
+        )
+    })?;
+    parse_canonical_i128_str(s, "actual_value_scaled")
 }
 
 // ---------------------------------------------------------------------------
@@ -240,15 +486,23 @@ pub struct SpendEntry {
     pub disposition: InferentialDisposition,
 }
 
-/// Monotone registry enforcing `SpendEntry::family` registration and exact `α_j` accounting.
-#[derive(Clone, Debug, Default)]
+/// Monotone registry enforcing `INV-FCST-4` (`G-CLAIM-FAMILY-1`):
+/// - refuses unregistered [`ClaimFamilyId`] (`FQUARRY-REF-222`, exit 8);
+/// - exact retry under an existing `request` ID with identical `canonical_request` returns
+///   the committed admission idempotently without consuming another index;
+/// - changing `canonical_request` under an existing `request` ID conflicts (`FQUARRY-REF-221`, exit 6);
+/// - fresh requests advance strictly monotonically with exact `α_j = 1 / [20 * j * (j + 1)]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimFamilyRegistry {
     families: BTreeMap<ClaimFamilyId, ClaimFamilySpec>,
     spends: BTreeMap<ClaimFamilyId, Vec<SpendEntry>>,
 }
 
 impl ClaimFamilyRegistry {
-    pub fn register_family(&mut self, spec: ClaimFamilySpec) -> Result<WireDigest, ForecastRegistryError> {
+    pub fn register_family(
+        &mut self,
+        spec: ClaimFamilySpec,
+    ) -> Result<WireDigest, ForecastRegistryError> {
         if self.families.contains_key(&spec.id) {
             return Err(ForecastRegistryError::baseline_conflict(
                 format!("claim family `{}` already registered", spec.id.as_str()),
@@ -260,9 +514,17 @@ impl ClaimFamilyRegistry {
         Ok(d)
     }
 
-    /// Record a [`SpendEntry`], refusing any unregistered [`ClaimFamilyId`] (`FQUARRY-REF-222`,
-    /// exit 8) and verifying exact monotone indexing & exact `α_j = 1 / [20 * j * (j + 1)]`.
-    pub fn record_spend(&mut self, entry: SpendEntry) -> Result<(), ForecastRegistryError> {
+    pub fn family(&self, id: &ClaimFamilyId) -> Option<&ClaimFamilySpec> {
+        self.families.get(id)
+    }
+
+    /// Record a [`SpendEntry`] or idempotently return an existing committed admission (`INV-FCST-4`).
+    ///
+    /// Returns `(committed_entry, was_new_admission)`.
+    pub fn record_spend(
+        &mut self,
+        entry: SpendEntry,
+    ) -> Result<(SpendEntry, bool), ForecastRegistryError> {
         if !self.families.contains_key(&entry.family) {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!(
@@ -271,6 +533,38 @@ impl ClaimFamilyRegistry {
                 ),
                 "RL-AGG-04",
             ));
+        }
+        if entry.request.trim().is_empty() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "SpendEntry.request must be non-empty",
+                "RL-AGG-04",
+            ));
+        }
+        let log = self.spends.entry(entry.family.clone()).or_default();
+        if let Some(existing) = log.iter().find(|e| e.request == entry.request) {
+            if existing.canonical_request != entry.canonical_request {
+                return Err(ForecastRegistryError::baseline_conflict(
+                    format!(
+                        "SpendEntry payload conflict for request `{}` in family `{}`: committed {} != offered {}",
+                        entry.request,
+                        entry.family.as_str(),
+                        existing.canonical_request,
+                        entry.canonical_request
+                    ),
+                    &entry.request,
+                ));
+            }
+            if entry.alpha != existing.alpha {
+                return Err(ForecastRegistryError::baseline_conflict(
+                    format!(
+                        "SpendEntry alpha conflict on retry of `{}`: committed {} != offered {}",
+                        entry.request, existing.alpha, entry.alpha
+                    ),
+                    &entry.request,
+                ));
+            }
+            // Exact retry returns the originally committed admission without spending another look.
+            return Ok((existing.clone(), false));
         }
         let expected_alpha = alpha_for_index(entry.index)?;
         if entry.alpha != expected_alpha {
@@ -282,7 +576,6 @@ impl ClaimFamilyRegistry {
                 "RL-AGG-04",
             ));
         }
-        let log = self.spends.entry(entry.family.clone()).or_default();
         let next_idx = (log.len() as u64) + 1;
         if entry.index.get() != next_idx {
             return Err(ForecastRegistryError::chronology_or_roster(
@@ -295,8 +588,8 @@ impl ClaimFamilyRegistry {
                 "RL-AGG-04",
             ));
         }
-        log.push(entry);
-        Ok(())
+        log.push(entry.clone());
+        Ok((entry, true))
     }
 
     pub fn spends_for(&self, family: &ClaimFamilyId) -> &[SpendEntry] {
@@ -472,7 +765,7 @@ pub fn alpha_for_index(j: NonZeroU64) -> Result<ExactRatio, ForecastRegistryErro
     Ok(ExactRatio::reduced(1, den)?)
 }
 
-/// Exact lower-tail binomial cumulative probability `P(Bin(n, p) <= k)` computed via
+/// Lower-tail binomial cumulative probability `P(Bin(n, p) <= k)` computed via
 /// log-space PMF recurrence with Kahan compensated summation.
 pub fn binomial_cdf(n: u64, p_bad: ExactRatio, k: u64) -> Result<f64, ForecastRegistryError> {
     if p_bad.num() <= 0 || p_bad.num() as u128 >= p_bad.den() {
@@ -560,7 +853,7 @@ pub fn exact_binomial_cutoff(
 
 /// GATE-FCST-03 DOT effective observations `n_eff(T) = T * m / [1 + (m - 1) * rho]` (§11.7).
 pub fn dot_effective_observations(months: u64, items_per_month: u64, icc_rho: f64) -> f64 {
-    if months == 0 || items_per_month == 0 {
+    if months == 0 || items_per_month == 0 || !(0.0..=1.0).contains(&icc_rho) {
         return 0.0;
     }
     let t = months as f64;
@@ -571,6 +864,9 @@ pub fn dot_effective_observations(months: u64, items_per_month: u64, icc_rho: f6
 /// Minimum monthly items required to achieve `target_eff` effective observations over `months`
 /// at within-month ICC `icc_rho` (`ceil(341 * 0.95 / (24 - 341 * 0.05)) = 47`).
 pub fn dot_min_monthly_items(target_eff: f64, months: u64, icc_rho: f64) -> Option<u64> {
+    if !(0.0..=1.0).contains(&icc_rho) {
+        return None;
+    }
     let denom = (months as f64) - target_eff * icc_rho;
     if denom <= 0.0 {
         return None;
@@ -660,7 +956,12 @@ pub struct OpportunityRoster {
 }
 
 impl OpportunityRoster {
-    pub fn validate(&self) -> Result<(), ForecastRegistryError> {
+    /// Validate every ADR-FCST-01 requirement, including exact `lanes_file_digest` when provided
+    /// and all 12 required non-empty row fields + safe opportunity IDs (BD-048 parity).
+    pub fn validate(
+        &self,
+        expected_lanes_digest: Option<&WireDigest>,
+    ) -> Result<(), ForecastRegistryError> {
         if self.schema != FORECAST_ROSTER_SCHEMA {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!(
@@ -676,6 +977,17 @@ impl OpportunityRoster {
                 "RL-AGG-01",
             ));
         }
+        if let Some(expected) = expected_lanes_digest
+            && &self.lanes_file_digest != expected
+        {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "roster lanes_file_digest {} does not match canonical forecast_lanes.toml digest {}",
+                    self.lanes_file_digest, expected
+                ),
+                "RL-AGG-01",
+            ));
+        }
         if self.rows.is_empty() {
             return Err(ForecastRegistryError::chronology_or_roster(
                 "opportunity roster must be nonempty (GATE-FCST-01)",
@@ -684,17 +996,52 @@ impl OpportunityRoster {
         }
         let mut seen = BTreeSet::new();
         for row in &self.rows {
+            if !EXPECTED_LANE_IDS.contains(&row.lane.as_str()) {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("unregistered lane `{}` in roster", row.lane),
+                    "RL-AGG-01",
+                ));
+            }
+            validate_safe_opportunity_id(&row.opportunity, &row.lane)?;
             if !seen.insert(row.opportunity.as_str()) {
                 return Err(ForecastRegistryError::chronology_or_roster(
                     format!("duplicate opportunity `{}` in roster", row.opportunity),
                     &row.lane,
                 ));
             }
-            if !EXPECTED_LANE_IDS.contains(&row.lane.as_str()) {
-                return Err(ForecastRegistryError::chronology_or_roster(
-                    format!("unregistered lane `{}` in roster", row.lane),
-                    "RL-AGG-01",
-                ));
+            let required: [(&str, &str); 12] = [
+                ("publisher", &row.publisher),
+                ("series", &row.series),
+                ("period", &row.period),
+                ("support", &row.support),
+                ("publisher_unit", &row.publisher_unit),
+                ("outcome_vintage", &row.outcome_vintage),
+                ("coverage", &row.coverage),
+                ("missingness_policy", &row.missingness_policy),
+                (
+                    "scoring_baseline.baseline_id",
+                    &row.scoring_baseline.baseline_id,
+                ),
+                (
+                    "scoring_baseline.scoring_rule",
+                    &row.scoring_baseline.scoring_rule,
+                ),
+                (
+                    "scoring_baseline.description",
+                    &row.scoring_baseline.description,
+                ),
+                ("resolver", &row.resolver),
+            ];
+            for (field, val) in required {
+                if val.trim().is_empty() {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "opportunity `{}` missing required ADR-FCST-01 field `{field}`",
+                            row.opportunity
+                        ),
+                        &row.lane,
+                    ));
+                }
             }
         }
         Ok(())
@@ -704,8 +1051,11 @@ impl OpportunityRoster {
         self.rows.iter().find(|r| r.opportunity == opportunity)
     }
 
-    pub fn canonical_bytes_and_digest(&self) -> Result<(Vec<u8>, WireDigest), ForecastRegistryError> {
-        self.validate()?;
+    pub fn canonical_bytes_and_digest(
+        &self,
+        expected_lanes_digest: Option<&WireDigest>,
+    ) -> Result<(Vec<u8>, WireDigest), ForecastRegistryError> {
+        self.validate(expected_lanes_digest)?;
         let bytes = to_jcs_bytes(self, FORECAST_BUDGET)?;
         let d = digest_blake3(&bytes);
         Ok((bytes, d))
@@ -737,7 +1087,12 @@ impl ByteManifestDigest {
         }
     }
 
-    pub fn verify_bytes(&self, expected_role: StreamRole, bytes: &[u8], lane: &str) -> Result<(), ForecastRegistryError> {
+    pub fn verify_bytes(
+        &self,
+        expected_role: StreamRole,
+        bytes: &[u8],
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
         if self.role != expected_role {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!(
@@ -792,6 +1147,46 @@ impl ExternalAvailabilityBound {
         }
         Ok(())
     }
+
+    /// Enforce that both input availability bounds are defensible against `witness_upper`:
+    /// - `lower_bound_ns` (if present) must satisfy `lower <= witness_upper`;
+    /// - `upper_bound_ns` MUST be present (`OPEN-FCST-1`) and satisfy `upper <= witness_upper`.
+    pub fn verify_precedes_witness(
+        &self,
+        witness_upper: PosixNanos,
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
+        self.validate(lane)?;
+        if let Some(lo) = self.lower_bound_ns
+            && lo.as_nanos() > witness_upper.as_nanos()
+        {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "future ancestor (N7): input known_at lower {} > witness upper {}",
+                    lo.as_nanos(),
+                    witness_upper.as_nanos()
+                ),
+                lane,
+            ));
+        }
+        let hi = self.upper_bound_ns.ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "missing input known_at.upper_bound_ns cannot satisfy prospective chronology (N7 / OPEN-FCST-1)",
+                lane,
+            )
+        })?;
+        if hi.as_nanos() > witness_upper.as_nanos() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "future ancestor (N7): input known_at upper {} > witness upper {}",
+                    hi.as_nanos(),
+                    witness_upper.as_nanos()
+                ),
+                lane,
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Verbatim §11.4 / BD-048 canonical pre-witness `ForecastCommitment`.
@@ -818,20 +1213,80 @@ pub struct ForecastCommitment {
 }
 
 impl ForecastCommitment {
-    pub fn canonical_bytes_and_digest(&self) -> Result<(Vec<u8>, WireDigest), ForecastRegistryError> {
-        if self.schema != FORECAST_COMMITMENT_SCHEMA {
-            return Err(ForecastRegistryError::chronology_or_roster(
-                format!("unexpected commitment schema `{}`", self.schema),
-                &self.lane,
-            ));
-        }
+    /// Enforce all intrinsic commitment invariants matching BD-048 (`forecast_day1.rs:1279-1341`).
+    pub fn validate_intrinsic(&self) -> Result<(), ForecastRegistryError> {
         if !EXPECTED_LANE_IDS.contains(&self.lane.as_str()) {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!("unregistered lane `{}`", self.lane),
                 "RL-AGG-01",
             ));
         }
+        if self.schema != FORECAST_COMMITMENT_SCHEMA {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("unexpected commitment schema `{}`", self.schema),
+                &self.lane,
+            ));
+        }
+        validate_safe_opportunity_id(&self.opportunity, &self.lane)?;
+        let non_empty: [(&str, &str); 6] = [
+            ("author", &self.author),
+            ("segment", &self.segment),
+            ("unit", &self.unit),
+            ("target_vintage", &self.target_vintage),
+            ("resolver", &self.resolver),
+            ("lane", &self.lane),
+        ];
+        for (field, val) in non_empty {
+            if val.trim().is_empty() {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("commitment `{field}` must be non-empty"),
+                    &self.lane,
+                ));
+            }
+        }
+        if self.baseline.trim().is_empty() {
+            return Err(ForecastRegistryError::baseline_conflict(
+                "commitment `baseline` must be non-empty",
+                &self.opportunity,
+            ));
+        }
+        if self.distribution_manifest.role != StreamRole::Distribution {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "distribution_manifest must have role `distribution`",
+                &self.lane,
+            ));
+        }
+        if self.baseline_manifest.role != StreamRole::Baseline {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "baseline_manifest must have role `baseline`",
+                &self.lane,
+            ));
+        }
+        if self.input_manifest.role != StreamRole::AsOfInputs {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "input_manifest must have role `as_of_inputs`",
+                &self.lane,
+            ));
+        }
+        for m in [
+            &self.distribution_manifest,
+            &self.baseline_manifest,
+            &self.input_manifest,
+        ] {
+            if m.byte_len > MAX_SAFE_JSON_INT as u64 {
+                return Err(ForecastRegistryError::wire(
+                    "manifest byte_len exceeds safe JSON integer range",
+                ));
+            }
+        }
         self.known_at.validate(&self.lane)?;
+        Ok(())
+    }
+
+    pub fn canonical_bytes_and_digest(
+        &self,
+    ) -> Result<(Vec<u8>, WireDigest), ForecastRegistryError> {
+        self.validate_intrinsic()?;
         let bytes = to_jcs_bytes(self, FORECAST_BUDGET)?;
         let d = digest_blake3(&bytes);
         Ok((bytes, d))
@@ -843,8 +1298,11 @@ impl ForecastCommitment {
         baseline_bytes: &[u8],
         input_bytes: &[u8],
     ) -> Result<(), ForecastRegistryError> {
-        self.distribution_manifest
-            .verify_bytes(StreamRole::Distribution, distribution_bytes, &self.lane)?;
+        self.distribution_manifest.verify_bytes(
+            StreamRole::Distribution,
+            distribution_bytes,
+            &self.lane,
+        )?;
         self.baseline_manifest
             .verify_bytes(StreamRole::Baseline, baseline_bytes, &self.lane)?;
         self.input_manifest
@@ -891,6 +1349,10 @@ fn find_forbidden_field(v: &serde_json::Value) -> Option<&str> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Witness trust root, intake witness, and publication witness (OPEN-FCST-1)
+// ---------------------------------------------------------------------------
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeProofSource {
@@ -912,6 +1374,90 @@ pub struct WitnessTrustConfig {
     pub witness_principal: String,
     pub verification_endpoint_or_key: String,
     pub synthetic_fixture_only: bool,
+}
+
+impl WitnessTrustConfig {
+    /// Enforce non-empty trust-root identity fields, synthetic-mode policy, and valid
+    /// non-weak Ed25519 key in live mode (matching BD-048 `forecast_day1.rs:1625-1644`).
+    pub fn validate(&self, allow_synthetic: bool, lane: &str) -> Result<(), ForecastRegistryError> {
+        if self.trust_root_id.trim().is_empty()
+            || self.witness_principal.trim().is_empty()
+            || self.verification_endpoint_or_key.trim().is_empty()
+        {
+            return Err(ForecastRegistryError::unwitnessed_or_late(
+                "witness trust configuration has empty required fields (OPEN-FCST-1)",
+                lane,
+            ));
+        }
+        if self.synthetic_fixture_only && !allow_synthetic {
+            return Err(ForecastRegistryError::unwitnessed_or_late(
+                "synthetic fixture trust root cannot verify a live capture (OPEN-FCST-1)",
+                lane,
+            ));
+        }
+        if !self.synthetic_fixture_only {
+            parse_ed25519_key(&self.verification_endpoint_or_key, lane)?;
+        }
+        Ok(())
+    }
+}
+
+/// Load owner-provisioned witness trust configuration ONLY from an explicit `--witness-config`
+/// path or `FQUARRY_FORECAST_WITNESS_CONFIG` env var (`OPEN-FCST-1`).
+///
+/// Never reads a `trust_root.json` inside an untrusted tape directory. Fails closed with
+/// `FQUARRY-REF-308` (exit 8) when absent, unreadable, symlinked, or malformed.
+pub fn load_external_witness_trust_config(
+    cli_path: Option<&Path>,
+    env_path: Option<&str>,
+    allow_synthetic: bool,
+    lane: &str,
+) -> Result<WitnessTrustConfig, ForecastRegistryError> {
+    let resolved: PathBuf = match (cli_path, env_path) {
+        (Some(p), _) => p.to_path_buf(),
+        (None, Some(e)) if !e.trim().is_empty() => PathBuf::from(e),
+        _ => {
+            return Err(ForecastRegistryError::unwitnessed_or_late(
+                format!(
+                    "independent witness trust root not configured (pass --witness-config or set {WITNESS_CONFIG_ENV_VAR}; never read from tape directory; OPEN-FCST-1)"
+                ),
+                lane,
+            ));
+        }
+    };
+    let meta = fs::symlink_metadata(&resolved).map_err(|e| {
+        ForecastRegistryError::unwitnessed_or_late(
+            format!(
+                "independent witness trust root `{}` unavailable ({e}) (OPEN-FCST-1)",
+                resolved.display()
+            ),
+            lane,
+        )
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(ForecastRegistryError::unwitnessed_or_late(
+            format!(
+                "independent witness trust root `{}` must be a regular non-symlink file",
+                resolved.display()
+            ),
+            lane,
+        ));
+    }
+    let raw = fs::read(&resolved).map_err(|e| {
+        ForecastRegistryError::unwitnessed_or_late(
+            format!(
+                "unable to read witness trust root `{}`: {e}",
+                resolved.display()
+            ),
+            lane,
+        )
+    })?;
+    let jcs = canonicalize_jcs(&raw, FORECAST_BUDGET)
+        .map_err(|e| ForecastRegistryError::unwitnessed_or_late(e.message, lane))?;
+    let (trust, _): (WitnessTrustConfig, _) = from_strict_json(&jcs, FORECAST_BUDGET)
+        .map_err(|e| ForecastRegistryError::unwitnessed_or_late(e.message, lane))?;
+    trust.validate(allow_synthetic, lane)?;
+    Ok(trust)
 }
 
 /// Externally supplied intake witness record kept strictly outside `ForecastCommitment`.
@@ -983,9 +1529,10 @@ impl IntakeWitnessRecord {
         allow_synthetic: bool,
         lane: &str,
     ) -> Result<(), ForecastRegistryError> {
-        if trust.synthetic_fixture_only && !allow_synthetic {
+        trust.validate(allow_synthetic, lane)?;
+        if self.witness_id.trim().is_empty() {
             return Err(ForecastRegistryError::unwitnessed_or_late(
-                "synthetic fixture trust root cannot verify a live capture",
+                "witness_id must be non-empty",
                 lane,
             ));
         }
@@ -1032,29 +1579,182 @@ impl IntakeWitnessRecord {
                     lane,
                 )
             })?;
-            if sig_meta.algorithm != WITNESS_SIGNATURE_ALGORITHM_ED25519 {
-                return Err(ForecastRegistryError::unwitnessed_or_late(
-                    format!("unsupported witness signature algorithm `{}`", sig_meta.algorithm),
-                    lane,
-                ));
-            }
-            let sig_bytes = decode_hex_array::<64>(&sig_meta.signature_hex).ok_or_else(|| {
-                ForecastRegistryError::unwitnessed_or_late(
-                    "witness signature_hex must be 128 lowercase hex chars",
-                    lane,
-                )
-            })?;
-            let sig = Signature::from_bytes(&sig_bytes);
-            let preimage = self.signing_preimage()?;
-            vk.verify_strict(&preimage, &sig).map_err(|_| {
-                ForecastRegistryError::unwitnessed_or_late(
-                    "Ed25519 witness signature verification failed",
-                    lane,
-                )
-            })?;
+            verify_ed25519_signature(&vk, &self.signing_preimage()?, sig_meta, lane)?;
         }
         Ok(())
     }
+}
+
+/// Independently signed publication witness binding an archived outcome artifact, its edition,
+/// and its defensible earliest-disclosure lower bound (`ADR-FCST-02`, `ADR-DATA-07`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationWitnessRecord {
+    pub witness_id: String,
+    pub witness_principal: String,
+    pub trust_root_id: String,
+    pub artifact_digest: WireDigest,
+    pub edition: String,
+    pub purpose: String,
+    pub time_proof_source: TimeProofSource,
+    pub earliest_disclosure_lower_bound_ns: Option<PosixNanos>,
+    pub proof_digest: WireDigest,
+    pub signature: Option<WitnessSignature>,
+}
+
+impl PublicationWitnessRecord {
+    pub fn signing_preimage(&self) -> Result<Vec<u8>, ForecastRegistryError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            witness_id: &'a str,
+            witness_principal: &'a str,
+            trust_root_id: &'a str,
+            artifact_digest: &'a WireDigest,
+            edition: &'a str,
+            purpose: &'a str,
+            time_proof_source: TimeProofSource,
+            earliest_disclosure_lower_bound_ns: Option<PosixNanos>,
+            proof_digest: &'a WireDigest,
+        }
+        #[derive(Serialize)]
+        struct Payload<'a> {
+            codec: &'static str,
+            schema: &'static str,
+            purpose: &'static str,
+            body: Body<'a>,
+        }
+        let payload = Payload {
+            codec: CODEC_VERSION,
+            schema: PUBLICATION_WITNESS_SCHEMA,
+            purpose: PUBLICATION_SIGNING_PURPOSE,
+            body: Body {
+                witness_id: &self.witness_id,
+                witness_principal: &self.witness_principal,
+                trust_root_id: &self.trust_root_id,
+                artifact_digest: &self.artifact_digest,
+                edition: &self.edition,
+                purpose: &self.purpose,
+                time_proof_source: self.time_proof_source,
+                earliest_disclosure_lower_bound_ns: self.earliest_disclosure_lower_bound_ns,
+                proof_digest: &self.proof_digest,
+            },
+        };
+        let jcs = to_jcs_bytes(&payload, FORECAST_BUDGET)?;
+        let tag = PUBLICATION_WITNESS_SIGNING_DOMAIN_TAG.as_bytes();
+        let mut out = Vec::with_capacity(8 + tag.len() + jcs.len());
+        out.extend_from_slice(&(tag.len() as u64).to_be_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&jcs);
+        Ok(out)
+    }
+
+    pub fn verify_against_trust_root(
+        &self,
+        trust: &WitnessTrustConfig,
+        snapshot: &MirrorSnapshotOutcome,
+        allow_synthetic: bool,
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
+        trust.validate(allow_synthetic, lane)?;
+        if self.witness_id.trim().is_empty() || self.witness_id != snapshot.publication_witness_id {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "publication witness_id is empty or disagrees with snapshot publication_witness_id",
+                lane,
+            ));
+        }
+        if self.trust_root_id != trust.trust_root_id
+            || self.witness_principal != trust.witness_principal
+        {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "publication witness principal or trust_root_id does not match trust root",
+                lane,
+            ));
+        }
+        if self.purpose != PUBLICATION_SIGNING_PURPOSE {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("unexpected publication witness purpose `{}`", self.purpose),
+                lane,
+            ));
+        }
+        if self.time_proof_source != TimeProofSource::IndependentWitness {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "publication witness cannot rely on host-clock timestamp (ADR-FCST-02 / E136)",
+                lane,
+            ));
+        }
+        if self.artifact_digest != snapshot.artifact_digest {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "publication witness artifact_digest {} != archived artifact {}",
+                    self.artifact_digest, snapshot.artifact_digest
+                ),
+                lane,
+            ));
+        }
+        if self.edition != snapshot.edition {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "publication witness edition `{}` != snapshot edition `{}`",
+                    self.edition, snapshot.edition
+                ),
+                lane,
+            ));
+        }
+        if self.earliest_disclosure_lower_bound_ns != snapshot.earliest_disclosure_lower_bound_ns {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "publication witness earliest_disclosure_lower_bound_ns disagrees with snapshot",
+                lane,
+            ));
+        }
+        if !trust.synthetic_fixture_only {
+            let vk = parse_ed25519_key(&trust.verification_endpoint_or_key, lane)?;
+            let sig_meta = self.signature.as_ref().ok_or_else(|| {
+                ForecastRegistryError::chronology_or_roster(
+                    "live publication witness record is missing Ed25519 signature",
+                    lane,
+                )
+            })?;
+            verify_ed25519_signature(&vk, &self.signing_preimage()?, sig_meta, lane).map_err(
+                |e| {
+                    ForecastRegistryError::chronology_or_roster(
+                        format!("publication witness signature invalid: {}", e.message()),
+                        lane,
+                    )
+                },
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn verify_ed25519_signature(
+    vk: &VerifyingKey,
+    preimage: &[u8],
+    sig_meta: &WitnessSignature,
+    lane: &str,
+) -> Result<(), ForecastRegistryError> {
+    if sig_meta.algorithm != WITNESS_SIGNATURE_ALGORITHM_ED25519 {
+        return Err(ForecastRegistryError::unwitnessed_or_late(
+            format!(
+                "unsupported witness signature algorithm `{}`",
+                sig_meta.algorithm
+            ),
+            lane,
+        ));
+    }
+    let sig_bytes = decode_hex_array::<64>(&sig_meta.signature_hex).ok_or_else(|| {
+        ForecastRegistryError::unwitnessed_or_late(
+            "witness signature_hex must be 128 lowercase hex chars",
+            lane,
+        )
+    })?;
+    let sig = Signature::from_bytes(&sig_bytes);
+    vk.verify_strict(preimage, &sig).map_err(|_| {
+        ForecastRegistryError::unwitnessed_or_late(
+            "Ed25519 witness signature verification failed",
+            lane,
+        )
+    })
 }
 
 fn parse_ed25519_key(s: &str, lane: &str) -> Result<VerifyingKey, ForecastRegistryError> {
@@ -1104,33 +1804,9 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Complete imported registration binding `EvidenceCutId` at the import head (§11.4 verbatim).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ForecastRegistration {
-    pub id: String,
-    pub opportunity: String,
-    pub author: String,
-    pub lane: String,
-    pub segment: String,
-    pub lead_class: LeadClass,
-    pub unit: String,
-    pub target_vintage: String,
-    pub model: WireDigest,
-    pub distribution: WireDigest,
-    pub baseline: String,
-    pub inputs: EvidenceCutId,
-    pub resolver: String,
-    pub commitment: WireDigest,
-    pub witness: String,
-    pub witness_upper_bound_ns: PosixNanos,
-    pub known_at: ExternalAvailabilityBound,
-    pub cas_commitment_ref: WireDigest,
-    pub cas_distribution_ref: WireDigest,
-    pub cas_baseline_ref: WireDigest,
-    pub cas_inputs_ref: WireDigest,
-    pub cas_witness_ref: WireDigest,
-}
+// ---------------------------------------------------------------------------
+// BD-048 Day-1 tape header & evidenced source disposition records
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1162,7 +1838,173 @@ impl OpportunityDisposition {
     }
 }
 
+/// Evidenced source disposition for a non-committed row (wire-compatible with BD-048).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowDispositionRecord {
+    pub opportunity: String,
+    pub kind: OpportunityDisposition,
+    pub evidence_summary: String,
+    pub evidence_digest: Option<WireDigest>,
+    pub refusal_code: Option<String>,
+}
+
+impl RowDispositionRecord {
+    /// Validate an explicit tape disposition record.
+    ///
+    /// Bare `Resolved` is unconditionally refused here: `Resolved` may ONLY be minted by
+    /// `resolve_against_snapshot` with a verified [`ResolutionReceipt`].
+    pub fn validate(&self, lane: &str) -> Result<(), ForecastRegistryError> {
+        validate_safe_opportunity_id(&self.opportunity, lane)?;
+        if self.evidence_summary.trim().is_empty() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "disposition for `{}` must carry non-empty evidence_summary",
+                    self.opportunity
+                ),
+                lane,
+            ));
+        }
+        if self.kind == OpportunityDisposition::Resolved {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "explicit disposition for `{}` cannot claim `resolved` without a verified ResolutionReceipt (INV-FCST-2)",
+                    self.opportunity
+                ),
+                lane,
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TapeTrustStatus {
+    OwnerWitnessProvisioned,
+    RetrospectiveOnlyOwnerWitnessAbsent,
+    SyntheticFixtureOnly,
+}
+
+impl TapeTrustStatus {
+    pub fn for_roster(roster_synthetic: bool, witness_config: Option<&WitnessTrustConfig>) -> Self {
+        match (roster_synthetic, witness_config) {
+            (true, _) => Self::SyntheticFixtureOnly,
+            (false, Some(cfg)) if !cfg.synthetic_fixture_only => Self::OwnerWitnessProvisioned,
+            (false, _) => Self::RetrospectiveOnlyOwnerWitnessAbsent,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TapeEntryIndex {
+    pub opportunity: String,
+    pub kind: String,
+    pub manifest_path: String,
+    pub manifest_digest: WireDigest,
+    pub witness_path: Option<String>,
+    pub witness_digest: Option<WireDigest>,
+    pub distribution_path: Option<String>,
+    pub baseline_path: Option<String>,
+    pub input_path: Option<String>,
+}
+
+/// Wire-compatible BD-048 `tape_header.json` (`xtask::forecast_day1::Day1TapeHeader`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Day1TapeHeader {
+    pub schema: String,
+    pub codec_version: String,
+    pub digest_algorithm: String,
+    pub lanes_file_digest: WireDigest,
+    pub roster_digest: WireDigest,
+    pub synthetic: bool,
+    pub trust_status: TapeTrustStatus,
+    pub due_rows: u64,
+    pub committed_rows: u64,
+    pub disposition_rows: u64,
+    pub open_rows: u64,
+    pub entries: Vec<TapeEntryIndex>,
+}
+
+impl Day1TapeHeader {
+    pub fn validate(
+        &self,
+        expected_lanes_digest: &WireDigest,
+    ) -> Result<(), ForecastRegistryError> {
+        if self.schema != FORECAST_TAPE_HEADER_SCHEMA {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("unexpected tape header schema `{}`", self.schema),
+                "RL-AGG-01",
+            ));
+        }
+        if self.codec_version != CODEC_VERSION {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "unexpected codec_version `{}`, expected `{CODEC_VERSION}`",
+                    self.codec_version
+                ),
+                "RL-AGG-01",
+            ));
+        }
+        if self.digest_algorithm != DIGEST_ALGORITHM {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "unexpected digest_algorithm `{}`, expected `{DIGEST_ALGORITHM}`",
+                    self.digest_algorithm
+                ),
+                "RL-AGG-01",
+            ));
+        }
+        if &self.lanes_file_digest != expected_lanes_digest {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "tape header lanes_file_digest {} != canonical forecast_lanes.toml digest {}",
+                    self.lanes_file_digest, expected_lanes_digest
+                ),
+                "RL-AGG-01",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Complete imported registration binding `EvidenceCutId` at the import head (§11.4 verbatim).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastRegistration {
+    pub id: String,
+    pub opportunity: String,
+    pub author: String,
+    pub lane: String,
+    pub segment: String,
+    pub lead_class: LeadClass,
+    pub unit: String,
+    pub target_vintage: String,
+    pub model: WireDigest,
+    pub distribution: WireDigest,
+    pub baseline: String,
+    pub baseline_digest: WireDigest,
+    pub inputs: EvidenceCutId,
+    pub resolver: String,
+    pub commitment: WireDigest,
+    pub witness: String,
+    pub witness_upper_bound_ns: PosixNanos,
+    pub valid_at: PosixNanos,
+    pub known_at: ExternalAvailabilityBound,
+    pub cas_commitment_ref: WireDigest,
+    pub cas_distribution_ref: WireDigest,
+    pub cas_baseline_ref: WireDigest,
+    pub cas_inputs_ref: WireDigest,
+    pub cas_witness_ref: WireDigest,
+}
+
 /// Verbatim §11.4 `ResolutionReceipt` retaining the actual edition and exact score metadata.
+///
+/// `forecast_value_scaled` and `baseline_value_scaled` are ALWAYS decoded from the committed
+/// CAS distribution and baseline streams (`reg.cas_distribution_ref`, `reg.cas_baseline_ref`),
+/// never from caller-supplied snapshot fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolutionReceipt {
@@ -1173,10 +2015,15 @@ pub struct ResolutionReceipt {
     pub publication: String,
     pub closure: OpportunityDisposition,
     pub scored: bool,
+    #[serde(default, with = "opt_i128_str")]
     pub forecast_value_scaled: Option<i128>,
+    #[serde(default, with = "opt_i128_str")]
     pub baseline_value_scaled: Option<i128>,
+    #[serde(default, with = "opt_i128_str")]
     pub actual_value_scaled: Option<i128>,
+    #[serde(default, with = "opt_u128_str")]
     pub abs_error_forecast_scaled: Option<u128>,
+    #[serde(default, with = "opt_u128_str")]
     pub abs_error_baseline_scaled: Option<u128>,
 }
 
@@ -1195,11 +2042,11 @@ pub struct ForecastInvestigation {
 }
 
 // ---------------------------------------------------------------------------
-// Exact-byte Day-1 tape import into CAS + chronology & resolution engine
+// Raw BD-048 Day-1 tape reader & exact-byte CAS importer
 // ---------------------------------------------------------------------------
 
 /// Raw Day-1 commitment bundle to import byte-for-byte into CAS.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawTapeEntry {
     pub commitment_raw_bytes: Vec<u8>,
     pub distribution_bytes: Vec<u8>,
@@ -1209,16 +2056,17 @@ pub struct RawTapeEntry {
 }
 
 /// Complete Day-1 tape input to [`import_day1_tape_into_cas`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawDay1Tape {
     pub roster_raw_bytes: Vec<u8>,
     pub entries: Vec<RawTapeEntry>,
-    pub explicit_dispositions: BTreeMap<String, OpportunityDisposition>,
+    pub explicit_dispositions: BTreeMap<String, RowDispositionRecord>,
     pub is_original_capture: bool,
 }
 
-/// Outcome of importing a Day-1 tape into [`CasStore`].
-#[derive(Clone, Debug)]
+/// Outcome of importing a Day-1 tape into [`CasStore`] (and persisted state reconstructed
+/// from [`ForecastTapeStore`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportedForecastTape {
     pub roster: OpportunityRoster,
     pub roster_digest: WireDigest,
@@ -1227,46 +2075,362 @@ pub struct ImportedForecastTape {
     pub is_original_capture: bool,
     pub registrations: BTreeMap<String, ForecastRegistration>,
     pub dispositions: BTreeMap<String, OpportunityDisposition>,
+    pub disposition_records: BTreeMap<String, RowDispositionRecord>,
+    pub receipts: BTreeMap<String, ResolutionReceipt>,
+    pub claim_families: ClaimFamilyRegistry,
 }
 
-/// Import a BD-048 Day-1 forecast tape byte-for-byte into `cas` (§11.4, GATE-FCST-01):
+/// Read and strictly verify a canonical BD-048 sealed tape directory on disk (`tape_header.json`,
+/// `roster.json`, `commitments/<opp>/{commitment.json,distribution.bin,baseline.bin,as_of_inputs.bin}`,
+/// `witnesses/<opp>.json`, and `dispositions/<opp>.json`).
 ///
-/// 1. Validates and persists the exact raw roster bytes in CAS.
-/// 2. For every entry:
-///    - Recomputes `ForecastCommitment` from RFC 8785 JCS UTF-8 canonical bytes;
-///    - Checks every pinned stream's byte length and BLAKE3 digest BEFORE chronology;
-///    - Verifies the unchanged `IntakeWitnessRecord` against `trust` BEFORE chronology;
-///    - Retains all original byte streams verbatim in CAS;
-///    - Checks roster alignment (segment/lane/lead_class/unit/target_vintage/resolver -> 222,
-///      baseline -> 221);
-///    - Checks chronology: `witness_upper < intake_deadline` (N1 -> 308),
-///      `witness_upper < earliest_disclosure_lower` when known (N5 -> 222),
-///      `known_at.upper <= witness_upper` (N7 future ancestor -> 222);
-///    - Only AFTER all checks pass, attaches `evidence_cut` at the import head!
-pub fn import_day1_tape_into_cas(
-    cas: &CasStore,
+/// Rejects stray commitment directories or disposition files outside the frozen roster, verifies
+/// `lanes_file_digest == canonical_forecast_lanes_digest()`, verifies `header.trust_status` matches
+/// `(roster.synthetic, trust)`, and derives `is_original_capture` strictly from the verified live
+/// trust status (never from absence of a sentinel file).
+pub fn read_bd048_tape_dir(
+    tape_dir: &Path,
+    trust: &WitnessTrustConfig,
+    allow_synthetic: bool,
+    expected_lanes_digest: Option<&WireDigest>,
+) -> Result<RawDay1Tape, ForecastRegistryError> {
+    if !tape_dir.is_dir() {
+        return Err(ForecastRegistryError::io(format!(
+            "forecast tape directory `{}` does not exist",
+            tape_dir.display()
+        )));
+    }
+    trust.validate(allow_synthetic, "RL-AGG-01")?;
+    let lanes_digest = expected_lanes_digest
+        .cloned()
+        .unwrap_or_else(canonical_forecast_lanes_digest);
+
+    let header_path = tape_dir.join("tape_header.json");
+    let header_raw = read_regular_file(&header_path)?;
+    let header_jcs = canonicalize_jcs(&header_raw, FORECAST_BUDGET)?;
+    if header_raw != header_jcs {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "tape_header.json is not in canonical RFC 8785 JCS byte form",
+            "RL-AGG-01",
+        ));
+    }
+    let (header, _): (Day1TapeHeader, _) = from_strict_json(&header_jcs, FORECAST_BUDGET)?;
+    header.validate(&lanes_digest)?;
+
+    let roster_path = tape_dir.join("roster.json");
+    let roster_raw_bytes = read_regular_file(&roster_path)?;
+    let roster_jcs = canonicalize_jcs(&roster_raw_bytes, FORECAST_BUDGET)?;
+    if roster_raw_bytes != roster_jcs {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "roster.json is not in canonical RFC 8785 JCS byte form",
+            "RL-AGG-01",
+        ));
+    }
+    let (roster, _): (OpportunityRoster, _) = from_strict_json(&roster_jcs, FORECAST_BUDGET)?;
+    let (_, roster_digest) = roster.canonical_bytes_and_digest(Some(&lanes_digest))?;
+    if header.roster_digest != roster_digest {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "tape_header.json roster_digest {} != recomputed {}",
+                header.roster_digest, roster_digest
+            ),
+            "RL-AGG-01",
+        ));
+    }
+    if header.synthetic != roster.synthetic {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "tape_header.json synthetic flag disagrees with roster.json",
+            "RL-AGG-01",
+        ));
+    }
+    if roster.synthetic && !allow_synthetic {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "synthetic fixture tape requires explicit allow_synthetic mode",
+            "RL-AGG-01",
+        ));
+    }
+    let expected_trust_status = TapeTrustStatus::for_roster(roster.synthetic, Some(trust));
+    if header.trust_status != expected_trust_status {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "tape_header.json trust_status {:?} != recomputed {:?} under supplied witness trust config",
+                header.trust_status, expected_trust_status
+            ),
+            "RL-AGG-01",
+        ));
+    }
+
+    let known_opps: BTreeSet<&str> = roster.rows.iter().map(|r| r.opportunity.as_str()).collect();
+    // Detect stray commitment directories or disposition files outside the frozen roster.
+    let comm_root = tape_dir.join("commitments");
+    if comm_root.is_dir() {
+        for de in fs::read_dir(&comm_root)
+            .map_err(|e| ForecastRegistryError::io(format!("read_dir commitments/: {e}")))?
+        {
+            let de = de.map_err(|e| ForecastRegistryError::io(format!("dir entry: {e}")))?;
+            let name = de.file_name();
+            let name_s = name.to_string_lossy();
+            if !known_opps.contains(name_s.as_ref()) {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("unexpected commitment directory `{name_s}` outside frozen roster"),
+                    "RL-AGG-01",
+                ));
+            }
+        }
+    }
+    let disp_root = tape_dir.join("dispositions");
+    if disp_root.is_dir() {
+        for de in fs::read_dir(&disp_root)
+            .map_err(|e| ForecastRegistryError::io(format!("read_dir dispositions/: {e}")))?
+        {
+            let de = de.map_err(|e| ForecastRegistryError::io(format!("dir entry: {e}")))?;
+            let name = de.file_name();
+            let name_s = name.to_string_lossy();
+            let opp = name_s.strip_suffix(".json").unwrap_or(&name_s);
+            if !known_opps.contains(opp) {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("unexpected disposition file `{name_s}` outside frozen roster"),
+                    "RL-AGG-01",
+                ));
+            }
+        }
+    }
+
+    let mut entries = Vec::new();
+    let mut explicit_dispositions = BTreeMap::new();
+    let mut seen_entry_opps = BTreeSet::new();
+
+    for idx in &header.entries {
+        validate_safe_opportunity_id(&idx.opportunity, "RL-AGG-01")?;
+        if !seen_entry_opps.insert(idx.opportunity.clone()) {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "duplicate tape_header entry for opportunity `{}`",
+                    idx.opportunity
+                ),
+                "RL-AGG-01",
+            ));
+        }
+        let manifest_rel = validate_safe_tape_rel_path(&idx.manifest_path, "RL-AGG-01")?;
+        match idx.kind.as_str() {
+            "commitment" => {
+                let commitment_raw_bytes = read_regular_file(&tape_dir.join(manifest_rel))?;
+                let (comm, comm_jcs, comm_digest) =
+                    decode_commitment_strict(&commitment_raw_bytes)?;
+                if commitment_raw_bytes != comm_jcs || comm_digest != idx.manifest_digest {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "commitment `{}` bytes/digest mismatch vs tape_header.json",
+                            idx.opportunity
+                        ),
+                        &comm.lane,
+                    ));
+                }
+                if comm.opportunity != idx.opportunity {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "tape_header entry `{}` != commitment opportunity `{}`",
+                            idx.opportunity, comm.opportunity
+                        ),
+                        &comm.lane,
+                    ));
+                }
+                let dist_rel = idx.distribution_path.as_deref().ok_or_else(|| {
+                    ForecastRegistryError::chronology_or_roster(
+                        "commitment entry missing distribution_path",
+                        &comm.lane,
+                    )
+                })?;
+                let base_rel = idx.baseline_path.as_deref().ok_or_else(|| {
+                    ForecastRegistryError::chronology_or_roster(
+                        "commitment entry missing baseline_path",
+                        &comm.lane,
+                    )
+                })?;
+                let inp_rel = idx.input_path.as_deref().ok_or_else(|| {
+                    ForecastRegistryError::chronology_or_roster(
+                        "commitment entry missing input_path",
+                        &comm.lane,
+                    )
+                })?;
+                let wit_rel = idx.witness_path.as_deref().ok_or_else(|| {
+                    ForecastRegistryError::unwitnessed_or_late(
+                        "commitment entry missing witness_path",
+                        &comm.lane,
+                    )
+                })?;
+                let expected_wit_digest = idx.witness_digest.as_ref().ok_or_else(|| {
+                    ForecastRegistryError::unwitnessed_or_late(
+                        "commitment entry missing witness_digest",
+                        &comm.lane,
+                    )
+                })?;
+                let distribution_bytes = read_regular_file(
+                    &tape_dir.join(validate_safe_tape_rel_path(dist_rel, &comm.lane)?),
+                )?;
+                let baseline_bytes = read_regular_file(
+                    &tape_dir.join(validate_safe_tape_rel_path(base_rel, &comm.lane)?),
+                )?;
+                let input_bytes = read_regular_file(
+                    &tape_dir.join(validate_safe_tape_rel_path(inp_rel, &comm.lane)?),
+                )?;
+                let witness_raw_bytes = read_regular_file(
+                    &tape_dir.join(validate_safe_tape_rel_path(wit_rel, &comm.lane)?),
+                )?;
+                let wit_jcs = canonicalize_jcs(&witness_raw_bytes, FORECAST_BUDGET)?;
+                let wit_digest = digest_blake3(&wit_jcs);
+                if &wit_digest != expected_wit_digest {
+                    return Err(ForecastRegistryError::unwitnessed_or_late(
+                        format!(
+                            "witness `{}` digest mismatch (header {}, actual {})",
+                            idx.opportunity, expected_wit_digest, wit_digest
+                        ),
+                        &comm.lane,
+                    ));
+                }
+                entries.push(RawTapeEntry {
+                    commitment_raw_bytes,
+                    distribution_bytes,
+                    baseline_bytes,
+                    input_bytes,
+                    witness_raw_bytes,
+                });
+            }
+            "disposition" => {
+                let raw_disp = read_regular_file(&tape_dir.join(manifest_rel))?;
+                let disp_jcs = canonicalize_jcs(&raw_disp, FORECAST_BUDGET)?;
+                let disp_digest = digest_blake3(&disp_jcs);
+                if disp_digest != idx.manifest_digest {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "disposition `{}` digest mismatch vs tape_header.json",
+                            idx.opportunity
+                        ),
+                        "RL-AGG-01",
+                    ));
+                }
+                let (rec, _): (RowDispositionRecord, _) =
+                    from_strict_json(&disp_jcs, FORECAST_BUDGET)?;
+                if rec.opportunity != idx.opportunity {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "disposition file binds `{}` != header `{}`",
+                            rec.opportunity, idx.opportunity
+                        ),
+                        "RL-AGG-01",
+                    ));
+                }
+                explicit_dispositions.insert(rec.opportunity.clone(), rec);
+            }
+            other => {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("unknown tape_header entry kind `{other}`"),
+                    "RL-AGG-01",
+                ));
+            }
+        }
+    }
+
+    let is_original_capture = !roster.synthetic
+        && !trust.synthetic_fixture_only
+        && header.trust_status == TapeTrustStatus::OwnerWitnessProvisioned;
+
+    Ok(RawDay1Tape {
+        roster_raw_bytes,
+        entries,
+        explicit_dispositions,
+        is_original_capture,
+    })
+}
+
+fn read_regular_file(path: &Path) -> Result<Vec<u8>, ForecastRegistryError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        ForecastRegistryError::io(format!("unable to stat `{}`: {e}", path.display()))
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!("`{}` must be a regular non-symlink file", path.display()),
+            "RL-AGG-01",
+        ));
+    }
+    fs::read(path)
+        .map_err(|e| ForecastRegistryError::io(format!("unable to read `{}`: {e}", path.display())))
+}
+
+/// Validated pre-persistence entry produced during Phase 1 of [`import_day1_tape_into_cas`].
+struct ValidatedEntry {
+    commitment: ForecastCommitment,
+    commitment_digest: WireDigest,
+    witness: IntakeWitnessRecord,
+    witness_upper: PosixNanos,
+    raw: RawTapeEntry,
+}
+
+struct ValidatedTape {
+    roster: OpportunityRoster,
+    roster_digest: WireDigest,
+    validated_dispositions: BTreeMap<String, RowDispositionRecord>,
+    validated_entries: Vec<ValidatedEntry>,
+}
+
+/// Phase-1 pure in-memory validation of a complete [`RawDay1Tape`] BEFORE any CAS or journal write.
+fn validate_raw_tape(
     tape: &RawDay1Tape,
     trust: &WitnessTrustConfig,
-    evidence_cut: &EvidenceCutId,
-    baseline_override: Option<&str>,
-) -> Result<ImportedForecastTape, ForecastRegistryError> {
+    baseline_override: Option<(&str, &str)>,
+    allow_synthetic: bool,
+    expected_lanes_digest: Option<&WireDigest>,
+) -> Result<ValidatedTape, ForecastRegistryError> {
+    trust.validate(allow_synthetic, "RL-AGG-01")?;
+    let lanes_digest = expected_lanes_digest
+        .cloned()
+        .unwrap_or_else(canonical_forecast_lanes_digest);
+
     let roster_jcs = canonicalize_jcs(&tape.roster_raw_bytes, FORECAST_BUDGET)?;
     let (roster, _): (OpportunityRoster, _) = from_strict_json(&roster_jcs, FORECAST_BUDGET)?;
-    let (_, roster_digest) = roster.canonical_bytes_and_digest()?;
+    let (_, roster_digest) = roster.canonical_bytes_and_digest(Some(&lanes_digest))?;
 
-    let roster_exp = ExchangeExpectation::new(
-        "forecast_day1_roster",
-        evidence_cut,
-        ExpectedParent::Genesis,
-        "bd020-importer",
-        "public-monitor-lane",
-        BodyEncoding::Opaque,
-    )?;
-    let roster_manifest = roster_exp.manifest_for(&tape.roster_raw_bytes)?;
-    let roster_cas_ref = cas.put_exchange(&tape.roster_raw_bytes, &roster_manifest, &roster_exp)?;
+    if roster.synthetic && !allow_synthetic {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "synthetic fixture roster requires explicit allow_synthetic mode",
+            "RL-AGG-01",
+        ));
+    }
+    if trust.synthetic_fixture_only && !roster.synthetic {
+        return Err(ForecastRegistryError::unwitnessed_or_late(
+            "synthetic fixture trust root cannot verify a non-synthetic roster (OPEN-FCST-1)",
+            "RL-AGG-01",
+        ));
+    }
 
-    let mut registrations = BTreeMap::new();
-    let mut dispositions = tape.explicit_dispositions.clone();
+    // Validate all explicit dispositions up front (no bare `Resolved`, all must be in roster).
+    let mut validated_dispositions: BTreeMap<String, RowDispositionRecord> = BTreeMap::new();
+    for (opp_key, rec) in &tape.explicit_dispositions {
+        if opp_key != &rec.opportunity {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "explicit disposition map key `{opp_key}` disagrees with record opportunity `{}`",
+                    rec.opportunity
+                ),
+                "RL-AGG-01",
+            ));
+        }
+        let row = roster.row_by_id(&rec.opportunity).ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "explicit disposition references opportunity `{}` absent from frozen roster",
+                    rec.opportunity
+                ),
+                "RL-AGG-01",
+            )
+        })?;
+        rec.validate(&row.lane)?;
+        validated_dispositions.insert(rec.opportunity.clone(), rec.clone());
+    }
+
+    // Validate every commitment entry completely before persisting anything.
+    let mut validated_entries: Vec<ValidatedEntry> = Vec::with_capacity(tape.entries.len());
+    let mut seen_entry_opps: BTreeSet<String> = BTreeSet::new();
 
     for entry in &tape.entries {
         // 1. Recompute commitment digest from raw canonical manifest BEFORE chronology.
@@ -1288,11 +2452,11 @@ pub fn import_day1_tape_into_cas(
             trust,
             &commitment_digest,
             &commitment.author,
-            roster.synthetic,
+            allow_synthetic,
             &commitment.lane,
         )?;
 
-        // 4. Verify opportunity roster fields & frozen baseline (221 on baseline conflict!).
+        // 4. Verify opportunity roster fields, duplicate prevention & frozen baseline (221 on conflict).
         if commitment.roster_digest != roster_digest {
             return Err(ForecastRegistryError::chronology_or_roster(
                 "commitment roster_digest does not match imported roster",
@@ -1314,7 +2478,30 @@ pub fn import_day1_tape_into_cas(
                 &commitment.lane,
             )
         })?;
-        let effective_baseline = baseline_override.unwrap_or(&commitment.baseline);
+        if !seen_entry_opps.insert(commitment.opportunity.clone()) {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "duplicate commitment entry for opportunity `{}` in Day-1 tape",
+                    commitment.opportunity
+                ),
+                &commitment.lane,
+            ));
+        }
+        if validated_dispositions.contains_key(&commitment.opportunity) {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "opportunity `{}` appears in both commitments and explicit dispositions (INV-FCST-2)",
+                    commitment.opportunity
+                ),
+                &commitment.lane,
+            ));
+        }
+        let effective_baseline = match baseline_override {
+            Some((target_opp, override_base)) if target_opp == commitment.opportunity => {
+                override_base
+            }
+            _ => commitment.baseline.as_str(),
+        };
         if effective_baseline != row.scoring_baseline.baseline_id
             || commitment.baseline != row.scoring_baseline.baseline_id
         {
@@ -1341,7 +2528,7 @@ pub fn import_day1_tape_into_cas(
             ));
         }
 
-        // 5. Chronology checks (N1 late intake -> 308; N5 early disclosure -> 222; N7 future ancestor -> 222).
+        // 5. Chronology checks (N1 late -> 308; N5 early disclosure -> 222; StrictForesight valid_at -> 222; N7 known_at -> 222).
         let witness_upper = witness.upper_time_bound_ns.ok_or_else(|| {
             ForecastRegistryError::unwitnessed_or_late(
                 "witness record missing upper_time_bound_ns",
@@ -1370,20 +2557,98 @@ pub fn import_day1_tape_into_cas(
                 &commitment.lane,
             ));
         }
-        if let Some(known_hi) = commitment.known_at.upper_bound_ns
-            && known_hi.as_nanos() > witness_upper.as_nanos()
+        if commitment.lead_class == LeadClass::StrictForesight
+            && witness_upper.as_nanos() >= commitment.valid_at.as_nanos()
         {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!(
-                    "future ancestor (N7): input known_at upper {} > witness upper {}",
-                    known_hi.as_nanos(),
-                    witness_upper.as_nanos()
+                    "StrictForesight cutoff violation: witness upper {} >= period start valid_at {} (ADR-FCST-01)",
+                    witness_upper.as_nanos(),
+                    commitment.valid_at.as_nanos()
                 ),
                 &commitment.lane,
             ));
         }
+        commitment
+            .known_at
+            .verify_precedes_witness(witness_upper, &commitment.lane)?;
 
-        // 6. Retain all original raw byte streams verbatim in CAS.
+        // Verify committed distribution and baseline streams parse cleanly before admission.
+        let _ = decode_committed_scaled_value(
+            &entry.distribution_bytes,
+            StreamRole::Distribution,
+            &commitment.lane,
+        )?;
+        let _ = decode_committed_scaled_value(
+            &entry.baseline_bytes,
+            StreamRole::Baseline,
+            &commitment.lane,
+        )?;
+
+        validated_entries.push(ValidatedEntry {
+            commitment,
+            commitment_digest,
+            witness,
+            witness_upper,
+            raw: entry.clone(),
+        });
+    }
+
+    Ok(ValidatedTape {
+        roster,
+        roster_digest,
+        validated_dispositions,
+        validated_entries,
+    })
+}
+
+/// Import a BD-048 Day-1 forecast tape byte-for-byte into `cas` (§11.4, GATE-FCST-01).
+///
+/// **Atomic pre-validation:** validates trust config, roster + `lanes_file_digest`, all explicit
+/// dispositions, and EVERY commitment entry (JCS preimage, pinned stream lengths/digests, Ed25519
+/// witness signature, roster alignment, baseline, `StrictForesight` `valid_at`, `known_at` N7,
+/// N1 deadline, N5 early disclosure) COMPLETELY IN MEMORY before writing a single byte to `cas`.
+pub fn import_day1_tape_into_cas(
+    cas: &CasStore,
+    tape: &RawDay1Tape,
+    trust: &WitnessTrustConfig,
+    evidence_cut: &EvidenceCutId,
+    baseline_override: Option<(&str, &str)>,
+    allow_synthetic: bool,
+    expected_lanes_digest: Option<&WireDigest>,
+) -> Result<ImportedForecastTape, ForecastRegistryError> {
+    let ValidatedTape {
+        roster,
+        roster_digest,
+        validated_dispositions,
+        validated_entries,
+    } = validate_raw_tape(
+        tape,
+        trust,
+        baseline_override,
+        allow_synthetic,
+        expected_lanes_digest,
+    )?;
+
+    // Phase 2: all validations passed — persist raw byte streams verbatim into CasStore.
+    let roster_exp = ExchangeExpectation::new(
+        "forecast_day1_roster",
+        evidence_cut,
+        ExpectedParent::Genesis,
+        "bd020-importer",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )?;
+    let roster_manifest = roster_exp.manifest_for(&tape.roster_raw_bytes)?;
+    let roster_cas_ref = cas.put_exchange(&tape.roster_raw_bytes, &roster_manifest, &roster_exp)?;
+
+    let mut registrations = BTreeMap::new();
+    let mut dispositions: BTreeMap<String, OpportunityDisposition> = validated_dispositions
+        .iter()
+        .map(|(k, v)| (k.clone(), v.kind))
+        .collect();
+
+    for ve in validated_entries {
         let put_raw = |purpose: &str, raw: &[u8]| -> Result<WireDigest, ForecastRegistryError> {
             let exp = ExchangeExpectation::new(
                 purpose,
@@ -1397,64 +2662,70 @@ pub fn import_day1_tape_into_cas(
             let r = cas.put_exchange(raw, &manifest, &exp)?;
             Ok(r.digest().clone())
         };
-        let cas_commitment_ref = put_raw("forecast_commitment_raw", &entry.commitment_raw_bytes)?;
-        let cas_distribution_ref = put_raw("forecast_distribution_raw", &entry.distribution_bytes)?;
-        let cas_baseline_ref = put_raw("forecast_baseline_raw", &entry.baseline_bytes)?;
-        let cas_inputs_ref = put_raw("forecast_inputs_raw", &entry.input_bytes)?;
-        let cas_witness_ref = put_raw("forecast_witness_raw", &entry.witness_raw_bytes)?;
+        let cas_commitment_ref = put_raw("forecast_commitment_raw", &ve.raw.commitment_raw_bytes)?;
+        let cas_distribution_ref =
+            put_raw("forecast_distribution_raw", &ve.raw.distribution_bytes)?;
+        let cas_baseline_ref = put_raw("forecast_baseline_raw", &ve.raw.baseline_bytes)?;
+        let cas_inputs_ref = put_raw("forecast_inputs_raw", &ve.raw.input_bytes)?;
+        let cas_witness_ref = put_raw("forecast_witness_raw", &ve.raw.witness_raw_bytes)?;
 
-        // 7. Attach EvidenceCutId ONLY after commitment, stream, witness, and chronology checks pass.
         let reg = ForecastRegistration {
-            id: format!("fcst.{}", &commitment_digest.as_str()[..16]),
-            opportunity: commitment.opportunity.clone(),
-            author: commitment.author.clone(),
-            lane: commitment.lane.clone(),
-            segment: commitment.segment.clone(),
-            lead_class: commitment.lead_class,
-            unit: commitment.unit.clone(),
-            target_vintage: commitment.target_vintage.clone(),
-            model: commitment.model.clone(),
-            distribution: commitment.distribution_manifest.blake3.clone(),
-            baseline: commitment.baseline.clone(),
+            id: format!("fcst.{}", &ve.commitment_digest.as_str()[..16]),
+            opportunity: ve.commitment.opportunity.clone(),
+            author: ve.commitment.author.clone(),
+            lane: ve.commitment.lane.clone(),
+            segment: ve.commitment.segment.clone(),
+            lead_class: ve.commitment.lead_class,
+            unit: ve.commitment.unit.clone(),
+            target_vintage: ve.commitment.target_vintage.clone(),
+            model: ve.commitment.model.clone(),
+            distribution: ve.commitment.distribution_manifest.blake3.clone(),
+            baseline: ve.commitment.baseline.clone(),
+            baseline_digest: ve.commitment.baseline_manifest.blake3.clone(),
             inputs: evidence_cut.clone(),
-            resolver: commitment.resolver.clone(),
-            commitment: commitment_digest,
-            witness: witness.witness_id.clone(),
-            witness_upper_bound_ns: witness_upper,
-            known_at: commitment.known_at,
+            resolver: ve.commitment.resolver.clone(),
+            commitment: ve.commitment_digest,
+            witness: ve.witness.witness_id.clone(),
+            witness_upper_bound_ns: ve.witness_upper,
+            valid_at: ve.commitment.valid_at,
+            known_at: ve.commitment.known_at,
             cas_commitment_ref,
             cas_distribution_ref,
             cas_baseline_ref,
             cas_inputs_ref,
             cas_witness_ref,
         };
-        if registrations.contains_key(&commitment.opportunity) {
-            return Err(ForecastRegistryError::chronology_or_roster(
-                format!(
-                    "duplicate commitment entry for opportunity `{}` in Day-1 tape",
-                    commitment.opportunity
-                ),
-                &commitment.lane,
-            ));
-        }
-        dispositions
-            .entry(commitment.opportunity.clone())
-            .or_insert(OpportunityDisposition::Pending);
-        registrations.insert(commitment.opportunity, reg);
+        dispositions.insert(
+            ve.commitment.opportunity.clone(),
+            OpportunityDisposition::Pending,
+        );
+        registrations.insert(ve.commitment.opportunity, reg);
     }
 
+    let is_original_capture = tape.is_original_capture && !roster.synthetic;
     Ok(ImportedForecastTape {
         roster,
         roster_digest,
         roster_cas_ref,
         evidence_cut: evidence_cut.clone(),
-        is_original_capture: tape.is_original_capture,
+        is_original_capture,
         registrations,
         dispositions,
+        disposition_records: validated_dispositions,
+        receipts: BTreeMap::new(),
+        claim_families: ClaimFamilyRegistry::default(),
     })
 }
 
+// ---------------------------------------------------------------------------
+// Resolution against verified archived mirror snapshots (ADR-DATA-07)
+// ---------------------------------------------------------------------------
+
 /// Pinned mirror snapshot outcome offered to the §11 resolver (`ADR-DATA-07`).
+///
+/// Intentionally carries **NO** `forecast_value_scaled` or `baseline_value_scaled` fields:
+/// those values are ALWAYS read and decoded from the committed CAS objects pinned before the
+/// deadline (`reg.cas_distribution_ref`, `reg.cas_baseline_ref`), preventing post-outcome forgery.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MirrorSnapshotOutcome {
@@ -1464,11 +2735,12 @@ pub struct MirrorSnapshotOutcome {
     pub artifact_digest: WireDigest,
     pub cell: String,
     pub publication_witness_id: String,
+    #[serde(default)]
+    pub publication_witness: Option<PublicationWitnessRecord>,
     pub earliest_disclosure_lower_bound_ns: Option<PosixNanos>,
     pub first_print_available: bool,
+    #[serde(default, with = "opt_i128_str")]
     pub actual_value_scaled: Option<i128>,
-    pub forecast_value_scaled: Option<i128>,
-    pub baseline_value_scaled: Option<i128>,
     /// Optional latest ancestor availability timestamp inside the snapshot's input graph.
     pub input_ancestor_upper_bound_ns: Option<PosixNanos>,
 }
@@ -1486,16 +2758,40 @@ pub fn dual_chronology_eligible(
     witness_upper_ns < intake_deadline_ns && witness_upper_ns < disc_lo
 }
 
-/// Resolve an imported forecast registration against an archived mirror snapshot (`ADR-DATA-07`).
+fn conservative_min_bound(a: Option<PosixNanos>, b: Option<PosixNanos>) -> Option<PosixNanos> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x.as_nanos() <= y.as_nanos() { x } else { y }),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    }
+}
+
+/// Resolve an imported forecast registration against verified archived snapshot bytes (`ADR-DATA-07`).
 ///
-/// - Enforces N5 (early publication -> `222`), N6 (wrong revision/edition -> `222`),
-///   N7 (future ancestor -> `222`), and N8 (missing first print -> `Unresolved`, score withheld!).
-/// - Retains the actual edition in [`ResolutionReceipt`] and never lets a later revision
-///   overwrite the initial resolution target!
+/// Enforces:
+/// - **Closed-disposition immutability:** refuses overwriting ANY closed disposition (`Resolved`,
+///   `Unresolved`, `Retrospective`, `Late`, `Declined`, `Missing`, `Suppressed`, `OutOfFrame`).
+/// - **Archived byte verification:** `blake3(snapshot_artifact_bytes) == snapshot.artifact_digest`,
+///   and stores resolving bytes verbatim in `cas`.
+/// - **Publication witness verification:** requires non-empty `publication_witness_id` and
+///   verified `publication_witness` against `pub_trust` (Ed25519 `verify_strict` in live mode;
+///   rejects `HostClock`).
+/// - **Committed CAS scoring:** reads `distribution.bin` and `baseline.bin` directly from `cas`
+///   via `CasStore::get_exchange` (verifying context + BLAKE3) and verifies `actual_value_scaled`
+///   matches `decode_archived_actual_scaled(snapshot_artifact_bytes)`.
+/// - **Conservative `min` disclosure lower bound:** snapshot can only tighten (N5), never loosen
+///   the frozen roster bound.
+/// - **N6 (wrong revision -> `222`), N7 (future ancestor -> `222`), N8 (missing first print ->
+///   `Unresolved`, score withheld).**
 pub fn resolve_against_snapshot(
+    cas: &CasStore,
     tape: &mut ImportedForecastTape,
     snapshot: &MirrorSnapshotOutcome,
-) -> Result<ResolutionReceipt, ForecastRegistryError> {
+    snapshot_artifact_bytes: &[u8],
+    pub_trust: &WitnessTrustConfig,
+    allow_synthetic: bool,
+) -> Result<(ResolutionReceipt, WireDigest), ForecastRegistryError> {
     let row = tape
         .roster
         .row_by_id(&snapshot.opportunity)
@@ -1529,14 +2825,14 @@ pub fn resolve_against_snapshot(
             &reg.lane,
         ));
     }
-    if matches!(
-        tape.dispositions.get(&snapshot.opportunity),
-        Some(OpportunityDisposition::Resolved)
-    ) {
+    // Immutability: NO closed disposition (`Resolved`, `Unresolved`, `Retrospective`, etc.) may be overwritten!
+    if let Some(existing) = tape.dispositions.get(&snapshot.opportunity).copied()
+        && existing.is_closed_for_due_row()
+    {
         return Err(ForecastRegistryError::chronology_or_roster(
             format!(
-                "opportunity `{}` is already resolved; later revisions never overwrite initial resolution target",
-                snapshot.opportunity
+                "opportunity `{}` is already closed as `{:?}`; closed dispositions and initial resolution targets are immutable",
+                snapshot.opportunity, existing
             ),
             &reg.lane,
         ));
@@ -1552,8 +2848,48 @@ pub fn resolve_against_snapshot(
         ));
     }
 
+    // Verify archived resolving bytes against `snapshot.artifact_digest` BEFORE any state change.
+    if snapshot_artifact_bytes.is_empty() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "archived snapshot artifact bytes must be non-empty",
+            &row.lane,
+        ));
+    }
+    let actual_artifact_digest = digest_blake3(snapshot_artifact_bytes);
+    if actual_artifact_digest != snapshot.artifact_digest {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "archived snapshot bytes BLAKE3 {actual_artifact_digest} != declared artifact_digest {}",
+                snapshot.artifact_digest
+            ),
+            &row.lane,
+        ));
+    }
+    if snapshot.publication_witness_id.trim().is_empty() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "snapshot publication_witness_id must be non-empty (ADR-FCST-02)",
+            &row.lane,
+        ));
+    }
+
+    // Helper to archive resolving bytes in CAS only after validation succeeds.
+    let archive_snapshot_bytes = || -> Result<WireDigest, ForecastRegistryError> {
+        let exp = ExchangeExpectation::new(
+            "forecast_resolution_snapshot_raw",
+            &tape.evidence_cut,
+            ExpectedParent::Head(tape.roster_cas_ref.digest().clone()),
+            "bd020-resolver",
+            "public-monitor-lane",
+            BodyEncoding::Opaque,
+        )?;
+        let manifest = exp.manifest_for(snapshot_artifact_bytes)?;
+        let r = cas.put_exchange(snapshot_artifact_bytes, &manifest, &exp)?;
+        Ok(r.digest().clone())
+    };
+
     // N8 (§11.7, §38.9, ADR-DATA-07): archive recovery missing first print -> stays Unresolved, score withheld.
     if !snapshot.first_print_available {
+        let snap_cas_ref = archive_snapshot_bytes()?;
         let receipt = ResolutionReceipt {
             opportunity: snapshot.opportunity.clone(),
             edition: snapshot.edition.clone(),
@@ -1568,18 +2904,33 @@ pub fn resolve_against_snapshot(
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
         };
-        tape.dispositions
-            .insert(snapshot.opportunity.clone(), OpportunityDisposition::Unresolved);
-        return Ok(receipt);
+        tape.dispositions.insert(
+            snapshot.opportunity.clone(),
+            OpportunityDisposition::Unresolved,
+        );
+        tape.receipts
+            .insert(snapshot.opportunity.clone(), receipt.clone());
+        return Ok((receipt, snap_cas_ref));
     }
 
-    // N7: future ancestor inside snapshot or registration inputs -> FQUARRY-REF-222 (exit 8).
+    // Verify independent publication witness over archived artifact & disclosure bound (ADR-FCST-02).
+    let pub_wit = snapshot.publication_witness.as_ref().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "missing independent publication_witness record for first-print resolution (ADR-FCST-02 / OPEN-FCST-1)",
+            &row.lane,
+        )
+    })?;
+    pub_wit.verify_against_trust_root(pub_trust, snapshot, allow_synthetic, &row.lane)?;
+
+    // N7: verify both committed `known_at` and snapshot ancestor upper bound precede witness_upper.
+    reg.known_at
+        .verify_precedes_witness(reg.witness_upper_bound_ns, &row.lane)?;
     if let Some(anc_hi) = snapshot.input_ancestor_upper_bound_ns
         && anc_hi.as_nanos() > reg.witness_upper_bound_ns.as_nanos()
     {
         return Err(ForecastRegistryError::chronology_or_roster(
             format!(
-                "future ancestor (N7): input ancestor {} > witness upper {}",
+                "future ancestor (N7): snapshot input ancestor {} > witness upper {}",
                 anc_hi.as_nanos(),
                 reg.witness_upper_bound_ns.as_nanos()
             ),
@@ -1587,16 +2938,17 @@ pub fn resolve_against_snapshot(
         ));
     }
 
-    // Dual chronology check (N1 + N5).
-    let disc_lo = snapshot
-        .earliest_disclosure_lower_bound_ns
-        .or(row.earliest_disclosure_lower_bound_ns);
+    // Conservative minimum disclosure lower bound: snapshot may tighten (N5), NEVER loosen roster bound!
+    let disc_lo = conservative_min_bound(
+        row.earliest_disclosure_lower_bound_ns,
+        snapshot.earliest_disclosure_lower_bound_ns,
+    );
     if let Some(lo) = disc_lo
         && reg.witness_upper_bound_ns.as_nanos() >= lo.as_nanos()
     {
         return Err(ForecastRegistryError::chronology_or_roster(
             format!(
-                "early publication (N5): disclosure lower bound {} <= witness upper {}",
+                "early publication (N5): earliest disclosure lower bound {} <= witness upper {}",
                 lo.as_nanos(),
                 reg.witness_upper_bound_ns.as_nanos()
             ),
@@ -1608,6 +2960,7 @@ pub fn resolve_against_snapshot(
         row.intake_deadline_ns.as_nanos(),
         disc_lo.map(PosixNanos::as_nanos),
     ) {
+        let snap_cas_ref = archive_snapshot_bytes()?;
         let receipt = ResolutionReceipt {
             opportunity: snapshot.opportunity.clone(),
             edition: snapshot.edition.clone(),
@@ -1622,20 +2975,74 @@ pub fn resolve_against_snapshot(
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
         };
-        tape.dispositions
-            .insert(snapshot.opportunity.clone(), OpportunityDisposition::Retrospective);
-        return Ok(receipt);
+        tape.dispositions.insert(
+            snapshot.opportunity.clone(),
+            OpportunityDisposition::Retrospective,
+        );
+        tape.receipts
+            .insert(snapshot.opportunity.clone(), receipt.clone());
+        return Ok((receipt, snap_cas_ref));
     }
 
-    // P1: valid prospective first-print resolution -> score cleanly!
-    let abs_f = match (snapshot.forecast_value_scaled, snapshot.actual_value_scaled) {
-        (Some(f), Some(a)) => Some(f.abs_diff(a)),
-        _ => None,
-    };
-    let abs_b = match (snapshot.baseline_value_scaled, snapshot.actual_value_scaled) {
-        (Some(b), Some(a)) => Some(b.abs_diff(a)),
-        _ => None,
-    };
+    // P1: read committed distribution & baseline DIRECTLY from CasStore (re-verifying digests!).
+    let dist_exp = ExchangeExpectation::new(
+        "forecast_distribution_raw",
+        &tape.evidence_cut,
+        ExpectedParent::Head(tape.roster_cas_ref.digest().clone()),
+        "bd020-importer",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )?;
+    let loaded_dist = cas.get_exchange(
+        &ExchangeRef::from_digest(reg.cas_distribution_ref.clone()),
+        &dist_exp,
+    )?;
+    if digest_blake3(&loaded_dist.body) != reg.distribution {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "CAS distribution body digest disagrees with committed registration distribution digest",
+            &row.lane,
+        ));
+    }
+    let forecast_val =
+        decode_committed_scaled_value(&loaded_dist.body, StreamRole::Distribution, &row.lane)?;
+
+    let base_exp = ExchangeExpectation::new(
+        "forecast_baseline_raw",
+        &tape.evidence_cut,
+        ExpectedParent::Head(tape.roster_cas_ref.digest().clone()),
+        "bd020-importer",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )?;
+    let loaded_base = cas.get_exchange(
+        &ExchangeRef::from_digest(reg.cas_baseline_ref.clone()),
+        &base_exp,
+    )?;
+    if digest_blake3(&loaded_base.body) != reg.baseline_digest {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "CAS baseline body digest disagrees with committed registration baseline digest",
+            &row.lane,
+        ));
+    }
+    let baseline_val =
+        decode_committed_scaled_value(&loaded_base.body, StreamRole::Baseline, &row.lane)?;
+
+    // Verify actual outcome directly against the archived resolving bytes.
+    let archived_actual = decode_archived_actual_scaled(snapshot_artifact_bytes, &row.lane)?;
+    if let Some(declared_actual) = snapshot.actual_value_scaled
+        && declared_actual != archived_actual
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "snapshot actual_value_scaled ({declared_actual}) disagrees with archived artifact ({archived_actual})"
+            ),
+            &row.lane,
+        ));
+    }
+
+    let snap_cas_ref = archive_snapshot_bytes()?;
+    let abs_f = forecast_val.abs_diff(archived_actual);
+    let abs_b = baseline_val.abs_diff(archived_actual);
     let receipt = ResolutionReceipt {
         opportunity: snapshot.opportunity.clone(),
         edition: snapshot.edition.clone(),
@@ -1643,17 +3050,750 @@ pub fn resolve_against_snapshot(
         cell: snapshot.cell.clone(),
         publication: snapshot.publication_witness_id.clone(),
         closure: OpportunityDisposition::Resolved,
-        scored: abs_f.is_some(),
-        forecast_value_scaled: snapshot.forecast_value_scaled,
-        baseline_value_scaled: snapshot.baseline_value_scaled,
-        actual_value_scaled: snapshot.actual_value_scaled,
-        abs_error_forecast_scaled: abs_f,
-        abs_error_baseline_scaled: abs_b,
+        scored: true,
+        forecast_value_scaled: Some(forecast_val),
+        baseline_value_scaled: Some(baseline_val),
+        actual_value_scaled: Some(archived_actual),
+        abs_error_forecast_scaled: Some(abs_f),
+        abs_error_baseline_scaled: Some(abs_b),
     };
-    tape.dispositions
-        .insert(snapshot.opportunity.clone(), OpportunityDisposition::Resolved);
-    Ok(receipt)
+    tape.dispositions.insert(
+        snapshot.opportunity.clone(),
+        OpportunityDisposition::Resolved,
+    );
+    tape.receipts
+        .insert(snapshot.opportunity.clone(), receipt.clone());
+    Ok((receipt, snap_cas_ref))
 }
+
+// ---------------------------------------------------------------------------
+// Append-only persisted hash-chained forecast tape store (`ForecastTapeStore`)
+// ---------------------------------------------------------------------------
+
+/// Genesis `prev` link for sequence 0 of the append-only forecast tape journal.
+pub fn forecast_tape_genesis_prev() -> WireDigest {
+    digest_blake3(b"fquarry.forecast_tape_journal.genesis.v1")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ForecastTapeEvent {
+    TapeImported {
+        roster_digest: WireDigest,
+        roster_cas_ref: WireDigest,
+        evidence_cut: EvidenceCutId,
+        is_original_capture: bool,
+        synthetic: bool,
+        registrations: Vec<ForecastRegistration>,
+        dispositions: Vec<RowDispositionRecord>,
+    },
+    OpportunityResolved {
+        receipt: ResolutionReceipt,
+        snapshot_artifact_cas_ref: WireDigest,
+    },
+    ClaimFamilyRegistered {
+        spec: ClaimFamilySpec,
+        spec_digest: WireDigest,
+    },
+    InferentialSpendRecorded {
+        entry: SpendEntry,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastTapeFrame {
+    pub schema: String,
+    pub seq: u64,
+    pub prev: WireDigest,
+    pub event: ForecastTapeEvent,
+}
+
+impl ForecastTapeFrame {
+    pub fn canonical_bytes_and_digest(
+        &self,
+    ) -> Result<(Vec<u8>, WireDigest), ForecastRegistryError> {
+        let bytes = to_jcs_bytes(self, FORECAST_BUDGET)?;
+        let d = digest_blake3(&bytes);
+        Ok((bytes, d))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastTapeHead {
+    pub schema: String,
+    pub seq: u64,
+    pub frame_count: u64,
+    pub head_digest: WireDigest,
+    pub roster_digest: WireDigest,
+}
+
+/// Persisted, append-only, hash-chained forecast ledger backed by [`CasStore`].
+///
+/// Layout under `store_root`:
+/// - `cas/` — immutable content-addressed `CasStore` holding raw roster, commitments,
+///   streams, witnesses, and resolving snapshot artifacts;
+/// - `journal.jsonl` — append-only RFC 8785 JCS lines of [`ForecastTapeFrame`] hash-chained
+///   from [`forecast_tape_genesis_prev`];
+/// - `head.json` — atomically replaced canonical [`ForecastTapeHead`] pinning `(seq, head_digest)`.
+#[derive(Clone, Debug)]
+pub struct ForecastTapeStore {
+    root: PathBuf,
+    cas: CasStore,
+    state: ImportedForecastTape,
+    head: ForecastTapeHead,
+}
+
+impl ForecastTapeStore {
+    pub fn store_dir_for_tape(tape_dir: &Path) -> PathBuf {
+        tape_dir.join(".forecast_store")
+    }
+
+    pub fn exists_at(store_root: &Path) -> bool {
+        store_root.join("head.json").exists() || store_root.join("journal.jsonl").exists()
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn cas(&self) -> &CasStore {
+        &self.cas
+    }
+
+    pub fn state(&self) -> &ImportedForecastTape {
+        &self.state
+    }
+
+    pub fn head(&self) -> &ForecastTapeHead {
+        &self.head
+    }
+
+    /// Open and cryptographically verify an already-initialized append-only forecast tape store.
+    ///
+    /// Verifies:
+    /// - no symlinks on `store_root`, `journal.jsonl`, or `head.json`;
+    /// - contiguous `seq = 0, 1, ...` and unbroken BLAKE3 `prev` hash chain from genesis;
+    /// - `head.json` exact match with final frame `(seq, frame_count, head_digest, roster_digest)`;
+    /// - every referenced CAS object (`roster`, every registration's 5 streams, every resolved
+    ///   snapshot artifact) still exists and passes `CasStore::get_exchange` integrity checks.
+    pub fn open_existing(store_root: impl AsRef<Path>) -> Result<Self, ForecastRegistryError> {
+        let root = store_root.as_ref().to_path_buf();
+        ensure_non_symlink_dir(&root)?;
+        let journal_path = root.join("journal.jsonl");
+        let head_path = root.join("head.json");
+        let cas = CasStore::open_existing(root.join("cas"), StoreLimits::default())?;
+
+        let head_raw = read_regular_file(&head_path)?;
+        let head_jcs = canonicalize_jcs(&head_raw, FORECAST_BUDGET).map_err(|e| {
+            ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "forecast tape head.json tampered/invalid JCS: {}",
+                    e.message
+                ),
+                "RL-AGG-01",
+            )
+        })?;
+        if head_raw != head_jcs {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "forecast tape head.json is not canonical JCS",
+                "RL-AGG-01",
+            ));
+        }
+        let (head, _): (ForecastTapeHead, _) = from_strict_json(&head_jcs, FORECAST_BUDGET)
+            .map_err(|e| {
+                ForecastRegistryError::chronology_or_roster(
+                    format!("forecast tape head.json tampered/invalid: {}", e.message),
+                    "RL-AGG-01",
+                )
+            })?;
+        if head.schema != FORECAST_TAPE_HEAD_SCHEMA {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("unexpected forecast tape head schema `{}`", head.schema),
+                "RL-AGG-01",
+            ));
+        }
+
+        let journal_raw = read_regular_file(&journal_path)?;
+        let journal_str = std::str::from_utf8(&journal_raw).map_err(|e| {
+            ForecastRegistryError::chronology_or_roster(
+                format!("forecast journal.jsonl is not valid UTF-8: {e}"),
+                "RL-AGG-01",
+            )
+        })?;
+        let lines: Vec<&str> = journal_str.lines().filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() || lines.len() > MAX_TAPE_JOURNAL_FRAMES {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "forecast journal.jsonl frame count {} out of bounds (1..={MAX_TAPE_JOURNAL_FRAMES})",
+                    lines.len()
+                ),
+                "RL-AGG-01",
+            ));
+        }
+
+        let mut prev = forecast_tape_genesis_prev();
+        let mut last_seq = 0u64;
+        let mut state: Option<ImportedForecastTape> = None;
+
+        for (idx, line) in lines.iter().enumerate() {
+            let line_jcs = canonicalize_jcs(line.as_bytes(), FORECAST_BUDGET).map_err(|e| {
+                ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "forecast journal frame {idx} tampered/invalid JCS: {}",
+                        e.message
+                    ),
+                    "RL-AGG-01",
+                )
+            })?;
+            if line.as_bytes() != line_jcs.as_slice() {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("forecast journal frame {idx} is not canonical JCS"),
+                    "RL-AGG-01",
+                ));
+            }
+            let (frame, _): (ForecastTapeFrame, _) = from_strict_json(&line_jcs, FORECAST_BUDGET)
+                .map_err(|e| {
+                ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "forecast journal frame {idx} tampered/invalid: {}",
+                        e.message
+                    ),
+                    "RL-AGG-01",
+                )
+            })?;
+            if frame.schema != FORECAST_TAPE_FRAME_SCHEMA {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!("unexpected frame schema `{}` at seq {idx}", frame.schema),
+                    "RL-AGG-01",
+                ));
+            }
+            if frame.seq != idx as u64 {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "forecast journal seq discontinuity: expected {idx}, got {}",
+                        frame.seq
+                    ),
+                    "RL-AGG-01",
+                ));
+            }
+            if frame.prev != prev {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "forecast journal hash chain broken at seq {idx}: expected prev {prev}, got {}",
+                        frame.prev
+                    ),
+                    "RL-AGG-01",
+                ));
+            }
+            prev = digest_blake3(&line_jcs);
+            last_seq = frame.seq;
+
+            match frame.event {
+                ForecastTapeEvent::TapeImported {
+                    roster_digest,
+                    roster_cas_ref,
+                    evidence_cut,
+                    is_original_capture,
+                    synthetic,
+                    registrations,
+                    dispositions,
+                } => {
+                    if idx != 0 || state.is_some() {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            "TapeImported event may appear ONLY at frame seq 0",
+                            "RL-AGG-01",
+                        ));
+                    }
+                    // Re-read & verify roster bytes from CAS.
+                    let roster_exp = ExchangeExpectation::new(
+                        "forecast_day1_roster",
+                        &evidence_cut,
+                        ExpectedParent::Genesis,
+                        "bd020-importer",
+                        "public-monitor-lane",
+                        BodyEncoding::Opaque,
+                    )?;
+                    let loaded_roster = cas.get_exchange(
+                        &ExchangeRef::from_digest(roster_cas_ref.clone()),
+                        &roster_exp,
+                    )?;
+                    let r_jcs = canonicalize_jcs(&loaded_roster.body, FORECAST_BUDGET)?;
+                    let (roster, _): (OpportunityRoster, _) =
+                        from_strict_json(&r_jcs, FORECAST_BUDGET)?;
+                    let (_, recomputed_roster_digest) = roster.canonical_bytes_and_digest(None)?;
+                    if recomputed_roster_digest != roster_digest || roster.synthetic != synthetic {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            "CAS roster disagrees with committed TapeImported frame",
+                            "RL-AGG-01",
+                        ));
+                    }
+
+                    // Re-verify every committed registration's 5 CAS objects exist and match.
+                    let mut reg_map = BTreeMap::new();
+                    let mut disp_map = BTreeMap::new();
+                    let mut disp_recs = BTreeMap::new();
+
+                    for d in dispositions {
+                        d.validate("RL-AGG-01")?;
+                        disp_map.insert(d.opportunity.clone(), d.kind);
+                        disp_recs.insert(d.opportunity.clone(), d);
+                    }
+
+                    for reg in registrations {
+                        for (purpose, cas_ref) in [
+                            ("forecast_commitment_raw", &reg.cas_commitment_ref),
+                            ("forecast_distribution_raw", &reg.cas_distribution_ref),
+                            ("forecast_baseline_raw", &reg.cas_baseline_ref),
+                            ("forecast_inputs_raw", &reg.cas_inputs_ref),
+                            ("forecast_witness_raw", &reg.cas_witness_ref),
+                        ] {
+                            let exp = ExchangeExpectation::new(
+                                purpose,
+                                &evidence_cut,
+                                ExpectedParent::Head(roster_cas_ref.clone()),
+                                "bd020-importer",
+                                "public-monitor-lane",
+                                BodyEncoding::Opaque,
+                            )?;
+                            let _ =
+                                cas.get_exchange(&ExchangeRef::from_digest(cas_ref.clone()), &exp)?;
+                        }
+                        if disp_recs.contains_key(&reg.opportunity) {
+                            return Err(ForecastRegistryError::chronology_or_roster(
+                                format!(
+                                    "corrupt journal: `{}` has both registration and explicit disposition",
+                                    reg.opportunity
+                                ),
+                                &reg.lane,
+                            ));
+                        }
+                        disp_map.insert(reg.opportunity.clone(), OpportunityDisposition::Pending);
+                        reg_map.insert(reg.opportunity.clone(), reg);
+                    }
+
+                    state = Some(ImportedForecastTape {
+                        roster,
+                        roster_digest,
+                        roster_cas_ref: ExchangeRef::from_digest(roster_cas_ref),
+                        evidence_cut,
+                        is_original_capture,
+                        registrations: reg_map,
+                        dispositions: disp_map,
+                        disposition_records: disp_recs,
+                        receipts: BTreeMap::new(),
+                        claim_families: ClaimFamilyRegistry::default(),
+                    });
+                }
+                ForecastTapeEvent::OpportunityResolved {
+                    receipt,
+                    snapshot_artifact_cas_ref,
+                } => {
+                    let st = state.as_mut().ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "OpportunityResolved appeared before TapeImported",
+                            "RL-AGG-01",
+                        )
+                    })?;
+                    let snap_exp = ExchangeExpectation::new(
+                        "forecast_resolution_snapshot_raw",
+                        &st.evidence_cut,
+                        ExpectedParent::Head(st.roster_cas_ref.digest().clone()),
+                        "bd020-resolver",
+                        "public-monitor-lane",
+                        BodyEncoding::Opaque,
+                    )?;
+                    let loaded_snap = cas.get_exchange(
+                        &ExchangeRef::from_digest(snapshot_artifact_cas_ref),
+                        &snap_exp,
+                    )?;
+                    if digest_blake3(&loaded_snap.body) != receipt.artifact {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            "CAS snapshot artifact digest disagrees with persisted ResolutionReceipt",
+                            "RL-AGG-01",
+                        ));
+                    }
+                    if let Some(prev_disp) = st.dispositions.get(&receipt.opportunity).copied()
+                        && prev_disp.is_closed_for_due_row()
+                    {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            format!(
+                                "corrupt journal: duplicate resolution overwrite for `{}`",
+                                receipt.opportunity
+                            ),
+                            "RL-AGG-01",
+                        ));
+                    }
+                    st.dispositions
+                        .insert(receipt.opportunity.clone(), receipt.closure);
+                    st.receipts.insert(receipt.opportunity.clone(), receipt);
+                }
+                ForecastTapeEvent::ClaimFamilyRegistered { spec, spec_digest } => {
+                    let st = state.as_mut().ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "ClaimFamilyRegistered appeared before TapeImported",
+                            "RL-AGG-01",
+                        )
+                    })?;
+                    let actual_d = st.claim_families.register_family(spec)?;
+                    if actual_d != spec_digest {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            "ClaimFamilyRegistered spec_digest mismatch during journal replay",
+                            "RL-AGG-04",
+                        ));
+                    }
+                }
+                ForecastTapeEvent::InferentialSpendRecorded { entry } => {
+                    let st = state.as_mut().ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "InferentialSpendRecorded appeared before TapeImported",
+                            "RL-AGG-01",
+                        )
+                    })?;
+                    let (_, was_new) = st.claim_families.record_spend(entry)?;
+                    if !was_new {
+                        return Err(ForecastRegistryError::chronology_or_roster(
+                            "duplicate InferentialSpendRecorded frame in journal",
+                            "RL-AGG-04",
+                        ));
+                    }
+                }
+            }
+        }
+
+        let state = state.ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "forecast journal missing TapeImported genesis frame",
+                "RL-AGG-01",
+            )
+        })?;
+
+        if head.seq != last_seq
+            || head.frame_count != lines.len() as u64
+            || head.head_digest != prev
+            || head.roster_digest != state.roster_digest
+        {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "forecast tape head.json mismatch (head seq={} count={} digest={}, journal seq={} count={} digest={})",
+                    head.seq,
+                    head.frame_count,
+                    head.head_digest,
+                    last_seq,
+                    lines.len(),
+                    prev
+                ),
+                "RL-AGG-01",
+            ));
+        }
+
+        Ok(Self {
+            root,
+            cas,
+            state,
+            head,
+        })
+    }
+
+    /// Initialize a new persisted append-only forecast tape store from a raw tape, OR verify an
+    /// existing store matches the offered tape (forbidding silent deletion/rewrites of prior commits).
+    pub fn import_or_verify(
+        store_root: impl AsRef<Path>,
+        tape: &RawDay1Tape,
+        trust: &WitnessTrustConfig,
+        evidence_cut: &EvidenceCutId,
+        allow_synthetic: bool,
+        expected_lanes_digest: Option<&WireDigest>,
+    ) -> Result<Self, ForecastRegistryError> {
+        let root = store_root.as_ref().to_path_buf();
+        if Self::exists_at(&root) {
+            // Re-verify existing persisted journal + CAS first!
+            let existing = Self::open_existing(&root)?;
+            // Validate offered tape against trust root & verify exact match with committed genesis:
+            // check roster digest + exact set of registration commitments + dispositions.
+            let lanes_digest = expected_lanes_digest
+                .cloned()
+                .unwrap_or_else(canonical_forecast_lanes_digest);
+            trust.validate(allow_synthetic, "RL-AGG-01")?;
+            let roster_jcs = canonicalize_jcs(&tape.roster_raw_bytes, FORECAST_BUDGET)?;
+            let (roster, _): (OpportunityRoster, _) =
+                from_strict_json(&roster_jcs, FORECAST_BUDGET)?;
+            let (_, offered_roster_digest) =
+                roster.canonical_bytes_and_digest(Some(&lanes_digest))?;
+            if offered_roster_digest != existing.state.roster_digest {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    format!(
+                        "tape roster rewrite detected: committed {} != offered {}",
+                        existing.state.roster_digest, offered_roster_digest
+                    ),
+                    "RL-AGG-01",
+                ));
+            }
+            let mut offered_commitments: BTreeMap<String, WireDigest> = BTreeMap::new();
+            for entry in &tape.entries {
+                let (comm, _, comm_digest) = decode_commitment_strict(&entry.commitment_raw_bytes)?;
+                comm.verify_pinned_streams(
+                    &entry.distribution_bytes,
+                    &entry.baseline_bytes,
+                    &entry.input_bytes,
+                )?;
+                let w_jcs = canonicalize_jcs(&entry.witness_raw_bytes, FORECAST_BUDGET)?;
+                let (wit, _): (IntakeWitnessRecord, _) = from_strict_json(&w_jcs, FORECAST_BUDGET)?;
+                wit.verify_against_trust_root(
+                    trust,
+                    &comm_digest,
+                    &comm.author,
+                    allow_synthetic,
+                    &comm.lane,
+                )?;
+                if offered_commitments
+                    .insert(comm.opportunity.clone(), comm_digest)
+                    .is_some()
+                {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "duplicate commitment for `{}` during tape re-verification",
+                            comm.opportunity
+                        ),
+                        &comm.lane,
+                    ));
+                }
+            }
+            let committed_commitments: BTreeMap<String, WireDigest> = existing
+                .state
+                .registrations
+                .iter()
+                .map(|(k, v)| (k.clone(), v.commitment.clone()))
+                .collect();
+            if offered_commitments != committed_commitments {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    "tape commitment set diverges from already-committed append-only forecast journal (entry deleted, added, or mutated)",
+                    "RL-AGG-01",
+                ));
+            }
+            if tape.explicit_dispositions != existing.state.disposition_records {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    "tape explicit dispositions diverge from already-committed append-only forecast journal",
+                    "RL-AGG-01",
+                ));
+            }
+            return Ok(existing);
+        }
+
+        // First-time import: validate completely BEFORE creating store directories or writing CAS!
+        let tmp_parent = root.parent().unwrap_or_else(|| Path::new("."));
+        if !tmp_parent.exists() {
+            return Err(ForecastRegistryError::io(format!(
+                "parent directory `{}` does not exist",
+                tmp_parent.display()
+            )));
+        }
+
+        // Pre-validate everything in-memory first before creating `root` or writing CAS/journal.
+        let _ = validate_raw_tape(tape, trust, None, allow_synthetic, expected_lanes_digest)?;
+
+        fs::create_dir_all(&root)
+            .map_err(|e| ForecastRegistryError::io(format!("mkdir `{}`: {e}", root.display())))?;
+        let cas = CasStore::open(root.join("cas"), StoreLimits::default())?;
+        let state = import_day1_tape_into_cas(
+            &cas,
+            tape,
+            trust,
+            evidence_cut,
+            None,
+            allow_synthetic,
+            expected_lanes_digest,
+        )?;
+
+        let frame = ForecastTapeFrame {
+            schema: FORECAST_TAPE_FRAME_SCHEMA.into(),
+            seq: 0,
+            prev: forecast_tape_genesis_prev(),
+            event: ForecastTapeEvent::TapeImported {
+                roster_digest: state.roster_digest.clone(),
+                roster_cas_ref: state.roster_cas_ref.digest().clone(),
+                evidence_cut: state.evidence_cut.clone(),
+                is_original_capture: state.is_original_capture,
+                synthetic: state.roster.synthetic,
+                registrations: state.registrations.values().cloned().collect(),
+                dispositions: state.disposition_records.values().cloned().collect(),
+            },
+        };
+        let (frame_bytes, frame_digest) = frame.canonical_bytes_and_digest()?;
+        let head = ForecastTapeHead {
+            schema: FORECAST_TAPE_HEAD_SCHEMA.into(),
+            seq: 0,
+            frame_count: 1,
+            head_digest: frame_digest,
+            roster_digest: state.roster_digest.clone(),
+        };
+        append_journal_line(&root.join("journal.jsonl"), &frame_bytes)?;
+        write_head_atomic(&root, &head)?;
+
+        Ok(Self {
+            root,
+            cas,
+            state,
+            head,
+        })
+    }
+
+    /// Resolve an opportunity and atomically persist the `ResolutionReceipt` + archived bytes
+    /// into the append-only hash-chained journal.
+    pub fn resolve_against_snapshot(
+        &mut self,
+        snapshot: &MirrorSnapshotOutcome,
+        snapshot_artifact_bytes: &[u8],
+        pub_trust: &WitnessTrustConfig,
+        allow_synthetic: bool,
+    ) -> Result<ResolutionReceipt, ForecastRegistryError> {
+        let mut trial_state = self.state.clone();
+        let (receipt, snap_cas_ref) = resolve_against_snapshot(
+            &self.cas,
+            &mut trial_state,
+            snapshot,
+            snapshot_artifact_bytes,
+            pub_trust,
+            allow_synthetic,
+        )?;
+        self.append_event(ForecastTapeEvent::OpportunityResolved {
+            receipt: receipt.clone(),
+            snapshot_artifact_cas_ref: snap_cas_ref,
+        })?;
+        self.state = trial_state;
+        Ok(receipt)
+    }
+
+    /// Persist a new `ClaimFamilySpec` into the append-only journal.
+    pub fn register_claim_family(
+        &mut self,
+        spec: ClaimFamilySpec,
+    ) -> Result<WireDigest, ForecastRegistryError> {
+        let mut trial = self.state.claim_families.clone();
+        let digest = trial.register_family(spec.clone())?;
+        self.append_event(ForecastTapeEvent::ClaimFamilyRegistered {
+            spec,
+            spec_digest: digest.clone(),
+        })?;
+        self.state.claim_families = trial;
+        Ok(digest)
+    }
+
+    /// Record an inferential spend into the append-only journal (`INV-FCST-4`).
+    ///
+    /// Exact retries return the committed admission idempotently WITHOUT appending a duplicate frame;
+    /// payload conflicts fail with `FQUARRY-REF-221` (exit 6) WITHOUT appending any frame.
+    pub fn record_spend(
+        &mut self,
+        entry: SpendEntry,
+    ) -> Result<(SpendEntry, bool), ForecastRegistryError> {
+        let mut trial = self.state.claim_families.clone();
+        let (committed, was_new) = trial.record_spend(entry)?;
+        if was_new {
+            self.append_event(ForecastTapeEvent::InferentialSpendRecorded {
+                entry: committed.clone(),
+            })?;
+            self.state.claim_families = trial;
+        }
+        Ok((committed, was_new))
+    }
+
+    fn append_event(&mut self, event: ForecastTapeEvent) -> Result<(), ForecastRegistryError> {
+        let next_seq = self.head.seq + 1;
+        let frame = ForecastTapeFrame {
+            schema: FORECAST_TAPE_FRAME_SCHEMA.into(),
+            seq: next_seq,
+            prev: self.head.head_digest.clone(),
+            event,
+        };
+        let (frame_bytes, frame_digest) = frame.canonical_bytes_and_digest()?;
+        let new_head = ForecastTapeHead {
+            schema: FORECAST_TAPE_HEAD_SCHEMA.into(),
+            seq: next_seq,
+            frame_count: self.head.frame_count + 1,
+            head_digest: frame_digest,
+            roster_digest: self.head.roster_digest.clone(),
+        };
+        append_journal_line(&self.root.join("journal.jsonl"), &frame_bytes)?;
+        write_head_atomic(&self.root, &new_head)?;
+        self.head = new_head;
+        Ok(())
+    }
+}
+
+fn ensure_non_symlink_dir(path: &Path) -> Result<(), ForecastRegistryError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        ForecastRegistryError::io(format!("unable to stat `{}`: {e}", path.display()))
+    })?;
+    if !meta.file_type().is_dir() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!("`{}` must be a non-symlink directory", path.display()),
+            "RL-AGG-01",
+        ));
+    }
+    Ok(())
+}
+
+fn append_journal_line(path: &Path, jcs_line: &[u8]) -> Result<(), ForecastRegistryError> {
+    if path.exists() {
+        let meta = fs::symlink_metadata(path)
+            .map_err(|e| ForecastRegistryError::io(format!("stat `{}`: {e}", path.display())))?;
+        if !meta.file_type().is_file() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!("`{}` must be a regular non-symlink file", path.display()),
+                "RL-AGG-01",
+            ));
+        }
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| ForecastRegistryError::io(format!("open `{}`: {e}", path.display())))?;
+    file.write_all(jcs_line)
+        .and_then(|()| file.write_all(b"\n"))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| ForecastRegistryError::io(format!("append `{}`: {e}", path.display())))?;
+    sync_parent_dir(path)
+}
+
+fn write_head_atomic(root: &Path, head: &ForecastTapeHead) -> Result<(), ForecastRegistryError> {
+    let bytes = to_jcs_bytes(head, FORECAST_BUDGET)?;
+    let tmp = root.join(format!(".head.tmp.{}", std::process::id()));
+    let dest = root.join("head.json");
+    {
+        let mut f = File::create(&tmp)
+            .map_err(|e| ForecastRegistryError::io(format!("create `{}`: {e}", tmp.display())))?;
+        f.write_all(&bytes)
+            .and_then(|()| f.sync_all())
+            .map_err(|e| ForecastRegistryError::io(format!("write `{}`: {e}", tmp.display())))?;
+    }
+    fs::rename(&tmp, &dest).map_err(|e| {
+        ForecastRegistryError::io(format!(
+            "rename `{}` -> `{}`: {e}",
+            tmp.display(),
+            dest.display()
+        ))
+    })?;
+    sync_parent_dir(&dest)
+}
+
+fn sync_parent_dir(path: &Path) -> Result<(), ForecastRegistryError> {
+    if let Some(parent) = path.parent() {
+        let dir = File::open(parent).map_err(|e| {
+            ForecastRegistryError::io(format!("open dir `{}`: {e}", parent.display()))
+        })?;
+        dir.sync_all().map_err(|e| {
+            ForecastRegistryError::io(format!("fsync dir `{}`: {e}", parent.display()))
+        })?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Coverage audit (INV-FCST-2, GATE-FCST-01)
+// ---------------------------------------------------------------------------
 
 /// Coverage audit report enforcing `INV-FCST-2` (`closed_dispositions / due_roster_rows = 1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1666,14 +3806,22 @@ pub struct RosterCoverageAudit {
     pub is_original_capture: bool,
 }
 
-/// Audit due-row disposition closure on an [`ImportedForecastTape`] (`INV-FCST-2`).
+/// Audit due-row disposition closure on an [`ImportedForecastTape`] (`INV-FCST-2`, `GATE-FCST-01`).
 ///
-/// Returns `Err(FQUARRY-REF-222)` if any due row was omitted pre-capture (`N4`) or remains open
-/// when `require_complete == true`.
+/// Enforces:
+/// - optional `lane_filter` scopes due-row accounting to that lane;
+/// - every `Resolved` disposition MUST be backed by a persisted [`ResolutionReceipt`] with
+///   `closure == Resolved` (bare `Resolved` fails `FQUARRY-REF-222`);
+/// - every non-committed closed disposition MUST be backed by an evidenced [`RowDispositionRecord`]
+///   or a persisted [`ResolutionReceipt`] (`Unresolved` / `Retrospective`);
+/// - when `require_complete == true`: refuses if `!tape.is_original_capture`, if any due row is
+///   omitted (`N4`), or if any due row stays open (`Pending`).
 pub fn audit_roster_coverage(
     tape: &ImportedForecastTape,
+    lane_filter: Option<&str>,
     require_complete: bool,
 ) -> Result<RosterCoverageAudit, ForecastRegistryError> {
+    let audit_lane = lane_filter.unwrap_or("RL-AGG-01");
     let mut due_rows = 0usize;
     let mut closed = 0usize;
     let mut omitted = Vec::new();
@@ -1683,10 +3831,50 @@ pub fn audit_roster_coverage(
         if !row.due {
             continue;
         }
+        if let Some(lf) = lane_filter
+            && row.lane != lf
+        {
+            continue;
+        }
         due_rows += 1;
         match tape.dispositions.get(&row.opportunity).copied() {
             None => omitted.push(row.opportunity.clone()),
-            Some(disp) if disp.is_closed_for_due_row() => closed += 1,
+            Some(OpportunityDisposition::Resolved) => {
+                let backed = tape.receipts.get(&row.opportunity).is_some_and(|r| {
+                    r.closure == OpportunityDisposition::Resolved
+                        && tape.registrations.contains_key(&row.opportunity)
+                });
+                if !backed {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "opportunity `{}` marked Resolved without a persisted registration + ResolutionReceipt (INV-FCST-2)",
+                            row.opportunity
+                        ),
+                        &row.lane,
+                    ));
+                }
+                closed += 1;
+            }
+            Some(disp) if disp.is_closed_for_due_row() => {
+                let backed_by_record = tape
+                    .disposition_records
+                    .get(&row.opportunity)
+                    .is_some_and(|r| r.kind == disp && !r.evidence_summary.trim().is_empty());
+                let backed_by_receipt = tape
+                    .receipts
+                    .get(&row.opportunity)
+                    .is_some_and(|r| r.closure == disp);
+                if !backed_by_record && !backed_by_receipt {
+                    return Err(ForecastRegistryError::chronology_or_roster(
+                        format!(
+                            "opportunity `{}` marked `{disp:?}` without an evidenced RowDispositionRecord or ResolutionReceipt (INV-FCST-2)",
+                            row.opportunity
+                        ),
+                        &row.lane,
+                    ));
+                }
+                closed += 1;
+            }
             Some(_) => open.push(row.opportunity.clone()),
         }
     }
@@ -1697,17 +3885,23 @@ pub fn audit_roster_coverage(
         closed_dispositions: closed,
         omitted_due_opportunities: omitted.clone(),
         open_due_opportunities: open.clone(),
-        closed_ratio_equals_one: complete,
+        closed_ratio_equals_one: complete && tape.is_original_capture,
         is_original_capture: tape.is_original_capture,
     };
 
+    if require_complete && !tape.is_original_capture {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "missing original Day-1 capture keeps GATE-FCST-01 open (is_original_capture=false)",
+            audit_lane,
+        ));
+    }
     if require_complete && !omitted.is_empty() {
         return Err(ForecastRegistryError::chronology_or_roster(
             format!(
                 "pre-capture omission (N4): due roster rows absent from dispositions: {}",
                 omitted.join(", ")
             ),
-            "RL-AGG-01",
+            audit_lane,
         ));
     }
     if require_complete && !complete {
@@ -1716,7 +3910,7 @@ pub fn audit_roster_coverage(
                 "incomplete due-row closure: {closed}/{due_rows} closed (open: {})",
                 open.join(", ")
             ),
-            "RL-AGG-01",
+            audit_lane,
         ));
     }
     Ok(audit)
@@ -1764,14 +3958,16 @@ impl DotMonitorRegistration {
             ));
         }
         if self.audited_effective_items < self.target_effective_items {
-            return Err(ForecastRegistryError::promotion_or_coverage_missing(format!(
-                "RL-AGG-04 skill claim stays Pending under KILL-FCST-1: audited effective items {} < target {} (need >= {} items/month over {} months at rho={})",
-                self.audited_effective_items,
-                self.target_effective_items,
-                self.min_monthly_items_required,
-                self.horizon_months,
-                self.icc_rho
-            )));
+            return Err(ForecastRegistryError::promotion_or_coverage_missing(
+                format!(
+                    "RL-AGG-04 skill claim stays Pending under KILL-FCST-1: audited effective items {} < target {} (need >= {} items/month over {} months at rho={})",
+                    self.audited_effective_items,
+                    self.target_effective_items,
+                    self.min_monthly_items_required,
+                    self.horizon_months,
+                    self.icc_rho
+                ),
+            ));
         }
         Ok(())
     }
@@ -1784,19 +3980,27 @@ pub fn register_gate_fcst_03_dot_monitor(
     let family_id = ClaimFamilyId::new("cf.rl_agg_04.dot_monitor.v1")?;
     let claim_family = ClaimFamilySpec {
         id: family_id,
-        definition: "RL-AGG-04 DOT contract letting prospective monitor vs seasonal persistence".into(),
-        selection_scope: "All eligible authority x project x letting x item cells in registered DOT states".into(),
-        composition: "Lifetime monotone α_j = 0.05 / [j * (j + 1)] across all monitor evaluations".into(),
+        definition: "RL-AGG-04 DOT contract letting prospective monitor vs seasonal persistence"
+            .into(),
+        selection_scope:
+            "All eligible authority x project x letting x item cells in registered DOT states"
+                .into(),
+        composition: "Lifetime monotone α_j = 0.05 / [j * (j + 1)] across all monitor evaluations"
+            .into(),
         expected_roster: "Independent Day-1 RL-AGG-04 DOT letting roster".into(),
     };
     let null_family = NullFamilySpec {
-        hypothesis: "Forecast skill does not exceed frozen DOT seasonal persistence baseline".into(),
-        domain: "p_design <= 0.030 vs unacceptable boundary p_bad = 0.050 across 24-month horizon".into(),
+        hypothesis: "Forecast skill does not exceed frozen DOT seasonal persistence baseline"
+            .into(),
+        domain: "p_design <= 0.030 vs unacceptable boundary p_bad = 0.050 across 24-month horizon"
+            .into(),
         scope: NullScope::UniformOverRegisteredRegimes,
         regime_roster: Some("dot.lettings.state_x_quarter_regimes.v1".into()),
         generator: None,
         dependence: "Within-month ICC rho=0.05 cluster-correlated letting items".into(),
-        proof: "Exact binomial lower-tail cutoff at α_j = 1/[20*j*(j+1)] + sequential e-process bound".into(),
+        proof:
+            "Exact binomial lower-tail cutoff at α_j = 1/[20*j*(j+1)] + sequential e-process bound"
+                .into(),
     };
     let bound = alpha_for_index(NonZeroU64::new(1).expect("nonzero"))?;
     let alarm_event = AlarmEventSpec {
@@ -1811,9 +4015,13 @@ pub fn register_gate_fcst_03_dot_monitor(
     };
     let e_process = EProcessSpec {
         alarm: "alarm.rl_agg_04.dot_monitor.v1".into(),
-        construction: "Predictable betting martingale over registered first-disclosure score increments".into(),
-        predictable_parameters: "Adapted strictly to prior resolved months before next letting advertisement".into(),
-        stopped_expectation_proof: "E_P[E_tau] <= 1 for every admitted null law P under optional stopping".into(),
+        construction:
+            "Predictable betting martingale over registered first-disclosure score increments"
+                .into(),
+        predictable_parameters:
+            "Adapted strictly to prior resolved months before next letting advertisement".into(),
+        stopped_expectation_proof:
+            "E_P[E_tau] <= 1 for every admitted null law P under optional stopping".into(),
     };
     let p_bad = ExactRatio::reduced(5, 100)?;
     let (c1, _) = exact_binomial_cutoff(2_000, p_bad, NonZeroU64::new(1).expect("1"))?;
