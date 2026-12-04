@@ -5,6 +5,7 @@
 //! money. Durable storage, registry admission, and independent verification belong
 //! to their respective consumers.
 
+pub mod authz;
 pub mod contract;
 pub mod data_contract;
 pub mod ids;

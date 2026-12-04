@@ -434,7 +434,13 @@ fn checker_cli_exits_0_on_valid_log_and_8_on_each_defect() {
     let deps_dir = current_exe.parent().expect("deps dir");
     let profile_dir = deps_dir.parent().expect("profile dir");
     let prebuilt_bin = profile_dir.join("examples").join(bin_name);
-    let cli_bin = if prebuilt_bin.is_file() {
+    let prebuilt_is_fresh = prebuilt_bin.is_file()
+        && fs::metadata(&prebuilt_bin)
+            .and_then(|m| m.modified())
+            .ok()
+            .zip(fs::metadata(&current_exe).and_then(|m| m.modified()).ok())
+            .is_some_and(|(bin_t, test_t)| bin_t >= test_t);
+    let cli_bin = if prebuilt_is_fresh {
         prebuilt_bin
     } else {
         let isolated_target = dir.path().join("example-target");

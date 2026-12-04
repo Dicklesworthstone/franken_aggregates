@@ -528,7 +528,14 @@ impl Cell {
             ));
         }
         // FENCE is now durably published; clear the temporary fence marker.
-        let _ = self.clear_fence_marker();
+        // If cleanup fails, fail closed (REF-310, exit 9) rather than returning
+        // a writer whose commits would immediately refuse on the lingering marker.
+        if let Err(error) = self.clear_fence_marker() {
+            return Err(CellError::unknown(
+                "fence marker cleanup failed; recover cell",
+                Some(error.into()),
+            ));
+        }
         Ok(CellWriter {
             cell: self.clone(),
             epoch,

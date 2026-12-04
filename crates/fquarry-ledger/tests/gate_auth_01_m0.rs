@@ -26,7 +26,7 @@ use fquarry_ledger::authorized_reservation::{
     commit_authorized_reservation_with_fault_hook, prepare_authorized_reservation,
     replay_authorized_reservations,
 };
-use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
+use fquarry_ledger::cell::{Cell, CellError, CommittedAppend, RecoverySelection};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
 use fquarry_ledger::fault::{BarrierSide, BoundaryFaultHook, PublicationBoundary, StorageFailure};
 use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits};
@@ -895,7 +895,21 @@ fn gate_auth_01_1000_seeded_real_cell_fault_restart_and_attenuation_schedules() 
         drop(writer);
         drop(cell);
         let reopened = base_a.open(&cell_dir);
-        let _recovery = reopened.recover().unwrap();
+        let recovery = reopened.recover().unwrap();
+        let expected_selection = match boundary {
+            PublicationBoundary::BodyWrite | PublicationBoundary::RecoveryMarkerWrite => {
+                RecoverySelection::NoPending
+            }
+            PublicationBoundary::HeadAtomicRename => RecoverySelection::OldHead,
+            PublicationBoundary::FinalDirSync | PublicationBoundary::RecoveryMarkerCleanup => {
+                RecoverySelection::CandidateHead
+            }
+            other => panic!("unexpected boundary {other:?}"),
+        };
+        assert_eq!(
+            recovery.selection, expected_selection,
+            "seed {seed}: boundary {boundary:?} must recover as {expected_selection:?}"
+        );
         let status_after_recovery = authorized_reservation_status(
             &reopened,
             &base_a.config,

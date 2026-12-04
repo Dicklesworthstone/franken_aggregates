@@ -782,12 +782,20 @@ pub mod partner {
                     ));
                 }
                 let bytes = token.as_bytes();
-                let is_phone = bytes.len() == 12
-                    && ((bytes[3] == b'-' && bytes[7] == b'-')
-                        || (bytes[3] == b'.' && bytes[7] == b'.'))
-                    && bytes[..3].iter().all(u8::is_ascii_digit)
-                    && bytes[4..7].iter().all(u8::is_ascii_digit)
-                    && bytes[8..12].iter().all(u8::is_ascii_digit);
+                let phone_bytes = if bytes.len() == 14
+                    && bytes[0] == b'1'
+                    && matches!(bytes[1], b'-' | b'.')
+                {
+                    &bytes[2..]
+                } else {
+                    bytes
+                };
+                let is_phone = phone_bytes.len() == 12
+                    && ((phone_bytes[3] == b'-' && phone_bytes[7] == b'-')
+                        || (phone_bytes[3] == b'.' && phone_bytes[7] == b'.'))
+                    && phone_bytes[..3].iter().all(u8::is_ascii_digit)
+                    && phone_bytes[4..7].iter().all(u8::is_ascii_digit)
+                    && phone_bytes[8..12].iter().all(u8::is_ascii_digit);
                 let is_ssn = bytes.len() == 11
                     && bytes[3] == b'-'
                     && bytes[6] == b'-'

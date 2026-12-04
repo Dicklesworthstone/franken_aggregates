@@ -85,10 +85,16 @@ run_and_log() {
   local cmd="cargo test -j 1 -p fquarry-core ${target_flag} ${target_name} -- ${filter}"
   local t0 t1 dur od
   t0="$(python3 "$UTIL" now_ms)"
+  local rc=0
   if [[ -n "$target_name" ]]; then
-    cargo test -j 1 -p fquarry-core "$target_flag" "$target_name" -- "$filter" --nocapture > "$out_file" 2>&1
+    cargo test -j 1 -p fquarry-core "$target_flag" "$target_name" -- "$filter" --nocapture > "$out_file" 2>&1 || rc=$?
   else
-    cargo test -j 1 -p fquarry-core "$target_flag" -- "$filter" --nocapture > "$out_file" 2>&1
+    cargo test -j 1 -p fquarry-core "$target_flag" -- "$filter" --nocapture > "$out_file" 2>&1 || rc=$?
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    echo "BD-004 step ${step} failed (exit ${rc}):" >&2
+    cat "$out_file" >&2
+    exit "$rc"
   fi
   # Guard against zero-run green (filter matching 0 tests still exits 0 in cargo test).
   grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' "$out_file" || {
