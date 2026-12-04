@@ -52,6 +52,140 @@ impl fmt::Display for MoneyError {
 
 impl std::error::Error for MoneyError {}
 
+/// Minimal exact unsigned 256-bit integer for overflow-free intermediate
+/// rational reduction, minor-unit scaling, and allocation remainder comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct U256 {
+    hi: u128,
+    lo: u128,
+}
+
+impl U256 {
+    const ZERO: Self = Self { hi: 0, lo: 0 };
+
+    const fn from_u128(lo: u128) -> Self {
+        Self { hi: 0, lo }
+    }
+
+    const fn is_zero(self) -> bool {
+        self.hi == 0 && self.lo == 0
+    }
+
+    const fn to_u128(self) -> Option<u128> {
+        if self.hi == 0 { Some(self.lo) } else { None }
+    }
+
+    fn mul_u128(a: u128, b: u128) -> Self {
+        const MASK64: u128 = (1_u128 << 64) - 1;
+        let a_lo = a & MASK64;
+        let a_hi = a >> 64;
+        let b_lo = b & MASK64;
+        let b_hi = b >> 64;
+        let p0 = a_lo * b_lo;
+        let p1 = a_lo * b_hi;
+        let p2 = a_hi * b_lo;
+        let p3 = a_hi * b_hi;
+        let mid = (p0 >> 64) + (p1 & MASK64) + (p2 & MASK64);
+        let lo = (p0 & MASK64) | (mid << 64);
+        let hi = p3 + (p1 >> 64) + (p2 >> 64) + (mid >> 64);
+        Self { hi, lo }
+    }
+
+    fn checked_add(self, rhs: Self) -> Option<Self> {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        let hi = self
+            .hi
+            .checked_add(rhs.hi)?
+            .checked_add(u128::from(carry))?;
+        Some(Self { hi, lo })
+    }
+
+    fn sub(self, rhs: Self) -> Self {
+        debug_assert!(self >= rhs);
+        let (lo, borrow) = self.lo.overflowing_sub(rhs.lo);
+        let hi = self.hi - rhs.hi - u128::from(borrow);
+        Self { hi, lo }
+    }
+
+    fn div_rem_u128(self, d: u128) -> (Self, u128) {
+        debug_assert!(d > 0);
+        if self.hi == 0 {
+            return (Self::from_u128(self.lo / d), self.lo % d);
+        }
+        let q_hi = self.hi / d;
+        let mut rem = self.hi % d;
+        let mut q_lo = 0_u128;
+        for bit in (0..128).rev() {
+            let carry = (self.lo >> bit) & 1;
+            let msb = (rem >> 127) != 0;
+            rem = (rem << 1) | carry;
+            if msb || rem >= d {
+                rem = rem.wrapping_sub(d);
+                q_lo |= 1_u128 << bit;
+            }
+        }
+        (Self { hi: q_hi, lo: q_lo }, rem)
+    }
+
+    fn gcd_with_u128(self, d: u128) -> u128 {
+        if d == 0 {
+            return 0;
+        }
+        let (_, rem) = self.div_rem_u128(d);
+        gcd_u128(d, rem)
+    }
+}
+
+/// Minimal exact signed 256-bit accumulator for key-order-independent `floor_sum`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct I256 {
+    mag: U256,
+    neg: bool,
+}
+
+impl I256 {
+    const ZERO: Self = Self {
+        mag: U256::ZERO,
+        neg: false,
+    };
+
+    const fn from_i128(v: i128) -> Self {
+        Self {
+            mag: U256::from_u128(v.unsigned_abs()),
+            neg: v < 0,
+        }
+    }
+
+    fn checked_add(self, rhs: Self) -> Option<Self> {
+        if self.neg == rhs.neg {
+            let mag = self.mag.checked_add(rhs.mag)?;
+            Some(Self {
+                mag,
+                neg: self.neg && !mag.is_zero(),
+            })
+        } else if self.mag >= rhs.mag {
+            let mag = self.mag.sub(rhs.mag);
+            Some(Self {
+                mag,
+                neg: self.neg && !mag.is_zero(),
+            })
+        } else {
+            let mag = rhs.mag.sub(self.mag);
+            Some(Self {
+                mag,
+                neg: rhs.neg && !mag.is_zero(),
+            })
+        }
+    }
+
+    fn checked_sub(self, rhs: Self) -> Option<Self> {
+        self.checked_add(Self {
+            mag: rhs.mag,
+            neg: !rhs.neg && !rhs.mag.is_zero(),
+        })
+    }
+}
+
 /// Canonical checked domain ratio, using BD-003's decimal-string wire codec.
 ///
 /// Constructors reduce; deserialization rejects noncanonical input. Arithmetic
@@ -96,16 +230,8 @@ impl ExactRatio {
         let common = gcd_u128(self.den(), rhs.den());
         let left_scale = rhs.den() / common;
         let right_scale = self.den() / common;
-        let left = self
-            .num()
-            .unsigned_abs()
-            .checked_mul(left_scale)
-            .ok_or(MoneyError::Overflow)?;
-        let right = rhs
-            .num()
-            .unsigned_abs()
-            .checked_mul(right_scale)
-            .ok_or(MoneyError::Overflow)?;
+        let left = U256::mul_u128(self.num().unsigned_abs(), left_scale);
+        let right = U256::mul_u128(rhs.num().unsigned_abs(), right_scale);
         let left_negative = self.num() < 0;
         let right_negative = (rhs.num() < 0) ^ subtract;
         let (magnitude, negative) = if left_negative == right_negative {
@@ -114,19 +240,24 @@ impl ExactRatio {
                 left_negative,
             )
         } else if left >= right {
-            (left - right, left_negative)
+            (left.sub(right), left_negative)
         } else {
-            (right - left, right_negative)
+            (right.sub(left), right_negative)
         };
-        if magnitude == 0 {
+        if magnitude.is_zero() {
             return Ok(Self::from_integer(0));
         }
-        // Reduce a common factor after addition before forming the denominator.
-        let reduce = gcd_u128(magnitude, common);
+        // Reduce any common factor with `common` in 256-bit arithmetic BEFORE
+        // narrowing back to i128/u128 so representable sums like
+        // `i128::MAX/2 + (-i128::MAX/3) = i128::MAX/6` never spuriously overflow.
+        let reduce = magnitude.gcd_with_u128(common);
+        let (reduced_num, rem) = magnitude.div_rem_u128(reduce);
+        debug_assert_eq!(rem, 0);
+        let num_u128 = reduced_num.to_u128().ok_or(MoneyError::Overflow)?;
         let den = right_scale
             .checked_mul(rhs.den() / reduce)
             .ok_or(MoneyError::Overflow)?;
-        Self::from_magnitude(magnitude / reduce, negative, den)
+        Self::from_magnitude(num_u128, negative, den)
     }
 
     pub fn checked_mul(self, rhs: Self) -> Result<Self, MoneyError> {
@@ -421,18 +552,28 @@ impl RoundingPolicy {
         }
     }
 
+    #[cfg(test)]
     fn round(self, value: ExactRatio) -> Result<i128, MoneyError> {
-        let magnitude = value.num().unsigned_abs();
-        let whole = magnitude / value.den();
-        let remainder = magnitude % value.den();
+        self.round_scaled(value, 1)
+    }
+
+    fn round_scaled(
+        self,
+        amount: ExactRatio,
+        scale: u128,
+    ) -> Result<i128, MoneyError> {
+        let scaled_mag = U256::mul_u128(amount.num().unsigned_abs(), scale);
+        let den = amount.den();
+        let (whole256, remainder) = scaled_mag.div_rem_u128(den);
+        let whole = whole256.to_u128().ok_or(MoneyError::Overflow)?;
         // Comparing r with d-r avoids overflowing 2*r for a full u128 divisor.
-        let half = remainder.cmp(&(value.den() - remainder));
+        let half = remainder.cmp(&(den - remainder));
         let increment = half == Ordering::Greater
             || (half == Ordering::Equal && (self == Self::TexasHalfUp || whole % 2 == 1));
         let rounded = whole
             .checked_add(u128::from(increment))
             .ok_or(MoneyError::Overflow)?;
-        signed_magnitude(rounded, value.num() < 0)
+        signed_magnitude(rounded, amount.num() < 0)
     }
 }
 
@@ -522,9 +663,9 @@ impl MoneyBasis {
         matched
     }
 
-    fn scale(&self) -> ExactRatio {
-        // The constructor bounds the exponent to 38; 10^38 fits i128.
-        ExactRatio::from_integer(10_i128.pow(u32::from(self.decimal_places)))
+    fn scale_u128(&self) -> u128 {
+        // The constructor bounds the exponent to 38; 10^38 fits u128 and i128.
+        10_u128.pow(u32::from(self.decimal_places))
     }
 
     fn ensure_same(&self, other: &Self) -> Result<(), MoneyError> {
@@ -656,12 +797,15 @@ impl ExactMoney {
     }
 
     pub fn post(&self) -> Result<Posting, MoneyError> {
-        let scaled = self.amount.checked_mul(self.basis.scale())?;
-        self.with_minor_units(self.basis.rounding.round(scaled)?)
+        let minor_units = self
+            .basis
+            .rounding
+            .round_scaled(self.amount, self.basis.scale_u128())?;
+        self.with_minor_units(minor_units)
     }
 
     fn with_minor_units(&self, minor_units: i128) -> Result<Posting, MoneyError> {
-        let posted_major = ExactRatio::from_integer(minor_units).checked_div(self.basis.scale())?;
+        let posted_major = ExactRatio::new(minor_units, self.basis.scale_u128())?;
         Ok(Posting {
             money: Money::from_minor_units(self.basis.clone(), minor_units),
             residual_major: self.amount.checked_sub(posted_major)?,
@@ -766,14 +910,7 @@ impl FreightSettlement {
     ) -> Result<Self, MoneyError> {
         let basis = product_revenue.basis();
         for other in [freight_billing.basis(), carrier_cost.basis()] {
-            if basis.unit != other.unit
-                || basis.currency != other.currency
-                || basis.decimal_places != other.decimal_places
-                || basis.price_date != other.price_date
-                || basis.period_basis != other.period_basis
-            {
-                return Err(MoneyError::IncompatibleBasis);
-            }
+            basis.ensure_same(other)?;
         }
         Ok(Self {
             product_revenue: product_revenue.post()?,
@@ -820,31 +957,79 @@ pub fn allocate_posting(lines: &[AllocationLine]) -> Result<AllocatedPosting, Mo
         ));
     }
     let basis = sorted[0].amount.basis();
-    let mut exact_total = ExactMoney::new(basis.clone(), ExactRatio::from_integer(0));
-    let mut floors = Vec::with_capacity(lines.len());
-    let mut fractions = Vec::with_capacity(lines.len());
-    let mut floor_sum = 0_i128;
     for line in &sorted {
-        exact_total = exact_total.checked_add(&line.amount)?;
-        let minor = line.amount.amount().checked_mul(basis.scale())?;
-        let magnitude = minor.num().unsigned_abs();
-        let mut whole = magnitude / minor.den();
-        if minor.num() < 0 && magnitude % minor.den() != 0 {
+        basis.ensure_same(line.amount.basis())?;
+    }
+    // Sum exact amounts using alternating-sign balancing so cancelling lines
+    // near i128::MIN / i128::MAX do not spuriously overflow based on key order.
+    let mut pos_lines: Vec<ExactRatio> = sorted
+        .iter()
+        .filter(|l| l.amount.amount().num() >= 0)
+        .map(|l| l.amount.amount())
+        .collect();
+    let mut neg_lines: Vec<ExactRatio> = sorted
+        .iter()
+        .filter(|l| l.amount.amount().num() < 0)
+        .map(|l| l.amount.amount())
+        .collect();
+    let mut exact_sum = ExactRatio::from_integer(0);
+    while !pos_lines.is_empty() || !neg_lines.is_empty() {
+        let next = if exact_sum.num() >= 0 && !neg_lines.is_empty() {
+            neg_lines.pop().unwrap()
+        } else if exact_sum.num() < 0 && !pos_lines.is_empty() {
+            pos_lines.pop().unwrap()
+        } else if let Some(v) = pos_lines.pop() {
+            v
+        } else {
+            neg_lines.pop().unwrap()
+        };
+        exact_sum = exact_sum.checked_add(next)?;
+    }
+    let exact_total = ExactMoney::new(basis.clone(), exact_sum);
+    let scale = basis.scale_u128();
+    let mut floors = Vec::with_capacity(lines.len());
+    // Store each line's nonnegative fractional remainder in [0, 1) as exact
+    // unsigned `(rem, den)` so `den > i128::MAX` (e.g. `-1 / u128::MAX`) never overflows!
+    let mut fractions: Vec<(u128, u128)> = Vec::with_capacity(lines.len());
+    let mut floor_sum = I256::ZERO;
+    for line in &sorted {
+        let amt = line.amount.amount();
+        let den = amt.den();
+        let scaled_mag = U256::mul_u128(amt.num().unsigned_abs(), scale);
+        let (whole256, rem) = scaled_mag.div_rem_u128(den);
+        let mut whole = whole256.to_u128().ok_or(MoneyError::Overflow)?;
+        let negative = amt.num() < 0;
+        let frac = if rem == 0 {
+            (0_u128, 1_u128)
+        } else if negative {
             whole = whole.checked_add(1).ok_or(MoneyError::Overflow)?;
-        }
-        let floor = signed_magnitude(whole, minor.num() < 0)?;
-        floor_sum = floor_sum.checked_add(floor).ok_or(MoneyError::Overflow)?;
+            (den - rem, den)
+        } else {
+            (rem, den)
+        };
+        let floor = signed_magnitude(whole, negative)?;
+        floor_sum = floor_sum
+            .checked_add(I256::from_i128(floor))
+            .ok_or(MoneyError::Overflow)?;
         floors.push(floor);
-        fractions.push(minor.checked_sub(ExactRatio::from_integer(floor))?);
+        fractions.push(frac);
     }
     let total = exact_total.post()?;
-    let remaining = total
-        .money
-        .minor_units()
+    let rem_i256 = I256::from_i128(total.money.minor_units())
         .checked_sub(floor_sum)
         .ok_or(MoneyError::Overflow)?;
-    let remaining = usize::try_from(remaining)
-        .map_err(|_| MoneyError::InvalidAllocation("negative allocation remainder"))?;
+    if rem_i256.neg {
+        return Err(MoneyError::InvalidAllocation(
+            "negative allocation remainder",
+        ));
+    }
+    let remaining = rem_i256
+        .mag
+        .to_u128()
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or(MoneyError::InvalidAllocation(
+            "allocation remainder exceeds line count",
+        ))?;
     if remaining > lines.len() {
         return Err(MoneyError::InvalidAllocation(
             "allocation remainder exceeds line count",
@@ -852,8 +1037,10 @@ pub fn allocate_posting(lines: &[AllocationLine]) -> Result<AllocatedPosting, Mo
     }
     let mut order: Vec<_> = (0..lines.len()).collect();
     order.sort_by(|&left, &right| {
-        fractions[right]
-            .cmp(&fractions[left])
+        let (lr, ld) = fractions[left];
+        let (rr, rd) = fractions[right];
+        U256::mul_u128(rr, ld)
+            .cmp(&U256::mul_u128(lr, rd))
             .then_with(|| sorted[left].key.cmp(&sorted[right].key))
     });
     for index in order.into_iter().take(remaining) {
@@ -1427,6 +1614,107 @@ mod tests {
             FreightSettlement::post(&exact(450, 1), &exact(150, 1), &incompatible),
             Err(MoneyError::IncompatibleBasis)
         );
+        // Regression (BD-005 review #5): legs under different rounding policies or
+        // price-basis axes must refuse IncompatibleBasis.
+        let mut diff_rounding = exact(125, 1);
+        diff_rounding.basis = diff_rounding
+            .basis
+            .with_rounding_policy(RoundingPolicy::TexasHalfUp);
+        assert_eq!(
+            FreightSettlement::post(&exact(450, 1), &exact(150, 1), &diff_rounding),
+            Err(MoneyError::IncompatibleBasis)
+        );
+        let mut diff_tax = exact(125, 1);
+        diff_tax.basis.price.tax = TaxBasis::Inclusive;
+        assert_eq!(
+            FreightSettlement::post(&exact(450, 1), &exact(150, 1), &diff_tax),
+            Err(MoneyError::IncompatibleBasis)
+        );
+    }
+
+    #[test]
+    fn bd005_review_exact_ratio_combine_dp38_post_and_allocation_extremes() {
+        // Regression #1: i128::MAX/2 + (-i128::MAX/3) = i128::MAX/6 without intermediate overflow.
+        let sum = r(i128::MAX, 2).checked_add(r(-i128::MAX, 3)).unwrap();
+        assert_eq!(sum, r(i128::MAX, 6));
+
+        // Regression #2a: 2/3 at admitted decimal_places=38 posts cleanly without scaling overflow!
+        let dp38 = MoneyBasis::new(
+            FaUnitRef::new("synthetic/USD", "v1").unwrap(),
+            Currency::new("USD").unwrap(),
+            38,
+            PosixNanos(0),
+            "synthetic-dp38",
+            basis().price,
+        )
+        .unwrap();
+        let two_thirds = ExactMoney::new(dp38, r(2, 3)).post().unwrap();
+        assert_eq!(
+            two_thirds.money.minor_units(),
+            66_666_666_666_666_666_666_666_666_666_666_666_667_i128
+        );
+        assert_eq!(
+            two_thirds.residual_major,
+            r(-1, 300_000_000_000_000_000_000_000_000_000_000_000_000_u128)
+        );
+
+        // Regression #2b: coprime KAT-denominator 1653 amount whose minor units
+        // fit i128 even though `num * 100 > i128::MAX`. Expected values derived
+        // independently via exact rational arithmetic (ADR-VERIFY-04).
+        let big_kat = ExactMoney::new(basis(), r(i128::MAX / 2 - 1, 1_653))
+            .post()
+            .unwrap();
+        assert_eq!(
+            big_kat.money.minor_units(),
+            5_146_436_281_320_908_400_837_486_500_782_943_307_i128
+        );
+        assert_eq!(big_kat.residual_major, r(-271, 165_300));
+
+        // Regression #3: negative line `-1 / u128::MAX` in allocate_posting (den > i128::MAX).
+        let alloc_huge_den = allocate_posting(&[
+            allocation_line("a", -1, u128::MAX),
+            allocation_line("b", 1, u128::MAX),
+        ])
+        .unwrap();
+        assert_eq!(alloc_huge_den.total.money.minor_units(), 0);
+        assert_eq!(alloc_huge_den.entries[0].posting.money.minor_units(), 0);
+        assert_eq!(alloc_huge_den.entries[1].posting.money.minor_units(), 0);
+
+        // Regression #4: cancelling lines whose partial sum exceeds i128::MIN
+        // (`3 * (-2^126) = -3 * 2^126 < i128::MIN`, cancelling with `2 * (+2^126)`)
+        // succeed regardless of key ordering!
+        let dp0 = MoneyBasis::new(
+            FaUnitRef::new("synthetic/USD", "v1").unwrap(),
+            Currency::new("USD").unwrap(),
+            0,
+            PosixNanos(0),
+            "synthetic-dp0",
+            basis().price,
+        )
+        .unwrap();
+        let half_min = -(1_i128 << 126);
+        let mk = |k: &str, v: i128| AllocationLine {
+            key: k.to_owned(),
+            amount: ExactMoney::new(dp0.clone(), ExactRatio::from_integer(v)),
+        };
+        let order1 = allocate_posting(&[
+            mk("a", half_min),
+            mk("b", half_min),
+            mk("c", half_min),
+            mk("d", -half_min),
+            mk("e", -half_min),
+        ])
+        .unwrap();
+        let order2 = allocate_posting(&[
+            mk("a", -half_min),
+            mk("b", -half_min),
+            mk("c", half_min),
+            mk("d", half_min),
+            mk("e", half_min),
+        ])
+        .unwrap();
+        assert_eq!(order1.total.money.minor_units(), half_min);
+        assert_eq!(order2.total.money.minor_units(), half_min);
     }
 
     proptest! {

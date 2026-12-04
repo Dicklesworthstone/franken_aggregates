@@ -13,7 +13,7 @@ pub mod obligation;
 pub mod support;
 pub mod uncertainty;
 
-pub use crate::ids::{ClusterId, GeoArtifactId};
+pub use crate::ids::{ClusterId, GeoArtifactId, WorldRef};
 pub use decision_card::*;
 pub use support::*;
 
@@ -27,7 +27,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{
     ClaimId, CountedFlowId, EvidenceCutId, IdError, MethodEditionId, RevisionId, SupportId, UnitId,
-    WorldRef,
 };
 use crate::money::{ExactRatio, MoneyError};
 use crate::time::{EvidenceCut, HalfOpenInterval, TimeError};
@@ -678,6 +677,17 @@ pub fn aggregate_quantities(
     }
     let mut inputs = inputs.to_vec();
     inputs.sort_by(|a, b| a.id.cmp(&b.id));
+    // Confidentiality denial (FQUARRY-REF-307, exit 7) takes precedence over
+    // scope mismatch, unknown/unobserved operands, duplicate activities, or
+    // arithmetic overflow — independent of BLAKE3 ClaimId sort order (BD-006).
+    if inputs.iter().any(|input| {
+        matches!(
+            input.content.representation,
+            Representation::Missing(MissingValue::Suppressed)
+        )
+    }) {
+        return Err(ClaimError::ScopeUnavailable);
+    }
     let mut quantity = Qty::with_basis(ExactRatio::from_integer(0), recipe.scope.basis);
     let mut members = BTreeMap::new();
     let mut grain = None;

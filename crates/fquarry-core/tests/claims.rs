@@ -591,7 +591,17 @@ fn bad_search_effort_sensitivity_digest_and_scope_never_admit_a2() {
     );
     let mut encoded = serde_json::to_value(search(&s)).unwrap();
     encoded["valid"]["end"] = serde_json::json!("10");
-    assert!(serde_json::from_value::<SearchRecord>(encoded).is_err());
+    let encoded_bytes = serde_json::to_vec(&encoded).unwrap();
+    assert_eq!(
+        fquarry_wire::canonical::from_strict_json::<SearchRecord>(
+            &encoded_bytes,
+            fquarry_wire::canonical::DecodeBudget::standard(),
+        )
+        .unwrap_err()
+        .code
+        .as_str(),
+        "FQUARRY-REF-491"
+    );
 }
 
 #[test]
@@ -684,12 +694,32 @@ fn population_resolution_checks_bytes_identity_revision_and_scope() {
         FQUARRY_REF_101,
         3,
     );
-    assert!(serde_json::from_str::<ObservationOperatorId>("\"\"").is_err());
-    assert!(serde_json::from_str::<CountedActivityId>("\"activity with spaces\"").is_err());
-    assert!(
+    assert_eq!(
+        fquarry_wire::canonical::from_strict_json::<ObservationOperatorId>(
+            br#""""#,
+            fquarry_wire::canonical::DecodeBudget::standard(),
+        )
+        .unwrap_err()
+        .code
+        .as_str(),
+        "FQUARRY-REF-491"
+    );
+    assert_eq!(
+        fquarry_wire::canonical::from_strict_json::<CountedActivityId>(
+            br#""activity with spaces""#,
+            fquarry_wire::canonical::DecodeBudget::standard(),
+        )
+        .unwrap_err()
+        .code
+        .as_str(),
+        "FQUARRY-REF-491"
+    );
+    assert_refusal(
         manifest
             .resolve(&WireDigest::parse_hex(&"0".repeat(64)).unwrap())
-            .is_err()
+            .unwrap_err(),
+        FQUARRY_REF_234,
+        8,
     );
 }
 
@@ -757,6 +787,114 @@ fn complete_numeric_projection_requires_complete_coverage_and_known_cutoff() {
             absence: None
         }
     );
+}
+
+#[test]
+fn bd006_review_world_reexport_suppressed_precedence_conjunction_and_grains() {
+    // Regression #5: WorldRef is publicly re-exported from fquarry_core::contract.
+    let reexported_world: fquarry_core::contract::WorldRef = scope().world;
+    assert_eq!(reexported_world, scope().world);
+
+    let s = scope();
+    let rec = recipe(&s);
+    let c = cut(&s.world, 15);
+
+    // Regression #2: Suppressed (FQUARRY-REF-307, exit 7) MUST take precedence over
+    // Unknown (201), incompatible scope (101), AND overflow (104) regardless of
+    // BLAKE3 ClaimId sort order! Choose a Suppressed claim whose ClaimId sorts
+    // STRICTLY AFTER every competing operand so a naive post-sort loop would
+    // fail with 201/101/104 instead of 307.
+    let unknown = QuantityClaim::without_value(
+        s.clone(),
+        MissingValue::Unknown,
+        evidence("unknown-cell", EvidenceClass::Measured),
+    )
+    .unwrap();
+    let mut wrong_scope = s.clone();
+    wrong_scope.support = SupportId::new("wrong-support-scope").unwrap();
+    let foreign = ticket(&wrong_scope, 10, "foreign-1");
+    let huge_a = ticket(&s, i128::MAX, "huge-a");
+    let huge_b = ticket(&s, 1, "huge-b");
+    let max_other_id = [unknown.id(), foreign.id(), huge_a.id(), huge_b.id()]
+        .into_iter()
+        .max()
+        .unwrap()
+        .clone();
+    let suppressed = (0_u32..1000)
+        .map(|i| {
+            QuantityClaim::without_value(
+                s.clone(),
+                MissingValue::Suppressed,
+                evidence(&format!("suppressed-cell-{i}"), EvidenceClass::Measured),
+            )
+            .unwrap()
+        })
+        .find(|claim| claim.id() > &max_other_id)
+        .expect("find Suppressed ClaimId sorting strictly after competing operands");
+    assert!(suppressed.id() > unknown.id());
+    assert!(suppressed.id() > foreign.id());
+    assert!(suppressed.id() > huge_a.id());
+    assert!(suppressed.id() > huge_b.id());
+
+    for combo in [
+        vec![&unknown, &suppressed],
+        vec![&suppressed, &unknown],
+        vec![&foreign, &suppressed],
+        vec![&huge_a, &huge_b, &suppressed],
+    ] {
+        assert_refusal(
+            aggregate_quantities(&rec, &combo).unwrap_err(),
+            FQUARRY_REF_307,
+            7,
+        );
+    }
+
+    // Regression (test audit): multi-restriction conjunction requires ALL predicates
+    // granted (`is_subset`, NOT `is_disjoint` — granting 1 of 2 stays Redacted!).
+    let r1 = RestrictionId::new("restriction-a").unwrap();
+    let r2 = RestrictionId::new("restriction-b").unwrap();
+    let mut src = evidence("dual-restricted", EvidenceClass::Measured);
+    src.restrictions.insert(r1.clone());
+    src.restrictions.insert(r2.clone());
+    let dual = numeric(&s, 42, vec![member("dual-act", "v1")], src);
+
+    let partial_grant = BTreeSet::from([r1.clone()]);
+    let partial_view = dual.project_at_cut(&s, &c, &partial_grant).unwrap();
+    assert_eq!(partial_view.state, KnowledgeState::Redacted);
+    assert!(partial_view.value.is_none());
+    assert!(partial_view.id.is_none());
+
+    let full_grant = BTreeSet::from([r1, r2]);
+    let full_view = dual.project_at_cut(&s, &c, &full_grant).unwrap();
+    assert_eq!(full_view.state, KnowledgeState::Known);
+    assert_eq!(full_view.value, Some(qty(42, &s)));
+
+    // Regression (test audit): ValueState::Estimated, PopulationGrain::Lot, and
+    // PopulationGrain::PublisherReportingUnit are all constructed & projected cleanly.
+    for grain in [
+        PopulationGrain::Lot,
+        PopulationGrain::PublisherReportingUnit,
+    ] {
+        let pop = PopulationManifest {
+            scope: s.clone(),
+            grain,
+            members: vec![member("grain-act", "v1")],
+        };
+        let dig = pop.digest().unwrap();
+        let resolved = pop.resolve(&dig).unwrap();
+        let est = QuantityClaim::numeric(
+            s.clone(),
+            qty(17, &s),
+            resolved,
+            evidence("estimated-source", EvidenceClass::ModelledCalibrated),
+            ValueState::Estimated,
+        )
+        .unwrap();
+        let view = est.project_at_cut(&s, &c, &BTreeSet::new()).unwrap();
+        assert_eq!(view.state, KnowledgeState::Estimated);
+        assert_eq!(view.value, Some(qty(17, &s)));
+        assert_eq!(view.evidence, Some(EvidenceClass::ModelledCalibrated));
+    }
 }
 
 proptest! {
