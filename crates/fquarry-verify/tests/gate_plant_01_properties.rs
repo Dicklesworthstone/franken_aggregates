@@ -229,8 +229,8 @@ proptest! {
             },
         )
         .unwrap();
-        for ei in 0..n {
-            prop_assert_eq!(&perm_sol.product[ei], &dec_sol.product[perm[ei]]);
+        for (ei, &solver_idx) in perm.iter().enumerate().take(n) {
+            prop_assert_eq!(&perm_sol.product[ei], &dec_sol.product[solver_idx]);
         }
     }
 

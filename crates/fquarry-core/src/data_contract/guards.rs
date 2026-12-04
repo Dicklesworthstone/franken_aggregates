@@ -803,13 +803,15 @@ pub fn audit_ca_prc_2207g_differencing(
                     )
                 })?;
             }
-            for r in 0..num_rows {
-                if r == pivot_row || matrix[r][col].is_zero() {
+            // The pivot row is fixed while the other rows are eliminated against it.
+            let pivot_tail = matrix[pivot_row][col..num_cols].to_vec();
+            for (r, row) in matrix.iter_mut().enumerate() {
+                if r == pivot_row || row[col].is_zero() {
                     continue;
                 }
-                let factor = matrix[r][col];
-                for c in col..num_cols {
-                    let prod = factor.checked_mul(matrix[pivot_row][c]).ok_or_else(|| {
+                let factor = row[col];
+                for (cell, &pivot_cell) in row[col..num_cols].iter_mut().zip(&pivot_tail) {
+                    let prod = factor.checked_mul(pivot_cell).ok_or_else(|| {
                         DataContractError::new(
                             FQUARRY_REF_252,
                             7,
@@ -824,7 +826,7 @@ pub fn audit_ca_prc_2207g_differencing(
                             None,
                         )
                     })?;
-                    matrix[r][c] = matrix[r][c].checked_sub(prod).ok_or_else(|| {
+                    *cell = cell.checked_sub(prod).ok_or_else(|| {
                         DataContractError::new(
                             FQUARRY_REF_252,
                             7,
