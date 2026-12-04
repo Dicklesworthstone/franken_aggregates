@@ -1,0 +1,56 @@
+{
+  "roster_id": "bd-015.gate-verify-03.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "lock_digest"],
+      "step": "check-stack-lock-and-5th-variant",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest"],
+      "step": "resolve-fa-pin",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "case_id", "commit", "inputs_digest", "runner_host", "target_triple", "verdict"],
+      "step": "evaluate-fa-pin-build",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest"],
+      "step": "resolve-frankensim-pin",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "case_id", "commit", "inputs_digest", "runner_host", "target_triple", "verdict"],
+      "step": "evaluate-frankensim-pin-build",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["case_id", "inputs_digest", "mismatched_binary_digest", "pinned_binary_digest", "runner_host", "verdict"],
+      "step": "real-binary-positive-and-unpinned-negative",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest"],
+      "step": "negative-controls-530-507-531-532-rch",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "custody_mode", "expected_digest", "inputs_digest", "receipt_id", "runner_host"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "inputs_digest", "lock_after", "lock_before", "unchanged"],
+      "step": "verify-lock-unchanged",
+      "world": "Reality"
+    }
+  ]
+}
