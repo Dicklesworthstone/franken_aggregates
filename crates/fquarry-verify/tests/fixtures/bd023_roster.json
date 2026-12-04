@@ -1,0 +1,136 @@
+{
+  "roster_id": "bd-023.gate-gym-03.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "digest-frozen-roster",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-01",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-02",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-03",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-04",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-05",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-06",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-07",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-08",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-09",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-10",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-11",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-12",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-13",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-14",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-15",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-16",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-17",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-18",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-19",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["applicability", "case_id", "detector", "escaped", "expected_digest", "inputs_digest", "positive_control_fired", "synthetic"],
+      "step": "probe-px-agg-20",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "remedy-robot-docs-608",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["case_id", "dead_detector_probes_tested", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "mutated-controls",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "outside_m0_denominator", "synthetic"],
+      "step": "diagnostic-px-agg-21",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["case_id", "custody_mode", "expected_digest", "inputs_digest", "receipt_id", "runner_host", "synthetic"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    }
+  ]
+}
