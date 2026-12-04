@@ -6,6 +6,7 @@
 //! redefinition by `BD-054` (`INT-SLICE-004`), `BD-040`, and `fquarry-decide` (M2).
 //! A `DecisionCard` carries `NoClaimFlags::FALSE` and confers ZERO side-effect authority (`ADJ-P-4`).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use fquarry_wire::WireDigest;
@@ -142,11 +143,17 @@ pub enum DecisionCardError {
     UnsupportedSchema(String),
     MissingCompatibleWitness,
     IncompatibleWitness(String),
+    UnknownAdverseAction(String),
     MissingEvidenceCost,
     SideEffectAuthorityForbidden,
     InvalidAccuracyRange,
     IncompatibleMoneyBasis,
+    NegativeRegretOrCost(&'static str),
     EmptyField(&'static str),
+    InconsistentResidualRegret {
+        expected_minor: i128,
+        claimed_minor: i128,
+    },
     InconsistentRegretReduction {
         no_test_minor: i128,
         with_test_minor: i128,
@@ -159,24 +166,55 @@ impl fmt::Display for DecisionCardError {
         match self {
             Self::UnsupportedSchema(s) => write!(f, "unsupported DecisionCard schema `{s}`"),
             Self::MissingCompatibleWitness => {
-                write!(f, "DecisionCard requires at least one nonempty compatible witness")
+                write!(
+                    f,
+                    "DecisionCard requires at least one nonempty compatible witness"
+                )
             }
             Self::IncompatibleWitness(w) => {
-                write!(f, "DecisionCard witness `{w}` is not compatible with observations")
+                write!(
+                    f,
+                    "DecisionCard witness `{w}` is not compatible with observations"
+                )
+            }
+            Self::UnknownAdverseAction(a) => {
+                write!(
+                    f,
+                    "DecisionCard witness adverse_action_id `{a}` is not declared in action_set"
+                )
             }
             Self::MissingEvidenceCost => {
-                write!(f, "DecisionCard with evidence option requires an explicit priced test cost")
+                write!(
+                    f,
+                    "DecisionCard with evidence option requires an explicit priced test cost"
+                )
             }
             Self::SideEffectAuthorityForbidden => {
-                write!(f, "ADJ-P-4 violation: DecisionCard cannot confer side-effect authority")
+                write!(
+                    f,
+                    "ADJ-P-4 violation: DecisionCard cannot confer side-effect authority"
+                )
             }
             Self::InvalidAccuracyRange => {
                 write!(f, "DecisionCard evidence accuracy must lie in (0, 1]")
             }
             Self::IncompatibleMoneyBasis => {
-                write!(f, "DecisionCard regret and value_of_evidence MoneyBasis do not match")
+                write!(
+                    f,
+                    "DecisionCard MoneyBasis mismatch across regret, cost, witness, or delta fields"
+                )
+            }
+            Self::NegativeRegretOrCost(field) => {
+                write!(f, "DecisionCard `{field}` must be non-negative")
             }
             Self::EmptyField(field) => write!(f, "DecisionCard field `{field}` must be non-empty"),
+            Self::InconsistentResidualRegret {
+                expected_minor,
+                claimed_minor,
+            } => write!(
+                f,
+                "residual_regret mismatch: expected {expected_minor}, claimed {claimed_minor}"
+            ),
             Self::InconsistentRegretReduction {
                 no_test_minor,
                 with_test_minor,
@@ -206,8 +244,9 @@ pub struct DecisionCard {
 }
 
 impl DecisionCard {
-    /// Validate completeness, compatible non-empty witnesses, explicit evidence cost,
-    /// regret-reduction arithmetic, and `ADJ-P-4` zero side-effect authority.
+    /// Validate completeness, compatible non-empty witnesses bound to declared actions,
+    /// explicit non-negative evidence cost, unified `MoneyBasis`, residual-regret &
+    /// regret-reduction consistency, and `ADJ-P-4` zero side-effect authority.
     pub fn validate(&self) -> Result<(), DecisionCardError> {
         if self.schema != DECISION_CARD_SCHEMA_V1 {
             return Err(DecisionCardError::UnsupportedSchema(self.schema.clone()));
@@ -215,18 +254,56 @@ impl DecisionCard {
         if self.identity_and_scope.owner.trim().is_empty() {
             return Err(DecisionCardError::EmptyField("identity_and_scope.owner"));
         }
+        if self.identity_and_scope.observable_basis.trim().is_empty() {
+            return Err(DecisionCardError::EmptyField(
+                "identity_and_scope.observable_basis",
+            ));
+        }
         if self.identity_and_scope.purpose.trim().is_empty() {
             return Err(DecisionCardError::EmptyField("identity_and_scope.purpose"));
+        }
+        if self.identity_and_scope.audience.trim().is_empty() {
+            return Err(DecisionCardError::EmptyField("identity_and_scope.audience"));
         }
         if self.action_set.proceed_variants.is_empty() {
             return Err(DecisionCardError::EmptyField("action_set.proceed_variants"));
         }
         if self.action_set.safe_fallback.action_id.trim().is_empty() {
-            return Err(DecisionCardError::EmptyField("action_set.safe_fallback.action_id"));
+            return Err(DecisionCardError::EmptyField(
+                "action_set.safe_fallback.action_id",
+            ));
+        }
+        let mut declared_actions = BTreeSet::new();
+        declared_actions.insert(self.action_set.safe_fallback.action_id.as_str());
+        for opt in &self.action_set.proceed_variants {
+            if opt.action_id.trim().is_empty() {
+                return Err(DecisionCardError::EmptyField(
+                    "action_set.proceed_variants.action_id",
+                ));
+            }
+            declared_actions.insert(opt.action_id.as_str());
+        }
+        for opt in &self.action_set.evidence_options {
+            if opt.action_id.trim().is_empty() {
+                return Err(DecisionCardError::EmptyField(
+                    "action_set.evidence_options.action_id",
+                ));
+            }
+            declared_actions.insert(opt.action_id.as_str());
         }
         if self.evidence.compatible_witnesses.is_empty() {
             return Err(DecisionCardError::MissingCompatibleWitness);
         }
+        if self.evidence.claim_links.is_empty() {
+            return Err(DecisionCardError::EmptyField("evidence.claim_links"));
+        }
+        if self.evidence.coverage_summary.trim().is_empty() {
+            return Err(DecisionCardError::EmptyField("evidence.coverage_summary"));
+        }
+        if self.authority.permitted_scope.trim().is_empty() {
+            return Err(DecisionCardError::EmptyField("authority.permitted_scope"));
+        }
+
         for w in &self.evidence.compatible_witnesses {
             if !w.compatible_with_observations {
                 return Err(DecisionCardError::IncompatibleWitness(
@@ -236,6 +313,16 @@ impl DecisionCard {
             if w.world_state_id.trim().is_empty() {
                 return Err(DecisionCardError::EmptyField(
                     "evidence.compatible_witnesses.world_state_id",
+                ));
+            }
+            if w.adverse_action_id.trim().is_empty() {
+                return Err(DecisionCardError::EmptyField(
+                    "evidence.compatible_witnesses.adverse_action_id",
+                ));
+            }
+            if !declared_actions.contains(w.adverse_action_id.as_str()) {
+                return Err(DecisionCardError::UnknownAdverseAction(
+                    w.adverse_action_id.clone(),
                 ));
             }
         }
@@ -250,15 +337,60 @@ impl DecisionCard {
         if self.authority.confers_side_effect_authority {
             return Err(DecisionCardError::SideEffectAuthorityForbidden);
         }
-        // Note: `NoClaimFlags` is zero-sized and unconditionally false by type construction (`ADR-SURF-02`).
-        // Check exact regret reduction consistency and MoneyBasis compatibility for MinimaxExpectedRegret cards.
-        if self.evidence_cost.criterion == EvidenceValueCriterion::MinimaxExpectedRegret {
-            let no_test = &self.evaluation.no_test_worst_state_regret;
-            let with_test = &self.evaluation.test_then_act_worst_state_expected_regret;
-            let voe = &self.evidence_cost.value_of_evidence;
-            if no_test.basis() != with_test.basis() || no_test.basis() != voe.basis() {
+
+        // Enforce unified MoneyBasis and non-negative regrets/cost across ALL criteria.
+        let no_test = &self.evaluation.no_test_worst_state_regret;
+        let with_test = &self.evaluation.test_then_act_worst_state_expected_regret;
+        let voe = &self.evidence_cost.value_of_evidence;
+        let residual = &self.evidence_cost.residual_regret;
+        let base = no_test.basis();
+        if with_test.basis() != base || voe.basis() != base || residual.basis() != base {
+            return Err(DecisionCardError::IncompatibleMoneyBasis);
+        }
+        if let Some(ref cost) = self.evidence_cost.cost {
+            if cost.basis() != base {
                 return Err(DecisionCardError::IncompatibleMoneyBasis);
             }
+            if cost.minor_units() < 0 {
+                return Err(DecisionCardError::NegativeRegretOrCost(
+                    "evidence_cost.cost",
+                ));
+            }
+        }
+        if let Some(ref delta) = self.evaluation.paired_delta
+            && delta.basis() != base
+        {
+            return Err(DecisionCardError::IncompatibleMoneyBasis);
+        }
+        for w in &self.evidence.compatible_witnesses {
+            if w.loss_or_payoff.basis() != base {
+                return Err(DecisionCardError::IncompatibleMoneyBasis);
+            }
+        }
+        if no_test.minor_units() < 0 {
+            return Err(DecisionCardError::NegativeRegretOrCost(
+                "evaluation.no_test_worst_state_regret",
+            ));
+        }
+        if with_test.minor_units() < 0 {
+            return Err(DecisionCardError::NegativeRegretOrCost(
+                "evaluation.test_then_act_worst_state_expected_regret",
+            ));
+        }
+        if residual.minor_units() != with_test.minor_units() {
+            return Err(DecisionCardError::InconsistentResidualRegret {
+                expected_minor: with_test.minor_units(),
+                claimed_minor: residual.minor_units(),
+            });
+        }
+
+        // Note: `NoClaimFlags` is zero-sized and unconditionally false by type construction (`ADR-SURF-02`).
+        // Enforce exact regret-reduction arithmetic for both regret criteria (MinimaxExpectedRegret & WorstRealization).
+        if matches!(
+            self.evidence_cost.criterion,
+            EvidenceValueCriterion::MinimaxExpectedRegret
+                | EvidenceValueCriterion::WorstRealization
+        ) {
             let Some(expected_reduction) =
                 no_test.minor_units().checked_sub(with_test.minor_units())
             else {
@@ -277,5 +409,228 @@ impl DecisionCard {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::{SimRunId, SimWorldId};
+    use crate::money::{
+        Currency, FaUnitRef, FreightAdjustment, FreightResponsibility, MixConvention, MoneyBasis,
+        PriceBasis, PricePerimeter, RebateBasis, RoundingPolicy, TaxBasis,
+    };
+
+    fn test_basis(period: &str, freight: FreightResponsibility) -> MoneyBasis {
+        MoneyBasis::new(
+            FaUnitRef::new("USD", "2026.1").unwrap(),
+            Currency::new("USD").unwrap(),
+            2,
+            PosixNanos(1_780_000_000_000_000_000),
+            period,
+            PriceBasis {
+                freight,
+                freight_adjustment: FreightAdjustment::Unadjusted,
+                perimeter: PricePerimeter::Reported,
+                mix: MixConvention::Observed,
+                rebates: RebateBasis::Net,
+                tax: TaxBasis::Exclusive,
+            },
+        )
+        .unwrap()
+        .with_rounding_policy(RoundingPolicy::HalfEven)
+    }
+
+    fn valid_ka_agg_26_card() -> DecisionCard {
+        let mb = test_basis("2026-05", FreightResponsibility::Delivered);
+        let usd = |dollars: i128| Money::from_minor_units(mb.clone(), dollars * 100);
+        DecisionCard {
+            schema: DECISION_CARD_SCHEMA_V1.to_owned(),
+            identity_and_scope: DecisionIdentityAndScope {
+                card_id: CardId::new("card:test:ka-agg-26").unwrap(),
+                world: WorldRef::Sim(
+                    SimRunId::new("sim:test").unwrap(),
+                    SimWorldId::new("world:test").unwrap(),
+                ),
+                owner: "operator:quarry-mgr".into(),
+                cut: EvidenceCutId::new("cut:test").unwrap(),
+                observable_basis: "KA-AGG-26 two-state {H, L}".into(),
+                purpose: "unit test".into(),
+                audience: "verifier".into(),
+                expires_at: PosixNanos(1_798_761_600_000_000_000),
+            },
+            action_set: DecisionActionSet {
+                proceed_variants: vec![DecisionActionOption {
+                    action_id: "proceed".into(),
+                    kind: "proceed".into(),
+                    stage: "M0".into(),
+                    held_predicates: vec!["state==H".into()],
+                    review_trigger: "state==L loses $1,200".into(),
+                }],
+                safe_fallback: DecisionActionOption {
+                    action_id: "fallback".into(),
+                    kind: "fallback".into(),
+                    stage: "M0".into(),
+                    held_predicates: vec!["payoff==$0".into()],
+                    review_trigger: "forgoes $200".into(),
+                },
+                evidence_options: vec![DecisionActionOption {
+                    action_id: "test-then-act".into(),
+                    kind: "evidence".into(),
+                    stage: "M0".into(),
+                    held_predicates: vec!["95pct_test_$50".into()],
+                    review_trigger: "saves $90 regret".into(),
+                }],
+            },
+            evidence: DecisionEvidenceGroup {
+                belief_or_set_digest: WireDigest::parse_hex(&"a".repeat(64)).unwrap(),
+                compatible_witnesses: vec![CompatibleWorldWitness {
+                    witness_ref: WitnessRef::new("wit:ka-agg-26:L").unwrap(),
+                    world_state_id: "L".into(),
+                    adverse_action_id: "proceed".into(),
+                    loss_or_payoff: usd(-1_200),
+                    compatible_with_observations: true,
+                }],
+                claim_links: vec![ClaimId::new("claim:ka-agg-26:payoffs").unwrap()],
+                coverage_summary: "Complete over {H, L}".into(),
+                omissions: vec![],
+            },
+            evaluation: DecisionEvaluationGroup {
+                paired_delta: Some(usd(90)),
+                utility_and_horizon: "single-decision USD".into(),
+                feasible: true,
+                no_test_worst_state_regret: usd(200),
+                test_then_act_worst_state_expected_regret: usd(110),
+                liquidity_and_risk_basis: "prior-free minimax regret".into(),
+            },
+            reversals: DecisionReversalsGroup {
+                binding_states: vec!["L".into()],
+                material_flips: vec!["proceed flips in L".into()],
+                break_even_changes: vec!["cost < $140".into()],
+                unsupported_branches: vec![],
+            },
+            evidence_cost: DecisionEvidenceCostGroup {
+                cost: Some(usd(50)),
+                lag_description: "immediate".into(),
+                target_state: "L".into(),
+                accuracy: ExactRatio::new(95, 100).unwrap(),
+                criterion: EvidenceValueCriterion::MinimaxExpectedRegret,
+                value_of_evidence: usd(90),
+                residual_regret: usd(110),
+            },
+            authority: DecisionAuthorityGroup {
+                review_or_receipt_refs: vec!["rcpt:test".into()],
+                proposed_plan_ref: None,
+                permitted_scope: "read-only advisory".into(),
+                no_claim_flags: NoClaimFlags::FALSE,
+                confers_side_effect_authority: false,
+            },
+        }
+    }
+
+    #[test]
+    fn planted_negatives_for_decision_card_validate_defect11() {
+        let base = valid_ka_agg_26_card();
+        base.validate().expect("valid KA-AGG-26 card must pass");
+        let other_mb = test_basis("2026-05", FreightResponsibility::FobPlant);
+
+        // 1. Mismatched residual_regret value -> InconsistentResidualRegret.
+        let mut bad_res = base.clone();
+        bad_res.evidence_cost.residual_regret = Money::from_minor_units(
+            base.evaluation.no_test_worst_state_regret.basis().clone(),
+            0,
+        );
+        assert_eq!(
+            bad_res.validate(),
+            Err(DecisionCardError::InconsistentResidualRegret {
+                expected_minor: 11_000,
+                claimed_minor: 0,
+            })
+        );
+
+        // 2. Mismatched residual_regret MoneyBasis -> IncompatibleMoneyBasis.
+        let mut bad_res_basis = base.clone();
+        bad_res_basis.evidence_cost.residual_regret =
+            Money::from_minor_units(other_mb.clone(), 11_000);
+        assert_eq!(
+            bad_res_basis.validate(),
+            Err(DecisionCardError::IncompatibleMoneyBasis)
+        );
+
+        // 3. Negative evidence cost -> NegativeRegretOrCost; mismatched cost basis -> IncompatibleMoneyBasis.
+        let mut neg_cost = base.clone();
+        neg_cost.evidence_cost.cost = Some(Money::from_minor_units(
+            base.evaluation.no_test_worst_state_regret.basis().clone(),
+            -5_000,
+        ));
+        assert_eq!(
+            neg_cost.validate(),
+            Err(DecisionCardError::NegativeRegretOrCost(
+                "evidence_cost.cost"
+            ))
+        );
+        let mut bad_cost_basis = base.clone();
+        bad_cost_basis.evidence_cost.cost = Some(Money::from_minor_units(other_mb.clone(), 5_000));
+        assert_eq!(
+            bad_cost_basis.validate(),
+            Err(DecisionCardError::IncompatibleMoneyBasis)
+        );
+
+        // 4. Empty or undeclared adverse_action_id -> refused.
+        let mut empty_adv = base.clone();
+        empty_adv.evidence.compatible_witnesses[0].adverse_action_id = String::new();
+        assert_eq!(
+            empty_adv.validate(),
+            Err(DecisionCardError::EmptyField(
+                "evidence.compatible_witnesses.adverse_action_id"
+            ))
+        );
+        let mut unknown_adv = base.clone();
+        unknown_adv.evidence.compatible_witnesses[0].adverse_action_id = "nonexistent".into();
+        assert_eq!(
+            unknown_adv.validate(),
+            Err(DecisionCardError::UnknownAdverseAction(
+                "nonexistent".into()
+            ))
+        );
+
+        // 5. Empty claim_links or permitted_scope -> refused.
+        let mut no_claims = base.clone();
+        no_claims.evidence.claim_links.clear();
+        assert_eq!(
+            no_claims.validate(),
+            Err(DecisionCardError::EmptyField("evidence.claim_links"))
+        );
+        let mut no_scope = base.clone();
+        no_scope.authority.permitted_scope = "   ".into();
+        assert_eq!(
+            no_scope.validate(),
+            Err(DecisionCardError::EmptyField("authority.permitted_scope"))
+        );
+
+        // 6. WorstRealization with forged value_of_evidence -> InconsistentRegretReduction;
+        //    BayesExpected with mismatched MoneyBasis -> IncompatibleMoneyBasis.
+        let mut worst_forged = base.clone();
+        worst_forged.evidence_cost.criterion = EvidenceValueCriterion::WorstRealization;
+        worst_forged.evidence_cost.value_of_evidence = Money::from_minor_units(
+            base.evaluation.no_test_worst_state_regret.basis().clone(),
+            999_900,
+        );
+        assert_eq!(
+            worst_forged.validate(),
+            Err(DecisionCardError::InconsistentRegretReduction {
+                no_test_minor: 20_000,
+                with_test_minor: 11_000,
+                claimed_reduction_minor: 999_900,
+            })
+        );
+        let mut bayes_bad_basis = base;
+        bayes_bad_basis.evidence_cost.criterion = EvidenceValueCriterion::BayesExpected;
+        bayes_bad_basis.evidence.compatible_witnesses[0].loss_or_payoff =
+            Money::from_minor_units(other_mb, -120_000);
+        assert_eq!(
+            bayes_bad_basis.validate(),
+            Err(DecisionCardError::IncompatibleMoneyBasis)
+        );
     }
 }

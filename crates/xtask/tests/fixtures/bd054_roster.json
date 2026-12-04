@@ -1,0 +1,46 @@
+{
+  "roster_id": "bd-054.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["build_digest", "cut", "output_digest"],
+      "step": "run-int-slice-001",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "output_digest"],
+      "step": "run-int-slice-002",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "output_digest"],
+      "step": "run-int-slice-003",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "output_digest"],
+      "step": "run-int-slice-004",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "output_digest"],
+      "step": "run-int-slice-005",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "controls_checked"],
+      "step": "negative-controls",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "receipt_ref", "bundle_id"],
+      "step": "verify-positive-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["build_digest", "cut", "mutated_count"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    }
+  ]
+}

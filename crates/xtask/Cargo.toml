@@ -9,12 +9,14 @@ publish.workspace = true
 blake3.workspace = true
 ed25519-dalek.workspace = true
 fquarry-core = { path = "../fquarry-core" }
+fquarry-ledger = { path = "../fquarry-ledger" }
+fquarry-sealer = { path = "../fquarry-sealer" }
 fquarry-wire = { path = "../fquarry-wire" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tempfile.workspace = true
