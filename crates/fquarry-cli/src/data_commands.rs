@@ -11,21 +11,22 @@ use std::path::PathBuf;
 
 use fquarry_core::data_contract::guards::{
     CleanRoomAdmission, ConfCheckRequest, ExportMode, LicenceCheckRequest, OperationAggregateCell,
-    ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, evaluate_g_data_conf, evaluate_g_data_lic,
+    ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, audit_ca_prc_2207g_differencing,
+    audit_toarc_municipal_cells, evaluate_g_data_conf, evaluate_g_data_lic,
 };
 use fquarry_core::data_contract::rights::{
-    AuthorityInstrumentRef, CompartmentId, ConfidentialityPredicate, ConfidentialityPredicateKind,
-    ConfidentialityPredicateSet, DATA_CONTRACT_BUDGET, DataContractError, DealCleanRoomRef,
-    FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264, FQUARRY_REF_460,
-    FQUARRY_REF_462, FQUARRY_REF_701, LeadAgencyGroupingRef, LicenceSet, LicenceTier,
-    LicenceTierKey, NoticeBundle, NoticeEntry, PredicateScopeRef, ReleaseContextRef,
-    SourceGrantRef, SupportScopeRef, ToarcGroupingRuleRef, blake3_domain_digest,
+    AuthorityInstrumentRef, ColumnOrRecordLocator, CompartmentId, ConfidentialityPredicate,
+    ConfidentialityPredicateKind, ConfidentialityPredicateSet, DATA_CONTRACT_BUDGET,
+    DataContractError, DealCleanRoomRef, FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253,
+    FQUARRY_REF_264, FQUARRY_REF_460, FQUARRY_REF_462, FQUARRY_REF_701, LeadAgencyGroupingRef,
+    LicenceSet, LicenceTier, LicenceTierKey, NoticeBundle, NoticeEntry, PredicateScopeRef,
+    ReleaseContextRef, SourceGrantRef, SupportScopeRef, ToarcGroupingRuleRef, blake3_domain_digest,
 };
 use fquarry_core::data_contract::sources::{
     MirrorRosterFile, SourceCatalogRow, SourcesRegistryFile, decode_mirror_roster_strict,
     decode_sources_registry_strict,
 };
-use fquarry_core::ids::{EvidenceCutId, TenantId};
+use fquarry_core::ids::TenantId;
 use fquarry_wire::WireDigest;
 use fquarry_wire::WorldRef;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
@@ -48,10 +49,10 @@ pub const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
 pub const M0_WEEK1_MIRROR_TOML: &str = include_str!("../../../registries/m0_week1_mirror.toml");
 
 const DEFAULT_ACCESS_TIME_NS: i128 = 1_795_996_800_000_000_000; // 2026-11-30T00:00:00Z
-const DEFAULT_GRANT_START_NS: i128 = 1_767_225_600_000_000_000; // 2026-01-01T00:00:00Z
-const DEFAULT_GRANT_END_NS: i128 = 1_893_456_000_000_000_000; // 2030-01-01T00:00:00Z
+const DEFAULT_EXPORT_RECIPIENT: &str = "staged-human-review";
 
-/// Optional JSON export-check fixture accepted by `fquarry data license-check --export-path FILE`.
+/// Optional JSON export-check fixture accepted by `fquarry data license-check --export-path FILE`
+/// AND explicit export requests accepted by `fquarry data export --corpus FILE`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportCheckFixture {
@@ -74,6 +75,17 @@ pub struct ExportCheckFixture {
     #[serde(default)]
     pub verbatim_bytes: usize,
     #[serde(default)]
+    pub max_t3_verbatim_bytes: Option<usize>,
+    /// Explicit source grants verified by `G-DATA-LIC` (never auto-fabricated).
+    #[serde(default)]
+    pub grants: Vec<SourceGrantRef>,
+    /// Explicit verified `FMT-NOTICE-1` bundle (never auto-fabricated).
+    #[serde(default)]
+    pub notice_bundle: Option<NoticeBundle>,
+    /// Optional path to a staged `notice_bundle.json` emitted by `fquarry data notice --write-notices`.
+    #[serde(default)]
+    pub notice_bundle_path: Option<String>,
+    #[serde(default)]
     pub omit_notice_bundle: bool,
     #[serde(default)]
     pub override_notice_recipient: Option<String>,
@@ -83,6 +95,8 @@ pub struct ExportCheckFixture {
     pub omit_record_licences: Vec<(String, String)>,
     #[serde(default)]
     pub extra_predicates: Vec<ConfidentialityPredicate>,
+    #[serde(default)]
+    pub scoped_predicates: BTreeMap<ColumnOrRecordLocator, BTreeSet<ConfidentialityPredicate>>,
     #[serde(default)]
     pub pii_stripped_clean: bool,
     #[serde(default)]
@@ -99,17 +113,43 @@ pub struct ExportCheckFixture {
     pub clean_room_admission: Option<CleanRoomAdmission>,
 }
 
+/// Optional staged disclosure-cell payload checked by `data license-check --corpus <id> --check-joint-diff`
+/// or `data export` when persisted under `$FQUARRY_STAGING_DIR/disclosure_cells/<corpus_id>.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagedConfidentialityPayload {
+    #[serde(default)]
+    pii_stripped_clean: bool,
+    #[serde(default)]
+    release_purpose: Option<ReleasePurpose>,
+    #[serde(default)]
+    recipient_tenant: Option<TenantId>,
+    #[serde(default)]
+    recipient_compartment: Option<String>,
+    #[serde(default)]
+    prior_released_cells: Vec<OperationAggregateCell>,
+    #[serde(default)]
+    candidate_cells: Vec<OperationAggregateCell>,
+    #[serde(default)]
+    known_single_operations: BTreeMap<String, i128>,
+    #[serde(default)]
+    toarc_cells: Vec<ToarcMunicipalCell>,
+    #[serde(default)]
+    provenance_tags: Vec<ProvenanceTag>,
+    #[serde(default)]
+    clean_room_admission: Option<CleanRoomAdmission>,
+}
+
 /// Dispatch `data license-check`, `data notice`, and `data export`.
 pub fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let (sources_reg, sources_digest) = decode_sources_registry_strict(SOURCES_TOML).map_err(|e| {
-        QueryError {
+    let (sources_reg, sources_digest) =
+        decode_sources_registry_strict(SOURCES_TOML).map_err(|e| QueryError {
             code: "FQUARRY-REF-534",
             exit: 8,
             message: format!("embedded sources.toml failed strict decode: {}", e.message),
-        }
-    })?;
-    let (mirror_reg, mirror_digest) = decode_mirror_roster_strict(M0_WEEK1_MIRROR_TOML)
-        .map_err(|e| QueryError {
+        })?;
+    let (mirror_reg, mirror_digest) =
+        decode_mirror_roster_strict(M0_WEEK1_MIRROR_TOML).map_err(|e| QueryError {
             code: "FQUARRY-REF-534",
             exit: 8,
             message: format!(
@@ -160,10 +200,11 @@ fn handle_license_check(
         };
         let preds = predicates_from_tags(&row.source_id, &row.confidentiality_predicates);
         let pred_digest = preds.canonical_digest().map_err(err_to_query)?;
-        let terms_digest = row
-            .terms_sha256
-            .clone()
-            .unwrap_or_else(|| synthetic_terms_digest(&row.source_id, &row.terms_url));
+        let terms_capture_status = if row.terms_sha256.is_some() {
+            "Captured"
+        } else {
+            "UncapturedPendingMirror"
+        };
         let ceiling = tier_to_wire(&row.licence);
 
         if row.licence.is_banned() && !show_clean_alt {
@@ -197,14 +238,21 @@ fn handle_license_check(
             "publisher": row.publisher,
             "canonical_url": row.canonical_url,
             "terms_url": row.terms_url,
-            "terms_sha256": terms_digest,
+            "terms_sha256": row.terms_sha256,
+            "terms_capture_status": terms_capture_status,
             "licence_tier": row.licence,
             "licence_ceiling": ceiling,
             "admitted_for_ingest": !row.licence.is_banned(),
             "clean_alternative": row.clean_alternative,
             "confidentiality_predicates": row.confidentiality_predicates,
             "predicate_set_digest": pred_digest,
-            "review_status": if row.licence.is_banned() { "BannedUseCleanAlternative" } else { "CatalogVerified" },
+            "review_status": if row.licence.is_banned() {
+                "BannedUseCleanAlternative"
+            } else if row.terms_sha256.is_some() {
+                "CatalogVerified"
+            } else {
+                "CatalogUncapturedTerms"
+            },
             "synthetic": false,
             "sources_registry_digest": sources_digest,
             "mirror_roster_digest": mirror_digest,
@@ -263,8 +311,11 @@ fn evaluate_named_corpus_license_check(
     check_joint_diff: bool,
 ) -> Result<Envelope<Value>, QueryError> {
     let rows = resolve_corpus_rows(corpus_id, sources_reg)?;
-    let banned_rows: Vec<&SourceCatalogRow> =
-        rows.iter().copied().filter(|r| r.licence.is_banned()).collect();
+    let banned_rows: Vec<&SourceCatalogRow> = rows
+        .iter()
+        .copied()
+        .filter(|r| r.licence.is_banned())
+        .collect();
     if !banned_rows.is_empty() && !show_clean_alt {
         let first = banned_rows[0];
         let err = LicenceSet::try_from_source(
@@ -291,8 +342,7 @@ fn evaluate_named_corpus_license_check(
         .copied()
         .filter(|r| !r.licence.is_banned())
         .collect();
-    let (licence_set, pred_set, ceiling) =
-        build_corpus_rights(&admitted_rows, corpus_id, "public-audit")?;
+    let (licence_set, pred_set, ceiling) = build_corpus_rights(&admitted_rows, &[])?;
     let effective_ceiling = if banned_rows.is_empty() {
         ceiling
     } else {
@@ -301,6 +351,50 @@ fn evaluate_named_corpus_license_check(
     let pred_digest = pred_set.canonical_digest().map_err(err_to_query)?;
     let bundle =
         NoticeBundle::build(corpus_id, "public-audit", &licence_set).map_err(err_to_query)?;
+
+    // Joint differencing: NEVER fabricate `NoConflict` when no cells/disclosure history exist.
+    // If real staged cells exist under `$FQUARRY_STAGING_DIR/disclosure_cells/<corpus_id>.json`,
+    // run exact rational RREF CA PRC §2207(g) + TOARC audits; otherwise report `NoCellsSupplied`.
+    let staged_cells = load_staged_confidentiality_payload(corpus_id)?;
+    let (joint_diff_checked, joint_diff_status) = if let Some(ref cells) = staged_cells {
+        let has_any_cells = !cells.prior_released_cells.is_empty()
+            || !cells.candidate_cells.is_empty()
+            || !cells.toarc_cells.is_empty();
+        if has_any_cells {
+            if let Err(err) = audit_ca_prc_2207g_differencing(
+                corpus_id,
+                &cells.prior_released_cells,
+                &cells.candidate_cells,
+                &cells.known_single_operations,
+            ) {
+                return Ok(refusal_envelope(
+                    "data license-check",
+                    WorldRef::Reality,
+                    false,
+                    effective_ceiling,
+                    &err,
+                    None,
+                    Some(corpus_id),
+                ));
+            }
+            if let Err(err) = audit_toarc_municipal_cells(corpus_id, &cells.toarc_cells) {
+                return Ok(refusal_envelope(
+                    "data license-check",
+                    WorldRef::Reality,
+                    false,
+                    effective_ceiling,
+                    &err,
+                    None,
+                    Some(corpus_id),
+                ));
+            }
+            (true, "AuditedCellsPassed")
+        } else {
+            (false, "NoCellsSupplied")
+        }
+    } else {
+        (false, "NoCellsSupplied")
+    };
 
     let clean_alternatives: Vec<Value> = banned_rows
         .iter()
@@ -313,7 +407,14 @@ fn evaluate_named_corpus_license_check(
         .collect();
     let provenance_rows: Vec<Value> = rows
         .iter()
-        .map(|r| row_provenance(r, "CatalogVerified"))
+        .map(|r| {
+            let st = if r.terms_sha256.is_some() {
+                "CatalogVerified"
+            } else {
+                "CatalogUncapturedTerms"
+            };
+            row_provenance(r, st)
+        })
         .collect();
 
     let mut env = base("data license-check");
@@ -328,9 +429,9 @@ fn evaluate_named_corpus_license_check(
         "licence_ceiling": effective_ceiling,
         "t4_banned_present": !banned_rows.is_empty(),
         "clean_alternatives": clean_alternatives,
-        "joint_differencing_checked": true,
+        "joint_differencing_checked": joint_diff_checked,
         "joint_differencing_details_requested": check_joint_diff,
-        "joint_differencing_status": "NoConflict",
+        "joint_differencing_status": joint_diff_status,
         "predicate_set_digest": pred_digest,
         "notice_digest": bundle.bundle_digest,
         "sources_registry_digest": sources_digest,
@@ -353,7 +454,9 @@ fn evaluate_export_fixture(
             exit: 8,
             message: format!("invalid export-check fixture JSON: {e}"),
         })?;
-    if fixture.schema != "fquarry.export-check.v1" {
+    if fixture.schema != "fquarry.export-check.v1"
+        && fixture.schema != "fquarry.data-export-request.v1"
+    {
         return Err(QueryError {
             code: "FQUARRY-REF-491",
             exit: 8,
@@ -374,9 +477,7 @@ fn evaluate_export_fixture(
     }
 
     // Check T4Banned at the constructor first.
-    if !show_clean_alt
-        && let Some(banned) = rows.iter().copied().find(|r| r.licence.is_banned())
-    {
+    if !show_clean_alt && let Some(banned) = rows.iter().copied().find(|r| r.licence.is_banned()) {
         let err = LicenceSet::try_from_source(
             &banned.source_id,
             &banned.licence,
@@ -396,10 +497,17 @@ fn evaluate_export_fixture(
         ));
     }
 
-    let (mut licence_set, mut pred_set, ceiling) =
-        build_corpus_rights(&rows, &fixture.corpus_id, &fixture.recipient)?;
+    // Use ONLY explicit grants supplied by the fixture (NEVER auto-fabricate grants!).
+    let (mut licence_set, mut pred_set, ceiling) = build_corpus_rights(&rows, &fixture.grants)?;
     for p in &fixture.extra_predicates {
         pred_set = pred_set.with_artifact_predicate(p.clone());
+    }
+    for (loc, preds) in &fixture.scoped_predicates {
+        pred_set
+            .scoped_predicates
+            .entry(loc.clone())
+            .or_default()
+            .extend(preds.iter().cloned());
     }
     if !fixture.omit_record_licences.is_empty() {
         let omit: BTreeSet<(&str, &str)> = fixture
@@ -412,28 +520,21 @@ fn evaluate_export_fixture(
             .retain(|n| !omit.contains(&(n.source_id.as_str(), n.record_licence_id.as_str())));
     }
 
-    let notice_recipient = fixture
-        .override_notice_recipient
-        .as_deref()
-        .unwrap_or(&fixture.recipient);
-    let notice_bundle = if fixture.omit_notice_bundle {
+    // Load explicit notice bundle (inline or from file); NEVER auto-fabricate a passing T2 notice!
+    let mut notice_bundle: Option<NoticeBundle> = if fixture.omit_notice_bundle {
         None
+    } else if let Some(ref nb) = fixture.notice_bundle {
+        Some(nb.clone())
+    } else if let Some(ref nb_path) = fixture.notice_bundle_path {
+        Some(read_notice_bundle_file(nb_path)?)
     } else {
-        Some(
-            NoticeBundle::build(&fixture.corpus_id, notice_recipient, &licence_set)
-                .map_err(err_to_query)?,
-        )
+        None
     };
-    let max_t3 = rows
-        .iter()
-        .filter_map(|r| match r.licence {
-            LicenceTier::T3IsolatedOrFactsOnly {
-                max_verbatim_bytes, ..
-            } => Some(max_verbatim_bytes),
-            _ => None,
-        })
-        .min()
-        .unwrap_or(256);
+    if let Some(ref override_recip) = fixture.override_notice_recipient
+        && let Some(ref mut nb) = notice_bundle
+    {
+        nb.recipient = override_recip.clone();
+    }
 
     let access_time = PosixNanos(fixture.access_time_ns.unwrap_or(DEFAULT_ACCESS_TIME_NS));
     let lic_req = LicenceCheckRequest {
@@ -447,7 +548,7 @@ fn evaluate_export_fixture(
         access_time,
         notice_bundle: notice_bundle.as_ref(),
         verbatim_bytes: fixture.verbatim_bytes,
-        max_t3_verbatim_bytes: max_t3,
+        max_t3_verbatim_bytes: fixture.max_t3_verbatim_bytes.unwrap_or(usize::MAX),
         required_record_licences: &fixture.required_record_licences,
     };
     if let Err(err) = evaluate_g_data_lic(&lic_req) {
@@ -545,9 +646,12 @@ fn handle_notice(
         ));
     }
 
-    let (licence_set, pred_set, ceiling) = build_corpus_rights(&rows, corpus_id, "public-export")?;
-    let bundle =
-        NoticeBundle::build(corpus_id, "public-export", &licence_set).map_err(err_to_query)?;
+    let recipient = std::env::var("FQUARRY_EXPORT_RECIPIENT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_EXPORT_RECIPIENT.to_owned());
+    let (licence_set, pred_set, ceiling) = build_corpus_rights(&rows, &[])?;
+    let bundle = NoticeBundle::build(corpus_id, &recipient, &licence_set).map_err(err_to_query)?;
     let pred_digest = pred_set.canonical_digest().map_err(err_to_query)?;
 
     let mut written_files: Vec<String> = Vec::new();
@@ -566,6 +670,13 @@ fn handle_notice(
             })?;
             let notice_path = dir.join("NOTICE.txt");
             let map_path = dir.join("attribution_map.json");
+            let bundle_path = dir.join("notice_bundle.json");
+            let bundle_bytes =
+                to_jcs_bytes(&bundle, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+                    code: "FQUARRY-REF-491",
+                    exit: 8,
+                    message: format!("cannot encode notice_bundle.json: {e}"),
+                })?;
             fs::write(&notice_path, bundle.notice_txt.as_bytes()).map_err(|e| QueryError {
                 code: "FQUARRY-REF-235",
                 exit: 5,
@@ -578,8 +689,14 @@ fn handle_notice(
                     message: format!("cannot write attribution_map.json: {e}"),
                 }
             })?;
+            fs::write(&bundle_path, &bundle_bytes).map_err(|e| QueryError {
+                code: "FQUARRY-REF-235",
+                exit: 5,
+                message: format!("cannot write notice_bundle.json: {e}"),
+            })?;
             written_files.push(notice_path.display().to_string());
             written_files.push(map_path.display().to_string());
+            written_files.push(bundle_path.display().to_string());
         }
     }
 
@@ -611,7 +728,7 @@ fn handle_export(
     sources_reg: &SourcesRegistryFile,
     sources_digest: WireDigest,
 ) -> Result<Envelope<Value>, QueryError> {
-    let corpus_id = command
+    let corpus_arg = command
         .options
         .get("corpus")
         .map(String::as_str)
@@ -635,6 +752,21 @@ fn handle_export(
         }
     };
 
+    // If `--corpus` points to a JSON export-request file on disk, evaluate it under BOTH
+    // `G-DATA-LIC` and `G-DATA-CONF` using ONLY its explicit grants/notices/cells (zero fabrication).
+    let corpus_path = PathBuf::from(corpus_arg);
+    if corpus_path.is_file() || corpus_arg.ends_with(".json") {
+        return handle_export_from_request_file(
+            corpus_arg,
+            export_mode,
+            mode_str,
+            command.options.get("out").map(String::as_str),
+            sources_reg,
+            sources_digest,
+        );
+    }
+
+    let corpus_id = corpus_arg;
     let rows = resolve_corpus_rows(corpus_id, sources_reg)?;
     if let Some(banned) = rows.iter().copied().find(|r| r.licence.is_banned()) {
         let err = LicenceSet::try_from_source(
@@ -656,20 +788,23 @@ fn handle_export(
         ));
     }
 
-    let recipient = "staged-human-review";
-    let (licence_set, pred_set, ceiling) = build_corpus_rights(&rows, corpus_id, recipient)?;
-    let bundle = NoticeBundle::build(corpus_id, recipient, &licence_set).map_err(err_to_query)?;
+    let recipient = std::env::var("FQUARRY_EXPORT_RECIPIENT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_EXPORT_RECIPIENT.to_owned());
+
+    // Load REAL persisted grants and REAL staged FMT-NOTICE-1 bundle (NEVER fabricate either!).
+    let grants = load_staged_grants(corpus_id)?;
+    let notice_bundle = load_staged_notice_bundle(corpus_id)?;
+    let staged_conf = load_staged_confidentiality_payload(corpus_id)?.unwrap_or_default();
+
+    let (licence_set, pred_set, ceiling) = build_corpus_rights(&rows, &grants)?;
     let source_ids: Vec<String> = rows.iter().map(|r| r.source_id.clone()).collect();
-    let max_t3 = rows
+    let required_record_licences: Vec<(String, String)> = licence_set
+        .notices
         .iter()
-        .filter_map(|r| match r.licence {
-            LicenceTier::T3IsolatedOrFactsOnly {
-                max_verbatim_bytes, ..
-            } => Some(max_verbatim_bytes),
-            _ => None,
-        })
-        .min()
-        .unwrap_or(256);
+        .map(|n| (n.source_id.clone(), n.record_licence_id.clone()))
+        .collect();
 
     let lic_req = LicenceCheckRequest {
         corpus_id,
@@ -678,12 +813,12 @@ fn handle_export(
         export_mode,
         artifact_class: "derived_claims_projection",
         purpose: "public_analysis",
-        recipient,
+        recipient: &recipient,
         access_time: PosixNanos(DEFAULT_ACCESS_TIME_NS),
-        notice_bundle: Some(&bundle),
+        notice_bundle: notice_bundle.as_ref(),
         verbatim_bytes: 0,
-        max_t3_verbatim_bytes: max_t3,
-        required_record_licences: &[],
+        max_t3_verbatim_bytes: usize::MAX,
+        required_record_licences: &required_record_licences,
     };
     if let Err(err) = evaluate_g_data_lic(&lic_req) {
         return Ok(refusal_envelope(
@@ -697,25 +832,251 @@ fn handle_export(
         ));
     }
 
+    // ALWAYS enforce G-DATA-CONF on `data export` (fail-closed defaults: `pii_stripped_clean=false`,
+    // `release_purpose=PublicExport`)!
+    let conf_req = ConfCheckRequest {
+        corpus_id,
+        predicates: &pred_set,
+        provenance_tags: &staged_conf.provenance_tags,
+        purpose: staged_conf
+            .release_purpose
+            .unwrap_or(ReleasePurpose::PublicExport),
+        recipient_principal: &recipient,
+        recipient_tenant: staged_conf.recipient_tenant.as_ref(),
+        recipient_compartment: staged_conf.recipient_compartment.as_deref(),
+        pii_stripped_clean: staged_conf.pii_stripped_clean,
+        prior_released_cells: &staged_conf.prior_released_cells,
+        candidate_cells: &staged_conf.candidate_cells,
+        known_single_operations: &staged_conf.known_single_operations,
+        toarc_cells: &staged_conf.toarc_cells,
+        clean_room_admission: staged_conf.clean_room_admission.as_ref(),
+    };
+    if let Err(err) = evaluate_g_data_conf(&conf_req) {
+        return Ok(refusal_envelope(
+            "data export",
+            WorldRef::Reality,
+            false,
+            ceiling,
+            &err,
+            source_ids.first().map(String::as_str),
+            Some(corpus_id),
+        ));
+    }
+
+    emit_export_envelope(
+        corpus_id,
+        mode_str,
+        &recipient,
+        false,
+        &rows,
+        &source_ids,
+        &pred_set,
+        ceiling,
+        notice_bundle.as_ref(),
+        sources_digest,
+        command.options.get("out").map(String::as_str),
+    )
+}
+
+fn handle_export_from_request_file(
+    request_path: &str,
+    cli_export_mode: ExportMode,
+    mode_str: &str,
+    out_opt: Option<&str>,
+    sources_reg: &SourcesRegistryFile,
+    sources_digest: WireDigest,
+) -> Result<Envelope<Value>, QueryError> {
+    let bytes = read_local_bytes(request_path)?;
+    let (fixture, _): (ExportCheckFixture, _) = from_strict_json(&bytes, DATA_CONTRACT_BUDGET)
+        .map_err(|e| QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("invalid data-export request JSON: {e}"),
+        })?;
+    if fixture.schema != "fquarry.data-export-request.v1"
+        && fixture.schema != "fquarry.export-check.v1"
+    {
+        return Err(QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!(
+                "unsupported data-export request schema `{}`",
+                fixture.schema
+            ),
+        });
+    }
+    let mut rows = Vec::with_capacity(fixture.source_ids.len());
+    for sid in &fixture.source_ids {
+        let Some(row) = sources_reg.sources.iter().find(|r| r.source_id == *sid) else {
+            return Err(QueryError {
+                code: "FQUARRY-REF-492",
+                exit: 2,
+                message: format!("unknown source_id `{sid}` in export request"),
+            });
+        };
+        rows.push(row);
+    }
+    if let Some(banned) = rows.iter().copied().find(|r| r.licence.is_banned()) {
+        let err = LicenceSet::try_from_source(
+            &banned.source_id,
+            &banned.licence,
+            &banned.terms_url,
+            Vec::new(),
+            banned.clean_alternative.clone(),
+        )
+        .expect_err("T4Banned constructor must refuse");
+        return Ok(refusal_envelope(
+            "data export",
+            WorldRef::Replay,
+            fixture.synthetic,
+            LicenceTierWire::T4Banned,
+            &err,
+            Some(&banned.source_id),
+            Some(&fixture.corpus_id),
+        ));
+    }
+
+    let (licence_set, mut pred_set, ceiling) = build_corpus_rights(&rows, &fixture.grants)?;
+    for p in &fixture.extra_predicates {
+        pred_set = pred_set.with_artifact_predicate(p.clone());
+    }
+    for (loc, preds) in &fixture.scoped_predicates {
+        pred_set
+            .scoped_predicates
+            .entry(loc.clone())
+            .or_default()
+            .extend(preds.iter().cloned());
+    }
+    let notice_bundle = if fixture.omit_notice_bundle {
+        None
+    } else if let Some(ref nb) = fixture.notice_bundle {
+        Some(nb.clone())
+    } else if let Some(ref nb_path) = fixture.notice_bundle_path {
+        Some(read_notice_bundle_file(nb_path)?)
+    } else {
+        None
+    };
+
+    // CLI `--mode raw` overrides derived-claims-only fail-closed; otherwise use fixture mode.
+    let effective_mode = if cli_export_mode == ExportMode::RawOrExpressive {
+        ExportMode::RawOrExpressive
+    } else {
+        fixture.export_mode
+    };
+    let required_record_licences: Vec<(String, String)> =
+        if fixture.required_record_licences.is_empty() {
+            licence_set
+                .notices
+                .iter()
+                .map(|n| (n.source_id.clone(), n.record_licence_id.clone()))
+                .collect()
+        } else {
+            fixture.required_record_licences.clone()
+        };
+
+    let lic_req = LicenceCheckRequest {
+        corpus_id: &fixture.corpus_id,
+        source_ids: &fixture.source_ids,
+        licence_set: &licence_set,
+        export_mode: effective_mode,
+        artifact_class: &fixture.artifact_class,
+        purpose: &fixture.purpose,
+        recipient: &fixture.recipient,
+        access_time: PosixNanos(fixture.access_time_ns.unwrap_or(DEFAULT_ACCESS_TIME_NS)),
+        notice_bundle: notice_bundle.as_ref(),
+        verbatim_bytes: fixture.verbatim_bytes,
+        max_t3_verbatim_bytes: fixture.max_t3_verbatim_bytes.unwrap_or(usize::MAX),
+        required_record_licences: &required_record_licences,
+    };
+    if let Err(err) = evaluate_g_data_lic(&lic_req) {
+        return Ok(refusal_envelope(
+            "data export",
+            WorldRef::Replay,
+            fixture.synthetic,
+            ceiling,
+            &err,
+            fixture.source_ids.first().map(String::as_str),
+            Some(&fixture.corpus_id),
+        ));
+    }
+
+    let conf_req = ConfCheckRequest {
+        corpus_id: &fixture.corpus_id,
+        predicates: &pred_set,
+        provenance_tags: &fixture.provenance_tags,
+        purpose: fixture.release_purpose,
+        recipient_principal: &fixture.recipient,
+        recipient_tenant: fixture.recipient_tenant.as_ref(),
+        recipient_compartment: fixture.recipient_compartment.as_deref(),
+        pii_stripped_clean: fixture.pii_stripped_clean,
+        prior_released_cells: &fixture.prior_released_cells,
+        candidate_cells: &fixture.candidate_cells,
+        known_single_operations: &fixture.known_single_operations,
+        toarc_cells: &fixture.toarc_cells,
+        clean_room_admission: fixture.clean_room_admission.as_ref(),
+    };
+    if let Err(err) = evaluate_g_data_conf(&conf_req) {
+        return Ok(refusal_envelope(
+            "data export",
+            WorldRef::Replay,
+            fixture.synthetic,
+            ceiling,
+            &err,
+            fixture.source_ids.first().map(String::as_str),
+            Some(&fixture.corpus_id),
+        ));
+    }
+
+    emit_export_envelope(
+        &fixture.corpus_id,
+        mode_str,
+        &fixture.recipient,
+        fixture.synthetic,
+        &rows,
+        &fixture.source_ids,
+        &pred_set,
+        ceiling,
+        notice_bundle.as_ref(),
+        sources_digest,
+        out_opt,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_export_envelope(
+    corpus_id: &str,
+    mode_str: &str,
+    recipient: &str,
+    synthetic: bool,
+    rows: &[&SourceCatalogRow],
+    source_ids: &[String],
+    pred_set: &ConfidentialityPredicateSet,
+    ceiling: LicenceTierWire,
+    notice_bundle: Option<&NoticeBundle>,
+    sources_digest: WireDigest,
+    out_opt: Option<&str>,
+) -> Result<Envelope<Value>, QueryError> {
     let pred_digest = pred_set.canonical_digest().map_err(err_to_query)?;
     let provenance_rows: Vec<Value> = rows
         .iter()
         .map(|r| row_provenance(r, "PendingHumanReview"))
         .collect();
+    let notice_digest = notice_bundle.map(|b| b.bundle_digest.clone());
     let projection = json!({
         "schema": "fquarry.data-export-projection.v1",
         "corpus_id": corpus_id,
         "mode": mode_str,
         "recipient": recipient,
         "licence_ceiling": ceiling,
-        "notice_digest": bundle.bundle_digest,
+        "notice_digest": notice_digest,
         "predicate_set_digest": pred_digest,
         "sources_registry_digest": sources_digest,
         "source_ids": source_ids,
         "provenance": provenance_rows,
+        "guards_passed": ["G-DATA-LIC", "G-DATA-CONF"],
         "review_status": "PendingHumanReview",
         "external_release_cleared": false,
-        "synthetic": false,
+        "synthetic": synthetic,
     });
     let proj_bytes = to_jcs_bytes(&projection, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
         code: "FQUARRY-REF-491",
@@ -725,7 +1086,7 @@ fn handle_export(
     let receipt_digest = blake3_domain_digest("fquarry.data_export.review_receipt.v1", &proj_bytes);
 
     let mut written_path: Option<String> = None;
-    if let Some(out_file) = command.options.get("out") {
+    if let Some(out_file) = out_opt {
         let out_path = PathBuf::from(out_file);
         if let Some(parent) = out_path.parent()
             && !parent.as_os_str().is_empty()
@@ -746,28 +1107,114 @@ fn handle_export(
 
     let mut env = base("data export");
     env.world = WorldRef::Reality;
+    env.synthetic = synthetic;
     env.licence_ceiling = ceiling;
     env.receipts.push(ReceiptView {
         receipt_id: format!("export-review.{corpus_id}"),
         digest: receipt_digest.clone(),
         status: "PendingHumanReview".to_owned(),
     });
-    env.notices = bundle_notice_refs(&bundle);
+    if let Some(bundle) = notice_bundle {
+        env.notices = bundle_notice_refs(bundle);
+    }
     env.data = Some(json!({
         "schema": "fquarry.data-export.v1",
         "corpus_id": corpus_id,
         "mode": mode_str,
+        "recipient": recipient,
+        "guards_passed": ["G-DATA-LIC", "G-DATA-CONF"],
         "review_receipt": receipt_digest,
         "review_status": "PendingHumanReview",
         "external_release_cleared": false,
         "licence_ceiling": ceiling,
-        "notice_digest": bundle.bundle_digest,
+        "notice_digest": notice_digest,
         "predicate_set_digest": pred_digest,
         "written_path": written_path,
         "provenance": provenance_rows,
-        "synthetic": false,
+        "synthetic": synthetic,
     }));
     Ok(env)
+}
+
+fn read_notice_bundle_file(path: &str) -> Result<NoticeBundle, QueryError> {
+    let bytes = read_local_bytes(path)?;
+    let (bundle, _): (NoticeBundle, _) =
+        from_strict_json(&bytes, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+            code: "FQUARRY-REF-253",
+            exit: 7,
+            message: format!("invalid FMT-NOTICE-1 bundle JSON at `{path}`: {e}"),
+        })?;
+    Ok(bundle)
+}
+
+fn load_staged_grants(corpus_id: &str) -> Result<Vec<SourceGrantRef>, QueryError> {
+    let Some(root) = std::env::var_os("FQUARRY_STAGING_DIR") else {
+        return Ok(Vec::new());
+    };
+    let path = PathBuf::from(root)
+        .join("grants")
+        .join(format!("{corpus_id}.json"));
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let bytes = fs::read(&path).map_err(|e| QueryError {
+        code: "FQUARRY-REF-235",
+        exit: 5,
+        message: format!("cannot read staged grants `{}`: {e}", path.display()),
+    })?;
+    let (grants, _): (Vec<SourceGrantRef>, _) = from_strict_json(&bytes, DATA_CONTRACT_BUDGET)
+        .map_err(|e| QueryError {
+            code: "FQUARRY-REF-253",
+            exit: 7,
+            message: format!("invalid staged grants JSON at `{}`: {e}", path.display()),
+        })?;
+    Ok(grants)
+}
+
+fn load_staged_notice_bundle(corpus_id: &str) -> Result<Option<NoticeBundle>, QueryError> {
+    let Some(root) = std::env::var_os("FQUARRY_STAGING_DIR") else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(root)
+        .join("notices")
+        .join(corpus_id)
+        .join("notice_bundle.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(read_notice_bundle_file(&path.to_string_lossy())?))
+}
+
+fn load_staged_confidentiality_payload(
+    corpus_id: &str,
+) -> Result<Option<StagedConfidentialityPayload>, QueryError> {
+    let Some(root) = std::env::var_os("FQUARRY_STAGING_DIR") else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(root)
+        .join("disclosure_cells")
+        .join(format!("{corpus_id}.json"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&path).map_err(|e| QueryError {
+        code: "FQUARRY-REF-235",
+        exit: 5,
+        message: format!(
+            "cannot read staged disclosure_cells `{}`: {e}",
+            path.display()
+        ),
+    })?;
+    let (payload, _): (StagedConfidentialityPayload, _) =
+        from_strict_json(&bytes, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+            code: "FQUARRY-REF-252",
+            exit: 7,
+            message: format!(
+                "invalid staged disclosure_cells JSON at `{}`: {e}",
+                path.display()
+            ),
+        })?;
+    Ok(Some(payload))
 }
 
 fn find_source_row(
@@ -775,7 +1222,11 @@ fn find_source_row(
     mirror_reg: &MirrorRosterFile,
     source_id: &str,
 ) -> Option<SourceCatalogRow> {
-    if let Some(row) = sources_reg.sources.iter().find(|r| r.source_id == source_id) {
+    if let Some(row) = sources_reg
+        .sources
+        .iter()
+        .find(|r| r.source_id == source_id)
+    {
         return Some(row.clone());
     }
     mirror_reg
@@ -847,10 +1298,9 @@ fn resolve_corpus_rows<'a>(
     Ok(rows)
 }
 
-fn build_corpus_rights(
+pub(crate) fn build_corpus_rights(
     rows: &[&SourceCatalogRow],
-    corpus_id: &str,
-    recipient: &str,
+    explicit_grants: &[SourceGrantRef],
 ) -> Result<(LicenceSet, ConfidentialityPredicateSet, LicenceTierWire), QueryError> {
     let mut set = LicenceSet::empty();
     let mut preds = ConfidentialityPredicateSet::empty();
@@ -860,31 +1310,16 @@ fn build_corpus_rights(
         if row.licence.key() > max_tier {
             max_tier = row.licence.key();
         }
-        let cut = EvidenceCutId::new(&format!("cut.m0.{corpus_id}")).map_err(|e| QueryError {
-            code: "FQUARRY-REF-491",
-            exit: 8,
-            message: format!("invalid cut id: {e}"),
-        })?;
-        let terms_sha = row
-            .terms_sha256
-            .clone()
-            .unwrap_or_else(|| synthetic_terms_digest(&row.source_id, &row.terms_url));
-        let grant = SourceGrantRef {
-            grant_id: format!("grant.{corpus_id}.{}", row.source_id),
-            source_id: row.source_id.clone(),
-            cut_id: cut,
-            artifact_class: "derived_claims_projection".to_owned(),
-            purpose: "public_analysis".to_owned(),
-            recipient: recipient.to_owned(),
-            valid_start_ns: PosixNanos(DEFAULT_GRANT_START_NS),
-            valid_end_ns: PosixNanos(DEFAULT_GRANT_END_NS),
-            terms_sha256: terms_sha,
-        };
+        let matching_grants: Vec<SourceGrantRef> = explicit_grants
+            .iter()
+            .filter(|g| g.source_id == row.source_id)
+            .cloned()
+            .collect();
         let mut s = LicenceSet::try_from_source(
             &row.source_id,
             &row.licence,
             &row.terms_url,
-            vec![grant],
+            matching_grants,
             row.clean_alternative.clone(),
         )
         .map_err(err_to_query)?;
@@ -965,14 +1400,15 @@ fn predicates_from_tags(source_id: &str, tags: &[String]) -> ConfidentialityPred
 }
 
 fn row_provenance(row: &SourceCatalogRow, review_status: &str) -> Value {
-    let terms_sha = row
-        .terms_sha256
-        .clone()
-        .unwrap_or_else(|| synthetic_terms_digest(&row.source_id, &row.terms_url));
     json!({
         "source_id": row.source_id,
         "licence_tier": row.licence,
-        "terms_sha256": terms_sha,
+        "terms_sha256": row.terms_sha256,
+        "terms_capture_status": if row.terms_sha256.is_some() {
+            "Captured"
+        } else {
+            "UncapturedPendingMirror"
+        },
         "confidentiality_predicates": row.confidentiality_predicates,
         "review_status": review_status,
         "synthetic": false,
@@ -987,13 +1423,6 @@ fn bundle_notice_refs(bundle: &NoticeBundle) -> Vec<NoticeRef> {
         notice_id: format!("fmt-notice-1.{}", bundle.corpus_id),
         notice_digest: bundle.bundle_digest.clone(),
     }]
-}
-
-fn synthetic_terms_digest(source_id: &str, terms_url: &str) -> String {
-    let payload = format!("{source_id}\0{terms_url}");
-    blake3_domain_digest("fquarry.catalog.terms_url_pin.v1", payload.as_bytes())
-        .as_str()
-        .to_owned()
 }
 
 fn tier_to_wire(tier: &LicenceTier) -> LicenceTierWire {

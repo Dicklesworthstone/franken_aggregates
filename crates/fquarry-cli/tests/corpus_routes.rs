@@ -2,15 +2,26 @@
 //! `fquarry corpus build|audit` (`BD-019.03`, §§38.6–38.8, `INV-SURF-11`).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fquarry_cli::corpus_commands::DIALECTS_TOML;
+use fquarry_cli::data_commands::SOURCES_TOML;
+use fquarry_cli::envelope::decode_rendered_line;
 use fquarry_cli::{encode, run};
+use fquarry_core::data_contract::sources::decode_sources_registry_strict;
+use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{
-    LineageEdgeWire, LineageRoleWire, MeasurementLineageWire, ValidationCorpusManifest,
-    decode_corpus_manifest_strict,
+    ArtifactOriginWire, LineageEdgeWire, LineageRoleWire, MeasurementLineageWire,
+    QuarantineReportWire, ValidationCorpusManifest, decode_corpus_manifest_strict,
+    sha256_wire_digest,
 };
-use fquarry_wire::envelope::ExitCode;
+use fquarry_wire::envelope::{Envelope, ExitCode};
+use serde_json::{Value, json};
+
+const T_START: &str = "1767225600000000000";
+const T_END: &str = "1893456000000000000";
 
 fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
@@ -29,8 +40,244 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn run_bin(args: &[&str], envs: &[(&str, &str)]) -> (i32, Envelope<Value>) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fquarry"));
+    cmd.args(args);
+    cmd.env_remove("FQUARRY_STAGING_DIR");
+    cmd.env_remove("FQUARRY_CORPUS_STAGE_DIR");
+    cmd.env_remove("FQUARRY_CAS_DIR");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn fquarry");
+    assert!(
+        out.stderr.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let code = out.status.code().expect("exit code");
+    let (env, _) = decode_rendered_line(&out.stdout).expect("strict FMT-ENV-1 decode");
+    assert_eq!(code, i32::from(env.exit.as_u8()));
+    (code, env)
+}
+
+fn put_cas_blob(cas_root: &Path, subdir: &str, bytes: &[u8]) -> WireDigest {
+    let dir = cas_root.join(subdir);
+    fs::create_dir_all(&dir).unwrap();
+    let dig = sha256_wire_digest(bytes);
+    fs::write(dir.join(dig.as_str()), bytes).unwrap();
+    dig
+}
+
+/// Stage real adopted CAS blobs, real CLI-generated quarantine reports, real grants, and real
+/// non-circular lineage (`va.dmm` vs `pa.dep_im` & `ok.dom`) so `corpus build` runs with ZERO fabrication.
+fn stage_real_mvc0_inputs(
+    root: &Path,
+    synthetic: bool,
+    origin: ArtifactOriginWire,
+) -> (PathBuf, PathBuf) {
+    let stage_dir = root.join("stage");
+    let cas_dir = root.join("cas");
+    let raw_dir = stage_dir.join("raw");
+    let quar_dir = stage_dir.join("quarantine");
+    fs::create_dir_all(&raw_dir).unwrap();
+    fs::create_dir_all(&quar_dir).unwrap();
+
+    // 1. VA DMM BIFF8-framed fixture (real OLE2 + BIFF8TBL framing)
+    let va_tsv = "PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\nVA-0001\tPiedmont Stone\tCrushed Stone\t500000\r\n";
+    let mut va_bytes = Vec::new();
+    va_bytes.extend_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    va_bytes.extend_from_slice(b"BIFF8TBL");
+    va_bytes.extend_from_slice(&(va_tsv.len() as u32).to_le_bytes());
+    va_bytes.extend_from_slice(va_tsv.as_bytes());
+    let va_terms = b"VA Energy DMM public records terms snapshot (T3 facts only).\n";
+
+    // 2. PA DEP CSV fixture (preserves Total Recycling Corp)
+    let pa_bytes = b"ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINERAL,PRODUCTION_TONS,HOURS\n\
+                     PERMIT,PA-001,Total Recycling Corp,Slag,425000,14200\n\
+                     SUBTOTAL,,SUMMARY,All,425000,14200\n";
+    let pa_terms = b"PA DEP industrial minerals terms snapshot (T3 facts only).\n";
+
+    // 3. MSHA Mines latin-1 pipe fixture (unit_native = "hours", NOT "source_ton_unverified"!)
+    let msha_bytes = b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n4100001|Granite Ridge|12500\r\n";
+    let msha_terms = b"USDOL MSHA Open Government Data terms snapshot (T1PublicDomain).\n";
+
+    struct StageFixture<'a> {
+        sid: &'a str,
+        did: &'a str,
+        obj_b: &'a [u8],
+        terms_b: &'a [u8],
+        fname: &'a str,
+    }
+    let fixtures = [
+        StageFixture {
+            sid: "va.dmm",
+            did: "va_dmm_xls_biff8_v1",
+            obj_b: &va_bytes,
+            terms_b: va_terms,
+            fname: "va.xls",
+        },
+        StageFixture {
+            sid: "pa.dep_im",
+            did: "pa_dep_im_xlsx_v1",
+            obj_b: pa_bytes,
+            terms_b: pa_terms,
+            fname: "pa.csv",
+        },
+        StageFixture {
+            sid: "msha.mines",
+            did: "msha_pipe_zip_v1",
+            obj_b: msha_bytes,
+            terms_b: msha_terms,
+            fname: "msha.txt",
+        },
+    ];
+
+    let mut staged_sources = Vec::new();
+    let mut grants = Vec::new();
+    for StageFixture {
+        sid,
+        did,
+        obj_b,
+        terms_b,
+        fname,
+    } in fixtures
+    {
+        let content_dig = put_cas_blob(&cas_dir, "objects", obj_b);
+        let terms_dig = put_cas_blob(&cas_dir, "terms", terms_b);
+        let raw_path = raw_dir.join(fname);
+        fs::write(&raw_path, obj_b).unwrap();
+
+        let (qcode, qenv) = run_bin(
+            &[
+                "data",
+                "quarantine",
+                "--file",
+                raw_path.to_str().unwrap(),
+                "--dialect",
+                did,
+                "--source",
+                sid,
+                "--emit-report",
+                "--json",
+            ],
+            &[],
+        );
+        assert_eq!(qcode, 0, "quarantine failed for {sid}");
+        let report: QuarantineReportWire =
+            serde_json::from_value(qenv.data.as_ref().unwrap()["report"].clone()).unwrap();
+        report
+            .verify_digest()
+            .expect("CLI quarantine report must carry canonical SHA-256 digest");
+        let qpath = quar_dir.join(format!("{sid}.report.json"));
+        fs::write(&qpath, serde_json::to_vec(&report).unwrap()).unwrap();
+
+        staged_sources.push(json!({
+            "source_id": sid,
+            "dialect_id": did,
+            "vintage_tag": "2026-11-30",
+            "origin": origin,
+            "content_sha256": content_dig,
+            "terms_sha256": terms_dig,
+            "quarantine_report_file": qpath.to_str().unwrap(),
+            "suppressed_cells_count": 0,
+            "zero_coerced_suppressions": 0,
+        }));
+        grants.push(json!({
+            "grant_id": format!("grant.mvc0.{sid}"),
+            "source_id": sid,
+            "cut_id": "cut.m0.mvc0",
+            "artifact_class": "derived_claims_projection",
+            "purpose": "public_analysis",
+            "recipient": "staged-human-review",
+            "valid_start_ns": T_START,
+            "valid_end_ns": T_END,
+            "terms_sha256": terms_dig.as_str(),
+        }));
+    }
+
+    let grants_path = stage_dir.join("grants.json");
+    fs::write(&grants_path, serde_json::to_vec(&grants).unwrap()).unwrap();
+
+    let inputs = json!({
+        "schema": "fquarry.corpus-build-inputs.v1",
+        "corpus_id": "mvc-0",
+        "synthetic": synthetic,
+        "cas_dir": cas_dir.to_str().unwrap(),
+        "sources": staged_sources,
+        "grants_file": grants_path.to_str().unwrap(),
+        "calibration_nodes": ["va.dmm:2025:source_tons"],
+        "holdout_nodes": ["pa.dep_im:2025:source_tons"],
+        "lineage_graph": [
+            {
+                "field": "va.dmm:2025:source_tons",
+                "measurement_group": "state-return-va",
+                "edges": [],
+                "ancestry_complete": true
+            },
+            {
+                "field": "pa.dep_im:2025:source_tons",
+                "measurement_group": "state-return-pa",
+                "edges": [],
+                "ancestry_complete": true
+            }
+        ],
+        "compiled_geo_digests": []
+    });
+    fs::write(
+        stage_dir.join("corpus_inputs.json"),
+        serde_json::to_vec(&inputs).unwrap(),
+    )
+    .unwrap();
+    (stage_dir, cas_dir)
+}
+
 #[test]
-fn data_catalog_dialect_list_and_quarantine_controls() {
+fn cross_registry_sources_dialects_golden_and_sha256_nist_vectors() {
+    // Defect 6 golden test: EVERY non-banned row in `registries/sources.toml` resolves in `registries/dialects.toml`.
+    let (sources_reg, _) = decode_sources_registry_strict(SOURCES_TOML).unwrap();
+    let dialects_doc: toml::Value = toml::from_str(DIALECTS_TOML).unwrap();
+    let dialects = dialects_doc["dialects"].as_array().unwrap();
+
+    let mut non_banned = 0usize;
+    for row in &sources_reg.sources {
+        if row.licence.is_banned() {
+            continue;
+        }
+        non_banned += 1;
+        let found = dialects.iter().any(|d| {
+            d["dialect_id"].as_str() == Some(row.dialect_id.as_str())
+                && d["source_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s.as_str() == Some(row.source_id.as_str()))
+        });
+        assert!(
+            found,
+            "sources.toml row `{}` declares unregistered dialect `{}`",
+            row.source_id, row.dialect_id
+        );
+    }
+    assert_eq!(non_banned, 42);
+
+    // NIST FIPS 180-4 SHA-256 vectors for `fquarry_wire::corpus::sha256_wire_digest`.
+    assert_eq!(
+        sha256_wire_digest(b"").as_str(),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_wire_digest(b"abc").as_str(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        sha256_wire_digest(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").as_str(),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+}
+
+#[test]
+fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negatives() {
     let cat = run(&argv(&[
         "data",
         "catalog",
@@ -41,6 +288,12 @@ fn data_catalog_dialect_list_and_quarantine_controls() {
     ]));
     assert_eq!(cat.exit, ExitCode::Ok);
     assert_eq!(cat.data.as_ref().unwrap()["count"], 1);
+    // Defect 1(d): uncaptured `terms_sha256` MUST be `null` (never a fabricated URL hash).
+    assert!(cat.data.as_ref().unwrap()["sources"][0]["terms_sha256"].is_null());
+    assert_eq!(
+        cat.data.as_ref().unwrap()["sources"][0]["terms_capture_status"],
+        "UncapturedPendingMirror"
+    );
     assert!(encode(&cat).is_ok());
 
     let dialects = run(&argv(&[
@@ -79,11 +332,15 @@ fn data_catalog_dialect_list_and_quarantine_controls() {
         "--json",
     ]));
     assert_eq!(bad_dialect.exit, ExitCode::DomainRefusal);
-    assert_eq!(bad_dialect.refusal.as_ref().unwrap().code, "FQUARRY-REF-260");
+    assert_eq!(
+        bad_dialect.refusal.as_ref().unwrap().code,
+        "FQUARRY-REF-260"
+    );
     let remedy = &bad_dialect.next_actions[0].argv;
     assert_eq!(run(&remedy[1..]).exit, ExitCode::Ok);
 
-    // Valid PA quarantine preserves Total Recycling Corp, tags structural subtotal, flags Gettysburg dups.
+    // Valid PA quarantine preserves Total Recycling Corp, tags structural subtotal, flags Gettysburg dups,
+    // and emits canonical SHA-256 `quarantine_sha256`.
     let pa_ok = run(&argv(&[
         "data",
         "quarantine",
@@ -105,8 +362,29 @@ fn data_catalog_dialect_list_and_quarantine_controls() {
     assert_eq!(r["rows_dropped"], 0);
     assert_eq!(r["structural_subtotals_tagged"], 1);
     assert_eq!(r["duplicate_candidates_flagged"], 2);
+    let wire_report: QuarantineReportWire = serde_json::from_value(r.clone()).unwrap();
+    wire_report.verify_digest().unwrap();
 
-    // Planted FMCSA PII leak refuses FQUARRY-REF-265 (exit 7).
+    // Defect 7(a) planted negative: raw 512-byte OLE2 `.xls` without `BIFF8TBL` refuses REF-261 (exit 8)!
+    let raw_ole2_path = dir.join("va_raw_ole2.xls");
+    let mut raw_ole2 = vec![0u8; 512];
+    raw_ole2[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    fs::write(&raw_ole2_path, &raw_ole2).unwrap();
+    let ole2_ref = run(&argv(&[
+        "data",
+        "quarantine",
+        "--file",
+        raw_ole2_path.to_str().unwrap(),
+        "--dialect",
+        "va_dmm_xls_biff8_v1",
+        "--source",
+        "va.dmm",
+        "--json",
+    ]));
+    assert_eq!(ole2_ref.exit, ExitCode::VerificationFailure);
+    assert_eq!(ole2_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-261");
+
+    // Defect 7(d) planted negative: FMCSA PII leak refuses FQUARRY-REF-265 EVEN WITHOUT `--check-pii`!
     let pii_path = dir.join("fmcsa_leak.csv");
     fs::write(
         &pii_path,
@@ -122,134 +400,451 @@ fn data_catalog_dialect_list_and_quarantine_controls() {
         "fmcsa_census_csv_v1",
         "--source",
         "fmcsa.census",
-        "--check-pii",
         "--json",
     ]));
     assert_eq!(pii_ref.exit, ExitCode::SafetyOrAuthDenied);
     assert_eq!(pii_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-265");
 
-    // Zero-coerced USGS W suppression refuses FQUARRY-REF-254 (exit 3).
-    let supp_path = dir.join("usgs_zero.csv");
-    fs::write(&supp_path, "STATE,SUPPRESSED_FLAG,TONS\nAK,W,0\n").unwrap();
-    let supp_ref = run(&argv(&[
+    // Defect 7(d) planted negative: malformed row on PII-bearing dialect refuses REF-265!
+    let pii_mal_path = dir.join("fmcsa_malformed.csv");
+    fs::write(
+        &pii_mal_path,
+        "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n100,Bad,Extra,555-867-5309,Col\n",
+    )
+    .unwrap();
+    let pii_mal = run(&argv(&[
         "data",
         "quarantine",
         "--file",
-        supp_path.to_str().unwrap(),
+        pii_mal_path.to_str().unwrap(),
+        "--dialect",
+        "fmcsa_census_csv_v1",
+        "--source",
+        "fmcsa.census",
+        "--json",
+    ]));
+    assert_eq!(pii_mal.exit, ExitCode::SafetyOrAuthDenied);
+    assert_eq!(pii_mal.refusal.as_ref().unwrap().code, "FQUARRY-REF-265");
+
+    // Defect 7(b) planted negative: `W+0.00` AND `N+EMPL=0` refuse FQUARRY-REF-254 (exit 3)!
+    let supp_dec_path = dir.join("usgs_zero_dec.csv");
+    fs::write(&supp_dec_path, "STATE,SUPPRESSED_FLAG,TONS\nAK,W,0.00\n").unwrap();
+    let supp_dec = run(&argv(&[
+        "data",
+        "quarantine",
+        "--file",
+        supp_dec_path.to_str().unwrap(),
         "--dialect",
         "usgs_agg_ts_xlsx_v1",
         "--source",
         "usgs.agg_ts",
         "--json",
     ]));
-    assert_eq!(supp_ref.exit, ExitCode::DomainRefusal);
-    assert_eq!(supp_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-254");
+    assert_eq!(supp_dec.exit, ExitCode::DomainRefusal);
+    assert_eq!(supp_dec.refusal.as_ref().unwrap().code, "FQUARRY-REF-254");
+
+    let qcew_empl_path = dir.join("qcew_empl_zero.csv");
+    fs::write(
+        &qcew_empl_path,
+        "AREA_TITLE,DISCLOSURE_CODE,ANNUAL_AVG_EMPLVL\nWise,N,0\n",
+    )
+    .unwrap();
+    let qcew_ref = run(&argv(&[
+        "data",
+        "quarantine",
+        "--file",
+        qcew_empl_path.to_str().unwrap(),
+        "--dialect",
+        "bls_qcew_csv_v1",
+        "--source",
+        "bls.qcew",
+        "--json",
+    ]));
+    assert_eq!(qcew_ref.exit, ExitCode::DomainRefusal);
+    assert_eq!(qcew_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-254");
 }
 
 #[test]
-fn corpus_build_audit_verify_and_ref_259_267_270_controls() {
-    let dir = scratch_dir("corpus");
+fn corpus_build_audit_verify_no_fabrication_and_defect5_8_planted_negatives() {
+    let empty_dir = scratch_dir("corpus_empty");
+    let empty_out = empty_dir.join("unbacked.json");
+
+    // Defect 5(a) planted negative: `corpus build` WITHOUT adopted CAS/quarantine refuses REF-267 (exit 8)!
+    let (unbacked_code, unbacked_env) = run_bin(
+        &[
+            "corpus",
+            "build",
+            "--tier",
+            "mvc-0",
+            "--real-only",
+            "--out",
+            empty_out.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(unbacked_code, 8);
+    assert_eq!(
+        unbacked_env.refusal.as_ref().unwrap().code,
+        "FQUARRY-REF-267"
+    );
+    assert!(!empty_out.exists());
+
+    // Defect 5(a) planted negative: `--tier mvc-2` refuses REF-253 (exit 7, OPEN-DATA-6)!
+    let (mvc2_code, mvc2_env) = run_bin(&["corpus", "build", "--tier", "mvc-2", "--json"], &[]);
+    assert_eq!(mvc2_code, 7);
+    assert_eq!(mvc2_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-253");
+
+    // Defect 5(b) planted negative: bare `data verify --corpus mvc-0 --perturb-check` refuses REF-267 (exit 8)!
+    let (bare_ver_code, bare_ver_env) = run_bin(
+        &[
+            "data",
+            "verify",
+            "--corpus",
+            "mvc-0",
+            "--perturb-check",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(bare_ver_code, 8);
+    assert_eq!(
+        bare_ver_env.refusal.as_ref().unwrap().code,
+        "FQUARRY-REF-267"
+    );
+
+    // Defect 5(a) planted negative: `--real-only` refuses synthetic=true / RealEntityAnalog inputs (REF-259, exit 8)!
+    let synth_root = scratch_dir("corpus_synth_build");
+    let (synth_stage, _) =
+        stage_real_mvc0_inputs(&synth_root, false, ArtifactOriginWire::RealEntityAnalog);
+    let (synth_build_code, synth_build_env) = run_bin(
+        &[
+            "corpus",
+            "build",
+            "--tier",
+            "mvc-0",
+            "--real-only",
+            "--json",
+        ],
+        &[("FQUARRY_CORPUS_STAGE_DIR", synth_stage.to_str().unwrap())],
+    );
+    assert_eq!(synth_build_code, 8);
+    assert_eq!(
+        synth_build_env.refusal.as_ref().unwrap().code,
+        "FQUARRY-REF-259"
+    );
+
+    // Positive path: stage real adopted CAS blobs + real CLI quarantine reports + real grants + real lineage!
+    let dir = scratch_dir("corpus_real");
+    let (stage_dir, cas_dir) =
+        stage_real_mvc0_inputs(&dir, false, ArtifactOriginWire::RealPublicCapture);
     let manifest_path = dir.join("mvc0.json");
-
-    let built = run(&argv(&[
-        "corpus",
-        "build",
-        "--tier",
-        "mvc-0",
-        "--real-only",
-        "--out",
-        manifest_path.to_str().unwrap(),
-        "--json",
-    ]));
-    assert_eq!(built.exit, ExitCode::Ok);
+    let (built_code, built_env) = run_bin(
+        &[
+            "corpus",
+            "build",
+            "--tier",
+            "mvc-0",
+            "--real-only",
+            "--out",
+            manifest_path.to_str().unwrap(),
+            "--json",
+        ],
+        &[("FQUARRY_CORPUS_STAGE_DIR", stage_dir.to_str().unwrap())],
+    );
+    assert_eq!(built_code, 0, "real staged corpus build must succeed");
     assert!(manifest_path.is_file());
+    // Verify real dialect `unit_native` was populated (`msha.mines` == `"hours"`, NOT `"source_ton_unverified"`!).
+    let raw = fs::read(&manifest_path).unwrap();
+    let built_manifest = decode_corpus_manifest_strict(&raw).unwrap();
+    let msha_src = built_manifest
+        .sources
+        .iter()
+        .find(|s| s.source_id == "msha.mines")
+        .unwrap();
+    assert_eq!(msha_src.unit_native, "hours");
+    assert_eq!(built_env.data.as_ref().unwrap()["source_count"], 3);
 
-    // Audit the compiled MVC-0 manifest -> exit 0.
-    let audited = run(&argv(&[
-        "corpus",
-        "audit",
-        "--manifest",
-        manifest_path.to_str().unwrap(),
-        "--require-noncircular",
-        "--check-absences",
-        "--json",
-    ]));
-    assert_eq!(audited.exit, ExitCode::Ok);
+    // Audit compiled manifest -> exit 0!
+    let (aud_code, _) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--require-noncircular",
+            "--check-absences",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(aud_code, 0);
 
-    // Verify with --perturb-check -> exit 0 + missing ref refuses FQUARRY-REF-267 (exit 8).
-    let verified = run(&argv(&[
-        "data",
-        "verify",
-        "--manifest",
-        manifest_path.to_str().unwrap(),
-        "--perturb-check",
-        "--json",
-    ]));
-    assert_eq!(verified.exit, ExitCode::Ok);
-    assert_eq!(verified.data.as_ref().unwrap()["perturb_check_passed"], true);
+    // Real `data verify --manifest ... --ref <cas_dir> --perturb-check` -> exit 0 with 6 verified CAS blobs!
+    let (ver_code, ver_env) = run_bin(
+        &[
+            "data",
+            "verify",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--ref",
+            cas_dir.to_str().unwrap(),
+            "--perturb-check",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(ver_code, 0);
+    assert_eq!(ver_env.data.as_ref().unwrap()["perturb_check_passed"], true);
+    assert_eq!(ver_env.data.as_ref().unwrap()["verified_cas_blobs"], 6);
 
-    let missing_ref = run(&argv(&[
-        "data",
-        "verify",
-        "--corpus",
-        "missing:msha.mines",
-        "--json",
-    ]));
-    assert_eq!(missing_ref.exit, ExitCode::VerificationFailure);
-    assert_eq!(missing_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-267");
+    // Defect 5(b) planted negative: real 1-byte disk tamper on a CAS object blob -> REF-267 (exit 8)!
+    let tampered_cas = dir.join("cas_tampered");
+    fs::create_dir_all(tampered_cas.join("objects")).unwrap();
+    fs::create_dir_all(tampered_cas.join("terms")).unwrap();
+    for src in &built_manifest.sources {
+        let mut obj = fs::read(cas_dir.join("objects").join(src.content_sha256.as_str())).unwrap();
+        if src.source_id == "msha.mines" {
+            obj[0] ^= 0x01; // real 1-byte tamper on disk!
+        }
+        fs::write(
+            tampered_cas
+                .join("objects")
+                .join(src.content_sha256.as_str()),
+            &obj,
+        )
+        .unwrap();
+        let terms = fs::read(cas_dir.join("terms").join(src.terms_sha256.as_str())).unwrap();
+        fs::write(
+            tampered_cas.join("terms").join(src.terms_sha256.as_str()),
+            &terms,
+        )
+        .unwrap();
+    }
+    let (tamp_code, tamp_env) = run_bin(
+        &[
+            "data",
+            "verify",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--ref",
+            tampered_cas.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(tamp_code, 8);
+    assert_eq!(tamp_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-267");
+
+    // Real missing CAS blob on disk -> REF-267 (exit 8)!
+    let missing_cas = dir.join("cas_missing");
+    fs::create_dir_all(missing_cas.join("objects")).unwrap();
+    fs::create_dir_all(missing_cas.join("terms")).unwrap();
+    let (miss_code, miss_env) = run_bin(
+        &[
+            "data",
+            "verify",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--ref",
+            missing_cas.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(miss_code, 8);
+    assert_eq!(miss_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-267");
 
     // Mutate manifest to synthetic: true (re-hashed) -> corpus audit refuses FQUARRY-REF-259 (exit 8).
-    let raw = fs::read(&manifest_path).unwrap();
     let mut synth: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
     synth.synthetic = true;
     synth.manifest_sha256 = synth.compute_manifest_digest().unwrap();
     let synth_path = dir.join("mvc0_synth.json");
     fs::write(&synth_path, synth.to_canonical_jcs_bytes().unwrap()).unwrap();
-    let synth_audit = run(&argv(&[
-        "corpus",
-        "audit",
-        "--manifest",
-        synth_path.to_str().unwrap(),
-        "--json",
-    ]));
-    assert_eq!(synth_audit.exit, ExitCode::VerificationFailure);
-    assert_eq!(synth_audit.refusal.as_ref().unwrap().code, "FQUARRY-REF-259");
+    let (sa_code, sa_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            synth_path.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(sa_code, 8);
+    assert_eq!(sa_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-259");
 
-    // Mutate manifest to circular USGS -> MSHA EstimatorInput -> corpus audit refuses FQUARRY-REF-270 (exit 3).
-    let mut circ: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
-    circ.lineage_graph = vec![
+    // Defect 8 planted negatives on CLI `corpus audit`:
+    // (a) 2-hop SharedSamplingUnit behind derived nodes -> REF-270 (exit 3)!
+    let mut twohop: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    twohop.lineage_graph = vec![
         MeasurementLineageWire {
-            field: "msha.hours:2025".into(),
-            measurement_group: Some("g-msha".into()),
+            field: "a0".into(),
+            measurement_group: Some("g-a".into()),
+            edges: vec![LineageEdgeWire {
+                target: "b0".into(),
+                role: LineageRoleWire::SharedSamplingUnit,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        },
+        MeasurementLineageWire {
+            field: "b0".into(),
+            measurement_group: Some("g-b".into()),
             edges: vec![],
             residual_witness: None,
             ancestry_complete: true,
         },
         MeasurementLineageWire {
-            field: "usgs.agg_ts:2025".into(),
-            measurement_group: Some("g-usgs".into()),
+            field: "derived_a".into(),
+            measurement_group: None,
             edges: vec![LineageEdgeWire {
-                target: "msha.hours:2025".into(),
-                role: LineageRoleWire::EstimatorInput,
+                target: "a0".into(),
+                role: LineageRoleWire::ExactArithmeticDependency,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        },
+        MeasurementLineageWire {
+            field: "derived_b".into(),
+            measurement_group: None,
+            edges: vec![LineageEdgeWire {
+                target: "b0".into(),
+                role: LineageRoleWire::ExactArithmeticDependency,
                 witness: None,
             }],
             residual_witness: None,
             ancestry_complete: true,
         },
     ];
-    circ.calibration_nodes = vec!["msha.hours:2025".into()];
-    circ.holdout_nodes = vec!["usgs.agg_ts:2025".into()];
-    circ.manifest_sha256 = circ.compute_manifest_digest().unwrap();
-    let circ_path = dir.join("mvc0_circ.json");
-    fs::write(&circ_path, circ.to_canonical_jcs_bytes().unwrap()).unwrap();
-    let circ_audit = run(&argv(&[
-        "corpus",
-        "audit",
-        "--manifest",
-        circ_path.to_str().unwrap(),
-        "--require-noncircular",
-        "--json",
-    ]));
-    assert_eq!(circ_audit.exit, ExitCode::DomainRefusal);
-    assert_eq!(circ_audit.refusal.as_ref().unwrap().code, "FQUARRY-REF-270");
+    twohop.calibration_nodes = vec!["derived_a".into()];
+    twohop.holdout_nodes = vec!["derived_b".into()];
+    twohop.manifest_sha256 = twohop.compute_manifest_digest().unwrap();
+    let twohop_path = dir.join("mvc0_2hop.json");
+    fs::write(&twohop_path, twohop.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let (th_code, th_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            twohop_path.to_str().unwrap(),
+            "--require-noncircular",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(th_code, 3);
+    assert_eq!(th_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-270");
+
+    // (b) Strict dependency cycle (`x -> y -> x`) -> REF-270 (exit 3)!
+    let mut cyc: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    cyc.lineage_graph = vec![
+        MeasurementLineageWire {
+            field: "c1".into(),
+            measurement_group: Some("g1".into()),
+            edges: vec![LineageEdgeWire {
+                target: "c2".into(),
+                role: LineageRoleWire::EstimatorInput,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        },
+        MeasurementLineageWire {
+            field: "c2".into(),
+            measurement_group: Some("g1".into()),
+            edges: vec![LineageEdgeWire {
+                target: "c1".into(),
+                role: LineageRoleWire::EstimatorInput,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        },
+        MeasurementLineageWire {
+            field: "h1".into(),
+            measurement_group: Some("g2".into()),
+            edges: vec![],
+            residual_witness: None,
+            ancestry_complete: true,
+        },
+    ];
+    cyc.calibration_nodes = vec!["c1".into()];
+    cyc.holdout_nodes = vec!["h1".into()];
+    cyc.manifest_sha256 = cyc.compute_manifest_digest().unwrap();
+    let cyc_path = dir.join("mvc0_cycle.json");
+    fs::write(&cyc_path, cyc.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let (cyc_code, cyc_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            cyc_path.to_str().unwrap(),
+            "--require-noncircular",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(cyc_code, 3);
+    assert_eq!(cyc_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-270");
+
+    // (c) Tampered/missing `lineage_proof` on otherwise clean manifest -> REF-270 (exit 3)!
+    let mut bad_proof: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    bad_proof.lineage_proof = None;
+    bad_proof.manifest_sha256 = bad_proof.compute_manifest_digest().unwrap();
+    let bp_path = dir.join("mvc0_no_proof.json");
+    fs::write(&bp_path, bad_proof.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let (bp_code, bp_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            bp_path.to_str().unwrap(),
+            "--require-noncircular",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(bp_code, 3);
+    assert_eq!(bp_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-270");
+
+    // (d) `T4Banned` source inside manifest -> REF-251 (exit 7)!
+    let mut t4_m: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    t4_m.sources[0].licence_tier = "T4Banned".into();
+    t4_m.manifest_sha256 = t4_m.compute_manifest_digest().unwrap();
+    let t4_path = dir.join("mvc0_t4.json");
+    fs::write(&t4_path, t4_m.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let (t4_code, t4_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            t4_path.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(t4_code, 7);
+    assert_eq!(t4_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-251");
+
+    // (e) Empty `sources` -> REF-259 (exit 8)!
+    let mut empty_m: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    empty_m.sources.clear();
+    empty_m.manifest_sha256 = empty_m.compute_manifest_digest().unwrap();
+    let empty_m_path = dir.join("mvc0_empty_sources.json");
+    fs::write(&empty_m_path, empty_m.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let (em_code, em_env) = run_bin(
+        &[
+            "corpus",
+            "audit",
+            "--manifest",
+            empty_m_path.to_str().unwrap(),
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(em_code, 8);
+    assert_eq!(em_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-259");
 }

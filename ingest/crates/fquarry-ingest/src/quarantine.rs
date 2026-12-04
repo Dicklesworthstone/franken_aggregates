@@ -4,15 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fquarry_wire::canonical::to_jcs_bytes;
-use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, QuarantineReportWire};
+use fquarry_wire::WireDigest;
+use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
-use crate::{
-    FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError,
-    sha256_wire_digest,
-};
+use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 
 /// OLE2 / BIFF8 compound file header magic bytes (`VA DMM Production.xls`, E911–E914).
 pub const OLE2_BIFF8_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -195,21 +192,44 @@ pub fn quarantine_bytes(
     let mut structural_subtotals_tagged: u64 = 0;
     let mut suppressed_cells_count: u64 = 0;
     let mut pii_tokens_for_scan: BTreeSet<String> = BTreeSet::new();
+    let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
+    let mut direct_contact_pii_hits: u64 = 0;
 
     for (idx, line) in lines.enumerate() {
         rows_in += 1;
         let row_num = (idx as u64) + 1;
         let fields = split_delimited_line(line, delim);
 
-        // Wrong column count -> quarantined (never dropped!).
+        // Wrong column count: quarantine (never drop). On PII-bearing dialects, NEVER copy
+        // unstripped raw lines into `_raw_line`: emit a redacted structural digest marker and
+        // scan the raw malformed line for both direct contact PII and dropped-column PII tokens.
         if fields.len() != raw_headers.len() {
             let mut cells = BTreeMap::new();
-            cells.insert(
-                "_raw_line".to_owned(),
-                CellValue::Text {
-                    value: Untrusted::new(line.to_owned()),
-                },
-            );
+            if !pii_cols.is_empty() {
+                if contains_direct_contact_pii(line) {
+                    direct_contact_pii_hits += 1;
+                }
+                malformed_pii_raw_lines.push(line.to_ascii_lowercase());
+                let line_dig = sha256_wire_digest(line.as_bytes());
+                cells.insert(
+                    "_redacted_malformed_row".to_owned(),
+                    CellValue::Text {
+                        value: Untrusted::new(format!(
+                            "redacted:pii_dialect:fields={}:expected={}:sha256={}",
+                            fields.len(),
+                            raw_headers.len(),
+                            line_dig.as_str()
+                        )),
+                    },
+                );
+            } else {
+                cells.insert(
+                    "_raw_line".to_owned(),
+                    CellValue::Text {
+                        value: Untrusted::new(line.to_owned()),
+                    },
+                );
+            }
             quarantined_rows.push(QuarantinedRow {
                 row_number: row_num,
                 disposition: RowDisposition::Quarantined,
@@ -294,8 +314,9 @@ pub fn quarantine_bytes(
         .map(|g| g.row_numbers.len() as u64)
         .sum();
 
-    // Residual PII scan (>=3-char tokens from dropped columns checked against ALL emitted fields).
-    let mut pii_tokens_detected: u64 = 0;
+    // Residual PII scan (>=3-char tokens from dropped columns checked against ALL emitted fields
+    // AND any redacted malformed rows on PII-bearing dialects, plus direct contact PII hits).
+    let mut pii_tokens_detected: u64 = direct_contact_pii_hits;
     if !pii_tokens_for_scan.is_empty() {
         for row in accepted_rows
             .iter()
@@ -315,9 +336,23 @@ pub fn quarantine_bytes(
                 }
             }
         }
+        for raw_hay in &malformed_pii_raw_lines {
+            let hay_digits: String = raw_hay
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            for tok in &pii_tokens_for_scan {
+                if raw_hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
+                    pii_tokens_detected += 1;
+                }
+            }
+        }
     }
 
-    if pii_tokens_detected > 0 && opts.enforce_pii_residual_scan {
+    // PII residual scan is enforced by default whenever the dialect declares `pii_drop_columns`
+    // (or whenever explicitly requested via `opts.enforce_pii_residual_scan`).
+    let enforce_pii = opts.enforce_pii_residual_scan || !dialect.pii_drop_columns.is_empty();
+    if pii_tokens_detected > 0 && enforce_pii {
         return Err(IngestError::new(
             FQUARRY_REF_265,
             7,
@@ -327,7 +362,7 @@ pub fn quarantine_bytes(
                 "source `{source_id}` leaked {pii_tokens_detected} residual PII token(s) (>=3 chars) into emitted fields after column drop"
             ),
             format!(
-                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --check-pii",
+                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
                 dialect.dialect_id
             ),
         ));
@@ -389,20 +424,33 @@ fn decode_container_and_charset(
     // an embedded UTF-8/latin-1 tabular stream payload (after magic + BIFF8 framing) or raw TSV.
     if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
         let payload = extract_biff8_tabular_stream(raw)?;
-        return Ok((decode_bytes_with_encoding(&dialect.encoding, &payload)?, true));
+        return Ok((
+            decode_bytes_with_encoding(&dialect.encoding, &payload)?,
+            true,
+        ));
     }
     Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false))
 }
 
-/// Extract embedded tabular records from an OLE2/BIFF8 container fixture or stream (`E911–E914`).
+/// Extract embedded tabular records from an OLE2/BIFF8 container fixture (`E911–E914`).
 ///
-/// Supports our deterministic BIFF8-framed fixture layout (`OLE2_BIFF8_MAGIC`, `"BIFF8TBL"` tag,
-/// 4-byte little-endian length, and tabular bytes) as well as standard BIFF8
-/// `LABEL`/`LABELSST`/`NUMBER` text extraction fallback for real `.xls` headers.
+/// Requires explicit `OLE2_BIFF8_MAGIC` + `"BIFF8TBL"` framing with non-zero payload length;
+/// raw unframed OLE2 `.xls` workbooks refuse `FQUARRY-REF-261` (exit 8) instead of silently
+/// succeeding with 0 rows until a native BIFF8 worksheet parser is wired.
 fn extract_biff8_tabular_stream(raw: &[u8]) -> Result<Vec<u8>, IngestError> {
     const TAG: &[u8; 8] = b"BIFF8TBL";
     if raw.len() >= 20 && &raw[8..16] == TAG {
         let len = u32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]) as usize;
+        if len == 0 {
+            return Err(IngestError::new(
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "empty_biff8_stream",
+                "OLE2 BIFF8TBL stream has zero payload length",
+                "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
+            ));
+        }
         if raw.len() >= 20 + len {
             return Ok(raw[20..20 + len].to_vec());
         }
@@ -415,18 +463,14 @@ fn extract_biff8_tabular_stream(raw: &[u8]) -> Result<Vec<u8>, IngestError> {
             "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
         ));
     }
-    // Minimal real OLE2 compound document header validation (512-byte header minimum).
-    if raw.len() < 512 {
-        return Err(IngestError::new(
-            FQUARRY_REF_261,
-            8,
-            "G-DATA-QUAR",
-            "truncated_ole2_header",
-            "OLE2 BIFF8 file is shorter than 512-byte compound document header",
-            "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
-        ));
-    }
-    Ok(Vec::new())
+    Err(IngestError::new(
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        "unsupported_raw_ole2_biff8",
+        "raw OLE2 BIFF8 workbook lacks BIFF8TBL framing (native BIFF8 worksheet parser not yet wired); refusing instead of silently emitting 0 rows",
+        "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
+    ))
 }
 
 fn decode_bytes_with_encoding(encoding: &str, raw: &[u8]) -> Result<String, IngestError> {
@@ -740,35 +784,21 @@ fn finalize_report(
         ));
     }
 
-    #[derive(Serialize)]
-    struct ReportPreimage<'a> {
-        source_id: &'a str,
-        dialect_id: &'a str,
-        rows_in: u64,
-        rows_accepted: u64,
-        rows_quarantined: u64,
-        rows_excluded: u64,
-        rows_dropped: u64,
-        structural_subtotals_tagged: u64,
-        duplicate_candidates_flagged: u64,
-        pii_tokens_detected: u64,
-    }
-    let preimage_bytes = to_jcs_bytes(
-        &ReportPreimage {
-            source_id,
-            dialect_id,
-            rows_in,
-            rows_accepted,
-            rows_quarantined,
-            rows_excluded,
-            rows_dropped,
-            structural_subtotals_tagged,
-            duplicate_candidates_flagged,
-            pii_tokens_detected,
-        },
-        CORPUS_WIRE_BUDGET,
-    )
-    .map_err(|e| {
+    let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
+    let mut report = QuarantineReportWire {
+        source_id: source_id.to_owned(),
+        dialect_id: dialect_id.to_owned(),
+        rows_in,
+        rows_accepted,
+        rows_quarantined,
+        rows_excluded,
+        rows_dropped,
+        structural_subtotals_tagged,
+        duplicate_candidates_flagged,
+        pii_tokens_detected,
+        quarantine_sha256: placeholder,
+    };
+    report.quarantine_sha256 = report.compute_report_sha256().map_err(|e| {
         IngestError::new(
             FQUARRY_REF_261,
             8,
@@ -780,18 +810,5 @@ fn finalize_report(
             ),
         )
     })?;
-    let quarantine_sha256 = sha256_wire_digest(&preimage_bytes);
-    Ok(QuarantineReportWire {
-        source_id: source_id.to_owned(),
-        dialect_id: dialect_id.to_owned(),
-        rows_in,
-        rows_accepted,
-        rows_quarantined,
-        rows_excluded,
-        rows_dropped,
-        structural_subtotals_tagged,
-        duplicate_candidates_flagged,
-        pii_tokens_detected,
-        quarantine_sha256,
-    })
+    Ok(report)
 }

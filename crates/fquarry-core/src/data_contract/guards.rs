@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::data_contract::rights::{
     CA_PRC_2207G_MIN_OPERATIONS, ConfidentialityPredicateKind, ConfidentialityPredicateSet,
     DataContractError, FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264,
-    FQUARRY_REF_460, FQUARRY_REF_462, FQUARRY_REF_701, LicenceSet, LicenceTierKey, NoticeBundle,
-    TOARC_MIN_CLIENTS, TOARC_MIN_REPORTING,
+    FQUARRY_REF_460, FQUARRY_REF_462, FQUARRY_REF_701, IsolationBoundary, LicenceSet,
+    LicenceTierKey, NoticeBundle, TOARC_MIN_CLIENTS, TOARC_MIN_REPORTING,
 };
 use crate::ids::TenantId;
 
@@ -76,8 +76,71 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
         ));
     }
 
-    // 2. T3IsolatedOrFactsOnly forbids raw or expressive redistribution (FQUARRY-REF-264, exit 7).
+    // 1b. Non-empty declared source_ids are mandatory so grant coverage can never be skipped.
+    if req.source_ids.is_empty() || req.source_ids.iter().any(|s| s.trim().is_empty()) {
+        return Err(DataContractError::new(
+            FQUARRY_REF_253,
+            7,
+            "G-DATA-LIC",
+            "empty_source_ids",
+            format!(
+                "G-DATA-LIC for corpus `{}` requires non-empty declared source_ids for grant coverage",
+                req.corpus_id
+            ),
+            format!(
+                "fquarry data notice --corpus {} --write-notices",
+                req.corpus_id
+            ),
+            None,
+        ));
+    }
+
+    // 2. T3IsolatedOrFactsOnly enforces isolation boundaries, forbids raw/expressive
+    //    redistribution, and enforces the monotone minimum source max_verbatim_bytes cap
+    //    (FQUARRY-REF-264, exit 7).
     if req.licence_set.tiers.contains(&LicenceTierKey::T3) {
+        if req
+            .licence_set
+            .t3_boundaries
+            .contains(&IsolationBoundary::OracleLaneTransferred)
+        {
+            return Err(DataContractError::new(
+                FQUARRY_REF_264,
+                7,
+                "G-DATA-LIC",
+                "t3_oracle_lane_export_forbidden",
+                format!(
+                    "corpus `{}` contains a T3 OracleLaneTransferred source that cannot be exported outside the dev-only oracle lane",
+                    req.corpus_id
+                ),
+                format!(
+                    "fquarry data export --corpus {} --mode derived-claims-only",
+                    req.corpus_id
+                ),
+                None,
+            ));
+        }
+        if req
+            .licence_set
+            .t3_boundaries
+            .contains(&IsolationBoundary::SubprocessOnly)
+        {
+            return Err(DataContractError::new(
+                FQUARRY_REF_264,
+                7,
+                "G-DATA-LIC",
+                "t3_subprocess_only_export_forbidden",
+                format!(
+                    "corpus `{}` contains a T3 SubprocessOnly source that cannot be exported directly",
+                    req.corpus_id
+                ),
+                format!(
+                    "fquarry data export --corpus {} --mode derived-claims-only",
+                    req.corpus_id
+                ),
+                None,
+            ));
+        }
         if req.export_mode == ExportMode::RawOrExpressive {
             return Err(DataContractError::new(
                 FQUARRY_REF_264,
@@ -95,15 +158,21 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
                 None,
             ));
         }
-        if req.verbatim_bytes > req.max_t3_verbatim_bytes {
+        let effective_max_verbatim = req
+            .licence_set
+            .min_t3_max_verbatim_bytes
+            .map_or(req.max_t3_verbatim_bytes, |source_cap| {
+                source_cap.min(req.max_t3_verbatim_bytes)
+            });
+        if req.verbatim_bytes > effective_max_verbatim {
             return Err(DataContractError::new(
                 FQUARRY_REF_264,
                 7,
                 "G-DATA-LIC",
                 "t3_verbatim_cap_exceeded",
                 format!(
-                    "verbatim excerpt ({} bytes) exceeds T3 max_verbatim_bytes cap ({})",
-                    req.verbatim_bytes, req.max_t3_verbatim_bytes
+                    "verbatim excerpt ({} bytes) exceeds effective T3 max_verbatim_bytes cap ({effective_max_verbatim})",
+                    req.verbatim_bytes
                 ),
                 format!(
                     "fquarry data export --corpus {} --mode derived-claims-only",
@@ -127,7 +196,10 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
                     "T2OpenAttribution export for corpus `{}` requires a verified FMT-NOTICE-1 bundle",
                     req.corpus_id
                 ),
-                format!("fquarry data notice --corpus {} --write-notices", req.corpus_id),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    req.corpus_id
+                ),
                 None,
             ));
         };
@@ -149,7 +221,10 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
                     format!(
                         "FMT-NOTICE-1 is missing per-record attribution `{lic_id}` for source `{src}`"
                     ),
-                    format!("fquarry data notice --corpus {} --write-notices", req.corpus_id),
+                    format!(
+                        "fquarry data notice --corpus {} --write-notices",
+                        req.corpus_id
+                    ),
                     None,
                 ));
             }
@@ -178,7 +253,10 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
                     "no valid SourceGrantRef covers source `{source_id}` for artifact_class=`{}`, purpose=`{}`, recipient=`{}` at requested access time",
                     req.artifact_class, req.purpose, req.recipient
                 ),
-                format!("fquarry data notice --corpus {} --write-notices", req.corpus_id),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    req.corpus_id
+                ),
                 None,
             ));
         }
@@ -286,9 +364,13 @@ pub struct ConfCheckRequest<'a> {
 /// Satisfying one predicate NEVER discharges another. Compartment escapes emit their owner's
 /// exact code (`FQUARRY-REF-701`, `FQUARRY-REF-460`, `FQUARRY-REF-462`), never `252`.
 pub fn evaluate_g_data_conf(req: &ConfCheckRequest<'_>) -> Result<(), DataContractError> {
+    // Evaluate the complete union of `artifact_summary` AND all `scoped_predicates` so no
+    // deserialized or manually constructed predicate set can hide a restriction in a scoped map.
+    let all_predicates = req.predicates.all_predicates();
+
     // 1. Compartment predicates first (return owner's exact refusal code: 462 / 460, never 252).
     let mut has_admitted_clean_room = false;
-    for pred in &req.predicates.artifact_summary {
+    for pred in &all_predicates {
         match &pred.kind {
             ConfidentialityPredicateKind::DealCleanRoom { clean_room } => {
                 let Some(adm) = req.clean_room_admission else {
@@ -423,7 +505,7 @@ pub fn evaluate_g_data_conf(req: &ConfCheckRequest<'_>) -> Result<(), DataContra
     }
 
     // 3. Remaining confidentiality predicates evaluated concurrently (ADJ-E1-17).
-    for pred in &req.predicates.artifact_summary {
+    for pred in &all_predicates {
         match &pred.kind {
             ConfidentialityPredicateKind::AgencySuppression { code } => {
                 // Agency suppression (USGS "W", NRCan "x", QCEW/CBP) stays blocked from raw
@@ -480,20 +562,117 @@ pub fn evaluate_g_data_conf(req: &ConfCheckRequest<'_>) -> Result<(), DataContra
         }
     }
 
+    // 4. Enforce structural invariant `scoped_predicates ⊆ artifact_summary` even when every
+    //    individual predicate is otherwise satisfied.
+    req.predicates.validate()?;
+
     Ok(())
 }
 
+const MAX_RREF_UNKNOWN_OPS: usize = 128;
+const MAX_RREF_CELLS: usize = 256;
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+/// Exact reduced rational number over `i128` (zero floats, checked overflow).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rat {
+    num: i128,
+    den: i128,
+}
+
+impl Rat {
+    const ZERO: Self = Self { num: 0, den: 1 };
+    const ONE: Self = Self { num: 1, den: 1 };
+
+    const fn is_zero(self) -> bool {
+        self.num == 0
+    }
+
+    fn from_parts(mut num: i128, mut den: i128) -> Option<Self> {
+        if den == 0 {
+            return None;
+        }
+        if num == 0 {
+            return Some(Self::ZERO);
+        }
+        if den < 0 {
+            num = num.checked_neg()?;
+            den = den.checked_neg()?;
+        }
+        let g = gcd_u128(num.unsigned_abs(), den.unsigned_abs());
+        let g_i128 = i128::try_from(g).ok()?;
+        Some(Self {
+            num: num / g_i128,
+            den: den / g_i128,
+        })
+    }
+
+    fn checked_add(self, rhs: Self) -> Option<Self> {
+        if self.is_zero() {
+            return Some(rhs);
+        }
+        if rhs.is_zero() {
+            return Some(self);
+        }
+        let g = i128::try_from(gcd_u128(self.den.unsigned_abs(), rhs.den.unsigned_abs())).ok()?;
+        let self_den_r = self.den / g;
+        let rhs_den_r = rhs.den / g;
+        let a = self.num.checked_mul(rhs_den_r)?;
+        let b = rhs.num.checked_mul(self_den_r)?;
+        let num = a.checked_add(b)?;
+        let den = self_den_r.checked_mul(rhs.den)?;
+        Self::from_parts(num, den)
+    }
+
+    fn checked_sub(self, rhs: Self) -> Option<Self> {
+        self.checked_add(Self {
+            num: rhs.num.checked_neg()?,
+            den: rhs.den,
+        })
+    }
+
+    fn checked_mul(self, rhs: Self) -> Option<Self> {
+        if self.is_zero() || rhs.is_zero() {
+            return Some(Self::ZERO);
+        }
+        let g1 = i128::try_from(gcd_u128(self.num.unsigned_abs(), rhs.den.unsigned_abs())).ok()?;
+        let g2 = i128::try_from(gcd_u128(rhs.num.unsigned_abs(), self.den.unsigned_abs())).ok()?;
+        let num = (self.num / g1).checked_mul(rhs.num / g2)?;
+        let den = (self.den / g2).checked_mul(rhs.den / g1)?;
+        Self::from_parts(num, den)
+    }
+
+    fn checked_div(self, rhs: Self) -> Option<Self> {
+        if rhs.is_zero() {
+            return None;
+        }
+        let inv = Self::from_parts(rhs.den, rhs.num)?;
+        self.checked_mul(inv)
+    }
+}
+
 /// Audit California SMARA `PRC §2207(g)` statutory count floor (`>= 3` mining operations) AND
-/// joint-release / complementary-total / sequential-snapshot subtraction differencing (`P04-C08`,
-/// `ADJ-X2-5`, `FQUARRY-REF-252`, exit 7).
+/// exact rational linear-recovery differencing (`P04-C08`, `ADJ-X2-5`, `FQUARRY-REF-252`, exit 7).
 ///
-/// Detects ANY subset subtraction isolating a single mining operation's value — including:
-/// - Published 3-operation total (`90`) minus two independently known same-scope operations
-///   (`35` and `25`) recovering `30`;
-/// - Pairwise nested or sequential cell differences `A \ B` of cardinality 1 (`|A \ B| == 1`
-///   where `B ⊂ A`, or `|B \ A| == 1` where `A ⊂ B`);
-/// - Iterative elimination: once an operation becomes known (either externally or via an
-///   earlier difference), subtracting newly known operations from remaining cells until fixed point.
+/// Uses exact `i128` rational Gauss-Jordan elimination (RREF) over each scope's cell-operation
+/// incidence matrix. By linear algebra, an unknown operation `x_k` is linearly recoverable from
+/// the published + candidate cells and `known_single_operations` iff the unique RREF contains a
+/// unit row `e_k` (exactly one non-zero entry). Catches:
+/// - Published 3-operation total (`90`) minus two independently known operations (`35`, `25`);
+/// - Pairwise nested/sequential differences (`{1,2,3}` and `{1,2,3,4}`);
+/// - Non-nested linear combinations (`U={1..7}`, `A={1..4}`, `B={4..7}` => `op4 = A + B - U`);
+/// - Multi-cell rational combinations (`A={1,2,3}`, `B={1,4,5}`, `C={2,3,4,5}` => `op1 = (A+B-C)/2`).
+///
+/// Fails closed with `FQUARRY-REF-252` on recovery, budget overflow (`>128` ops or `>256` cells),
+/// or exact-arithmetic overflow.
 pub fn audit_ca_prc_2207g_differencing(
     corpus_id: &str,
     prior_released_cells: &[OperationAggregateCell],
@@ -520,107 +699,180 @@ pub fn audit_ca_prc_2207g_differencing(
         }
     }
 
-    // 2. Group all prior + candidate cells by `scope_key` and run fixed-point subtraction
-    //    differencing to catch single-operation recovery across complementary/nested/sequential cells.
+    // 2. Group all prior + candidate cells by `scope_key` and run exact rational RREF.
     let mut by_scope: BTreeMap<&str, Vec<&OperationAggregateCell>> = BTreeMap::new();
     for cell in prior_released_cells.iter().chain(candidate_cells.iter()) {
-        by_scope.entry(cell.scope_key.as_str()).or_default().push(cell);
+        by_scope
+            .entry(cell.scope_key.as_str())
+            .or_default()
+            .push(cell);
     }
 
     for (scope, cells) in by_scope {
-        let mut known_ops: BTreeSet<String> = known_single_operations.keys().cloned().collect();
-        // Work on remaining unknown operation sets per cell.
-        let mut reduced: Vec<(String, BTreeSet<String>)> = cells
-            .iter()
-            .map(|c| {
-                let rem: BTreeSet<String> = c
-                    .operation_ids
-                    .iter()
-                    .filter(|op| !known_ops.contains(*op))
-                    .cloned()
-                    .collect();
-                (c.cell_id.clone(), rem)
-            })
-            .collect();
+        let mut unknown_ops_set: BTreeSet<&str> = BTreeSet::new();
+        let mut active_cells: Vec<&OperationAggregateCell> = Vec::new();
+        for cell in &cells {
+            let rem: Vec<&str> = cell
+                .operation_ids
+                .iter()
+                .map(String::as_str)
+                .filter(|op| !known_single_operations.contains_key(*op))
+                .collect();
+            if rem.len() == 1 {
+                return Err(DataContractError::new(
+                    FQUARRY_REF_252,
+                    7,
+                    "G-DATA-CONF",
+                    "ca_prc_2207g_differencing_recovery",
+                    format!(
+                        "CA PRC §2207(g) subtraction/differencing audit in scope `{scope}` cell `{}` isolates single operation `{}`",
+                        cell.cell_id, rem[0]
+                    ),
+                    format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
+                    None,
+                ));
+            }
+            if !rem.is_empty() {
+                unknown_ops_set.extend(rem);
+                active_cells.push(*cell);
+            }
+        }
 
-        loop {
-            let mut progress = false;
-            // (a) Check if any single cell reduces to exactly 1 unknown operation (e.g. 90 - 35 - 25 = 30).
-            for (cell_id, rem) in &reduced {
-                if rem.len() == 1 {
-                    let recovered_op = rem.iter().next().expect("len == 1");
-                    return Err(DataContractError::new(
+        if active_cells.is_empty() || unknown_ops_set.is_empty() {
+            continue;
+        }
+        if unknown_ops_set.len() > MAX_RREF_UNKNOWN_OPS || active_cells.len() > MAX_RREF_CELLS {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "ca_prc_2207g_differencing_budget_exceeded",
+                format!(
+                    "CA PRC §2207(g) differencing audit in scope `{scope}` exceeds exact RREF budget ({} ops > {MAX_RREF_UNKNOWN_OPS} or {} cells > {MAX_RREF_CELLS}); failing closed",
+                    unknown_ops_set.len(),
+                    active_cells.len()
+                ),
+                format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
+                None,
+            ));
+        }
+
+        let unknown_ops: Vec<&str> = unknown_ops_set.into_iter().collect();
+        let col_index: BTreeMap<&str, usize> = unknown_ops
+            .iter()
+            .enumerate()
+            .map(|(i, op)| (*op, i))
+            .collect();
+        let num_cols = unknown_ops.len();
+        let num_rows = active_cells.len();
+
+        let mut matrix: Vec<Vec<Rat>> = Vec::with_capacity(num_rows);
+        for cell in &active_cells {
+            let mut row = vec![Rat::ZERO; num_cols];
+            for op in &cell.operation_ids {
+                if let Some(&col) = col_index.get(op.as_str()) {
+                    row[col] = Rat::ONE;
+                }
+            }
+            matrix.push(row);
+        }
+
+        // Exact Gauss-Jordan elimination to Reduced Row Echelon Form (RREF).
+        let mut pivot_row = 0usize;
+        for col in 0..num_cols {
+            if pivot_row >= num_rows {
+                break;
+            }
+            let Some(found) = (pivot_row..num_rows).find(|&r| !matrix[r][col].is_zero()) else {
+                continue;
+            };
+            matrix.swap(pivot_row, found);
+            let pivot_val = matrix[pivot_row][col];
+            for cell_val in &mut matrix[pivot_row][col..num_cols] {
+                *cell_val = cell_val.checked_div(pivot_val).ok_or_else(|| {
+                    DataContractError::new(
                         FQUARRY_REF_252,
                         7,
                         "G-DATA-CONF",
-                        "ca_prc_2207g_differencing_recovery",
+                        "ca_prc_2207g_rref_overflow",
+                        format!("exact rational RREF overflow in scope `{scope}`; failing closed"),
                         format!(
-                            "CA PRC §2207(g) subtraction/differencing audit in scope `{scope}` cell `{cell_id}` isolates single operation `{recovered_op}`"
+                            "fquarry data license-check --corpus {corpus_id} --check-joint-diff"
                         ),
-                        format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
                         None,
-                    ));
+                    )
+                })?;
+            }
+            for r in 0..num_rows {
+                if r == pivot_row || matrix[r][col].is_zero() {
+                    continue;
+                }
+                let factor = matrix[r][col];
+                for c in col..num_cols {
+                    let prod = factor.checked_mul(matrix[pivot_row][c]).ok_or_else(|| {
+                        DataContractError::new(
+                            FQUARRY_REF_252,
+                            7,
+                            "G-DATA-CONF",
+                            "ca_prc_2207g_rref_overflow",
+                            format!(
+                                "exact rational RREF overflow in scope `{scope}`; failing closed"
+                            ),
+                            format!(
+                                "fquarry data license-check --corpus {corpus_id} --check-joint-diff"
+                            ),
+                            None,
+                        )
+                    })?;
+                    matrix[r][c] = matrix[r][c].checked_sub(prod).ok_or_else(|| {
+                        DataContractError::new(
+                            FQUARRY_REF_252,
+                            7,
+                            "G-DATA-CONF",
+                            "ca_prc_2207g_rref_overflow",
+                            format!(
+                                "exact rational RREF overflow in scope `{scope}`; failing closed"
+                            ),
+                            format!(
+                                "fquarry data license-check --corpus {corpus_id} --check-joint-diff"
+                            ),
+                            None,
+                        )
+                    })?;
                 }
             }
+            pivot_row += 1;
+        }
 
-            // (b) Check pairwise subset differences `B ⊂ A` with `|A \ B| == 1` (nested/complementary releases).
-            let n = reduced.len();
-            let mut newly_discovered = Vec::new();
-            for i in 0..n {
-                for j in 0..n {
-                    if i == j {
-                        continue;
-                    }
-                    let (ref id_a, ref set_a) = reduced[i];
-                    let (ref id_b, ref set_b) = reduced[j];
-                    if !set_b.is_empty() && set_b.is_subset(set_a) {
-                        let diff: Vec<&String> = set_a.difference(set_b).collect();
-                        if diff.len() == 1 {
-                            return Err(DataContractError::new(
-                                FQUARRY_REF_252,
-                                7,
-                                "G-DATA-CONF",
-                                "ca_prc_2207g_complementary_differencing",
-                                format!(
-                                    "CA PRC §2207(g) complementary/nested differencing in scope `{scope}` between `{id_a}` and `{id_b}` isolates single operation `{}`",
-                                    diff[0]
-                                ),
-                                format!(
-                                    "fquarry data license-check --corpus {corpus_id} --check-joint-diff"
-                                ),
-                                None,
-                            ));
-                        }
-                        if diff.len() == 2 && set_b.len() < set_a.len() {
-                            let diff_set: BTreeSet<String> =
-                                diff.into_iter().cloned().collect();
-                            if !reduced.iter().any(|(_, s)| s == &diff_set)
-                                && !newly_discovered.iter().any(|(_, s)| s == &diff_set)
-                                && reduced.len() + newly_discovered.len() < 128
-                            {
-                                newly_discovered.push((format!("{id_a}\\{id_b}"), diff_set));
-                            }
-                        }
+        // Theorem: unit vector `e_k` lies in `rowspace(M)` over Q iff RREF(M) has a weight-1 row at col k.
+        for row in &matrix[..pivot_row] {
+            let mut non_zero_col: Option<usize> = None;
+            let mut count = 0usize;
+            for (c, val) in row.iter().enumerate() {
+                if !val.is_zero() {
+                    non_zero_col = Some(c);
+                    count += 1;
+                    if count > 1 {
+                        break;
                     }
                 }
             }
-            if !newly_discovered.is_empty() {
-                reduced.extend(newly_discovered);
-                progress = true;
+            if count == 1
+                && let Some(c) = non_zero_col
+            {
+                return Err(DataContractError::new(
+                    FQUARRY_REF_252,
+                    7,
+                    "G-DATA-CONF",
+                    "ca_prc_2207g_linear_differencing_recovery",
+                    format!(
+                        "CA PRC §2207(g) exact linear-recovery RREF audit in scope `{scope}` isolates single operation `{}`",
+                        unknown_ops[c]
+                    ),
+                    format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
+                    None,
+                ));
             }
-            // Re-reduce against any known ops.
-            for (_, rem) in &mut reduced {
-                let before = rem.len();
-                rem.retain(|op| !known_ops.contains(op));
-                if rem.len() < before {
-                    progress = true;
-                }
-            }
-            if !progress {
-                break;
-            }
-            // Keep known_ops untouched unless a single op was isolated (which already returned Err above).
-            let _ = &mut known_ops;
         }
     }
 

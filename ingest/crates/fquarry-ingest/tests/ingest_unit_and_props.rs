@@ -16,8 +16,8 @@ use fquarry_ingest::quarantine::{
     check_no_suppression_margin_reconstruction, quarantine_bytes,
 };
 use fquarry_ingest::{
-    FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_259, FQUARRY_REF_260, FQUARRY_REF_261,
-    FQUARRY_REF_265, FQUARRY_REF_267, FQUARRY_REF_270, sha256_wire_digest,
+    FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_259, FQUARRY_REF_260,
+    FQUARRY_REF_261, FQUARRY_REF_265, FQUARRY_REF_267, FQUARRY_REF_270, sha256_wire_digest,
 };
 use fquarry_mirror::{
     AdmittedSnapshot, Digest as MirrorDigest, ExecutionPrincipal, MirrorCas, MirrorConfig,
@@ -32,6 +32,7 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 
 const DIALECTS_TOML: &str = include_str!("../../../../registries/dialects.toml");
+const SOURCES_TOML: &str = include_str!("../../../../registries/sources.toml");
 
 fn digest_of(label: &str) -> WireDigest {
     sha256_wire_digest(label.as_bytes())
@@ -66,19 +67,39 @@ fn golden_dialects_toml_strict_decode_and_unregistered_refusal() {
     let (_, d2) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
     assert_eq!(d1, d2);
     assert!(reg.dialects.len() >= 15);
-    assert!(reg.require_dialect("msha_pipe_zip_v1", "msha.mines").is_ok());
-    assert!(reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").is_ok());
+    assert!(
+        reg.require_dialect("msha_pipe_zip_v1", "msha.mines")
+            .is_ok()
+    );
+    assert!(
+        reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
+            .is_ok()
+    );
     assert!(reg.require_dialect("va_dmm_xls_biff8_v1", "va.dmm").is_ok());
     assert!(reg.require_dialect("ok_dom_pdf_v1", "ok.dom").is_ok());
-    assert!(reg.require_dialect("scdot_qpl2_pdf_v1", "sc.scdot_qpl2").is_ok());
-    assert!(reg.require_dialect("iowa_dot_t203_html_v1", "ia.dot_t203").is_ok());
-    assert!(reg.require_dialect("atri_costs_pdf_v1", "atri.costs").is_ok());
+    assert!(
+        reg.require_dialect("scdot_qpl2_pdf_v1", "sc.scdot_qpl2")
+            .is_ok()
+    );
+    assert!(
+        reg.require_dialect("iowa_dot_t203_html_v1", "ia.dot_t203")
+            .is_ok()
+    );
+    assert!(
+        reg.require_dialect("atri_costs_pdf_v1", "atri.costs")
+            .is_ok()
+    );
 
     // Unregistered dialect refuses FQUARRY-REF-260 (exit 3).
-    let err = reg.require_dialect("unknown_csv_v99", "msha.mines").unwrap_err();
+    let err = reg
+        .require_dialect("unknown_csv_v99", "msha.mines")
+        .unwrap_err();
     assert_eq!(err.code, FQUARRY_REF_260);
     assert_eq!(err.exit_code, 3);
-    assert!(err.fix_cmd.contains("fquarry data dialect list --source msha.mines"));
+    assert!(
+        err.fix_cmd
+            .contains("fquarry data dialect list --source msha.mines")
+    );
 
     // Substring "total" subtotal rule is rejected at dialect decode time (ADR-DATA-05).
     let bad_subtotal = DIALECTS_TOML.replace(
@@ -93,7 +114,9 @@ fn golden_dialects_toml_strict_decode_and_unregistered_refusal() {
 #[test]
 fn msha_latin1_pipe_crlf_with_header_divergence_e725() {
     let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
-    let dialect = reg.require_dialect("msha_pipe_zip_v1", "msha.mines").unwrap();
+    let dialect = reg
+        .require_dialect("msha_pipe_zip_v1", "msha.mines")
+        .unwrap();
 
     // Latin-1 encoded payload (0xE9 = 'é') with CRLF and a header that diverges from the
     // published definition file (E725).
@@ -128,7 +151,9 @@ fn pa_va_ok_known_answer_fixtures_and_one_row_drop_control() {
     // 1. PA DEP 2025: preserves "Total Recycling Corp", flags Gettysburg duplicate candidates
     //    (193,414 st / 9,761 h) unadjudicated, preserves both 103,947,203 (county worksheet)
     //    and 103,945,203 (statewide summary) with 2,000-source-ton delta!
-    let pa_dialect = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
+    let pa_dialect = reg
+        .require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
+        .unwrap();
     let pa_csv = "\
 ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINE_NAME,COUNTY,MINERAL,PRODUCTION_TONS,HOURS\n\
 PERMIT,PA-001,Total Recycling Corp,Fullerton Slag Bank,Lehigh,Slag,425000,14200\n\
@@ -196,11 +221,15 @@ STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n";
     assert_eq!(drop_err.exit_code, 8);
 
     // 2. VA DMM 2025 BIFF8 OLE2: 422 permit rows summing strictly to 68,927,119 source tons (E913).
-    let va_dialect = reg.require_dialect("va_dmm_xls_biff8_v1", "va.dmm").unwrap();
+    let va_dialect = reg
+        .require_dialect("va_dmm_xls_biff8_v1", "va.dmm")
+        .unwrap();
     let mut va_tsv = String::from("PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\n");
     // 421 permits of 163,000 + 1 permit of 304,119 = 68,623,000 + 304,119 = 68,927,119.
     for i in 1..=421 {
-        va_tsv.push_str(&format!("VA-{i:04}\tOperator {i}\tCrushed Stone\t163000\r\n"));
+        va_tsv.push_str(&format!(
+            "VA-{i:04}\tOperator {i}\tCrushed Stone\t163000\r\n"
+        ));
     }
     va_tsv.push_str("VA-0422\tOperator 422\tCrushed Stone\t304119\r\n");
     let mut ole2_blob = Vec::new();
@@ -334,7 +363,8 @@ TX-991,Wise,Margaret Henderson,104 Elm St,Tract leased from Margaret Henderson e
     let usgs = reg
         .require_dialect("usgs_agg_ts_xlsx_v1", "usgs.agg_ts")
         .unwrap();
-    let usgs_honest = "STATE,END_USE,TONS\nAK,Crushed Stone,W\nYT,Sand,x\nTX,Crushed Stone,150000\n";
+    let usgs_honest =
+        "STATE,END_USE,TONS\nAK,Crushed Stone,W\nYT,Sand,x\nTX,Crushed Stone,150000\n";
     let u_out = quarantine_bytes(
         "usgs.agg_ts",
         usgs,
@@ -565,8 +595,14 @@ fn ka_agg_33_all_seven_lineage_dispositions_and_unknown_quarterly_ancestry() {
         "state.y_total",
         Some("g-y"),
         vec![
-            ("state.x_observed", LineageRoleWire::ExactArithmeticDependency),
-            ("state.z_residual", LineageRoleWire::ExactArithmeticDependency),
+            (
+                "state.x_observed",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
+            (
+                "state.z_residual",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
         ],
         true,
     );
@@ -830,8 +866,11 @@ fn mvc0_corpus_compile_audit_and_synthetic_partition() {
         ArtifactOriginWire::OracleLaneTransferred,
     ] {
         let mut m = manifest.clone();
-        m.sources
-            .push(non_real_source_ref("analog.limestone.01", bad_origin, digest_of("x")));
+        m.sources.push(non_real_source_ref(
+            "analog.limestone.01",
+            bad_origin,
+            digest_of("x"),
+        ));
         let err = enforce_real_gate_partition(&m, true).unwrap_err();
         assert_eq!(err.code, FQUARRY_REF_259);
         assert_eq!(err.exit_code, 8);
@@ -1034,7 +1073,9 @@ proptest! {
 #[test]
 fn ten_thousand_row_quarantine_conservation_stress() {
     let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
-    let pa = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
+    let pa = reg
+        .require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
+        .unwrap();
     let mut csv = String::with_capacity(600_000);
     csv.push_str("ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINERAL,PRODUCTION_TONS,HOURS\n");
     let mut uniq_names = BTreeSet::new();
@@ -1064,8 +1105,14 @@ fn fresh_eyes_pass2_witnessed_residual_blocks_shared_ancestor_and_cas_rejects_tr
         "state.y_total",
         Some("g-y"),
         vec![
-            ("state.x_observed", LineageRoleWire::ExactArithmeticDependency),
-            ("state.z_residual", LineageRoleWire::ExactArithmeticDependency),
+            (
+                "state.x_observed",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
+            (
+                "state.z_residual",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
         ],
         true,
     );
@@ -1130,7 +1177,9 @@ fn fresh_eyes_pass2_witnessed_residual_blocks_shared_ancestor_and_cas_rejects_tr
 
     // 3. Quarantine rejects "0.00" zero-coerced suppression (FQUARRY-REF-254, exit 3).
     let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
-    let pa = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
+    let pa = reg
+        .require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
+        .unwrap();
     let csv = "ROW_KIND,PERMIT_ID,DISCLOSURE_CODE,PRODUCTION_TONS\nPERMIT,P-1,W,0.00\n";
     let supp_err = quarantine_bytes(
         "pa.dep_im",
@@ -1141,4 +1190,478 @@ fn fresh_eyes_pass2_witnessed_residual_blocks_shared_ancestor_and_cas_rejects_tr
     .unwrap_err();
     assert_eq!(supp_err.code, FQUARRY_REF_254);
     assert_eq!(supp_err.exit_code, 3);
+}
+
+#[test]
+fn planted_negatives_defect6_cross_registry_sources_dialects_join() {
+    let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    let doc: toml::Value = toml::from_str(SOURCES_TOML).unwrap();
+    let sources = doc["sources"].as_array().expect("sources array");
+    let mut checked = 0usize;
+    for row in sources {
+        let tier = row["licence"]["tier"].as_str().unwrap();
+        if tier == "T4Banned" {
+            continue;
+        }
+        let sid = row["source_id"].as_str().unwrap();
+        let did = row["dialect_id"].as_str().unwrap();
+        reg.require_dialect(did, sid)
+            .unwrap_or_else(|e| panic!("non-banned source `{sid}` dialect `{did}` failed: {e}"));
+        checked += 1;
+    }
+    assert_eq!(
+        checked, 42,
+        "all 42 non-banned sources.toml rows must resolve in dialects.toml"
+    );
+
+    // Planted mismatch catches stale dialect_id (`FQUARRY-REF-260`, exit 3).
+    let err = reg
+        .require_dialect("bls_api_json_v1", "bls.ppi")
+        .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_260);
+    assert_eq!(err.exit_code, 3);
+}
+
+#[test]
+fn planted_negatives_defect7_ole2_default_pii_malformed_row_and_sha256_parity() {
+    let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+
+    // 7(a) Raw 512-byte OLE2 `.xls` file lacking BIFF8TBL framing MUST refuse FQUARRY-REF-261 (exit 8).
+    let va = reg
+        .require_dialect("va_dmm_xls_biff8_v1", "va.dmm")
+        .unwrap();
+    let mut raw_ole2 = vec![0u8; 512];
+    raw_ole2[..8].copy_from_slice(&OLE2_BIFF8_MAGIC);
+    let err_raw =
+        quarantine_bytes("va.dmm", va, &raw_ole2, &QuarantineOptions::default()).unwrap_err();
+    assert_eq!(err_raw.code, FQUARRY_REF_261);
+    assert_eq!(err_raw.exit_code, 8);
+
+    // Zero-length BIFF8TBL stream also refuses FQUARRY-REF-261.
+    let mut zero_biff = Vec::new();
+    zero_biff.extend_from_slice(&OLE2_BIFF8_MAGIC);
+    zero_biff.extend_from_slice(b"BIFF8TBL");
+    zero_biff.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(
+        quarantine_bytes("va.dmm", va, &zero_biff, &QuarantineOptions::default())
+            .unwrap_err()
+            .code,
+        FQUARRY_REF_261
+    );
+
+    // 7(b) PII residual scan runs BY DEFAULT on PII-bearing dialects even with `enforce_pii_residual_scan: false`.
+    let fmcsa = reg
+        .require_dialect("fmcsa_census_csv_v1", "fmcsa.census")
+        .unwrap();
+    let fmcsa_leak = "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n101,Call 555-867-5309,555-867-5309\n";
+    let err_pii = quarantine_bytes(
+        "fmcsa.census",
+        fmcsa,
+        fmcsa_leak.as_bytes(),
+        &QuarantineOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(err_pii.code, FQUARRY_REF_265);
+    assert_eq!(err_pii.exit_code, 7);
+
+    // 7(c) Malformed row on a PII-bearing dialect:
+    //  - If it carries direct contact PII (phone/email/SSN) OR a dropped-column PII token -> refuses FQUARRY-REF-265 (exit 7).
+    //  - If it carries NO PII -> conserves row count via `rows_quarantined`, NEVER emits `_raw_line` verbatim
+    //    (redacted structural digest in `_redacted_malformed_row` instead).
+    let fmcsa_malformed = "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n101,Bad,Row,With,555-867-5309,Extra\n";
+    let err_mal = quarantine_bytes(
+        "fmcsa.census",
+        fmcsa,
+        fmcsa_malformed.as_bytes(),
+        &QuarantineOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(err_mal.code, FQUARRY_REF_265);
+    assert_eq!(err_mal.exit_code, 7);
+
+    let fmcsa_malformed_dropped_tok = "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n101,Clean Co,ZZQPHONE999\n102,Bad,Row,ZZQPHONE999,Extra\n";
+    let err_mal_tok = quarantine_bytes(
+        "fmcsa.census",
+        fmcsa,
+        fmcsa_malformed_dropped_tok.as_bytes(),
+        &QuarantineOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(err_mal_tok.code, FQUARRY_REF_265);
+    assert_eq!(err_mal_tok.exit_code, 7);
+
+    let fmcsa_malformed_clean = "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n101,NO_CONTACT_MALFORMED\n";
+    let ok_mal = quarantine_bytes(
+        "fmcsa.census",
+        fmcsa,
+        fmcsa_malformed_clean.as_bytes(),
+        &QuarantineOptions::default(),
+    )
+    .expect("non-PII malformed row must conserve rows with redacted output");
+    assert!(ok_mal.report.conserves_rows());
+    assert_eq!(ok_mal.report.rows_quarantined, 1);
+    assert_eq!(ok_mal.report.pii_tokens_detected, 0);
+    assert!(
+        !ok_mal.quarantined_rows[0].cells.contains_key("_raw_line"),
+        "PII-bearing dialect must NEVER emit unstripped _raw_line"
+    );
+    assert!(
+        ok_mal.quarantined_rows[0]
+            .cells
+            .contains_key("_redacted_malformed_row"),
+        "PII-bearing dialect must emit redacted structural placeholder for non-PII malformed row"
+    );
+
+    // 7(d) Cross-closure SHA-256 parity: `fquarry_wire::corpus::sha256_wire_digest` == `sha2::Sha256`.
+    for (label, input, nist_expected) in [
+        (
+            "empty",
+            b"".as_slice(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+        ),
+        (
+            "abc",
+            b"abc".as_slice(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+        ),
+        (
+            "nist448",
+            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".as_slice(),
+            Some("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"),
+        ),
+        ("long", &[0x61u8; 200], None),
+    ] {
+        let w = fquarry_wire::corpus::sha256_wire_digest(input);
+        let s = sha256_wire_digest(input);
+        assert_eq!(w, s, "wire vs sha2 mismatch on {label}");
+        if let Some(exp) = nist_expected {
+            assert_eq!(w.as_str(), exp, "NIST vector mismatch on {label}");
+        }
+    }
+}
+
+#[test]
+fn planted_negatives_defect8_witnessed_residual_2hop_roles_and_corpus_audit_holes() {
+    // 8(a) Dummy unrelated `Z` node (not an ExactArithmeticDependency target of `total_node`) -> REF-270!
+    let mut y_dummy = node(
+        "state.y_total",
+        Some("g-y"),
+        vec![(
+            "state.x_observed",
+            LineageRoleWire::ExactArithmeticDependency,
+        )],
+        true,
+    );
+    y_dummy.residual_witness = Some(ResidualWitnessWire {
+        witness_id: "wit-dummy-z".into(),
+        observed_component_node: "state.x_observed".into(),
+        independent_residual_node: "state.unrelated_dummy_z".into(),
+        total_node: "state.y_total".into(),
+        subtraction_witness_digest: digest_of("sub"),
+        residual_independence_digest: digest_of("indep"),
+    });
+    let g_dummy = vec![
+        node("state.x_observed", Some("g-x"), vec![], true),
+        node("state.unrelated_dummy_z", Some("g-z"), vec![], true),
+        y_dummy,
+    ];
+    let err_dummy = prove_lineage_split(
+        "dummy-z",
+        &g_dummy,
+        &["state.x_observed".into()],
+        &["state.y_total".into()],
+        &SplitEvaluationPurpose::WitnessedResidual {
+            witness_id: "wit-dummy-z".into(),
+            x_observed: 900,
+            z_actual: 100,
+            z_hat: 80,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_dummy.code, FQUARRY_REF_270);
+    assert_eq!(err_dummy.reason, "missing_residual_decomposition_edges");
+
+    // 8(b) `Z` sharing a `measurement_group` / `SharedMeasurementError` with `cal_set` -> REF-270!
+    let mut y_tainted_z = node(
+        "state.y_total",
+        Some("g-y"),
+        vec![
+            (
+                "state.x_observed",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
+            (
+                "state.z_residual",
+                LineageRoleWire::ExactArithmeticDependency,
+            ),
+        ],
+        true,
+    );
+    y_tainted_z.residual_witness = Some(ResidualWitnessWire {
+        witness_id: "wit-z-err".into(),
+        observed_component_node: "state.x_observed".into(),
+        independent_residual_node: "state.z_residual".into(),
+        total_node: "state.y_total".into(),
+        subtraction_witness_digest: digest_of("sub"),
+        residual_independence_digest: digest_of("indep"),
+    });
+    let g_z_err = vec![
+        node("state.x_observed", Some("shared-scale"), vec![], true),
+        node(
+            "state.z_residual",
+            Some("shared-scale"),
+            vec![("state.x_observed", LineageRoleWire::SharedMeasurementError)],
+            true,
+        ),
+        y_tainted_z.clone(),
+    ];
+    let err_z = prove_lineage_split(
+        "z-shared-err",
+        &g_z_err,
+        &["state.x_observed".into()],
+        &["state.y_total".into()],
+        &SplitEvaluationPurpose::WitnessedResidual {
+            witness_id: "wit-z-err".into(),
+            x_observed: 900,
+            z_actual: 100,
+            z_hat: 80,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_z.code, FQUARRY_REF_270);
+
+    // 8(c) Zero witness digest -> REF-270; distinct witness digests yield distinct proof_digest!
+    let mut y_zero = y_tainted_z.clone();
+    y_zero
+        .residual_witness
+        .as_mut()
+        .unwrap()
+        .subtraction_witness_digest = WireDigest::parse_hex(&"0".repeat(64)).unwrap();
+    let g_zero = vec![
+        node("state.x_observed", Some("g-x"), vec![], true),
+        node("state.z_residual", Some("g-z"), vec![], true),
+        y_zero,
+    ];
+    assert_eq!(
+        prove_lineage_split(
+            "zero-wit",
+            &g_zero,
+            &["state.x_observed".into()],
+            &["state.y_total".into()],
+            &SplitEvaluationPurpose::WitnessedResidual {
+                witness_id: "wit-z-err".into(),
+                x_observed: 900,
+                z_actual: 100,
+                z_hat: 80,
+            },
+        )
+        .unwrap_err()
+        .code,
+        FQUARRY_REF_270
+    );
+
+    let g_wit_a = vec![
+        node("state.x_observed", Some("g-x"), vec![], true),
+        node("state.z_residual", Some("g-z"), vec![], true),
+        y_tainted_z.clone(),
+    ];
+    let mut y_wit_b = y_tainted_z;
+    y_wit_b
+        .residual_witness
+        .as_mut()
+        .unwrap()
+        .subtraction_witness_digest = digest_of("sub-different");
+    let g_wit_b = vec![
+        node("state.x_observed", Some("g-x"), vec![], true),
+        node("state.z_residual", Some("g-z"), vec![], true),
+        y_wit_b,
+    ];
+    let p_a = prove_lineage_split(
+        "wit-bind",
+        &g_wit_a,
+        &["state.x_observed".into()],
+        &["state.y_total".into()],
+        &SplitEvaluationPurpose::WitnessedResidual {
+            witness_id: "wit-z-err".into(),
+            x_observed: 900,
+            z_actual: 100,
+            z_hat: 80,
+        },
+    )
+    .unwrap();
+    let p_b = prove_lineage_split(
+        "wit-bind",
+        &g_wit_b,
+        &["state.x_observed".into()],
+        &["state.y_total".into()],
+        &SplitEvaluationPurpose::WitnessedResidual {
+            witness_id: "wit-z-err".into(),
+            x_observed: 900,
+            z_actual: 100,
+            z_hat: 80,
+        },
+    )
+    .unwrap();
+    assert_ne!(p_a.proof_digest, p_b.proof_digest);
+
+    // 8(d) 2-hop derived-node wrap (`A -> A0`, `B -> B0` with `measurement_group: None` on `A, B`)
+    //      MUST STILL catch SharedSamplingUnit, SharedMeasurementError, CommonPhysicalDriver, and
+    //      ancestor measurement_group overlap!
+    for role in [
+        LineageRoleWire::SharedSamplingUnit,
+        LineageRoleWire::SharedMeasurementError,
+        LineageRoleWire::CommonPhysicalDriver,
+    ] {
+        let g_2hop = vec![
+            node("a0", Some("g-a0"), vec![("b0", role)], true),
+            node("b0", Some("g-b0"), vec![], true),
+            node(
+                "derived_a",
+                None,
+                vec![("a0", LineageRoleWire::ExactArithmeticDependency)],
+                true,
+            ),
+            node(
+                "derived_b",
+                None,
+                vec![("b0", LineageRoleWire::ExactArithmeticDependency)],
+                true,
+            ),
+        ];
+        let err = prove_lineage_split(
+            "2hop-role",
+            &g_2hop,
+            &["derived_a".into()],
+            &["derived_b".into()],
+            &SplitEvaluationPurpose::IndependentPhysicalValidation,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, FQUARRY_REF_270, "2-hop {role:?} must refuse");
+    }
+
+    // 2-hop shared ancestor measurement_group (no cross-edge at all) -> REF-270!
+    let g_anc_group = vec![
+        node("a0", Some("site-gettysburg"), vec![], true),
+        node("b0", Some("site-gettysburg"), vec![], true),
+        node(
+            "derived_a",
+            None,
+            vec![("a0", LineageRoleWire::ExactArithmeticDependency)],
+            true,
+        ),
+        node(
+            "derived_b",
+            None,
+            vec![("b0", LineageRoleWire::ExactArithmeticDependency)],
+            true,
+        ),
+    ];
+    assert_eq!(
+        prove_lineage_split(
+            "2hop-group",
+            &g_anc_group,
+            &["derived_a".into()],
+            &["derived_b".into()],
+            &SplitEvaluationPurpose::IndependentPhysicalValidation,
+        )
+        .unwrap_err()
+        .code,
+        FQUARRY_REF_270
+    );
+
+    // 8(e) Corpus compile/audit MUST reject T4Banned `licence_tier`, empty `sources`, and `lineage_proof: None`!
+    let g_clean = vec![
+        node("va.dmm:2025", Some("g-va"), vec![], true),
+        node("pa.dep_im:2025", Some("g-pa"), vec![], true),
+    ];
+    let err_empty = compile_corpus_manifest(CorpusCompileInput {
+        corpus_id: "empty-corpus".into(),
+        tier: CorpusTier::Mvc0,
+        synthetic: false,
+        real_only: true,
+        sources: vec![],
+        licence_manifest_sha256: digest_of("s"),
+        grants_digest: digest_of("g"),
+        notice_bundle_sha256: digest_of("n"),
+        predicate_set_digest: digest_of("p"),
+        calibration_nodes: vec!["va.dmm:2025".into()],
+        holdout_nodes: vec!["pa.dep_im:2025".into()],
+        lineage_graph: g_clean.clone(),
+        evaluation_purpose: SplitEvaluationPurpose::IndependentPhysicalValidation,
+        compiled_geo_digests: vec![],
+    })
+    .unwrap_err();
+    assert_eq!(err_empty.code, FQUARRY_REF_259);
+
+    let mut banned_src = non_real_source_ref(
+        "osm.landuse_quarry",
+        ArtifactOriginWire::RealPublicCapture,
+        digest_of("osm"),
+    );
+    banned_src.licence_tier = "T4Banned".into();
+    let err_banned = compile_corpus_manifest(CorpusCompileInput {
+        corpus_id: "t4-corpus".into(),
+        tier: CorpusTier::Mvc0,
+        synthetic: false,
+        real_only: true,
+        sources: vec![banned_src],
+        licence_manifest_sha256: digest_of("s"),
+        grants_digest: digest_of("g"),
+        notice_bundle_sha256: digest_of("n"),
+        predicate_set_digest: digest_of("p"),
+        calibration_nodes: vec!["va.dmm:2025".into()],
+        holdout_nodes: vec!["pa.dep_im:2025".into()],
+        lineage_graph: g_clean.clone(),
+        evaluation_purpose: SplitEvaluationPurpose::IndependentPhysicalValidation,
+        compiled_geo_digests: vec![],
+    })
+    .unwrap_err();
+    assert_eq!(err_banned.code, FQUARRY_REF_251);
+    assert_eq!(err_banned.exit_code, 7);
+
+    // Stripping `lineage_proof: None` and re-hashing manifest MUST fail audit under `require_noncircular: true`!
+    let ok_src = non_real_source_ref(
+        "va.dmm",
+        ArtifactOriginWire::RealPublicCapture,
+        digest_of("va"),
+    );
+    let (mut manifest, _) = compile_corpus_manifest(CorpusCompileInput {
+        corpus_id: "mvc-0".into(),
+        tier: CorpusTier::Mvc0,
+        synthetic: false,
+        real_only: true,
+        sources: vec![ok_src],
+        licence_manifest_sha256: digest_of("s"),
+        grants_digest: digest_of("g"),
+        notice_bundle_sha256: digest_of("n"),
+        predicate_set_digest: digest_of("p"),
+        calibration_nodes: vec!["va.dmm:2025".into()],
+        holdout_nodes: vec!["pa.dep_im:2025".into()],
+        lineage_graph: g_clean,
+        evaluation_purpose: SplitEvaluationPurpose::IndependentPhysicalValidation,
+        compiled_geo_digests: vec![],
+    })
+    .unwrap();
+    // Verify cross-closure `compute_independent_lineage_proof_sha256` matches bit-for-bit!
+    assert_eq!(
+        manifest.lineage_proof.as_ref().unwrap(),
+        &fquarry_wire::corpus::compute_independent_lineage_proof_sha256(
+            "mvc-0",
+            &["va.dmm:2025"],
+            &["pa.dep_im:2025"],
+        )
+        .unwrap()
+    );
+    manifest.lineage_proof = None;
+    manifest.manifest_sha256 = manifest.compute_manifest_digest().unwrap();
+    let err_no_proof = audit_corpus_manifest(
+        &manifest,
+        true,
+        true,
+        true,
+        &SplitEvaluationPurpose::IndependentPhysicalValidation,
+    )
+    .unwrap_err();
+    assert_eq!(err_no_proof.code, FQUARRY_REF_270);
+    assert_eq!(err_no_proof.reason, "missing_lineage_proof");
 }

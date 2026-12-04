@@ -325,3 +325,190 @@ pii_drop_columns = []
 suppression_tokens = ["NA"]
 untrusted_text_columns = ["COST_CATEGORY", "EDITION"]
 notes = "MVC-0 non-Week-1 T3 facts-only source: ATRI Operational Costs of Trucking factual summary metrics only."
+
+[[dialects]]
+dialect_id = "ntad_arcgis_json_v1"
+source_ids = ["dot.ntad"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "arcgis_json_or_csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "national_transport_network_feature"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["RROWNER1", "SUBDIV", "STATEAB"]
+notes = "USDOT BTS NTAD North American Rail Network lines and network features (T1PublicDomain, E805-E806)."
+
+[[dialects]]
+dialect_id = "usace_docks_arcgis_json_v1"
+source_ids = ["usace.water"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "arcgis_json_or_csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "navigable_waterway_dock_feature"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["NAV_UNIT_NAME", "OPERATOR", "WATERWAY"]
+notes = "USACE NDC Docks ArcGIS layer (T1PublicDomain, partial coverage annotated, E803-E804/E807)."
+
+[[dialects]]
+dialect_id = "faf_html_v1"
+source_ids = ["dot.faf5_6"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "html_or_csv_table"
+header_divergence_allowed = false
+unit_native = "st"
+mass_price_basis = "faf_regional_freight_short_tons"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA", "--"]
+untrusted_text_columns = ["DMS_ORIG", "DMS_DEST", "SCTG2"]
+notes = "FHWA/BTS/ORNL Freight Analysis Framework (FAF5/6) OD freight flow tables (T1PublicDomain, E795-E796)."
+
+[[dialects]]
+dialect_id = "ca_dmr_arcgis_json_v1"
+source_ids = ["ca.dmr_mines"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "arcgis_json_or_csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "smara_mine_registry_feature"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["W", "D"]
+untrusted_text_columns = ["MINE_NAME", "OPERATOR_NAME", "LEAD_AGENCY", "COUNTY"]
+notes = "CA DOC DMR SMARA All Mines (T2OpenAttribution CC-BY-4.0, CaPrc2207g >=3-operation floor + RREF differencing, E881)."
+
+[[dialects]]
+dialect_id = "overture_places_parquet_v1"
+source_ids = ["overture.places"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "parquet_or_csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "open_poi_feature"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["PRIMARY_NAME", "CATEGORY", "REGION"]
+notes = "Overture Maps Places theme ONLY (T2OpenAttribution CDLA-Permissive-2.0 + per-record Apache-2.0/CC0 notices; ODbL themes remain T4Banned, E770)."
+
+[[dialects]]
+dialect_id = "on_mnr_arcgis_json_v1"
+source_ids = ["on.mnr_ara"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "arcgis_json_or_csv"
+header_divergence_allowed = false
+unit_native = "count"
+mass_price_basis = "ontario_ara_site_feature"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["SITE_NAME", "MUNICIPALITY", "LICENCE_TYPE"]
+notes = "Ontario MNR Aggregate Resources Inventory (T2OpenAttribution OGL-Ontario, E843-E845)."
+
+[[dialects]]
+dialect_id = "ca_npri_html_v1"
+source_ids = ["ca.npri"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "html_or_csv_table"
+header_divergence_allowed = false
+unit_native = "mt"
+mass_price_basis = "eccc_npri_reported_metric_tonnes"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["x", "NA"]
+untrusted_text_columns = ["FACILITY_NAME", "COMPANY_NAME", "PROVINCE"]
+notes = "ECCC National Pollutant Release Inventory (T2OpenAttribution OGL-Canada-2.0, E833-E834/E838)."
+
+[[dialects]]
+dialect_id = "pedp_ejscreen_html_v1"
+source_ids = ["epa.ejscreen_pedp"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "html_or_csv_table"
+header_divergence_allowed = false
+unit_native = "index"
+mass_price_basis = "ejscreen_archived_demographic_index"
+crs = "EPSG:4326"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["NA"]
+untrusted_text_columns = ["STATE_NAME", "TRACT_ID"]
+notes = "PEDP Archived 2024 EPA EJScreen mirror (T3IsolatedOrFactsOnly ArchivedSubstitute, E767)."
+
+[[dialects]]
+dialect_id = "ca_cgs_ms52_pdf_v1"
+source_ids = ["ca.cgs"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "st"
+mass_price_basis = "cgs_aggregate_sustainability_short_tons"
+crs = "none"
+subtotal_rule = "structural_summary_section"
+pii_drop_columns = []
+suppression_tokens = ["W", "D"]
+untrusted_text_columns = ["STUDY_AREA", "REGION"]
+notes = "CA CGS Map Sheet 52 2026 Supplement (T3IsolatedOrFactsOnly max_verbatim_bytes=128, facts/citations only, E884-E887)."
+
+[[dialects]]
+dialect_id = "on_toarc_pdf_v1"
+source_ids = ["on.toarc"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "mt"
+mass_price_basis = "toarc_municipal_metric_tonnes"
+crs = "none"
+subtotal_rule = "structural_summary_section"
+pii_drop_columns = []
+suppression_tokens = ["x", "D", "*"]
+untrusted_text_columns = ["MUNICIPALITY", "COUNTY_REGION"]
+notes = "TOARC Annual Production Statistics (T3IsolatedOrFactsOnly max_verbatim_bytes=128, ToarcMunicipal >=3 clients & >=2 reporting, E846-E849)."
+
+[[dialects]]
+dialect_id = "bc_potential_pdf_v1"
+source_ids = ["bc.potential"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "mt"
+mass_price_basis = "bcgs_aggregate_potential_metric_tonnes"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["x", "NA"]
+untrusted_text_columns = ["MAP_AREA", "PUBLICATION_REF"]
+notes = "BC Geological Survey aggregate potential reports (T3IsolatedOrFactsOnly max_verbatim_bytes=128, facts only, E852)."

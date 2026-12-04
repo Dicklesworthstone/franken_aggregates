@@ -92,11 +92,7 @@ impl DataContractError {
         {
             return robot_docs_next_action(rc);
         }
-        let argv: Vec<String> = self
-            .fix_cmd
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let argv: Vec<String> = self.fix_cmd.split_whitespace().map(str::to_owned).collect();
         if argv.len() >= 2 && argv[0] == "fquarry" {
             fquarry_wire::envelope::NextAction {
                 argv,
@@ -334,6 +330,43 @@ impl ConfidentialityPredicateSet {
             .insert(predicate);
     }
 
+    /// Complete predicate conjunction covering both `artifact_summary` and every entry of
+    /// `scoped_predicates` (`ADR-DATA-03`, `ADJ-E1-17`).
+    ///
+    /// Guards iterate over `all_predicates()` so a deserialized or manually constructed
+    /// `ConfidentialityPredicateSet` can never hide a predicate inside `scoped_predicates`.
+    pub fn all_predicates(&self) -> BTreeSet<ConfidentialityPredicate> {
+        let mut all = self.artifact_summary.clone();
+        for preds in self.scoped_predicates.values() {
+            all.extend(preds.iter().cloned());
+        }
+        all
+    }
+
+    /// Enforce the structural invariant `scoped_predicates ⊆ artifact_summary` (`ADR-DATA-03`).
+    pub fn validate(&self) -> Result<(), DataContractError> {
+        for (locator, preds) in &self.scoped_predicates {
+            for pred in preds {
+                if !self.artifact_summary.contains(pred) {
+                    return Err(DataContractError::new(
+                        FQUARRY_REF_252,
+                        7,
+                        "G-DATA-CONF",
+                        "scoped_predicate_missing_from_summary",
+                        format!(
+                            "ConfidentialityPredicateSet scoped locator `{}` carries predicate `{:?}` absent from artifact_summary",
+                            locator.as_str(),
+                            pred.kind
+                        ),
+                        "fquarry data license-check --corpus mvc-0 --check-joint-diff",
+                        None,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Order-invariant commutative, associative, idempotent set union (`INV-DATA-1`, `ADJ-E1-17`).
     pub fn join(&self, other: &Self) -> Self {
         let mut artifact_summary = self.artifact_summary.clone();
@@ -389,6 +422,7 @@ impl ConfidentialityPredicateSet {
 
         let mut narrowed = target.clone();
         narrowed.revision_witness = revision_witness;
+        narrowed.validate()?;
         Ok(narrowed)
     }
 
@@ -440,6 +474,15 @@ pub struct SourceGrantRef {
     pub terms_sha256: String,
 }
 
+/// Returns `true` iff `s` is a canonical 64-character lowercase hexadecimal digest
+/// that is NOT the all-zero placeholder digest (`ADR-DATA-01`).
+pub fn is_valid_non_zero_64_hex(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && s.bytes().any(|b| b != b'0')
+}
+
 impl SourceGrantRef {
     pub fn covers(
         &self,
@@ -449,7 +492,10 @@ impl SourceGrantRef {
         recipient: &str,
         access_time: PosixNanos,
     ) -> bool {
-        self.source_id == source_id
+        !self.grant_id.trim().is_empty()
+            && is_valid_non_zero_64_hex(&self.terms_sha256)
+            && self.valid_start_ns < self.valid_end_ns
+            && self.source_id == source_id
             && self.artifact_class == artifact_class
             && self.purpose == purpose
             && self.recipient == recipient
@@ -458,11 +504,16 @@ impl SourceGrantRef {
     }
 }
 
-/// Monotone union of licence tiers, per-record notices, and source grants (`INV-DATA-1`).
+/// Monotone union of licence tiers, `T3` isolation boundaries and verbatim byte caps,
+/// per-record notices, and source grants (`INV-DATA-1`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LicenceSet {
     pub tiers: BTreeSet<LicenceTierKey>,
+    #[serde(default)]
+    pub t3_boundaries: BTreeSet<IsolationBoundary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_t3_max_verbatim_bytes: Option<usize>,
     pub notices: Vec<NoticeEntry>,
     pub grants: BTreeSet<SourceGrantRef>,
 }
@@ -482,9 +533,8 @@ impl LicenceSet {
         clean_alternative: Option<String>,
     ) -> Result<Self, DataContractError> {
         if let LicenceTier::T4Banned { reason } = tier {
-            let alt = clean_alternative.unwrap_or_else(|| {
-                "NTAD/TIGER/3DEP/NLCD or Overture Places (T1/T2)".to_owned()
-            });
+            let alt = clean_alternative
+                .unwrap_or_else(|| "NTAD/TIGER/3DEP/NLCD or Overture Places (T1/T2)".to_owned());
             return Err(DataContractError::new(
                 FQUARRY_REF_251,
                 7,
@@ -499,23 +549,37 @@ impl LicenceSet {
         }
         let mut tiers = BTreeSet::new();
         tiers.insert(tier.key());
+        let mut t3_boundaries = BTreeSet::new();
+        let mut min_t3_max_verbatim_bytes = None;
         let mut notices = Vec::new();
-        if let LicenceTier::T2OpenAttribution {
-            licence_id,
-            required_notice,
-            change_note,
-        } = tier
-        {
-            notices.push(NoticeEntry {
-                source_id: source_id.to_owned(),
-                record_licence_id: licence_id.clone(),
-                attribution_text: required_notice.clone(),
-                terms_url: terms_url.to_owned(),
-                change_note: change_note.then(|| "Modified/derived for FrankenAggregates".to_owned()),
-            });
+        match tier {
+            LicenceTier::T2OpenAttribution {
+                licence_id,
+                required_notice,
+                change_note,
+            } => {
+                notices.push(NoticeEntry {
+                    source_id: source_id.to_owned(),
+                    record_licence_id: licence_id.clone(),
+                    attribution_text: required_notice.clone(),
+                    terms_url: terms_url.to_owned(),
+                    change_note: change_note
+                        .then(|| "Modified/derived for FrankenAggregates".to_owned()),
+                });
+            }
+            LicenceTier::T3IsolatedOrFactsOnly {
+                boundary,
+                max_verbatim_bytes,
+            } => {
+                t3_boundaries.insert(*boundary);
+                min_t3_max_verbatim_bytes = Some(*max_verbatim_bytes);
+            }
+            LicenceTier::T1PublicDomain | LicenceTier::T4Banned { .. } => {}
         }
         let mut set = Self {
             tiers,
+            t3_boundaries,
+            min_t3_max_verbatim_bytes,
             notices,
             grants: grants.into_iter().collect(),
         };
@@ -533,16 +597,29 @@ impl LicenceSet {
     /// Commutative, associative, idempotent monotone union (`INV-DATA-1`).
     ///
     /// Preserves `T4` if present on either side so `T4Banned` remains absorbing when checked
-    /// by `G-DATA-LIC`.
+    /// by `G-DATA-LIC`, unions all `T3` isolation boundaries, and takes the monotone minimum of
+    /// `max_verbatim_bytes`.
     pub fn join(&self, other: &Self) -> Self {
         let mut tiers = self.tiers.clone();
         tiers.extend(other.tiers.iter().copied());
+        let mut t3_boundaries = self.t3_boundaries.clone();
+        t3_boundaries.extend(other.t3_boundaries.iter().copied());
+        let min_t3_max_verbatim_bytes = match (
+            self.min_t3_max_verbatim_bytes,
+            other.min_t3_max_verbatim_bytes,
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
         let mut notices = self.notices.clone();
         notices.extend(other.notices.iter().cloned());
         let mut grants = self.grants.clone();
         grants.extend(other.grants.iter().cloned());
         let mut out = Self {
             tiers,
+            t3_boundaries,
+            min_t3_max_verbatim_bytes,
             notices,
             grants,
         };
@@ -596,6 +673,20 @@ impl NoticeBundle {
         let mut entries = licence_set.notices.clone();
         entries.sort();
         entries.dedup();
+
+        if licence_set.tiers.contains(&LicenceTierKey::T2) && entries.is_empty() {
+            return Err(DataContractError::new(
+                FQUARRY_REF_253,
+                7,
+                "G-DATA-LIC",
+                "missing_t2_notice_entries",
+                format!(
+                    "FMT-NOTICE-1 bundle for T2OpenAttribution corpus `{corpus_id}` cannot be empty"
+                ),
+                format!("fquarry data notice --corpus {corpus_id} --write-notices"),
+                None,
+            ));
+        }
 
         // Validate every T2 notice carries non-empty source_id, record_licence_id, attribution_text, terms_url.
         for entry in &entries {
@@ -677,7 +768,8 @@ impl NoticeBundle {
         preimage.extend_from_slice(txt.as_bytes());
         preimage.push(0);
         preimage.extend_from_slice(&map_bytes);
-        let bundle_digest = blake3_domain_digest("fquarry.data_contract.fmt_notice_1.v1", &preimage);
+        let bundle_digest =
+            blake3_domain_digest("fquarry.data_contract.fmt_notice_1.v1", &preimage);
 
         Ok(Self {
             format: FMT_NOTICE_1.to_owned(),
@@ -704,7 +796,10 @@ impl NoticeBundle {
                 "G-DATA-LIC",
                 "invalid_notice_format",
                 "expected FMT-NOTICE-1 notice bundle",
-                format!("fquarry data notice --corpus {} --write-notices", self.corpus_id),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    self.corpus_id
+                ),
                 None,
             ));
         }
@@ -718,15 +813,41 @@ impl NoticeBundle {
                     "FMT-NOTICE-1 bundle is bound to recipient `{}`, refused for changed recipient `{expected_recipient}`",
                     self.recipient
                 ),
-                format!("fquarry data notice --corpus {} --write-notices", self.corpus_id),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    self.corpus_id
+                ),
                 None,
             ));
         }
-        let recomputed = Self::build(&self.corpus_id, &self.recipient, &LicenceSet {
-            tiers: BTreeSet::new(),
-            notices: self.entries.clone(),
-            grants: BTreeSet::new(),
-        })?;
+        if required_licence_set.tiers.contains(&LicenceTierKey::T2) && self.entries.is_empty() {
+            return Err(DataContractError::new(
+                FQUARRY_REF_253,
+                7,
+                "G-DATA-LIC",
+                "empty_t2_notice_bundle",
+                format!(
+                    "FMT-NOTICE-1 bundle for T2OpenAttribution corpus `{}` must contain at least one attribution entry",
+                    self.corpus_id
+                ),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    self.corpus_id
+                ),
+                None,
+            ));
+        }
+        let recomputed = Self::build(
+            &self.corpus_id,
+            &self.recipient,
+            &LicenceSet {
+                tiers: BTreeSet::new(),
+                t3_boundaries: BTreeSet::new(),
+                min_t3_max_verbatim_bytes: None,
+                notices: self.entries.clone(),
+                grants: BTreeSet::new(),
+            },
+        )?;
         if recomputed.bundle_digest != self.bundle_digest
             || recomputed.notice_txt != self.notice_txt
             || recomputed.attribution_map_json != self.attribution_map_json
@@ -737,7 +858,10 @@ impl NoticeBundle {
                 "G-DATA-LIC",
                 "notice_digest_mismatch",
                 "FMT-NOTICE-1 bundle digest or bytes do not match canonical entries",
-                format!("fquarry data notice --corpus {} --write-notices", self.corpus_id),
+                format!(
+                    "fquarry data notice --corpus {} --write-notices",
+                    self.corpus_id
+                ),
                 None,
             ));
         }
@@ -753,7 +877,10 @@ impl NoticeBundle {
                         "FMT-NOTICE-1 bundle is missing required attribution for source `{}` ({})",
                         needed.source_id, needed.record_licence_id
                     ),
-                    format!("fquarry data notice --corpus {} --write-notices", self.corpus_id),
+                    format!(
+                        "fquarry data notice --corpus {} --write-notices",
+                        self.corpus_id
+                    ),
                     None,
                 ));
             }

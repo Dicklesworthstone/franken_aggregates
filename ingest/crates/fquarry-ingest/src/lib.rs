@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 /// Canonical refusal codes owned or enforced by `fquarry-ingest` (§38.6).
+pub const FQUARRY_REF_251: &str = "FQUARRY-REF-251";
 pub const FQUARRY_REF_252: &str = "FQUARRY-REF-252";
 pub const FQUARRY_REF_254: &str = "FQUARRY-REF-254";
 pub const FQUARRY_REF_259: &str = "FQUARRY-REF-259";

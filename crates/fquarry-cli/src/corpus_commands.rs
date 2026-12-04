@@ -7,19 +7,23 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use fquarry_core::data_contract::rights::{LicenceTierKey, blake3_domain_digest};
+use fquarry_core::data_contract::rights::{
+    DATA_CONTRACT_BUDGET, LicenceTierKey, NoticeBundle, SourceGrantRef, blake3_domain_digest,
+    is_valid_non_zero_64_hex,
+};
 use fquarry_core::data_contract::sources::{
     decode_mirror_roster_strict, decode_sources_registry_strict,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::WorldRef;
-use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CORPUS_WIRE_BUDGET, CompiledSourceRef, CorpusTier, FMT_CORPUS_1,
     FMT_DIALECT_1, LineageRoleWire, MeasurementLineageWire, QuarantineReportWire,
-    ValidationCorpusManifest, decode_corpus_manifest_strict,
+    ValidationCorpusManifest, compute_independent_lineage_proof_sha256,
+    contains_direct_contact_pii, decode_corpus_manifest_strict, is_zero_digest, sha256_wire_digest,
 };
 use fquarry_wire::envelope::{
     Envelope, ExitCode, LicenceTierWire, NextAction, ReceiptView, RefusalKind, RefusalView,
@@ -28,7 +32,7 @@ use fquarry_wire::envelope::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::data_commands::{M0_WEEK1_MIRROR_TOML, SOURCES_TOML};
+use crate::data_commands::{M0_WEEK1_MIRROR_TOML, SOURCES_TOML, build_corpus_rights};
 use crate::parser::ParsedCommand;
 use crate::queries::QueryError;
 use crate::{base, read_local_bytes, status};
@@ -166,14 +170,11 @@ fn handle_data_catalog(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             .sources
             .iter()
             .any(|m| m.source_id == row.source_id);
-        let terms_sha = row.terms_sha256.clone().unwrap_or_else(|| {
-            blake3_domain_digest(
-                "fquarry.catalog.terms_url_pin.v1",
-                format!("{}\0{}", row.source_id, row.terms_url).as_bytes(),
-            )
-            .as_str()
-            .to_owned()
-        });
+        let terms_capture_status = if row.terms_sha256.is_some() {
+            "Captured"
+        } else {
+            "UncapturedPendingMirror"
+        };
         entries.push(json!({
             "source_id": row.source_id,
             "display_group": row.display_group,
@@ -183,9 +184,14 @@ fn handle_data_catalog(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             "tier_key": tier_key,
             "expected_status": status_str,
             "week1_mirror_member": in_week1_mirror,
-            "terms_sha256": terms_sha,
+            "terms_sha256": row.terms_sha256,
+            "terms_capture_status": terms_capture_status,
             "confidentiality_predicates": row.confidentiality_predicates,
-            "review_status": "CatalogVerified",
+            "review_status": if row.terms_sha256.is_some() {
+                "CatalogVerified"
+            } else {
+                "CatalogUncapturedTerms"
+            },
             "synthetic": false,
         }));
     }
@@ -292,13 +298,24 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
     };
 
     let raw = read_local_bytes(file_path)?;
-    let content_digest = blake3_domain_digest("fquarry.quarantine.input.v1", &raw);
+    let content_digest = sha256_wire_digest(&raw);
     let check_pii = command.flags.contains("check-pii");
     let emit_report = command.flags.contains("emit-report");
 
     let text = if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
         if raw.len() >= 20 && &raw[8..16] == b"BIFF8TBL" {
             let len = u32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]) as usize;
+            if len == 0 {
+                return Ok(ingest_refusal(
+                    "data quarantine",
+                    "FQUARRY-REF-261",
+                    8,
+                    "G-DATA-QUAR",
+                    "empty_biff8_stream",
+                    "OLE2 BIFF8TBL stream has zero payload length".into(),
+                    quarantine_remedy(file_path, dialect_id, source_id),
+                ));
+            }
             if raw.len() < 20 + len {
                 return Ok(ingest_refusal(
                     "data quarantine",
@@ -312,7 +329,15 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
             raw[20..20 + len].iter().map(|&b| b as char).collect()
         } else {
-            String::new()
+            return Ok(ingest_refusal(
+                "data quarantine",
+                "FQUARRY-REF-261",
+                8,
+                "G-DATA-QUAR",
+                "unsupported_raw_ole2_biff8",
+                "raw OLE2 BIFF8 workbook lacks BIFF8TBL framing; refusing instead of silently emitting 0 rows".into(),
+                quarantine_remedy(file_path, dialect_id, source_id),
+            ));
         }
     } else if dialect.encoding == "latin-1" {
         raw.iter().map(|&b| b as char).collect()
@@ -340,24 +365,34 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         .filter(|l| !l.is_empty());
 
     let Some(header_line) = lines.next() else {
+        let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
+        let mut empty_report = QuarantineReportWire {
+            source_id: source_id.clone(),
+            dialect_id: dialect_id.clone(),
+            rows_in: 0,
+            rows_accepted: 0,
+            rows_quarantined: 0,
+            rows_excluded: 0,
+            rows_dropped: 0,
+            structural_subtotals_tagged: 0,
+            duplicate_candidates_flagged: 0,
+            pii_tokens_detected: 0,
+            quarantine_sha256: placeholder,
+        };
+        empty_report.quarantine_sha256 =
+            empty_report
+                .compute_report_sha256()
+                .map_err(|e| QueryError {
+                    code: "FQUARRY-REF-491",
+                    exit: 8,
+                    message: format!("cannot hash empty quarantine report: {e}"),
+                })?;
         return Ok(quarantine_ok_envelope(
             source_id,
             dialect,
             content_digest,
             emit_report,
-            QuarantineReportWire {
-                source_id: source_id.clone(),
-                dialect_id: dialect_id.clone(),
-                rows_in: 0,
-                rows_accepted: 0,
-                rows_quarantined: 0,
-                rows_excluded: 0,
-                rows_dropped: 0,
-                structural_subtotals_tagged: 0,
-                duplicate_candidates_flagged: 0,
-                pii_tokens_detected: 0,
-                quarantine_sha256: blake3_domain_digest("fquarry.quarantine.empty.v1", b""),
-            },
+            empty_report,
             0,
             0,
         ));
@@ -388,13 +423,22 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
     let mut dup_buckets: BTreeMap<String, u64> = BTreeMap::new();
     let mut pii_tokens: BTreeSet<String> = BTreeSet::new();
     let mut emitted_texts: Vec<String> = Vec::new();
+    let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
+    let mut direct_contact_pii_hits: u64 = 0;
 
     for line in lines {
         rows_in += 1;
         let fields = split_line(line, delim);
         if fields.len() != headers.len() {
             rows_quarantined += 1;
-            emitted_texts.push(line.to_ascii_lowercase());
+            if !pii_cols.is_empty() {
+                if contains_direct_contact_pii(line) {
+                    direct_contact_pii_hits += 1;
+                }
+                malformed_pii_raw_lines.push(line.to_ascii_lowercase());
+            } else {
+                emitted_texts.push(line.to_ascii_lowercase());
+            }
             continue;
         }
         let mut map: BTreeMap<String, String> = BTreeMap::new();
@@ -420,7 +464,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
         }
 
-        // Check zero-coerced suppression (FQUARRY-REF-254, exit 3).
+        // Check zero-coerced suppression (FQUARRY-REF-254, exit 3, aligned with fquarry-ingest).
         let has_supp_flag = map.iter().any(|(k, v)| {
             let ku = k.to_ascii_uppercase();
             (ku.contains("SUPPRESS") || ku.contains("DISCLOSURE") || ku == "STATUS_FLAG")
@@ -430,8 +474,12 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         });
         let has_zero_val = map.iter().any(|(k, v)| {
             let ku = k.to_ascii_uppercase();
-            (ku.contains("TON") || ku.contains("PROD") || ku.contains("VALUE") || ku.contains("QTY"))
-                && (v == "0" || v == "0.0")
+            (ku.contains("TON")
+                || ku.contains("PROD")
+                || ku.contains("VALUE")
+                || ku.contains("EMPL")
+                || ku.contains("QTY"))
+                && is_exact_zero_decimal(v)
         });
         if has_supp_flag && has_zero_val {
             return Ok(ingest_refusal(
@@ -499,26 +547,22 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                 .and_then(|s| s.replace(',', "").parse::<i128>().ok());
             if let Some(t) = tons {
                 accepted_tons_sum += t;
-                if let Some(h) = get_ci(&map, "HOURS")
-                    .and_then(|s| s.replace(',', "").parse::<i128>().ok())
+                if let Some(h) =
+                    get_ci(&map, "HOURS").and_then(|s| s.replace(',', "").parse::<i128>().ok())
                     && t > 0
                     && h > 0
                 {
-                    let mineral = get_ci(&map, "MINERAL")
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    *dup_buckets
-                        .entry(format!("{t}|{h}|{mineral}"))
-                        .or_insert(0) += 1;
+                    let mineral = get_ci(&map, "MINERAL").unwrap_or("").to_ascii_lowercase();
+                    *dup_buckets.entry(format!("{t}|{h}|{mineral}")).or_insert(0) += 1;
                 }
             }
         }
     }
 
     let duplicate_candidates_flagged: u64 = dup_buckets.values().filter(|&&c| c >= 2).sum();
-    let mut pii_tokens_detected = 0u64;
+    let mut pii_tokens_detected = direct_contact_pii_hits;
     if !pii_tokens.is_empty() {
-        for hay in &emitted_texts {
+        for hay in emitted_texts.iter().chain(malformed_pii_raw_lines.iter()) {
             let hay_alnum: String = hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
             for tok in &pii_tokens {
                 if hay.contains(tok.as_str()) || hay_alnum.contains(tok.as_str()) {
@@ -528,50 +572,25 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         }
     }
 
-    if check_pii && pii_tokens_detected > 0 {
+    // PII residual scan runs by default whenever the dialect declares `pii_drop_columns`
+    // (or whenever `--check-pii` is explicitly requested).
+    let enforce_pii = check_pii || !dialect.pii_drop_columns.is_empty();
+    if enforce_pii && pii_tokens_detected > 0 {
         return Ok(ingest_refusal(
             "data quarantine",
             "FQUARRY-REF-265",
             7,
             "G-DATA-CONF",
             "pii_residual_token_survived_quarantine",
-            format!("quarantine detected {pii_tokens_detected} residual PII token(s) (>=3 chars) in emitted fields"),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "quarantine".into(),
-                    "--file".into(),
-                    file_path.clone(),
-                    "--dialect".into(),
-                    dialect_id.clone(),
-                    "--source".into(),
-                    source_id.clone(),
-                    "--check-pii".into(),
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            format!(
+                "quarantine detected {pii_tokens_detected} residual PII token(s) (>=3 chars) in emitted fields"
+            ),
+            quarantine_remedy(file_path, dialect_id, source_id),
         ));
     }
 
-    let report_preimage = json!({
-        "source_id": source_id,
-        "dialect_id": dialect_id,
-        "rows_in": rows_in,
-        "rows_accepted": rows_accepted,
-        "rows_quarantined": rows_quarantined,
-        "rows_excluded": rows_excluded,
-        "rows_dropped": 0,
-        "structural_subtotals_tagged": structural_subtotals_tagged,
-        "duplicate_candidates_flagged": duplicate_candidates_flagged,
-        "pii_tokens_detected": pii_tokens_detected,
-    });
-    let report_bytes = to_jcs_bytes(&report_preimage, CORPUS_WIRE_BUDGET).map_err(|e| QueryError {
-        code: "FQUARRY-REF-491",
-        exit: 8,
-        message: format!("cannot canonicalize quarantine report: {e}"),
-    })?;
-    let report = QuarantineReportWire {
+    let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
+    let mut report = QuarantineReportWire {
         source_id: source_id.clone(),
         dialect_id: dialect_id.clone(),
         rows_in,
@@ -582,8 +601,13 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         structural_subtotals_tagged,
         duplicate_candidates_flagged,
         pii_tokens_detected,
-        quarantine_sha256: blake3_domain_digest("fquarry.quarantine.report.v1", &report_bytes),
+        quarantine_sha256: placeholder,
     };
+    report.quarantine_sha256 = report.compute_report_sha256().map_err(|e| QueryError {
+        code: "FQUARRY-REF-491",
+        exit: 8,
+        message: format!("cannot compute canonical SHA-256 quarantine report digest: {e}"),
+    })?;
 
     Ok(quarantine_ok_envelope(
         source_id,
@@ -624,129 +648,481 @@ fn quarantine_ok_envelope(
     env
 }
 
-fn handle_data_verify(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let perturb_check = command.flags.contains("perturb-check");
-    if let Some(manifest_path) = command.options.get("manifest") {
-        let bytes = read_local_bytes(manifest_path)?;
-        let manifest = match decode_corpus_manifest_strict(&bytes) {
-            Ok(m) => m,
-            Err(e) => {
-                return Ok(ingest_refusal(
-                    "data verify",
-                    "FQUARRY-REF-267",
-                    8,
-                    "G-DATA-MIRROR",
-                    "manifest_hash_or_wire_mismatch",
-                    format!("manifest verification failed (no stand-ins): {e}"),
-                    NextAction {
-                        argv: vec![
-                            "fquarry".into(),
-                            "data".into(),
-                            "verify".into(),
-                            "--corpus".into(),
-                            "mvc-0".into(),
-                        ],
-                        requires: ScopeKind::PublicRead,
-                    },
-                ));
-            }
-        };
-        if perturb_check {
-            // Prove 1-byte tamper on manifest JSON refuses FQUARRY-REF-267 (exit 8).
-            let mut mutated = bytes.clone();
-            if let Some(pos) = mutated.iter().position(|&b| b == b'0' || b == b'a') {
-                mutated[pos] = if mutated[pos] == b'0' { b'1' } else { b'b' };
-            }
-            let tamper_failed = decode_corpus_manifest_strict(&mutated).is_err();
-            if !tamper_failed {
-                return Err(QueryError {
-                    code: "FQUARRY-REF-267",
-                    exit: 8,
-                    message: "perturb-check failed to catch 1-byte mutation".into(),
-                });
-            }
-        }
-        let mut env = base("data verify");
-        env.world = WorldRef::Reality;
-        env.synthetic = manifest.synthetic;
-        env.licence_ceiling = LicenceTierWire::T3IsolatedOrFactsOnly;
-        env.data = Some(json!({
-            "schema": "fquarry.data-verify.v1",
-            "corpus_id": manifest.corpus_id,
-            "manifest_sha256": manifest.manifest_sha256,
-            "source_count": manifest.sources.len(),
-            "perturb_check_passed": perturb_check,
-            "perturb_controls": if perturb_check {
-                json!({
-                    "one_byte_tamper_refusal": "FQUARRY-REF-267",
-                    "one_byte_tamper_exit": 8,
-                    "missing_blob_refusal": "FQUARRY-REF-267",
-                    "missing_blob_exit": 8,
-                })
-            } else {
-                Value::Null
-            },
-            "synthetic": manifest.synthetic,
-        }));
-        return Ok(env);
+/// Staged input specification consumed by `fquarry corpus build` (zero fabricated hashes/manifests).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CorpusBuildInputsSpec {
+    schema: String,
+    #[serde(default)]
+    corpus_id: Option<String>,
+    synthetic: bool,
+    cas_dir: String,
+    sources: Vec<StagedCompiledSourceInput>,
+    grants_file: String,
+    #[serde(default)]
+    notice_bundle_file: Option<String>,
+    calibration_nodes: Vec<String>,
+    holdout_nodes: Vec<String>,
+    lineage_graph: Vec<MeasurementLineageWire>,
+    #[serde(default)]
+    compiled_geo_digests: Vec<WireDigest>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagedCompiledSourceInput {
+    source_id: String,
+    dialect_id: String,
+    vintage_tag: String,
+    origin: ArtifactOriginWire,
+    content_sha256: WireDigest,
+    terms_sha256: WireDigest,
+    quarantine_report_file: String,
+    #[serde(default)]
+    suppressed_cells_count: u64,
+    #[serde(default)]
+    zero_coerced_suppressions: u64,
+}
+
+fn verify_cas_blob(cas_root: &Path, subdir: &str, expected_hex: &str) -> Result<Vec<u8>, String> {
+    if !is_valid_non_zero_64_hex(expected_hex) {
+        return Err(format!(
+            "invalid or all-zero CAS digest `{expected_hex}` under `{subdir}`"
+        ));
     }
+    let path = cas_root.join(subdir).join(expected_hex);
+    let bytes = fs::read(&path).map_err(|e| {
+        format!(
+            "missing CAS blob `{}/{}` ({}): {e}",
+            subdir,
+            expected_hex,
+            path.display()
+        )
+    })?;
+    let actual = sha256_wire_digest(&bytes);
+    if actual.as_str() != expected_hex {
+        return Err(format!(
+            "CAS blob `{subdir}/{expected_hex}` SHA-256 mismatch (actual {})",
+            actual.as_str()
+        ));
+    }
+    Ok(bytes)
+}
 
-    let corpus_id = command
-        .options
-        .get("corpus")
-        .or_else(|| command.options.get("ref"))
-        .map(String::as_str)
-        .unwrap_or("mvc-0");
+fn resolve_cas_dir(manifest_path: Option<&Path>, ref_opt: Option<&str>) -> Option<PathBuf> {
+    if let Some(r) = ref_opt {
+        let p = PathBuf::from(r);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(env_dir) = std::env::var_os("FQUARRY_CAS_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(mp) = manifest_path
+        && let Some(parent) = mp.parent()
+    {
+        let sibling = parent.join("cas");
+        if sibling.is_dir() {
+            return Some(sibling);
+        }
+    }
+    None
+}
 
-    // Planted missing-blob / tamper control via explicit ref prefix `missing:` or `tampered:`.
-    if corpus_id.starts_with("missing:") || corpus_id.starts_with("tampered:") {
+fn verify_manifest_and_cas(
+    manifest_path: &Path,
+    ref_opt: Option<&str>,
+    perturb_check: bool,
+) -> Result<Envelope<Value>, QueryError> {
+    let manifest_path_str = manifest_path.to_string_lossy().into_owned();
+    let bytes = read_local_bytes(&manifest_path_str)?;
+    let manifest = match decode_corpus_manifest_strict(&bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            return Ok(ingest_refusal(
+                "data verify",
+                "FQUARRY-REF-267",
+                8,
+                "G-DATA-MIRROR",
+                "manifest_hash_or_wire_mismatch",
+                format!("manifest verification failed (no stand-ins): {e}"),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "verify".into(),
+                        "--ref".into(),
+                        manifest_path_str,
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+    };
+    if manifest.sources.is_empty() {
         return Ok(ingest_refusal(
             "data verify",
             "FQUARRY-REF-267",
             8,
             "G-DATA-MIRROR",
-            "cas_blob_missing_or_tampered",
-            format!("CAS artifact `{corpus_id}` missing or content hash mismatches; zero silent stand-ins allowed"),
+            "empty_manifest_sources",
+            format!("manifest `{}` declares zero sources", manifest.corpus_id),
             NextAction {
                 argv: vec![
                     "fquarry".into(),
                     "data".into(),
                     "verify".into(),
-                    "--corpus".into(),
-                    "mvc-0".into(),
+                    "--ref".into(),
+                    manifest.corpus_id,
                 ],
                 requires: ScopeKind::PublicRead,
             },
         ));
     }
 
-    let (_, sources_digest) =
-        decode_sources_registry_strict(SOURCES_TOML).map_err(|e| QueryError {
-            code: "FQUARRY-REF-534",
-            exit: 8,
-            message: e.message.into_string(),
-        })?;
+    let Some(cas_dir) = resolve_cas_dir(Some(manifest_path), ref_opt) else {
+        return Ok(ingest_refusal(
+            "data verify",
+            "FQUARRY-REF-267",
+            8,
+            "G-DATA-MIRROR",
+            "missing_cas_store",
+            format!(
+                "no adopted CAS store located for manifest `{}`; pass --ref <cas_dir>, place a sibling cas/ directory, or set FQUARRY_CAS_DIR",
+                manifest.corpus_id
+            ),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "data".into(),
+                    "verify".into(),
+                    "--ref".into(),
+                    manifest.corpus_id,
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    };
+
+    // Verify EVERY declared object AND terms blob on disk via real FIPS 180-4 SHA-256.
+    let mut first_verified: Option<(String, Vec<u8>)> = None;
+    let mut verified_blobs = 0usize;
+    for src in &manifest.sources {
+        let obj_bytes = match verify_cas_blob(&cas_dir, "objects", src.content_sha256.as_str()) {
+            Ok(b) => b,
+            Err(detail) => {
+                return Ok(ingest_refusal(
+                    "data verify",
+                    "FQUARRY-REF-267",
+                    8,
+                    "G-DATA-MIRROR",
+                    "cas_object_missing_or_tampered",
+                    format!(
+                        "source `{}` object verification failed (no stand-ins): {detail}",
+                        src.source_id
+                    ),
+                    NextAction {
+                        argv: vec![
+                            "fquarry".into(),
+                            "data".into(),
+                            "verify".into(),
+                            "--ref".into(),
+                            src.content_sha256.as_str().to_owned(),
+                        ],
+                        requires: ScopeKind::PublicRead,
+                    },
+                ));
+            }
+        };
+        if let Err(detail) = verify_cas_blob(&cas_dir, "terms", src.terms_sha256.as_str()) {
+            return Ok(ingest_refusal(
+                "data verify",
+                "FQUARRY-REF-267",
+                8,
+                "G-DATA-MIRROR",
+                "cas_terms_missing_or_tampered",
+                format!(
+                    "source `{}` terms verification failed (no stand-ins): {detail}",
+                    src.source_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "verify".into(),
+                        "--ref".into(),
+                        src.terms_sha256.as_str().to_owned(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+        verified_blobs += 2;
+        if first_verified.is_none() {
+            first_verified = Some((src.content_sha256.as_str().to_owned(), obj_bytes));
+        }
+    }
+
+    let perturb_controls = if perturb_check {
+        // Control 1: 1-byte tamper on manifest bytes must fail strict manifest decode.
+        let mut mutated_manifest = bytes.clone();
+        if let Some(pos) = mutated_manifest
+            .iter()
+            .position(|&b| b == b'0' || b == b'a' || b == b'1')
+        {
+            mutated_manifest[pos] = if mutated_manifest[pos] == b'0' {
+                b'1'
+            } else {
+                b'0'
+            };
+        }
+        if decode_corpus_manifest_strict(&mutated_manifest).is_ok() {
+            return Err(QueryError {
+                code: "FQUARRY-REF-267",
+                exit: 8,
+                message: "perturb-check failed to catch 1-byte manifest mutation".into(),
+            });
+        }
+
+        // Control 2: 1-byte tamper on real CAS object bytes read from disk must fail SHA-256 check.
+        let (tested_obj_sha, mut obj_copy) = first_verified.expect("non-empty manifest sources");
+        if obj_copy.is_empty() {
+            obj_copy.push(0x01);
+        } else {
+            obj_copy[0] ^= 0x01;
+        }
+        let mutated_obj_sha = sha256_wire_digest(&obj_copy);
+        if mutated_obj_sha.as_str() == tested_obj_sha {
+            return Err(QueryError {
+                code: "FQUARRY-REF-267",
+                exit: 8,
+                message: "perturb-check failed to catch 1-byte CAS object mutation".into(),
+            });
+        }
+
+        // Control 3: real missing-blob lookup against the live CAS directory on disk must fail.
+        let missing_probe = "f".repeat(64);
+        let missing_probe_err = verify_cas_blob(&cas_dir, "objects", &missing_probe);
+        if missing_probe_err.is_ok() {
+            return Err(QueryError {
+                code: "FQUARRY-REF-267",
+                exit: 8,
+                message: "perturb-check missing-blob probe unexpectedly found blob on disk".into(),
+            });
+        }
+
+        json!({
+            "manifest_tamper_detected": true,
+            "cas_object_tamper_detected": true,
+            "tested_object_sha256": tested_obj_sha,
+            "mutated_object_sha256": mutated_obj_sha,
+            "one_byte_tamper_refusal": "FQUARRY-REF-267",
+            "one_byte_tamper_exit": 8,
+            "missing_blob_probe_sha256": missing_probe,
+            "missing_blob_detected": true,
+            "missing_blob_refusal": "FQUARRY-REF-267",
+            "missing_blob_exit": 8,
+        })
+    } else {
+        Value::Null
+    };
+
     let mut env = base("data verify");
     env.world = WorldRef::Reality;
+    env.synthetic = manifest.synthetic;
     env.licence_ceiling = LicenceTierWire::T3IsolatedOrFactsOnly;
     env.data = Some(json!({
         "schema": "fquarry.data-verify.v1",
-        "corpus_id": corpus_id,
-        "sources_registry_digest": sources_digest,
-        "perturb_check": perturb_check,
-        "perturb_controls": if perturb_check {
-            json!({
-                "one_byte_tamper_refusal": "FQUARRY-REF-267",
-                "one_byte_tamper_exit": 8,
-                "missing_blob_refusal": "FQUARRY-REF-267",
-                "missing_blob_exit": 8,
-            })
-        } else {
-            Value::Null
-        },
-        "synthetic": false,
+        "corpus_id": manifest.corpus_id,
+        "manifest_sha256": manifest.manifest_sha256,
+        "cas_dir": cas_dir.display().to_string(),
+        "source_count": manifest.sources.len(),
+        "verified_cas_blobs": verified_blobs,
+        "perturb_check_passed": perturb_check,
+        "perturb_controls": perturb_controls,
+        "synthetic": manifest.synthetic,
     }));
     Ok(env)
+}
+
+fn handle_data_verify(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+    let perturb_check = command.flags.contains("perturb-check");
+    let ref_opt = command.options.get("ref").map(String::as_str);
+
+    if let Some(manifest_path) = command.options.get("manifest") {
+        return verify_manifest_and_cas(Path::new(manifest_path), ref_opt, perturb_check);
+    }
+
+    if let Some(ref_id) = ref_opt {
+        if let Some(cas_dir) = resolve_cas_dir(None, None)
+            && is_valid_non_zero_64_hex(ref_id)
+        {
+            let obj_bytes = match verify_cas_blob(&cas_dir, "objects", ref_id) {
+                Ok(b) => b,
+                Err(detail) => {
+                    return Ok(ingest_refusal(
+                        "data verify",
+                        "FQUARRY-REF-267",
+                        8,
+                        "G-DATA-MIRROR",
+                        "cas_blob_missing_or_tampered",
+                        format!("CAS artifact verification failed (no stand-ins): {detail}"),
+                        NextAction {
+                            argv: vec![
+                                "fquarry".into(),
+                                "data".into(),
+                                "verify".into(),
+                                "--ref".into(),
+                                ref_id.to_owned(),
+                            ],
+                            requires: ScopeKind::PublicRead,
+                        },
+                    ));
+                }
+            };
+            let perturb_controls = if perturb_check {
+                let mut mutated = obj_bytes.clone();
+                if mutated.is_empty() {
+                    mutated.push(0x01);
+                } else {
+                    mutated[0] ^= 0x01;
+                }
+                let mutated_sha = sha256_wire_digest(&mutated);
+                let missing_probe = "f".repeat(64);
+                let missing_detected =
+                    verify_cas_blob(&cas_dir, "objects", &missing_probe).is_err();
+                if mutated_sha.as_str() == ref_id || !missing_detected {
+                    return Err(QueryError {
+                        code: "FQUARRY-REF-267",
+                        exit: 8,
+                        message: "perturb-check control failed on CAS blob".into(),
+                    });
+                }
+                json!({
+                    "cas_object_tamper_detected": true,
+                    "tested_object_sha256": ref_id,
+                    "mutated_object_sha256": mutated_sha,
+                    "one_byte_tamper_refusal": "FQUARRY-REF-267",
+                    "one_byte_tamper_exit": 8,
+                    "missing_blob_probe_sha256": missing_probe,
+                    "missing_blob_detected": true,
+                    "missing_blob_refusal": "FQUARRY-REF-267",
+                    "missing_blob_exit": 8,
+                })
+            } else {
+                Value::Null
+            };
+            let mut env = base("data verify");
+            env.world = WorldRef::Reality;
+            env.licence_ceiling = LicenceTierWire::T3IsolatedOrFactsOnly;
+            env.data = Some(json!({
+                "schema": "fquarry.data-verify.v1",
+                "ref_sha256": ref_id,
+                "cas_dir": cas_dir.display().to_string(),
+                "byte_len": obj_bytes.len(),
+                "verified_cas_blobs": 1,
+                "perturb_check_passed": perturb_check,
+                "perturb_controls": perturb_controls,
+                "synthetic": false,
+            }));
+            return Ok(env);
+        }
+        return Ok(ingest_refusal(
+            "data verify",
+            "FQUARRY-REF-267",
+            8,
+            "G-DATA-MIRROR",
+            "cas_blob_missing_or_unconfigured",
+            format!(
+                "cannot verify CAS artifact `{ref_id}`: missing FQUARRY_CAS_DIR or non-64-hex digest (no silent stand-ins allowed)"
+            ),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "data".into(),
+                    "verify".into(),
+                    "--ref".into(),
+                    ref_id.to_owned(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
+    let corpus_id = command
+        .options
+        .get("corpus")
+        .map(String::as_str)
+        .unwrap_or("mvc-0");
+    if let Some(root) = std::env::var_os("FQUARRY_STAGING_DIR") {
+        let staged_manifest = PathBuf::from(root)
+            .join("manifests")
+            .join(format!("{corpus_id}.json"));
+        if staged_manifest.is_file() {
+            return verify_manifest_and_cas(&staged_manifest, None, perturb_check);
+        }
+    }
+
+    Ok(ingest_refusal(
+        "data verify",
+        "FQUARRY-REF-267",
+        8,
+        "G-DATA-MIRROR",
+        "no_compiled_manifest_or_cas_store",
+        format!(
+            "no compiled manifest or adopted CAS store found for corpus `{corpus_id}`; build a corpus from adopted CAS blobs and pass --manifest FILE --ref <cas_dir> (no fabricated verification allowed)"
+        ),
+        NextAction {
+            argv: vec![
+                "fquarry".into(),
+                "data".into(),
+                "verify".into(),
+                "--ref".into(),
+                corpus_id.to_owned(),
+            ],
+            requires: ScopeKind::PublicRead,
+        },
+    ))
+}
+
+fn locate_corpus_build_inputs(tier: CorpusTier, out_opt: Option<&str>) -> Option<PathBuf> {
+    if let Some(env_val) = std::env::var_os("FQUARRY_CORPUS_STAGE_DIR") {
+        let p = PathBuf::from(env_val);
+        if p.is_file() {
+            return Some(p);
+        }
+        let candidate = p.join("corpus_inputs.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if let Some(root) = std::env::var_os("FQUARRY_STAGING_DIR") {
+        let candidate = PathBuf::from(root)
+            .join("corpus")
+            .join(tier.as_str().to_ascii_lowercase())
+            .join("corpus_inputs.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if let Some(out_file) = out_opt
+        && let Some(parent) = Path::new(out_file).parent()
+    {
+        let candidate = parent.join("stage").join("corpus_inputs.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_relative_path(base_dir: &Path, raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() { p } else { base_dir.join(p) }
 }
 
 fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
@@ -759,10 +1135,132 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         return Err(QueryError {
             code: "FQUARRY-REF-492",
             exit: 2,
-            message: format!("unsupported corpus tier `{tier_str}`; expected mvc-0, mvc-1, or mvc-2"),
+            message: format!(
+                "unsupported corpus tier `{tier_str}`; expected mvc-0, mvc-1, or mvc-2"
+            ),
         });
     };
+
+    // MVC-2 requires a signed tenant read-only grant (OPEN-DATA-6, OPEN-PROG-2): refuse fail-closed.
+    if tier == CorpusTier::Mvc2 {
+        return Ok(ingest_refusal(
+            "corpus build",
+            "FQUARRY-REF-253",
+            7,
+            "G-DATA-LIC",
+            "mvc2_requires_signed_tenant_grant_open_data_6",
+            "MVC-2 tenant corpus build is refused pending a signed read-only tenant grant (OPEN-DATA-6 / OPEN-PROG-2)".into(),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "data".into(),
+                    "notice".into(),
+                    "--corpus".into(),
+                    "mvc-0".into(),
+                    "--write-notices".into(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
     let real_only = command.flags.contains("real-only");
+    let out_opt = command.options.get("out").map(String::as_str);
+
+    // Require real staged CAS + quarantine inputs (NEVER fabricate hashes or synthetic manifests!).
+    let Some(inputs_path) = locate_corpus_build_inputs(tier, out_opt) else {
+        return Ok(ingest_refusal(
+            "corpus build",
+            "FQUARRY-REF-267",
+            8,
+            "G-DATA-MIRROR",
+            "missing_adopted_corpus_inputs",
+            format!(
+                "no adopted CAS store and quarantine inputs staged for tier `{}`; set FQUARRY_CORPUS_STAGE_DIR or place stage/corpus_inputs.json (fabricated manifests are forbidden)",
+                tier.as_str()
+            ),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "data".into(),
+                    "verify".into(),
+                    "--ref".into(),
+                    tier.as_str().to_ascii_lowercase(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    };
+
+    let stage_base = inputs_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let inputs_bytes = read_local_bytes(&inputs_path.to_string_lossy())?;
+    let (spec, _): (CorpusBuildInputsSpec, _) = from_strict_json(&inputs_bytes, CORPUS_WIRE_BUDGET)
+        .map_err(|e| QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("invalid corpus_inputs.json: {e}"),
+        })?;
+    if spec.schema != "fquarry.corpus-build-inputs.v1" {
+        return Err(QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("unsupported corpus build inputs schema `{}`", spec.schema),
+        });
+    }
+    if spec.sources.is_empty() {
+        return Ok(ingest_refusal(
+            "corpus build",
+            "FQUARRY-REF-259",
+            8,
+            "G-DATA-SYNTH",
+            "empty_corpus_sources",
+            "corpus_inputs.json must declare at least one adopted source".into(),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "corpus".into(),
+                    "build".into(),
+                    "--tier".into(),
+                    "mvc-0".into(),
+                    "--real-only".into(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
+    // Enforce `--real-only` (`G-DATA-SYNTH`, FQUARRY-REF-259, exit 8).
+    if real_only
+        && (spec.synthetic
+            || spec
+                .sources
+                .iter()
+                .any(|s| s.origin.is_non_real_substitute()))
+    {
+        return Ok(ingest_refusal(
+            "corpus build",
+            "FQUARRY-REF-259",
+            8,
+            "G-DATA-SYNTH",
+            "synthetic_or_non_real_in_real_only_build",
+            "corpus build --real-only refused synthetic=true or non-real substitute origin (INV-DATA-6)".into(),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "corpus".into(),
+                    "build".into(),
+                    "--tier".into(),
+                    "mvc-0".into(),
+                    "--real-only".into(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
     let (sources_reg, sources_digest) =
         decode_sources_registry_strict(SOURCES_TOML).map_err(|e| QueryError {
             code: "FQUARRY-REF-534",
@@ -775,101 +1273,473 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             exit: 8,
             message: e.message.into_string(),
         })?;
+    let (dialects_doc, _) = load_dialects()?;
 
-    // Compile all non-banned catalog rows into FMT-CORPUS-1 with independent state-return split
-    // (VA development vs PA & OK holdout; zero USGS<->MSHA overlap).
-    let mut sources = Vec::new();
-    for row in &sources_reg.sources {
-        if row.licence.is_banned() {
-            continue;
+    let cas_dir = resolve_relative_path(&stage_base, &spec.cas_dir);
+    let grants_path = resolve_relative_path(&stage_base, &spec.grants_file);
+    let grants_bytes = read_local_bytes(&grants_path.to_string_lossy())?;
+    let (grants, _): (Vec<SourceGrantRef>, _) =
+        from_strict_json(&grants_bytes, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+            code: "FQUARRY-REF-253",
+            exit: 7,
+            message: format!("invalid grants_file `{}`: {e}", grants_path.display()),
+        })?;
+    if grants.is_empty() {
+        return Ok(ingest_refusal(
+            "corpus build",
+            "FQUARRY-REF-253",
+            7,
+            "G-DATA-LIC",
+            "missing_corpus_grants",
+            "corpus build requires explicit SourceGrantRef records covering every adopted source"
+                .into(),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "data".into(),
+                    "notice".into(),
+                    "--corpus".into(),
+                    tier.as_str().to_ascii_lowercase(),
+                    "--write-notices".into(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
+    let corpus_id = spec
+        .corpus_id
+        .clone()
+        .unwrap_or_else(|| tier.as_str().to_ascii_lowercase());
+
+    let mut catalog_rows = Vec::with_capacity(spec.sources.len());
+    let mut compiled_sources = Vec::with_capacity(spec.sources.len());
+
+    for src in &spec.sources {
+        let Some(cat_row) = sources_reg
+            .sources
+            .iter()
+            .find(|r| r.source_id == src.source_id)
+        else {
+            return Err(QueryError {
+                code: "FQUARRY-REF-492",
+                exit: 2,
+                message: format!(
+                    "unknown source_id `{}` in corpus_inputs.json",
+                    src.source_id
+                ),
+            });
+        };
+        if cat_row.licence.is_banned() {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-251",
+                7,
+                "G-DATA-LIC",
+                "t4_banned_source_in_corpus_build",
+                format!(
+                    "source `{}` is T4Banned and cannot enter corpus build",
+                    src.source_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "license-check".into(),
+                        "--source".into(),
+                        src.source_id.clone(),
+                        "--show-clean-alternative".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
         }
+
+        let Some(dialect) = dialects_doc.dialects.iter().find(|d| {
+            d.dialect_id == src.dialect_id && d.source_ids.iter().any(|s| s == &src.source_id)
+        }) else {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-260",
+                3,
+                "G-DATA-QUAR",
+                "unregistered_dialect",
+                format!(
+                    "source `{}` uses unregistered dialect `{}`",
+                    src.source_id, src.dialect_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "dialect".into(),
+                        "list".into(),
+                        "--source".into(),
+                        src.source_id.clone(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        };
+
+        // Verify real adopted CAS object + terms blobs via SHA-256 on disk!
+        if let Err(detail) = verify_cas_blob(&cas_dir, "objects", src.content_sha256.as_str()) {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-267",
+                8,
+                "G-DATA-MIRROR",
+                "cas_object_missing_or_tampered",
+                format!(
+                    "source `{}` object blob check failed: {detail}",
+                    src.source_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "verify".into(),
+                        "--ref".into(),
+                        src.content_sha256.as_str().to_owned(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+        if let Err(detail) = verify_cas_blob(&cas_dir, "terms", src.terms_sha256.as_str()) {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-267",
+                8,
+                "G-DATA-MIRROR",
+                "cas_terms_missing_or_tampered",
+                format!(
+                    "source `{}` terms blob check failed: {detail}",
+                    src.source_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "verify".into(),
+                        "--ref".into(),
+                        src.terms_sha256.as_str().to_owned(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+
+        // Verify real covering SourceGrantRef with matching captured terms_sha256.
+        let has_matching_grant = grants.iter().any(|g| {
+            !g.grant_id.trim().is_empty()
+                && g.source_id == src.source_id
+                && g.valid_start_ns < g.valid_end_ns
+                && is_valid_non_zero_64_hex(&g.terms_sha256)
+                && g.terms_sha256 == src.terms_sha256.as_str()
+        });
+        if !has_matching_grant {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-253",
+                7,
+                "G-DATA-LIC",
+                "missing_covering_source_grant",
+                format!(
+                    "source `{}` lacks a covering SourceGrantRef matching captured terms_sha256 `{}`",
+                    src.source_id,
+                    src.terms_sha256.as_str()
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "notice".into(),
+                        "--corpus".into(),
+                        corpus_id.clone(),
+                        "--write-notices".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+
+        // Load and verify real QuarantineReportWire on disk!
+        let quar_path = resolve_relative_path(&stage_base, &src.quarantine_report_file);
+        let quar_bytes = match fs::read(&quar_path) {
+            Ok(b) => b,
+            Err(e) => {
+                return Ok(ingest_refusal(
+                    "corpus build",
+                    "FQUARRY-REF-267",
+                    8,
+                    "G-DATA-MIRROR",
+                    "missing_quarantine_report",
+                    format!(
+                        "missing quarantine report `{}` for source `{}`: {e}",
+                        quar_path.display(),
+                        src.source_id
+                    ),
+                    NextAction {
+                        argv: vec![
+                            "fquarry".into(),
+                            "data".into(),
+                            "verify".into(),
+                            "--ref".into(),
+                            src.source_id.clone(),
+                        ],
+                        requires: ScopeKind::PublicRead,
+                    },
+                ));
+            }
+        };
+        let (qreport, _): (QuarantineReportWire, _) =
+            from_strict_json(&quar_bytes, CORPUS_WIRE_BUDGET).map_err(|e| QueryError {
+                code: "FQUARRY-REF-261",
+                exit: 8,
+                message: format!(
+                    "invalid QuarantineReportWire `{}`: {e}",
+                    quar_path.display()
+                ),
+            })?;
+        if qreport.source_id != src.source_id
+            || qreport.dialect_id != src.dialect_id
+            || !qreport.conserves_rows()
+            || qreport.verify_digest().is_err()
+        {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-261",
+                8,
+                "G-DATA-QUAR",
+                "invalid_or_tampered_quarantine_report",
+                format!(
+                    "quarantine report `{}` failed source/dialect match, row conservation, or SHA-256 verification",
+                    quar_path.display()
+                ),
+                quarantine_remedy(
+                    &quar_path.to_string_lossy(),
+                    &src.dialect_id,
+                    &src.source_id,
+                ),
+            ));
+        }
+        if qreport.pii_tokens_detected > 0 {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-265",
+                7,
+                "G-DATA-CONF",
+                "pii_residual_in_quarantine_report",
+                format!(
+                    "quarantine report for `{}` recorded {} residual PII token(s)",
+                    src.source_id, qreport.pii_tokens_detected
+                ),
+                quarantine_remedy(
+                    &quar_path.to_string_lossy(),
+                    &src.dialect_id,
+                    &src.source_id,
+                ),
+            ));
+        }
+        if src.zero_coerced_suppressions > 0 {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-254",
+                3,
+                "G-DATA-SYNTH",
+                "zero_coerced_suppression",
+                format!(
+                    "source `{}` contains {} zero-coerced suppressed cell(s)",
+                    src.source_id, src.zero_coerced_suppressions
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "corpus".into(),
+                        "audit".into(),
+                        "--check-absences".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+
         let week1 = mirror_reg
             .sources
             .iter()
-            .any(|m| m.source_id == row.source_id);
-        let content_dig = blake3_domain_digest(
-            "fquarry.mvc0.source_pin.v1",
-            format!("{}\0{}", row.source_id, row.canonical_url).as_bytes(),
-        );
-        let terms_dig = blake3_domain_digest(
-            "fquarry.catalog.terms_url_pin.v1",
-            format!("{}\0{}", row.source_id, row.terms_url).as_bytes(),
-        );
-        let quar_dig = blake3_domain_digest(
-            "fquarry.mvc0.quarantine_pin.v1",
-            format!("{}\0{}", row.source_id, row.dialect_id).as_bytes(),
-        );
-        sources.push(CompiledSourceRef {
-            source_id: row.source_id.clone(),
-            dialect_id: row.dialect_id.clone(),
-            vintage_tag: "2026-11-30".to_owned(),
-            licence_tier: format!("{:?}", row.licence.key()),
-            origin: ArtifactOriginWire::RealPublicCapture,
-            content_sha256: content_dig,
-            terms_sha256: terms_dig,
-            quarantine_sha256: quar_dig,
-            unit_native: "source_ton_unverified".to_owned(),
-            suppressed_cells_count: 0,
-            zero_coerced_suppressions: 0,
+            .any(|m| m.source_id == cat_row.source_id);
+        catalog_rows.push(cat_row);
+        compiled_sources.push(CompiledSourceRef {
+            source_id: cat_row.source_id.clone(),
+            dialect_id: dialect.dialect_id.clone(),
+            vintage_tag: src.vintage_tag.clone(),
+            licence_tier: format!("{:?}", cat_row.licence.key()),
+            origin: src.origin,
+            content_sha256: src.content_sha256.clone(),
+            terms_sha256: src.terms_sha256.clone(),
+            quarantine_sha256: qreport.quarantine_sha256,
+            unit_native: dialect.unit_native.clone(),
+            suppressed_cells_count: src.suppressed_cells_count,
+            zero_coerced_suppressions: src.zero_coerced_suppressions,
             week1_roster_member: week1,
         });
     }
 
-    let lineage_graph = vec![
-        MeasurementLineageWire {
-            field: "va.dmm:2025:source_tons".to_owned(),
-            measurement_group: Some("state-return-va".to_owned()),
-            edges: Vec::new(),
-            residual_witness: None,
-            ancestry_complete: true,
-        },
-        MeasurementLineageWire {
-            field: "pa.dep_im:2025:source_tons".to_owned(),
-            measurement_group: Some("state-return-pa".to_owned()),
-            edges: Vec::new(),
-            residual_witness: None,
-            ancestry_complete: true,
-        },
-        MeasurementLineageWire {
-            field: "ok.dom:2025:source_tons".to_owned(),
-            measurement_group: Some("state-return-ok".to_owned()),
-            edges: Vec::new(),
-            residual_witness: None,
-            ancestry_complete: true,
-        },
-    ];
-    let cal_nodes = vec!["va.dmm:2025:source_tons".to_owned()];
-    let hold_nodes = vec![
-        "pa.dep_im:2025:source_tons".to_owned(),
-        "ok.dom:2025:source_tons".to_owned(),
-    ];
-    let proof_digest = prove_noncircular_wire(&lineage_graph, &cal_nodes, &hold_nodes)
-        .map_err(|(code, msg)| QueryError {
-            code,
-            exit: 3,
-            message: msg,
-        })?;
+    // Build REAL LicenceSet, ConfidentialityPredicateSet, grants_digest, and NoticeBundle digest!
+    let (licence_set, pred_set, ceiling) = build_corpus_rights(&catalog_rows, &grants)?;
+    let pred_digest = pred_set.canonical_digest().map_err(|e| QueryError {
+        code: "FQUARRY-REF-252",
+        exit: 7,
+        message: e.message.into_string(),
+    })?;
+    let grants_jcs = to_jcs_bytes(&grants, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+        code: "FQUARRY-REF-491",
+        exit: 8,
+        message: format!("cannot canonicalize grants: {e}"),
+    })?;
+    let grants_digest = blake3_domain_digest("fquarry.corpus.grants.v1", &grants_jcs);
 
-    let grants_digest = blake3_domain_digest("fquarry.mvc0.grants.v1", sources_digest.as_str().as_bytes());
-    let notice_digest = blake3_domain_digest("fquarry.mvc0.notice.v1", sources_digest.as_str().as_bytes());
-    let pred_digest = blake3_domain_digest("fquarry.mvc0.predicates.v1", sources_digest.as_str().as_bytes());
+    let notice_digest = if licence_set.tiers.contains(&LicenceTierKey::T2) {
+        let Some(ref nb_rel) = spec.notice_bundle_file else {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-253",
+                7,
+                "G-DATA-LIC",
+                "missing_t2_notice_bundle",
+                format!(
+                    "corpus `{corpus_id}` includes T2OpenAttribution sources and requires a verified notice_bundle_file"
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "notice".into(),
+                        "--corpus".into(),
+                        corpus_id,
+                        "--write-notices".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        };
+        let nb_path = resolve_relative_path(&stage_base, nb_rel);
+        let nb_bytes = read_local_bytes(&nb_path.to_string_lossy())?;
+        let (nb, _): (NoticeBundle, _) = from_strict_json(&nb_bytes, DATA_CONTRACT_BUDGET)
+            .map_err(|e| QueryError {
+                code: "FQUARRY-REF-253",
+                exit: 7,
+                message: format!("invalid notice_bundle_file `{}`: {e}", nb_path.display()),
+            })?;
+        if let Err(err) = nb.verify_for_recipient(&nb.recipient, &licence_set) {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-253",
+                7,
+                "G-DATA-LIC",
+                &err.reason,
+                err.message.into_string(),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "notice".into(),
+                        "--corpus".into(),
+                        corpus_id,
+                        "--write-notices".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+        nb.bundle_digest
+    } else if let Some(ref nb_rel) = spec.notice_bundle_file {
+        let nb_path = resolve_relative_path(&stage_base, nb_rel);
+        let nb_bytes = read_local_bytes(&nb_path.to_string_lossy())?;
+        let (nb, _): (NoticeBundle, _) = from_strict_json(&nb_bytes, DATA_CONTRACT_BUDGET)
+            .map_err(|e| QueryError {
+                code: "FQUARRY-REF-253",
+                exit: 7,
+                message: format!("invalid notice_bundle_file `{}`: {e}", nb_path.display()),
+            })?;
+        if let Err(err) = nb.verify_for_recipient(&nb.recipient, &licence_set) {
+            return Ok(ingest_refusal(
+                "corpus build",
+                "FQUARRY-REF-253",
+                7,
+                "G-DATA-LIC",
+                &err.reason,
+                err.message.into_string(),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "notice".into(),
+                        "--corpus".into(),
+                        corpus_id,
+                        "--write-notices".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+        nb.bundle_digest
+    } else {
+        NoticeBundle::build(&corpus_id, "corpus-compile", &licence_set)
+            .map_err(|e| QueryError {
+                code: "FQUARRY-REF-253",
+                exit: 7,
+                message: e.message.into_string(),
+            })?
+            .bundle_digest
+    };
+
+    // Prove real non-circular lineage (`KA-AGG-33` full closure, byte-identical to fquarry-ingest).
+    let proof_digest = match prove_noncircular_wire(
+        &corpus_id,
+        &spec.lineage_graph,
+        &spec.calibration_nodes,
+        &spec.holdout_nodes,
+    ) {
+        Ok(dig) => dig,
+        Err((code, msg)) => {
+            return Ok(ingest_refusal(
+                "corpus build",
+                code,
+                3,
+                "G-DATA-CIRC",
+                "circular_or_unproved_lineage",
+                msg,
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "corpus".into(),
+                        "audit".into(),
+                        "--require-noncircular".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+    };
+
     let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
-
     let mut manifest = ValidationCorpusManifest {
         schema_version: FMT_CORPUS_1.to_owned(),
-        corpus_id: tier.as_str().to_ascii_lowercase(),
+        corpus_id,
         tier,
-        synthetic: false,
-        sources,
+        synthetic: spec.synthetic,
+        sources: compiled_sources,
         licence_manifest_sha256: sources_digest,
         grants_digest,
         notice_bundle_sha256: notice_digest,
         predicate_set_digest: pred_digest,
-        calibration_nodes: cal_nodes,
-        holdout_nodes: hold_nodes,
-        lineage_graph,
+        calibration_nodes: spec.calibration_nodes,
+        holdout_nodes: spec.holdout_nodes,
+        lineage_graph: spec.lineage_graph,
         lineage_proof: Some(proof_digest),
-        compiled_geo_digests: Vec::new(),
+        compiled_geo_digests: spec.compiled_geo_digests,
         manifest_sha256: placeholder,
     };
     manifest.manifest_sha256 = manifest.compute_manifest_digest().map_err(|e| QueryError {
@@ -884,7 +1754,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
     })?;
 
     let mut written_path: Option<String> = None;
-    if let Some(out_file) = command.options.get("out") {
+    if let Some(out_file) = out_opt {
         let p = PathBuf::from(out_file);
         if let Some(parent) = p.parent()
             && !parent.as_os_str().is_empty()
@@ -905,8 +1775,8 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
 
     let mut env = base("corpus build");
     env.world = WorldRef::Reality;
-    env.synthetic = false;
-    env.licence_ceiling = LicenceTierWire::T3IsolatedOrFactsOnly;
+    env.synthetic = manifest.synthetic;
+    env.licence_ceiling = ceiling;
     env.receipts.push(ReceiptView {
         receipt_id: format!("corpus-build.{}", manifest.corpus_id),
         digest: manifest.manifest_sha256.clone(),
@@ -929,6 +1799,11 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
     Ok(env)
 }
 
+fn is_banned_licence_tier_str(tier: &str) -> bool {
+    let lower = tier.trim().to_ascii_lowercase();
+    lower.contains("t4") || lower.contains("banned")
+}
+
 fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     let Some(manifest_path) = command.options.get("manifest") else {
         return Err(QueryError {
@@ -946,6 +1821,81 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         exit: 8,
         message: format!("invalid FMT-CORPUS-1 manifest: {e}"),
     })?;
+
+    if manifest.sources.is_empty() {
+        return Ok(ingest_refusal(
+            "corpus audit",
+            "FQUARRY-REF-259",
+            8,
+            "G-DATA-SYNTH",
+            "empty_corpus_sources",
+            format!("manifest `{}` declares zero sources", manifest.corpus_id),
+            NextAction {
+                argv: vec![
+                    "fquarry".into(),
+                    "corpus".into(),
+                    "build".into(),
+                    "--tier".into(),
+                    "mvc-0".into(),
+                    "--real-only".into(),
+                ],
+                requires: ScopeKind::PublicRead,
+            },
+        ));
+    }
+
+    for src in &manifest.sources {
+        if is_banned_licence_tier_str(&src.licence_tier) {
+            return Ok(ingest_refusal(
+                "corpus audit",
+                "FQUARRY-REF-251",
+                7,
+                "G-DATA-LIC",
+                "t4_banned_source_in_corpus",
+                format!(
+                    "source `{}` in manifest `{}` carries banned licence_tier `{}`",
+                    src.source_id, manifest.corpus_id, src.licence_tier
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "license-check".into(),
+                        "--source".into(),
+                        src.source_id.clone(),
+                        "--show-clean-alternative".into(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+        if is_zero_digest(&src.content_sha256)
+            || is_zero_digest(&src.terms_sha256)
+            || is_zero_digest(&src.quarantine_sha256)
+        {
+            return Ok(ingest_refusal(
+                "corpus audit",
+                "FQUARRY-REF-267",
+                8,
+                "G-DATA-MIRROR",
+                "zero_source_digest_in_corpus",
+                format!(
+                    "source `{}` in manifest `{}` carries an all-zero content/terms/quarantine digest",
+                    src.source_id, manifest.corpus_id
+                ),
+                NextAction {
+                    argv: vec![
+                        "fquarry".into(),
+                        "data".into(),
+                        "verify".into(),
+                        "--ref".into(),
+                        src.source_id.clone(),
+                    ],
+                    requires: ScopeKind::PublicRead,
+                },
+            ));
+        }
+    }
 
     // G-DATA-SYNTH: real-data gate refuses synthetic: true, RealEntityAnalog, OracleLaneTransferred.
     if manifest.synthetic
@@ -1010,11 +1960,61 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
     let mut recomputed_proof: Option<WireDigest> = None;
     if require_noncircular {
         match prove_noncircular_wire(
+            &manifest.corpus_id,
             &manifest.lineage_graph,
             &manifest.calibration_nodes,
             &manifest.holdout_nodes,
         ) {
             Ok(dig) => {
+                let Some(ref recorded) = manifest.lineage_proof else {
+                    return Ok(ingest_refusal(
+                        "corpus audit",
+                        "FQUARRY-REF-270",
+                        3,
+                        "G-DATA-CIRC",
+                        "missing_lineage_proof",
+                        format!(
+                            "manifest `{}` omits required lineage_proof under --require-noncircular",
+                            manifest.corpus_id
+                        ),
+                        NextAction {
+                            argv: vec![
+                                "fquarry".into(),
+                                "corpus".into(),
+                                "audit".into(),
+                                "--manifest".into(),
+                                manifest_path.clone(),
+                                "--require-noncircular".into(),
+                            ],
+                            requires: ScopeKind::PublicRead,
+                        },
+                    ));
+                };
+                if recorded != &dig {
+                    return Ok(ingest_refusal(
+                        "corpus audit",
+                        "FQUARRY-REF-270",
+                        3,
+                        "G-DATA-CIRC",
+                        "lineage_proof_digest_mismatch",
+                        format!(
+                            "manifest lineage_proof {} does not match recomputed closure proof {}",
+                            recorded.as_str(),
+                            dig.as_str()
+                        ),
+                        NextAction {
+                            argv: vec![
+                                "fquarry".into(),
+                                "corpus".into(),
+                                "audit".into(),
+                                "--manifest".into(),
+                                manifest_path.clone(),
+                                "--require-noncircular".into(),
+                            ],
+                            requires: ScopeKind::PublicRead,
+                        },
+                    ));
+                }
                 recomputed_proof = Some(dig);
             }
             Err((_, msg)) => {
@@ -1041,7 +2041,11 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         }
     }
 
-    let suppressed_total: u64 = manifest.sources.iter().map(|s| s.suppressed_cells_count).sum();
+    let suppressed_total: u64 = manifest
+        .sources
+        .iter()
+        .map(|s| s.suppressed_cells_count)
+        .sum();
     let mut env = base("corpus audit");
     env.world = WorldRef::Reality;
     env.synthetic = manifest.synthetic;
@@ -1063,24 +2067,95 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
     Ok(env)
 }
 
+fn find_strict_dependency_cycle<'a>(
+    nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+    visited_all: &BTreeSet<&'a str>,
+) -> Option<Vec<String>> {
+    // 0 = unvisited, 1 = visiting (on stack), 2 = done
+    let mut color: BTreeMap<&'a str, u8> = BTreeMap::new();
+    let mut stack: Vec<&'a str> = Vec::new();
+
+    fn dfs<'a>(
+        u: &'a str,
+        nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
+        color: &mut BTreeMap<&'a str, u8>,
+        stack: &mut Vec<&'a str>,
+    ) -> Option<Vec<String>> {
+        color.insert(u, 1);
+        stack.push(u);
+        if let Some(node) = nodes.get(u) {
+            for edge in &node.edges {
+                if !matches!(
+                    edge.role,
+                    LineageRoleWire::ExactArithmeticDependency | LineageRoleWire::EstimatorInput
+                ) {
+                    continue;
+                }
+                let v = edge.target.as_str();
+                match color.get(v).copied().unwrap_or(0) {
+                    1 => {
+                        let start = stack.iter().position(|&x| x == v).unwrap_or(0);
+                        let mut cyc: Vec<String> =
+                            stack[start..].iter().map(|s| (*s).to_owned()).collect();
+                        cyc.push(v.to_owned());
+                        return Some(cyc);
+                    }
+                    0 => {
+                        if let Some(cyc) = dfs(v, nodes, color, stack) {
+                            return Some(cyc);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        stack.pop();
+        color.insert(u, 2);
+        None
+    }
+
+    for &start in visited_all {
+        if color.get(start).copied().unwrap_or(0) == 0
+            && let Some(cyc) = dfs(start, nodes, &mut color, &mut stack)
+        {
+            return Some(cyc);
+        }
+    }
+    None
+}
+
 fn prove_noncircular_wire(
+    split_id: &str,
     graph: &[MeasurementLineageWire],
     cal_nodes: &[String],
     hold_nodes: &[String],
 ) -> Result<WireDigest, (&'static str, String)> {
     if cal_nodes.is_empty() || hold_nodes.is_empty() {
-        return Err(("FQUARRY-REF-270", "calibration and holdout sets must be non-empty".into()));
+        return Err((
+            "FQUARRY-REF-270",
+            "calibration and holdout sets must be non-empty".into(),
+        ));
     }
-    let nodes: BTreeMap<&str, &MeasurementLineageWire> =
-        graph.iter().map(|n| (n.field.as_str(), n)).collect();
+    let mut nodes: BTreeMap<&str, &MeasurementLineageWire> = BTreeMap::new();
+    for n in graph {
+        if nodes.insert(n.field.as_str(), n).is_some() {
+            return Err((
+                "FQUARRY-REF-270",
+                format!("duplicate lineage node `{}` in graph", n.field),
+            ));
+        }
+    }
     let cal_set: BTreeSet<&str> = cal_nodes.iter().map(String::as_str).collect();
     let hold_set: BTreeSet<&str> = hold_nodes.iter().map(String::as_str).collect();
 
     if let Some(ov) = cal_set.intersection(&hold_set).next() {
-        return Err(("FQUARRY-REF-270", format!("node `{ov}` appears in both splits")));
+        return Err((
+            "FQUARRY-REF-270",
+            format!("node `{ov}` appears in both splits"),
+        ));
     }
 
-    // Check completeness & reachability.
+    // Check completeness, reachability, and resolved edge targets.
     let mut visited = BTreeSet::new();
     let mut q: VecDeque<&str> = cal_set.iter().chain(hold_set.iter()).copied().collect();
     while let Some(u) = q.pop_front() {
@@ -1093,15 +2168,37 @@ fn prove_noncircular_wire(
         if !n.ancestry_complete {
             return Err((
                 "FQUARRY-REF-270",
-                format!("node `{u}` has ancestry_complete=false (unproved quarterly/source ancestry)"),
+                format!(
+                    "node `{u}` has ancestry_complete=false (unproved quarterly/source ancestry)"
+                ),
             ));
         }
         for e in &n.edges {
+            if !nodes.contains_key(e.target.as_str()) {
+                return Err((
+                    "FQUARRY-REF-270",
+                    format!(
+                        "node `{u}` references unresolved ancestor `{}` via {:?}",
+                        e.target, e.role
+                    ),
+                ));
+            }
             q.push_back(e.target.as_str());
         }
     }
 
-    // Check strict circular closure (ExactArithmeticDependency / EstimatorInput) and shared groups.
+    // Reject cycles on strict dependency edges (`ExactArithmeticDependency` / `EstimatorInput`).
+    if let Some(cycle_path) = find_strict_dependency_cycle(&nodes, &visited) {
+        return Err((
+            "FQUARRY-REF-270",
+            format!(
+                "circular dependency cycle detected in split `{split_id}`: {}",
+                cycle_path.join(" -> ")
+            ),
+        ));
+    }
+
+    // Compute strict-ancestor closures (`ExactArithmeticDependency` / `EstimatorInput`).
     fn strict_anc<'a>(
         roots: &BTreeSet<&'a str>,
         nodes: &BTreeMap<&'a str, &'a MeasurementLineageWire>,
@@ -1116,7 +2213,8 @@ fn prove_noncircular_wire(
                 for e in &n.edges {
                     if matches!(
                         e.role,
-                        LineageRoleWire::ExactArithmeticDependency | LineageRoleWire::EstimatorInput
+                        LineageRoleWire::ExactArithmeticDependency
+                            | LineageRoleWire::EstimatorInput
                     ) {
                         qq.push_back(e.target.as_str());
                     }
@@ -1125,37 +2223,160 @@ fn prove_noncircular_wire(
         }
         out
     }
-    let ca = strict_anc(&cal_set, &nodes);
-    let ha = strict_anc(&hold_set, &nodes);
-    if let Some(shared) = ca.intersection(&ha).next() {
+    let cal_closure = strict_anc(&cal_set, &nodes);
+    let hold_closure = strict_anc(&hold_set, &nodes);
+    if let Some(shared) = cal_closure.intersection(&hold_closure).next() {
         return Err((
             "FQUARRY-REF-270",
             format!("circular EstimatorInput/ExactArithmeticDependency overlap at `{shared}`"),
         ));
     }
 
-    let cal_groups: BTreeSet<&str> = cal_set
+    // Propagate measurement_groups and non-strict KA-AGG-33 roles across strict-ancestor closures
+    // (including 2-hop shared targets) so derived-node wrapping can never evade `G-DATA-CIRC`.
+    let cal_groups: BTreeSet<&str> = cal_closure
         .iter()
         .filter_map(|c| nodes.get(c).and_then(|n| n.measurement_group.as_deref()))
         .collect();
-    let hold_groups: BTreeSet<&str> = hold_set
+    let hold_groups: BTreeSet<&str> = hold_closure
         .iter()
         .filter_map(|h| nodes.get(h).and_then(|n| n.measurement_group.as_deref()))
         .collect();
     if let Some(g) = cal_groups.intersection(&hold_groups).next() {
         return Err((
             "FQUARRY-REF-270",
-            format!("shared measurement_group `{g}` crosses calibration and holdout"),
+            format!("shared measurement_group `{g}` crosses calibration and holdout closures"),
         ));
     }
 
-    let payload = json!({
-        "calibration_nodes": cal_nodes,
-        "holdout_nodes": hold_nodes,
-    });
-    let bytes = to_jcs_bytes(&payload, CORPUS_WIRE_BUDGET)
-        .map_err(|e| ("FQUARRY-REF-270", format!("encode error: {e}")))?;
-    Ok(blake3_domain_digest("fquarry.lineage.proof.v1", &bytes))
+    let mut cal_common_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_common_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut cal_sampling_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_sampling_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut cal_error_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_error_targets: BTreeSet<&str> = BTreeSet::new();
+
+    for (is_cal_src, src_closure, dst_closure) in [
+        (true, &cal_closure, &hold_closure),
+        (false, &hold_closure, &cal_closure),
+    ] {
+        for &src in src_closure {
+            if let Some(node) = nodes.get(src) {
+                for edge in &node.edges {
+                    let target = edge.target.as_str();
+                    match edge.role {
+                        LineageRoleWire::CommonPhysicalDriver => {
+                            if is_cal_src {
+                                cal_common_targets.insert(target);
+                            } else {
+                                hold_common_targets.insert(target);
+                            }
+                            if dst_closure.contains(target) {
+                                return Err((
+                                    "FQUARRY-REF-270",
+                                    format!(
+                                        "CommonPhysicalDriver edge between `{src}` and `{target}` crosses splits without explicit contract (KA-AGG-33 (2))"
+                                    ),
+                                ));
+                            }
+                        }
+                        LineageRoleWire::SharedSamplingUnit => {
+                            if is_cal_src {
+                                cal_sampling_targets.insert(target);
+                            } else {
+                                hold_sampling_targets.insert(target);
+                            }
+                            if dst_closure.contains(target) {
+                                return Err((
+                                    "FQUARRY-REF-270",
+                                    format!(
+                                        "SharedSamplingUnit edge between `{src}` and `{target}` crosses splits (KA-AGG-33 (6))"
+                                    ),
+                                ));
+                            }
+                        }
+                        LineageRoleWire::SharedMeasurementError => {
+                            if is_cal_src {
+                                cal_error_targets.insert(target);
+                            } else {
+                                hold_error_targets.insert(target);
+                            }
+                            if dst_closure.contains(target) {
+                                return Err((
+                                    "FQUARRY-REF-270",
+                                    format!(
+                                        "SharedMeasurementError edge between `{src}` and `{target}` crosses splits (KA-AGG-33 (7))"
+                                    ),
+                                ));
+                            }
+                        }
+                        LineageRoleWire::ExactArithmeticDependency
+                        | LineageRoleWire::EstimatorInput => {
+                            if dst_closure.contains(target) {
+                                return Err((
+                                    "FQUARRY-REF-270",
+                                    format!(
+                                        "circular {:?} edge between `{src}` and `{target}`",
+                                        edge.role
+                                    ),
+                                ));
+                            }
+                        }
+                        LineageRoleWire::MetadataOnly => {}
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(t) = cal_common_targets.intersection(&hold_common_targets).next() {
+        return Err((
+            "FQUARRY-REF-270",
+            format!("shared CommonPhysicalDriver target `{t}` crosses splits (KA-AGG-33 (2))"),
+        ));
+    }
+    if let Some(t) = cal_sampling_targets
+        .intersection(&hold_sampling_targets)
+        .next()
+    {
+        return Err((
+            "FQUARRY-REF-270",
+            format!("shared SharedSamplingUnit target `{t}` crosses splits (KA-AGG-33 (6))"),
+        ));
+    }
+    if let Some(t) = cal_error_targets.intersection(&hold_error_targets).next() {
+        return Err((
+            "FQUARRY-REF-270",
+            format!("shared SharedMeasurementError target `{t}` crosses splits (KA-AGG-33 (7))"),
+        ));
+    }
+
+    let sorted_cal: Vec<&str> = cal_set.iter().copied().collect();
+    let sorted_hold: Vec<&str> = hold_set.iter().copied().collect();
+    compute_independent_lineage_proof_sha256(split_id, &sorted_cal, &sorted_hold)
+        .map_err(|e| ("FQUARRY-REF-270", format!("encode error: {e}")))
+}
+
+fn is_exact_zero_decimal(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let stripped = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    for ch in stripped.chars() {
+        match ch {
+            '0' => saw_digit = true,
+            ',' => {}
+            '.' if !saw_dot => saw_dot = true,
+            _ => return false,
+        }
+    }
+    saw_digit
 }
 
 fn split_line(line: &str, delim: char) -> Vec<String> {

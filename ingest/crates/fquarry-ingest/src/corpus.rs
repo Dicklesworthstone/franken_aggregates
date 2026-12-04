@@ -4,12 +4,71 @@
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CompiledSourceRef, CorpusTier, FMT_CORPUS_1, MeasurementLineageWire,
-    ValidationCorpusManifest,
+    ValidationCorpusManifest, is_zero_digest,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::lineage::{LineageProofReport, SplitEvaluationPurpose, prove_lineage_split};
-use crate::{FQUARRY_REF_254, FQUARRY_REF_259, FQUARRY_REF_270, IngestError};
+use crate::{
+    FQUARRY_REF_251, FQUARRY_REF_254, FQUARRY_REF_259, FQUARRY_REF_267, FQUARRY_REF_270,
+    IngestError,
+};
+
+fn is_banned_licence_tier_str(tier: &str) -> bool {
+    let lower = tier.trim().to_ascii_lowercase();
+    lower.contains("t4") || lower.contains("banned")
+}
+
+fn validate_corpus_sources(
+    corpus_id: &str,
+    sources: &[CompiledSourceRef],
+) -> Result<(), IngestError> {
+    if sources.is_empty() {
+        return Err(IngestError::new(
+            FQUARRY_REF_259,
+            8,
+            "G-DATA-SYNTH",
+            "empty_corpus_sources",
+            format!("FMT-CORPUS-1 corpus `{corpus_id}` must declare at least one compiled source"),
+            "fquarry corpus build --tier mvc-0 --real-only --out <manifest>",
+        ));
+    }
+    for src in sources {
+        if is_banned_licence_tier_str(&src.licence_tier) {
+            return Err(IngestError::new(
+                FQUARRY_REF_251,
+                7,
+                "G-DATA-LIC",
+                "t4_banned_source_in_corpus",
+                format!(
+                    "source `{}` in corpus `{corpus_id}` carries banned licence_tier `{}` (INV-DATA-1)",
+                    src.source_id, src.licence_tier
+                ),
+                format!(
+                    "fquarry data license-check --source {} --show-clean-alternative",
+                    src.source_id
+                ),
+            ));
+        }
+        if is_zero_digest(&src.content_sha256)
+            || is_zero_digest(&src.terms_sha256)
+            || is_zero_digest(&src.quarantine_sha256)
+        {
+            return Err(IngestError::new(
+                FQUARRY_REF_267,
+                8,
+                "G-DATA-MIRROR",
+                "zero_source_digest_in_corpus",
+                format!(
+                    "source `{}` in corpus `{corpus_id}` carries an all-zero content/terms/quarantine digest",
+                    src.source_id
+                ),
+                format!("fquarry data verify --ref {}", src.source_id),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Enforce `G-DATA-SYNTH` (`INV-DATA-6`): `synthetic: true`, `RealEntityAnalog`, and oracle
 /// `Transferred` artifacts are NEVER admitted to a real-data gate (`FQUARRY-REF-259`, exit 8).
@@ -80,6 +139,8 @@ pub struct CorpusCompileInput {
 pub fn compile_corpus_manifest(
     input: CorpusCompileInput,
 ) -> Result<(ValidationCorpusManifest, LineageProofReport), IngestError> {
+    validate_corpus_sources(&input.corpus_id, &input.sources)?;
+
     // Check absences first: no zero-coerced suppressed cells may enter a compiled corpus.
     for src in &input.sources {
         if src.zero_coerced_suppressions > 0 {
@@ -186,6 +247,7 @@ pub fn audit_corpus_manifest(
         )
     })?;
 
+    validate_corpus_sources(&manifest.corpus_id, &manifest.sources)?;
     enforce_real_gate_partition(manifest, require_real_only)?;
 
     let mut suppressed_total = 0u64;
@@ -216,9 +278,20 @@ pub fn audit_corpus_manifest(
             &manifest.holdout_nodes,
             purpose,
         )?;
-        if let Some(ref recorded) = manifest.lineage_proof
-            && recorded != &report.proof_digest
-        {
+        let Some(ref recorded) = manifest.lineage_proof else {
+            return Err(IngestError::new(
+                FQUARRY_REF_270,
+                3,
+                "G-DATA-CIRC",
+                "missing_lineage_proof",
+                format!(
+                    "manifest `{}` omits required lineage_proof under --require-noncircular",
+                    manifest.corpus_id
+                ),
+                "fquarry corpus audit --manifest <path> --require-noncircular",
+            ));
+        };
+        if recorded != &report.proof_digest {
             return Err(IngestError::new(
                 FQUARRY_REF_270,
                 3,

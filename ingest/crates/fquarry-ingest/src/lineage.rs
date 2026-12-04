@@ -12,6 +12,7 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
 use fquarry_wire::corpus::{
     CORPUS_WIRE_BUDGET, LineageRoleWire, MeasurementLineageWire, ResidualWitnessWire,
+    is_zero_digest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,9 +26,7 @@ pub enum SplitEvaluationPurpose {
     IndependentPhysicalValidation,
     /// Same-site physical process comparison (`CommonPhysicalDriver`) with an explicit contract
     /// acknowledging shared physical driver while verifying separate measurement instruments.
-    CommonPhysicalDriverContract {
-        contract_id: String,
-    },
+    CommonPhysicalDriverContract { contract_id: String },
     /// Narrowed witnessed-residual contract `Y = X + Z` scored strictly on `Y - X = Z` vs `Z_hat`
     /// (`KA-AGG-33` disposition (5), `ADJ-E1-21`).
     WitnessedResidual {
@@ -38,13 +37,9 @@ pub enum SplitEvaluationPurpose {
     },
     /// Blocked validation split respecting `SharedSamplingUnit` `measurement_group` boundaries
     /// (`KA-AGG-33` disposition (6), e.g. PA Gettysburg Quarry / Gettysburg Quarry North).
-    BlockedSamplingGroup {
-        group_blocked_verified: bool,
-    },
+    BlockedSamplingGroup { group_blocked_verified: bool },
     /// Correlated-error validation carrying shared measurement-group covariance (`KA-AGG-33` (7)).
-    SharedErrorCovarianceCarried {
-        covariance_carried: bool,
-    },
+    SharedErrorCovarianceCarried { covariance_carried: bool },
 }
 
 /// Exact rational residual score computed for `KA-AGG-33` disposition (5).
@@ -174,6 +169,7 @@ pub fn prove_lineage_split(
 
     // 4. Witnessed residual evaluation (`KA-AGG-33` disposition 5, Y = X + Z).
     let mut residual_score: Option<ExactResidualScore> = None;
+    let mut witness_binding: Option<&ResidualWitnessWire> = None;
     let mut notes = Vec::new();
     if let SplitEvaluationPurpose::WitnessedResidual {
         witness_id,
@@ -182,6 +178,12 @@ pub fn prove_lineage_split(
         z_hat,
     } = purpose
     {
+        if witness_id.trim().is_empty() {
+            return Err(ref270(
+                "empty_witness_id",
+                "WitnessedResidual contract requires a non-empty witness_id",
+            ));
+        }
         // Locate a holdout node carrying a matching `ResidualWitnessWire`.
         let (witness_hold_node, witness) = hold_set
             .iter()
@@ -234,6 +236,7 @@ pub fn prove_lineage_split(
             *z_actual,
             *z_hat,
         )?);
+        witness_binding = Some(witness);
         notes.push(format!(
             "admitted under narrowed WitnessedResidual contract `{witness_id}` (scoring Y-X=Z vs Z_hat; full-Y scoring remains forbidden)"
         ));
@@ -241,8 +244,9 @@ pub fn prove_lineage_split(
         // Not a WitnessedResidual contract: check full circular dependency paths!
         check_strict_separation(&nodes, &cal_set, &hold_set)?;
 
-        // Also check direct edges between calibration and holdout for the other 4 LineageRoles:
-        // CommonPhysicalDriver, SharedSamplingUnit, SharedMeasurementError, MetadataOnly.
+        // Also check direct & ancestor-closure edges between calibration and holdout for the
+        // other 4 LineageRoles: CommonPhysicalDriver, SharedSamplingUnit, SharedMeasurementError,
+        // MetadataOnly.
         check_cross_split_roles(&nodes, &cal_set, &hold_set, purpose, &mut notes)?;
     }
 
@@ -255,6 +259,8 @@ pub fn prove_lineage_split(
         holdout_nodes: &'a [&'a str],
         purpose: &'a SplitEvaluationPurpose,
         residual_score: &'a Option<ExactResidualScore>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        residual_witness: Option<&'a ResidualWitnessWire>,
     }
     let bytes = to_jcs_bytes(
         &ProofPreimage {
@@ -263,6 +269,7 @@ pub fn prove_lineage_split(
             holdout_nodes: &sorted_hold,
             purpose,
             residual_score: &residual_score,
+            residual_witness: witness_binding,
         },
         CORPUS_WIRE_BUDGET,
     )
@@ -376,8 +383,95 @@ fn verify_witnessed_residual(
             "witnessed residual requires x_observed >= 0, z_actual > 0, z_hat >= 0",
         ));
     }
+    if is_zero_digest(&witness.subtraction_witness_digest)
+        || is_zero_digest(&witness.residual_independence_digest)
+    {
+        return Err(ref270(
+            "zero_residual_witness_digest",
+            format!(
+                "ResidualWitnessWire `{}` carries an all-zero subtraction or independence witness digest",
+                witness.witness_id
+            ),
+        ));
+    }
+    if witness.total_node == witness.observed_component_node
+        || witness.total_node == witness.independent_residual_node
+        || witness.observed_component_node == witness.independent_residual_node
+    {
+        return Err(ref270(
+            "degenerate_residual_witness_nodes",
+            format!(
+                "ResidualWitnessWire `{}` must reference three distinct nodes (total, observed_component, independent_residual)",
+                witness.witness_id
+            ),
+        ));
+    }
+
+    // Bind `total_node` edges: `Y` MUST declare `ExactArithmeticDependency` edges to BOTH `X`
+    // (`observed_component_node`) and `Z` (`independent_residual_node`).
+    let total_meta = nodes.get(witness.total_node.as_str()).ok_or_else(|| {
+        ref270(
+            "unresolved_lineage_node",
+            format!("missing total_node `{}`", witness.total_node),
+        )
+    })?;
+    let has_exact_x = total_meta.edges.iter().any(|e| {
+        e.target == witness.observed_component_node
+            && e.role == LineageRoleWire::ExactArithmeticDependency
+    });
+    let has_exact_z = total_meta.edges.iter().any(|e| {
+        e.target == witness.independent_residual_node
+            && e.role == LineageRoleWire::ExactArithmeticDependency
+    });
+    if !has_exact_x || !has_exact_z {
+        return Err(ref270(
+            "missing_residual_decomposition_edges",
+            format!(
+                "ResidualWitnessWire `{}` total_node `{}` must declare ExactArithmeticDependency edges to both observed_component `{}` and independent_residual `{}`",
+                witness.witness_id,
+                witness.total_node,
+                witness.observed_component_node,
+                witness.independent_residual_node
+            ),
+        ));
+    }
+
+    // `observed_component_node` (X) must belong to `cal_set` or its strict-ancestor closure.
+    let cal_closure = collect_strict_ancestors(nodes, cal_set);
+    if !cal_closure.contains(witness.observed_component_node.as_str()) {
+        return Err(ref270(
+            "observed_component_not_in_calibration",
+            format!(
+                "ResidualWitnessWire `{}` observed_component_node `{}` is not in the calibration split or its strict ancestry",
+                witness.witness_id, witness.observed_component_node
+            ),
+        ));
+    }
+
+    // Every OTHER strict dependency edge of `total_node` (besides `observed_component_node`)
+    // must remain strictly separated from `cal_set` so `total_node` cannot smuggle a third
+    // calibration-tainted input alongside `X` and `Z`.
+    let other_strict_targets: BTreeSet<&str> = total_meta
+        .edges
+        .iter()
+        .filter(|e| is_strict_circular_role(e.role) && e.target != witness.observed_component_node)
+        .map(|e| e.target.as_str())
+        .collect();
+    if !other_strict_targets.is_empty() {
+        check_strict_separation(nodes, cal_set, &other_strict_targets).map_err(|err| {
+            ref270(
+                "total_node_extra_circular_dependency",
+                format!(
+                    "total_node `{}` carries non-witnessed calibration dependency: {}",
+                    witness.total_node, err.message
+                ),
+            )
+        })?;
+    }
+
     // Verify the residual node `Z` itself has NO circular `EstimatorInput`/`ExactArithmeticDependency`
-    // path into the calibration split (`X`) AND shares NO strict dependency ancestor with `cal_set`!
+    // path into the calibration split (`X`) AND passes all cross-split non-strict role checks
+    // (measurement_group, SharedMeasurementError, SharedSamplingUnit, CommonPhysicalDriver)!
     let mut z_set = BTreeSet::new();
     z_set.insert(witness.independent_residual_node.as_str());
     if cal_set.contains(witness.independent_residual_node.as_str()) {
@@ -398,13 +492,32 @@ fn verify_witnessed_residual(
             ),
         )
     })?;
-    let y_total = x_observed.checked_add(z_actual).ok_or_else(|| {
-        ref270("residual_overflow", "Y = X + Z overflowed i128")
+    let mut z_notes = Vec::new();
+    check_cross_split_roles(
+        nodes,
+        cal_set,
+        &z_set,
+        &SplitEvaluationPurpose::IndependentPhysicalValidation,
+        &mut z_notes,
+    )
+    .map_err(|err| {
+        ref270(
+            "residual_component_cross_split_taint",
+            format!(
+                "residual component `{}` fails independence role checks against calibration split: {}",
+                witness.independent_residual_node, err.message
+            ),
+        )
     })?;
+
+    let y_total = x_observed
+        .checked_add(z_actual)
+        .ok_or_else(|| ref270("residual_overflow", "Y = X + Z overflowed i128"))?;
     let abs_err = z_actual.abs_diff(z_hat);
     let z_den = z_actual as u128;
     let y_den = y_total as u128;
-    let residual_error_bps = u64::try_from((abs_err.saturating_mul(10_000)) / z_den).unwrap_or(u64::MAX);
+    let residual_error_bps =
+        u64::try_from((abs_err.saturating_mul(10_000)) / z_den).unwrap_or(u64::MAX);
     let full_y_understated_bps = (abs_err.saturating_mul(10_000))
         .checked_div(y_den)
         .map_or(0, |v| u64::try_from(v).unwrap_or(u64::MAX));
@@ -424,30 +537,72 @@ fn check_cross_split_roles(
     purpose: &SplitEvaluationPurpose,
     notes: &mut Vec<String>,
 ) -> Result<(), IngestError> {
+    // Propagate measurement_groups and non-strict roles across the FULL strict-ancestor
+    // closures (`ExactArithmeticDependency` / `EstimatorInput`) so wrapping a tainted node
+    // behind a derived node (`A -> A0`, `B -> B0`) can never evade `KA-AGG-33`.
+    let cal_closure = collect_strict_ancestors(nodes, cal_set);
+    let hold_closure = collect_strict_ancestors(nodes, hold_set);
+
     let mut cal_groups: BTreeSet<&str> = BTreeSet::new();
     let mut hold_groups: BTreeSet<&str> = BTreeSet::new();
-    for c in cal_set {
+    for c in &cal_closure {
         if let Some(g) = nodes.get(c).and_then(|n| n.measurement_group.as_deref()) {
             cal_groups.insert(g);
         }
     }
-    for h in hold_set {
+    for h in &hold_closure {
         if let Some(g) = nodes.get(h).and_then(|n| n.measurement_group.as_deref()) {
             hold_groups.insert(g);
         }
     }
 
-    // Inspect all directed edges crossing between calibration and holdout in either direction.
+    // Inspect all directed edges crossing between `cal_closure` and `hold_closure` in either
+    // direction, PLUS shared non-strict targets reached from both closures (2-hop diamonds).
     let mut saw_common_driver = false;
     let mut saw_shared_sampling = false;
     let mut saw_shared_error = false;
     let mut saw_metadata_only = false;
 
-    for (src_set, dst_set) in [(cal_set, hold_set), (hold_set, cal_set)] {
-        for &src in src_set {
+    let mut cal_common_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_common_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut cal_sampling_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_sampling_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut cal_error_targets: BTreeSet<&str> = BTreeSet::new();
+    let mut hold_error_targets: BTreeSet<&str> = BTreeSet::new();
+
+    for (is_cal_src, src_closure, dst_closure) in [
+        (true, &cal_closure, &hold_closure),
+        (false, &hold_closure, &cal_closure),
+    ] {
+        for &src in src_closure {
             if let Some(node) = nodes.get(src) {
                 for edge in &node.edges {
-                    if !dst_set.contains(edge.target.as_str()) {
+                    let target = edge.target.as_str();
+                    match edge.role {
+                        LineageRoleWire::CommonPhysicalDriver => {
+                            if is_cal_src {
+                                cal_common_targets.insert(target);
+                            } else {
+                                hold_common_targets.insert(target);
+                            }
+                        }
+                        LineageRoleWire::SharedSamplingUnit => {
+                            if is_cal_src {
+                                cal_sampling_targets.insert(target);
+                            } else {
+                                hold_sampling_targets.insert(target);
+                            }
+                        }
+                        LineageRoleWire::SharedMeasurementError => {
+                            if is_cal_src {
+                                cal_error_targets.insert(target);
+                            } else {
+                                hold_error_targets.insert(target);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if !dst_closure.contains(target) {
                         continue;
                     }
                     match edge.role {
@@ -456,8 +611,8 @@ fn check_cross_split_roles(
                             return Err(ref270(
                                 "direct_circular_edge",
                                 format!(
-                                    "circular {:?} edge between `{src}` and `{}`",
-                                    edge.role, edge.target
+                                    "circular {:?} edge between `{src}` and `{target}`",
+                                    edge.role
                                 ),
                             ));
                         }
@@ -477,6 +632,28 @@ fn check_cross_split_roles(
                 }
             }
         }
+    }
+
+    if cal_common_targets
+        .intersection(&hold_common_targets)
+        .next()
+        .is_some()
+    {
+        saw_common_driver = true;
+    }
+    if cal_sampling_targets
+        .intersection(&hold_sampling_targets)
+        .next()
+        .is_some()
+    {
+        saw_shared_sampling = true;
+    }
+    if cal_error_targets
+        .intersection(&hold_error_targets)
+        .next()
+        .is_some()
+    {
+        saw_shared_error = true;
     }
 
     let shared_group: Option<&str> = cal_groups.intersection(&hold_groups).next().copied();
@@ -548,7 +725,8 @@ fn check_cross_split_roles(
         group_blocked_verified: true,
     } = purpose
     {
-        notes.push("verified disjoint measurement_group blocking for SharedSamplingUnit".to_owned());
+        notes
+            .push("verified disjoint measurement_group blocking for SharedSamplingUnit".to_owned());
     }
 
     if saw_metadata_only {

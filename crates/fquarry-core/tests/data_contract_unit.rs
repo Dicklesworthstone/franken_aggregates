@@ -8,17 +8,19 @@ use fquarry_core::data_contract::guards::{
     ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, evaluate_g_data_conf, evaluate_g_data_lic,
 };
 use fquarry_core::data_contract::rights::{
-    AuthorityInstrumentRef, BanReason, CA_PRC_2207G_MIN_OPERATIONS, CompartmentId,
-    ConfidentialityPredicate, ConfidentialityPredicateKind, ConfidentialityPredicateSet,
-    DATA_CONTRACT_BUDGET, DataSourceRecord, DealCleanRoomRef, EndpointStatus, FQUARRY_REF_251,
-    FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264, FQUARRY_REF_460, FQUARRY_REF_462,
-    FQUARRY_REF_701, IsolationBoundary, LeadAgencyGroupingRef, LicenceSet, LicenceTier,
-    LicenceTierKey, LineageEdge, LineageRole, MeasurementLineage, MeasurementNodeRef, NoticeBundle,
-    NoticeEntry, PredicateScopeRef, ReleaseContextRef, SourceGrantRef, SourceObservationClass,
-    SupportScopeRef, TOARC_MIN_CLIENTS, TOARC_MIN_REPORTING, ToarcGroupingRuleRef, UnitBasisSpec,
+    AuthorityInstrumentRef, BanReason, CA_PRC_2207G_MIN_OPERATIONS, ColumnOrRecordLocator,
+    CompartmentId, ConfidentialityPredicate, ConfidentialityPredicateKind,
+    ConfidentialityPredicateSet, DATA_CONTRACT_BUDGET, DataSourceRecord, DealCleanRoomRef,
+    EndpointStatus, FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264,
+    FQUARRY_REF_460, FQUARRY_REF_462, FQUARRY_REF_701, IsolationBoundary, LeadAgencyGroupingRef,
+    LicenceSet, LicenceTier, LicenceTierKey, LineageEdge, LineageRole, MeasurementLineage,
+    MeasurementNodeRef, NoticeBundle, NoticeEntry, PredicateScopeRef, ReleaseContextRef,
+    SourceGrantRef, SourceObservationClass, SupportScopeRef, TOARC_MIN_CLIENTS,
+    TOARC_MIN_REPORTING, ToarcGroupingRuleRef, UnitBasisSpec,
 };
 use fquarry_core::data_contract::sources::{
-    decode_mirror_roster_strict, decode_sources_registry_strict,
+    SourcesRegistryFile, decode_mirror_roster_strict, decode_sources_registry_strict,
+    is_private_or_nonfederal_source,
 };
 use fquarry_core::ids::{EvidenceCutId, TenantId, WitnessRef};
 use fquarry_core::time::{AvailabilityBound, HalfOpenInterval};
@@ -167,7 +169,8 @@ fn statutory_constants_and_canonical_rights_roundtrip() {
     ];
     for tier in &tiers {
         let bytes = to_jcs_bytes(tier, DATA_CONTRACT_BUDGET).unwrap();
-        let (decoded, _): (LicenceTier, _) = from_strict_json(&bytes, DATA_CONTRACT_BUDGET).unwrap();
+        let (decoded, _): (LicenceTier, _) =
+            from_strict_json(&bytes, DATA_CONTRACT_BUDGET).unwrap();
         assert_eq!(&decoded, tier);
     }
 
@@ -253,7 +256,12 @@ fn golden_decodes_real_m0_week1_mirror_and_sources_registries() {
             .iter()
             .any(|s| s.source_id == "doj_ftc.doc_nj_asphalt")
     );
-    assert!(sources.sources.iter().any(|s| s.source_id == "ca.dmr_mines"));
+    assert!(
+        sources
+            .sources
+            .iter()
+            .any(|s| s.source_id == "ca.dmr_mines")
+    );
     assert!(
         sources
             .sources
@@ -622,7 +630,12 @@ fn g_data_conf_ca_differencing_toarc_and_adj_e1_17_conjunctions() {
     assert_eq!(err.reason, "ca_prc_2207g_differencing_recovery");
 
     // Sequential snapshot differencing: {op1,op2,op3}=90 then {op1,op2,op3,op4}=120 isolates op4=30.
-    let seq_hist = vec![op_cell("snap-t1", "county-x", &["op-1", "op-2", "op-3"], 90)];
+    let seq_hist = vec![op_cell(
+        "snap-t1",
+        "county-x",
+        &["op-1", "op-2", "op-3"],
+        90,
+    )];
     let seq_cand = vec![op_cell(
         "snap-t2",
         "county-x",
@@ -637,7 +650,12 @@ fn g_data_conf_ca_differencing_toarc_and_adj_e1_17_conjunctions() {
     assert_eq!(err.exit_code, 7);
 
     // Safe non-differencing CA release (>=3 ops, no known sub-cells) passes.
-    let safe_cand = vec![op_cell("pub-safe", "county-y", &["op-1", "op-2", "op-3"], 90)];
+    let safe_cand = vec![op_cell(
+        "pub-safe",
+        "county-y",
+        &["op-1", "op-2", "op-3"],
+        90,
+    )];
     let mut safe_req = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
     safe_req.candidate_cells = &safe_cand;
     evaluate_g_data_conf(&safe_req).expect("safe >=3 operation CA release must pass");
@@ -652,7 +670,10 @@ fn g_data_conf_ca_differencing_toarc_and_adj_e1_17_conjunctions() {
     }];
     let mut t_req = base_conf_req(&toarc_preds, ReleasePurpose::PublicExport, &empty_known);
     t_req.toarc_cells = &too_few_clients;
-    assert_eq!(evaluate_g_data_conf(&t_req).unwrap_err().code, FQUARRY_REF_252);
+    assert_eq!(
+        evaluate_g_data_conf(&t_req).unwrap_err().code,
+        FQUARRY_REF_252
+    );
 
     let too_few_reporting = [ToarcMunicipalCell {
         municipality: "Muni-B".to_owned(),
@@ -660,7 +681,10 @@ fn g_data_conf_ca_differencing_toarc_and_adj_e1_17_conjunctions() {
         reporting_tonnage_count: 1,
     }];
     t_req.toarc_cells = &too_few_reporting;
-    assert_eq!(evaluate_g_data_conf(&t_req).unwrap_err().code, FQUARRY_REF_252);
+    assert_eq!(
+        evaluate_g_data_conf(&t_req).unwrap_err().code,
+        FQUARRY_REF_252
+    );
 
     let valid_toarc = [ToarcMunicipalCell {
         municipality: "Muni-C".to_owned(),
@@ -850,7 +874,10 @@ fn competition_wall_deal_clean_room_and_twin_calibration_controls() {
     assert_eq!(err.code, FQUARRY_REF_460);
     assert_eq!(err.exit_code, 7);
 
-    for public_escape in [ReleasePurpose::PublicExport, ReleasePurpose::PublicGenerator] {
+    for public_escape in [
+        ReleasePurpose::PublicExport,
+        ReleasePurpose::PublicGenerator,
+    ] {
         let mut esc = base_conf_req(&twin_preds, public_escape, &empty_known);
         esc.recipient_principal = "tenant-alpha-cal";
         esc.recipient_tenant = Some(&tenant_alpha);
@@ -1067,4 +1094,428 @@ proptest! {
         prop_assert_eq!(&b1.attribution_map_json, &b2.attribution_map_json);
         prop_assert_eq!(b1.bundle_digest, b2.bundle_digest);
     }
+}
+
+#[test]
+fn planted_negatives_defect2_scoped_predicates_and_rref_linear_differencing() {
+    let empty_known = BTreeMap::new();
+
+    // 2(a) Predicates hidden ONLY inside `scoped_predicates` (empty `artifact_summary`) MUST be
+    //      enforced with their exact owner refusal code (`460`, `462`, `265`, `252`).
+    let mut scoped_twin = ConfidentialityPredicateSet::empty();
+    scoped_twin
+        .scoped_predicates
+        .entry(ColumnOrRecordLocator("col:yield_curve".into()))
+        .or_default()
+        .insert(tenant_pred("tenant-a", "TwinCalibration:site-1", "mvc-2"));
+    let req_twin = base_conf_req(&scoped_twin, ReleasePurpose::PublicExport, &empty_known);
+    assert_eq!(
+        evaluate_g_data_conf(&req_twin).unwrap_err().code,
+        FQUARRY_REF_460
+    );
+
+    let mut scoped_dcr = ConfidentialityPredicateSet::empty();
+    scoped_dcr
+        .scoped_predicates
+        .entry(ColumnOrRecordLocator("col:target_ebitda".into()))
+        .or_default()
+        .insert(dcr_pred("deal-99", "target"));
+    let req_dcr = base_conf_req(&scoped_dcr, ReleasePurpose::PublicExport, &empty_known);
+    assert_eq!(
+        evaluate_g_data_conf(&req_dcr).unwrap_err().code,
+        FQUARRY_REF_462
+    );
+
+    let mut scoped_pii = ConfidentialityPredicateSet::empty();
+    scoped_pii
+        .scoped_predicates
+        .entry(ColumnOrRecordLocator("col:phone".into()))
+        .or_default()
+        .insert(pii_pred("fmcsa"));
+    let req_pii = base_conf_req(&scoped_pii, ReleasePurpose::PublicExport, &empty_known);
+    assert_eq!(
+        evaluate_g_data_conf(&req_pii).unwrap_err().code,
+        "FQUARRY-REF-265"
+    );
+
+    // Even when `pii_stripped_clean == true`, inconsistent `scoped_predicates ⊄ artifact_summary`
+    // MUST fail closed (`FQUARRY-REF-252`).
+    let mut req_pii_clean = base_conf_req(&scoped_pii, ReleasePurpose::PublicExport, &empty_known);
+    req_pii_clean.pii_stripped_clean = true;
+    assert_eq!(
+        evaluate_g_data_conf(&req_pii_clean).unwrap_err().code,
+        FQUARRY_REF_252
+    );
+
+    // 2(b) Exact rational RREF linear differencing:
+    // Case 1: Non-nested U={1..7}, A={1,2,3,4}, B={4,5,6,7} -> op4 = A + B - U -> REF-252!
+    let ca_preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("ca.dmr"));
+    let prior_non_nested = [
+        op_cell(
+            "U",
+            "ca-county-1",
+            &["op1", "op2", "op3", "op4", "op5", "op6", "op7"],
+            700,
+        ),
+        op_cell("A", "ca-county-1", &["op1", "op2", "op3", "op4"], 400),
+    ];
+    let cand_non_nested = [op_cell(
+        "B",
+        "ca-county-1",
+        &["op4", "op5", "op6", "op7"],
+        400,
+    )];
+    let mut r_nn = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    r_nn.prior_released_cells = &prior_non_nested;
+    r_nn.candidate_cells = &cand_non_nested;
+    let err_nn = evaluate_g_data_conf(&r_nn).unwrap_err();
+    assert_eq!(err_nn.code, FQUARRY_REF_252);
+    assert_eq!(err_nn.exit_code, 7);
+    assert!(
+        err_nn.message.contains("op4"),
+        "expected op4: {}",
+        err_nn.message
+    );
+
+    // Case 2: 3-cell rational combination A={1,2,3}, B={1,4,5}, C={2,3,4,5} -> op1 = (A+B-C)/2 -> REF-252!
+    let prior_3cell = [
+        op_cell("A", "ca-county-2", &["op1", "op2", "op3"], 100),
+        op_cell("B", "ca-county-2", &["op1", "op4", "op5"], 120),
+    ];
+    let cand_3cell = [op_cell(
+        "C",
+        "ca-county-2",
+        &["op2", "op3", "op4", "op5"],
+        160,
+    )];
+    let mut r_3c = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    r_3c.prior_released_cells = &prior_3cell;
+    r_3c.candidate_cells = &cand_3cell;
+    let err_3c = evaluate_g_data_conf(&r_3c).unwrap_err();
+    assert_eq!(err_3c.code, FQUARRY_REF_252);
+    assert!(
+        err_3c.message.contains("op1"),
+        "expected op1: {}",
+        err_3c.message
+    );
+
+    // Case 3: Safe 2-cell overlap A={1,2,3,4}, B={3,4,5,6} (rank 2 over 6 ops, no e_k in rowspace) passes!
+    let prior_safe = [op_cell(
+        "A",
+        "ca-county-3",
+        &["op1", "op2", "op3", "op4"],
+        400,
+    )];
+    let cand_safe = [op_cell(
+        "B",
+        "ca-county-3",
+        &["op3", "op4", "op5", "op6"],
+        400,
+    )];
+    let mut r_safe = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    r_safe.prior_released_cells = &prior_safe;
+    r_safe.candidate_cells = &cand_safe;
+    evaluate_g_data_conf(&r_safe).expect("non-recoverable overlap must pass");
+
+    // Case 4: Budget overflow (>128 unknown ops in one scope) fails closed with REF-252!
+    let big_ops: BTreeSet<String> = (0..135).map(|i| format!("op-{i:03}")).collect();
+    let cand_big = [OperationAggregateCell {
+        cell_id: "oversized".into(),
+        scope_key: "ca-county-big".into(),
+        operation_ids: big_ops,
+        total_value: 100_000,
+    }];
+    let mut r_big = base_conf_req(&ca_preds, ReleasePurpose::PublicExport, &empty_known);
+    r_big.candidate_cells = &cand_big;
+    let err_big = evaluate_g_data_conf(&r_big).unwrap_err();
+    assert_eq!(err_big.code, FQUARRY_REF_252);
+    assert_eq!(err_big.reason, "ca_prc_2207g_differencing_budget_exceeded");
+}
+
+#[test]
+fn planted_negatives_defect3_licence_set_t3_cap_boundaries_grants_and_empty_t2_notice() {
+    // 3(a) T3 `max_verbatim_bytes` is preserved on `LicenceSet` (monotone min under join) so
+    //      caller passing `max_t3_verbatim_bytes: usize::MAX` cannot bypass a 128-byte cap.
+    let grant_cgs = sample_grant("ca.cgs", "derived_claims", "public_analysis", "public");
+    let grant_pa = sample_grant("pa.dep_im", "derived_claims", "public_analysis", "public");
+    let set_cgs = LicenceSet::try_from_source(
+        "ca.cgs",
+        &LicenceTier::T3IsolatedOrFactsOnly {
+            boundary: IsolationBoundary::FactsOnlyNoRawExport,
+            max_verbatim_bytes: 128,
+        },
+        "https://www.conservation.ca.gov/cgs",
+        vec![grant_cgs],
+        None,
+    )
+    .unwrap();
+    let set_pa = LicenceSet::try_from_source(
+        "pa.dep_im",
+        &LicenceTier::T3IsolatedOrFactsOnly {
+            boundary: IsolationBoundary::FactsOnlyNoRawExport,
+            max_verbatim_bytes: 256,
+        },
+        "https://files.dep.state.pa.us/",
+        vec![grant_pa],
+        None,
+    )
+    .unwrap();
+    let joined = set_pa.join(&set_cgs);
+    assert_eq!(joined.min_t3_max_verbatim_bytes, Some(128));
+    let err = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "cgs-cap-test",
+        source_ids: &["pa.dep_im".into(), "ca.cgs".into()],
+        licence_set: &joined,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "public",
+        access_time: T_NOW,
+        notice_bundle: None,
+        verbatim_bytes: 129,
+        max_t3_verbatim_bytes: usize::MAX,
+        required_record_licences: &[],
+    })
+    .unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_264);
+    assert_eq!(err.reason, "t3_verbatim_cap_exceeded");
+
+    // 3(b) T3 `SubprocessOnly` and `OracleLaneTransferred` boundaries refuse export with REF-264.
+    for boundary in [
+        IsolationBoundary::SubprocessOnly,
+        IsolationBoundary::OracleLaneTransferred,
+    ] {
+        let g = sample_grant("t3.isolated", "derived_claims", "public_analysis", "public");
+        let s = LicenceSet::try_from_source(
+            "t3.isolated",
+            &LicenceTier::T3IsolatedOrFactsOnly {
+                boundary,
+                max_verbatim_bytes: 256,
+            },
+            "https://example.org/terms",
+            vec![g],
+            None,
+        )
+        .unwrap();
+        let err = evaluate_g_data_lic(&LicenceCheckRequest {
+            corpus_id: "iso-test",
+            source_ids: &["t3.isolated".into()],
+            licence_set: &s,
+            export_mode: ExportMode::DerivedClaimsOnly,
+            artifact_class: "derived_claims",
+            purpose: "public_analysis",
+            recipient: "public",
+            access_time: T_NOW,
+            notice_bundle: None,
+            verbatim_bytes: 0,
+            max_t3_verbatim_bytes: 256,
+            required_record_licences: &[],
+        })
+        .unwrap_err();
+        assert_eq!(err.code, FQUARRY_REF_264);
+    }
+
+    // 3(c) Empty `source_ids` refuses REF-253 instead of skipping grant verification.
+    let t1_set = LicenceSet::try_from_source(
+        "msha.mines",
+        &LicenceTier::T1PublicDomain,
+        "https://arlweb.msha.gov/",
+        vec![],
+        None,
+    )
+    .unwrap();
+    let err_empty = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "empty-sources",
+        source_ids: &[],
+        licence_set: &t1_set,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "public",
+        access_time: T_NOW,
+        notice_bundle: None,
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[],
+    })
+    .unwrap_err();
+    assert_eq!(err_empty.code, FQUARRY_REF_253);
+    assert_eq!(err_empty.reason, "empty_source_ids");
+
+    // 3(d) Invalid/all-zero `SourceGrantRef.terms_sha256` or empty `grant_id` fails `covers`.
+    for bad_sha in [String::new(), "not-hex".to_owned(), "0".repeat(64)] {
+        let mut g = sample_grant("msha.mines", "derived_claims", "public_analysis", "public");
+        g.terms_sha256 = bad_sha;
+        assert!(!g.covers(
+            "msha.mines",
+            "derived_claims",
+            "public_analysis",
+            "public",
+            T_NOW
+        ));
+    }
+    let mut empty_id_grant =
+        sample_grant("msha.mines", "derived_claims", "public_analysis", "public");
+    empty_id_grant.grant_id = "   ".to_owned();
+    assert!(!empty_id_grant.covers(
+        "msha.mines",
+        "derived_claims",
+        "public_analysis",
+        "public",
+        T_NOW
+    ));
+
+    // 3(e) T2 `LicenceSet` with 0-entry `NoticeBundle` refuses REF-253.
+    let mut t2_no_notices = LicenceSet::empty();
+    t2_no_notices.tiers.insert(LicenceTierKey::T2);
+    t2_no_notices.grants.insert(sample_grant(
+        "ca.dmr_mines",
+        "derived_claims",
+        "public_analysis",
+        "public",
+    ));
+    assert_eq!(
+        NoticeBundle::build("t2-empty", "public", &t2_no_notices)
+            .unwrap_err()
+            .code,
+        FQUARRY_REF_253
+    );
+    let empty_bundle = NoticeBundle::build("t2-empty", "public", &LicenceSet::empty()).unwrap();
+    let err_t2_empty = evaluate_g_data_lic(&LicenceCheckRequest {
+        corpus_id: "t2-empty",
+        source_ids: &["ca.dmr_mines".into()],
+        licence_set: &t2_no_notices,
+        export_mode: ExportMode::DerivedClaimsOnly,
+        artifact_class: "derived_claims",
+        purpose: "public_analysis",
+        recipient: "public",
+        access_time: T_NOW,
+        notice_bundle: Some(&empty_bundle),
+        verbatim_bytes: 0,
+        max_t3_verbatim_bytes: 256,
+        required_record_licences: &[],
+    })
+    .unwrap_err();
+    assert_eq!(err_t2_empty.code, FQUARRY_REF_253);
+}
+
+#[test]
+fn planted_negatives_defect4_sources_t1_bypasses_and_admitted_snapshots() {
+    // 4(a) `.rule_` in source_id and `?ref=ecfr.gov` in query string NEVER grant T1 exemption.
+    assert!(is_private_or_nonfederal_source(
+        "sec.edgar.rule_fake10k",
+        "https://www.sec.gov/Archives/edgar/data/1/10k.htm",
+        "SEC / private filers",
+    ));
+    assert!(is_private_or_nonfederal_source(
+        "sec.edgar.ex96",
+        "https://www.sec.gov/Archives/edgar/data/1/10k.htm?ref=ecfr.gov",
+        "SEC",
+    ));
+    // 4(b) `data.sec.gov` companyfacts without `sec.edgar` prefix is STILL private/non-federal!
+    assert!(is_private_or_nonfederal_source(
+        "issuer.xbrl_facts",
+        "https://data.sec.gov/api/xbrl/companyfacts/CIK0000123456.json",
+        "U.S. SEC",
+    ));
+    // Exact host `www.ecfr.gov` remains federal regulation text.
+    assert!(!is_private_or_nonfederal_source(
+        "sec.edgar.rule_1304",
+        "https://www.ecfr.gov/current/title-17/section-229.1304",
+        "Office of the Federal Register (eCFR)",
+    ));
+
+    // Reject planted `data.sec.gov` T1PublicDomain row in TOML decode.
+    let bad_sec_toml = format!(
+        "{SOURCES_TOML}\n\
+[[sources]]\n\
+source_id = \"issuer.xbrl_rule_bypass\"\n\
+display_group = \"sec.edgar_agg\"\n\
+canonical_url = \"https://data.sec.gov/api/xbrl/companyfacts/CIK0001.json?ref=ecfr.gov\"\n\
+publisher = \"U.S. SEC\"\n\
+terms_url = \"https://www.sec.gov/os/accessing-edgar-data\"\n\
+dialect_id = \"sec_edgar_json_v1\"\n\
+cadence = \"Nightly\"\n\
+licence = {{ tier = \"T1PublicDomain\" }}\n\
+expected_status = \"Live\"\n\
+health_body_canary = \"sec_edgar_valid\"\n"
+    );
+    let err = decode_sources_registry_strict(&bad_sec_toml).unwrap_err();
+    assert_eq!(err.code, FQUARRY_REF_264);
+    assert_eq!(err.exit_code, 7);
+
+    // 4(c) `admitted_snapshots` validation catches unknown source_id, zero digest, and tier downgrade.
+    let (mut reg, _) = decode_sources_registry_strict(SOURCES_TOML).unwrap();
+    let base_snap = DataSourceRecord {
+        source_id: "msha.mines".into(),
+        canonical_url: "https://arlweb.msha.gov/OpenGovernmentData/DataSets/Mines.zip".into(),
+        publisher: "USDOL MSHA".into(),
+        snapshot_receipt: WireDigest::parse_hex(&"c".repeat(64)).unwrap(),
+        valid_range: HalfOpenInterval::new(PosixNanos(T_START), PosixNanos(T_END)).unwrap(),
+        first_available: AvailabilityBound::Witnessed {
+            at: T_NOW,
+            witness: WitnessRef::new("wit.m0.msha").unwrap(),
+        },
+        retrieved_utc: T_NOW,
+        content_sha256: [0x11; 32],
+        terms_url: "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp".into(),
+        terms_sha256: [0x22; 32],
+        vintage_tag: "2026-11-30".into(),
+        is_observation: true,
+        observation_class: SourceObservationClass::PublisherSeries,
+        measurement_lineage: vec![MeasurementLineage {
+            field: MeasurementNodeRef("msha.mines:2026".into()),
+            measurement_group: None,
+            edges: vec![LineageEdge {
+                target: MeasurementNodeRef("msha.mines:raw".into()),
+                role: LineageRole::MetadataOnly,
+                witness: None,
+            }],
+            residual_witness: None,
+            ancestry_complete: true,
+        }],
+        unit_native: UnitBasisSpec::Hours,
+        licence: LicenceTier::T1PublicDomain,
+        grants: vec![],
+        confidentiality: ConfidentialityPredicateSet::empty(),
+        dialect_id: "msha_pipe_zip_v1".into(),
+        health_body_canary: "msha_mine_id_latin1_pipe".into(),
+    };
+
+    // Valid snapshot passes round-trip through TOML decode!
+    reg.admitted_snapshots = vec![base_snap.clone()];
+    let valid_toml = toml::to_string(&reg).unwrap();
+    decode_sources_registry_strict(&valid_toml).expect("valid admitted_snapshot must pass");
+
+    // Unregistered snapshot source_id -> REF-252.
+    let mut bad_unknown = reg.clone();
+    bad_unknown.admitted_snapshots[0].source_id = "unregistered.ghost".into();
+    let err_u =
+        decode_sources_registry_strict(&toml::to_string(&bad_unknown).unwrap()).unwrap_err();
+    assert_eq!(err_u.code, FQUARRY_REF_252);
+
+    // Zero content_sha256 -> REF-253.
+    let mut bad_zero = reg.clone();
+    bad_zero.admitted_snapshots[0].content_sha256 = [0u8; 32];
+    let err_z = decode_sources_registry_strict(&toml::to_string(&bad_zero).unwrap()).unwrap_err();
+    assert_eq!(err_z.code, FQUARRY_REF_253);
+
+    // Snapshot downgrading T3 catalog source (`sec.edgar`) to T1 -> REF-252.
+    let mut bad_tier = reg.clone();
+    bad_tier.admitted_snapshots[0].source_id = "sec.edgar".into();
+    bad_tier.admitted_snapshots[0].canonical_url =
+        "https://www.sec.gov/Archives/edgar/data/".into();
+    let err_t = decode_sources_registry_strict(&toml::to_string(&bad_tier).unwrap()).unwrap_err();
+    assert_eq!(err_t.code, FQUARRY_REF_252);
+
+    // Snapshot hiding predicate in `scoped_predicates` absent from `artifact_summary` -> REF-252.
+    let mut bad_scoped: SourcesRegistryFile = reg;
+    bad_scoped.admitted_snapshots[0]
+        .confidentiality
+        .scoped_predicates
+        .entry(ColumnOrRecordLocator("col:secret".into()))
+        .or_default()
+        .insert(pii_pred("msha"));
+    let err_s = decode_sources_registry_strict(&toml::to_string(&bad_scoped).unwrap()).unwrap_err();
+    assert_eq!(err_s.code, FQUARRY_REF_252);
 }

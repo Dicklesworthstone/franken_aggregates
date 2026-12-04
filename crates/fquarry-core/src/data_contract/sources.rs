@@ -11,7 +11,7 @@
 //!   refuse `T1PublicDomain` and stay `T3IsolatedOrFactsOnly`.
 //! - Decodes BD-018.01's frozen `registries/m0_week1_mirror.toml` unchanged (shared golden).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::data_contract::rights::{
     DATA_CONTRACT_BUDGET, DataContractError, DataSourceRecord, EndpointStatus, FMT_DATASRC_1,
-    FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_264, IsolationBoundary, LicenceTier,
-    blake3_domain_digest,
+    FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264, IsolationBoundary,
+    LicenceTier, blake3_domain_digest, is_valid_non_zero_64_hex,
 };
 
 /// Allowed confidentiality predicate kind tags in `FMT-DATASRC-1` catalog rows.
@@ -155,7 +155,9 @@ pub struct SourceCatalogRow {
 }
 
 /// Strictly decode and validate BD-018.01's `registries/m0_week1_mirror.toml` (`FMT-DATASRC-1`).
-pub fn decode_mirror_roster_strict(toml_str: &str) -> Result<(MirrorRosterFile, WireDigest), DataContractError> {
+pub fn decode_mirror_roster_strict(
+    toml_str: &str,
+) -> Result<(MirrorRosterFile, WireDigest), DataContractError> {
     let parsed: MirrorRosterFile = toml::from_str(toml_str).map_err(|err| {
         DataContractError::new(
             FQUARRY_REF_252,
@@ -184,6 +186,12 @@ pub fn decode_mirror_roster_strict(toml_str: &str) -> Result<(MirrorRosterFile, 
 
     let mut seen_ids = BTreeSet::new();
     for row in &parsed.sources {
+        let allow_empty_url = matches!(
+            row.resolution_mode,
+            ResolutionMode::IndexResolveAtFreeze
+                | ResolutionMode::NoIndexPage
+                | ResolutionMode::DiscontinuedSeries
+        );
         validate_source_id_and_tier(
             &row.source_id,
             &row.canonical_url,
@@ -193,6 +201,7 @@ pub fn decode_mirror_roster_strict(toml_str: &str) -> Result<(MirrorRosterFile, 
             &row.licence,
             &row.confidentiality_predicates,
             is_private_or_nonfederal_source(&row.source_id, &row.canonical_url, &row.publisher),
+            allow_empty_url,
             &mut seen_ids,
         )?;
     }
@@ -255,8 +264,25 @@ pub fn decode_sources_registry_strict(
             &row.licence,
             &row.confidentiality_predicates,
             nonfederal,
+            false,
             &mut seen_ids,
         )?;
+        if let Some(ref terms_sha) = row.terms_sha256
+            && !is_valid_non_zero_64_hex(terms_sha)
+        {
+            return Err(DataContractError::new(
+                FQUARRY_REF_253,
+                7,
+                "G-DATA-LIC",
+                "invalid_terms_sha256",
+                format!(
+                    "source `{}` terms_sha256 `{terms_sha}` must be a non-zero 64-char lowercase hex digest",
+                    row.source_id
+                ),
+                format!("fquarry data license-check --source {}", row.source_id),
+                None,
+            ));
+        }
         // Enforce E791 NJ AG complaint isolation rule even inside federal merger display groups.
         if row.mor_case_refs.iter().any(|r| r == "E791")
             && !matches!(
@@ -282,7 +308,13 @@ pub fn decode_sources_registry_strict(
         }
     }
 
-    // Validate any adopted snapshot records.
+    // Validate any adopted snapshot records against the curated source catalog,
+    // non-zero digests, App. E.1 rules, and ConfidentialityPredicateSet invariants.
+    let catalog_by_id: BTreeMap<&str, &SourceCatalogRow> = parsed
+        .sources
+        .iter()
+        .map(|row| (row.source_id.as_str(), row))
+        .collect();
     let mut seen_snapshot_ids = BTreeSet::new();
     for snap in &parsed.admitted_snapshots {
         if snap.licence.is_banned() {
@@ -291,7 +323,10 @@ pub fn decode_sources_registry_strict(
                 7,
                 "G-DATA-LIC",
                 "banned_adopted_snapshot",
-                format!("adopted snapshot `{}` carries T4Banned licence", snap.source_id),
+                format!(
+                    "adopted snapshot `{}` carries T4Banned licence",
+                    snap.source_id
+                ),
                 format!(
                     "fquarry data license-check --source {} --show-clean-alternative",
                     snap.source_id
@@ -299,6 +334,120 @@ pub fn decode_sources_registry_strict(
                 None,
             ));
         }
+        let Some(catalog_row) = catalog_by_id.get(snap.source_id.as_str()) else {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "unknown_snapshot_source_id",
+                format!(
+                    "adopted snapshot `{}` references unregistered source_id absent from sources catalog",
+                    snap.source_id
+                ),
+                "fquarry data license-check --corpus mvc-0 --check-joint-diff",
+                None,
+            ));
+        };
+        if catalog_row.licence.is_banned() {
+            return Err(DataContractError::new(
+                FQUARRY_REF_251,
+                7,
+                "G-DATA-LIC",
+                "banned_catalog_snapshot",
+                format!(
+                    "adopted snapshot `{}` references T4Banned catalog source",
+                    snap.source_id
+                ),
+                format!(
+                    "fquarry data license-check --source {} --show-clean-alternative",
+                    snap.source_id
+                ),
+                catalog_row.clean_alternative.clone(),
+            ));
+        }
+        if snap.licence.key() != catalog_row.licence.key() {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "snapshot_tier_mismatch",
+                format!(
+                    "adopted snapshot `{}` tier {:?} does not match catalog tier {:?} (App. E.1 rule 1)",
+                    snap.source_id,
+                    snap.licence.key(),
+                    catalog_row.licence.key()
+                ),
+                format!("fquarry data license-check --source {}", snap.source_id),
+                None,
+            ));
+        }
+        if snap.vintage_tag.trim().is_empty() {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "empty_snapshot_vintage",
+                format!(
+                    "adopted snapshot `{}` requires non-empty vintage_tag",
+                    snap.source_id
+                ),
+                "fquarry data license-check --corpus mvc-0 --check-joint-diff",
+                None,
+            ));
+        }
+        if snap.content_sha256 == [0u8; 32] || snap.terms_sha256 == [0u8; 32] {
+            return Err(DataContractError::new(
+                FQUARRY_REF_253,
+                7,
+                "G-DATA-LIC",
+                "zero_snapshot_digest",
+                format!(
+                    "adopted snapshot `{}` vintage `{}` carries an all-zero content_sha256 or terms_sha256",
+                    snap.source_id, snap.vintage_tag
+                ),
+                format!("fquarry data license-check --source {}", snap.source_id),
+                None,
+            ));
+        }
+        let nonfederal = catalog_row.private_or_nonfederal_work
+            || is_private_or_nonfederal_source(
+                &snap.source_id,
+                &snap.canonical_url,
+                &snap.publisher,
+            );
+        if matches!(snap.licence, LicenceTier::T1PublicDomain) && nonfederal {
+            return Err(DataContractError::new(
+                FQUARRY_REF_264,
+                7,
+                "G-DATA-LIC",
+                "t1_inferred_for_nonfederal_or_private_snapshot",
+                format!(
+                    "adopted snapshot `{}` ({}) is a private filer exhibit or non-federal work and cannot carry T1PublicDomain",
+                    snap.source_id, snap.canonical_url
+                ),
+                format!("fquarry data license-check --source {}", snap.source_id),
+                None,
+            ));
+        }
+        if extract_url_host(&snap.canonical_url).is_none()
+            || extract_url_host(&snap.terms_url).is_none()
+            || snap.publisher.trim().is_empty()
+            || snap.health_body_canary.trim().is_empty()
+        {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "invalid_snapshot_metadata",
+                format!(
+                    "adopted snapshot `{}` requires valid http(s) canonical_url/terms_url and non-empty publisher/canary",
+                    snap.source_id
+                ),
+                format!("fquarry data license-check --source {}", snap.source_id),
+                None,
+            ));
+        }
+        snap.confidentiality.validate()?;
         if !seen_snapshot_ids.insert((snap.source_id.clone(), snap.vintage_tag.clone())) {
             return Err(DataContractError::new(
                 FQUARRY_REF_252,
@@ -340,10 +489,13 @@ fn validate_source_id_and_tier(
     licence: &LicenceTier,
     conf_tags: &[String],
     private_or_nonfederal: bool,
+    allow_empty_canonical_url: bool,
     seen_ids: &mut BTreeSet<String>,
 ) -> Result<(), DataContractError> {
     if source_id.trim().is_empty()
-        || source_id.chars().any(|c| c.is_whitespace() || c.is_control())
+        || source_id
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
     {
         return Err(DataContractError::new(
             FQUARRY_REF_252,
@@ -361,18 +513,51 @@ fn validate_source_id_and_tier(
             7,
             "G-DATA-CONF",
             "duplicate_source_id",
-            format!("App. E.1 rule (1) violation: duplicate source_id `{source_id}` (one source_id, one LicenceTier)"),
+            format!(
+                "App. E.1 rule (1) violation: duplicate source_id `{source_id}` (one source_id, one LicenceTier)"
+            ),
             format!("fquarry data license-check --source {source_id}"),
             None,
         ));
     }
-    if publisher.trim().is_empty() || terms_url.trim().is_empty() || health_body_canary.trim().is_empty() {
+    if publisher.trim().is_empty()
+        || terms_url.trim().is_empty()
+        || health_body_canary.trim().is_empty()
+    {
         return Err(DataContractError::new(
             FQUARRY_REF_252,
             7,
             "G-DATA-CONF",
             "missing_source_metadata",
-            format!("source `{source_id}` requires non-empty publisher, terms_url, and health_body_canary"),
+            format!(
+                "source `{source_id}` requires non-empty publisher, terms_url, and health_body_canary"
+            ),
+            format!("fquarry data license-check --source {source_id}"),
+            None,
+        ));
+    }
+    if extract_url_host(terms_url).is_none() {
+        return Err(DataContractError::new(
+            FQUARRY_REF_252,
+            7,
+            "G-DATA-CONF",
+            "invalid_terms_url",
+            format!("source `{source_id}` terms_url `{terms_url}` must be a valid http(s) URL"),
+            format!("fquarry data license-check --source {source_id}"),
+            None,
+        ));
+    }
+    if (!allow_empty_canonical_url || !canonical_url.is_empty())
+        && extract_url_host(canonical_url).is_none()
+    {
+        return Err(DataContractError::new(
+            FQUARRY_REF_252,
+            7,
+            "G-DATA-CONF",
+            "invalid_canonical_url",
+            format!(
+                "source `{source_id}` canonical_url `{canonical_url}` must be a valid http(s) URL"
+            ),
             format!("fquarry data license-check --source {source_id}"),
             None,
         ));
@@ -411,6 +596,49 @@ fn validate_source_id_and_tier(
     Ok(())
 }
 
+/// Extract the exact lowercase ASCII host from an `http://` or `https://` URL.
+/// Returns `None` for non-http(s) schemes, empty hosts, or strings containing whitespace/controls.
+pub fn extract_url_host(url: &str) -> Option<String> {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    let host_port = authority.rsplit('@').next()?;
+    let host = if host_port.starts_with('[') {
+        host_port.split(']').next()?.trim_start_matches('[')
+    } else {
+        host_port.split(':').next()?
+    };
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty()
+        || !normalized
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b':')
+    {
+        return None;
+    }
+    Some(normalized)
+}
+
+fn host_matches_domain(host: Option<&str>, domain: &str) -> bool {
+    match host {
+        Some(h) => {
+            h == domain
+                || (h.len() > domain.len()
+                    && h.ends_with(domain)
+                    && h.as_bytes()[h.len() - domain.len() - 1] == b'.')
+        }
+        None => false,
+    }
+}
+
 /// Detect private SEC filer exhibits and non-federal state works that must NEVER be assigned
 /// `T1PublicDomain` even when hosted on `.gov` domains (App. E.1 rule (2), P04-C06, E791).
 pub fn is_private_or_nonfederal_source(
@@ -419,25 +647,21 @@ pub fn is_private_or_nonfederal_source(
     publisher: &str,
 ) -> bool {
     let id_l = source_id.to_ascii_lowercase();
-    let url_l = canonical_url.to_ascii_lowercase();
     let pub_l = publisher.to_ascii_lowercase();
+    let host = extract_url_host(canonical_url);
 
-    // Federal CFR regulation text on ecfr.gov (e.g. `sec.edgar.rule_1304`) is a U.S. federal
-    // government work (17 U.S.C. §105), NOT a private filer exhibit.
-    if url_l.contains("ecfr.gov") || id_l.contains(".rule_") {
+    // Federal CFR regulation text hosted directly on exact host `ecfr.gov` / `www.ecfr.gov`
+    // is a U.S. federal government work (17 U.S.C. §105), NOT a private filer exhibit.
+    // Query-string or source_id substrings (`?ref=ecfr.gov`, `.rule_`) NEVER grant this exemption.
+    if matches!(host.as_deref(), Some("ecfr.gov" | "www.ecfr.gov")) {
         return false;
     }
 
-    // Private SEC filer exhibits (10-K/Q/8-K/Ex.95/Ex.96/Item 1304, P04-C06).
+    // Any host on `sec.gov` / `*.sec.gov` (including `data.sec.gov`, `www.sec.gov`, `efts.sec.gov`)
+    // or any `sec.edgar*` / `sec.exhibit*` source is treated fail-closed as private filer material.
     let is_sec_private = id_l.starts_with("sec.edgar")
         || id_l.contains("sec.exhibit")
-        || (url_l.contains("sec.gov")
-            && (url_l.contains("/archives/edgar/")
-                || id_l.contains("10k")
-                || id_l.contains("ex96")
-                || id_l.contains("sk1304")
-                || pub_l.contains("private")
-                || pub_l.contains("filer")));
+        || host_matches_domain(host.as_deref(), "sec.gov");
 
     // State AG complaints (e.g. NJ AG E791) or copyrighted reports without open licence.
     let is_nj_ag = id_l.contains("nj_ag")
@@ -445,7 +669,7 @@ pub fn is_private_or_nonfederal_source(
         || id_l.contains("nj_asphalt")
         || pub_l.contains("new jersey")
         || pub_l.contains("nj attorney general")
-        || url_l.contains("naag.org");
+        || host_matches_domain(host.as_deref(), "naag.org");
     let is_copyrighted_report = id_l.contains("cgs_ms52")
         || id_l == "ca.cgs"
         || id_l.contains("toarc")
