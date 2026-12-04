@@ -427,6 +427,18 @@ fn unit_time_and_ledger_routes_preserve_read_cut_evidence_and_refusals() {
     let (cc, _, cenv) = invoke_with_input(&["ledger", "verify"], &lq);
     assert_eq!(cc, 8);
     assert_eq!(cenv.refusal.as_ref().unwrap().code, "FQUARRY-REF-232");
+
+    // Known-verb runtime usage errors emit `fquarry robot-docs verb <words...>` (§12.5).
+    let (ec_excl, _, env_excl) = invoke_with_input(
+        &["ledger", "show", "--require-current", "--historical"],
+        &lq,
+    );
+    assert_eq!(ec_excl, 2);
+    assert_eq!(env_excl.refusal.as_ref().unwrap().code, "FQUARRY-REF-492");
+    assert_eq!(
+        env_excl.next_actions[0].argv,
+        vec!["fquarry", "robot-docs", "verb", "ledger", "show"]
+    );
 }
 
 #[test]

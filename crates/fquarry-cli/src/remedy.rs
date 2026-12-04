@@ -225,7 +225,8 @@ pub fn validate_next_action(
         });
     }
 
-    // Redact any remedy carrying an out-of-scope / hidden reference (`INV-SURF-12`).
+    // Redact any remedy carrying an out-of-scope / hidden reference (`INV-SURF-12`),
+    // scanning parsed option values, positionals, AND raw argv tokens.
     for hidden in &ctx.hidden_refs {
         if hidden.is_empty() {
             continue;
@@ -238,7 +239,11 @@ pub fn validate_next_action(
             .positional
             .iter()
             .any(|v| v == hidden || v.contains(hidden.as_str()));
-        if leaked_in_opt || leaked_in_pos {
+        let leaked_in_raw = action
+            .argv
+            .iter()
+            .any(|v| v == hidden || v.contains(hidden.as_str()));
+        if leaked_in_opt || leaked_in_pos || leaked_in_raw {
             return Err(RemedyRejection::HiddenReferenceRedacted {
                 route: verb.path.clone(),
             });
@@ -359,7 +364,11 @@ pub fn check_m0_refusal_remedy_join(
         // while `refusals.toml` carries the abstract plan template
         // `fquarry action status --occurrence <id>` (§33.7). Supply the explicit
         // synthetic cell flag only for `action.status` and record it transparently.
-        if row.remedy_route == "action.status" && !argv.iter().any(|a| a == "--cell") {
+        if row.remedy_route == "action.status"
+            && !argv
+                .iter()
+                .any(|a| a == "--cell" || a.starts_with("--cell="))
+        {
             argv.push("--cell".to_owned());
             argv.push("/synthetic-cell".to_owned());
             contextual_cell_remedies.push(code.clone());
@@ -550,23 +559,37 @@ pub fn generate_completions(registry: &Registry, shell: CompletionShell) -> Stri
                 "# Milestone: {milestone} | Registry digest: {digest}\n"
             ));
             out.push_str("_fquarry() {\n");
-            out.push_str("  local -a commands\n");
-            out.push_str("  commands=(\n");
-            for path in entries.keys() {
-                out.push_str(&format!("    '{path}'\n"));
-            }
-            out.push_str("  )\n");
-            out.push_str("  case \"${words[2,-2]}\" in\n");
+            out.push_str("  local prefix=\"${words[2,CURRENT-1]}\"\n");
+            out.push_str("  case \"$prefix\" in\n");
+            out.push_str(&format!(
+                "    \"\") compadd -- {} ;;\n",
+                top_words.join(" ")
+            ));
             for (path, opts) in &entries {
                 out.push_str(&format!(
                     "    \"{path}\") compadd -- {} ;;\n",
                     opts.join(" ")
                 ));
             }
-            out.push_str(&format!(
-                "    *) compadd -- {} ;;\n",
-                top_words.join(" ")
-            ));
+            let mut prefixes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for path in entries.keys() {
+                let parts: Vec<&str> = path.split_whitespace().collect();
+                for split in 1..parts.len() {
+                    let prefix = parts[..split].join(" ");
+                    let next = parts[split].to_owned();
+                    prefixes.entry(prefix).or_default().insert(next);
+                }
+            }
+            for (prefix, subs) in prefixes {
+                if !entries.contains_key(&prefix) {
+                    let list: Vec<String> = subs.into_iter().collect();
+                    out.push_str(&format!(
+                        "    \"{prefix}\") compadd -- {} ;;\n",
+                        list.join(" ")
+                    ));
+                }
+            }
+            out.push_str("    *) ;;\n");
             out.push_str("  esac\n");
             out.push_str("}\n");
             out.push_str("compdef _fquarry fquarry\n");
@@ -625,6 +648,23 @@ mod tests {
         };
         assert_eq!(
             validate_next_action(&registry, &hidden, &ctx),
+            Err(RemedyRejection::HiddenReferenceRedacted {
+                route: "claim explain".into()
+            })
+        );
+
+        // Inline `--ref=...` hidden ref is also caught via raw argv scan
+        let inline_hidden = NextAction {
+            argv: vec![
+                "fquarry".into(),
+                "claim".into(),
+                "explain".into(),
+                "--ref=secret-claim-77".into(),
+            ],
+            requires: ScopeKind::ScopedRead,
+        };
+        assert_eq!(
+            validate_next_action(&registry, &inline_hidden, &ctx),
             Err(RemedyRejection::HiddenReferenceRedacted {
                 route: "claim explain".into()
             })
@@ -718,6 +758,29 @@ mod tests {
             assert!(!a.contains("site cockpit"));
             assert!(a.contains("forecast lanes"));
             assert!(a.contains("claim explain"));
+            // Intermediate multi-word prefixes complete subcommands in BOTH Bash and Zsh
+            assert!(a.contains("\"data dialect\""));
+            assert!(a.contains("\"forecast\""));
+            assert!(a.contains("\"robot-docs\""));
         }
+        let zsh = generate_completions(&registry, CompletionShell::Zsh);
+        assert!(!zsh.contains("local -a commands"));
+        assert!(zsh.contains("local prefix=\"${words[2,CURRENT-1]}\""));
+    }
+
+    #[test]
+    fn remedy_join_handles_inline_cell_equals_syntax_for_action_status() {
+        let registry = Registry::embedded().expect("embedded registry");
+        let mut refusals = catalog::refusals().expect("refusals");
+        refusals.get_mut("FQUARRY-REF-310").unwrap().remedy =
+            "fquarry action status --cell=/custom-cell --occurrence <id>".to_owned();
+        let report = check_m0_refusal_remedy_join(&registry, &refusals)
+            .expect("inline --cell= must not duplicate --cell");
+        assert!(
+            !report
+                .contextual_cell_remedies
+                .iter()
+                .any(|c| c == "FQUARRY-REF-310")
+        );
     }
 }

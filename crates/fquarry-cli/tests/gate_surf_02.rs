@@ -713,6 +713,15 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     assert_eq!(js_report["exact_values_match"], true);
     assert_eq!(js_report["unicode_distinct"], true);
     assert!(js_report["node_version"].as_str().is_some_and(|v| !v.is_empty()));
+    println!(
+        "GATE_SURF_02_PARITY_JSON={}",
+        json!({
+            "jcs_sha256": js_report["jcs_sha256"],
+            "preimage_sha256": js_report["preimage_sha256"],
+            "preimage_blake3": blake3_digest.as_str(),
+            "node_version": js_report["node_version"],
+        })
+    );
 
     // Negative control (BD-024.01): planted float decode of 9007199254740993 -> 9007199254740992 MUST fail!
     let neg_out = Command::new(&node)
@@ -733,6 +742,47 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     assert_eq!(neg_report["passed"], false);
     assert_eq!(neg_report["decoded_values"]["unsafe_js_int"], "9007199254740992");
     assert_eq!(neg_report["sig_valid"], false);
+
+    // Regression: JS Ed25519 hex parser must reject trailing non-hex garbage with exit 8
+    // (Node Buffer.from(..., 'hex') would otherwise silently truncate!).
+    let mut bad_hex_input = js_input.clone();
+    bad_hex_input["signature_hex"] = json!(format!("{}ZZZZ", hex_encode(&sig.to_bytes())));
+    let bad_hex_path = dir.path().join("bad_hex_fixture.json");
+    fs::write(&bad_hex_path, serde_json::to_vec(&bad_hex_input).unwrap()).unwrap();
+    let bad_hex_out = Command::new(&node)
+        .args([
+            script.to_str().unwrap(),
+            "--verify-parity",
+            bad_hex_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run JS bad-hex regression");
+    assert_eq!(bad_hex_out.status.code(), Some(8));
+    let bad_hex_report: Value = serde_json::from_slice(&bad_hex_out.stdout).unwrap();
+    assert_eq!(bad_hex_report["code"], FQUARRY_REF_491);
+
+    // Regression: JS strict parser must reject escaped duplicate keys, unpaired surrogates,
+    // numeric -0, and unsafe JSON numbers (> 2^53 - 1) directly via `--strict-parse`.
+    for (idx, bad_json) in [
+        r#"{"a":"1","\u0061":"2"}"#,
+        r#"{"s":"\uD800"}"#,
+        r#"{"z":-0}"#,
+        r#"{"n":9007199254740993}"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let p = dir.path().join(format!("js_strict_neg_{idx}.json"));
+        fs::write(&p, bad_json).unwrap();
+        let out = Command::new(&node)
+            .args([script.to_str().unwrap(), "--strict-parse", p.to_str().unwrap()])
+            .output()
+            .expect("run JS strict-parse negative");
+        assert_eq!(out.status.code(), Some(8), "JS strict-parse must reject {bad_json}");
+        let rep: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rep["accepted"], false);
+        assert_eq!(rep["code"], FQUARRY_REF_491);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -273,15 +273,8 @@ pub fn render_to_line(envelope: &Envelope<Value>) -> (ExitCode, Vec<u8>) {
     }
 }
 
-/// Format a bounded, policy-filtered diagnostic for stderr (§12.4).
-///
-/// Strips control characters (replacing newlines/tabs with spaces), redacts any
-/// caller-supplied withheld substrings so stderr never leaks fields withheld by
-/// envelope visibility, and truncates cleanly on a UTF-8 char boundary at
-/// `MAX_STDERR_BYTES`.
-pub fn format_bounded_stderr(raw: &str, withheld_tokens: &[&str]) -> String {
-    let mut sanitized: String = raw
-        .chars()
+fn normalize_stderr_controls(text: &str) -> String {
+    text.chars()
         .map(|ch| {
             if ch == '\n' || ch == '\r' || ch == '\t' {
                 ' '
@@ -291,10 +284,32 @@ pub fn format_bounded_stderr(raw: &str, withheld_tokens: &[&str]) -> String {
                 ch
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Format a bounded, policy-filtered diagnostic for stderr (§12.4).
+///
+/// Strips control characters (replacing newlines/tabs with spaces), redacts any
+/// caller-supplied withheld substrings so stderr never leaks fields withheld by
+/// envelope visibility, and truncates cleanly on a UTF-8 char boundary at
+/// `MAX_STDERR_BYTES`.
+pub fn format_bounded_stderr(raw: &str, withheld_tokens: &[&str]) -> String {
+    // Redact raw tokens BEFORE normalizing control characters so withheld
+    // tokens containing newlines/tabs/controls cannot bypass redaction, then
+    // also redact the normalized form of each token.
+    let mut pre_redacted = raw.to_owned();
     for &token in withheld_tokens {
         if !token.is_empty() {
-            sanitized = sanitized.replace(token, "[REDACTED]");
+            pre_redacted = pre_redacted.replace(token, "[REDACTED]");
+        }
+    }
+    let mut sanitized = normalize_stderr_controls(&pre_redacted);
+    for &token in withheld_tokens {
+        if !token.is_empty() {
+            let norm_token = normalize_stderr_controls(token);
+            if !norm_token.is_empty() {
+                sanitized = sanitized.replace(&norm_token, "[REDACTED]");
+            }
         }
     }
     if sanitized.len() <= MAX_STDERR_BYTES {
@@ -448,6 +463,17 @@ mod tests {
         assert!(!formatted.contains(secret));
         assert!(formatted.contains("[REDACTED]"));
         assert!(!formatted.chars().any(char::is_control));
+
+        // Regression: withheld tokens containing control chars (e.g., newline/tab)
+        // must be redacted before AND after control normalization.
+        let multiline_secret = "hidden\nkey\tvalue";
+        let noisy_multiline = format!("prefix {multiline_secret} suffix");
+        let redacted = format_bounded_stderr(&noisy_multiline, &[multiline_secret]);
+        assert!(!redacted.contains("hidden"));
+        assert!(!redacted.contains("key"));
+        assert!(!redacted.contains("value"));
+        assert!(redacted.contains("[REDACTED]"));
+        assert!(!redacted.chars().any(char::is_control));
     }
 
     #[test]

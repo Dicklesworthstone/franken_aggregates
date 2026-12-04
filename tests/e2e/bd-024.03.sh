@@ -13,61 +13,35 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
 XTASK_BIN="${BD024_03_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
 FQUARRY_BIN="${BD024_03_FQUARRY_BIN:-$TARGET_DIR/debug/fquarry}"
 
-if [[ ! -x "$XTASK_BIN" ]]; then
+if [[ -z "${BD024_03_XTASK_BIN:-}" || ! -x "$XTASK_BIN" ]]; then
   cargo build -j 1 -p xtask --bin xtask
 fi
-if [[ ! -x "$FQUARRY_BIN" ]]; then
+if [[ -z "${BD024_03_FQUARRY_BIN:-}" || ! -x "$FQUARRY_BIN" ]]; then
   cargo build -j 1 -p fquarry-cli --bin fquarry
 fi
 
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fquarry-bd024-03.XXXXXX")"
 trap 'rm -rf "$RUN_DIR"' EXIT
 
+UTIL="$RUN_DIR/util.py"
+cat > "$UTIL" <<'PY'
+import hashlib, pathlib, sys, time
+if sys.argv[1] == "now_ms":
+    print(int(time.monotonic() * 1000))
+elif sys.argv[1] == "sha256":
+    h = hashlib.sha256()
+    for p in sys.argv[2:]:
+        h.update(pathlib.Path(p).read_bytes())
+    print(h.hexdigest())
+PY
+
 LOG_FILE="$RUN_DIR/bd-024.03.jsonl"
 ROSTER_FILE="$RUN_DIR/bd-024.03.roster.json"
 RUN_ID="run-bd-024.03-m0-v1"
-OUT_SUITE="$RUN_DIR/gate_surf_01.out"
 
-# Run the complete GATE-SURF-01 integration & property suite.
-cargo test -j 1 -p fquarry-cli --test gate_surf_01 -- --nocapture > "$OUT_SUITE" 2>&1
+cargo test -j 1 -p fquarry-cli --test gate_surf_01 --test domain_routes_bd024_02 --no-run >/dev/null 2>&1
 
-# Live shipped CLI calls for every §34.7 entry point & absent-verb control.
-"$FQUARRY_BIN" triage --json > "$RUN_DIR/triage.json"
-"$FQUARRY_BIN" next --json > "$RUN_DIR/next.json"
-"$FQUARRY_BIN" capabilities --json > "$RUN_DIR/capabilities.json"
-set +e
-"$FQUARRY_BIN" doctor --json > "$RUN_DIR/doctor.json"
-EC_DOC=$?
-set -e
-[[ "$EC_DOC" -eq 4 ]] || { echo "doctor expected exit 4, got $EC_DOC" >&2; exit 1; }
-
-"$FQUARRY_BIN" robot-docs tour --json > "$RUN_DIR/tour.json"
-"$FQUARRY_BIN" robot-docs verb forecast lanes --json > "$RUN_DIR/verb_fl.json"
-"$FQUARRY_BIN" robot-docs refusal FQUARRY-REF-491 --json > "$RUN_DIR/ref491.json"
-"$FQUARRY_BIN" robot-docs schemas --json > "$RUN_DIR/schemas.json"
-
-set +e
-"$FQUARRY_BIN" action simulate --json > "$RUN_DIR/sim_absent.json"
-EC_SIM=$?
-"$FQUARRY_BIN" gym confirm status --request req-1 --json > "$RUN_DIR/gym_absent.json"
-EC_GYM=$?
-set -e
-[[ "$EC_SIM" -eq 2 ]] || { echo "action simulate expected exit 2, got $EC_SIM" >&2; exit 1; }
-[[ "$EC_GYM" -eq 2 ]] || { echo "gym confirm status expected exit 2, got $EC_GYM" >&2; exit 1; }
-
-REG_DIGEST="$(python3 - registries/verbs.toml registries/refusals.toml registries/scope.toml <<'PY'
-import hashlib, pathlib, sys
-h = hashlib.sha256()
-for p in sys.argv[1:]:
-    h.update(pathlib.Path(p).read_bytes())
-print(h.hexdigest())
-PY
-)"
-SUITE_DIGEST="$(python3 - "$OUT_SUITE" <<'PY'
-import hashlib, pathlib, sys
-print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
-PY
-)"
+REG_DIGEST="$(python3 "$UTIL" sha256 registries/verbs.toml registries/refusals.toml registries/scope.toml)"
 
 STEPS=(
   "triage"
@@ -103,9 +77,11 @@ PY
 "$XTASK_BIN" e2e-log begin --log "$LOG_FILE" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
 
 rec() {
-  local step="$1" world="$2" cmd="$3" ec="$4" ref="$5" extra="$6"
+  local step="$1" world="$2" cmd="$3" ec="$4" ref="$5" dur="$6" out_file="$7" extra="$8"
+  local od
+  od="$(python3 "$UTIL" sha256 "$out_file")"
   local detail
-  detail="{\"inputs_digest\":\"$REG_DIGEST\",\"output_digest\":\"$SUITE_DIGEST\",\"role\":\"m0-agent\"$extra}"
+  detail="{\"inputs_digest\":\"$REG_DIGEST\",\"output_digest\":\"$od\",\"role\":\"m0-agent\"$extra}"
   local args=(
     e2e-log step
     --log "$LOG_FILE"
@@ -115,7 +91,7 @@ rec() {
     --world "$world"
     --command "$cmd"
     --exit-code "$ec"
-    --duration-ms 6
+    --duration-ms "$dur"
     --detail-json "$detail"
   )
   if [[ -n "$ref" ]]; then
@@ -124,26 +100,97 @@ rec() {
   "$XTASK_BIN" "${args[@]}" >/dev/null
 }
 
-rec "triage" "Replay" "fquarry triage --json" 0 "" ""
-rec "next" "Replay" "fquarry next --json" 0 "" ""
-rec "capabilities" "Replay" "fquarry capabilities --json" 0 "" ""
-rec "doctor" "Replay" "fquarry doctor --json" 4 "FQUARRY-REF-309" ",\"state_unchanged\":true"
-rec "robot-docs-tour" "Replay" "fquarry robot-docs tour --json" 0 "" ""
-rec "robot-docs-verb" "Replay" "fquarry robot-docs verb forecast lanes --json" 0 "" ""
-rec "robot-docs-refusal" "Replay" "fquarry robot-docs refusal FQUARRY-REF-491 --json" 0 "" ""
-rec "robot-docs-schemas" "Replay" "fquarry robot-docs schemas --json" 0 "" ""
-rec "forecast-lanes-parity" "Reality" "cargo test -p fquarry-cli --test domain_routes_bd024_02 forecast_lanes_known_answer_parity_and_tabled_remedy_reachability" 0 "" ""
-rec "simulate-absent" "Replay" "fquarry action simulate --json" 2 "FQUARRY-REF-492" ""
-rec "gym-status-absent" "Replay" "fquarry gym confirm status --request req-1 --json" 2 "FQUARRY-REF-492" ""
-rec "ref202-remedy" "Sim" "cargo test -p fquarry-cli --test domain_routes_bd024_02 claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial" 0 "" ""
-rec "ref202-hidden" "Sim" "cargo test -p fquarry-cli --test domain_routes_bd024_02 claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial" 0 "" ""
-rec "reduced-privilege" "Reality" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" ""
-rec "disabled-route" "Reality" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" ""
-rec "remedy-join" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" ",\"remedies_checked\":57"
-rec "planted-remedy" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" ",\"planted_caught\":true"
-rec "ref492-parity" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" ",\"ref492_parity\":true"
-rec "completion" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 gate_surf_01_completions_match_checked_in_artifacts_and_parser" 0 "" ",\"shells\":[\"bash\",\"zsh\"]"
-rec "self-check-summary" "Replay" "xtask e2e-log check" 0 "" ",\"verifier_receipt_id\":\"pending:self-verified\""
+run_cli() {
+  local expected_ec="$1" out_file="$2"
+  shift 2
+  local t0 t1 ec
+  t0="$(python3 "$UTIL" now_ms)"
+  set +e
+  "$FQUARRY_BIN" "$@" > "$out_file"
+  ec=$?
+  set -e
+  t1="$(python3 "$UTIL" now_ms)"
+  [[ "$ec" -eq "$expected_ec" ]] || { echo "fquarry $* expected exit $expected_ec, got $ec" >&2; exit 1; }
+  local elapsed=$((t1 - t0))
+  (( elapsed < 1 )) && elapsed=1
+  printf '%s' "$elapsed"
+}
+
+run_test() {
+  local test_bin="$1" fn_name="$2" out_file="$3"
+  local t0 t1
+  t0="$(python3 "$UTIL" now_ms)"
+  cargo test -j 1 -p fquarry-cli --test "$test_bin" -- --exact "$fn_name" --nocapture > "$out_file" 2>&1
+  t1="$(python3 "$UTIL" now_ms)"
+  local elapsed=$((t1 - t0))
+  (( elapsed < 1 )) && elapsed=1
+  printf '%s' "$elapsed"
+}
+
+# Live shipped CLI calls for every §34.7 entry point & absent-verb control, each with its own digest & duration.
+D="$(run_cli 0 "$RUN_DIR/triage.json" triage --json)"
+rec "triage" "Replay" "fquarry triage --json" 0 "" "$D" "$RUN_DIR/triage.json" ""
+
+D="$(run_cli 0 "$RUN_DIR/next.json" next --json)"
+rec "next" "Replay" "fquarry next --json" 0 "" "$D" "$RUN_DIR/next.json" ""
+
+D="$(run_cli 0 "$RUN_DIR/capabilities.json" capabilities --json)"
+rec "capabilities" "Replay" "fquarry capabilities --json" 0 "" "$D" "$RUN_DIR/capabilities.json" ""
+
+D="$(run_cli 4 "$RUN_DIR/doctor.json" doctor --json)"
+rec "doctor" "Replay" "fquarry doctor --json" 4 "FQUARRY-REF-309" "$D" "$RUN_DIR/doctor.json" ",\"state_unchanged\":true"
+
+D="$(run_cli 0 "$RUN_DIR/tour.json" robot-docs tour --json)"
+rec "robot-docs-tour" "Replay" "fquarry robot-docs tour --json" 0 "" "$D" "$RUN_DIR/tour.json" ""
+
+D="$(run_cli 0 "$RUN_DIR/verb_fl.json" robot-docs verb forecast lanes --json)"
+rec "robot-docs-verb" "Replay" "fquarry robot-docs verb forecast lanes --json" 0 "" "$D" "$RUN_DIR/verb_fl.json" ""
+
+D="$(run_cli 0 "$RUN_DIR/ref491.json" robot-docs refusal FQUARRY-REF-491 --json)"
+rec "robot-docs-refusal" "Replay" "fquarry robot-docs refusal FQUARRY-REF-491 --json" 0 "" "$D" "$RUN_DIR/ref491.json" ""
+
+D="$(run_cli 0 "$RUN_DIR/schemas.json" robot-docs schemas --json)"
+rec "robot-docs-schemas" "Replay" "fquarry robot-docs schemas --json" 0 "" "$D" "$RUN_DIR/schemas.json" ""
+
+D="$(run_test domain_routes_bd024_02 forecast_lanes_known_answer_parity_and_tabled_remedy_reachability "$RUN_DIR/out_fl_parity.txt")"
+rec "forecast-lanes-parity" "Reality" "cargo test -p fquarry-cli --test domain_routes_bd024_02 -- --exact forecast_lanes_known_answer_parity_and_tabled_remedy_reachability" 0 "" "$D" "$RUN_DIR/out_fl_parity.txt" ""
+
+D="$(run_cli 2 "$RUN_DIR/sim_absent.json" action simulate --json)"
+rec "simulate-absent" "Replay" "fquarry action simulate --json" 2 "FQUARRY-REF-492" "$D" "$RUN_DIR/sim_absent.json" ""
+
+D="$(run_cli 2 "$RUN_DIR/gym_absent.json" gym confirm status --request req-1 --json)"
+rec "gym-status-absent" "Replay" "fquarry gym confirm status --request req-1 --json" 2 "FQUARRY-REF-492" "$D" "$RUN_DIR/gym_absent.json" ""
+
+D="$(run_test domain_routes_bd024_02 claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial "$RUN_DIR/out_ref202.txt")"
+rec "ref202-remedy" "Sim" "cargo test -p fquarry-cli --test domain_routes_bd024_02 -- --exact claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial" 0 "" "$D" "$RUN_DIR/out_ref202.txt" ""
+rec "ref202-hidden" "Sim" "cargo test -p fquarry-cli --test domain_routes_bd024_02 -- --exact claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial" 0 "" "$D" "$RUN_DIR/out_ref202.txt" ""
+
+D="$(run_test gate_surf_01 gate_surf_01_remedy_join_ref492_parity_and_negative_controls "$RUN_DIR/out_remedy_join.txt")"
+rec "reduced-privilege" "Reality" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" "$D" "$RUN_DIR/out_remedy_join.txt" ""
+rec "disabled-route" "Reality" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" "$D" "$RUN_DIR/out_remedy_join.txt" ""
+rec "remedy-join" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" "$D" "$RUN_DIR/out_remedy_join.txt" ",\"remedies_checked\":57"
+rec "planted-remedy" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" "$D" "$RUN_DIR/out_remedy_join.txt" ",\"planted_caught\":true"
+rec "ref492-parity" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_remedy_join_ref492_parity_and_negative_controls" 0 "" "$D" "$RUN_DIR/out_remedy_join.txt" ",\"ref492_parity\":true"
+
+# Verify generated completions match checked-in bash/zsh files AND parse cleanly under `bash -n` (and `zsh -n` if installed).
+D="$(run_test gate_surf_01 gate_surf_01_completions_match_checked_in_artifacts_and_parser "$RUN_DIR/out_comp.txt")"
+bash -n crates/fquarry-cli/completions/fquarry.bash
+if command -v zsh >/dev/null 2>&1; then
+  zsh -n crates/fquarry-cli/completions/fquarry.zsh
+fi
+rec "completion" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_completions_match_checked_in_artifacts_and_parser && bash -n fquarry.bash" 0 "" "$D" "$RUN_DIR/out_comp.txt" ",\"shells\":[\"bash\",\"zsh\"]"
+
+# Execute remaining GATE-SURF-01 tests & proptests before recording final summary.
+T0="$(python3 "$UTIL" now_ms)"
+{
+  cargo test -j 1 -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_m0_entry_points_and_doctor_state_invariance
+  cargo test -j 1 -p fquarry-cli --test gate_surf_01 -- --exact gate_surf_01_absent_future_verbs_inv_scope_1_and_m0_refusal_docs
+  cargo test -j 1 -p fquarry-cli --test gate_surf_01 -- --exact prop_completed_paths_and_flags_parse_and_agree_with_robot_docs_verb
+  cargo test -j 1 -p fquarry-cli --test gate_surf_01 -- --exact prop_untrusted_operator_note_text_never_passes_g_next_1
+} > "$RUN_DIR/out_summary.txt" 2>&1
+T1="$(python3 "$UTIL" now_ms)"
+D=$((T1 - T0)); (( D < 1 )) && D=1
+rec "self-check-summary" "Replay" "cargo test -p fquarry-cli --test gate_surf_01 (entry points, scope, proptests)" 0 "" "$D" "$RUN_DIR/out_summary.txt" ",\"verifier_receipt_id\":\"pending:self-verified\""
 
 "$XTASK_BIN" e2e-log check "$LOG_FILE" --roster "$ROSTER_FILE" >/dev/null
 

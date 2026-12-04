@@ -22,6 +22,10 @@ const I128_MAX = (1n << 127n) - 1n;
 const U128_MAX = (1n << 128n) - 1n;
 const CANONICAL_INT_RE = /^(0|-?[1-9][0-9]*)$/;
 const CANONICAL_UINT_RE = /^(0|[1-9][0-9]*)$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const HEX128_RE = /^[0-9a-f]{128}$/;
+const MAX_INPUT_BYTES = 512 * 1024;
+const MAX_JSON_NODES = 8192;
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 class StrictJsonError extends Error {
@@ -35,7 +39,14 @@ class StrictJsonError extends Error {
  * Strict JSON parser enforcing §12.4 / FQUARRY-REF-491 rules before object construction.
  */
 export function parseStrictJson(text) {
+  if (typeof text !== 'string') {
+    throw new StrictJsonError('FQUARRY-REF-491', 'JSON input must be a UTF-8 string');
+  }
+  if (Buffer.byteLength(text, 'utf8') > MAX_INPUT_BYTES) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'JSON input exceeds 512 KiB budget');
+  }
   let pos = 0;
+  let nodes = 0;
   const len = text.length;
 
   function skipWs() {
@@ -174,6 +185,10 @@ export function parseStrictJson(text) {
   }
 
   function parseValue(depth) {
+    nodes += 1;
+    if (nodes > MAX_JSON_NODES) {
+      throw new StrictJsonError('FQUARRY-REF-491', 'JSON node count exceeds budget');
+    }
     if (depth > 48) {
       throw new StrictJsonError('FQUARRY-REF-491', 'JSON nesting depth exceeds budget');
     }
@@ -258,6 +273,18 @@ function escapeJcsString(s) {
   let out = '"';
   for (let i = 0; i < s.length; i += 1) {
     const cu = s.charCodeAt(i);
+    if (cu >= 0xd800 && cu <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        throw new StrictJsonError('FQUARRY-REF-491', 'unpaired high surrogate in JCS string');
+      }
+      out += s.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (cu >= 0xdc00 && cu <= 0xdfff) {
+      throw new StrictJsonError('FQUARRY-REF-491', 'unpaired low surrogate in JCS string');
+    }
     if (cu === 0x22) out += '\\"';
     else if (cu === 0x5c) out += '\\\\';
     else if (cu === 0x08) out += '\\b';
@@ -360,21 +387,43 @@ export function parseExactRatio(obj) {
 }
 
 function verifyEd25519(preimage, pubHex, sigHex) {
+  if (typeof pubHex !== 'string' || !HEX64_RE.test(pubHex)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'invalid canonical lowercase 64-hex Ed25519 public key');
+  }
+  if (typeof sigHex !== 'string' || !HEX128_RE.test(sigHex)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'invalid canonical lowercase 128-hex Ed25519 signature');
+  }
   const pubRaw = Buffer.from(pubHex, 'hex');
   const sigRaw = Buffer.from(sigHex, 'hex');
-  if (pubRaw.length !== 32 || sigRaw.length !== 64) {
-    throw new StrictJsonError('FQUARRY-REF-491', 'invalid Ed25519 key or signature length');
-  }
   const spki = Buffer.concat([ED25519_SPKI_PREFIX, pubRaw]);
   const keyObj = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
   return crypto.verify(null, preimage, keyObj, sigRaw);
 }
 
+function requireStringField(obj, name) {
+  if (typeof obj[name] !== 'string') {
+    throw new StrictJsonError('FQUARRY-REF-491', `missing or non-string field: ${name}`);
+  }
+  return obj[name];
+}
+
 function runParityCheck(fixturePath, plantFloatDecode) {
   const raw = fs.readFileSync(fixturePath, 'utf8');
   const envelope = parseStrictJson(raw);
+  if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'parity fixture root must be an object');
+  }
+  const transportJson = requireStringField(envelope, 'transport_json');
+  const domainTag = requireStringField(envelope, 'domain_tag');
+  const expectedJcsHex = requireStringField(envelope, 'expected_jcs_hex');
+  const expectedPreimageHex = requireStringField(envelope, 'expected_preimage_hex');
+  const publicKeyHex = requireStringField(envelope, 'public_key_hex');
+  const signatureHex = requireStringField(envelope, 'signature_hex');
 
-  const payload = parseStrictJson(envelope.transport_json);
+  const payload = parseStrictJson(transportJson);
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'transport_json must decode to an object');
+  }
   if (payload.codec !== 'rfc8785-jcs-v1') {
     throw new StrictJsonError('FQUARRY-REF-491', `unexpected codec: ${payload.codec}`);
   }
@@ -386,6 +435,9 @@ function runParityCheck(fixturePath, plantFloatDecode) {
   }
 
   const body = payload.body;
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'payload.body must be an object');
+  }
   const maxSafe = parseExactU128(body.max_safe_int);
   let unsafeJsInt;
   if (plantFloatDecode) {
@@ -403,18 +455,21 @@ function runParityCheck(fixturePath, plantFloatDecode) {
   const tsNs = parseExactI128(body.synthetic_timestamp_ns);
   const ratio = parseExactRatio(body.unit_ratio_u128_max);
 
+  if (typeof body.unicode_nfc !== 'string' || typeof body.unicode_nfd !== 'string') {
+    throw new StrictJsonError('FQUARRY-REF-491', 'unicode fields must be strings');
+  }
   if (body.unicode_nfc === body.unicode_nfd) {
     throw new StrictJsonError('FQUARRY-REF-491', 'distinct Unicode scalar sequences collapsed');
   }
 
   const jcsBytes = toJcsBytes(payload);
-  const preimage = buildSigningPreimage(envelope.domain_tag, jcsBytes);
+  const preimage = buildSigningPreimage(domainTag, jcsBytes);
   const jcsSha256 = crypto.createHash('sha256').update(jcsBytes).digest('hex');
   const preimageSha256 = crypto.createHash('sha256').update(preimage).digest('hex');
-  const sigValid = verifyEd25519(preimage, envelope.public_key_hex, envelope.signature_hex);
+  const sigValid = verifyEd25519(preimage, publicKeyHex, signatureHex);
 
-  const expectedJcsMatch = jcsBytes.toString('hex') === envelope.expected_jcs_hex;
-  const expectedPreimageMatch = preimage.toString('hex') === envelope.expected_preimage_hex;
+  const expectedJcsMatch = jcsBytes.toString('hex') === expectedJcsHex;
+  const expectedPreimageMatch = preimage.toString('hex') === expectedPreimageHex;
   const exactValuesMatch =
     maxSafe === 9007199254740991n &&
     unsafeJsInt === 9007199254740993n &&
@@ -454,6 +509,9 @@ function runParityCheck(fixturePath, plantFloatDecode) {
 function runBigIntBatch(batchPath) {
   const raw = fs.readFileSync(batchPath, 'utf8');
   const items = parseStrictJson(raw);
+  if (!Array.isArray(items)) {
+    throw new StrictJsonError('FQUARRY-REF-491', 'bigint batch root must be an array');
+  }
   const out = items.map((item) => {
     if (item.kind === 'i128') {
       return parseExactI128(item.value).toString();

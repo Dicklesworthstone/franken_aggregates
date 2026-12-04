@@ -127,6 +127,15 @@ After publishing `main`, fast-forward both local and remote `master` to the same
 - coordinate through Agent Mail reservations and Bead IDs;
 - never revert or stash another agent's changes.
 
+## RULE 3: NO GITHUB ACTIONS EVER — USE `/dsr` ONLY
+
+**Forbidden:**
+- creating, editing, invoking, or relying on GitHub Actions (`.github/workflows/`, workflow YAML, `gh run`, `gh workflow`) for CI, verification, testing, packaging, releases, or **anything else**;
+- proposing GitHub Actions as a build, check, or release mechanism (`GATE-SCOPE-01` also refuses `.github/workflows/` with `FQUARRY-REF-534`, exit 8).
+
+**Instead:**
+- **ONLY** ever use `/dsr` (Doodlestein Self-Releaser, local/fleet builds, cross-platform releases, and supply-chain verification) and our RCH worker fleet for builds, checks, and releases.
+
 ---
 
 ## Project Truth Sources

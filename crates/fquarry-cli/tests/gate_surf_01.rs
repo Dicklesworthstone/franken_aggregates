@@ -285,6 +285,13 @@ fn gate_surf_01_completions_match_checked_in_artifacts_and_parser() {
         assert!(!bash.contains(forbidden), "bash must not contain `{forbidden}`");
         assert!(!zsh.contains(forbidden), "zsh must not contain `{forbidden}`");
     }
+
+    // Both Bash and Zsh include intermediate multi-word subcommand prefixes, and Zsh has no dead array
+    for prefix in ["\"data dialect\"", "\"forecast\"", "\"robot-docs\"", "\"ledger\""] {
+        assert!(bash.contains(prefix), "bash missing prefix {prefix}");
+        assert!(zsh.contains(prefix), "zsh missing prefix {prefix}");
+    }
+    assert!(!zsh.contains("local -a commands"));
 }
 
 proptest! {

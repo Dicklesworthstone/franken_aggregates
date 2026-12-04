@@ -422,7 +422,13 @@ pub fn run(args: &[String]) -> Envelope<Value> {
             envelope
         }
         Err(error) => {
-            let mut envelope = failure(&command.path, error);
+            let mut envelope = if error.code == parser::CLI_USAGE.code
+                && !command.path.starts_with("robot-docs ")
+            {
+                envelope::known_verb_usage_envelope(&command.path, &error.message)
+            } else {
+                failure(&command.path, error)
+            };
             if let Some((world, synthetic)) = provenance {
                 envelope.world = world;
                 envelope.synthetic = synthetic;
@@ -448,8 +454,17 @@ pub fn run(args: &[String]) -> Envelope<Value> {
 
 fn checked_next_actions(registry: &Registry, mut env: Envelope<Value>) -> Envelope<Value> {
     // Apply G-NEXT-1 at the render boundary: every emitted recovery action must
-    // parse cleanly under the exact active parser and match the active world.
-    let ctx = remedy::RemedyScopeContext::for_world(env.world);
+    // parse cleanly under the exact active parser, match the active world, and
+    // preserve exact original occurrence identity on attested exit-9 outcomes (`INV-SURF-3`).
+    let mut ctx = remedy::RemedyScopeContext::for_world(env.world);
+    if env.exit == ExitCode::DurableOutcomeUnknown
+        && let Some(effect) = env.effect.as_ref()
+    {
+        ctx.exit9_pin = Some(remedy::Exit9RecoveryPin::sim_m0(
+            effect.occurrence_id.clone(),
+            None,
+        ));
+    }
     if env
         .next_actions
         .iter()
