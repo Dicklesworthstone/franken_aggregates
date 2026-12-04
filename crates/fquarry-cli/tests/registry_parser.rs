@@ -243,3 +243,60 @@ fn unit_plan_claim_selector_is_supported_without_duplicate_reference_forms() {
         "unit", "explain", "--claim", "short-ton", "--ref", "short-ton",
     ])).is_err());
 }
+
+#[test]
+fn bd049_03_m1_obligation_verbs_absent_at_m0_and_admitted_at_m1() {
+    // At M0: `obligation list`, `obligation explain`, and `evidence request` stay out of the
+    // active parser (exit 2 / FQUARRY-REF-492) and appear only in future_verbs (INV-SCOPE-1).
+    let m0 = load();
+    for (id, argv) in [
+        ("obligation.list", args(&["obligation", "list", "--as-of", "cut:1", "--json"])),
+        ("obligation.explain", args(&["obligation", "explain", "--case", "obl:1", "--json"])),
+        ("evidence.request", args(&["evidence", "request", "--draft", "--case", "obl:1", "--json"])),
+    ] {
+        assert!(m0.find(id).is_none(), "{id} must not be active at M0");
+        assert!(m0.parse(&argv).is_err(), "{argv:?} must fail with CLI usage at M0");
+    }
+    assert!(m0.find_future_verb("obligation list").is_some());
+    assert!(m0.find_future_verb("obligation explain").is_some());
+    assert!(m0.find_future_verb("evidence request").is_some());
+
+    // At M1 (with milestone="M1", active=true, and M1 scope bindings): all three resolve cleanly!
+    let m1_verbs = mutated(|doc| {
+        for row in doc["verbs"].as_array_mut().unwrap() {
+            if matches!(
+                row["id"].as_str(),
+                Some("obligation.list" | "obligation.explain" | "evidence.request")
+            ) {
+                row["active"] = toml::Value::Boolean(true);
+            }
+        }
+    });
+    let mut scope_doc: toml::Value = toml::from_str(SCOPE).unwrap();
+    scope_doc["milestone"] = toml::Value::String("M1".into());
+    let scope_verbs = scope_doc["verbs"].as_array_mut().unwrap();
+    for id in ["obligation.list", "obligation.explain", "evidence.request"] {
+        scope_verbs.push(toml::Value::String(id.into()));
+    }
+    let m1_scope = toml::to_string(&scope_doc).unwrap();
+    let m1 = Registry::from_toml(&m1_verbs, &m1_scope).expect("M1 registry parses");
+
+    let p_list = m1
+        .parse(&args(&["obligation", "list", "--as-of", "cut:m1-1", "--json"]))
+        .unwrap();
+    assert_eq!(p_list.id, "obligation.list");
+    assert_eq!(p_list.options["as-of"], "cut:m1-1");
+
+    let p_exp = m1
+        .parse(&args(&["obligation", "explain", "--case", "obl:held-01", "--json"]))
+        .unwrap();
+    assert_eq!(p_exp.id, "obligation.explain");
+    assert_eq!(p_exp.options["case"], "obl:held-01");
+
+    let p_req = m1
+        .parse(&args(&["evidence", "request", "--draft", "--case", "obl:held-01", "--json"]))
+        .unwrap();
+    assert_eq!(p_req.id, "evidence.request");
+    assert!(p_req.flags.contains("draft"));
+    assert_eq!(p_req.options["case"], "obl:held-01");
+}

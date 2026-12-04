@@ -210,7 +210,9 @@ impl ArbiterOpportunity {
     }
 
     pub const fn is_eligible(&self) -> bool {
-        !self.held && self.ineligible_reason.is_none() && !self.demand.is_zero()
+        !self.held
+            && self.ineligible_reason.is_none()
+            && self.demand.dry_st.value() > 0
     }
 
     pub const fn is_timely(&self) -> bool {
@@ -237,6 +239,26 @@ pub struct BatchPool {
     pub disjoint_quotas: BTreeMap<String, ResourceVector>,
 }
 
+impl BatchPool {
+    /// Residual pooled capacity after deducting already-committed peer debits at the
+    /// shared company-cell fence in the same batch (`BD-049.02` AC #5).
+    /// Returns `None` (`FQUARRY-REF-304`) if cumulative peer debits exceed pooled capacity
+    /// on any axis.
+    pub fn residual_after_peer_debits(
+        &self,
+        peer_debits: &[ResourceVector],
+    ) -> Result<Option<ResourceVector>, ArbiterError> {
+        let mut total_peer = ResourceVector::ZERO;
+        for debit in peer_debits {
+            total_peer = total_peer.checked_add(*debit)?;
+        }
+        if !total_peer.fits_within(self.pooled_capacity) {
+            return Ok(None);
+        }
+        self.pooled_capacity.checked_sub(total_peer).map(Some)
+    }
+}
+
 /// Frozen synthetic opportunity trace with predeclared strata and deadline/tie rules.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -260,11 +282,20 @@ impl FrozenTrace {
         if self.trace_id.trim().is_empty()
             || self.deadline_rule.trim().is_empty()
             || self.tie_order_rule.trim().is_empty()
+            || self.required_strata.is_empty()
             || self.required_strata.iter().any(|s| s.trim().is_empty())
         {
             return Err(ArbiterError::InvalidTrace(
-                "trace_id, deadline_rule, tie_order_rule, and required_strata entries must be non-empty",
+                "trace_id, deadline_rule, tie_order_rule, and non-empty required_strata are required",
             ));
+        }
+        let mut seen_strata = BTreeSet::new();
+        for stratum in &self.required_strata {
+            if !seen_strata.insert(stratum.as_str()) {
+                return Err(ArbiterError::InvalidTrace(
+                    "duplicate entry in required_strata",
+                ));
+            }
         }
         let mut batch_map = BTreeMap::new();
         for batch in &self.batches {
@@ -275,7 +306,12 @@ impl FrozenTrace {
                 return Err(ArbiterError::InvalidTrace("duplicate batch_id in trace"));
             }
             let mut sum = ResourceVector::ZERO;
-            for quota in batch.disjoint_quotas.values() {
+            for (desk, quota) in &batch.disjoint_quotas {
+                if desk.trim().is_empty() {
+                    return Err(ArbiterError::InvalidTrace(
+                        "disjoint_quotas desk name must be non-empty",
+                    ));
+                }
                 sum = sum.checked_add(*quota)?;
             }
             if !sum.fits_within(batch.pooled_capacity) {
@@ -292,6 +328,20 @@ impl FrozenTrace {
             {
                 return Err(ArbiterError::InvalidTrace(
                     "opportunity id, desk, and stratum must be non-empty",
+                ));
+            }
+            if op.held && op.ineligible_reason.is_some() {
+                return Err(ArbiterError::InvalidTrace(
+                    "opportunity cannot be both held and marked ineligible",
+                ));
+            }
+            if op
+                .ineligible_reason
+                .as_deref()
+                .is_some_and(|r| r.trim().is_empty())
+            {
+                return Err(ArbiterError::InvalidTrace(
+                    "ineligible_reason must be non-empty when present",
                 ));
             }
             if !seen_ids.insert(op.id.as_str()) {
@@ -432,22 +482,33 @@ fn make_decision(
 /// 3. Remaining `Discretionary` requests are served from the shared pool in rank-aware
 ///    `(unit_contribution_cents desc, arrival_ns asc, id asc)` order under joint 3-axis feasibility.
 pub fn allocate_pooled(trace: &FrozenTrace) -> Result<AllocationOutcome, ArbiterError> {
-    allocate_with_lane(trace, AllocationLane::Pooled)
+    allocate_with_lane(trace, AllocationLane::Pooled, None)
+}
+
+/// Pooled allocation at the shared company-cell fence after deducting concurrent
+/// peer debits already committed in the same batch (`BD-049.02` AC #5).
+/// Refuses unknown batch IDs or peer debits exceeding batch capacity.
+pub fn allocate_pooled_with_peer_debits(
+    trace: &FrozenTrace,
+    peer_debits_by_batch: &BTreeMap<String, Vec<ResourceVector>>,
+) -> Result<AllocationOutcome, ArbiterError> {
+    allocate_with_lane(trace, AllocationLane::Pooled, Some(peer_debits_by_batch))
 }
 
 /// Disjoint per-desk preallocation baseline on the exact same cut (`KILL-AUTH-2` primary fallback).
 pub fn allocate_disjoint(trace: &FrozenTrace) -> Result<AllocationOutcome, ArbiterError> {
-    allocate_with_lane(trace, AllocationLane::Disjoint)
+    allocate_with_lane(trace, AllocationLane::Disjoint, None)
 }
 
 /// Parent-operated FIFO baseline on the exact same cut (`KILL-AUTH-2` secondary fallback).
 pub fn allocate_parent_fifo(trace: &FrozenTrace) -> Result<AllocationOutcome, ArbiterError> {
-    allocate_with_lane(trace, AllocationLane::ParentFifo)
+    allocate_with_lane(trace, AllocationLane::ParentFifo, None)
 }
 
 fn allocate_with_lane(
     trace: &FrozenTrace,
     lane: AllocationLane,
+    peer_debits_by_batch: Option<&BTreeMap<String, Vec<ResourceVector>>>,
 ) -> Result<AllocationOutcome, ArbiterError> {
     trace.validate()?;
     let batch_map: BTreeMap<&str, &BatchPool> = trace
@@ -455,6 +516,15 @@ fn allocate_with_lane(
         .iter()
         .map(|b| (b.batch_id.as_str(), b))
         .collect();
+    if let Some(peer_map) = peer_debits_by_batch {
+        for batch_id in peer_map.keys() {
+            if !batch_map.contains_key(batch_id.as_str()) {
+                return Err(ArbiterError::InvalidTrace(
+                    "peer debit references unknown batch_id",
+                ));
+            }
+        }
+    }
     let mut by_batch: BTreeMap<&str, Vec<&ArbiterOpportunity>> = BTreeMap::new();
     for op in &trace.opportunities {
         by_batch.entry(op.batch_id.as_str()).or_default().push(op);
@@ -466,7 +536,15 @@ fn allocate_with_lane(
 
     for (batch_id, ops) in by_batch {
         let pool = batch_map[batch_id];
-        let mut remaining_pool = pool.pooled_capacity;
+        let mut remaining_pool = if let Some(peer_map) = peer_debits_by_batch
+            && let Some(debits) = peer_map.get(batch_id)
+        {
+            pool.residual_after_peer_debits(debits)?.ok_or(
+                ArbiterError::InvalidTrace("peer debits exceed batch pooled_capacity"),
+            )?
+        } else {
+            pool.pooled_capacity
+        };
         let mut remaining_desks = pool.disjoint_quotas.clone();
 
         let mut firm = Vec::new();
@@ -475,7 +553,7 @@ fn allocate_with_lane(
             if op.held {
                 let dec = make_decision(op, ArbiterDispositionKind::HeldObligation)?;
                 decisions_by_id.insert(op.id.clone(), dec);
-            } else if op.ineligible_reason.is_some() || op.demand.is_zero() {
+            } else if op.ineligible_reason.is_some() || op.demand.dry_st.value() == 0 {
                 let dec = make_decision(op, ArbiterDispositionKind::DroppedIneligible)?;
                 decisions_by_id.insert(op.id.clone(), dec);
             } else {
@@ -899,7 +977,9 @@ pub struct TraceEvaluation {
     pub pooled_overall: StratumMetrics,
     pub pooled_strata: BTreeMap<String, StratumMetrics>,
     pub disjoint_overall: StratumMetrics,
+    pub disjoint_strata: BTreeMap<String, StratumMetrics>,
     pub parent_fifo_overall: StratumMetrics,
+    pub parent_fifo_strata: BTreeMap<String, StratumMetrics>,
 }
 
 /// Preserved missed-denominator record required by `KILL-AUTH-2` (§33.9).
@@ -939,6 +1019,89 @@ pub struct GateAuth02Report {
     pub capability_disposition: ArbiterCapabilityDisposition,
 }
 
+fn verify_oracle_against_trace(
+    trace: &FrozenTrace,
+    oracle: &ExactOracleSolution,
+) -> Result<(), ArbiterError> {
+    if oracle.trace_id != trace.trace_id {
+        return Err(ArbiterError::InvalidTrace(
+            "oracle trace_id does not match frozen trace",
+        ));
+    }
+    let batch_map: BTreeMap<&str, &BatchPool> = trace
+        .batches
+        .iter()
+        .map(|b| (b.batch_id.as_str(), b))
+        .collect();
+    let op_map: BTreeMap<&str, &ArbiterOpportunity> = trace
+        .opportunities
+        .iter()
+        .map(|o| (o.id.as_str(), o))
+        .collect();
+
+    let mut used_by_batch: BTreeMap<&str, ResourceVector> = BTreeMap::new();
+    let mut recomputed_dry = 0_u128;
+    let mut recomputed_contrib = 0_u128;
+    let mut recomputed_stratum_dry: BTreeMap<String, ExactU128> = BTreeMap::new();
+    let mut recomputed_stratum_contrib: BTreeMap<String, ExactU128> = BTreeMap::new();
+
+    for id in &oracle.committed_ids {
+        let Some(&op) = op_map.get(id.as_str()) else {
+            return Err(ArbiterError::InvalidTrace(
+                "oracle committed_ids contains unknown opportunity id",
+            ));
+        };
+        if !op.is_eligible() {
+            return Err(ArbiterError::InvalidTrace(
+                "oracle committed_ids contains held or ineligible opportunity",
+            ));
+        }
+        let used = used_by_batch
+            .entry(op.batch_id.as_str())
+            .or_insert(ResourceVector::ZERO);
+        *used = used.checked_add(op.demand)?;
+        let cap = batch_map[op.batch_id.as_str()].pooled_capacity;
+        if !used.fits_within(cap) {
+            return Err(ArbiterError::InvalidTrace(
+                "oracle committed_ids exceeds batch pooled_capacity",
+            ));
+        }
+        let d = op.demand.dry_st.value();
+        let c = op.total_contribution_cents()?;
+        recomputed_dry = recomputed_dry
+            .checked_add(d)
+            .ok_or(ArbiterError::Overflow("oracle verify total_dry overflow"))?;
+        recomputed_contrib = recomputed_contrib
+            .checked_add(c)
+            .ok_or(ArbiterError::Overflow("oracle verify total_contrib overflow"))?;
+        let sd = recomputed_stratum_dry
+            .entry(op.stratum.clone())
+            .or_insert(ExactU128(0));
+        sd.0 = sd
+            .0
+            .checked_add(d)
+            .ok_or(ArbiterError::Overflow("oracle verify stratum dry overflow"))?;
+        let sc = recomputed_stratum_contrib
+            .entry(op.stratum.clone())
+            .or_insert(ExactU128(0));
+        sc.0 = sc
+            .0
+            .checked_add(c)
+            .ok_or(ArbiterError::Overflow("oracle verify stratum contrib overflow"))?;
+    }
+
+    if oracle.total_feasible_dry_st.value() != recomputed_dry
+        || oracle.total_contribution_cents.value() != recomputed_contrib
+        || oracle.per_stratum_dry_st != recomputed_stratum_dry
+        || oracle.per_stratum_contribution_cents != recomputed_stratum_contrib
+    {
+        return Err(ArbiterError::InvalidTrace(
+            "oracle summary totals do not match committed_ids",
+        ));
+    }
+    Ok(())
+}
+
 /// Evaluate one trace across pooled, disjoint, and parent-FIFO lanes against the exact oracle.
 pub fn evaluate_trace(
     trace: &FrozenTrace,
@@ -946,11 +1109,7 @@ pub fn evaluate_trace(
 ) -> Result<TraceEvaluation, ArbiterError> {
     let trace_digest = trace.digest()?;
     let oracle_digest = oracle.digest()?;
-    if oracle.trace_id != trace.trace_id {
-        return Err(ArbiterError::InvalidTrace(
-            "oracle trace_id does not match frozen trace",
-        ));
-    }
+    verify_oracle_against_trace(trace, oracle)?;
 
     let pooled = allocate_pooled(trace)?;
     let disjoint = allocate_disjoint(trace)?;
@@ -986,12 +1145,9 @@ pub fn evaluate_trace(
     }
 
     let mut pooled_strata = BTreeMap::new();
+    let mut disjoint_strata = BTreeMap::new();
+    let mut parent_fifo_strata = BTreeMap::new();
     for s in strata_names {
-        let s_decisions: Vec<&OpportunityDecision> = pooled
-            .decisions
-            .iter()
-            .filter(|d| d.stratum == s)
-            .collect();
         let s_oracle_dry = oracle
             .per_stratum_dry_st
             .get(s)
@@ -1002,8 +1158,35 @@ pub fn evaluate_trace(
             .get(s)
             .copied()
             .map_or(0, ExactU128::value);
-        let metrics = compute_scope_metrics(s, &s_decisions, s_oracle_dry, s_oracle_contrib)?;
-        pooled_strata.insert(s.to_owned(), metrics);
+
+        let p_dec: Vec<&OpportunityDecision> = pooled
+            .decisions
+            .iter()
+            .filter(|d| d.stratum == s)
+            .collect();
+        let d_dec: Vec<&OpportunityDecision> = disjoint
+            .decisions
+            .iter()
+            .filter(|d| d.stratum == s)
+            .collect();
+        let f_dec: Vec<&OpportunityDecision> = parent_fifo
+            .decisions
+            .iter()
+            .filter(|d| d.stratum == s)
+            .collect();
+
+        pooled_strata.insert(
+            s.to_owned(),
+            compute_scope_metrics(s, &p_dec, s_oracle_dry, s_oracle_contrib)?,
+        );
+        disjoint_strata.insert(
+            s.to_owned(),
+            compute_scope_metrics(s, &d_dec, s_oracle_dry, s_oracle_contrib)?,
+        );
+        parent_fifo_strata.insert(
+            s.to_owned(),
+            compute_scope_metrics(s, &f_dec, s_oracle_dry, s_oracle_contrib)?,
+        );
     }
 
     Ok(TraceEvaluation {
@@ -1013,7 +1196,9 @@ pub fn evaluate_trace(
         pooled_overall,
         pooled_strata,
         disjoint_overall,
+        disjoint_strata,
         parent_fifo_overall,
+        parent_fifo_strata,
     })
 }
 

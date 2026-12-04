@@ -9,9 +9,10 @@
 use std::collections::BTreeMap;
 
 use fquarry_core::authz::arbiter::{
-    AllocationLane, ArbiterCapabilityDisposition, ArbiterDispositionKind, ArbiterOpportunity,
-    BatchPool, ComparisonStatus, FallbackLane, FrozenTrace, PriorityClass, ResourceVector,
-    StratumDisposition, allocate_disjoint, allocate_parent_fifo, allocate_pooled,
+    AllocationLane, ArbiterCapabilityDisposition, ArbiterDispositionKind, ArbiterError,
+    ArbiterOpportunity, BatchPool, ComparisonStatus, ExactOracleSolution, FallbackLane,
+    FrozenTrace, PriorityClass, ResourceVector, StratumDisposition, allocate_disjoint,
+    allocate_parent_fifo, allocate_pooled, allocate_pooled_with_peer_debits,
     b7_fixed_vs_pooled_known_answer_trace, evaluate_gate_auth_02, evaluate_trace,
     frozen_trace_1_balanced, frozen_trace_2_peak_stress, solve_exact_feasible_oracle,
 };
@@ -159,6 +160,8 @@ fn both_frozen_100_opportunity_traces_pass_overall_and_every_critical_stratum() 
         let sm = &e2.pooled_strata[s];
         assert_eq!(sm.disposition, StratumDisposition::PassSelfVerified, "T2 stratum {s}");
         assert_eq!(sm.comparison_status, ComparisonStatus::Available);
+        assert!(e2.disjoint_strata.contains_key(s));
+        assert!(e2.parent_fifo_strata.contains_key(s));
     }
 
     // Report itself round-trips cleanly via strict JCS JSON.
@@ -166,6 +169,141 @@ fn both_frozen_100_opportunity_traces_pass_overall_and_every_critical_stratum() 
     let (report_rt, _): (fquarry_core::authz::arbiter::GateAuth02Report, _) =
         from_strict_json(&report_jcs, budget).unwrap();
     assert_eq!(report_rt, report);
+}
+
+#[test]
+fn fence_feasibility_with_peer_debits_oracle_tamper_and_trace_validation_controls() {
+    let base = b7_fixed_vs_pooled_known_answer_trace();
+    let mut peer_debits = BTreeMap::new();
+    // Peer already debited 70 dry st (and 70 slot-min, 70 headroom) on batch s1 (100 capacity),
+    // leaving only 30 st residual at the fence!
+    peer_debits.insert("s1".into(), vec![ResourceVector::new(70, 70, 70)]);
+    let with_peers = allocate_pooled_with_peer_debits(&base, &peer_debits).unwrap();
+    // s1 now commits at most 30 st instead of 100 st; s2..s4 still commit 100 st each = 330 st total!
+    assert_eq!(with_peers.total_fulfilled_dry_st.value(), 330);
+    let s1_refused: Vec<_> = with_peers
+        .decisions
+        .iter()
+        .filter(|d| d.batch_id == "s1" && d.disposition == ArbiterDispositionKind::RefusedCapacity)
+        .collect();
+    assert_eq!(s1_refused.len(), 7);
+    assert!(s1_refused
+        .iter()
+        .all(|d| d.refusal_code.as_deref() == Some("FQUARRY-REF-304")));
+
+    // Peer debits exceeding batch capacity or naming an unknown batch refuse cleanly.
+    let mut over_debits = BTreeMap::new();
+    over_debits.insert("s1".into(), vec![ResourceVector::new(101, 0, 0)]);
+    assert!(matches!(
+        allocate_pooled_with_peer_debits(&base, &over_debits),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
+    let mut unknown_batch = BTreeMap::new();
+    unknown_batch.insert("no-such-batch".into(), vec![ResourceVector::new(10, 10, 10)]);
+    assert!(matches!(
+        allocate_pooled_with_peer_debits(&base, &unknown_batch),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
+
+    // Tampered oracle solutions are refused by evaluate_trace (unknown id, sum mismatch, infeasible).
+    let good_oracle = solve_exact_feasible_oracle(&base).unwrap();
+    let mut bad_sum = good_oracle.clone();
+    bad_sum.total_feasible_dry_st = ExactU128(1);
+    assert!(matches!(
+        evaluate_trace(&base, &bad_sum),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
+    let mut bad_id: ExactOracleSolution = good_oracle;
+    bad_id.committed_ids.insert("ghost-op-999".into());
+    assert!(matches!(
+        evaluate_trace(&base, &bad_id),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
+
+    // Trace validation negative controls.
+    let mut empty_strata = base.clone();
+    empty_strata.required_strata.clear();
+    assert!(matches!(empty_strata.validate(), Err(ArbiterError::InvalidTrace(_))));
+
+    let mut dup_strata = base.clone();
+    dup_strata.required_strata.push("desk-a".into());
+    assert!(matches!(dup_strata.validate(), Err(ArbiterError::InvalidTrace(_))));
+
+    let mut blank_desk = base.clone();
+    blank_desk.batches[0]
+        .disjoint_quotas
+        .insert("   ".into(), ResourceVector::ZERO);
+    assert!(matches!(blank_desk.validate(), Err(ArbiterError::InvalidTrace(_))));
+
+    let mut blank_inelig = base.clone();
+    blank_inelig.opportunities[0].ineligible_reason = Some("  ".into());
+    assert!(matches!(blank_inelig.validate(), Err(ArbiterError::InvalidTrace(_))));
+
+    let mut dual_held_inelig = base.clone();
+    dual_held_inelig.opportunities[0].held = true;
+    dual_held_inelig.opportunities[0].ineligible_reason = Some("expired-lot".into());
+    assert!(matches!(
+        dual_held_inelig.validate(),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
+
+    // Zero-tonnage request (dry_st = 0, slot_minutes = 15) is dropped ineligible and consumes zero pool.
+    let mut zero_ton = base;
+    zero_ton.opportunities[0].demand = ResourceVector::new(0, 15, 2);
+    let out_zt = allocate_pooled(&zero_ton).unwrap();
+    let zt_dec = out_zt
+        .decisions
+        .iter()
+        .find(|d| d.id == zero_ton.opportunities[0].id)
+        .unwrap();
+    assert_eq!(zt_dec.disposition, ArbiterDispositionKind::DroppedIneligible);
+    assert_eq!(zt_dec.fulfilled_dry_st.value(), 0);
+}
+
+#[test]
+fn stage_design_registry_matches_frozen_traces_oracles_and_denominators() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let designs_path = manifest_dir.join("../../registries/stage_designs.toml");
+    let raw = std::fs::read_to_string(&designs_path).expect("read registries/stage_designs.toml");
+    let doc: toml::Value = toml::from_str(&raw).expect("parse stage_designs.toml");
+    let stages = doc["stages"].as_array().expect("stages array");
+    let row = stages
+        .iter()
+        .find(|s| s.get("gate").and_then(toml::Value::as_str) == Some("GATE-AUTH-02"))
+        .expect("GATE-AUTH-02 entry in registries/stage_designs.toml");
+
+    assert_eq!(
+        row["stage_key"].as_str(),
+        Some("f66ef4bfcad80899a066d48c570b9767b9d28467bdd13175752e57b8c80da21a")
+    );
+    assert_eq!(row["kind"].as_str(), Some("deterministic"));
+
+    let t1 = frozen_trace_1_balanced();
+    let t2 = frozen_trace_2_peak_stress();
+    let ka = b7_fixed_vs_pooled_known_answer_trace();
+    let o1 = solve_exact_feasible_oracle(&t1).unwrap();
+    let o2 = solve_exact_feasible_oracle(&t2).unwrap();
+    let e1 = evaluate_trace(&t1, &o1).unwrap();
+    let e2 = evaluate_trace(&t2, &o2).unwrap();
+
+    assert_eq!(row["trace_1_id"].as_str(), Some(t1.trace_id.as_str()));
+    assert_eq!(row["trace_1_digest"].as_str(), Some(t1.digest().unwrap().as_str()));
+    assert_eq!(row["trace_1_oracle_digest"].as_str(), Some(o1.digest().unwrap().as_str()));
+    assert_eq!(row["trace_2_id"].as_str(), Some(t2.trace_id.as_str()));
+    assert_eq!(row["trace_2_digest"].as_str(), Some(t2.digest().unwrap().as_str()));
+    assert_eq!(row["trace_2_oracle_digest"].as_str(), Some(o2.digest().unwrap().as_str()));
+    assert_eq!(row["known_answer_trace_id"].as_str(), Some(ka.trace_id.as_str()));
+    assert_eq!(row["known_answer_digest"].as_str(), Some(ka.digest().unwrap().as_str()));
+
+    let fmt_denoms = |ev: &fquarry_core::authz::arbiter::TraceEvaluation| -> String {
+        let mut parts = vec![format!("overall={}", ev.pooled_overall.eligible_count.value())];
+        for (k, v) in &ev.pooled_strata {
+            parts.push(format!("{k}={}", v.eligible_count.value()));
+        }
+        format!("{}:{}", ev.trace_id, parts.join(","))
+    };
+    let expected_denoms = format!("{};{}", fmt_denoms(&e1), fmt_denoms(&e2));
+    assert_eq!(row["stratum_denominators"].as_str(), Some(expected_denoms.as_str()));
 }
 
 #[test]
@@ -412,21 +550,30 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// Property 1 (INV-AUTH-2 under pooling): accepted deltas never exceed the pool on
-    /// any axis, firm priorities are never displaced by discretionary requests, and every
-    /// opportunity receives exactly one disposition.
+    /// ANY of the three coupled resource axes, firm priorities are never displaced by
+    /// discretionary requests, and every opportunity receives exactly one disposition.
     #[test]
     fn prop_inv_auth_2_pooling_feasibility_firm_priority_and_unique_disposition(
         pool_dry in 50_u128..300_u128,
+        pool_slots in 40_u128..260_u128,
+        pool_head in 8_u128..60_u128,
         specs in proptest::collection::vec(
-            (any::<bool>(), 5_u128..60_u128, 100_u128..2_000_u128, 0_u64..100_u64),
+            (
+                any::<bool>(),
+                5_u128..60_u128,
+                5_u128..50_u128,
+                1_u128..12_u128,
+                100_u128..2_000_u128,
+                0_u64..100_u64,
+            ),
             1..14
         ),
     ) {
-        let cap = ResourceVector::new(pool_dry, pool_dry, pool_dry);
+        let cap = ResourceVector::new(pool_dry, pool_slots, pool_head);
         let ops: Vec<ArbiterOpportunity> = specs
             .iter()
             .enumerate()
-            .map(|(i, &(is_firm, st, contrib, arr_sec))| {
+            .map(|(i, &(is_firm, st, slots, head, contrib, arr_sec))| {
                 let arr = (arr_sec as i128) * 1_000_000_000;
                 ArbiterOpportunity {
                     id: format!("op-{i:02}"),
@@ -438,7 +585,7 @@ proptest! {
                     } else {
                         PriorityClass::Discretionary
                     },
-                    demand: ResourceVector::new(st, st, st),
+                    demand: ResourceVector::new(st, slots, head),
                     unit_contribution_cents: ExactU128(contrib),
                     arrival_ns: PosixNanos(arr),
                     deadline_ns: PosixNanos(arr + 5 * MIN_NS),
@@ -459,8 +606,8 @@ proptest! {
                 batch_id: "b0".into(),
                 pooled_capacity: cap,
                 disjoint_quotas: BTreeMap::from([
-                    ("desk-a".into(), ResourceVector::new(pool_dry / 2, pool_dry / 2, pool_dry / 2)),
-                    ("desk-b".into(), ResourceVector::new(pool_dry / 2, pool_dry / 2, pool_dry / 2)),
+                    ("desk-a".into(), ResourceVector::new(pool_dry / 2, pool_slots / 2, pool_head / 2)),
+                    ("desk-b".into(), ResourceVector::new(pool_dry / 2, pool_slots / 2, pool_head / 2)),
                 ]),
             }],
             opportunities: ops.clone(),
@@ -470,29 +617,30 @@ proptest! {
         prop_assert_eq!(out.lane, AllocationLane::Pooled);
         prop_assert_eq!(out.decisions.len(), ops.len());
 
-        let mut used_dry = 0_u128;
-        let mut firm_used_dry = 0_u128;
+        let by_id: BTreeMap<&str, &ArbiterOpportunity> =
+            ops.iter().map(|o| (o.id.as_str(), o)).collect();
+        let mut used_vec = ResourceVector::ZERO;
+        let mut firm_used_vec = ResourceVector::ZERO;
         for d in &out.decisions {
             if d.disposition == ArbiterDispositionKind::Committed {
-                used_dry += d.fulfilled_dry_st.value();
+                let dem = by_id[d.id.as_str()].demand;
+                used_vec = used_vec.checked_add(dem).unwrap();
                 if d.priority == PriorityClass::FirmContract {
-                    firm_used_dry += d.fulfilled_dry_st.value();
+                    firm_used_vec = firm_used_vec.checked_add(dem).unwrap();
                 }
             }
         }
-        prop_assert!(used_dry <= pool_dry);
+        prop_assert!(used_vec.fits_within(cap));
 
-        // No refused firm contract could have fit in the firm-only residual capacity
-        // (i.e., discretionary requests never displace a firm contract!).
-        let firm_residual = pool_dry - firm_used_dry;
-        for (op, dec) in ops.iter().zip(out.decisions.iter()) {
-            // Decisions are sorted by ID; match via op.id.
-            let _ = dec;
+        // No refused firm contract could have fit in the firm-only 3-axis residual capacity
+        // (discretionary requests never displace a firm contract on any axis!).
+        let firm_residual = cap.checked_sub(firm_used_vec).unwrap();
+        for op in &ops {
             let matched = out.decisions.iter().find(|x| x.id == op.id).unwrap();
             if op.priority == PriorityClass::FirmContract
                 && matched.disposition == ArbiterDispositionKind::RefusedCapacity
             {
-                prop_assert!(op.demand.dry_st.value() > firm_residual);
+                prop_assert!(!op.demand.fits_within(firm_residual));
             }
         }
     }

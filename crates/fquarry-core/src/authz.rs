@@ -1,10 +1,12 @@
-//! Authority evaluation, pooled arbitration, and obligation modules (`WP-28` / `BD-049`).
+//! Authorization, pooled arbitration (`BD-049.02`), and minimum obligation pack
+//! (`BD-049.03`) home inside `fquarry-core` (slotted to graduate to `fquarry-authz`
+//! at M2 per §33 / §36.4).
 //!
-//! `fquarry-core::authz` stays inside `fquarry-core` at M0–M1 (no new crate;
-//! splits to `fquarry-authz` only at M2 per plan §33.4 / §46.2). Pure, `#![forbid(unsafe_code)]`,
-//! deterministic (`INV-P5`), zero I/O, zero authority to publish or act.
+//! `authority` stays canonical in `crate::contract::authority` (re-exported here);
+//! `obligation` re-exports `BD-049.01`'s `contract::obligation` types alongside
+//! `BD-049.03`'s §23 minimum pack, jurisdiction, duty-clock, and repair-hold layer.
 
 pub mod arbiter;
+pub mod obligation;
 
 pub use crate::contract::authority;
-pub use crate::contract::obligation;

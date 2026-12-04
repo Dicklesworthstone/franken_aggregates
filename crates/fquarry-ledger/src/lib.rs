@@ -15,6 +15,7 @@ pub mod fault;
 pub mod forecast_registry;
 pub mod frame;
 pub mod journal;
+pub mod obligation_store;
 pub mod read_cut;
 pub mod replay;
 pub mod reservation;

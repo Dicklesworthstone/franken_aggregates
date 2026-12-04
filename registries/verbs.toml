@@ -867,3 +867,66 @@ positionals = { name = "bundle", minimum = 1, maximum = 1 }
 aliases = []
 mutually_exclusive = []
 examples = []
+
+[[verbs]]
+id = "evidence.request"
+command = "evidence request"
+unlock_milestone = "M1"
+active = false
+owner = "WP-28/BD-049.03"
+proof = "GATE-AUTH-03"
+summary = "Prepare a draft evidence request for a held or incomplete obligation case."
+binary = "fquarry"
+worlds = ["Sim", "Shadow"]
+handler_available = false
+effects = ["local-input-read", "stdout"]
+input_schema = "fquarry.argv.v1"
+output_schema = "fquarry.envelope.v1"
+flags = ["--draft", "--json", "--help"]
+options = [{ name = "case", value_name = "REF", required = true }]
+positionals = { name = "", minimum = 0, maximum = 0 }
+aliases = []
+mutually_exclusive = []
+examples = []
+
+[[verbs]]
+id = "obligation.explain"
+command = "obligation explain"
+unlock_milestone = "M1"
+active = false
+owner = "WP-28/BD-049.03"
+proof = "GATE-AUTH-03"
+summary = "Explain instrument lineage, evidence gaps, and accountable role for an obligation case."
+binary = "fquarry"
+worlds = ["Sim", "Replay", "Shadow", "Reality"]
+handler_available = false
+effects = ["local-input-read", "stdout"]
+input_schema = "fquarry.argv.v1"
+output_schema = "fquarry.envelope.v1"
+flags = ["--json", "--help"]
+options = [{ name = "case", value_name = "REF", required = true }]
+positionals = { name = "", minimum = 0, maximum = 0 }
+aliases = []
+mutually_exclusive = []
+examples = []
+
+[[verbs]]
+id = "obligation.list"
+command = "obligation list"
+unlock_milestone = "M1"
+active = false
+owner = "WP-28/BD-049.03"
+proof = "GATE-AUTH-03"
+summary = "List duties, held scope, due time, jurisdiction, and evidence class as of a cut."
+binary = "fquarry"
+worlds = ["Sim", "Replay", "Shadow", "Reality"]
+handler_available = false
+effects = ["local-input-read", "stdout"]
+input_schema = "fquarry.argv.v1"
+output_schema = "fquarry.envelope.v1"
+flags = ["--json", "--help"]
+options = [{ name = "as-of", value_name = "CUT", required = false }]
+positionals = { name = "", minimum = 0, maximum = 0 }
+aliases = []
+mutually_exclusive = []
+examples = []
