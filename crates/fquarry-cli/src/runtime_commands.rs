@@ -6,9 +6,7 @@ use std::time::Duration;
 use fquarry_core::ids::OccurrenceId;
 use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{self, ExecutionControl, RuntimeError, RuntimeOutput};
-use fquarry_runtime::supervise::{
-    self, InterruptionClass, WorkerBudget, WorkerSpec,
-};
+use fquarry_runtime::supervise::{self, InterruptionClass, WorkerBudget, WorkerSpec};
 use fquarry_wire::envelope::{
     AuthenticatedEffectView, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
     ScopeKind, Status,
@@ -95,7 +93,14 @@ pub(crate) fn attach_recovery(command: &ParsedCommand, envelope: &mut Envelope<V
         command.options.get("cell"),
         command.options.get("occurrence"),
     ) {
-        envelope.next_actions = vec![recovery_action(cell, occurrence, envelope.exit)];
+        let target = if envelope.exit == ExitCode::DurableOutcomeUnknown {
+            intake::pending_recovery_occurrence(Path::new(cell))
+                .map(|id| id.as_str().to_owned())
+                .unwrap_or_else(|| occurrence.clone())
+        } else {
+            occurrence.clone()
+        };
+        envelope.next_actions = vec![recovery_action(cell, &target, envelope.exit)];
     }
 }
 
@@ -251,13 +256,20 @@ pub(crate) fn execute(
             if command.flags.contains("withhold-ack")
                 && envelope.exit == ExitCode::DurableOutcomeUnknown
             {
-                envelope.next_actions = vec![status_action(cell, occurrence.as_str())];
+                let target = intake::pending_recovery_occurrence(Path::new(cell))
+                    .unwrap_or_else(|| occurrence.clone());
+                envelope.next_actions = vec![status_action(cell, target.as_str())];
             } else if matches!(
                 envelope.exit,
                 ExitCode::DurableOutcomeUnknown | ExitCode::ConflictOrStale
             ) {
-                envelope.next_actions =
-                    vec![recovery_action(cell, occurrence.as_str(), envelope.exit)];
+                let target = if envelope.exit == ExitCode::DurableOutcomeUnknown {
+                    intake::pending_recovery_occurrence(Path::new(cell))
+                        .unwrap_or_else(|| occurrence.clone())
+                } else {
+                    occurrence.clone()
+                };
+                envelope.next_actions = vec![recovery_action(cell, target.as_str(), envelope.exit)];
             }
             envelope
         }
@@ -298,8 +310,8 @@ fn execute_supervised(
     let timeout_ms = u64::try_from(control.timeout().as_millis()).unwrap_or(MAX_TIMEOUT_MS);
     let optional_worker = command.flags.contains("optional-worker");
     let withhold_ack = command.flags.contains("withhold-ack");
-    let budget = WorkerBudget::for_intake(timeout_ms, permitted, optional_worker)
-        .map_err(runtime_error)?;
+    let budget =
+        WorkerBudget::for_intake(timeout_ms, permitted, optional_worker).map_err(runtime_error)?;
     let spec = WorkerSpec {
         program: PathBuf::from(worker_bin),
         argv,
@@ -308,14 +320,9 @@ fn execute_supervised(
         budget,
         occurrence: request.identity.occurrence.clone(),
     };
-    let supervised = supervise::execute_supervised_intake(
-        Path::new(cell),
-        request,
-        spec,
-        control,
-        withhold_ack,
-    )
-    .map_err(runtime_error)?;
+    let supervised =
+        supervise::execute_supervised_intake(Path::new(cell), request, spec, control, withhold_ack)
+            .map_err(runtime_error)?;
 
     if let Some(output) = supervised.output {
         return Ok(render_output(command, output));
@@ -350,7 +357,11 @@ fn execute_supervised(
     envelope.synthetic = request.synthetic;
     envelope.next_actions = match supervised.disposition.classification {
         InterruptionClass::PostCommitUnknown => {
-            vec![status_action(cell, request.identity.occurrence.as_str())]
+            let target = supervised
+                .pending_occurrence
+                .as_ref()
+                .unwrap_or(&request.identity.occurrence);
+            vec![status_action(cell, target.as_str())]
         }
         InterruptionClass::ProvenPreCommitAbort => vec![NextAction {
             argv: vec!["fquarry".into(), "doctor".into(), "--json".into()],

@@ -613,6 +613,34 @@ fn output(
     })
 }
 
+/// Read-only inspection of an existing cell's pending `RECOVERY` marker to recover
+/// the original pending occurrence ID when reporting `FQUARRY-REF-310` (§33.5, §35.6).
+///
+/// Returns `None` if no valid `fquarry.cell-recovery.v1` marker exists. Never creates,
+/// mutates, or deletes any file.
+pub fn pending_recovery_occurrence(root: &Path) -> Option<OccurrenceId> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PendingRecoveryMarker {
+        schema: String,
+        #[allow(dead_code)]
+        old: Option<Value>,
+        #[allow(dead_code)]
+        candidate: Value,
+        occurrence: OccurrenceId,
+        #[allow(dead_code)]
+        epoch: ExactU128,
+    }
+
+    let path = root.join("cell").join("RECOVERY");
+    let bytes = std::fs::read(path).ok()?;
+    let (marker, _): (PendingRecoveryMarker, _) = from_strict_json(&bytes, INPUT_BUDGET).ok()?;
+    if marker.schema != "fquarry.cell-recovery.v1" {
+        return None;
+    }
+    Some(marker.occurrence)
+}
+
 /// Public, explicitly synthetic setup for robot-docs. Openings and ceilings are
 /// independent inputs; the request example is below both each of their limits.
 pub fn scenario_example() -> Value {

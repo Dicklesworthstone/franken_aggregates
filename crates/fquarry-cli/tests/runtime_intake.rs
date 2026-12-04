@@ -170,22 +170,30 @@ fn ordinary_lifecycle_returns_current_effect_state_with_the_original_receipt() {
     );
     let operations = [
         (
-            "ticket-1", "Fulfilled", "reserve-1",
+            "ticket-1",
+            "Fulfilled",
+            "reserve-1",
             json!({"Fulfil":{"amounts":{"stock":"20","slots":"15","headroom":"3"}}}),
             ("80", "40", "40"),
         ),
         (
-            "ticket-2", "Fulfilled", "reserve-1",
+            "ticket-2",
+            "Fulfilled",
+            "reserve-1",
             json!({"Fulfil":{"amounts":{"stock":"40","slots":"30","headroom":"5"}}}),
             ("40", "0", "40"),
         ),
         (
-            "ticket-2-r2", "Corrected", "ticket-2",
+            "ticket-2-r2",
+            "Corrected",
+            "ticket-2",
             json!({"Correct":{"ticket":"ticket-2","amounts":{"stock":"35","slots":"28","headroom":"4"}}}),
             ("45", "5", "40"),
         ),
         (
-            "release-1", "Released", "reserve-1",
+            "release-1",
+            "Released",
+            "reserve-1",
             json!({"Release":{"amounts":{"stock":"5","slots":"2","headroom":"1"}}}),
             ("45", "0", "45"),
         ),
@@ -204,12 +212,21 @@ fn ordinary_lifecycle_returns_current_effect_state_with_the_original_receipt() {
     }
     let data = final_output.data.as_ref().unwrap();
     assert_eq!(data["head"]["sequence"], "4");
-    assert_eq!(data["effect_state"]["remaining"], json!({"stock":"0","slots":"0","headroom":"0"}));
-    assert_eq!(data["effect_state"]["released"], json!({"stock":"5","slots":"2","headroom":"1"}));
-    assert_eq!(data["effect_state"]["tickets"]["ticket-2"], json!({
-        "revision":"ticket-2-r2", "at":"100",
-        "amounts":{"stock":"35","slots":"28","headroom":"4"},
-    }));
+    assert_eq!(
+        data["effect_state"]["remaining"],
+        json!({"stock":"0","slots":"0","headroom":"0"})
+    );
+    assert_eq!(
+        data["effect_state"]["released"],
+        json!({"stock":"5","slots":"2","headroom":"1"})
+    );
+    assert_eq!(
+        data["effect_state"]["tickets"]["ticket-2"],
+        json!({
+            "revision":"ticket-2-r2", "at":"100",
+            "amounts":{"stock":"35","slots":"28","headroom":"4"},
+        })
+    );
     assert_eq!(data["balances"]["slots"]["free"], "37");
     assert_eq!(data["balances"]["headroom"]["free"], "5");
 
@@ -222,7 +239,10 @@ fn ordinary_lifecycle_returns_current_effect_state_with_the_original_receipt() {
     let retry = fixture.submit(&fixture.request);
     assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
     assert_eq!(retry.data.as_ref().unwrap()["head"], data["head"]);
-    assert_eq!(retry.data.as_ref().unwrap()["effect_state"], data["effect_state"]);
+    assert_eq!(
+        retry.data.as_ref().unwrap()["effect_state"],
+        data["effect_state"]
+    );
     assert_eq!(retry.data.as_ref().unwrap()["appended_frames"], "0");
 }
 
@@ -419,7 +439,11 @@ fn interrupted_publication_emits_executable_recovery_for_the_exact_original_iden
         assert_eq!(expired.exit.as_u8(), 9, "{expired:?}");
         assert_eq!(expired.refusal.as_ref().unwrap().code, "FQUARRY-REF-310");
         assert!(expired.effect.is_none());
-        assert!(!expired.next_actions[0].argv.contains(&"--timeout-ms".into()));
+        assert!(
+            !expired.next_actions[0]
+                .argv
+                .contains(&"--timeout-ms".into())
+        );
         for (path, bytes) in controls {
             assert_eq!(fs::read(path).unwrap(), bytes);
         }
@@ -597,10 +621,22 @@ fn encoding_failure_after_admission_retains_unknown_acknowledgement_and_original
     assert_eq!(fallback.next_actions, admitted.next_actions);
     assert_eq!(fquarry_cli::response_failure_exit(&fallback).as_u8(), 9);
     let action = &fallback.next_actions[0].argv;
-    let resolved = invoke(&action.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
+    let resolved = invoke(
+        &action
+            .iter()
+            .skip(1)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
-    assert_eq!(resolved.data.as_ref().unwrap()["head"], admitted.data.as_ref().unwrap()["head"]);
-    assert_eq!(resolved.data.as_ref().unwrap()["receipt"], admitted.data.as_ref().unwrap()["receipt"]);
+    assert_eq!(
+        resolved.data.as_ref().unwrap()["head"],
+        admitted.data.as_ref().unwrap()["head"]
+    );
+    assert_eq!(
+        resolved.data.as_ref().unwrap()["receipt"],
+        admitted.data.as_ref().unwrap()["receipt"]
+    );
 }
 
 #[test]
@@ -610,12 +646,60 @@ fn intake_usage_and_help_follow_the_registry() {
         vec!["intake", "--cell", "relative", "--input", "missing.json"],
         vec!["action", "status", "--occurrence", "request"],
         vec!["intake", "--cell", "/synthetic", "--recover"],
-        vec!["intake", "--cell", "/synthetic", "--input", "missing.json", "--timeout-ms", "30001"],
-        vec!["intake", "--cell", "/synthetic", "--input", "missing.json", "--timeout-ms", "later"],
-        vec!["intake", "--cell", "/synthetic", "--input", "missing.json", "--timeout-ms", "18446744073709551616"],
-        vec!["intake", "--cell", "/synthetic", "--input", "missing.json", "--timeout-ms=-1"],
-        vec!["intake", "--cell", "/synthetic", "--initialize", "missing.json", "--timeout-ms", "0"],
-        vec!["action", "status", "--cell", "/synthetic", "--occurrence", "request", "--timeout-ms", "1"],
+        vec![
+            "intake",
+            "--cell",
+            "/synthetic",
+            "--input",
+            "missing.json",
+            "--timeout-ms",
+            "30001",
+        ],
+        vec![
+            "intake",
+            "--cell",
+            "/synthetic",
+            "--input",
+            "missing.json",
+            "--timeout-ms",
+            "later",
+        ],
+        vec![
+            "intake",
+            "--cell",
+            "/synthetic",
+            "--input",
+            "missing.json",
+            "--timeout-ms",
+            "18446744073709551616",
+        ],
+        vec![
+            "intake",
+            "--cell",
+            "/synthetic",
+            "--input",
+            "missing.json",
+            "--timeout-ms=-1",
+        ],
+        vec![
+            "intake",
+            "--cell",
+            "/synthetic",
+            "--initialize",
+            "missing.json",
+            "--timeout-ms",
+            "0",
+        ],
+        vec![
+            "action",
+            "status",
+            "--cell",
+            "/synthetic",
+            "--occurrence",
+            "request",
+            "--timeout-ms",
+            "1",
+        ],
         vec![
             "intake",
             "--cell",
@@ -651,4 +735,76 @@ fn intake_usage_and_help_follow_the_registry() {
     assert_eq!(invoke(&["intake", "--help"]).exit.as_u8(), 0);
     assert_eq!(invoke(&["action", "status", "--help"]).exit.as_u8(), 0);
     assert!(!Path::new("relative").exists());
+}
+
+#[test]
+fn fresh_occurrence_while_recovery_pending_targets_original_occurrence_in_next_actions() {
+    let fixture = Fixture::new();
+    let cell = fixture.root.join("cell");
+    let old_bytes = fs::read(cell.join("HEAD")).unwrap();
+    let admitted = fixture.submit(&fixture.request);
+    assert_eq!(admitted.exit.as_u8(), 0, "{admitted:?}");
+
+    let old: Value = serde_json::from_slice(&old_bytes).unwrap();
+    let candidate: Value = serde_json::from_slice(&fs::read(cell.join("HEAD")).unwrap()).unwrap();
+    let fence: Value = serde_json::from_slice(&fs::read(cell.join("FENCE")).unwrap()).unwrap();
+    let marker = json!({
+        "schema": "fquarry.cell-recovery.v1",
+        "old": old["tip"],
+        "candidate": candidate["tip"],
+        "occurrence": "reserve-1",
+        "epoch": fence["epoch"],
+    });
+    fs::write(
+        cell.join("RECOVERY"),
+        to_jcs_bytes(&marker, DecodeBudget::standard()).unwrap(),
+    )
+    .unwrap();
+
+    let mut fresh = fixture.request.clone();
+    fresh["identity"]["occurrence"] = json!("fresh-occ-99");
+    let fresh_path = fixture.input(&fresh);
+
+    // 1. Supervised intake path: REF-310 next_actions MUST point to original `reserve-1`!
+    let dummy_worker = std::env::current_exe().unwrap();
+    let sup = invoke(&[
+        "intake",
+        "--cell",
+        fixture.root.to_str().unwrap(),
+        "--input",
+        fresh_path.to_str().unwrap(),
+        "--worker-bin",
+        dummy_worker.to_str().unwrap(),
+        "--worker-mode",
+        "ok",
+        "--json",
+    ]);
+    assert_eq!(sup.exit.as_u8(), 9, "{sup:?}");
+    assert_eq!(sup.refusal.as_ref().unwrap().code, "FQUARRY-REF-310");
+    assert_eq!(sup.next_actions.len(), 1);
+    let sup_argv = &sup.next_actions[0].argv;
+    assert_eq!(&sup_argv[1..3], &["action", "status"]);
+    assert!(
+        sup_argv.iter().any(|a| a == "--occurrence=reserve-1"),
+        "supervised REF-310 next_action must carry original pending occurrence ID, got {sup_argv:?}"
+    );
+    assert!(
+        !sup_argv.iter().any(|a| a.contains("fresh-occ-99")),
+        "supervised REF-310 next_action must not reference incoming fresh occurrence, got {sup_argv:?}"
+    );
+
+    // 2. Non-supervised intake path: REF-310 next_actions MUST also point to original `reserve-1`!
+    let direct = fixture.submit(&fresh);
+    assert_eq!(direct.exit.as_u8(), 9, "{direct:?}");
+    assert_eq!(direct.refusal.as_ref().unwrap().code, "FQUARRY-REF-310");
+    assert_eq!(direct.next_actions.len(), 1);
+    let direct_argv = &direct.next_actions[0].argv;
+    assert!(
+        direct_argv.iter().any(|a| a == "--occurrence=reserve-1"),
+        "non-supervised REF-310 next_action must carry original pending occurrence ID, got {direct_argv:?}"
+    );
+    assert!(
+        !direct_argv.iter().any(|a| a.contains("fresh-occ-99")),
+        "non-supervised REF-310 next_action must not reference incoming fresh occurrence, got {direct_argv:?}"
+    );
 }

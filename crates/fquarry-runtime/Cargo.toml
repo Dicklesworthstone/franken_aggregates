@@ -17,6 +17,9 @@ fquarry-wire = { path = "../fquarry-wire" }
 serde.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["signal", "process"] }
+
 [dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true

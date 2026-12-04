@@ -24,7 +24,7 @@ RUN_ID="${BD011_RUN_ID:-bd011-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 LOG_PATH="$OUT_DIR/steps.jsonl"
 SUMMARY_PATH="$OUT_DIR/summary.json"
 RUNNER_KIND="${BD011_RUNNER_KIND:-rch}"
-RUNNER_HOST="${BD011_RUNNER_HOST:-hz4}"
+RUNNER_HOST="${BD011_RUNNER_HOST:-$(hostname -s)}"
 
 TARGET_TRIPLE="$(rustc -vV 2>/dev/null | awk '/^host:/{print $2}')"
 TARGET_TRIPLE="${TARGET_TRIPLE:-unknown-target}"
@@ -166,6 +166,7 @@ pw = d["process_witness"]
 pid = int(pw["pid"])
 assert pid > 0, "expected nonzero pid"
 assert pw["reap_observed"] is True, "expected reap_observed=true"
+assert pw["pgid_gone"] is True, "expected pgid_gone=true"
 assert int(pw["reap_seq"]) < int(pw["reservation_release_seq"]), "G-RT-1 reap must precede release"
 assert d["committed_frame_delta"] == 0
 try:
@@ -236,6 +237,14 @@ set +e
 rc=$?
 set -e
 t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
+python3 -c '
+import json, sys
+env = json.load(open(sys.argv[1]))
+acts = env["next_actions"]
+assert len(acts) == 1 and acts[0]["argv"][1:3] == ["action", "status"], f"expected ONLY action status next_action, got {acts}"
+assert "--occurrence=reserve-1" in acts[0]["argv"], f"expected --occurrence=reserve-1 in {acts[0]}"
+assert not any("fresh-occ-2" in tok for tok in acts[0]["argv"]), f"must not echo fresh-occ-2 in {acts[0]}"
+' "$OUT_DIR/fresh_while_unknown.json"
 log_step "fresh-while-unknown" "Sim" 9 "FQUARRY-REF-310" "fquarry intake fresh occurrence while Unknown" "$OUT_DIR/fresh_while_unknown.json" "$(sha256_file "$OUT_DIR/req_fresh.json")" "$rc" "$((t1 - t0))" "intake" "fresh-occ-2" "PostCommitUnknown"
 
 # Step 8: io-failure — worker I/O failure before effect -> exit 5, FQUARRY-REF-532

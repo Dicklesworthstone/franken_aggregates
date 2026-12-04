@@ -632,6 +632,7 @@ dependencies = [
  "fquarry-core",
  "fquarry-ledger",
  "fquarry-wire",
+ "nix",
  "proptest",
  "serde",
  "serde_json",

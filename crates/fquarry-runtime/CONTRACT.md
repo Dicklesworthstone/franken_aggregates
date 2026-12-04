@@ -11,7 +11,7 @@ GATE-SUB-STABLE-01 and GATE-STACK-USE-01 remain Pending. This crate does not iss
 - Core owns authority, units, evidence and time; ledger owns canonical preparation, fencing,
   root-last publication and retry identity. The runtime does not replace their admission rules.
 - This candidate adds existing local core/ledger/wire packages and the workspace's already
-  resolved serde, serde_json and blake3 dependencies. No new external version is selected.
+  resolved serde, serde_json, blake3 and (on Unix) nix dependencies. No new external version is selected.
 
 ## Synthetic scenario provisioning
 
@@ -183,20 +183,36 @@ old, refused and alias receipts to retain their original disposition alongside c
 `supervise` owns bounded OS worker execution using only the pinned `asupersync::process::Command`:
 - `WorkerBudget` binds host deadline, kill grace, bounded stdout/stderr ceilings, environment key allowlist,
   permitted file paths, optional-worker flag, and pure logical `ComputeBudget` from the verb row (§34.4, §35.4).
-- `WorkerRegion` clears ambient environment (`env_clear`), injects only allowlisted variables plus
-  `FQUARRY_PERMITTED_FILES`, `FQUARRY_OCCURRENCE_ID`, and `FQUARRY_VERB_ID`, terminates timed-out or
-  cancelled children (`SIGTERM` then `SIGKILL` after grace), captures wait status, independently observes
-  PID reap (`/proc/<pid>/stat` on Linux, `ps -p <pid> -o stat=` on macOS/Unix) strictly BEFORE recording
-  `ReservationReleased` (`G-RT-1`: `reap_seq < reservation_release_seq`), and emits a canonical `ProcessWitness`.
+- `WorkerRegion` enforces:
+  - cleared ambient environment (`env_clear`) plus allowlisted keys and region variables;
+  - pre-spawn path confinement refusing disallowed `working_dir`, parent traversal (`..`), symlink escapes, and
+    disallowed `argv` paths (including non-cooperating binaries such as `/bin/cat <forbidden>`) with
+    `FQUARRY-REF-301` (exit 7);
+  - OS kernel `RLIMIT_CPU` and `RLIMIT_FSIZE` derived from `compute_budget` and effective deadline
+    (`/usr/bin/prlimit` on Linux, POSIX `ulimit` + `env -u` fallback on other Unix);
+  - honest `ConfinementPosture` disclosure in every `ProcessWitness` stating that kernel filesystem-syscall
+    sandboxing (`Landlock`/`Seatbelt`) is advisory/not active in M0 (`advisory_no_kernel_fs_sandbox`);
+  - effective wall deadline `min(Duration::from_millis(budget.timeout_ms), control.timeout())`;
+  - continuous nonblocking stdout/stderr pipe draining during wait and a hard post-exit drain deadline, failing
+    closed with `InterruptionTrigger::OutputBudgetExceeded` (`FQUARRY-REF-532`, exit 5) on overflow rather than
+    silently truncating or deadlocking on pipe buffers;
+  - real scoped reservations in `SupervisionReservationRegistry` whose release requires `ConfirmedReapProof`
+    strictly AFTER whole-process-group reaping (`SIGKILL` to `-pgid` after leader exit or grace expiry,
+    verifying BOTH leader PID absence and `killpg(-pgid, 0) == ESRCH`, `reap_seq < reservation_release_seq`);
+  - truthful `SignalSent` recording ONLY when the underlying `killpg` syscall returns `Ok(())` (never on `ESRCH`).
 - `classify_interruption` distinguishes optional worker unavailability (`FQUARRY-REF-531`, exit 4),
   proven pre-commit abort with durable absence (`FQUARRY-REF-532`, exit 5; fresh preparation allowed),
   and post-publication unknown with missing witness (`FQUARRY-REF-310`, exit 9; ONLY `fquarry action status
-  --occurrence <original id>` as next action; fresh occurrences held in recovery).
-- `verify_supervision_witness` detects release-before-reap, planted post-publication abort classifiers, and
-  forged PIDs (`FQUARRY-REF-530`, exit 8).
-- `lab_harness` runs the 1,000-seed `asupersync::lab::oracle::determinism::assert_deterministic_for_seeds`
-  protocol (`0..1000`, 1,000/1,000 replay pairs, one-sided 95% zero-miss bound `≈ 0.2991%`) across all
-  registered pre-publication, post-publication, and lost-ack adverse schedules with obligation-leak checks.
+  --occurrence <original pending id>` resolved from `cell/RECOVERY` as next action; fresh occurrences held in
+  recovery).
+- `verify_supervision_witness` detects release-before-reap, unconfirmed `pgid_gone`, mismatched reservation IDs,
+  planted post-publication abort classifiers, and forged PIDs (`FQUARRY-REF-530`, exit 8).
+- `lab_harness` executes the intake + supervision state machine inside four concurrent `LabRuntime` async tasks
+  at equal priority (`0`) with `asupersync::runtime::yield_now().await` at step boundaries and live `Cx`
+  `ObligationKind::Lease` / `ObligationKind::Ack` tokens, running the 1,000-seed
+  `asupersync::lab::oracle::determinism::assert_deterministic_for_seeds` protocol (`0..1000`, 1,000/1,000
+  replay pairs, one-sided 95% zero-miss bound `≈ 0.2991%`), confirming distinct seed-driven interleavings and
+  providing `LabFaultInjection::PlantedDoubleCommit` as a negative control.
 
 Independent native verification receipts on both targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`)
 from a separate verifier principal remain Pending until BD-013 / BD-068 issues them (`PassSelfVerified` only).

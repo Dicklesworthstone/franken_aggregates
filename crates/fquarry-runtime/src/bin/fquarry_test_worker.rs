@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
-//! Registered M0 fixture worker for BD-011 native timeout/reap, env scoping,
-//! permitted-file enforcement, and pre-effect I/O failure tests (§35.7).
+//! Registered M0 fixture worker for BD-011 native timeout/reap, process-group reaping,
+//! env scoping, permitted-file enforcement, output-budget overflow, OS rlimit enforcement,
+//! and pre-effect I/O failure tests (§35.7).
 
 use std::collections::BTreeSet;
 use std::env;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,13 +31,29 @@ fn canonical_permitted_set() -> BTreeSet<PathBuf> {
 }
 
 fn check_permitted(path: &Path, permitted: &BTreeSet<PathBuf>) -> bool {
-    if permitted.contains(path) {
+    let matches_entry = |cand: &Path| {
+        permitted
+            .iter()
+            .any(|p| p == cand || (p.is_dir() && cand.starts_with(p)))
+    };
+    if matches_entry(path) {
         return true;
     }
     if let Ok(canon) = fs::canonicalize(path) {
-        return permitted.contains(&canon);
+        return matches_entry(&canon);
     }
     false
+}
+
+fn write_repeated<W: Write>(mut writer: W, byte: u8, total_bytes: usize) -> io::Result<()> {
+    let chunk = [byte; 8192];
+    let mut remaining = total_bytes;
+    while remaining > 0 {
+        let n = remaining.min(chunk.len());
+        writer.write_all(&chunk[..n])?;
+        remaining -= n;
+    }
+    writer.flush()
 }
 
 fn main() -> ExitCode {
@@ -43,6 +61,10 @@ fn main() -> ExitCode {
     let mut mode = String::from("ok");
     let mut sleep_ms: u64 = 0;
     let mut read_file: Option<PathBuf> = None;
+    let mut write_file: Option<PathBuf> = None;
+    let mut pid_file: Option<PathBuf> = None;
+    let mut bytes_count: usize = 0;
+    let mut exit_leader = false;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -58,6 +80,22 @@ fn main() -> ExitCode {
             "--read-file" if i + 1 < args.len() => {
                 read_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
+            }
+            "--write-file" if i + 1 < args.len() => {
+                write_file = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--pid-file" if i + 1 < args.len() => {
+                pid_file = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--bytes" if i + 1 < args.len() => {
+                bytes_count = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--exit-leader" => {
+                exit_leader = true;
+                i += 1;
             }
             _ => {
                 i += 1;
@@ -117,6 +155,103 @@ fn main() -> ExitCode {
                 .join(",");
             println!(
                 "{{\"mode\":\"echo-env\",\"pid\":{},\"env_keys\":[{quoted}]}}",
+                std::process::id()
+            );
+            ExitCode::SUCCESS
+        }
+        "spawn-grandchild" => {
+            let Some(pid_path) = pid_file else {
+                eprintln!("spawn-grandchild requires --pid-file");
+                return ExitCode::from(2);
+            };
+            // Spawn a SIGTERM-ignoring grandchild in the SAME process group that
+            // intentionally inherits stdout and stderr to test whole-group SIGKILL
+            // reaping and bounded pipe draining.
+            let script = concat!(
+                "trap '' TERM; ",
+                "printf '%s\\n' \"$$\" > \"$1\"; ",
+                "if [ -x /bin/sleep ]; then exec /bin/sleep 30; else exec /usr/bin/sleep 30; fi"
+            );
+            let child = match Command::new("/bin/sh")
+                .args(["-c", script, "_", &pid_path.to_string_lossy()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(err) => {
+                    eprintln!("failed spawning grandchild: {err}");
+                    return ExitCode::from(66);
+                }
+            };
+            let grandchild_pid = child.id();
+            // Wait up to 1s for the grandchild to install trap '' TERM and write its pid file.
+            let wait_start = Instant::now();
+            while wait_start.elapsed() < Duration::from_secs(1) {
+                if let Ok(raw) = fs::read_to_string(&pid_path)
+                    && !raw.trim().is_empty()
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            println!(
+                "{{\"mode\":\"spawn-grandchild\",\"pid\":{},\"grandchild_pid\":{grandchild_pid}}}",
+                std::process::id()
+            );
+            let _ = io::stdout().flush();
+            if exit_leader {
+                // Intentionally leave the grandchild running in the process group while the
+                // leader exits cleanly.
+                return ExitCode::SUCCESS;
+            }
+            let total = Duration::from_millis(sleep_ms.max(5_000));
+            let start = Instant::now();
+            while start.elapsed() < total {
+                thread::sleep(Duration::from_millis(20));
+            }
+            ExitCode::SUCCESS
+        }
+        "flood-stdout" => {
+            if let Err(err) = write_repeated(io::stdout().lock(), b'A', bytes_count) {
+                eprintln!("flood-stdout write error: {err}");
+                return ExitCode::from(66);
+            }
+            ExitCode::SUCCESS
+        }
+        "flood-stderr" => {
+            if write_repeated(io::stderr().lock(), b'E', bytes_count).is_err() {
+                return ExitCode::from(66);
+            }
+            ExitCode::SUCCESS
+        }
+        "cpu-burn" => {
+            // Tight CPU loop designed to trigger kernel RLIMIT_CPU before a longer wall timeout.
+            let mut acc: u64 = 1;
+            loop {
+                acc = acc.wrapping_mul(6364136223846793005).wrapping_add(1);
+                std::hint::black_box(acc);
+            }
+        }
+        "write-file" => {
+            let Some(path) = write_file else {
+                eprintln!("write-file requires --write-file");
+                return ExitCode::from(2);
+            };
+            let mut file = match File::create(&path) {
+                Ok(f) => f,
+                Err(err) => {
+                    eprintln!("failed creating file: {err}");
+                    return ExitCode::from(66);
+                }
+            };
+            if let Err(err) = write_repeated(&mut file, b'W', bytes_count) {
+                eprintln!("write-file failed: {err}");
+                return ExitCode::from(66);
+            }
+            println!(
+                "{{\"mode\":\"write-file\",\"pid\":{},\"bytes_written\":{bytes_count}}}",
                 std::process::id()
             );
             ExitCode::SUCCESS

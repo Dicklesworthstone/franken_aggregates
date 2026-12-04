@@ -1,47 +1,64 @@
 //! Subprocess supervision, verb-row worker budgets, deadline/cancellation handling,
-//! interruption classification, and independent reap witnesses (BD-011, plan §35.4–§35.7).
+//! whole-process-group reaping, OS rlimit + path confinement, interruption classification,
+//! and independent reap witnesses (BD-011, plan §35.4–§35.7).
 //!
 //! Rules enforced:
 //! - Sole process spawning path uses the already-pinned `asupersync::process::Command`
 //!   (`slim-runtime-profile` + `process`; zero additional process crates, G-SUB-1).
-//! - `WorkerRegion` binds argv, cleared+allowlisted environment, permitted files,
-//!   host deadline, and bounded exit capture from the verb row's budgets (§34.4, §35.4).
-//! - `G-RT-1` (§35.5): observe child termination and independent OS reap strictly BEFORE
-//!   releasing any reservation (`reap_seq < reservation_release_seq`).
+//! - `WorkerRegion` binds argv, cleared+allowlisted environment, pre-spawn path confinement
+//!   against `permitted_files`, OS `RLIMIT_CPU`/`RLIMIT_FSIZE` derived from `compute_budget`
+//!   and host deadline, effective deadline `min(budget.timeout_ms, control.timeout())`,
+//!   and concurrent nonblocking bounded stdout/stderr draining (fail closed on overflow,
+//!   never silent truncation).
+//! - `G-RT-1` (§35.5): bind a real scoped reservation handle, reap the entire process group
+//!   (`-pgid` via `SIGKILL` after leader exit or grace expiry), independently confirm BOTH
+//!   leader PID absence and empty `-pgid` strictly BEFORE releasing the reservation via
+//!   `ConfirmedReapProof` (`reap_seq < reservation_release_seq`).
+//! - `SignalSent` is recorded ONLY when the underlying signal syscall actually succeeds.
 //! - `INV-CORE-3` (§9.5): a host timeout never changes `AggTime` or moves an observation
 //!   into an earlier evidence cut.
 //! - Interruption classification (§12.4, §33.5, §35.6):
 //!   - Optional worker unavailable before dispatch -> `FQUARRY-REF-531` (exit 4),
 //!     next action `fquarry robot-docs tour`.
-//!   - Spawn/I/O failure, deadline, or cancellation proven before any publication barrier
-//!     with durable absence proved -> `FQUARRY-REF-532` (exit 5), next action
-//!     `fquarry doctor --json`; fresh preparation on a current cut is allowed.
+//!   - Spawn/I/O failure, deadline, cancellation, resource limit, or output-budget overflow
+//!     proven before any publication barrier with durable absence proved -> `FQUARRY-REF-532`
+//!     (exit 5), next action `fquarry doctor --json`; fresh preparation on a current cut is
+//!     allowed.
 //!   - Interruption after possible publication with witness missing -> `Unknown` preserved,
 //!     `FQUARRY-REF-310` (exit 9), ONLY next action
-//!     `fquarry action status --occurrence <original id>`; fresh occurrence for the same
-//!     intent is held in recovery with zero duplicate effects.
+//!     `fquarry action status --occurrence <original pending id>`; fresh occurrence for the
+//!     same intent is held in recovery with zero duplicate effects.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::poll_fn;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 #[cfg(all(unix, not(target_os = "linux")))]
 use std::process as std_probe;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use asupersync::Cx;
-use asupersync::io::{AsyncRead, AsyncReadExt};
+use asupersync::io::{AsyncRead, ReadBuf};
 use asupersync::process::{Command, ProcessError, ProcessGroupMode, ProcessSignalTarget, Stdio};
 use asupersync::runtime::RuntimeBuilder;
 use fquarry_core::ids::OccurrenceId;
 use fquarry_core::kernelctl::ComputeBudget;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
+#[cfg(unix)]
+use nix::errno::Errno;
+#[cfg(unix)]
+use nix::sys::signal::{Signal, killpg};
+#[cfg(unix)]
+use nix::unistd::Pid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::intake::{
-    self, ExecutionControl, IntakeRequest, RuntimeError, RuntimeOutput,
-};
+use crate::intake::{self, ExecutionControl, IntakeRequest, RuntimeError, RuntimeOutput};
 
 /// Environment variable carrying the newline-delimited canonical permitted-file allowlist
 /// to supervised workers.
@@ -54,6 +71,8 @@ pub const ENV_VERB_ID: &str = "FQUARRY_VERB_ID";
 pub const MAX_WORKER_DEADLINE_MS: u64 = 30_000;
 /// Maximum bounded stdout/stderr capture size (256 KiB).
 pub const MAX_WORKER_OUTPUT_BYTES: usize = 256 * 1024;
+/// Strict hard deadline for post-exit stdout/stderr pipe draining after process-group reap.
+pub const POST_EXIT_DRAIN_DEADLINE_MS: u64 = 250;
 
 /// Unix `SIGTERM` signal number.
 #[cfg(unix)]
@@ -136,9 +155,9 @@ impl WorkerBudget {
         }
         let mut canonical_files = Vec::with_capacity(permitted_files.len());
         for path in permitted_files {
-            if !path.is_absolute() {
+            if !path.is_absolute() || has_parent_dir(&path) {
                 return Err(RuntimeError::usage(
-                    "permitted_files entries must be absolute paths",
+                    "permitted_files entries must be absolute paths without parent traversal",
                 ));
             }
             canonical_files.push(path);
@@ -188,6 +207,71 @@ impl WorkerBudget {
     pub const fn kernel_budget(&self) -> ComputeBudget {
         self.compute_budget
     }
+
+    /// Derive deterministic OS resource limits (`RLIMIT_CPU` and `RLIMIT_FSIZE`) from
+    /// this verb row's `compute_budget` and effective wall deadline.
+    pub fn derive_os_rlimits(&self, effective_deadline_ms: u64) -> WorkerRlimits {
+        let budget_cpu_secs = self
+            .compute_budget
+            .checked_arithmetic_steps()
+            .saturating_add(99_999)
+            / 100_000;
+        let budget_cpu_secs = u64::try_from(budget_cpu_secs.clamp(1, 30)).unwrap_or(30);
+        let wall_ceil_secs = effective_deadline_ms.div_ceil(1_000).clamp(1, 30);
+        let cpu_seconds = budget_cpu_secs.min(wall_ceil_secs).max(1);
+
+        let fsize_bytes = self
+            .compute_budget
+            .pivots_or_iterations()
+            .saturating_mul(512)
+            .clamp(4_096, 16 * 1024 * 1024);
+        let max_file_size_bytes = u64::try_from(fsize_bytes).unwrap_or(16 * 1024 * 1024);
+
+        WorkerRlimits {
+            cpu_seconds,
+            max_file_size_bytes,
+        }
+    }
+}
+
+/// Concrete OS resource limits enforced on the child process on Unix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerRlimits {
+    pub cpu_seconds: u64,
+    pub max_file_size_bytes: u64,
+}
+
+/// Honest confinement posture recorded in every [`ProcessWitness`].
+///
+/// Explicitly distinguishes what the supervisor and OS actively enforce (environment
+/// scrubbing, pre-spawn argv/working_dir path confinement, and kernel `RLIMIT_CPU` /
+/// `RLIMIT_FSIZE`) from what is NOT kernel-sandboxed in M0 (filesystem syscalls for
+/// paths hardcoded inside an arbitrary binary).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfinementPosture {
+    pub env_scrubbing: String,
+    pub argv_path_confinement: String,
+    pub working_dir_confinement: String,
+    pub os_rlimit_enforcement: String,
+    pub cpu_limit_seconds: Option<u64>,
+    pub fsize_limit_bytes: Option<u64>,
+    pub filesystem_syscall_sandbox: String,
+}
+
+impl ConfinementPosture {
+    pub fn m0_enforced(rlimit_method: impl Into<String>, rlimits: Option<WorkerRlimits>) -> Self {
+        Self {
+            env_scrubbing: "env_clear_allowlist_enforced".into(),
+            argv_path_confinement: "supervisor_pre_spawn_enforced".into(),
+            working_dir_confinement: "supervisor_pre_spawn_enforced".into(),
+            os_rlimit_enforcement: rlimit_method.into(),
+            cpu_limit_seconds: rlimits.map(|r| r.cpu_seconds),
+            fsize_limit_bytes: rlimits.map(|r| r.max_file_size_bytes),
+            filesystem_syscall_sandbox: "advisory_no_kernel_fs_sandbox".into(),
+        }
+    }
 }
 
 /// Complete specification for a worker executed inside a [`WorkerRegion`].
@@ -206,6 +290,8 @@ pub struct WorkerSpec {
 pub enum InterruptionTrigger {
     HostDeadline,
     SupervisorCancelled,
+    OutputBudgetExceeded,
+    WorkerResourceLimitOrSignal,
     WorkerSpawnOrIoFailure,
     WorkerNonZeroExit,
 }
@@ -216,10 +302,12 @@ pub enum InterruptionTrigger {
 pub enum SupervisionEvent {
     ReservationAcquired {
         seq: u64,
+        reservation_id: String,
     },
     ChildSpawned {
         seq: u64,
         pid: u32,
+        pgid: Option<i32>,
     },
     InterruptionTriggered {
         seq: u64,
@@ -240,11 +328,14 @@ pub enum SupervisionEvent {
     ReapObserved {
         seq: u64,
         pid: u32,
+        pgid: Option<i32>,
         pid_gone: bool,
+        pgid_gone: bool,
         observer_method: String,
     },
     ReservationReleased {
         seq: u64,
+        reservation_id: String,
     },
 }
 
@@ -256,15 +347,19 @@ pub struct ProcessWitness {
     pub target_triple: String,
     pub verb_id: String,
     pub occurrence_id: String,
+    pub reservation_id: String,
     pub pid: u32,
+    pub pgid: Option<i32>,
     pub deadline_ms: u64,
     pub signal_sent: Option<i32>,
     pub wait_exit_code: Option<i32>,
     pub wait_signal: Option<i32>,
     pub reap_observed: bool,
+    pub pgid_gone: bool,
     pub reap_seq: u64,
     pub reservation_release_seq: u64,
     pub observer_method: String,
+    pub confinement: ConfinementPosture,
     pub events: Vec<SupervisionEvent>,
 }
 
@@ -276,6 +371,190 @@ impl ProcessWitness {
         let bytes = to_jcs_bytes(self, DecodeBudget::new(256 * 1024, 256 * 1024, 16, 4096))?;
         let hex = blake3::hash(&bytes).to_hex();
         WireDigest::parse_hex(hex.as_str()).map_err(RuntimeError::from)
+    }
+}
+
+/// Thread-safe registry of live worker supervision reservations (`G-RT-1`).
+///
+/// A reservation is inserted when `ReservationAcquired` is recorded and can ONLY be
+/// moved to `released` via [`ConfirmedReapProof`] strictly after `ReapObserved` confirms
+/// both leader PID and process-group absence (or before any child PID was spawned).
+#[derive(Clone, Debug, Default)]
+pub struct SupervisionReservationRegistry {
+    inner: Arc<Mutex<ReservationTable>>,
+}
+
+#[derive(Debug, Default)]
+struct ReservationTable {
+    next_id: u64,
+    active: BTreeSet<String>,
+    released: BTreeSet<String>,
+}
+
+impl SupervisionReservationRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+            .len()
+    }
+
+    pub fn is_active(&self, reservation_id: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+            .contains(reservation_id)
+    }
+
+    pub fn is_released(&self, reservation_id: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .released
+            .contains(reservation_id)
+    }
+
+    pub fn active_ids(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    fn acquire(&self, verb_id: &str, occurrence: &OccurrenceId) -> ScopedReservation {
+        let mut table = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.next_id += 1;
+        let id = format!("res-{}-{}-{}", table.next_id, verb_id, occurrence.as_str());
+        table.active.insert(id.clone());
+        ScopedReservation {
+            id,
+            registry: self.clone(),
+            child_spawned: false,
+            released: false,
+        }
+    }
+}
+
+/// Unforgeable proof that both the leader PID and its process group have been observed
+/// reaped (`G-RT-1`), required to release a post-spawn [`ScopedReservation`].
+struct ConfirmedReapProof {
+    _private: (),
+}
+
+impl ConfirmedReapProof {
+    fn from_observation(pid_gone: bool, pgid_gone: bool) -> Option<Self> {
+        if pid_gone && pgid_gone {
+            Some(Self { _private: () })
+        } else {
+            None
+        }
+    }
+}
+
+/// Scoped supervision reservation bound to a [`SupervisionReservationRegistry`].
+struct ScopedReservation {
+    id: String,
+    registry: SupervisionReservationRegistry,
+    child_spawned: bool,
+    released: bool,
+}
+
+impl ScopedReservation {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn mark_child_spawned(&mut self) {
+        self.child_spawned = true;
+    }
+
+    fn release_pre_spawn(mut self) {
+        debug_assert!(!self.child_spawned);
+        if !self.child_spawned && !self.released {
+            let mut table = self
+                .registry
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            table.active.remove(&self.id);
+            table.released.insert(self.id.clone());
+            self.released = true;
+        }
+    }
+
+    fn release_after_reap(mut self, _proof: ConfirmedReapProof) -> String {
+        if !self.released {
+            let mut table = self
+                .registry
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            table.active.remove(&self.id);
+            table.released.insert(self.id.clone());
+            self.released = true;
+        }
+        self.id.clone()
+    }
+}
+
+impl Drop for ScopedReservation {
+    fn drop(&mut self) {
+        // If no child was ever spawned, release cleanly on unwind/early error.
+        // If a child WAS spawned and reap was never confirmed, G-RT-1 forbids
+        // marking the reservation released — it remains visibly active/unreleased.
+        if !self.child_spawned && !self.released {
+            let mut table = self
+                .registry
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            table.active.remove(&self.id);
+            table.released.insert(self.id.clone());
+            self.released = true;
+        }
+    }
+}
+
+/// Fail-safe drop guard ensuring `-pgid` receives `SIGKILL` if `run_with_cx` returns
+/// early before confirming whole-process-group reap.
+#[cfg(unix)]
+struct ProcessGroupKillGuard {
+    pgid: Option<i32>,
+    armed: bool,
+}
+
+#[cfg(unix)]
+impl ProcessGroupKillGuard {
+    fn new(pgid: Option<i32>) -> Self {
+        Self { pgid, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGroupKillGuard {
+    fn drop(&mut self) {
+        if self.armed
+            && let Some(pgid) = self.pgid
+            && pgid > 0
+        {
+            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+        }
     }
 }
 
@@ -432,6 +711,11 @@ pub fn verify_supervision_witness(
             "forged process witness: pid cannot be 0",
         ));
     }
+    if witness.reservation_id.trim().is_empty() {
+        return Err(RuntimeError::runtime_witness(
+            "forged process witness: reservation_id cannot be empty",
+        ));
+    }
     if let Some(expected_pid) = expected_spawned_pid
         && witness.pid != expected_pid
     {
@@ -439,9 +723,9 @@ pub fn verify_supervision_witness(
             "forged process witness: pid does not match spawned child",
         ));
     }
-    if !witness.reap_observed {
+    if !witness.reap_observed || !witness.pgid_gone {
         return Err(RuntimeError::runtime_witness(
-            "G-RT-1 violation: child reap was not independently observed",
+            "G-RT-1 violation: child and process-group reap was not independently observed",
         ));
     }
     if witness.reap_seq == 0 || witness.reservation_release_seq <= witness.reap_seq {
@@ -450,21 +734,24 @@ pub fn verify_supervision_witness(
         ));
     }
 
-    // Verify strictly monotonic sequence numbers and strict causal ordering:
-    // acquire < spawn < wait < reap < release (G-RT-1).
+    // Verify strictly monotonic sequence numbers, bound reservation identity, and strict
+    // causal ordering: acquire < spawn < wait < reap < release (G-RT-1).
     let mut prev_seq = 0u64;
-    let mut saw_acquired: Option<u64> = None;
+    let mut saw_acquired: Option<(u64, &str)> = None;
     let mut saw_spawned: Option<(u64, u32)> = None;
     let mut saw_wait: Option<u64> = None;
     let mut saw_reap: Option<u64> = None;
-    let mut saw_released: Option<u64> = None;
+    let mut saw_released: Option<(u64, &str)> = None;
     for ev in &witness.events {
         let seq = match ev {
-            SupervisionEvent::ReservationAcquired { seq } => {
-                saw_acquired = Some(*seq);
+            SupervisionEvent::ReservationAcquired {
+                seq,
+                reservation_id,
+            } => {
+                saw_acquired = Some((*seq, reservation_id.as_str()));
                 *seq
             }
-            SupervisionEvent::ChildSpawned { seq, pid } => {
+            SupervisionEvent::ChildSpawned { seq, pid, .. } => {
                 saw_spawned = Some((*seq, *pid));
                 *seq
             }
@@ -478,18 +765,22 @@ pub fn verify_supervision_witness(
                 seq,
                 pid,
                 pid_gone,
+                pgid_gone,
                 ..
             } => {
-                if *pid != witness.pid || !*pid_gone {
+                if *pid != witness.pid || !*pid_gone || !*pgid_gone {
                     return Err(RuntimeError::runtime_witness(
-                        "forged or incomplete ReapObserved event",
+                        "forged or incomplete ReapObserved event (pid_gone and pgid_gone must both be true)",
                     ));
                 }
                 saw_reap = Some(*seq);
                 *seq
             }
-            SupervisionEvent::ReservationReleased { seq } => {
-                saw_released = Some(*seq);
+            SupervisionEvent::ReservationReleased {
+                seq,
+                reservation_id,
+            } => {
+                saw_released = Some((*seq, reservation_id.as_str()));
                 *seq
             }
         };
@@ -501,8 +792,10 @@ pub fn verify_supervision_witness(
         prev_seq = seq;
     }
     match (saw_acquired, saw_spawned, saw_wait, saw_reap, saw_released) {
-        (Some(acq), Some((sp, pid)), Some(w), Some(r), Some(rel))
-            if pid == witness.pid
+        (Some((acq, acq_id)), Some((sp, pid)), Some(w), Some(r), Some((rel, rel_id)))
+            if acq_id == witness.reservation_id
+                && rel_id == witness.reservation_id
+                && pid == witness.pid
                 && r == witness.reap_seq
                 && rel == witness.reservation_release_seq
                 && acq < sp
@@ -511,7 +804,7 @@ pub fn verify_supervision_witness(
                 && r < rel => {}
         _ => {
             return Err(RuntimeError::runtime_witness(
-                "G-RT-1 violation: witness lifecycle does not prove acquire < spawn < wait < reap < release",
+                "G-RT-1 violation: witness lifecycle does not prove acquire < spawn < wait < reap < release with bound reservation_id",
             ));
         }
     }
@@ -539,6 +832,41 @@ pub fn verify_supervision_witness(
     Ok(())
 }
 
+/// Send a Unix signal to an entire process group (`-pgid`).
+///
+/// Returns `Ok(true)` ONLY when the OS `killpg` syscall actually delivered the signal to at
+/// least one live process in `-pgid`, and `Ok(false)` on `ESRCH` (no process in group).
+/// Never fabricates a successful signal delivery on `ESRCH` or error.
+#[cfg(unix)]
+pub fn send_pgid_signal(pgid: i32, signal_num: i32) -> Result<bool, RuntimeError> {
+    if pgid <= 0 {
+        return Err(RuntimeError::usage("pgid must be positive"));
+    }
+    let sig = Signal::try_from(signal_num)
+        .map_err(|_| RuntimeError::usage("unsupported unix signal number"))?;
+    match killpg(Pid::from_raw(pgid), sig) {
+        Ok(()) => Ok(true),
+        Err(Errno::ESRCH) => Ok(false),
+        Err(_) => Err(RuntimeError::worker_io(
+            "killpg failed delivering signal to worker process group",
+        )),
+    }
+}
+
+/// Probe whether zero processes remain in process group `-pgid` (`killpg(-pgid, 0) == ESRCH`).
+#[cfg(unix)]
+pub fn probe_pgid_absent(pgid: i32) -> (bool, &'static str) {
+    if pgid <= 0 {
+        return (false, "unix_killpg_invalid_pgid");
+    }
+    match killpg(Pid::from_raw(pgid), None) {
+        Err(Errno::ESRCH) => (true, "unix_killpg_esrch"),
+        Ok(()) => (false, "unix_killpg_alive"),
+        Err(Errno::EPERM) => (false, "unix_killpg_eperm"),
+        Err(_) => (false, "unix_killpg_error"),
+    }
+}
+
 /// Independently observe whether an OS child PID has been fully reaped (gone and not zombie).
 ///
 /// Strictly `#![forbid(unsafe_code)]`:
@@ -549,10 +877,7 @@ pub fn observe_pid_reaped(pid: u32) -> (bool, &'static str) {
     {
         let proc_stat = PathBuf::from(format!("/proc/{pid}/stat"));
         match std::fs::read_to_string(&proc_stat) {
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(3) =>
-            {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(3) => {
                 (true, "linux_procfs_absent")
             }
             Err(_) => (false, "linux_procfs_error"),
@@ -590,15 +915,274 @@ pub fn observe_pid_reaped(pid: u32) -> (bool, &'static str) {
     }
 }
 
-/// Worker region scoping argv, environment, permitted files, deadline, and exit capture (§35.4).
+/// Independently observe whether BOTH the leader PID and every member of its process group
+/// `-pgid` have been reaped.
+pub fn observe_process_group_reaped(pid: u32, pgid: Option<i32>) -> (bool, bool, String) {
+    let (pid_gone, pid_method) = observe_pid_reaped(pid);
+    #[cfg(unix)]
+    {
+        match pgid {
+            Some(g) if g > 0 => {
+                let (pgid_gone, pgid_method) = probe_pgid_absent(g);
+                (pid_gone, pgid_gone, format!("{pid_method}+{pgid_method}"))
+            }
+            _ => (pid_gone, false, format!("{pid_method}+missing_pgid")),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pgid;
+        (pid_gone, pid_gone, pid_method.into())
+    }
+}
+
+fn has_parent_dir(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// Canonicalize an existing path or resolve its nearest existing ancestor plus remaining
+/// lexical components (so pre-creation output paths inside permitted directories work,
+/// while symlinks pointing outside `permitted_files` are caught).
+fn resolve_path_canonical(path: &Path) -> Result<PathBuf, RuntimeError> {
+    if has_parent_dir(path) {
+        return Err(RuntimeError::denied(
+            "path traversal (`..`) is forbidden in supervised worker paths",
+        ));
+    }
+    if path.exists() || path.symlink_metadata().is_ok() {
+        return std::fs::canonicalize(path).map_err(|_| {
+            RuntimeError::denied("supervised worker path could not be canonicalized safely")
+        });
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+        if cur.exists() {
+            let mut resolved = std::fs::canonicalize(cur).map_err(|_| {
+                RuntimeError::denied("supervised worker ancestor path could not be canonicalized")
+            })?;
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return Ok(resolved);
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
+struct PermittedRoot {
+    canonical: PathBuf,
+    is_dir: bool,
+}
+
+fn build_permitted_roots(permitted_files: &[PathBuf]) -> Result<Vec<PermittedRoot>, RuntimeError> {
+    let mut roots = Vec::with_capacity(permitted_files.len());
+    for entry in permitted_files {
+        if !entry.is_absolute() || has_parent_dir(entry) {
+            return Err(RuntimeError::usage(
+                "permitted_files entries must be absolute paths without parent traversal",
+            ));
+        }
+        let canonical = resolve_path_canonical(entry)?;
+        let is_dir = canonical.is_dir();
+        roots.push(PermittedRoot { canonical, is_dir });
+    }
+    Ok(roots)
+}
+
+fn is_path_allowed(
+    candidate: &Path,
+    working_dir: Option<&Path>,
+    roots: &[PermittedRoot],
+) -> Result<bool, RuntimeError> {
+    if has_parent_dir(candidate) {
+        return Ok(false);
+    }
+    let abs = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else if let Some(wd) = working_dir {
+        wd.join(candidate)
+    } else {
+        return Ok(false);
+    };
+    let resolved = match resolve_path_canonical(&abs) {
+        Ok(p) => p,
+        Err(_) => return Ok(false),
+    };
+    Ok(roots.iter().any(|root| {
+        resolved == root.canonical || (root.is_dir && resolved.starts_with(&root.canonical))
+    }))
+}
+
+fn is_file_flag(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--read-file"
+            | "--write-file"
+            | "--pid-file"
+            | "--file"
+            | "--input"
+            | "--output"
+            | "--path"
+            | "--dir"
+            | "--config"
+            | "-f"
+            | "-i"
+            | "-o"
+    )
+}
+
+fn is_scalar_value_flag(flag: &str) -> bool {
+    matches!(flag, "--mode" | "--sleep-ms" | "--bytes")
+}
+
+fn looks_like_filesystem_path(token: &str) -> bool {
+    token.starts_with('/')
+        || token == "~"
+        || token.starts_with("~/")
+        || token == "."
+        || token == ".."
+        || token.starts_with("./")
+        || token.starts_with("../")
+        || token.contains('/')
+        || token.contains('\\')
+}
+
+fn validate_worker_paths(spec: &WorkerSpec) -> Result<(), RuntimeError> {
+    if !spec.program.is_absolute() || has_parent_dir(&spec.program) {
+        return Err(RuntimeError::denied(
+            "worker program path must be absolute without parent traversal",
+        ));
+    }
+
+    let roots = build_permitted_roots(&spec.budget.permitted_files)?;
+
+    if let Some(dir) = &spec.working_dir {
+        if !dir.is_absolute() {
+            return Err(RuntimeError::usage(
+                "worker working_dir must be an absolute path",
+            ));
+        }
+        if has_parent_dir(dir) || !is_path_allowed(dir, None, &roots)? {
+            return Err(RuntimeError::denied(
+                "worker working_dir is outside verb-row permitted_files",
+            ));
+        }
+    }
+
+    let mut expect_file_arg = false;
+    let mut expect_scalar_arg = false;
+    for token in &spec.argv {
+        if expect_file_arg {
+            expect_file_arg = false;
+            if token.is_empty()
+                || !is_path_allowed(Path::new(token), spec.working_dir.as_deref(), &roots)?
+            {
+                return Err(RuntimeError::denied(
+                    "worker argv path is outside verb-row permitted_files",
+                ));
+            }
+            continue;
+        }
+        if expect_scalar_arg {
+            expect_scalar_arg = false;
+            if looks_like_filesystem_path(token)
+                && !is_path_allowed(Path::new(token), spec.working_dir.as_deref(), &roots)?
+            {
+                return Err(RuntimeError::denied(
+                    "worker argv path is outside verb-row permitted_files",
+                ));
+            }
+            continue;
+        }
+
+        if is_file_flag(token) {
+            expect_file_arg = true;
+            continue;
+        }
+        if is_scalar_value_flag(token) {
+            expect_scalar_arg = true;
+            continue;
+        }
+
+        if let Some((flag, val)) = token.split_once('=')
+            && flag.starts_with('-')
+        {
+            if (is_file_flag(flag) || looks_like_filesystem_path(val))
+                && !is_path_allowed(Path::new(val), spec.working_dir.as_deref(), &roots)?
+            {
+                return Err(RuntimeError::denied(
+                    "worker argv flag path is outside verb-row permitted_files",
+                ));
+            }
+            continue;
+        }
+
+        if looks_like_filesystem_path(token) {
+            if !is_path_allowed(Path::new(token), spec.working_dir.as_deref(), &roots)? {
+                return Err(RuntimeError::denied(
+                    "worker argv path is outside verb-row permitted_files",
+                ));
+            }
+            continue;
+        }
+
+        // Catch bare relative filenames passed to non-cooperating binaries like `/bin/cat secret.txt`.
+        if !token.starts_with('-') && !token.is_empty() {
+            if let Some(wd) = spec.working_dir.as_deref() {
+                let joined = wd.join(token);
+                if (joined.exists() || joined.symlink_metadata().is_ok())
+                    && !is_path_allowed(&joined, Some(wd), &roots)?
+                {
+                    return Err(RuntimeError::denied(
+                        "worker relative argv file is outside verb-row permitted_files",
+                    ));
+                }
+            } else {
+                let probe = Path::new(token);
+                if probe.exists() || probe.symlink_metadata().is_ok() {
+                    return Err(RuntimeError::denied(
+                        "worker relative argv file is outside verb-row permitted_files",
+                    ));
+                }
+            }
+        }
+    }
+
+    if expect_file_arg {
+        return Err(RuntimeError::usage(
+            "worker file flag is missing its path argument",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Worker region scoping argv, environment, permitted files, OS rlimits, deadline,
+/// scoped reservation handle, and bounded exit capture (§35.4).
 pub struct WorkerRegion {
     spec: WorkerSpec,
     seq: AtomicU64,
+    reservations: SupervisionReservationRegistry,
 }
 
 impl WorkerRegion {
     /// Validate a [`WorkerSpec`] against its verb-row [`WorkerBudget`] and bind the region.
     pub fn new(spec: WorkerSpec) -> Result<Self, RuntimeError> {
+        Self::with_reservations(spec, SupervisionReservationRegistry::new())
+    }
+
+    /// Validate a [`WorkerSpec`] and bind it to an explicit [`SupervisionReservationRegistry`]
+    /// so callers/tests can observe live reservation state during execution.
+    pub fn with_reservations(
+        spec: WorkerSpec,
+        reservations: SupervisionReservationRegistry,
+    ) -> Result<Self, RuntimeError> {
         if spec.env.len() > spec.budget.max_env_vars {
             return Err(RuntimeError::usage(
                 "worker environment exceeds verb-row max_env_vars budget",
@@ -611,21 +1195,20 @@ impl WorkerRegion {
                 ));
             }
         }
-        if let Some(dir) = &spec.working_dir
-            && !dir.is_absolute()
-        {
-            return Err(RuntimeError::usage(
-                "worker working_dir must be an absolute path",
-            ));
-        }
+        validate_worker_paths(&spec)?;
         Ok(Self {
             spec,
             seq: AtomicU64::new(0),
+            reservations,
         })
     }
 
     pub fn spec(&self) -> &WorkerSpec {
         &self.spec
+    }
+
+    pub fn reservations(&self) -> &SupervisionReservationRegistry {
+        &self.reservations
     }
 
     fn next_seq(&self) -> u64 {
@@ -637,10 +1220,11 @@ impl WorkerRegion {
     /// Guarantees (`G-RT-1`):
     /// - Optional worker missing before dispatch -> `FQUARRY-REF-531` (exit 4).
     /// - Required worker missing or spawn/I/O error before effect -> `FQUARRY-REF-532` (exit 5).
-    /// - On host deadline or `control.cancel()`: sends termination signal (`SIGTERM` then
-    ///   `SIGKILL` after grace on Unix), calls blocking `wait()` to capture exit status and
-    ///   reap the child, independently verifies PID absence via [`observe_pid_reaped`], and
-    ///   ONLY THEN records `ReservationReleased` (`reap_seq < reservation_release_seq`).
+    /// - Effective deadline is `min(Duration::from_millis(budget.timeout_ms), control.timeout())`.
+    /// - Continuously drains stdout/stderr nonblockingly during wait and fails closed on
+    ///   over-budget output (`InterruptionTrigger::OutputBudgetExceeded`, never truncated).
+    /// - Reaps the entire process group (`-pgid`) and confirms both `pid_gone` and `pgid_gone`
+    ///   strictly BEFORE releasing the bound reservation (`reap_seq < reservation_release_seq`).
     pub fn run(&self, control: &ExecutionControl) -> Result<SupervisionOutcome, RuntimeError> {
         // Optional worker unavailable before dispatch -> FQUARRY-REF-531 (exit 4).
         if self.spec.budget.optional_worker && !self.spec.program.exists() {
@@ -671,83 +1255,109 @@ impl WorkerRegion {
         cx: &Cx,
         control: &ExecutionControl,
     ) -> Result<SupervisionOutcome, RuntimeError> {
-        let mut events = Vec::with_capacity(8);
+        let mut reservation = self
+            .reservations
+            .acquire(&self.spec.budget.verb_id, &self.spec.occurrence);
+        let reservation_id = reservation.id().to_owned();
+
+        let mut events = Vec::with_capacity(10);
         events.push(SupervisionEvent::ReservationAcquired {
             seq: self.next_seq(),
+            reservation_id: reservation_id.clone(),
         });
 
-        let mut cmd = Command::new(&self.spec.program);
-        cmd.args(&self.spec.argv)
-            .env_clear()
-            .stdin(Stdio::Null)
-            .stdout(Stdio::Pipe)
-            .stderr(Stdio::Pipe)
-            .kill_on_drop(true);
-
-        #[cfg(unix)]
-        {
-            cmd.process_group_mode(ProcessGroupMode::NewProcessGroup)
-                .signal_target(ProcessSignalTarget::ProcessGroup);
-        }
-
-        if let Some(dir) = &self.spec.working_dir {
-            cmd.current_dir(dir);
-        }
-
-        for (k, v) in &self.spec.env {
-            cmd.env(k, v);
-        }
-        let permitted_joined = self
-            .spec
-            .budget
-            .permitted_files
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("\n");
-        cmd.env(ENV_PERMITTED_FILES, permitted_joined);
-        cmd.env(ENV_OCCURRENCE_ID, self.spec.occurrence.as_str());
-        cmd.env(ENV_VERB_ID, &self.spec.budget.verb_id);
-
         let started = Instant::now();
-        let deadline = Duration::from_millis(self.spec.budget.timeout_ms);
+        let budget_deadline = Duration::from_millis(self.spec.budget.timeout_ms);
+        let deadline = budget_deadline.min(control.timeout());
+        let effective_deadline_ms = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
 
         // Pre-spawn cancellation check.
         if control.is_cancelled() || cx.checkpoint().is_err() {
+            reservation.release_pre_spawn();
             return Err(RuntimeError::worker_io(
                 "worker cancelled before child spawn (proven pre-commit abort)",
             ));
         }
 
-        let mut child = cmd.spawn().map_err(|err| match err {
-            ProcessError::NotFound(_) if self.spec.budget.optional_worker => {
-                RuntimeError::worker_unavailable("optional worker not found at dispatch")
-            }
-            _ => RuntimeError::worker_io("worker spawn failed before publication"),
-        })?;
+        let rlimits = self.spec.budget.derive_os_rlimits(effective_deadline_ms);
+        let (mut cmd, confinement) = build_confined_command(&self.spec, rlimits);
 
-        let pid = child.id().ok_or_else(|| {
-            let _ = child.kill();
-            let _ = child.wait();
-            RuntimeError::runtime_witness("spawned child did not expose an OS pid")
-        })?;
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                reservation.release_pre_spawn();
+                return Err(match err {
+                    ProcessError::NotFound(_) if self.spec.budget.optional_worker => {
+                        RuntimeError::worker_unavailable("optional worker not found at dispatch")
+                    }
+                    _ => RuntimeError::worker_io("worker spawn failed before publication"),
+                });
+            }
+        };
+
+        let pid = match child.id() {
+            Some(pid) => pid,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RuntimeError::runtime_witness(
+                    "spawned child did not expose an OS pid",
+                ));
+            }
+        };
+        reservation.mark_child_spawned();
+
+        #[cfg(unix)]
+        let pgid = child.process_group_id().or_else(|| i32::try_from(pid).ok());
+        #[cfg(not(unix))]
+        let pgid: Option<i32> = None;
+
+        #[cfg(unix)]
+        let mut pgid_guard = ProcessGroupKillGuard::new(pgid);
+
         events.push(SupervisionEvent::ChildSpawned {
             seq: self.next_seq(),
             pid,
+            pgid,
         });
 
-        let stdout_pipe = child.stdout();
-        let stderr_pipe = child.stderr();
+        let mut stdout_drain =
+            BoundedPipeDrain::new(child.stdout(), self.spec.budget.max_stdout_bytes);
+        let mut stderr_drain =
+            BoundedPipeDrain::new(child.stderr(), self.spec.budget.max_stderr_bytes);
 
         let mut trigger: Option<InterruptionTrigger> = None;
         let mut signal_sent: Option<i32> = None;
+
         let wait_status = loop {
+            // Drain stdout and stderr nonblockingly while child runs to avoid pipe-buffer deadlock
+            // and detect over-budget output immediately.
+            let out_step = stdout_drain.drain_available().await;
+            let err_step = stderr_drain.drain_available().await;
+            if matches!(out_step, PipeDrainState::Overflow)
+                || matches!(err_step, PipeDrainState::Overflow)
+            {
+                stdout_drain.drop_reader();
+                stderr_drain.drop_reader();
+                trigger = Some(InterruptionTrigger::OutputBudgetExceeded);
+                events.push(SupervisionEvent::InterruptionTriggered {
+                    seq: self.next_seq(),
+                    trigger: InterruptionTrigger::OutputBudgetExceeded,
+                    deadline_ms: effective_deadline_ms,
+                });
+                self.send_kill_signal(pid, pgid, &mut child, &mut signal_sent, &mut events);
+                break child.wait().map_err(|_| {
+                    RuntimeError::worker_io("failed waiting on output-overflow worker child")
+                })?;
+            }
+
             if let Some(status) = child
                 .try_wait()
                 .map_err(|_| RuntimeError::worker_io("failed polling worker exit status"))?
             {
                 break status;
             }
+
             let cancelled = control.is_cancelled() || cx.checkpoint().is_err();
             let timed_out = started.elapsed() >= deadline;
             if cancelled || timed_out {
@@ -760,55 +1370,64 @@ impl WorkerRegion {
                 events.push(SupervisionEvent::InterruptionTriggered {
                     seq: self.next_seq(),
                     trigger: trig,
-                    deadline_ms: self.spec.budget.timeout_ms,
+                    deadline_ms: effective_deadline_ms,
                 });
 
                 #[cfg(unix)]
                 {
-                    let _ = child.signal(SIGTERM_NUM);
-                    signal_sent = Some(SIGTERM_NUM);
-                    events.push(SupervisionEvent::SignalSent {
-                        seq: self.next_seq(),
-                        pid,
-                        signal: SIGTERM_NUM,
-                    });
+                    if let Some(g) = pgid
+                        && matches!(send_pgid_signal(g, SIGTERM_NUM), Ok(true))
+                    {
+                        signal_sent = Some(SIGTERM_NUM);
+                        events.push(SupervisionEvent::SignalSent {
+                            seq: self.next_seq(),
+                            pid,
+                            signal: SIGTERM_NUM,
+                        });
+                    }
                     let grace_start = Instant::now();
                     let grace = Duration::from_millis(self.spec.budget.kill_grace_ms);
                     let mut exited = None;
                     while grace_start.elapsed() < grace {
+                        let o = stdout_drain.drain_available().await;
+                        let e = stderr_drain.drain_available().await;
+                        if matches!(o, PipeDrainState::Overflow)
+                            || matches!(e, PipeDrainState::Overflow)
+                        {
+                            stdout_drain.drop_reader();
+                            stderr_drain.drop_reader();
+                            break;
+                        }
                         if let Ok(Some(st)) = child.try_wait() {
                             exited = Some(st);
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(5));
+                        if !matches!(o, PipeDrainState::Progressed)
+                            && !matches!(e, PipeDrainState::Progressed)
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
                     }
                     if let Some(st) = exited {
                         break st;
                     }
-                    let _ = child.kill();
-                    signal_sent = Some(SIGKILL_NUM);
-                    events.push(SupervisionEvent::SignalSent {
-                        seq: self.next_seq(),
-                        pid,
-                        signal: SIGKILL_NUM,
-                    });
+                    self.send_kill_signal(pid, pgid, &mut child, &mut signal_sent, &mut events);
                 }
                 #[cfg(not(unix))]
                 {
-                    let _ = child.kill();
-                    signal_sent = Some(9);
-                    events.push(SupervisionEvent::SignalSent {
-                        seq: self.next_seq(),
-                        pid,
-                        signal: 9,
-                    });
+                    self.send_kill_signal(pid, pgid, &mut child, &mut signal_sent, &mut events);
                 }
 
                 break child.wait().map_err(|_| {
                     RuntimeError::worker_io("failed waiting on terminated worker child")
                 })?;
             }
-            std::thread::sleep(Duration::from_millis(5));
+
+            if !matches!(out_step, PipeDrainState::Progressed)
+                && !matches!(err_step, PipeDrainState::Progressed)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         };
 
         let wait_exit_code = wait_status.code();
@@ -820,51 +1439,139 @@ impl WorkerRegion {
             signal: wait_signal,
         });
 
-        // Bounded drain of stdout/stderr after child exit (pipes EOF promptly).
-        let stdout =
-            read_bounded_pipe(stdout_pipe, self.spec.budget.max_stdout_bytes).await;
-        let stderr =
-            read_bounded_pipe(stderr_pipe, self.spec.budget.max_stderr_bytes).await;
+        // Reap any surviving process-group members (e.g. a SIGTERM-ignoring grandchild after
+        // leader exited early or after leader exited during SIGTERM grace). Sending SIGKILL
+        // to `-pgid` closes descendants' inherited pipe write FDs without discarding bytes
+        // already buffered by the leader.
+        #[cfg(unix)]
+        if let Some(g) = pgid {
+            let (already_gone, _) = probe_pgid_absent(g);
+            if !already_gone && matches!(send_pgid_signal(g, SIGKILL_NUM), Ok(true)) {
+                signal_sent = Some(SIGKILL_NUM);
+                events.push(SupervisionEvent::SignalSent {
+                    seq: self.next_seq(),
+                    pid,
+                    signal: SIGKILL_NUM,
+                });
+            }
+        }
 
-        // G-RT-1: independently observe that the OS PID is reaped (no live proc / no zombie)
-        // strictly BEFORE releasing the reservation.
+        // G-RT-1: independently observe that BOTH leader PID and the entire process group
+        // `-pgid` have been reaped strictly BEFORE releasing the reservation.
         let mut pid_gone = false;
-        let mut observer_method = "unobserved";
-        for _ in 0..40 {
-            let (gone, method) = observe_pid_reaped(pid);
+        let mut pgid_gone = false;
+        let mut observer_method = String::from("unobserved");
+        for attempt in 0..100 {
+            let (p_gone, g_gone, method) = observe_process_group_reaped(pid, pgid);
+            pid_gone = p_gone;
+            pgid_gone = g_gone;
             observer_method = method;
-            if gone {
-                pid_gone = true;
+            if pid_gone && pgid_gone {
                 break;
+            }
+            #[cfg(unix)]
+            if attempt == 20
+                && !pgid_gone
+                && let Some(g) = pgid
+                && matches!(send_pgid_signal(g, SIGKILL_NUM), Ok(true))
+            {
+                signal_sent = Some(SIGKILL_NUM);
+                events.push(SupervisionEvent::SignalSent {
+                    seq: self.next_seq(),
+                    pid,
+                    signal: SIGKILL_NUM,
+                });
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+
+        // Bounded post-exit drain of remaining kernel-buffered stdout/stderr with a hard
+        // wall-clock deadline so even an escaped pipe writer can never hang supervision.
+        if !matches!(trigger, Some(InterruptionTrigger::OutputBudgetExceeded)) {
+            let drain_deadline = Duration::from_millis(POST_EXIT_DRAIN_DEADLINE_MS);
+            let drain_start = Instant::now();
+            while (stdout_drain.is_open() || stderr_drain.is_open())
+                && drain_start.elapsed() < drain_deadline
+            {
+                let out_step = stdout_drain.drain_available().await;
+                let err_step = stderr_drain.drain_available().await;
+                if matches!(out_step, PipeDrainState::Overflow)
+                    || matches!(err_step, PipeDrainState::Overflow)
+                {
+                    stdout_drain.drop_reader();
+                    stderr_drain.drop_reader();
+                    if trigger.is_none() {
+                        trigger = Some(InterruptionTrigger::OutputBudgetExceeded);
+                        events.push(SupervisionEvent::InterruptionTriggered {
+                            seq: self.next_seq(),
+                            trigger: InterruptionTrigger::OutputBudgetExceeded,
+                            deadline_ms: effective_deadline_ms,
+                        });
+                    }
+                    break;
+                }
+                if !stdout_drain.is_open() && !stderr_drain.is_open() {
+                    break;
+                }
+                if !matches!(out_step, PipeDrainState::Progressed)
+                    && !matches!(err_step, PipeDrainState::Progressed)
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+        stdout_drain.drop_reader();
+        stderr_drain.drop_reader();
+        let stdout = stdout_drain.into_bytes();
+        let stderr = stderr_drain.into_bytes();
+
         let reap_seq = self.next_seq();
         events.push(SupervisionEvent::ReapObserved {
             seq: reap_seq,
             pid,
+            pgid,
             pid_gone,
-            observer_method: observer_method.into(),
+            pgid_gone,
+            observer_method: observer_method.clone(),
         });
 
-        // Only AFTER reap is observed do we release the reservation.
-        let release_seq = self.next_seq();
-        events.push(SupervisionEvent::ReservationReleased { seq: release_seq });
+        // Release the scoped reservation ONLY when ConfirmedReapProof proves both leader
+        // and process group are gone (`G-RT-1`).
+        let release_seq =
+            if let Some(proof) = ConfirmedReapProof::from_observation(pid_gone, pgid_gone) {
+                #[cfg(unix)]
+                pgid_guard.disarm();
+                let released_id = reservation.release_after_reap(proof);
+                let rel_seq = self.next_seq();
+                events.push(SupervisionEvent::ReservationReleased {
+                    seq: rel_seq,
+                    reservation_id: released_id,
+                });
+                rel_seq
+            } else {
+                // Do NOT release reservation on unconfirmed reap; witness verification below
+                // fails closed with FQUARRY-REF-530 (exit 8).
+                0
+            };
 
         let witness = ProcessWitness {
             schema: ProcessWitness::SCHEMA.into(),
             target_triple: current_target_triple().into(),
             verb_id: self.spec.budget.verb_id.clone(),
             occurrence_id: self.spec.occurrence.as_str().into(),
+            reservation_id,
             pid,
-            deadline_ms: self.spec.budget.timeout_ms,
+            pgid,
+            deadline_ms: effective_deadline_ms,
             signal_sent,
             wait_exit_code,
             wait_signal,
-            reap_observed: pid_gone,
+            reap_observed: pid_gone && pgid_gone,
+            pgid_gone,
             reap_seq,
             reservation_release_seq: release_seq,
-            observer_method: observer_method.into(),
+            observer_method,
+            confinement,
             events,
         };
 
@@ -879,9 +1586,15 @@ impl WorkerRegion {
             });
         }
 
-        match wait_exit_code {
-            Some(0) => Ok(SupervisionOutcome::Completed {
+        match (wait_exit_code, wait_signal) {
+            (Some(0), None) => Ok(SupervisionOutcome::Completed {
                 exit_code: 0,
+                stdout,
+                stderr,
+                witness,
+            }),
+            (None, Some(_)) => Ok(SupervisionOutcome::Interrupted {
+                trigger: InterruptionTrigger::WorkerResourceLimitOrSignal,
                 stdout,
                 stderr,
                 witness,
@@ -894,19 +1607,251 @@ impl WorkerRegion {
             }),
         }
     }
+
+    fn send_kill_signal(
+        &self,
+        pid: u32,
+        pgid: Option<i32>,
+        child: &mut asupersync::process::Child,
+        signal_sent: &mut Option<i32>,
+        events: &mut Vec<SupervisionEvent>,
+    ) {
+        #[cfg(unix)]
+        {
+            let _ = child;
+            if let Some(g) = pgid
+                && matches!(send_pgid_signal(g, SIGKILL_NUM), Ok(true))
+            {
+                *signal_sent = Some(SIGKILL_NUM);
+                events.push(SupervisionEvent::SignalSent {
+                    seq: self.next_seq(),
+                    pid,
+                    signal: SIGKILL_NUM,
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pgid;
+            if child.kill().is_ok() {
+                *signal_sent = Some(9);
+                events.push(SupervisionEvent::SignalSent {
+                    seq: self.next_seq(),
+                    pid,
+                    signal: 9,
+                });
+            }
+        }
+    }
 }
 
-async fn read_bounded_pipe<R: AsyncRead + Unpin>(
-    reader: Option<R>,
-    limit: usize,
-) -> Vec<u8> {
-    let Some(reader) = reader else {
-        return Vec::new();
+fn build_confined_command(
+    spec: &WorkerSpec,
+    rlimits: WorkerRlimits,
+) -> (Command, ConfinementPosture) {
+    #[cfg(unix)]
+    let (mut cmd, confinement) = {
+        if Path::new("/usr/bin/prlimit").exists() {
+            let mut c = Command::new("/usr/bin/prlimit");
+            c.arg(format!(
+                "--cpu={}:{}",
+                rlimits.cpu_seconds, rlimits.cpu_seconds
+            ));
+            c.arg(format!(
+                "--fsize={}:{}",
+                rlimits.max_file_size_bytes, rlimits.max_file_size_bytes
+            ));
+            c.arg("--");
+            c.arg(&spec.program);
+            c.args(&spec.argv);
+            (
+                c,
+                ConfinementPosture::m0_enforced("linux_prlimit_cpu_fsize", Some(rlimits)),
+            )
+        } else {
+            let fsize_blocks = rlimits.max_file_size_bytes.div_ceil(512).max(1);
+            let mut c = Command::new("/bin/sh");
+            c.args([
+                "-c",
+                "ulimit -H -S -t \"$1\" && ulimit -H -S -f \"$2\" && shift 2 && exec /usr/bin/env -u SHLVL -u PWD -u _ \"$@\"",
+                "_",
+                &rlimits.cpu_seconds.to_string(),
+                &fsize_blocks.to_string(),
+            ]);
+            c.arg(&spec.program);
+            c.args(&spec.argv);
+            (
+                c,
+                ConfinementPosture::m0_enforced("posix_ulimit_cpu_fsize", Some(rlimits)),
+            )
+        }
     };
-    let mut out = Vec::new();
-    let mut limited = reader.take(limit as u64);
-    let _ = limited.read_to_end(&mut out).await;
-    out
+
+    #[cfg(not(unix))]
+    let (mut cmd, confinement) = {
+        let mut c = Command::new(&spec.program);
+        c.args(&spec.argv);
+        (c, ConfinementPosture::m0_enforced("none_non_unix", None))
+    };
+
+    cmd.env_clear()
+        .stdin(Stdio::Null)
+        .stdout(Stdio::Pipe)
+        .stderr(Stdio::Pipe)
+        .kill_on_drop(true);
+
+    #[cfg(unix)]
+    {
+        cmd.process_group_mode(ProcessGroupMode::NewProcessGroup)
+            .signal_target(ProcessSignalTarget::ProcessGroup);
+    }
+
+    if let Some(dir) = &spec.working_dir {
+        cmd.current_dir(dir);
+    }
+
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    let permitted_joined = spec
+        .budget
+        .permitted_files
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    cmd.env(ENV_PERMITTED_FILES, permitted_joined);
+    cmd.env(ENV_OCCURRENCE_ID, spec.occurrence.as_str());
+    cmd.env(ENV_VERB_ID, &spec.budget.verb_id);
+
+    (cmd, confinement)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PipeDrainState {
+    Pending,
+    Progressed,
+    Eof,
+    Overflow,
+}
+
+struct BoundedPipeDrain<R> {
+    reader: Option<R>,
+    buf: Vec<u8>,
+    limit: usize,
+}
+
+impl<R: AsyncRead + Unpin> BoundedPipeDrain<R> {
+    fn new(reader: Option<R>, limit: usize) -> Self {
+        Self {
+            reader,
+            buf: Vec::new(),
+            limit,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    fn drop_reader(&mut self) {
+        self.reader = None;
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.buf
+    }
+
+    async fn drain_available(&mut self) -> PipeDrainState {
+        if self.reader.is_none() {
+            return PipeDrainState::Eof;
+        }
+        poll_fn(|task_cx| {
+            let mut progressed = false;
+            loop {
+                let Some(reader) = self.reader.as_mut() else {
+                    return Poll::Ready(PipeDrainState::Eof);
+                };
+                if self.buf.len() < self.limit {
+                    let remaining = self.limit - self.buf.len();
+                    let mut scratch = [0u8; 8192];
+                    let to_read = remaining.min(scratch.len());
+                    let mut read_buf = ReadBuf::new(&mut scratch[..to_read]);
+                    match Pin::new(reader).poll_read(task_cx, &mut read_buf) {
+                        Poll::Ready(Ok(())) => {
+                            let filled = read_buf.filled();
+                            if filled.is_empty() {
+                                self.reader = None;
+                                return Poll::Ready(if progressed {
+                                    PipeDrainState::Progressed
+                                } else {
+                                    PipeDrainState::Eof
+                                });
+                            }
+                            self.buf.extend_from_slice(filled);
+                            progressed = true;
+                        }
+                        Poll::Pending => {
+                            return Poll::Ready(if progressed {
+                                PipeDrainState::Progressed
+                            } else {
+                                PipeDrainState::Pending
+                            });
+                        }
+                        Poll::Ready(Err(err)) if err.kind() == io::ErrorKind::WouldBlock => {
+                            return Poll::Ready(if progressed {
+                                PipeDrainState::Progressed
+                            } else {
+                                PipeDrainState::Pending
+                            });
+                        }
+                        Poll::Ready(Err(_)) => {
+                            self.reader = None;
+                            return Poll::Ready(PipeDrainState::Eof);
+                        }
+                    }
+                } else {
+                    // At exact budget ceiling: probe 1 extra byte to distinguish exact-fit EOF
+                    // from an output-budget overflow (fail closed, never silent truncation).
+                    let mut probe = [0u8; 1];
+                    let mut read_buf = ReadBuf::new(&mut probe);
+                    match Pin::new(reader).poll_read(task_cx, &mut read_buf) {
+                        Poll::Ready(Ok(())) => {
+                            if read_buf.filled().is_empty() {
+                                self.reader = None;
+                                return Poll::Ready(if progressed {
+                                    PipeDrainState::Progressed
+                                } else {
+                                    PipeDrainState::Eof
+                                });
+                            }
+                            self.reader = None;
+                            return Poll::Ready(PipeDrainState::Overflow);
+                        }
+                        Poll::Pending => {
+                            return Poll::Ready(if progressed {
+                                PipeDrainState::Progressed
+                            } else {
+                                PipeDrainState::Pending
+                            });
+                        }
+                        Poll::Ready(Err(err)) if err.kind() == io::ErrorKind::WouldBlock => {
+                            return Poll::Ready(if progressed {
+                                PipeDrainState::Progressed
+                            } else {
+                                PipeDrainState::Pending
+                            });
+                        }
+                        Poll::Ready(Err(_)) => {
+                            self.reader = None;
+                            return Poll::Ready(PipeDrainState::Eof);
+                        }
+                    }
+                }
+            }
+        })
+        .await
+    }
 }
 
 /// Result of running supervised intake through a real OS worker before the ledger
@@ -916,6 +1861,9 @@ pub struct SupervisedIntakeResult {
     pub output: Option<RuntimeOutput>,
     pub witness: Option<ProcessWitness>,
     pub disposition: InterruptionDisposition,
+    /// Original pending occurrence ID when `FQUARRY-REF-310` (`PostCommitUnknown`) is returned,
+    /// resolved from `cell/RECOVERY` rather than an incoming fresh occurrence ID (§33.5, §35.6).
+    pub pending_occurrence: Option<OccurrenceId>,
     pub agg_time_at_head: String,
     pub evidence_cut_at_head: String,
     pub head_before: Option<Value>,
@@ -929,10 +1877,11 @@ pub struct SupervisedIntakeResult {
 ///   next action `fquarry action status --occurrence <original id>`) while preserving
 ///   exact resolution on the original occurrence and holding fresh occurrences for the
 ///   same intent.
-/// - If the worker times out, is cancelled, or fails I/O before entering the publication
-///   barrier, terminates and reaps the child before releasing its reservation, proves
-///   durable absence on the ledger, preserves `AggTime` and `evidence_cut` (`INV-CORE-3`),
-///   and returns `ProvenPreCommitAbort` (`FQUARRY-REF-532`, exit 5).
+/// - If the worker times out, is cancelled, exceeds its output/resource budget, or fails
+///   I/O before entering the publication barrier, terminates and reaps the child and its
+///   entire process group before releasing its reservation, proves durable absence on the
+///   ledger, preserves `AggTime` and `evidence_cut` (`INV-CORE-3`), and returns
+///   `ProvenPreCommitAbort` (`FQUARRY-REF-532`, exit 5).
 pub fn execute_supervised_intake(
     root: &Path,
     request: &IntakeRequest,
@@ -945,18 +1894,21 @@ pub fn execute_supervised_intake(
         Ok(st) => st,
         Err(err) if err.code() == "FQUARRY-REF-310" => {
             // Cell has a pending RECOVERY marker (Unknown state): hold any fresh occurrence
-            // in recovery and never emit a second effect (§33.5, G-RT-1).
+            // in recovery and direct callers to the ORIGINAL pending occurrence ID (§33.5, G-RT-1).
+            let pending_occ = intake::pending_recovery_occurrence(root)
+                .unwrap_or_else(|| request.identity.occurrence.clone());
             let disp = classify_interruption(
                 &JournalPublicationState::AfterPossiblePublication {
                     witness_present: false,
                     committed: false,
                 },
-                &request.identity.occurrence,
+                &pending_occ,
             );
             return Ok(SupervisedIntakeResult {
                 output: None,
                 witness: None,
                 disposition: disp,
+                pending_occurrence: Some(pending_occ),
                 agg_time_at_head: request.at.to_string(),
                 evidence_cut_at_head: "unknown-pending-recovery".into(),
                 head_before: None,
@@ -993,6 +1945,7 @@ pub fn execute_supervised_intake(
                 output: None,
                 witness: None,
                 disposition: disp,
+                pending_occurrence: None,
                 agg_time_at_head: agg_before,
                 evidence_cut_at_head: cut_before,
                 head_before: head_before.clone(),
@@ -1014,6 +1967,7 @@ pub fn execute_supervised_intake(
                 output: None,
                 witness: None,
                 disposition: disp,
+                pending_occurrence: None,
                 agg_time_at_head: after_status
                     .data
                     .get("at")
@@ -1067,6 +2021,7 @@ pub fn execute_supervised_intake(
                 output: None,
                 witness: Some(witness),
                 disposition: disp,
+                pending_occurrence: None,
                 agg_time_at_head: agg_after,
                 evidence_cut_at_head: cut_after,
                 head_before,
@@ -1084,11 +2039,13 @@ pub fn execute_supervised_intake(
                 }) {
                     Ok(out) => out,
                     Err(err) if err.code() == "FQUARRY-REF-310" => {
+                        let pending_occ = intake::pending_recovery_occurrence(root)
+                            .unwrap_or_else(|| request.identity.occurrence.clone());
                         let pub_state = JournalPublicationState::AfterPossiblePublication {
                             witness_present: false,
                             committed: false,
                         };
-                        let disp = classify_interruption(&pub_state, &request.identity.occurrence);
+                        let disp = classify_interruption(&pub_state, &pending_occ);
                         verify_supervision_witness(
                             &witness,
                             Some(witness.pid),
@@ -1099,6 +2056,7 @@ pub fn execute_supervised_intake(
                             output: None,
                             witness: Some(witness),
                             disposition: disp,
+                            pending_occurrence: Some(pending_occ),
                             agg_time_at_head: agg_before,
                             evidence_cut_at_head: cut_before,
                             head_before,
@@ -1133,11 +2091,15 @@ pub fn execute_supervised_intake(
                 .to_owned();
             committed.data["process_witness"] = json!({
                 "pid": witness.pid,
+                "pgid": witness.pgid,
+                "reservation_id": witness.reservation_id,
                 "target_triple": witness.target_triple,
                 "deadline_ms": witness.deadline_ms,
                 "reap_observed": witness.reap_observed,
+                "pgid_gone": witness.pgid_gone,
                 "reap_seq": witness.reap_seq,
                 "reservation_release_seq": witness.reservation_release_seq,
+                "confinement": witness.confinement,
                 "witness_digest": witness.digest()?,
             });
 
@@ -1145,6 +2107,7 @@ pub fn execute_supervised_intake(
                 output: Some(committed),
                 witness: Some(witness),
                 disposition: disp,
+                pending_occurrence: None,
                 agg_time_at_head: agg_after,
                 evidence_cut_at_head: cut_after,
                 head_before,
