@@ -1,7 +1,7 @@
 //! Independently assembled protocol fixtures; no producer/ledger types or
 //! encoder/checker are imported. These are synthetic local controls, not a gate.
 
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signature, Signer, SigningKey};
 use fquarry_verify::gates::bundle::{BundleSignature, PrincipalId};
 use fquarry_verify::gates::trust_root::{TRUST_ROOT_SCHEMA_V1, TrustRoot, TrustedPrincipalKey};
 use fquarry_verify::journal_replay::{
@@ -212,6 +212,11 @@ impl Fixture {
     }
 
     fn sign(&mut self) {
+        let key = self.witness_key.clone();
+        self.sign_with(&key);
+    }
+
+    fn sign_with(&mut self, key: &SigningKey) {
         let checkpoint = &self.checkpoint;
         // Independently encode the documented signed payload, not the method
         // under test, so domain, key-id and time-binding mistakes are detected.
@@ -230,7 +235,9 @@ impl Fixture {
             &signed,
         ]
         .concat();
-        self.checkpoint.signature.signature_hex = hex(&self.witness_key.sign(&preimage).to_bytes());
+        let sig = key.sign(&preimage);
+        key.verifying_key().verify_strict(&preimage, &sig).unwrap();
+        self.checkpoint.signature.signature_hex = hex(&sig.to_bytes());
     }
 
     fn verify(
@@ -462,4 +469,109 @@ fn strict_wire_and_fixed_replay_budget_are_enforced() {
             .code(),
         "FQUARRY-REF-236"
     );
+}
+
+#[test]
+fn attacker_and_producer_signed_checkpoints_are_rejected_against_valid_trust_root() {
+    let attacker_key = SigningKey::from_bytes(&[99; 32]);
+    let producer_key = SigningKey::from_bytes(&[1; 32]);
+
+    // Real Ed25519 signature from an unregistered attacker key under the trusted witness's identity.
+    let mut attacker_signed = Fixture::new();
+    attacker_signed.sign_with(&attacker_key);
+    let sig_bytes: [u8; 64] = (0..64)
+        .map(|i| {
+            u8::from_str_radix(
+                &attacker_signed.checkpoint.signature.signature_hex[2 * i..2 * i + 2],
+                16,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    attacker_key
+        .verifying_key()
+        .verify_strict(
+            &attacker_signed.checkpoint.signing_preimage().unwrap(),
+            &Signature::from_bytes(&sig_bytes),
+        )
+        .unwrap();
+    assert_eq!(
+        attacker_signed.verify().unwrap_err().code(),
+        "FQUARRY-REF-232"
+    );
+
+    // Real Ed25519 signature from the registered producer key claiming the witness identity.
+    let mut producer_signed = Fixture::new();
+    producer_signed.sign_with(&producer_key);
+    assert_eq!(
+        producer_signed.verify().unwrap_err().code(),
+        "FQUARRY-REF-232"
+    );
+
+    // Real Ed25519 signature from an attacker-chosen witness principal and key_id.
+    let mut unknown_witness = Fixture::new();
+    unknown_witness.checkpoint.witness = PrincipalId::new("attacker-witness").unwrap();
+    unknown_witness.checkpoint.signature.key_id = "attacker-key".into();
+    unknown_witness.sign_with(&attacker_key);
+    assert_eq!(
+        unknown_witness.verify().unwrap_err().code(),
+        "FQUARRY-REF-232"
+    );
+}
+
+#[test]
+fn unwitnessed_replay_still_validates_trust_root_and_chronology_publication_witness() {
+    let mut aliased_trust = Fixture::new();
+    aliased_trust.trust.trusted_principals[0].public_key_hex =
+        aliased_trust.trust.trusted_witness_keys[0]
+            .public_key_hex
+            .clone();
+    assert_eq!(
+        verify_journal_replay(
+            &canonical(&aliased_trust.bundle),
+            &aliased_trust.expectation,
+            &aliased_trust.trust,
+            None,
+        )
+        .unwrap_err()
+        .code(),
+        "FQUARRY-REF-232"
+    );
+
+    let mut bad_schema_trust = Fixture::new();
+    bad_schema_trust.trust.schema = "fquarry.trust_root.corrupt".into();
+    assert_eq!(
+        verify_journal_replay(
+            &canonical(&bad_schema_trust.bundle),
+            &bad_schema_trust.expectation,
+            &bad_schema_trust.trust,
+            None,
+        )
+        .unwrap_err()
+        .code(),
+        "FQUARRY-REF-232"
+    );
+
+    for bad_witness in ["", "   ", "pub\nwitness"] {
+        let mut fixture = Fixture::new();
+        fixture
+            .expectation
+            .chronology
+            .as_mut()
+            .unwrap()
+            .publication_witness = bad_witness.into();
+        assert_eq!(
+            verify_journal_replay(
+                &canonical(&fixture.bundle),
+                &fixture.expectation,
+                &fixture.trust,
+                None,
+            )
+            .unwrap_err()
+            .code(),
+            "FQUARRY-REF-308"
+        );
+    }
 }

@@ -342,6 +342,16 @@ pub(crate) fn verify_with_record_checks(
     {
         return Err(JournalReplayError::Wire);
     }
+    trust
+        .validate()
+        .map_err(|_| Integrity("journal witness trust root is invalid"))?;
+    if let Some(bounds) = &expected.chronology
+        && !identifier(&bounds.publication_witness)
+    {
+        return Err(JournalReplayError::Chronology(
+            "first disclosure has no independently admitted witness",
+        ));
+    }
     if !bundle.binding.synthetic || !expected.binding.synthetic {
         return Err(Coverage("Sim replay cannot shed its synthetic provenance"));
     }

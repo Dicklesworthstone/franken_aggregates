@@ -5,8 +5,10 @@ use std::fs;
 use std::process::{Command, Output};
 
 use ed25519_dalek::{Signer, SigningKey};
+use fquarry_verify::VERIFY_BUDGET;
 use fquarry_verify::journal_replay::REPLAY_BUDGET;
 use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::envelope::{EvidenceCutView, decode_envelope_strict};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -223,13 +225,16 @@ fn run(args: &[String]) -> (Output, Value) {
         .args(args)
         .output()
         .unwrap();
-    let envelope = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "non-JSON output: {error}; stdout={}; stderr={}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-    });
+    let (decoded, _) = decode_envelope_strict::<Value>(&output.stdout, VERIFY_BUDGET)
+        .unwrap_or_else(|error| {
+            panic!(
+                "invalid FMT-ENV-1 output: {error}; stdout={}; stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    assert_eq!(output.status.code(), Some(i32::from(decoded.exit.as_u8())));
+    let envelope = serde_json::from_slice(&output.stdout).unwrap();
     (output, envelope)
 }
 
@@ -516,4 +521,278 @@ fn journal_cli_authority_mode_requires_resources_and_rejects_a_duplicate_switch(
     let mut duplicate = inputs.resource_args(&pin);
     duplicate.extend(["--authority-history".into(), "--authority-history".into()]);
     assert_refusal(&duplicate, 2, "FQUARRY-REF-492");
+}
+
+fn sign_checkpoint_value(checkpoint: &mut Value, key: &SigningKey) {
+    let signed = canonical(&json!({
+        "schema": checkpoint["schema"],
+        "purpose": "journal_terminal_witness",
+        "codec": "rfc8785-jcs-v1",
+        "body": {
+            "producer": checkpoint["producer"],
+            "witness": checkpoint["witness"],
+            "key_id": checkpoint["signature"]["key_id"],
+            "journal_digest": checkpoint["journal_digest"],
+            "roster_digest": checkpoint["roster_digest"],
+            "terminal": checkpoint["terminal"],
+            "intake_upper": checkpoint["intake_upper"],
+        },
+    }));
+    let domain = b"fquarry.ledger.witness-checkpoint.sig.v1";
+    let preimage = [
+        &(domain.len() as u64).to_be_bytes(),
+        domain.as_slice(),
+        &signed,
+    ]
+    .concat();
+    let sig = key.sign(&preimage);
+    key.verifying_key().verify_strict(&preimage, &sig).unwrap();
+    checkpoint["signature"]["signature_hex"] = json!(hex(&sig.to_bytes()));
+}
+
+#[test]
+fn journal_cli_emits_valid_envelope_for_empty_genesis_journal() {
+    // Planted negative: the previous shape (cut_id=Some, committed_head=None, completeness="Unknown")
+    // violates FMT-ENV-1 / G-ENV-1.
+    let invalid_genesis_cut = EvidenceCutView {
+        cut_id: Some("cut:genesis".into()),
+        committed_head: None,
+        valid_at: None,
+        known_at: None,
+        freshness_lag_ms: None,
+        completeness: "Unknown".into(),
+    };
+    assert!(invalid_genesis_cut.validate().is_err());
+
+    let directory = tempfile::tempdir().unwrap();
+    let context =
+        json!({"cell":"synthetic-company","world":{"Sim":["run:cli","world:cli"]},"cut":"cut:cli"});
+    let binding = json!({"build":"a".repeat(64),"interpretation":"b".repeat(64),
+        "class":"Exact","target":"synthetic-test-target","synthetic":true});
+    let roster = json!({"schema":"fquarry.journal-roster.v1","context":context,"occurrences":[]});
+    let bundle = json!({"schema":"fquarry.journal-replay.v1","context":context,
+        "binding":binding,"terminal":null,"records":[]});
+    let expectation = json!({"schema":"fquarry.journal-replay-expectation.v1",
+        "producer":"synthetic-producer","context":context,"binding":binding,
+        "terminal":null,"roster":roster,"requested_class":"Exact",
+        "replay_target":"synthetic-test-target","chronology":{
+            "deadline":"1000","first_disclosure_lower":"900","publication_witness":"synthetic-publication"}});
+    let producer = SigningKey::from_bytes(&[1; 32]);
+    let witness = SigningKey::from_bytes(&[2; 32]);
+    let trust = json!({"schema":"fquarry.trust_root.v1",
+        "trust_root_id":"synthetic-cli-trust","verifier_principal":"synthetic-verifier",
+        "external_provenance":null,"trusted_principals":[{
+            "principal":"synthetic-producer","key_id":"producer-key","algorithm":"ed25519",
+            "public_key_hex":hex(&producer.verifying_key().to_bytes())}],
+        "trusted_witness_keys":[{"principal":"synthetic-witness","key_id":"witness-key",
+            "algorithm":"ed25519","public_key_hex":hex(&witness.verifying_key().to_bytes())}],
+        "stages":[]});
+    let mut checkpoint = json!({"schema":"fquarry.witness-checkpoint.v1",
+        "producer":"synthetic-producer","witness":"synthetic-witness",
+        "journal_digest":digest(&canonical(&bundle)),"roster_digest":digest(&canonical(&roster)),
+        "terminal":null,"intake_upper":"800","signature":{"algorithm":"ed25519",
+            "key_id":"witness-key","signature_hex":"00".repeat(64)}});
+    sign_checkpoint_value(&mut checkpoint, &witness);
+    let configuration = json!({
+        "schema":"fquarry.reservation-config.v1",
+        "cell":"synthetic-company","world":{"Sim":["run:cli","world:cli"]},"cut":"cut:cli",
+        "scope":{"asset":"stockpile:cli","support":"support:cli","interval":{"start":"0","end":"1000"}},
+        "resources":{"stock":{"id":"stock","unit":"dry-short-ton","quantum":"1","opening":"100"}},
+    });
+    let config_bytes = canonical(&configuration);
+    let config_pin =
+        digest(&[b"fquarry.reservation-config.v1\0".as_slice(), &config_bytes].concat());
+    let expect_bytes = canonical(&expectation);
+    let expect_pin = digest(&expect_bytes);
+    fs::write(directory.path().join("expect.json"), &expect_bytes).unwrap();
+    fs::write(directory.path().join("resources.json"), &config_bytes).unwrap();
+    for (name, value) in [
+        ("bundle.json", bundle),
+        ("trust.json", trust),
+        ("checkpoint.json", checkpoint),
+    ] {
+        fs::write(directory.path().join(name), canonical(&value)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(
+            directory.path().join("trust.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let path = |name: &str| directory.path().join(name).to_str().unwrap().to_owned();
+    let cases = [
+        vec![
+            "journal".into(),
+            "--trust".into(),
+            path("trust.json"),
+            "--expect".into(),
+            path("expect.json"),
+            "--expect-digest".into(),
+            expect_pin.clone(),
+            "--json".into(),
+            path("bundle.json"),
+        ],
+        vec![
+            "journal".into(),
+            "--trust".into(),
+            path("trust.json"),
+            "--expect".into(),
+            path("expect.json"),
+            "--expect-digest".into(),
+            expect_pin.clone(),
+            "--checkpoint".into(),
+            path("checkpoint.json"),
+            "--json".into(),
+            path("bundle.json"),
+        ],
+        vec![
+            "journal".into(),
+            "--trust".into(),
+            path("trust.json"),
+            "--expect".into(),
+            path("expect.json"),
+            "--expect-digest".into(),
+            expect_pin,
+            "--checkpoint".into(),
+            path("checkpoint.json"),
+            "--resources".into(),
+            path("resources.json"),
+            "--resources-digest".into(),
+            config_pin,
+            "--authority-history".into(),
+            "--json".into(),
+            path("bundle.json"),
+        ],
+    ];
+    for args in cases {
+        let (output, envelope) = run(&args);
+        assert_eq!(output.status.code(), Some(0), "{envelope}");
+        assert_eq!(envelope["as_of"]["completeness"], "Unavailable");
+        assert!(envelope["as_of"]["cut_id"].is_null());
+        assert!(envelope["as_of"]["committed_head"].is_null());
+        assert_eq!(envelope["data"]["replay"]["occurrences"], "0");
+        assert!(envelope["data"]["replay"]["terminal"].is_null());
+    }
+}
+
+#[test]
+fn journal_cli_unwitnessed_path_refuses_blank_chronology_publication_witness() {
+    let inputs = Inputs::new();
+    for bad_witness in ["", "   ", "pub\nwitness"] {
+        let mut expectation: Value =
+            serde_json::from_slice(&fs::read(inputs.path("expect.json")).unwrap()).unwrap();
+        expectation["chronology"]["publication_witness"] = json!(bad_witness);
+        let bytes = canonical(&expectation);
+        let pin = digest(&bytes);
+        fs::write(inputs.path("expect.json"), &bytes).unwrap();
+        let mut args = inputs.args(false);
+        args[6] = pin;
+        assert_refusal(&args, 8, "FQUARRY-REF-308");
+    }
+}
+
+#[test]
+fn journal_cli_supports_help_flag_and_rejects_malformed_help_combinations() {
+    for flag in ["--help", "-h"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fquarry-verify"))
+            .args(["journal", flag])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("fquarry-verify journal --trust FILE --expect FILE"),
+            "unexpected help text: {stdout}"
+        );
+    }
+
+    for args in [
+        vec!["journal".into(), "--help".into(), "--json".into()],
+        vec!["journal".into(), "--json".into(), "--help".into()],
+    ] {
+        let (output, envelope) = run(&args);
+        assert_eq!(output.status.code(), Some(0), "{envelope}");
+        assert_eq!(envelope["as_of"]["completeness"], "Unavailable");
+        assert!(
+            envelope["data"]["usage"]
+                .as_str()
+                .unwrap()
+                .contains("fquarry-verify journal --trust FILE")
+        );
+    }
+
+    let inputs = Inputs::new();
+    for bad in [
+        vec!["journal".into(), "--help".into(), "--help".into()],
+        vec!["journal".into(), "--help".into(), "--unknown".into()],
+        vec![
+            "journal".into(),
+            "--help".into(),
+            inputs.path("bundle.json"),
+        ],
+        vec![
+            "journal".into(),
+            "--help".into(),
+            "--trust".into(),
+            inputs.path("trust.json"),
+        ],
+    ] {
+        assert_refusal(&bad, 2, "FQUARRY-REF-492");
+    }
+}
+
+#[test]
+fn journal_cli_rejects_attacker_and_producer_signed_checkpoints_late_intake_and_tampered_digests() {
+    let inputs = Inputs::new();
+    let original_checkpoint: Value =
+        serde_json::from_slice(&fs::read(inputs.path("checkpoint.json")).unwrap()).unwrap();
+    let producer_key = SigningKey::from_bytes(&[1; 32]);
+    let witness_key = SigningKey::from_bytes(&[2; 32]);
+    let attacker_key = SigningKey::from_bytes(&[99; 32]);
+
+    // 1. Valid Ed25519 signature from an unregistered attacker key under trusted witness identity.
+    let mut attacker_signed = original_checkpoint.clone();
+    sign_checkpoint_value(&mut attacker_signed, &attacker_key);
+    fs::write(inputs.path("checkpoint.json"), canonical(&attacker_signed)).unwrap();
+    assert_refusal(&inputs.args(true), 8, "FQUARRY-REF-232");
+
+    // 2. Valid Ed25519 signature from the registered producer key claiming the witness identity.
+    let mut producer_signed = original_checkpoint.clone();
+    sign_checkpoint_value(&mut producer_signed, &producer_key);
+    fs::write(inputs.path("checkpoint.json"), canonical(&producer_signed)).unwrap();
+    assert_refusal(&inputs.args(true), 8, "FQUARRY-REF-232");
+
+    // 3. Attacker-chosen witness principal and key_id validly signed by attacker key.
+    let mut attacker_identity = original_checkpoint.clone();
+    attacker_identity["witness"] = json!("attacker-witness");
+    attacker_identity["signature"]["key_id"] = json!("attacker-key");
+    sign_checkpoint_value(&mut attacker_identity, &attacker_key);
+    fs::write(
+        inputs.path("checkpoint.json"),
+        canonical(&attacker_identity),
+    )
+    .unwrap();
+    assert_refusal(&inputs.args(true), 8, "FQUARRY-REF-232");
+
+    // 4. Late intake_upper (equal to first_disclosure_lower and past deadline), validly witness-signed.
+    for late in ["900", "1000", "1001"] {
+        let mut late_cp = original_checkpoint.clone();
+        late_cp["intake_upper"] = json!(late);
+        sign_checkpoint_value(&mut late_cp, &witness_key);
+        fs::write(inputs.path("checkpoint.json"), canonical(&late_cp)).unwrap();
+        assert_refusal(&inputs.args(true), 8, "FQUARRY-REF-308");
+    }
+
+    // 5. Tampered journal_digest and roster_digest, validly witness-signed.
+    for field in ["journal_digest", "roster_digest"] {
+        let mut tampered = original_checkpoint.clone();
+        tampered[field] = json!(digest(b"tampered-digest"));
+        sign_checkpoint_value(&mut tampered, &witness_key);
+        fs::write(inputs.path("checkpoint.json"), canonical(&tampered)).unwrap();
+        assert_refusal(&inputs.args(true), 8, "FQUARRY-REF-233");
+    }
 }

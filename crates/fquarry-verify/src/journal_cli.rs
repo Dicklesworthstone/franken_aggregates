@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
@@ -25,6 +25,11 @@ use serde_json::{Value, json};
 use super::{build_digest, emit_json_and_exit};
 
 pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX [--authority-history]] [--json] BUNDLE";
+
+enum Command {
+    Help { json: bool },
+    Verify(Args),
+}
 
 struct Args {
     trust: PathBuf,
@@ -66,10 +71,11 @@ impl Failure {
     }
 }
 
-fn parse(args: &[String]) -> Result<Args, Failure> {
+fn parse(args: &[String]) -> Result<Command, Failure> {
     let mut options = BTreeMap::new();
     let mut bundle = None;
     let mut json_seen = false;
+    let mut help_seen = false;
     let mut authority_history = false;
     let mut index = 0;
     while let Some(arg) = args.get(index) {
@@ -101,6 +107,13 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
                 json_seen = true;
                 index += 1;
             }
+            "--help" | "-h" => {
+                if help_seen {
+                    return Err(Failure::usage("--help may be supplied only once"));
+                }
+                help_seen = true;
+                index += 1;
+            }
             flag if flag.starts_with('-') => return Err(Failure::usage("unknown journal option")),
             path => {
                 if bundle.replace(PathBuf::from(path)).is_some() {
@@ -109,6 +122,14 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
                 index += 1;
             }
         }
+    }
+    if help_seen {
+        if !options.is_empty() || bundle.is_some() || authority_history {
+            return Err(Failure::usage(
+                "--help may not be combined with journal verification inputs",
+            ));
+        }
+        return Ok(Command::Help { json: json_seen });
     }
     let required = |key| {
         options
@@ -138,7 +159,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
             "--authority-history requires --resources and --resources-digest",
         ));
     }
-    Ok(Args {
+    Ok(Command::Verify(Args {
         trust: PathBuf::from(required("--trust")?),
         expectation: PathBuf::from(required("--expect")?),
         expectation_digest: WireDigest::parse_hex(required("--expect-digest")?).map_err(|_| {
@@ -148,7 +169,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         resources,
         authority_history,
         bundle: bundle.ok_or_else(|| Failure::usage(USAGE))?,
-    })
+    }))
 }
 
 /// Open once, reject symlinks/special files, and cap bytes even if a regular file
@@ -241,14 +262,14 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
                 &configuration_digest,
             )
             .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-            return Ok(render(
+            return render(
                 &expected,
                 &trust,
                 &args.expectation_digest,
                 report.resources().journal(),
                 Some(json!(report.resources())),
                 Some(json!(report)),
-            ));
+            );
         }
         let report = verify_resource_replay(
             &bundle,
@@ -259,25 +280,25 @@ fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
             &configuration_digest,
         )
         .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-        Ok(render(
+        render(
             &expected,
             &trust,
             &args.expectation_digest,
             report.journal(),
             Some(json!(report)),
             None,
-        ))
+        )
     } else {
         let report = verify_journal_replay(&bundle, &expected, &trust, checkpoint.as_ref())
             .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-        Ok(render(
+        render(
             &expected,
             &trust,
             &args.expectation_digest,
             &report,
             None,
             None,
-        ))
+        )
     }
 }
 
@@ -288,16 +309,17 @@ fn render(
     report: &JournalReplayReport,
     resources: Option<Value>,
     authority: Option<Value>,
-) -> Envelope<Value> {
-    let as_of = EvidenceCutView {
-        cut_id: Some(expected.context.cut.clone()),
-        committed_head: report
-            .terminal()
-            .map(|terminal| terminal.head.as_str().to_owned()),
-        valid_at: None,
-        known_at: None,
-        freshness_lag_ms: None,
-        completeness: "Unknown".into(),
+) -> Result<Envelope<Value>, Failure> {
+    let as_of = match report.terminal() {
+        Some(terminal) => EvidenceCutView {
+            cut_id: Some(expected.context.cut.clone()),
+            committed_head: Some(terminal.head.as_str().to_owned()),
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
+            completeness: "Unknown".into(),
+        },
+        None => EvidenceCutView::unavailable(),
     };
     let mut data = json!({"replay":report,"expectation_digest":expectation_digest,
         "trust_root":trust.trust_root_id,"verifier_principal":trust.verifier_principal,
@@ -308,7 +330,7 @@ fn render(
     if let Some(authority) = authority {
         data["authority"] = authority;
     }
-    Envelope {
+    let envelope = Envelope {
         schema: ENVELOPE_SCHEMA_V1.into(),
         verb: "journal replay".into(),
         world: WorldRef::Sim,
@@ -329,27 +351,77 @@ fn render(
         synthetic: true,
         next_actions: Vec::new(),
         flags: NoClaimFlags::FALSE,
+    };
+    envelope.validate().map_err(|_| {
+        Failure::invalid(
+            "FQUARRY-REF-491",
+            "journal replay envelope failed validation",
+        )
+    })?;
+    Ok(envelope)
+}
+
+fn help_envelope() -> Result<Envelope<Value>, Failure> {
+    let envelope = Envelope {
+        schema: ENVELOPE_SCHEMA_V1.into(),
+        verb: "journal replay".into(),
+        world: WorldRef::Sim,
+        status: Status::Ok,
+        exit: ExitCode::Ok,
+        as_of: EvidenceCutView::unavailable(),
+        build: build_digest(),
+        mandate: None,
+        data: Some(json!({"usage": USAGE})),
+        claims: Vec::new(),
+        effect: None,
+        refusal: None,
+        warnings: Vec::new(),
+        certificate: None,
+        receipts: Vec::new(),
+        notices: Vec::new(),
+        licence_ceiling: LicenceTierWire::T3IsolatedOrFactsOnly,
+        synthetic: true,
+        next_actions: Vec::new(),
+        flags: NoClaimFlags::FALSE,
+    };
+    envelope.validate().map_err(|_| {
+        Failure::invalid("FQUARRY-REF-491", "journal help envelope failed validation")
+    })?;
+    Ok(envelope)
+}
+
+fn emit_failure(error: Failure) -> ProcessExitCode {
+    match build_operational_error_envelope(error.exit, error.code, &error.message, build_digest()) {
+        Ok(mut envelope) => {
+            envelope.verb = "journal replay".into();
+            envelope.world = WorldRef::Sim;
+            envelope.synthetic = true;
+            if envelope.validate().is_err() {
+                return ProcessExitCode::from(ExitCode::VerificationFailure.as_u8());
+            }
+            emit_json_and_exit(&envelope, error.exit)
+        }
+        Err(_) => ProcessExitCode::from(ExitCode::VerificationFailure.as_u8()),
     }
 }
 
 pub fn run(args: &[String]) -> ProcessExitCode {
-    match parse(args).and_then(execute) {
-        Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
-        Err(error) => {
-            match build_operational_error_envelope(
-                error.exit,
-                error.code,
-                &error.message,
-                build_digest(),
-            ) {
-                Ok(mut envelope) => {
-                    envelope.verb = "journal replay".into();
-                    envelope.world = WorldRef::Sim;
-                    envelope.synthetic = true;
-                    emit_json_and_exit(&envelope, error.exit)
-                }
-                Err(_) => ProcessExitCode::from(ExitCode::VerificationFailure.as_u8()),
+    match parse(args) {
+        Ok(Command::Help { json: false }) => {
+            let mut stdout = io::stdout().lock();
+            if writeln!(stdout, "Usage:\n  {USAGE}").is_err() {
+                return ProcessExitCode::from(ExitCode::FoundationIo.as_u8());
             }
+            ProcessExitCode::from(ExitCode::Ok.as_u8())
         }
+        Ok(Command::Help { json: true }) => match help_envelope() {
+            Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
+            Err(error) => emit_failure(error),
+        },
+        Ok(Command::Verify(args)) => match execute(args) {
+            Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
+            Err(error) => emit_failure(error),
+        },
+        Err(error) => emit_failure(error),
     }
 }
