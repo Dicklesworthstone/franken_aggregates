@@ -1,15 +1,16 @@
 //! BD-004: the plan's independently derived 25-st moisture fixture and basis controls.
 
 use fquarry_core::ids::{
-    CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SupportId,
+    CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SieveSeriesId, SupportId,
 };
 use fquarry_core::money::ExactRatio;
 use fquarry_core::time::HalfOpenInterval;
 use fquarry_core::units::{
     ConversionCard, MassBasisPair, MassState, MoistureBasisBridge, MoistureFraction,
-    MoistureFractionBasis, Pounds, Qty, QtyBasis, QuantityRecord, RateBasis, TonDenominator,
-    TonUnit,
+    MoistureFractionBasis, Pounds, Qty, QtyBasis, QuantityRecord, RateBasis, SieveCrosswalk,
+    SieveCrosswalkRegistry, SieveSpec, ThroughputRate, TonDenominator, TonUnit,
 };
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::PosixNanos;
 use proptest::prelude::*;
 
@@ -215,7 +216,8 @@ fn unphysical_moisture_and_ssd_are_refused_not_clamped() {
         (ratio(26, 25), MoistureFractionBasis::WetBasis),
         (ratio(-1, 24), MoistureFractionBasis::DryBasis),
     ] {
-        assert!(MoistureFraction::new(amount, Some(fraction_basis)).is_err());
+        let err = MoistureFraction::new(amount, Some(fraction_basis)).unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
     }
     assert!(MoistureFraction::new(ratio(2, 1), Some(MoistureFractionBasis::DryBasis)).is_ok());
     for (from, to) in [
@@ -223,30 +225,64 @@ fn unphysical_moisture_and_ssd_are_refused_not_clamped() {
         (MassState::OvenDry, MassState::Ssd),
         (MassState::AsWeighedWet, MassState::AsWeighedWet),
     ] {
-        assert_eq!(
-            MoistureBasisBridge::new(
-                from,
-                to,
-                card(ratio(1, 25), MoistureFractionBasis::WetBasis),
-            )
-            .unwrap_err()
-            .code(),
-            "FQUARRY-REF-103"
-        );
+        let err = MoistureBasisBridge::new(
+            from,
+            to,
+            card(ratio(1, 25), MoistureFractionBasis::WetBasis),
+        )
+        .unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-103", 3));
     }
     let card = card(ratio(1, 25), MoistureFractionBasis::WetBasis);
     let method = card.method.clone();
     let bridge =
         MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, card).unwrap();
-    assert!(
-        bridge
-            .convert(
-                &record(ratio(-25, 1), MassState::AsWeighedWet),
-                &method,
-                PosixNanos(10),
-            )
-            .is_err()
+    let neg_err = bridge
+        .convert(
+            &record(ratio(-25, 1), MassState::AsWeighedWet),
+            &method,
+            PosixNanos(10),
+        )
+        .unwrap_err();
+    assert_eq!((neg_err.code(), neg_err.exit_code()), ("FQUARRY-REF-102", 3));
+}
+
+#[test]
+fn moisture_full_denominator_range_and_zero_load_never_spuriously_overflow() {
+    // Regression (BD-004 review #6): p = i128::MAX, q = u128::MAX -> q - p = 2^127.
+    // Dry-basis fraction p/(q-p) is representable without forming 1 - w in i128!
+    let huge_wet =
+        MoistureFraction::new(ratio(i128::MAX, u128::MAX), Some(MoistureFractionBasis::WetBasis))
+            .unwrap();
+    let huge_dry = huge_wet.to_basis(MoistureFractionBasis::DryBasis).unwrap();
+    assert_eq!(huge_dry.amount(), ratio(i128::MAX, (i128::MAX as u128) + 1));
+    assert_eq!(
+        huge_dry.to_basis(MoistureFractionBasis::WetBasis).unwrap(),
+        huge_wet
     );
+
+    // Zero-ton load must succeed under extreme denominator fractions on BOTH bases.
+    for frac in [huge_wet, huge_dry] {
+        let c = ConversionCard {
+            fraction: frac,
+            ..card(ratio(1, 25), MoistureFractionBasis::WetBasis)
+        };
+        let method = c.method.clone();
+        let w2d = MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, c.clone())
+            .unwrap();
+        let d2w =
+            MoistureBasisBridge::new(MassState::OvenDry, MassState::AsWeighedWet, c).unwrap();
+        let zero_wet = record(ratio(0, 1), MassState::AsWeighedWet);
+        let zero_dry = w2d.convert(&zero_wet, &method, PosixNanos(10)).unwrap();
+        assert_eq!(zero_dry.quantity.amount(), ratio(0, 1));
+        assert_eq!(
+            d2w.convert(&zero_dry, &method, PosixNanos(10))
+                .unwrap()
+                .quantity
+                .amount(),
+            ratio(0, 1)
+        );
+    }
 }
 
 #[test]
@@ -256,26 +292,59 @@ fn mass_pair_refuses_different_context_and_manufactured_water() {
     let moisture = ClaimId::new("synthetic-moisture-claim-1").unwrap();
     let mut wrong = dry.clone();
     wrong.cut = EvidenceCutId::new("synthetic-other-cut").unwrap();
-    assert!(MassBasisPair::new(wet.clone(), wrong, moisture.clone()).is_err());
-    assert!(
-        MassBasisPair::new(
-            wet.clone(),
-            record(ratio(26, 1), MassState::OvenDry),
-            moisture.clone(),
-        )
-        .is_err()
-    );
-    assert!(
-        MassBasisPair::new(
-            wet.clone(),
-            record(ratio(-1, 1), MassState::OvenDry),
-            moisture.clone(),
-        )
-        .is_err()
-    );
+    let err = MassBasisPair::new(wet.clone(), wrong, moisture.clone()).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
+    let err = MassBasisPair::new(
+        wet.clone(),
+        record(ratio(26, 1), MassState::OvenDry),
+        moisture.clone(),
+    )
+    .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
+    let err = MassBasisPair::new(
+        wet.clone(),
+        record(ratio(-1, 1), MassState::OvenDry),
+        moisture.clone(),
+    )
+    .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
+    // Regression (BD-004 review #7): sign check MUST run before checked_sub so
+    // `wet=i128::MAX, dry=-1` refuses FQUARRY-REF-102 (not FQUARRY-REF-104 overflow!).
+    let err = MassBasisPair::new(
+        record(ratio(i128::MAX, 1), MassState::AsWeighedWet),
+        record(ratio(-1, 1), MassState::OvenDry),
+        moisture.clone(),
+    )
+    .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
+    // Regression (BD-004 review #8): positive wet mass with zero oven-dry solids
+    // contradicts MoistureFraction's water/wet < 1 rule and MUST refuse FQUARRY-REF-102!
+    let err = MassBasisPair::new(
+        wet.clone(),
+        record(ratio(0, 1), MassState::OvenDry),
+        moisture.clone(),
+    )
+    .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
+    // Zero wet + zero dry remains valid as an empty load.
+    let zero_pair = MassBasisPair::new(
+        record(ratio(0, 1), MassState::AsWeighedWet),
+        record(ratio(0, 1), MassState::OvenDry),
+        moisture.clone(),
+    )
+    .unwrap();
+    assert_eq!(zero_pair.water_amount(), ratio(0, 1));
+
     let mut wrong = dry.clone();
     wrong.quantity = wrong.quantity.convert_unit(TonUnit::Metric).unwrap();
-    assert!(MassBasisPair::new(wet.clone(), wrong, moisture.clone()).is_err());
+    let err = MassBasisPair::new(wet.clone(), wrong, moisture.clone()).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+
     let mut wrong = dry;
     wrong.quantity = Qty::with_basis(
         ratio(24, 1),
@@ -284,37 +353,117 @@ fn mass_pair_refuses_different_context_and_manufactured_water() {
             ..wrong.quantity.basis()
         },
     );
-    assert!(MassBasisPair::new(wet, wrong, moisture).is_err());
+    let err = MassBasisPair::new(wet, wrong, moisture).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+}
+
+#[test]
+fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
+    let astm = SieveSeriesId::new("ASTM-E11").unwrap();
+    let iso = SieveSeriesId::new("ISO-3310-1").unwrap();
+    let method = MethodEditionId::new("ASTM-C136-2019").unwrap();
+    let wrong_method = MethodEditionId::new("AASHTO-T27-2022").unwrap();
+    let valid = HalfOpenInterval::new(PosixNanos(100), PosixNanos(200)).unwrap();
+
+    let s_no4 = SieveSpec::new(astm.clone(), 4_750, "No. 4").unwrap();
+    let s_4mm = SieveSpec::new(iso, 4_000, "4.0 mm").unwrap();
+    let s_no8 = SieveSpec::new(astm.clone(), 2_360, "No. 8").unwrap();
+    let bad_sieve = SieveSpec::new(astm, 0, "Zero").unwrap_err();
+    assert_eq!((bad_sieve.code(), bad_sieve.exit_code()), ("FQUARRY-REF-102", 3));
+
+    let reg = SieveCrosswalkRegistry::new(vec![SieveCrosswalk {
+        card: CardId::new("sieve-cw-1").unwrap(),
+        method: method.clone(),
+        valid,
+        from: s_no4.clone(),
+        to: s_4mm.clone(),
+    }]);
+
+    // Identity needs no crosswalk; registered crosswalk resolves within [100, 200).
+    assert!(reg.lookup(&s_no4, &s_no4, &method, PosixNanos(150)).unwrap().is_none());
+    let found = reg.lookup(&s_no4, &s_4mm, &method, PosixNanos(150)).unwrap().unwrap();
+    assert_eq!(found.card.as_str(), "sieve-cw-1");
+
+    // Unregistered pair, wrong method, and expired instant all refuse FQUARRY-REF-103 (exit 3).
+    for err in [
+        reg.lookup(&s_no4, &s_no8, &method, PosixNanos(150)).unwrap_err(),
+        reg.lookup(&s_no4, &s_4mm, &wrong_method, PosixNanos(150)).unwrap_err(),
+        reg.lookup(&s_no4, &s_4mm, &method, PosixNanos(200)).unwrap_err(),
+    ] {
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-103", 3));
+    }
+
+    // ThroughputRate enforces BOTH QtyBasis and RateBasis (Elapsed vs Staffed vs Running).
+    let b = basis(MassState::OvenDry);
+    let miss_rb = ThroughputRate::new(ratio(500, 1), Some(b), None).unwrap_err();
+    assert_eq!((miss_rb.code(), miss_rb.exit_code()), ("FQUARRY-REF-102", 3));
+
+    let run_rate = ThroughputRate::with_bases(ratio(500, 1), b, RateBasis::Running);
+    let staff_rate = ThroughputRate::with_bases(ratio(400, 1), b, RateBasis::Staffed);
+    let elap_rate = ThroughputRate::with_bases(ratio(300, 1), b, RateBasis::Elapsed);
+    assert_eq!(
+        run_rate.checked_add(staff_rate).unwrap_err().code(),
+        "FQUARRY-REF-102"
+    );
+    assert_eq!(
+        staff_rate.checked_sub(elap_rate).unwrap_err().code(),
+        "FQUARRY-REF-102"
+    );
+    assert_eq!(
+        run_rate
+            .tons_over_hours(ratio(8, 1), RateBasis::Staffed)
+            .unwrap_err()
+            .code(),
+        "FQUARRY-REF-102"
+    );
+    let produced = run_rate
+        .tons_over_hours(ratio(8, 1), RateBasis::Running)
+        .unwrap();
+    assert_eq!(produced.amount(), ratio(4_000, 1));
+    assert_eq!(
+        run_rate.convert_unit(TonUnit::Metric).unwrap().tons_per_hour(),
+        ratio(45_359_237, 100_000)
+    );
 }
 
 #[test]
 fn serde_preserves_exact_values_and_rechecks_physical_constraints() {
     let pair = pair_with(ratio(1, 25), MoistureFractionBasis::WetBasis);
-    let text = serde_json::to_string(&pair).unwrap();
-    assert_eq!(serde_json::from_str::<MassBasisPair>(&text).unwrap(), pair);
+    let jcs = to_jcs_bytes(&pair, DecodeBudget::standard()).unwrap();
+    let (decoded_pair, _): (MassBasisPair, _) =
+        from_strict_json(&jcs, DecodeBudget::standard()).unwrap();
+    assert_eq!(decoded_pair, pair);
+
     let mut corrupted = serde_json::to_value(&pair).unwrap();
     corrupted["water"] = serde_json::json!({"num":"2", "den":"1"});
-    assert!(serde_json::from_value::<MassBasisPair>(corrupted).is_err());
-    assert!(
-        serde_json::from_str::<MoistureFraction>(
-            r#"{"amount":{"num":"2","den":"1"},"basis":"WetBasis"}"#
-        )
-        .is_err()
-    );
-    assert!(
-        serde_json::from_str::<MoistureFraction>(r#"{"amount":{"num":"1","den":"25"}}"#).is_err()
-    );
+    let corrupted_bytes = serde_json::to_vec(&corrupted).unwrap();
+    let err = from_strict_json::<MassBasisPair>(&corrupted_bytes, DecodeBudget::standard())
+        .unwrap_err();
+    assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-491", 8));
+
+    for bad_frac in [
+        br#"{"amount":{"num":"2","den":"1"},"basis":"WetBasis"}"#.as_slice(),
+        br#"{"amount":{"num":"1","den":"25"}}"#.as_slice(),
+    ] {
+        let err = from_strict_json::<MoistureFraction>(bad_frac, DecodeBudget::standard())
+            .unwrap_err();
+        assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-491", 8));
+    }
+
     let card = card(ratio(1, 25), MoistureFractionBasis::WetBasis);
     let bridge =
         MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, card).unwrap();
-    assert_eq!(
-        serde_json::from_str::<MoistureBasisBridge>(&serde_json::to_string(&bridge).unwrap())
-            .unwrap(),
-        bridge
-    );
+    let bridge_jcs = to_jcs_bytes(&bridge, DecodeBudget::standard()).unwrap();
+    let (decoded_bridge, _): (MoistureBasisBridge, _) =
+        from_strict_json(&bridge_jcs, DecodeBudget::standard()).unwrap();
+    assert_eq!(decoded_bridge, bridge);
+
     let mut corrupted = serde_json::to_value(bridge).unwrap();
     corrupted["from"] = serde_json::json!("Ssd");
-    assert!(serde_json::from_value::<MoistureBasisBridge>(corrupted).is_err());
+    let corrupted_bytes = serde_json::to_vec(&corrupted).unwrap();
+    let err = from_strict_json::<MoistureBasisBridge>(&corrupted_bytes, DecodeBudget::standard())
+        .unwrap_err();
+    assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-491", 8));
 }
 
 #[test]
@@ -375,12 +524,17 @@ fn overflow_is_a_typed_refusal_and_does_not_saturate() {
 
 proptest! {
     #[test]
-    fn ton_unit_round_trip_is_exact(
+    fn ton_unit_round_trip_and_exact_pound_factor_hold(
         num in -1_000_000_000_000_i128..=1_000_000_000_000_i128,
         den in 1_u128..=1_000_000,
     ) {
         let input = ratio(num, den);
         let metric = TonUnit::Short.convert(input, TonUnit::Metric).unwrap();
+        // Non-tautological independent check against international pound ratio 45359237/50000000.
+        prop_assert_eq!(
+            metric.checked_mul(ratio(50_000_000, 1)).unwrap(),
+            input.checked_mul(ratio(45_359_237, 1)).unwrap()
+        );
         prop_assert_eq!(
             TonUnit::Metric.convert(metric, TonUnit::Short).unwrap(),
             input
@@ -388,16 +542,19 @@ proptest! {
     }
 
     #[test]
-    fn moisture_round_trip_conserves_mass(
+    fn moisture_round_trip_and_independent_water_dry_equations_hold(
         wet_num in 0_i128..=1_000_000_000,
         wet_den in 1_u128..=1_000,
         denominator in 1_u128..=10_000,
         numerator_seed in 0_u128..=10_000,
     ) {
-        let fraction = ratio((numerator_seed % denominator) as i128, denominator);
+        let p = (numerator_seed % denominator) as i128;
+        let q = denominator;
+        let fraction = ratio(p, q);
         let card = card(fraction, MoistureFractionBasis::WetBasis);
         let method = card.method.clone();
-        let source = record(ratio(wet_num, wet_den), MassState::AsWeighedWet);
+        let wet_amount = ratio(wet_num, wet_den);
+        let source = record(wet_amount, MassState::AsWeighedWet);
         let wet_to_dry = MoistureBasisBridge::new(
             MassState::AsWeighedWet, MassState::OvenDry, card.clone(),
         ).unwrap();
@@ -405,13 +562,22 @@ proptest! {
             MassState::OvenDry, MassState::AsWeighedWet, card.clone(),
         ).unwrap();
         let pair = wet_to_dry.mass_pair(&source, &method, PosixNanos(10)).unwrap();
+
+        // Non-tautological independent equations: dry*q == wet*(q-p) and water*q == wet*p.
+        prop_assert_eq!(
+            pair.dry().quantity.amount().checked_mul(ratio(q as i128, 1)).unwrap(),
+            wet_amount.checked_mul(ratio((q as i128) - p, 1)).unwrap()
+        );
+        prop_assert_eq!(
+            pair.water_amount().checked_mul(ratio(q as i128, 1)).unwrap(),
+            wet_amount.checked_mul(ratio(p, 1)).unwrap()
+        );
+
         let restored = dry_to_wet.convert(pair.dry(), &method, PosixNanos(10)).unwrap();
         prop_assert_eq!(&restored, &source);
-        prop_assert_eq!(
-            pair.dry().quantity.amount().checked_add(pair.water_amount()).unwrap(),
-            source.quantity.amount()
-        );
+
         let dry_fraction = card.fraction.to_basis(MoistureFractionBasis::DryBasis).unwrap();
+        prop_assert_eq!(dry_fraction.amount(), ratio(p, q - (p as u128)));
         prop_assert_eq!(
             dry_fraction.to_basis(MoistureFractionBasis::WetBasis).unwrap(),
             card.fraction
@@ -428,21 +594,47 @@ proptest! {
 
     #[test]
     fn lot_splitting_and_ticket_reordering_preserve_same_basis_sum(
-        whole_num in 0_i128..=1_000_000_000,
-        whole_den in 1_u128..=1_000,
-        split_num in 0_i128..=1_000,
+        a_num in 0_i128..=1_000_000,
+        b_num in 0_i128..=1_000_000,
+        c_num in 0_i128..=1_000_000,
+        den in 1_u128..=1_000,
     ) {
-        let whole = Qty::with_basis(ratio(whole_num, whole_den), basis(MassState::OvenDry));
-        let split = ratio(split_num, 1_000);
-        let first = Qty::with_basis(whole.amount().checked_mul(split).unwrap(), whole.basis());
-        let second = whole.checked_sub(first).unwrap();
-        prop_assert_eq!(first.checked_add(second).unwrap(), whole);
-        prop_assert_eq!(second.checked_add(first).unwrap(), whole);
-        let first_metric = first.convert_unit(TonUnit::Metric).unwrap();
-        let second_metric = second.convert_unit(TonUnit::Metric).unwrap();
-        prop_assert_eq!(
-            first_metric.checked_add(second_metric).unwrap(),
-            whole.convert_unit(TonUnit::Metric).unwrap()
-        );
+        let b = basis(MassState::OvenDry);
+        let qa = Qty::with_basis(ratio(a_num, den), b);
+        let qb = Qty::with_basis(ratio(b_num, den), b);
+        let qc = Qty::with_basis(ratio(c_num, den), b);
+        let expected_short = Qty::with_basis(ratio(a_num + b_num + c_num, den), b);
+
+        let sum_abc = qa.checked_add(qb).unwrap().checked_add(qc).unwrap();
+        let sum_cab = qc.checked_add(qa).unwrap().checked_add(qb).unwrap();
+        prop_assert_eq!(sum_abc, expected_short);
+        prop_assert_eq!(sum_cab, expected_short);
+
+        let metric_sum = qa
+            .convert_unit(TonUnit::Metric)
+            .unwrap()
+            .checked_add(qb.convert_unit(TonUnit::Metric).unwrap())
+            .unwrap()
+            .checked_add(qc.convert_unit(TonUnit::Metric).unwrap())
+            .unwrap();
+        prop_assert_eq!(metric_sum, expected_short.convert_unit(TonUnit::Metric).unwrap());
+    }
+
+    #[test]
+    fn prop_any_basis_axis_mismatch_refuses_102(
+        a in 1_i128..=1_000_000,
+        b in 1_i128..=1_000_000,
+        axis in 0_u8..3_u8,
+    ) {
+        let base = basis(MassState::OvenDry);
+        let other_basis = match axis {
+            0 => QtyBasis { unit: TonUnit::Metric, ..base },
+            1 => QtyBasis { state: MassState::AsWeighedWet, ..base },
+            _ => QtyBasis { denominator: TonDenominator::RawFeed, ..base },
+        };
+        let q1 = Qty::with_basis(ratio(a, 1), base);
+        let q2 = Qty::with_basis(ratio(b, 1), other_basis);
+        prop_assert_eq!(q1.checked_add(q2).unwrap_err().code(), "FQUARRY-REF-102");
+        prop_assert_eq!(q1.checked_sub(q2).unwrap_err().code(), "FQUARRY-REF-102");
     }
 }

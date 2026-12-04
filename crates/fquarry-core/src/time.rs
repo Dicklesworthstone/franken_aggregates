@@ -131,12 +131,50 @@ pub struct JournalPosition {
     pub frame: WireDigest,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "TemporalStampInput")]
 pub struct TemporalStamp {
     pub valid: HalfOpenInterval,
     pub observed_at: PosixNanos,
     pub first_available: AvailabilityBound,
     pub recorded_at: JournalPosition,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemporalStampInput {
+    valid: HalfOpenInterval,
+    observed_at: PosixNanos,
+    first_available: AvailabilityBound,
+    recorded_at: JournalPosition,
+}
+
+impl TryFrom<TemporalStampInput> for TemporalStamp {
+    type Error = TimeError;
+
+    fn try_from(input: TemporalStampInput) -> Result<Self, Self::Error> {
+        let stamp = Self {
+            valid: input.valid,
+            observed_at: input.observed_at,
+            first_available: input.first_available,
+            recorded_at: input.recorded_at,
+        };
+        stamp.validate_chronology()?;
+        Ok(stamp)
+    }
+}
+
+impl TemporalStamp {
+    /// Enforce `first_available >= observed_at` whenever availability is witnessed.
+    pub fn validate_chronology(&self) -> Result<(), TimeError> {
+        if let AvailabilityBound::Witnessed { at, .. } = self.first_available
+            && at < self.observed_at
+        {
+            return Err(TimeError::Unverified(
+                "availability precedes the observation",
+            ));
+        }
+        Ok(())
+    }
 }
 /// Caller-supplied membership avoids sequence-only inclusion of a journal fork.
 /// BD-009 must authenticate the head and frames before supplying this projection.
@@ -264,14 +302,17 @@ impl EvidenceCut {
             ));
         }
         let known_at = self.fields.known_at.instant()?;
-        if !stamp.valid.contains(self.fields.valid_at) {
-            return Ok(Eligibility::Excluded(ExclusionReason::OutsideValidInterval));
-        }
+        // Validate stamp availability BEFORE testing `valid.contains(...)` so a
+        // malformed stamp (`first_available < observed_at` or unknown availability)
+        // refuses FQUARRY-REF-205 instead of hiding behind `OutsideValidInterval`.
         let first_available = stamp.first_available.instant()?;
         if first_available < stamp.observed_at {
             return Err(TimeError::Unverified(
                 "availability precedes the observation",
             ));
+        }
+        if !stamp.valid.contains(self.fields.valid_at) {
+            return Ok(Eligibility::Excluded(ExclusionReason::OutsideValidInterval));
         }
         if first_available > known_at {
             return Ok(Eligibility::Excluded(ExclusionReason::NotYetAvailable));
@@ -364,11 +405,11 @@ impl SiteCalendar {
         let mut candidates = Vec::new();
         for period in &self.0.offsets {
             let offset = i128::from(period.offset_seconds) * NANOS_PER_SECOND;
-            let utc = local
-                .0
-                .checked_sub(offset)
-                .map(PosixNanos)
-                .ok_or_else(|| TimeError::Invalid("UTC mapping overflow".into()))?;
+            // If `local - offset` overflows i128, this offset period cannot
+            // contain a valid UTC instant; continue checking remaining periods.
+            let Some(utc) = local.0.checked_sub(offset).map(PosixNanos) else {
+                continue;
+            };
             if period.utc.contains(utc) {
                 candidates.push((utc, period.offset_seconds));
             }
@@ -564,15 +605,73 @@ mod tests {
         let error = cut.eligibility(&unknown, &membership()).unwrap_err();
         assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_205, 8));
         unknown.first_available = witnessed(4);
-        assert!(cut.eligibility(&unknown, &membership()).is_err());
+        let err_backwards = cut.eligibility(&unknown, &membership()).unwrap_err();
+        assert_eq!(
+            (err_backwards.code(), err_backwards.exit_code()),
+            (FQUARRY_REF_205, 8)
+        );
+        // Regression (BD-004 review #4): malformed stamp (`first_available < observed_at`)
+        // MUST still refuse FQUARRY-REF-205 even when `valid_at` is outside `stamp.valid`!
+        let mut outside_and_backwards = unknown.clone();
+        outside_and_backwards.valid = interval(0, 10); // cut.valid_at is 50 (outside [0, 10))
+        let err_outside = cut
+            .eligibility(&outside_and_backwards, &membership())
+            .unwrap_err();
+        assert_eq!(
+            (err_outside.code(), err_outside.exit_code()),
+            (FQUARRY_REF_205, 8)
+        );
+        // Strict JSON deserialization of TemporalStamp also enforces `first_available >= observed_at`.
+        let raw_bad_stamp = serde_json::to_vec(&outside_and_backwards).unwrap();
+        assert!(
+            fquarry_wire::canonical::from_strict_json::<TemporalStamp>(
+                &raw_bad_stamp,
+                DecodeBudget::standard(),
+            )
+            .is_err()
+        );
         let mut unknown_cut = fields();
         unknown_cut.known_at = AvailabilityBound::Unknown;
-        assert!(
-            EvidenceCut::new(unknown_cut)
-                .unwrap()
-                .eligibility(&stamp(), &membership())
-                .is_err()
-        );
+        let err_cut = EvidenceCut::new(unknown_cut)
+            .unwrap()
+            .eligibility(&stamp(), &membership())
+            .unwrap_err();
+        assert_eq!((err_cut.code(), err_cut.exit_code()), (FQUARRY_REF_205, 8));
+    }
+
+    #[test]
+    fn map_local_ignores_overflow_in_unrelated_offset_period() {
+        // Regression (BD-004 review #3): when `local` is near `i128::MIN`, an unrelated
+        // period with a positive offset overflows `local - offset`, yet the second period
+        // with a negative offset holds the unique valid UTC match and MUST succeed!
+        let offset_pos = 3_600_i32;
+        let offset_neg = -3_600_i32;
+        let neg_ns = i128::from(offset_neg) * NANOS_PER_SECOND;
+        let target_local = PosixNanos(i128::MIN + 1_000);
+        let expected_utc = PosixNanos(target_local.0 - neg_ns);
+        let split_utc = expected_utc.0 - 10_000;
+        let cal = SiteCalendar::new(CalendarFields {
+            id: SiteCalendarId::new("synthetic-overflow-cal").unwrap(),
+            zone: "Etc/Synthetic".into(),
+            tz_revision: "synthetic-v1".into(),
+            witness: Some(WitnessRef::new("synthetic-cal-witness").unwrap()),
+            offsets: vec![
+                OffsetPeriod {
+                    utc: interval(i128::MIN, split_utc),
+                    offset_seconds: offset_pos,
+                },
+                OffsetPeriod {
+                    utc: interval(split_utc, split_utc + 100_000),
+                    offset_seconds: offset_neg,
+                },
+            ],
+        })
+        .unwrap();
+        let mapped = cal
+            .map_local(target_local, None)
+            .expect("unrelated period overflow must not abort valid match");
+        assert_eq!(mapped.utc, expected_utc);
+        assert_eq!(mapped.offset_seconds, offset_neg);
     }
     #[test]
     fn incomplete_cut_retains_disposition_and_requires_degraded_exit() {

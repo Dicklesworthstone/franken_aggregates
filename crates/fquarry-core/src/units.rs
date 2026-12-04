@@ -12,7 +12,9 @@ use std::fmt;
 use fquarry_wire::exact::PosixNanos;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SupportId};
+use crate::ids::{
+    CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SieveSeriesId, SupportId,
+};
 use crate::money::{ExactMoney, ExactRatio, MoneyBasis, MoneyError, QtyBasisId, UnitRate};
 use crate::time::HalfOpenInterval;
 
@@ -109,6 +111,209 @@ pub enum RateBasis {
     Elapsed,
     Staffed,
     Running,
+}
+
+/// Physical throughput rate bound to BOTH its `QtyBasis` and its `RateBasis`
+/// (`Elapsed`, `Staffed`, or `Running`, §9.4 / `INV-CORE-1` / `G-BASIS-1`).
+/// Rates on distinct time or mass bases never combine implicitly (`FQUARRY-REF-102`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThroughputRate {
+    tons_per_hour: ExactRatio,
+    qty_basis: QtyBasis,
+    rate_basis: RateBasis,
+}
+
+impl ThroughputRate {
+    pub fn new(
+        tons_per_hour: ExactRatio,
+        qty_basis: Option<QtyBasis>,
+        rate_basis: Option<RateBasis>,
+    ) -> Result<Self, UnitsError> {
+        Ok(Self {
+            tons_per_hour,
+            qty_basis: qty_basis.ok_or(UnitsError::MissingBasis(
+                "throughput rate requires an explicit quantity basis",
+            ))?,
+            rate_basis: rate_basis.ok_or(UnitsError::MissingBasis(
+                "throughput rate requires an explicit rate basis (Elapsed, Staffed, or Running)",
+            ))?,
+        })
+    }
+
+    pub const fn with_bases(
+        tons_per_hour: ExactRatio,
+        qty_basis: QtyBasis,
+        rate_basis: RateBasis,
+    ) -> Self {
+        Self {
+            tons_per_hour,
+            qty_basis,
+            rate_basis,
+        }
+    }
+
+    pub const fn tons_per_hour(self) -> ExactRatio {
+        self.tons_per_hour
+    }
+
+    pub const fn qty_basis(self) -> QtyBasis {
+        self.qty_basis
+    }
+
+    pub const fn rate_basis(self) -> RateBasis {
+        self.rate_basis
+    }
+
+    fn require_same_bases(self, other: Self) -> Result<(), UnitsError> {
+        if self.qty_basis != other.qty_basis || self.rate_basis != other.rate_basis {
+            return Err(UnitsError::IncompatibleBasis(
+                "throughput arithmetic requires identical quantity basis and rate basis",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn checked_add(self, other: Self) -> Result<Self, UnitsError> {
+        self.require_same_bases(other)?;
+        Ok(Self {
+            tons_per_hour: self.tons_per_hour.checked_add(other.tons_per_hour)?,
+            ..self
+        })
+    }
+
+    pub fn checked_sub(self, other: Self) -> Result<Self, UnitsError> {
+        self.require_same_bases(other)?;
+        Ok(Self {
+            tons_per_hour: self.tons_per_hour.checked_sub(other.tons_per_hour)?,
+            ..self
+        })
+    }
+
+    pub fn convert_unit(self, unit: TonUnit) -> Result<Self, UnitsError> {
+        Ok(Self {
+            tons_per_hour: self.qty_basis.unit.convert(self.tons_per_hour, unit)?,
+            qty_basis: QtyBasis {
+                unit,
+                ..self.qty_basis
+            },
+            rate_basis: self.rate_basis,
+        })
+    }
+
+    /// Compute exact mass over `hours` measured on the matching `RateBasis`.
+    pub fn tons_over_hours(
+        self,
+        hours: ExactRatio,
+        hours_basis: RateBasis,
+    ) -> Result<Qty, UnitsError> {
+        if self.rate_basis != hours_basis {
+            return Err(UnitsError::IncompatibleBasis(
+                "hours basis (Elapsed, Staffed, or Running) must match throughput rate basis",
+            ));
+        }
+        if hours.num() < 0 {
+            return Err(UnitsError::IncompatibleBasis(
+                "elapsed, staffed, or running duration cannot be negative",
+            ));
+        }
+        Ok(Qty::with_basis(
+            self.tons_per_hour.checked_mul(hours)?,
+            self.qty_basis,
+        ))
+    }
+}
+
+/// Registered sieve designation carrying its `SieveSeriesId`, positive nominal
+/// aperture in microns, and non-empty label (`ADR-CORE-01`, `INV-CORE-1`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "SieveSpecInput")]
+pub struct SieveSpec {
+    pub series: SieveSeriesId,
+    pub aperture_microns: u32,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SieveSpecInput {
+    series: SieveSeriesId,
+    aperture_microns: u32,
+    label: String,
+}
+
+impl TryFrom<SieveSpecInput> for SieveSpec {
+    type Error = UnitsError;
+
+    fn try_from(input: SieveSpecInput) -> Result<Self, Self::Error> {
+        Self::new(input.series, input.aperture_microns, input.label)
+    }
+}
+
+impl SieveSpec {
+    pub fn new(
+        series: SieveSeriesId,
+        aperture_microns: u32,
+        label: impl Into<String>,
+    ) -> Result<Self, UnitsError> {
+        let label = label.into();
+        if aperture_microns == 0 || label.trim().is_empty() {
+            return Err(UnitsError::MissingBasis(
+                "sieve spec requires a positive aperture in microns and non-empty label",
+            ));
+        }
+        Ok(Self {
+            series,
+            aperture_microns,
+            label,
+        })
+    }
+}
+
+/// Registered, method-bound crosswalk between two `SieveSpec` designations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SieveCrosswalk {
+    pub card: CardId,
+    pub method: MethodEditionId,
+    pub valid: HalfOpenInterval,
+    pub from: SieveSpec,
+    pub to: SieveSpec,
+}
+
+/// Registry of admitted sieve-series crosswalks; any unregistered or expired
+/// crosswalk refuses `FQUARRY-REF-103` (exit 3, `ADR-CORE-01`, `INV-CORE-1`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SieveCrosswalkRegistry {
+    crosswalks: Vec<SieveCrosswalk>,
+}
+
+impl SieveCrosswalkRegistry {
+    pub fn new(crosswalks: Vec<SieveCrosswalk>) -> Self {
+        Self { crosswalks }
+    }
+
+    pub fn lookup(
+        &self,
+        from: &SieveSpec,
+        to: &SieveSpec,
+        method: &MethodEditionId,
+        at: PosixNanos,
+    ) -> Result<Option<&SieveCrosswalk>, UnitsError> {
+        if from == to {
+            return Ok(None);
+        }
+        self.crosswalks
+            .iter()
+            .find(|cw| {
+                &cw.from == from && &cw.to == to && &cw.method == method && cw.valid.contains(at)
+            })
+            .map(Some)
+            .ok_or(UnitsError::UnqualifiedConversion(
+                "unregistered, wrong-method, or expired sieve-series crosswalk",
+            ))
+    }
 }
 
 /// Every mass axis is required. This type cannot encode an unknown denominator or
@@ -369,31 +574,78 @@ impl MoistureFraction {
         if basis == self.basis {
             return Ok(self);
         }
-        let one = ExactRatio::from_integer(1);
+        // Compute p / (q - p) or p / (q + p) directly in u128 so representable
+        // fractions across the full denominator range (including q > i128::MAX)
+        // never spuriously overflow an intermediate `1 - w` or `1 + d` in i128.
+        let p = self.amount.num();
+        let p_abs = p.unsigned_abs();
+        let q = self.amount.den();
         let amount = match self.basis {
             MoistureFractionBasis::WetBasis => {
-                self.amount.checked_div(one.checked_sub(self.amount)?)?
+                // Guaranteed `0 <= p_abs < q`, so `q - p_abs >= 1` fits in u128.
+                ExactRatio::new(p, q - p_abs)?
             }
             MoistureFractionBasis::DryBasis => {
-                self.amount.checked_div(one.checked_add(self.amount)?)?
+                let den = q.checked_add(p_abs).ok_or(MoneyError::Overflow)?;
+                ExactRatio::new(p, den)?
             }
         };
         Self::new(amount, Some(basis))
     }
 
     fn dry_from_wet(self, wet: ExactRatio) -> Result<ExactRatio, UnitsError> {
-        let one = ExactRatio::from_integer(1);
+        if wet.num() == 0 {
+            return Ok(ExactRatio::from_integer(0));
+        }
+        let p_abs = self.amount.num().unsigned_abs();
+        let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => wet.checked_mul(one.checked_sub(self.amount)?)?,
-            MoistureFractionBasis::DryBasis => wet.checked_div(one.checked_add(self.amount)?)?,
+            MoistureFractionBasis::WetBasis => {
+                let dry_num = q - p_abs;
+                if let Ok(dry_num_i) = i128::try_from(dry_num) {
+                    wet.checked_mul(ExactRatio::new(dry_num_i, q)?)?
+                } else {
+                    // Fallback when q - p > i128::MAX: dry = wet - wet * w.
+                    wet.checked_sub(wet.checked_mul(self.amount)?)?
+                }
+            }
+            MoistureFractionBasis::DryBasis => {
+                if let (Ok(q_i), Some(den)) = (i128::try_from(q), q.checked_add(p_abs)) {
+                    wet.checked_mul(ExactRatio::new(q_i, den)?)?
+                } else {
+                    let wet_basis = self.to_basis(MoistureFractionBasis::WetBasis)?;
+                    wet_basis.dry_from_wet(wet)?
+                }
+            }
         })
     }
 
     fn wet_from_dry(self, dry: ExactRatio) -> Result<ExactRatio, UnitsError> {
-        let one = ExactRatio::from_integer(1);
+        if dry.num() == 0 {
+            return Ok(ExactRatio::from_integer(0));
+        }
+        let p_abs = self.amount.num().unsigned_abs();
+        let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => dry.checked_div(one.checked_sub(self.amount)?)?,
-            MoistureFractionBasis::DryBasis => dry.checked_mul(one.checked_add(self.amount)?)?,
+            MoistureFractionBasis::WetBasis => {
+                let dry_den = q - p_abs;
+                if let Ok(q_i) = i128::try_from(q) {
+                    dry.checked_mul(ExactRatio::new(q_i, dry_den)?)?
+                } else {
+                    // Fallback when q > i128::MAX: wet = dry + dry * d.
+                    let dry_basis = self.to_basis(MoistureFractionBasis::DryBasis)?;
+                    dry.checked_add(dry.checked_mul(dry_basis.amount)?)?
+                }
+            }
+            MoistureFractionBasis::DryBasis => {
+                if let Some(wet_num) = q.checked_add(p_abs)
+                    && let Ok(wet_num_i) = i128::try_from(wet_num)
+                {
+                    dry.checked_mul(ExactRatio::new(wet_num_i, q)?)?
+                } else {
+                    dry.checked_add(dry.checked_mul(self.amount)?)?
+                }
+            }
         })
     }
 }
@@ -583,8 +835,22 @@ impl MassBasisPair {
                 "pair requires wet and oven-dry amounts in the same unit and ton denominator",
             ));
         }
+        // Validate signs BEFORE subtraction so `wet=i128::MAX, dry=-1` refuses
+        // `InvalidMoisture` (FQUARRY-REF-102) rather than overflow (FQUARRY-REF-104).
+        if wet.quantity.amount.num() < 0 || dry.quantity.amount.num() < 0 {
+            return Err(UnitsError::InvalidMoisture(
+                "wet, dry, and derived water masses must all be nonnegative",
+            ));
+        }
+        // Match `MoistureFraction`'s physical rule: water/wet mass must be < 1
+        // whenever wet mass is positive (a positive wet load must contain dry solids).
+        if wet.quantity.amount.num() > 0 && dry.quantity.amount.num() == 0 {
+            return Err(UnitsError::InvalidMoisture(
+                "positive wet mass cannot have zero oven-dry solids (water/wet mass must be less than one)",
+            ));
+        }
         let water = wet.quantity.amount.checked_sub(dry.quantity.amount)?;
-        if wet.quantity.amount.num() < 0 || dry.quantity.amount.num() < 0 || water.num() < 0 {
+        if water.num() < 0 {
             return Err(UnitsError::InvalidMoisture(
                 "wet, dry, and derived water masses must all be nonnegative",
             ));

@@ -13,6 +13,7 @@ use fquarry_core::money::{
 use fquarry_core::units::sales::{SaleLine as CountedSale, SalesCohort, SalesTotals};
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_wire::exact::PosixNanos;
+use proptest::prelude::*;
 
 fn ratio(num: i128, den: u128) -> ExactRatio {
     ExactRatio::new(num, den).unwrap()
@@ -471,5 +472,118 @@ fn incompatible_periods_and_freight_cannot_hide_behind_zero_match_coverage() {
         b.variable_cost = reprice(&a.variable_cost);
         let current = SalesCohort::from_lines(&[b]).unwrap();
         assert_eq!(original.compare(&current).unwrap_err().code(), code);
+    }
+}
+
+#[test]
+fn non_cancelling_fractional_cent_splits_prove_exact_summation_before_rounding() {
+    // Regression (BD-004 review audit): three identical 1/3-ton lots at $30.012/st
+    // each have exact revenue 1000.4 cents. Premature per-line rounding gives
+    // 1000 + 1000 + 1000 = 3000 cents, whereas exact cohort summation yields
+    // 3001.2 cents -> 3001 cents on single settlement posting!
+    let b = quantity_basis();
+    let price = UnitRate::new(ratio(30_012, 1_000), money_basis(price_basis()), b.id().unwrap());
+    let cost = UnitRate::new(ratio(20_000, 1_000), money_basis(price_basis()), b.id().unwrap());
+    let whole = SalesCohort::from_lines(&[CountedSale {
+        activity: CountedActivityId::new("whole").unwrap(),
+        comparable_stratum: Some(SalesStratumId::new("stone").unwrap()),
+        quantity: Qty::with_basis(ratio(1, 1), b),
+        price: price.clone(),
+        variable_cost: cost.clone(),
+    }])
+    .unwrap();
+    let thirds: Vec<CountedSale> = (0..3)
+        .map(|i| CountedSale {
+            activity: CountedActivityId::new(&format!("third-{i}")).unwrap(),
+            comparable_stratum: Some(SalesStratumId::new("stone").unwrap()),
+            quantity: Qty::with_basis(ratio(1, 3), b),
+            price: price.clone(),
+            variable_cost: cost.clone(),
+        })
+        .collect();
+    let split = SalesCohort::from_lines(&thirds).unwrap();
+    assert_eq!(split.totals(), whole.totals());
+    assert_eq!(split.totals().revenue.post().unwrap().money.minor_units(), 3_001);
+    // Verify premature per-line rounding would indeed have drifted to 3000 cents.
+    let per_line_sum: i128 = thirds
+        .iter()
+        .map(|s| s.quantity.charge(&s.price).unwrap().post().unwrap().money.minor_units())
+        .sum();
+    assert_eq!(per_line_sum, 3_000);
+    assert_ne!(per_line_sum, split.totals().revenue.post().unwrap().money.minor_units());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn prop_asp_cohort_unit_rescaling_and_permutation_invariance(
+        t1 in 1_i128..=50_000,
+        t2 in 1_i128..=50_000,
+        p1 in 1_i128..=200,
+        p2 in 1_i128..=200,
+        c1 in 1_i128..=200,
+        c2 in 1_i128..=200,
+    ) {
+        let rows = [line(t1, p1, c1), line(t2, p2, c2)];
+        let native = totals(&rows).unwrap();
+        let reversed = totals(&[rows[1].clone(), rows[0].clone()]).unwrap();
+        prop_assert_eq!(&reversed, &native);
+
+        let metric_rows: Vec<_> = rows
+            .iter()
+            .map(|r| SaleLine {
+                quantity: r.quantity.convert_unit(TonUnit::Metric).unwrap(),
+                price: r.quantity.basis().convert_rate_unit(&r.price, TonUnit::Metric).unwrap(),
+                variable_cost: r
+                    .quantity
+                    .basis()
+                    .convert_rate_unit(&r.variable_cost, TonUnit::Metric)
+                    .unwrap(),
+            })
+            .collect();
+        let metric = totals(&metric_rows).unwrap();
+        // Exact ASP rescaling: ASP per t = (ASP per st) / (45359237/50000000).
+        prop_assert_eq!(
+            metric.asp.amount().checked_mul(ratio(45_359_237, 50_000_000)).unwrap(),
+            native.asp.amount()
+        );
+        prop_assert_eq!(metric.revenue, native.revenue);
+        prop_assert_eq!(metric.contribution, native.contribution);
+    }
+
+    #[test]
+    fn prop_exact_lot_splitting_preserves_asp_and_settled_revenue(
+        tons in 1_i128..=10_000,
+        price_cents in 100_i128..=50_000,
+        cost_cents in 100_i128..=50_000,
+        parts in 2_u8..=7_u8,
+    ) {
+        let b = quantity_basis();
+        let price = UnitRate::new(ratio(price_cents, 100), money_basis(price_basis()), b.id().unwrap());
+        let cost = UnitRate::new(ratio(cost_cents, 100), money_basis(price_basis()), b.id().unwrap());
+        let whole = SalesCohort::from_lines(&[CountedSale {
+            activity: CountedActivityId::new("whole").unwrap(),
+            comparable_stratum: None,
+            quantity: Qty::with_basis(ratio(tons, 1), b),
+            price: price.clone(),
+            variable_cost: cost.clone(),
+        }])
+        .unwrap();
+        let split_lines: Vec<CountedSale> = (0..parts)
+            .map(|i| CountedSale {
+                activity: CountedActivityId::new(&format!("part-{i}")).unwrap(),
+                comparable_stratum: None,
+                quantity: Qty::with_basis(ratio(tons, u128::from(parts)), b),
+                price: price.clone(),
+                variable_cost: cost.clone(),
+            })
+            .collect();
+        let split = SalesCohort::from_lines(&split_lines).unwrap();
+        prop_assert_eq!(split.totals(), whole.totals());
+        prop_assert_eq!(
+            split.totals().revenue.post().unwrap(),
+            whole.totals().revenue.post().unwrap()
+        );
     }
 }
