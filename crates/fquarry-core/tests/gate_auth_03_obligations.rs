@@ -750,4 +750,58 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     assert_eq!(out_frz.affected_quantities.water_m3.value(), 1_250);
     assert_eq!(out_frz.affected_quantities.acres_hundredths.value(), 4_500);
     assert_eq!(out_frz.affected_quantities.usd_cents.value(), 25_000_000);
+
+    // 6. Reopening a family that is NOT frozen fails cleanly without bumping revision.
+    let mut not_frozen = KillAuth3State::new(1);
+    let reopen_res = not_frozen.attempt_reopen(
+        PackFamily::WaterAndPonds,
+        &PackReopenProof {
+            newly_proved_applicability: true,
+            qualified_current_source_cut: Some(EvidenceCutId::new("cut:2").unwrap()),
+            full_positive_negative_replay_passed: true,
+            new_pack_revision: 2,
+        },
+    );
+    assert!(matches!(reopen_res, Err(PackError::InvalidPack(_))));
+    assert_eq!(not_frozen.pack_revision, 1);
+
+    // 7. Omitting water_measurement on an EnforceableLimit case MUST fail closed!
+    let adv3 = &adversarial_six_cases()[2];
+    let mut missing_meas = adv3.unaffected_control_request.clone();
+    missing_meas.water_measurement = None;
+    let out_no_meas = evaluate_obligation_pack(&adv3.cases, &missing_meas, &kill).unwrap();
+    assert!(!out_no_meas.released);
+    assert!(out_no_meas
+        .held_reasons
+        .iter()
+        .any(|r| r == "missing_water_monitoring_measurement"));
+
+    // 8. Phase mismatch (Construction receipt vs Operation request without prior_jurisdiction) MUST hold!
+    let mut constr_case = fx.cases[1].clone();
+    constr_case.jurisdiction.phase = LifecyclePhase::Construction;
+    let out_phase = evaluate_obligation_pack(
+        std::slice::from_ref(&constr_case),
+        &fx.unaffected_control_request,
+        &kill,
+    )
+    .unwrap();
+    assert!(!out_phase.released);
+    assert!(out_phase
+        .held_reasons
+        .iter()
+        .any(|r| r == "jurisdiction_phase_mismatch_requires_review"));
+
+    // 9. Verb projections (`obligation list`, `obligation explain`) stay consistent with held reasons.
+    let bond_short_fx = &frozen_eight_held_cases()[3];
+    let list_rows = project_obligation_list(&bond_short_fx.cases, PosixNanos(12_000_000_000));
+    let bond_row = list_rows
+        .iter()
+        .find(|r| r.case_id == bond_short_fx.cases[0].case_id)
+        .unwrap();
+    assert!(bond_row.held_scope, "bond shortfall case must show held_scope=true in obligation list");
+    let explained_pend = project_obligation_explain(&pend_case);
+    assert!(explained_pend
+        .evidence_gaps
+        .iter()
+        .any(|g| g == "lifecycle_Pending"));
 }

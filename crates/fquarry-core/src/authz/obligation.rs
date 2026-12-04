@@ -1270,6 +1270,14 @@ pub fn evaluate_obligation_pack(
             case_reasons.push("instrument_superseded_by_known_at_amendment".into());
         }
 
+        // Jurisdiction phase and activity must match the request (KA-AGG-29(c) / G-OBL-1).
+        if case.jurisdiction.phase != req.phase {
+            case_reasons.push("jurisdiction_phase_mismatch_requires_review".into());
+        }
+        if case.jurisdiction.activity != req.activity {
+            case_reasons.push("jurisdiction_activity_mismatch".into());
+        }
+
         // INV-OBL-1: permittee, operator, footprint, cut, and validity must match; never infer.
         if sc.evidence_cut != req.evidence_cut {
             case_reasons.push("stale_evidence_cut_mismatch".into());
@@ -1344,23 +1352,26 @@ pub fn evaluate_obligation_pack(
         }
 
         // Water limit compatible-basis check (G-OBL-2).
-        if let (Some(limit_key), Some((meas, exp_method, exp_unit))) =
-            (&case.assessment.water_limit, &req.water_measurement)
-        {
-            match check_water_measurement(limit_key, exp_method, exp_unit, meas) {
-                WaterCheckOutcome::WithinLimit => {}
-                WaterCheckOutcome::ExceededLimitHold => {
-                    case_reasons.push("water_limit_exceeded".into());
+        // Enforceable water limits never fail open when a measurement is omitted.
+        if let Some(limit_key) = &case.assessment.water_limit {
+            if let Some((meas, exp_method, exp_unit)) = &req.water_measurement {
+                match check_water_measurement(limit_key, exp_method, exp_unit, meas) {
+                    WaterCheckOutcome::WithinLimit => {}
+                    WaterCheckOutcome::ExceededLimitHold => {
+                        case_reasons.push("water_limit_exceeded".into());
+                    }
+                    WaterCheckOutcome::UnknownBlankDmrHoldWetMove => {
+                        case_reasons.push("blank_dmr_outcome_unknown_hold_wet_move".into());
+                    }
+                    WaterCheckOutcome::IncompatibleBasisHold(why) => {
+                        case_reasons.push(format!("water_incompatible_basis:{why}"));
+                    }
+                    WaterCheckOutcome::DiscretionZeroWeightHold => {
+                        case_reasons.push("water_enforcement_discretion_zero_weight".into());
+                    }
                 }
-                WaterCheckOutcome::UnknownBlankDmrHoldWetMove => {
-                    case_reasons.push("blank_dmr_outcome_unknown_hold_wet_move".into());
-                }
-                WaterCheckOutcome::IncompatibleBasisHold(why) => {
-                    case_reasons.push(format!("water_incompatible_basis:{why}"));
-                }
-                WaterCheckOutcome::DiscretionZeroWeightHold => {
-                    case_reasons.push("water_enforcement_discretion_zero_weight".into());
-                }
+            } else if limit_key.limit_type == LimitType::EnforceableLimit {
+                case_reasons.push("missing_water_monitoring_measurement".into());
             }
         }
 
@@ -1478,13 +1489,19 @@ impl KillAuth3State {
         );
     }
 
-    /// Reopening requires newly proved applicability, a qualified current source cut,
-    /// full positive/negative replay, and a strictly newer pack revision.
+    /// Reopening requires that the pack family is currently frozen, newly proved
+    /// applicability, a qualified current source cut, full positive/negative replay,
+    /// and a strictly newer pack revision.
     pub fn attempt_reopen(
         &mut self,
         family: PackFamily,
         proof: &PackReopenProof,
     ) -> Result<(), PackError> {
+        if !self.frozen_families.contains_key(&family) {
+            return Err(PackError::InvalidPack(format!(
+                "pack family {family:?} is not frozen under KILL-AUTH-3"
+            )));
+        }
         if !proof.newly_proved_applicability
             || proof.qualified_current_source_cut.is_none()
             || !proof.full_positive_negative_replay_passed
@@ -1540,6 +1557,72 @@ pub struct EvidenceRequestDraft {
     pub no_claim_flags: NoClaimFlags,
 }
 
+fn collect_case_gaps(case: &ObligationCase, as_of_known_at: Option<ObservationTime>) -> Vec<String> {
+    let mut gaps = Vec::new();
+    if case.assessment.evidence.is_empty() {
+        gaps.push("missing_supporting_evidence".into());
+    }
+    if case.required_bond_cents.value() > case.surety_bond_cents.value() {
+        gaps.push("financial_assurance_shortfall".into());
+    }
+    if case.jurisdiction.boundary_evidence.is_empty() {
+        gaps.push("missing_jurisdiction_boundary_evidence".into());
+    }
+    if matches!(
+        case.assessment.enforcement,
+        EnforcementState::ActiveHold | EnforcementState::Disputed
+    ) {
+        gaps.push(format!("enforcement_{:?}", case.assessment.enforcement));
+    }
+    if matches!(
+        case.assessment.applicability,
+        ApplicabilityState::Disputed | ApplicabilityState::Unknown
+    ) {
+        gaps.push(format!("applicability_{:?}", case.assessment.applicability));
+    }
+    if !matches!(
+        case.assessment.instrument_state,
+        InstrumentState::Effective | InstrumentState::AdministrativelyContinued
+    ) {
+        gaps.push(format!(
+            "inactive_instrument_{:?}",
+            case.assessment.instrument_state
+        ));
+    }
+    if case.assessment.applicability == ApplicabilityState::Applicable
+        && !matches!(
+            (case.assessment.coverage, case.assessment.instrument_state),
+            (CoverageState::Authorized, InstrumentState::Effective)
+                | (
+                    CoverageState::Continued,
+                    InstrumentState::AdministrativelyContinued
+                )
+        )
+    {
+        gaps.push("missing_or_unknown_coverage".into());
+    }
+    if !matches!(
+        case.assessment.lifecycle,
+        ObligationLifecycleState::Attested | ObligationLifecycleState::Closed
+    ) {
+        gaps.push(format!("lifecycle_{:?}", case.assessment.lifecycle));
+    }
+    let superseded = case.history.iter().any(|h| {
+        let visible = match as_of_known_at {
+            Some(cut) => h.first_available.instant().is_ok_and(|t| t.0 <= cut.0),
+            None => true,
+        };
+        visible
+            && h.superseding_revision
+                .as_ref()
+                .is_some_and(|sup| sup != &case.assessment.scope.instrument)
+    });
+    if superseded {
+        gaps.push("instrument_superseded".into());
+    }
+    gaps
+}
+
 pub fn project_obligation_list(
     cases: &[ObligationCase],
     as_of_known_at: ObservationTime,
@@ -1553,24 +1636,22 @@ pub fn project_obligation_list(
                     .is_ok_and(|t| t.0 <= as_of_known_at.0)
             })
         })
-        .map(|c| ObligationListRow {
-            case_id: c.case_id.clone(),
-            site: c.assessment.scope.site.clone(),
-            activity: c.assessment.scope.activity,
-            lifecycle: c.assessment.lifecycle,
-            due: c.assessment.due,
-            jurisdiction_packs: c.jurisdiction.packs.clone(),
-            evidence_class: if c.assessment.evidence.is_empty() {
-                "MissingEvidence".into()
-            } else {
-                "SyntheticFixtureRecorded".into()
-            },
-            held_scope: matches!(
-                c.assessment.lifecycle,
-                ObligationLifecycleState::Hold
-                    | ObligationLifecycleState::Contested
-                    | ObligationLifecycleState::Superseded
-            ) || c.assessment.enforcement == EnforcementState::ActiveHold,
+        .map(|c| {
+            let gaps = collect_case_gaps(c, Some(as_of_known_at));
+            ObligationListRow {
+                case_id: c.case_id.clone(),
+                site: c.assessment.scope.site.clone(),
+                activity: c.assessment.scope.activity,
+                lifecycle: c.assessment.lifecycle,
+                due: c.assessment.due,
+                jurisdiction_packs: c.jurisdiction.packs.clone(),
+                evidence_class: if c.assessment.evidence.is_empty() {
+                    "MissingEvidence".into()
+                } else {
+                    "SyntheticFixtureRecorded".into()
+                },
+                held_scope: !gaps.is_empty(),
+            }
         })
         .collect()
 }
@@ -1584,16 +1665,7 @@ pub fn project_obligation_explain(case: &ObligationCase) -> ObligationExplainVie
             lineage.push(sup.clone());
         }
     }
-    let mut gaps = Vec::new();
-    if case.assessment.evidence.is_empty() {
-        gaps.push("missing_supporting_evidence".into());
-    }
-    if case.required_bond_cents.value() > case.surety_bond_cents.value() {
-        gaps.push("financial_assurance_shortfall".into());
-    }
-    if case.jurisdiction.boundary_evidence.is_empty() {
-        gaps.push("missing_jurisdiction_boundary_evidence".into());
-    }
+    let gaps = collect_case_gaps(case, None);
     ObligationExplainView {
         case_id: case.case_id.clone(),
         instrument_revision: case.assessment.scope.instrument.clone(),
@@ -2041,7 +2113,7 @@ pub fn adversarial_six_cases() -> Vec<PairedObligationFixture> {
     );
     let mut key_storm = key_proc.clone();
     key_storm.water_scope = WaterScopeKind::Stormwater;
-    a3_storm.assessment.water_limit = Some(key_storm);
+    a3_storm.assessment.water_limit = Some(key_storm.clone());
     let mut a3_aff = base_request("site:north-quarry", ActivityKind::WetWashAndDischarge);
     a3_aff.water_scope = Some(WaterScopeKind::ProcessEffluent);
     a3_aff.water_measurement = Some((
@@ -2059,7 +2131,21 @@ pub fn adversarial_six_cases() -> Vec<PairedObligationFixture> {
         "mg/L".into(),
     ));
     let mut a3_ctrl = base_request("site:north-quarry", ActivityKind::WetWashAndDischarge);
-    a3_ctrl.water_scope = Some(WaterScopeKind::Stormwater); // stormwater scope stays clear!
+    a3_ctrl.water_scope = Some(WaterScopeKind::Stormwater); // compliant stormwater measurement stays clear!
+    a3_ctrl.water_measurement = Some((
+        WaterMeasurement {
+            key: key_storm,
+            method_id: "EPA-160.2".into(),
+            unit_id: "mg/L".into(),
+            value_scaled: Some(ExactI128(22)),
+            limit_scaled: ExactI128(45),
+            qualifier: None,
+            censored_below_detection: false,
+            enforcement: EnforcementState::NoActiveHold,
+        },
+        "EPA-160.2".into(),
+        "mg/L".into(),
+    ));
 
     // Adv 4: portable crusher relocation (prior site pack cannot be inherited without review)
     let a4 = base_case(

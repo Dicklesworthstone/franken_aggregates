@@ -71,6 +71,7 @@ pub struct ReplayedReleaseReceipt {
     pub disposition: FrameDisposition,
     pub outcome: Option<PackEvaluationOutcome>,
     pub refusal_code: Option<String>,
+    pub refusal_reason: Option<String>,
     pub exit_code: u8,
 }
 
@@ -324,16 +325,28 @@ impl ObligationStoreState {
                                 disposition: disp,
                                 outcome: Some(outcome),
                                 refusal_code: ref_code,
+                                refusal_reason: None,
                                 exit_code: ec,
                             });
                         }
                         Err(err) => {
+                            let reason_msg = match &err {
+                                PackError::WorldEffectDenied(m)
+                                | PackError::SourceCutUnavailable(m)
+                                | PackError::LegalConstraintPricedAway(m)
+                                | PackError::InvalidPack(m) => m.clone(),
+                                PackError::ObligationEvidenceRequired { reason, .. } => {
+                                    reason.clone()
+                                }
+                                PackError::Overflow(m) => (*m).to_owned(),
+                            };
                             state.release_receipts.push(ReplayedReleaseReceipt {
                                 sequence: entry.frame().sequence,
                                 occurrence: entry.request().identity().occurrence.clone(),
                                 disposition: disp,
                                 outcome: None,
                                 refusal_code: Some(err.code().into()),
+                                refusal_reason: Some(reason_msg),
                                 exit_code: err.exit_code(),
                             });
                         }
@@ -539,21 +552,24 @@ pub fn commit_obligation_release(
                 {
                     let prior = match rcpt.outcome {
                         Some(out) => Ok(out),
-                        None => match rcpt.refusal_code.as_deref() {
-                            Some("FQUARRY-REF-301") => Err(PackError::WorldEffectDenied(
-                                "replayed world scope denial".into(),
-                            )),
-                            Some("FQUARRY-REF-309") => Err(PackError::SourceCutUnavailable(
-                                "replayed source cut unavailable".into(),
-                            )),
-                            Some("FQUARRY-REF-454") => Err(PackError::LegalConstraintPricedAway(
-                                "replayed legal constraint priced away".into(),
-                            )),
-                            _ => Err(PackError::ObligationEvidenceRequired {
-                                case: None,
-                                reason: "replayed obligation hold".into(),
-                            }),
-                        },
+                        None => {
+                            let msg = rcpt
+                                .refusal_reason
+                                .unwrap_or_else(|| "replayed obligation refusal".into());
+                            match rcpt.refusal_code.as_deref() {
+                                Some("FQUARRY-REF-301") => Err(PackError::WorldEffectDenied(msg)),
+                                Some("FQUARRY-REF-309") => {
+                                    Err(PackError::SourceCutUnavailable(msg))
+                                }
+                                Some("FQUARRY-REF-454") => {
+                                    Err(PackError::LegalConstraintPricedAway(msg))
+                                }
+                                _ => Err(PackError::ObligationEvidenceRequired {
+                                    case: None,
+                                    reason: msg,
+                                }),
+                            }
+                        }
                     };
                     *captured.borrow_mut() = Some(prior);
                 }
