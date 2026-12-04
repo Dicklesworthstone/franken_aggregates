@@ -105,19 +105,36 @@ fn bd056_package_completeness_digest_honesty_and_zero_pii() {
     assert!(review.contains("Review Status:** `Pending`"));
     assert!(review.contains("[PENDING HUMAN ENTRY]"));
 
-    // Negative control: personal email & phone patterns are caught by hygiene checker.
-    assert_eq!(
-        verify_no_personal_data_markers("bad.md", "contact jane.doe@operator.example")
-            .unwrap_err()
-            .code,
-        FQUARRY_REF_265
-    );
-    assert_eq!(
-        verify_no_personal_data_markers("bad.md", "call 555-867-5309.")
-            .unwrap_err()
-            .code,
-        FQUARRY_REF_265
-    );
+    // Negative control: personal email, dashed/dotted/parenthesized/piped/tel phone,
+    // and SSN patterns are all caught by the zero-PII hygiene checker.
+    for leaked in [
+        "contact jane.doe@operator.example",
+        "[mail](mailto:jane.doe@operator.example)",
+        "call 555-867-5309.",
+        "|555-867-5309|",
+        "tel:555-867-5309",
+        "phone=555.867.5309",
+        "call (555) 867-5309 now",
+        "ssn=123-45-6789",
+    ] {
+        let err = verify_no_personal_data_markers("bad.md", leaked).unwrap_err();
+        assert_eq!(
+            (err.code.as_str(), err.exit_code),
+            (FQUARRY_REF_265, 7),
+            "must refuse leaked PII marker `{leaked}`"
+        );
+    }
+
+    // Schema self-consistency invariant: every declared join key must be a required column.
+    for schema in &PARTNER_EXPORT_SCHEMAS {
+        for &jk in schema.join_keys {
+            assert!(
+                schema.required_columns.contains(&jk),
+                "schema `{}` join key `{jk}` missing from required_columns",
+                schema.family
+            );
+        }
+    }
 }
 
 #[test]

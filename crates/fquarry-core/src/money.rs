@@ -274,6 +274,49 @@ impl ExactRatio {
         Self::from_magnitude(magnitude, (self.num() < 0) ^ (rhs.num() < 0), den)
     }
 
+    /// Multiply `self` by a nonnegative, already-coprime rational `num / den`
+    /// where `num` or `den` may exceed `i128::MAX` or `u128::MAX` (e.g. `q + p`
+    /// in moisture basis conversions). Cross-cancels in `U256` before checking
+    /// `i128`/`u128` output limits so representable products never overflow.
+    pub(crate) fn checked_mul_coprime_u128_sum(
+        self,
+        num_hi: u128,
+        num_lo: u128,
+        den_hi: u128,
+        den_lo: u128,
+    ) -> Result<Self, MoneyError> {
+        let num = U256 {
+            hi: num_hi,
+            lo: num_lo,
+        };
+        let den = U256 {
+            hi: den_hi,
+            lo: den_lo,
+        };
+        if den.is_zero() {
+            return Err(MoneyError::ZeroDenominator);
+        }
+        if num.is_zero() || self.num() == 0 {
+            return Ok(Self::from_integer(0));
+        }
+        let left = self.num().unsigned_abs();
+        let cross_left = den.gcd_with_u128(left);
+        let cross_right = num.gcd_with_u128(self.den());
+        let (r_num256, r_num_rem) = num.div_rem_u128(cross_right);
+        let (r_den256, r_den_rem) = den.div_rem_u128(cross_left);
+        debug_assert_eq!(r_num_rem, 0);
+        debug_assert_eq!(r_den_rem, 0);
+        let r_num = r_num256.to_u128().ok_or(MoneyError::Overflow)?;
+        let r_den = r_den256.to_u128().ok_or(MoneyError::Overflow)?;
+        let magnitude = (left / cross_left)
+            .checked_mul(r_num)
+            .ok_or(MoneyError::Overflow)?;
+        let out_den = (self.den() / cross_right)
+            .checked_mul(r_den)
+            .ok_or(MoneyError::Overflow)?;
+        Self::from_magnitude(magnitude, self.num() < 0, out_den)
+    }
+
     pub fn checked_div(self, rhs: Self) -> Result<Self, MoneyError> {
         if rhs.num() == 0 {
             return Err(MoneyError::ZeroDenominator);

@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::CasError;
 use crate::cell::{Cell, CellError, CellWriter, CommittedAppend};
 use crate::effect::{EffectRequest, FrameDisposition, StoredDisposition};
+use crate::fault::BoundaryFaultHook;
 use crate::journal::VerifiedJournal;
 use crate::reservation::{
     ReservationCommand, ReservationConfig, ReservationError, ReservationLimits,
@@ -466,7 +467,35 @@ where
             |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
-        before_publish,
+        (before_publish, None),
+    )
+}
+
+/// Authorized reservation commit with a [`BoundaryFaultHook`] threaded through
+/// the cell's real publication barriers (`GATE-AUTH-01` crash/recovery drills).
+pub fn commit_authorized_reservation_with_fault_hook<R>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    fault: &BoundaryFaultHook,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<AuthoritySnapshot, CellError>,
+{
+    commit_with_evidence(
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        (
+            |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
+            |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
+        ),
+        (|| Ok(()), Some(fault)),
     )
 }
 
@@ -557,7 +586,7 @@ where
                 Ok(())
             },
         ),
-        before_publish,
+        (before_publish, None),
     )
 }
 
@@ -568,7 +597,7 @@ fn commit_with_evidence<R, E, G, P>(
     limits: ReservationLimits,
     budget: DecodeBudget,
     checks: (R, G),
-    before_publish: P,
+    publish: (P, Option<&BoundaryFaultHook>),
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<(AuthoritySnapshot, E), CellError>,
@@ -576,55 +605,62 @@ where
     P: FnOnce() -> Result<(), CellError>,
 {
     let (resolve, guard) = checks;
+    let (before_publish, fault) = publish;
     let decoded = decode_request(config, request, budget)?;
     let snapshot = RefCell::new(None);
-    writer.commit_scoped_with_checkpoint(
-        request,
-        |journal, _| {
-            let (current, evidence) = resolve(journal)?;
-            let query = receipt_query(&decoded, &current)?;
-            authorize_receipt(&current.charter, &current.path, &query, &current.current)?;
-            check_receipt_scope(config, journal, budget)?;
-            snapshot.replace(Some((current, evidence)));
-            Ok(())
-        },
-        |journal, _| {
-            let (current, evidence) = snapshot
-                .borrow_mut()
-                .take()
-                .ok_or(CasError::Integrity("current authority snapshot is missing"))?;
-            if current.charter != decoded.command.charter || current.path != decoded.command.path {
-                return Err(AuthorityError::MandateUnavailable(
-                    "prepared grants differ from the current authenticated grants",
-                )
-                .into());
-            }
-            guard(&decoded.intent, &current, evidence)?;
-            let state = replay_authorized_reservations(config, journal, limits, budget)?;
-            let mut usage = state.usage_for(config, &decoded)?;
-            let mut resources = state.resources;
-            let resource_disposition = match resources.apply_new(&decoded.resource, budget) {
-                Ok(disposition) => Some(disposition),
-                Err(error) if error.is_resource_unavailable() => None,
-                Err(error) => return Err(resource_error(error)),
-            };
-            if resource_disposition.is_some() {
-                credit_release(&decoded, &mut usage)?;
-            }
-            match authorize(
-                &current.charter,
-                &current.path,
-                &decoded.intent,
-                &current.current,
-                &usage,
-            ) {
-                Ok(_) => Ok(resource_disposition.unwrap_or(FrameDisposition::Refused)),
-                Err(AuthorityError::SharedResourceUnavailable) => Ok(FrameDisposition::Refused),
-                Err(error) => Err(error.into()),
-            }
-        },
-        before_publish,
-    )
+    let receipt_guard = |journal: &VerifiedJournal, _: &EffectRequest| {
+        let (current, evidence) = resolve(journal)?;
+        let query = receipt_query(&decoded, &current)?;
+        authorize_receipt(&current.charter, &current.path, &query, &current.current)?;
+        check_receipt_scope(config, journal, budget)?;
+        snapshot.replace(Some((current, evidence)));
+        Ok(())
+    };
+    let admit = |journal: &VerifiedJournal, _: &EffectRequest| {
+        let (current, evidence) = snapshot
+            .borrow_mut()
+            .take()
+            .ok_or(CasError::Integrity("current authority snapshot is missing"))?;
+        if current.charter != decoded.command.charter || current.path != decoded.command.path {
+            return Err(AuthorityError::MandateUnavailable(
+                "prepared grants differ from the current authenticated grants",
+            )
+            .into());
+        }
+        guard(&decoded.intent, &current, evidence)?;
+        let state = replay_authorized_reservations(config, journal, limits, budget)?;
+        let mut usage = state.usage_for(config, &decoded)?;
+        let mut resources = state.resources;
+        let resource_disposition = match resources.apply_new(&decoded.resource, budget) {
+            Ok(disposition) => Some(disposition),
+            Err(error) if error.is_resource_unavailable() => None,
+            Err(error) => return Err(resource_error(error)),
+        };
+        if resource_disposition.is_some() {
+            credit_release(&decoded, &mut usage)?;
+        }
+        match authorize(
+            &current.charter,
+            &current.path,
+            &decoded.intent,
+            &current.current,
+            &usage,
+        ) {
+            Ok(_) => Ok(resource_disposition.unwrap_or(FrameDisposition::Refused)),
+            Err(AuthorityError::SharedResourceUnavailable) => Ok(FrameDisposition::Refused),
+            Err(error) => Err(error.into()),
+        }
+    };
+    match fault {
+        Some(hook) => writer.commit_scoped_with_checkpoint_and_fault(
+            request,
+            receipt_guard,
+            admit,
+            before_publish,
+            hook,
+        ),
+        None => writer.commit_scoped_with_checkpoint(request, receipt_guard, admit, before_publish),
+    }
 }
 
 /// Query the original occurrence under current visibility. Neither missing and

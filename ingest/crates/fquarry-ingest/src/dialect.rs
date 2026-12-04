@@ -704,22 +704,70 @@ pub mod partner {
         })
     }
 
-    /// Reject any email-like token (`user@domain.tld`), 10-digit dashed phone pattern
-    /// (`NNN-NNN-NNNN`), or SSN pattern (`NNN-NN-NNNN`) in `docs/partner/` files (`AGENTS.md`).
+    /// Reject any email-like token (`user@domain.tld`), 10-digit US phone pattern
+    /// (`NNN-NNN-NNNN`, `NNN.NNN.NNNN`, or `(NNN) NNN-NNNN`), or SSN pattern
+    /// (`NNN-NN-NNNN`) in `docs/partner/` files (`AGENTS.md`).
     pub fn verify_no_personal_data_markers(
         rel_path: &str,
         content: &str,
     ) -> Result<(), IngestError> {
         for (line_no, line) in content.lines().enumerate() {
+            // Check parenthesized phone forms `(NNN) NNN-NNNN` / `(NNN)NNN-NNNN`
+            // before token splitting strips parentheses.
+            let line_bytes = line.as_bytes();
+            for i in 0..line_bytes.len() {
+                if line_bytes[i] == b'('
+                    && i + 5 <= line_bytes.len()
+                    && line_bytes[i + 4] == b')'
+                    && line_bytes[i + 1..i + 4].iter().all(u8::is_ascii_digit)
+                {
+                    let mut j = i + 5;
+                    while j < line_bytes.len()
+                        && matches!(line_bytes[j], b' ' | b'-' | b'.')
+                    {
+                        j += 1;
+                    }
+                    if j + 8 <= line_bytes.len()
+                        && line_bytes[j..j + 3].iter().all(u8::is_ascii_digit)
+                        && matches!(line_bytes[j + 3], b'-' | b'.')
+                        && line_bytes[j + 4..j + 8].iter().all(u8::is_ascii_digit)
+                    {
+                        return Err(IngestError::new(
+                            FQUARRY_REF_265,
+                            7,
+                            "G-DATA-CONF",
+                            "personal_identifier_in_partner_package",
+                            format!(
+                                "detected parenthesized phone pattern in `{rel_path}` line {} (no personal data permitted in repo)",
+                                line_no + 1
+                            ),
+                            "fquarry data quarantine --check-pii",
+                        ));
+                    }
+                }
+            }
+
             for raw_token in line.split(|c: char| {
                 c.is_whitespace()
-                    || matches!(c, ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>')
+                    || matches!(
+                        c,
+                        ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | '|' | '=' | '/'
+                    )
             }) {
-                let token =
-                    raw_token.trim_matches(|c| matches!(c, '.' | ':' | '!' | '?' | '`'));
+                let trimmed =
+                    raw_token.trim_matches(|c| matches!(c, '.' | ':' | '!' | '?' | '`' | '+'));
+                let token = trimmed
+                    .strip_prefix("mailto:")
+                    .or_else(|| trimmed.strip_prefix("MAILTO:"))
+                    .or_else(|| trimmed.strip_prefix("tel:"))
+                    .or_else(|| trimmed.strip_prefix("TEL:"))
+                    .unwrap_or(trimmed)
+                    .trim_start_matches('+');
                 if let Some((local, domain)) = token.split_once('@')
                     && !local.is_empty()
                     && domain.contains('.')
+                    && !domain.starts_with('.')
+                    && !domain.ends_with('.')
                 {
                     return Err(IngestError::new(
                         FQUARRY_REF_265,
@@ -735,8 +783,8 @@ pub mod partner {
                 }
                 let bytes = token.as_bytes();
                 let is_phone = bytes.len() == 12
-                    && bytes[3] == b'-'
-                    && bytes[7] == b'-'
+                    && ((bytes[3] == b'-' && bytes[7] == b'-')
+                        || (bytes[3] == b'.' && bytes[7] == b'.'))
                     && bytes[..3].iter().all(u8::is_ascii_digit)
                     && bytes[4..7].iter().all(u8::is_ascii_digit)
                     && bytes[8..12].iter().all(u8::is_ascii_digit);

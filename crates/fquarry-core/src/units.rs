@@ -257,9 +257,13 @@ impl SieveSpec {
         label: impl Into<String>,
     ) -> Result<Self, UnitsError> {
         let label = label.into();
-        if aperture_microns == 0 || label.trim().is_empty() {
+        if aperture_microns == 0
+            || label.is_empty()
+            || label.trim() != label
+            || label.chars().any(char::is_control)
+        {
             return Err(UnitsError::MissingBasis(
-                "sieve spec requires a positive aperture in microns and non-empty label",
+                "sieve spec requires a positive aperture in microns and canonical non-empty label",
             ));
         }
         Ok(Self {
@@ -304,15 +308,18 @@ impl SieveCrosswalkRegistry {
         if from == to {
             return Ok(None);
         }
-        self.crosswalks
-            .iter()
-            .find(|cw| {
-                &cw.from == from && &cw.to == to && &cw.method == method && cw.valid.contains(at)
-            })
-            .map(Some)
-            .ok_or(UnitsError::UnqualifiedConversion(
-                "unregistered, wrong-method, or expired sieve-series crosswalk",
-            ))
+        let mut matches = self.crosswalks.iter().filter(|cw| {
+            &cw.from == from && &cw.to == to && &cw.method == method && cw.valid.contains(at)
+        });
+        let first = matches.next().ok_or(UnitsError::UnqualifiedConversion(
+            "unregistered, wrong-method, or expired sieve-series crosswalk",
+        ))?;
+        if matches.next().is_some() {
+            return Err(UnitsError::UnqualifiedConversion(
+                "ambiguous overlapping sieve-series crosswalks active at the same instant",
+            ));
+        }
+        Ok(Some(first))
     }
 }
 
@@ -594,57 +601,25 @@ impl MoistureFraction {
     }
 
     fn dry_from_wet(self, wet: ExactRatio) -> Result<ExactRatio, UnitsError> {
-        if wet.num() == 0 {
-            return Ok(ExactRatio::from_integer(0));
-        }
         let p_abs = self.amount.num().unsigned_abs();
         let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => {
-                let dry_num = q - p_abs;
-                if let Ok(dry_num_i) = i128::try_from(dry_num) {
-                    wet.checked_mul(ExactRatio::new(dry_num_i, q)?)?
-                } else {
-                    // Fallback when q - p > i128::MAX: dry = wet - wet * w.
-                    wet.checked_sub(wet.checked_mul(self.amount)?)?
-                }
-            }
+            MoistureFractionBasis::WetBasis => wet.checked_mul_coprime_u128_sum(0, q - p_abs, 0, q)?,
             MoistureFractionBasis::DryBasis => {
-                if let (Ok(q_i), Some(den)) = (i128::try_from(q), q.checked_add(p_abs)) {
-                    wet.checked_mul(ExactRatio::new(q_i, den)?)?
-                } else {
-                    let wet_basis = self.to_basis(MoistureFractionBasis::WetBasis)?;
-                    wet_basis.dry_from_wet(wet)?
-                }
+                let (den_lo, carry) = q.overflowing_add(p_abs);
+                wet.checked_mul_coprime_u128_sum(0, q, u128::from(carry), den_lo)?
             }
         })
     }
 
     fn wet_from_dry(self, dry: ExactRatio) -> Result<ExactRatio, UnitsError> {
-        if dry.num() == 0 {
-            return Ok(ExactRatio::from_integer(0));
-        }
         let p_abs = self.amount.num().unsigned_abs();
         let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => {
-                let dry_den = q - p_abs;
-                if let Ok(q_i) = i128::try_from(q) {
-                    dry.checked_mul(ExactRatio::new(q_i, dry_den)?)?
-                } else {
-                    // Fallback when q > i128::MAX: wet = dry + dry * d.
-                    let dry_basis = self.to_basis(MoistureFractionBasis::DryBasis)?;
-                    dry.checked_add(dry.checked_mul(dry_basis.amount)?)?
-                }
-            }
+            MoistureFractionBasis::WetBasis => dry.checked_mul_coprime_u128_sum(0, q, 0, q - p_abs)?,
             MoistureFractionBasis::DryBasis => {
-                if let Some(wet_num) = q.checked_add(p_abs)
-                    && let Ok(wet_num_i) = i128::try_from(wet_num)
-                {
-                    dry.checked_mul(ExactRatio::new(wet_num_i, q)?)?
-                } else {
-                    dry.checked_add(dry.checked_mul(self.amount)?)?
-                }
+                let (num_lo, carry) = q.overflowing_add(p_abs);
+                dry.checked_mul_coprime_u128_sum(u128::from(carry), num_lo, 0, q)?
             }
         })
     }

@@ -396,28 +396,23 @@ fn field_name_parity_matches_bootstrap_smoke_logs_and_rejects_renamed_field() {
 
 #[test]
 fn checker_cli_exits_0_on_valid_log_and_8_on_each_defect() {
+    let repo = repo_root();
     let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    fs::create_dir_all(target_tmp).expect("create CARGO_TARGET_TMPDIR");
-    let dir = tempfile::tempdir_in(target_tmp).expect("tempdir in CARGO_TARGET_TMPDIR");
+    let temp_base = if target_tmp.starts_with(&repo) {
+        std::env::temp_dir()
+    } else {
+        fs::create_dir_all(target_tmp).expect("create CARGO_TARGET_TMPDIR");
+        target_tmp.to_path_buf()
+    };
+    let dir = tempfile::tempdir_in(&temp_base).expect("tempdir outside repo_root()");
     assert!(
-        !dir.path().starts_with(repo_root()),
+        !dir.path().starts_with(&repo),
         "tempdir must stay outside repo_root()"
     );
 
     let root = load_fixture_root();
     let roster_path = dir.path().join("roster.json");
     fs::write(&roster_path, root["roster_jcs"].as_str().unwrap()).unwrap();
-
-    // Locate compiled `bd017_steplog_cli` example binary if already present alongside test binary,
-    // or skip subprocess check only if example binary was not built in this test invocation.
-    let current_exe = std::env::current_exe().expect("current test exe");
-    let deps_dir = current_exe.parent().expect("deps dir");
-    let profile_dir = deps_dir.parent().expect("profile dir");
-    let cli_bin = profile_dir.join("examples").join(if cfg!(windows) {
-        "bd017_steplog_cli.exe"
-    } else {
-        "bd017_steplog_cli"
-    });
 
     // Always test canonical LogDefect serialization & exit code 8 in-process too.
     let sample_defect = LogDefect::new(LogDefectKind::Gap, 2, "missing seq 2");
@@ -426,9 +421,52 @@ fn checker_cli_exits_0_on_valid_log_and_8_on_each_defect() {
     assert_eq!(defect_rt, sample_defect);
     assert_eq!(defect_rt.exit_code, 8);
 
-    if !cli_bin.exists() {
-        return;
-    }
+    // Locate compiled `bd017_steplog_cli` example binary alongside the test binary;
+    // if plain `cargo test` did not build examples, compile it into an isolated
+    // target dir (avoiding any lock contention on the outer CARGO_TARGET_DIR).
+    // Never silently skip the 8 CLI subprocess checks (BD-017 review closure).
+    let bin_name = if cfg!(windows) {
+        "bd017_steplog_cli.exe"
+    } else {
+        "bd017_steplog_cli"
+    };
+    let current_exe = std::env::current_exe().expect("current test exe");
+    let deps_dir = current_exe.parent().expect("deps dir");
+    let profile_dir = deps_dir.parent().expect("profile dir");
+    let prebuilt_bin = profile_dir.join("examples").join(bin_name);
+    let cli_bin = if prebuilt_bin.is_file() {
+        prebuilt_bin
+    } else {
+        let isolated_target = dir.path().join("example-target");
+        let build_out = Command::new(env!("CARGO"))
+            .current_dir(&repo)
+            .env("CARGO_TARGET_DIR", &isolated_target)
+            .env_remove("CARGO_BUILD_TARGET")
+            .args([
+                "build",
+                "--offline",
+                "--locked",
+                "-p",
+                "fquarry-wire",
+                "--example",
+                "bd017_steplog_cli",
+            ])
+            .output()
+            .expect("invoke cargo to build bd017_steplog_cli example");
+        assert!(
+            build_out.status.success(),
+            "building bd017_steplog_cli failed (exit {:?}):\nstdout: {}\nstderr: {}",
+            build_out.status.code(),
+            String::from_utf8_lossy(&build_out.stdout),
+            String::from_utf8_lossy(&build_out.stderr),
+        );
+        isolated_target.join("debug").join("examples").join(bin_name)
+    };
+    assert!(
+        cli_bin.is_file(),
+        "bd017_steplog_cli binary missing at {}",
+        cli_bin.display()
+    );
 
     let valid_log_path = dir.path().join("valid.jsonl");
     let valid_lines: Vec<&str> = root["valid_record_jcs_lines"]

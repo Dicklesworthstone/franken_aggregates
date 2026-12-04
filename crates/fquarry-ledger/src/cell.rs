@@ -54,6 +54,7 @@ pub const FQUARRY_REF_532: &str = "FQUARRY-REF-532";
 const CONTEXT_SCHEMA: &str = "fquarry.cell-context.v1";
 const HEAD_SCHEMA: &str = "fquarry.cell-head.v1";
 const FENCE_SCHEMA: &str = "fquarry.cell-fence.v1";
+const FENCE_RECOVERY_SCHEMA: &str = "fquarry.cell-fence-recovery.v1";
 const RECOVERY_SCHEMA: &str = "fquarry.cell-recovery.v1";
 const CONTROL_BUDGET: DecodeBudget = DecodeBudget::new(65_536, 65_536, 8, 64);
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -163,6 +164,43 @@ impl FenceDisk {
         }
         u64::try_from(self.epoch.value())
             .map_err(|_| CasError::Integrity("cell writer epoch exceeds u64"))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FenceRecoveryDisk {
+    schema: String,
+    old_epoch: ExactU128,
+    candidate_epoch: ExactU128,
+}
+
+impl FenceRecoveryDisk {
+    fn new(old_epoch: u64, candidate_epoch: u64) -> Self {
+        Self {
+            schema: FENCE_RECOVERY_SCHEMA.into(),
+            old_epoch: ExactU128(u128::from(old_epoch)),
+            candidate_epoch: ExactU128(u128::from(candidate_epoch)),
+        }
+    }
+
+    fn validate(&self) -> Result<(u64, u64), CasError> {
+        if self.schema != FENCE_RECOVERY_SCHEMA {
+            return Err(CasError::Integrity(
+                "unsupported cell fence recovery schema",
+            ));
+        }
+        let old = u64::try_from(self.old_epoch.value())
+            .map_err(|_| CasError::Integrity("fence recovery old epoch exceeds u64"))?;
+        let candidate = u64::try_from(self.candidate_epoch.value())
+            .map_err(|_| CasError::Integrity("fence recovery candidate epoch exceeds u64"))?;
+        let expected = old
+            .checked_add(1)
+            .ok_or(CasError::Integrity("fence recovery epoch overflow"))?;
+        if candidate != expected {
+            return Err(CasError::Integrity("invalid fence recovery epoch step"));
+        }
+        Ok((old, candidate))
     }
 }
 
@@ -330,7 +368,7 @@ impl Cell {
                     CasError::Integrity("existing cell lock has no initialized context").into(),
                 );
             }
-            for name in ["HEAD", "FENCE", "RECOVERY"] {
+            for name in ["HEAD", "FENCE", "RECOVERY", "FENCE_RECOVERY"] {
                 if regular_present(&cell.path(name))? {
                     return Err(
                         CasError::Integrity("incomplete cell controls cannot be reset").into(),
@@ -356,7 +394,9 @@ impl Cell {
             cell.install_control("CONTEXT", &context_bytes)?;
         }
         // Opening permits explicit recovery but does not discard or trust a marker.
-        if !regular_present(&cell.path("RECOVERY"))? {
+        if !regular_present(&cell.path("RECOVERY"))?
+            && !regular_present(&cell.path("FENCE_RECOVERY"))?
+        {
             cell.active_locked()?;
         }
         Ok(cell)
@@ -373,9 +413,11 @@ impl Cell {
     pub fn read_with_budget(&self, budget: ReplayBudget) -> Result<VerifiedJournal, CellError> {
         let _guard = self.lock(false)?;
         self.check_context()?;
-        if regular_present(&self.path("RECOVERY"))? {
+        if regular_present(&self.path("RECOVERY"))?
+            || regular_present(&self.path("FENCE_RECOVERY"))?
+        {
             return Err(CellError::unknown(
-                "cell requires explicit occurrence recovery",
+                "cell requires explicit occurrence or fence recovery",
                 None,
             ));
         }
@@ -444,15 +486,49 @@ impl Cell {
 
     /// Claim a fresh monotonic epoch. This invalidates older writer handles.
     ///
-    /// An I/O failure may have advanced the fence without returning a writer;
-    /// another claim is safe. No business head or resource delta changes here.
+    /// Installs a durable `FENCE_RECOVERY` barrier before renaming `FENCE` so no
+    /// live reader or writer can ever observe an unsynced epoch if the directory
+    /// barrier fails or crashes before completion.
     pub fn claim_writer(&self) -> Result<CellWriter, CellError> {
+        self.claim_writer_with_barrier(sync_directory)
+    }
+
+    fn claim_writer_with_barrier(
+        &self,
+        barrier: impl FnOnce(&Path) -> Result<(), CasError>,
+    ) -> Result<CellWriter, CellError> {
         let _guard = self.lock(true)?;
         let (_, prior, _) = self.active_locked()?;
         let epoch = prior
             .checked_add(1)
             .ok_or(CasError::BudgetExceeded("writer epoch exhausted"))?;
-        self.replace_control("FENCE", &encode_control(&FenceDisk::new(epoch))?)?;
+        let fence_marker = encode_control(&FenceRecoveryDisk::new(prior, epoch))?;
+        let fence_bytes = encode_control(&FenceDisk::new(epoch))?;
+        // Durable fence-recovery marker precedes any possible FENCE rename.
+        self.install_control("FENCE_RECOVERY", &fence_marker)?;
+        let stage = match stage_control(&self.root, &fence_bytes) {
+            Ok(stage) => stage,
+            Err(error) => {
+                // FENCE rename was never attempted; best-effort remove marker.
+                let _ = self.clear_fence_marker();
+                return Err(error.into());
+            }
+        };
+        if let Err(error) = fs::rename(&stage.path, self.path("FENCE")) {
+            return Err(CellError::unknown(
+                "fence replacement outcome is unknown",
+                Some(CasError::io("replace cell fence", error).into()),
+            ));
+        }
+        drop(stage);
+        if let Err(error) = barrier(&self.root) {
+            return Err(CellError::unknown(
+                "fence namespace barrier failed",
+                Some(error.into()),
+            ));
+        }
+        // FENCE is now durably published; clear the temporary fence marker.
+        let _ = self.clear_fence_marker();
         Ok(CellWriter {
             cell: self.clone(),
             epoch,
@@ -503,9 +579,11 @@ impl Cell {
     ) -> Result<RecoveryOutcome, CellError> {
         let _guard = self.lock(true)?;
         let pending = regular_present(&self.path("RECOVERY"))?;
-        self.recover_locked(pending, occurrence, guard, barrier)
+        let pending_fence = regular_present(&self.path("FENCE_RECOVERY"))?;
+        let any_pending = pending || pending_fence;
+        self.recover_locked(pending, pending_fence, occurrence, guard, barrier)
             .map_err(|error| {
-                if pending && error.exit_code() == 5 {
+                if any_pending && error.exit_code() == 5 {
                     CellError::unknown(
                         "recovery could not establish the selected head barrier",
                         Some(error),
@@ -519,6 +597,7 @@ impl Cell {
     fn recover_locked(
         &self,
         pending: bool,
+        pending_fence: bool,
         expected_occurrence: Option<&OccurrenceId>,
         guard: impl FnOnce(&VerifiedJournal) -> Result<(), CellError>,
         barrier: impl FnOnce(&Path) -> Result<(), CasError>,
@@ -528,6 +607,19 @@ impl Cell {
         let actual = head.to_tip()?;
         let fence: FenceDisk = self.read_control("FENCE")?;
         let epoch = fence.value()?;
+        let fence_marker = if pending_fence {
+            let fm: FenceRecoveryDisk = self.read_control("FENCE_RECOVERY")?;
+            let (old_epoch, candidate_epoch) = fm.validate()?;
+            if epoch != old_epoch && epoch != candidate_epoch {
+                return Err(CasError::Integrity(
+                    "active fence is neither fence recovery endpoint",
+                )
+                .into());
+            }
+            Some(fm)
+        } else {
+            None
+        };
         let marker = if pending {
             Some(self.read_control::<RecoveryDisk>("RECOVERY")?)
         } else {
@@ -619,16 +711,18 @@ impl Cell {
         self.sync_control("FENCE")?;
         self.sync_control("CONTEXT")?;
         barrier(&self.root)?;
+        let _ = sweep_stale_cell_staging(&self.root);
         let result = occurrence
             .as_ref()
             .and_then(|id| verified.effect_index().lookup(id).cloned());
-        let cleanup_pending = marker.is_some() && self.clear_marker().is_err();
+        let head_cleanup_pending = marker.is_some() && self.clear_marker().is_err();
+        let fence_cleanup_pending = fence_marker.is_some() && self.clear_fence_marker().is_err();
         Ok(RecoveryOutcome {
             selection,
             tip: actual,
             occurrence,
             result,
-            cleanup_pending,
+            cleanup_pending: head_cleanup_pending || fence_cleanup_pending,
         })
     }
 
@@ -641,7 +735,7 @@ impl Cell {
         if regular_present(&lock)? {
             return Ok(false);
         }
-        for name in ["CONTEXT", "HEAD", "FENCE", "RECOVERY"] {
+        for name in ["CONTEXT", "HEAD", "FENCE", "RECOVERY", "FENCE_RECOVERY"] {
             if regular_present(&self.path(name))? {
                 // Another opener may have initialized the namespace after our
                 // first check. It must have installed the permanent lock first.
@@ -725,9 +819,11 @@ impl Cell {
 
     fn active_locked(&self) -> Result<(Option<JournalTip>, u64, VerifiedJournal), CellError> {
         self.check_context()?;
-        if regular_present(&self.path("RECOVERY"))? {
+        if regular_present(&self.path("RECOVERY"))?
+            || regular_present(&self.path("FENCE_RECOVERY"))?
+        {
             return Err(CellError::unknown(
-                "cell requires explicit occurrence recovery",
+                "cell requires explicit occurrence or fence recovery",
                 None,
             ));
         }
@@ -791,12 +887,10 @@ impl Cell {
         sync_directory(&self.root)
     }
 
-    fn replace_control(&self, name: &str, bytes: &[u8]) -> Result<(), CasError> {
-        require_regular(&self.path(name))?;
-        let stage = stage_control(&self.root, bytes)?;
-        fs::rename(&stage.path, self.path(name))
-            .map_err(|e| CasError::io("replace cell control", e))?;
-        drop(stage);
+    fn clear_fence_marker(&self) -> Result<(), CasError> {
+        require_regular(&self.path("FENCE_RECOVERY"))?;
+        fs::remove_file(self.path("FENCE_RECOVERY"))
+            .map_err(|e| CasError::io("remove completed fence recovery marker", e))?;
         sync_directory(&self.root)
     }
 
@@ -970,6 +1064,26 @@ impl CellWriter {
         P: FnOnce() -> Result<(), CellError>,
     {
         self.commit_inner(None, request, guard, admit, before_publish, None)
+    }
+
+    /// Scoped admission with both a pre-publication checkpoint and a
+    /// [`BoundaryFaultHook`] threaded through immutable staging, recovery
+    /// marker installation, head replacement, and directory barriers
+    /// (`GATE-AUTH-01` / `GATE-LEDGER-03`).
+    pub fn commit_scoped_with_checkpoint_and_fault<G, F, P>(
+        &mut self,
+        request: &EffectRequest,
+        guard: G,
+        admit: F,
+        before_publish: P,
+        fault: &BoundaryFaultHook,
+    ) -> Result<CommittedAppend, CellError>
+    where
+        G: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<(), CellError>,
+        F: FnOnce(&VerifiedJournal, &EffectRequest) -> Result<FrameDisposition, CellError>,
+        P: FnOnce() -> Result<(), CellError>,
+    {
+        self.commit_inner(None, request, guard, admit, before_publish, Some(fault))
     }
 
     fn commit_inner<G, F, P>(
@@ -1276,54 +1390,92 @@ fn stage_control_with_fault(
             "cell control exceeds encoded budget",
         ));
     }
-    for _ in 0..128 {
-        let sequence = STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = root.join(format!(".cell-{}-{sequence}.part", std::process::id()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        match options.open(&path) {
-            Ok(mut file) => {
-                let mut stage = StagedControl {
-                    path,
-                    keep_on_drop: false,
-                };
-                if let (Some(hook), Some((write_boundary, _))) = (fault, boundaries) {
-                    if let Err(err) = hook.write_staged_bytes(
-                        write_boundary,
-                        &mut file,
-                        bytes,
-                        "write staged cell control",
-                    ) {
+    for attempt in 0..2 {
+        for _ in 0..128 {
+            let sequence = STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = root.join(format!(".cell-{}-{sequence}.part", std::process::id()));
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            match options.open(&path) {
+                Ok(mut file) => {
+                    let mut stage = StagedControl {
+                        path,
+                        keep_on_drop: false,
+                    };
+                    if let (Some(hook), Some((write_boundary, _))) = (fault, boundaries) {
+                        if let Err(err) = hook.write_staged_bytes(
+                            write_boundary,
+                            &mut file,
+                            bytes,
+                            "write staged cell control",
+                        ) {
+                            if hook.simulates_process_crash() {
+                                stage.keep_on_drop = true;
+                            }
+                            return Err(err);
+                        }
+                    } else {
+                        file.write_all(bytes)
+                            .map_err(|e| CasError::io("write staged cell control", e))?;
+                    }
+                    if let (Some(hook), Some((_, sync_boundary))) = (fault, boundaries)
+                        && let Some(err) =
+                            hook.inject_error(sync_boundary, "sync staged cell control")
+                    {
                         if hook.simulates_process_crash() {
                             stage.keep_on_drop = true;
                         }
                         return Err(err);
                     }
-                } else {
-                    file.write_all(bytes)
-                        .map_err(|e| CasError::io("write staged cell control", e))?;
+                    file.sync_all()
+                        .map_err(|e| CasError::io("sync staged cell control", e))?;
+                    return Ok(stage);
                 }
-                if let (Some(hook), Some((_, sync_boundary))) = (fault, boundaries)
-                    && let Some(err) = hook.inject_error(sync_boundary, "sync staged cell control")
-                {
-                    if hook.simulates_process_crash() {
-                        stage.keep_on_drop = true;
-                    }
-                    return Err(err);
-                }
-                file.sync_all()
-                    .map_err(|e| CasError::io("sync staged cell control", e))?;
-                return Ok(stage);
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(CasError::io("create staged cell control", error)),
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(CasError::io("create staged cell control", error)),
+        }
+        // Every caller of stage_control holds the cell's exclusive LOCK_EX, so
+        // orphaned `.cell-*.part` regular files in `root` left behind by prior
+        // crashes under reused PIDs can be swept once before retrying.
+        if attempt == 0 && sweep_stale_cell_staging(root)? > 0 {
+            continue;
         }
     }
     Err(CasError::InvalidConfiguration(
         "cell staging names exhausted",
     ))
+}
+
+/// Remove orphaned `.cell-*.part` regular files in the cell root directory.
+/// Must only be invoked while holding the cell's exclusive `LOCK_EX`.
+/// Never touches `objects/`, symlinks, or any permanent cell control file.
+fn sweep_stale_cell_staging(root: &Path) -> Result<usize, CasError> {
+    let mut removed = 0usize;
+    let entries = fs::read_dir(root).map_err(|e| CasError::io("scan cell staging files", e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| CasError::io("read cell directory entry", e))?;
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(".cell-") || !name_str.ends_with(".part") {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && meta.file_type().is_file()
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        let _ = sync_directory(root);
+    }
+    Ok(removed)
 }
 
 #[derive(Debug)]
@@ -1952,5 +2104,124 @@ mod tests {
         .unwrap();
         let err = cell.recover().unwrap_err();
         assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-232", 8));
+    }
+
+    #[test]
+    fn fence_sync_failure_blocks_unsynced_epoch_until_recovery_seals_barrier() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let mut writer1 = cell.claim_writer().unwrap();
+        assert_eq!(writer1.epoch(), 1);
+
+        // Inject a directory-fsync failure right after FENCE=2 is renamed in RAM.
+        let err = cell
+            .claim_writer_with_barrier(|_| {
+                Err(CasError::io(
+                    "injected fence namespace barrier failure",
+                    io::Error::other("power loss before dir sync"),
+                ))
+            })
+            .unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-310", 9));
+        assert!(regular_present(&cell.path("FENCE_RECOVERY")).unwrap());
+
+        // Live readers, old writer commits, and new claims MUST fail closed with
+        // REF-310 (exit 9) instead of exposing an unsynced FENCE=2 as REF-231!
+        let read_err = cell.read().unwrap_err();
+        assert_eq!((read_err.code(), read_err.exit_code()), ("FQUARRY-REF-310", 9));
+        let commit_err = writer1.commit(None, &request("attempt-1"), admit).unwrap_err();
+        assert_eq!((commit_err.code(), commit_err.exit_code()), ("FQUARRY-REF-310", 9));
+        let claim_err = cell.claim_writer().unwrap_err();
+        assert_eq!((claim_err.code(), claim_err.exit_code()), ("FQUARRY-REF-310", 9));
+
+        // Reopening permits explicit recovery without discarding FENCE_RECOVERY.
+        let reopened = Cell::open(cell.root.clone(), context(), JournalLimits::default()).unwrap();
+        assert_eq!(reopened.read().unwrap_err().code(), "FQUARRY-REF-310");
+
+        // Negative control: forged FENCE_RECOVERY whose endpoints exclude FENCE=2 refuses REF-232.
+        let saved = fs::read(cell.path("FENCE_RECOVERY")).unwrap();
+        let forged = FenceRecoveryDisk::new(9, 10);
+        fs::write(cell.path("FENCE_RECOVERY"), encode_control(&forged).unwrap()).unwrap();
+        let forged_err = reopened.recover().unwrap_err();
+        assert_eq!((forged_err.code(), forged_err.exit_code()), ("FQUARRY-REF-232", 8));
+        assert!(regular_present(&cell.path("FENCE_RECOVERY")).unwrap());
+
+        // Valid FENCE_RECOVERY seals FENCE=2 durably and clears the barrier.
+        fs::write(cell.path("FENCE_RECOVERY"), &saved).unwrap();
+        let rec = reopened.recover().unwrap();
+        assert_eq!(rec.selection, RecoverySelection::NoPending);
+        assert!(!rec.cleanup_pending);
+        assert!(!regular_present(&cell.path("FENCE_RECOVERY")).unwrap());
+
+        // After recovery, epoch 2 is durable, old writer1 is cleanly fenced out (REF-231),
+        // and the next claim advances monotonically to epoch 3.
+        assert_eq!(writer1.commit(None, &request("attempt-1"), admit).unwrap_err().code(), "FQUARRY-REF-231");
+        let writer3 = reopened.claim_writer().unwrap();
+        assert_eq!(writer3.epoch(), 3);
+    }
+
+    #[test]
+    fn stale_cell_part_files_beyond_128_are_swept_and_never_exhaust_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let pid = std::process::id();
+        let base_seq = STAGE_SEQUENCE.load(Ordering::Relaxed);
+        // Plant 300 orphaned `.cell-<pid>-<seq>.part` files covering the next 300
+        // sequence slots (well past the 128-slot probe window even under parallel tests).
+        for offset in 0..300u64 {
+            let orphan = cell.root.join(format!(".cell-{pid}-{}.part", base_seq + offset));
+            fs::write(&orphan, b"truncated crash staging bytes").unwrap();
+        }
+        // Staging a new writer claim sweeps the orphaned `.cell-*.part` files under
+        // LOCK_EX instead of permanently failing with "cell staging names exhausted".
+        let mut writer = cell.claim_writer().unwrap();
+        let committed = writer.commit(None, &request("attempt-after-sweep"), admit).unwrap();
+        assert_eq!(committed.tip.sequence(), 0);
+        let remaining_parts = fs::read_dir(&cell.root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let n = e.file_name();
+                let s = n.to_string_lossy();
+                s.starts_with(".cell-") && s.ends_with(".part")
+            })
+            .count();
+        assert_eq!(remaining_parts, 0, "all orphaned .cell-*.part files must be swept");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_open_and_read_succeed_on_read_only_cell_directory_and_lock() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestorePerms {
+            dir: PathBuf,
+            lock: PathBuf,
+        }
+        impl Drop for RestorePerms {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700));
+                let _ = fs::set_permissions(&self.lock, fs::Permissions::from_mode(0o600));
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let cell = cell(&temp);
+        let mut writer = cell.claim_writer().unwrap();
+        let committed = writer.commit(None, &request("attempt-ro"), admit).unwrap();
+
+        let lock_path = cell.path("LOCK");
+        let _restore = RestorePerms {
+            dir: cell.root.clone(),
+            lock: lock_path.clone(),
+        };
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&cell.root, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let ro_cell =
+            Cell::open_existing(cell.root.clone(), context(), JournalLimits::default()).unwrap();
+        let verified = ro_cell.read().unwrap();
+        assert_eq!(verified.tip(), Some(&committed.tip));
+        assert_eq!(verified.entries().len(), 1);
     }
 }

@@ -794,11 +794,17 @@ fn l14_lint_passes_on_fquarry_wire_and_catches_every_planted_flag_literal() {
         .expect("no no-claim flag string literals may appear outside src/noclaim.rs (L14)");
 
     // Negative control: plant each of the six flag names inside a tempdir outside repo_root()
+    let repo = repo_root();
     let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    fs::create_dir_all(target_tmp).expect("create CARGO_TARGET_TMPDIR");
-    let dir = tempfile::tempdir_in(target_tmp).expect("tempdir in CARGO_TARGET_TMPDIR");
+    let temp_base = if target_tmp.starts_with(&repo) {
+        std::env::temp_dir()
+    } else {
+        fs::create_dir_all(target_tmp).expect("create CARGO_TARGET_TMPDIR");
+        target_tmp.to_path_buf()
+    };
+    let dir = tempfile::tempdir_in(&temp_base).expect("tempdir outside repo_root()");
     assert!(
-        !dir.path().starts_with(repo_root()),
+        !dir.path().starts_with(&repo),
         "tempdir must stay outside repo_root()"
     );
 

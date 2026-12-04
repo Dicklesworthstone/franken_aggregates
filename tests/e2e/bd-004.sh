@@ -73,8 +73,8 @@ elif cmd == "verify":
     print(f"verified {len(lines)} chained smoke records")
 PY
 
-# Precompile fquarry-core test binaries once.
-cargo test -j 1 -p fquarry-core --lib --test units --test asp_cohort --no-run >/dev/null 2>&1
+# Precompile fquarry-core test binaries once (keep stderr visible on failure).
+cargo test -j 1 -p fquarry-core --lib --test units --test asp_cohort --no-run >/dev/null
 
 INPUTS_DIGEST="$(python3 "$UTIL" sha256 crates/fquarry-core/src/units.rs crates/fquarry-core/src/time.rs crates/fquarry-core/src/ids.rs crates/fquarry-core/src/kernelctl.rs)"
 EXPECTED_DIGEST="$(python3 "$UTIL" sha256 crates/fquarry-core/tests/units.rs crates/fquarry-core/tests/asp_cohort.rs)"
@@ -90,6 +90,12 @@ run_and_log() {
   else
     cargo test -j 1 -p fquarry-core "$target_flag" -- "$filter" --nocapture > "$out_file" 2>&1
   fi
+  # Guard against zero-run green (filter matching 0 tests still exits 0 in cargo test).
+  grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' "$out_file" || {
+    echo "BD-004 step ${step} ran 0 matching tests (zero-run green refused)" >&2
+    cat "$out_file" >&2
+    exit 8
+  }
   t1="$(python3 "$UTIL" now_ms)"
   dur=$((t1 - t0)); (( dur < 1 )) && dur=1
   od="$(python3 "$UTIL" sha256 "$out_file")"
