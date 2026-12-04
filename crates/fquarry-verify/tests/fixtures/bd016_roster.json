@@ -1,0 +1,96 @@
+{
+  "roster_id": "bd-016.gate-fa-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-01-111-rows-accepted",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-02-112-and-128-rows-cap-refused",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-03-129-rows-and-33-legs-refused",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-04-bounded-padded-json-canonicalized",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-05-dimensions-and-extra-field",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-06-self-review-and-grant-refusal-map",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-07-slot-recovery-and-receipt-pin",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-08-rotated-capability-read-miss-exit-9",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat16-09-wrong-branch-trunk-negative",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-positive",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-1-missing-c3",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-2-extra-c4",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-3-equal-gross-swap",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-4-empty-roster-no-decl",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-5-byte-tamper",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "kat19-local-ctrl-6-source-truth-and-native-ineligible",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "custody_mode", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "runner_host", "upstream_fa_ref"],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    }
+  ]
+}
