@@ -2,11 +2,19 @@
 # BD-021.08 (fq-cqi) logged end-to-end verification script for GATE-MATDB-01 M0
 # (frozen disk fixtures, MATDB-01 dual pack + MATDB-02 BRSQC/CRSQC + raw CoTE positive,
 # MATDB-N1..N5 negatives, date-moving MATDB-I1 integrity control, 7 mutated controls
-# M01..M07, registered entrypoint rerun, and live `fquarry-verify bundle --trust`
-# on Ed25519-signed positive + 5 mutated bundles).
+# M01..M07 (one step each), registered entrypoint rerun, and live `fquarry-verify bundle
+# --trust` on the signed positive bundle + 5 mutated bundles, one step each).
 #
-# Drives pre-built binaries ONLY (zero `cargo test`, zero synthetic Python fabrication,
-# real hostname, truthful custody_mode, real BLAKE3 digests, and real verifier receipt_id).
+# Every one of the 18 roster steps (`bd021_08_roster.json`) is executed BY `xtask e2e-log
+# run`, which records the observed exit code, duration, argv digest, stdout/stderr digests
+# and program/--input digests; values from a command's output are copied from its recorded
+# stdout. The log is checked with `--run-id --expect-tail --require-observed`, and missing,
+# reordered, duplicated and foreign-run-id step logs must fail the check.
+#
+# NOT fixed here: the positive and mutated bundles are still assembled by the Python block
+# below, whose build provenance (toolchain/source-tree/lock/feature digests, the fquarry-verify
+# commit and binary digest, the oracle derivation) is label hashes and a stale commit, not
+# measured values. The verifier checks signatures, roster and recomputed outputs, not those.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -91,114 +99,86 @@ else
 fi
 as_verifier chmod 0700 "$VERIFIER_DIR" || exit 7
 
-now_ms() {
-  python3 -I -c 'import time; print(int(time.time() * 1000))'
+# Every step record is written by `xtask e2e-log run`: it executes the argv itself (no shell,
+# stdin closed) and records the observed exit code, duration, argv digest, stdout/stderr digests
+# and the program/--input digests. Detail values that come from a command's output are copied
+# from its recorded stdout (`--detail-from-stdout`), never re-typed here. A step that fails, or
+# whose exit code differs from the declared expectation, stops the script.
+LAST_RECORD=""
+run_step() {
+  local step="$1" world="$2" expect="$3"
+  shift 3
+  local status="$OUT_DIR/log_${step}.json"
+  if ! "$XTASK_BIN" e2e-log run --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+    --step "$step" --world "$world" --expect-exit "$expect" \
+    --stdout-file "$OUT_DIR/${step}.out" --stderr-file "$OUT_DIR/${step}.err" "$@" >"$status"; then
+    echo "ERROR: step ${step} failed or missed its expectation (expected exit ${expect}):" >&2
+    cat "$status" "$OUT_DIR/${step}.err" >&2 2>/dev/null || true
+    exit 8
+  fi
+  LAST_RECORD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["record_digest"])' "$status")"
+}
+
+# The observation `run` wrote for the most recent step (program and --input digests).
+last_observation() {
+  python3 -I -c 'import json,sys; print(json.dumps(json.loads(open(sys.argv[1], encoding="utf-8").read().splitlines()[-1])["detail"]["observation"]))' "$LOG_PATH"
 }
 
 "$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG_PATH" >"$OUT_DIR/begin.json" || { cat "$OUT_DIR/begin.json" >&2; exit 8; }
 
-log_step() {
-  local step="$1" world="$2" cmd_str="$3" ec="$4" dur="$5" out_dig_json="$6" det_json="$7" ref_code="${8:-}"
-  local args=(
-    e2e-log step
-    --log "$LOG_PATH"
-    --roster "$ROSTER"
-    --run-id "$RUN_ID"
-    --step "$step"
-    --world "$world"
-    --command "$cmd_str"
-    --exit-code "$ec"
-    --duration-ms "$dur"
-    --output-digests-json "$out_dig_json"
-    --detail-json "$det_json"
-  )
-  if [[ -n "$ref_code" ]]; then
-    args+=(--refusal-code "$ref_code")
-  fi
-  "$XTASK_BIN" "${args[@]}" >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
+# Expected-digest aggregate over named expected outputs in the frozen meta (known before the
+# step runs; recorded as caller detail, then compared with the step's own output).
+expected_agg() {
+  python3 -I - "$META_JSON" "$@" <<'PY'
+import hashlib, json, sys
+meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+exp = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
+print(hashlib.sha256(",".join(exp[k] for k in sys.argv[2:]).encode()).hexdigest())
+PY
+}
+expected_one() {
+  python3 -I -c 'import json,sys; print({o["name"]: o["digest"] for o in json.load(open(sys.argv[1]))["expected_outputs"]}[sys.argv[2]])' "$META_JSON" "$1"
 }
 
-# Step 1: digest-frozen-fixtures (verify both JSON fixture files on disk match embedded pinned inputs)
-t0="$(now_ms)"
-META_JSON="$OUT_DIR/meta.json"
-"$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" meta >"$META_JSON"
-S1_SUMMARY="$(python3 -I - "$META_JSON" "$FIXTURES_DIR" <<'PY'
-import json, os, struct, subprocess, sys
-
-def blake3_hex(data: bytes) -> str:
-    try:
-        return subprocess.run(["b3sum", "--no-names"], input=data, capture_output=True, check=True).stdout.decode().strip()
-    except FileNotFoundError:
-        pass
-    IV = [0x6A09E667,0xBB67AE85,0x3C6EF372,0xA54FF53A,0x510E527F,0x9B05688C,0x1F83D9AB,0x5BE0CD19]
-    MP = [2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8]
-    def rotr(x,n): return ((x>>n)|((x<<(32-n))&0xFFFFFFFF))&0xFFFFFFFF
-    def g(s,a,b,c,d,mx,my):
-        s[a]=(s[a]+s[b]+mx)&0xFFFFFFFF; s[d]=rotr(s[d]^s[a],16)
-        s[c]=(s[c]+s[d])&0xFFFFFFFF; s[b]=rotr(s[b]^s[c],12)
-        s[a]=(s[a]+s[b]+my)&0xFFFFFFFF; s[d]=rotr(s[d]^s[a],8)
-        s[c]=(s[c]+s[d])&0xFFFFFFFF; s[b]=rotr(s[b]^s[c],7)
-    def comp(cv,bw,ctr,bl,fl):
-        s=list(cv)+IV[:4]+[ctr&0xFFFFFFFF,(ctr>>32)&0xFFFFFFFF,bl,fl]; m=list(bw)
-        for r in range(7):
-            g(s,0,4,8,12,m[0],m[1]); g(s,1,5,9,13,m[2],m[3]); g(s,2,6,10,14,m[4],m[5]); g(s,3,7,11,15,m[6],m[7])
-            g(s,0,5,10,15,m[8],m[9]); g(s,1,6,11,12,m[10],m[11]); g(s,2,7,8,13,m[12],m[13]); g(s,3,4,9,14,m[14],m[15])
-            if r<6: m=[m[i] for i in MP]
-        for i in range(8): s[i]^=s[i+8]; s[i+8]^=cv[i]
-        return s
-    def words(b): return list(struct.unpack("<16I", b + b"\x00"*(64-len(b))))
-    def ch_out(ch, ctr):
-        cv=list(IV)
-        if not ch: return (cv,[0]*16,ctr,0,3)
-        off=0
-        while off<len(ch):
-            blk=ch[off:off+64]; fl=(1 if off==0 else 0)|(2 if off+64>=len(ch) else 0); bw=words(blk)
-            if off+64>=len(ch): return (cv,bw,ctr,len(blk),fl)
-            cv=comp(cv,bw,ctr,len(blk),fl)[:8]; off+=64
-    def par(l,r): return (list(IV), list(l)+list(r), 0, 64, 4)
-    def ocv(o): return comp(*o)[:8]
-    if len(data)<=1024:
-        o=ch_out(data,0); rw=comp(o[0],o[1],o[2],o[3],o[4]|8)[:8]
-        return b"".join(struct.pack("<I",w) for w in rw).hex()
-    st=[]; n=(len(data)+1023)//1024
-    for idx in range(n):
-        ch=data[idx*1024:(idx+1)*1024]
-        if idx==n-1:
-            o=ch_out(ch,idx)
-            while st: o=par(st.pop(), ocv(o))
-            rw=comp(o[0],o[1],o[2],o[3],o[4]|8)[:8]
-            return b"".join(struct.pack("<I",w) for w in rw).hex()
-        cv=ocv(ch_out(ch,idx)); c=idx+1
-        while (c&1)==0: cv=ocv(par(st.pop(),cv)); c>>=1
-        st.append(cv)
-
+# Step 1: digest-frozen-fixtures (both JSON fixture files on disk must match the embedded pinned inputs)
+META_JSON="$OUT_DIR/digest-frozen-fixtures.out"
+run_step "digest-frozen-fixtures" "Replay" 0 \
+  --input fixture_material_records="$FIXTURES_DIR/material_records.json" \
+  --input fixture_constitutive_records="$FIXTURES_DIR/constitutive_records.json" \
+  --detail-json '{"case_id":"matdb-frozen-fixtures-2","synthetic":true}' \
+  --detail-from-stdout inputs_digest=/pinned_inputs_digest \
+  --detail-from-stdout expected_digest=/expected_outputs_digest \
+  --detail-from-stdout disk_matches_embedded \
+  -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" meta
+S1_SUMMARY="$(python3 -I - "$META_JSON" "$(last_observation)" <<'PY'
+import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-fdir = sys.argv[2]
+obs = json.loads(sys.argv[2])
 assert meta["disk_matches_embedded"] is True
 assert len(meta["pinned_inputs"]) == 2
 assert len(meta["expected_outputs"]) == 17
+assert meta["mutated_control_ids"] == [f"M0{i}" for i in range(1, 8)], meta["mutated_control_ids"]
+by_file = {"material_records.json": "fixture_material_records", "constitutive_records.json": "fixture_constitutive_records"}
+assert sorted(e["file"] for e in meta["fixture_files"]) == sorted(by_file), meta["fixture_files"]
 for entry in meta["fixture_files"]:
-    raw = open(os.path.join(fdir, entry["file"]), "rb").read()
-    disk_d = blake3_hex(raw)
-    assert disk_d == entry["disk_digest"] == entry["embedded_digest"], entry
-in_d = blake3_hex(json.dumps(meta["pinned_inputs"], sort_keys=True, separators=(",", ":")).encode())
-exp_d = blake3_hex(json.dumps(meta["expected_outputs"], sort_keys=True, separators=(",", ":")).encode())
-print(f"{in_d}|{exp_d}")
+    measured = obs["input_digests"][by_file[entry["file"]]]
+    assert entry["disk_digest"] == entry["embedded_digest"] == measured, (entry, measured)
+print(f"{meta['pinned_inputs_digest']}|{meta['expected_outputs_digest']}")
 PY
 )"
 IFS='|' read -r S1_IN S1_EXP <<<"$S1_SUMMARY"
-t1="$(now_ms)"
-log_step "digest-frozen-fixtures" "Replay" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID meta" 0 "$((t1 - t0))" \
-  "{\"pinned_inputs\":\"${S1_IN}\",\"expected_outputs\":\"${S1_EXP}\"}" \
-  "{\"case_id\":\"matdb-frozen-fixtures-2\",\"expected_digest\":\"${S1_EXP}\",\"inputs_digest\":\"${S1_IN}\",\"synthetic\":true}"
 
 # Step 2: build-dual-packs-and-readback (MATDB-01 dual pack + MATDB-02 BRSQC/CRSQC + MATDB-N4 raw CoTE)
-t0="$(now_ms)"
-POS_JSON="$OUT_DIR/positive.json"
-"$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" positive >"$POS_JSON"
-S2_SUMMARY="$(python3 -I - "$POS_JSON" "$META_JSON" <<'PY'
-import hashlib, json, sys
+S2_KEYS=("case:matdb-01-manifest" "case:matdb-02-brsqc" "case:matdb-02-crsqc" "case:matdb-n4-cote-raw-positive")
+run_step "build-dual-packs-and-readback" "Sim" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"MATDB-01+MATDB-02+COTE-RAW\",\"expected_digest\":\"$(expected_agg "${S2_KEYS[@]}")\"}" \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout manifest_digest \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" positive
+python3 -I - "$OUT_DIR/build-dual-packs-and-readback.out" "$META_JSON" "${S2_KEYS[@]}" <<'PY'
+import json, sys
 pos = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 meta = json.load(open(sys.argv[2], "r", encoding="utf-8"))
 exp = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
@@ -207,59 +187,41 @@ assert pos["compiler_semantics_version"] == 13
 assert pos["brsqc_value_raw"] == "31" and pos["brsqc_project_flag"] == "*"
 assert pos["crsqc_value_raw"] == "12" and pos["crsqc_project_flag"] is None
 assert pos["cote_raw_value"] == "5.4"
-keys = ["case:matdb-01-manifest", "case:matdb-02-brsqc", "case:matdb-02-crsqc", "case:matdb-n4-cote-raw-positive"]
-for k in keys:
+for k in sys.argv[3:]:
     assert pos["output_digests"][k] == exp[k], (k, pos["output_digests"][k], exp[k])
-exp_d = hashlib.sha256(",".join(exp[k] for k in keys).encode()).hexdigest()
-out_d = hashlib.sha256(",".join(pos["output_digests"][k] for k in keys).encode()).hexdigest()
-print(f"{pos['inputs_digest']}|{exp_d}|{out_d}")
 PY
-)"
-IFS='|' read -r S2_IN S2_EXP S2_OUT <<<"$S2_SUMMARY"
-t1="$(now_ms)"
-log_step "build-dual-packs-and-readback" "Sim" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID positive" 0 "$((t1 - t0))" \
-  "{\"matdb_positive_outputs\":\"${S2_OUT}\"}" \
-  "{\"case_id\":\"MATDB-01+MATDB-02+COTE-RAW\",\"expected_digest\":\"${S2_EXP}\",\"inputs_digest\":\"${S2_IN}\",\"synthetic\":true}"
 
 # Step 3: run-negatives-n1-n5 (real MATDB-N1 v2..v9+mixed, N2, N3, N4 numeric, N5 Validated)
-t0="$(now_ms)"
-NEG_JSON="$OUT_DIR/negatives.json"
-"$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" negatives >"$NEG_JSON"
-S3_SUMMARY="$(python3 -I - "$NEG_JSON" "$META_JSON" <<'PY'
-import hashlib, json, sys
+S3_KEYS=("case:matdb-n1" "case:matdb-n2" "case:matdb-n3" "case:matdb-n4" "case:matdb-n5")
+run_step "run-negatives-n1-n5" "Sim" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"MATDB-N1..N5\",\"expected_digest\":\"$(expected_agg "${S3_KEYS[@]}")\"}" \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout negatives_checked \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" negatives
+python3 -I - "$OUT_DIR/run-negatives-n1-n5.out" "$META_JSON" "${S3_KEYS[@]}" <<'PY'
+import json, sys
 neg = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 meta = json.load(open(sys.argv[2], "r", encoding="utf-8"))
 exp = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
 assert neg["synthetic"] is True
 assert neg["negatives_checked"] == 5 and neg["n1_subcases_checked"] == 9
-keys = ["case:matdb-n1", "case:matdb-n2", "case:matdb-n3", "case:matdb-n4", "case:matdb-n5"]
-for k in keys:
+for k in sys.argv[3:]:
     assert neg["output_digests"][k] == exp[k], (k, neg["output_digests"][k], exp[k])
-exp_d = hashlib.sha256(",".join(exp[k] for k in keys).encode()).hexdigest()
-out_d = hashlib.sha256(",".join(neg["output_digests"][k] for k in keys).encode()).hexdigest()
-print(f"{neg['inputs_digest']}|{exp_d}|{out_d}")
 PY
-)"
-IFS='|' read -r S3_IN S3_EXP S3_OUT <<<"$S3_SUMMARY"
-t1="$(now_ms)"
-log_step "run-negatives-n1-n5" "Sim" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID negatives" 0 "$((t1 - t0))" \
-  "{\"matdb_negatives_5\":\"${S3_OUT}\"}" \
-  "{\"case_id\":\"MATDB-N1..N5\",\"expected_digest\":\"${S3_EXP}\",\"inputs_digest\":\"${S3_IN}\",\"synthetic\":true}"
 
-# Step 4: run-integrity-i1 (separate date-moving swapped-claim integrity control -> FQUARRY-REF-872 exit 3)
-t0="$(now_ms)"
-INT_JSON="$OUT_DIR/integrity_i1.json"
-set +e
-"$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" integrity >"$INT_JSON"
-I1_RC=$?
-set -e
-if [[ "$I1_RC" -ne 3 ]]; then
-  echo "ERROR: MATDB-I1 exited ${I1_RC}, expected 3" >&2
-  exit 8
-fi
-S4_SUMMARY="$(python3 -I - "$INT_JSON" "$META_JSON" <<'PY'
+# Step 4: run-integrity-i1 (separate date-moving swapped-claim integrity control: exit 3 with
+# FQUARRY-REF-872 present in the recorded output)
+run_step "run-integrity-i1" "Sim" 3 \
+  --expect-refusal FQUARRY-REF-872 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"MATDB-I1\",\"expected_digest\":\"$(expected_one "case:matdb-i1")\"}" \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout output_digest \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" integrity
+python3 -I - "$OUT_DIR/run-integrity-i1.out" "$META_JSON" <<'PY'
 import json, sys
 i1 = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 meta = json.load(open(sys.argv[2], "r", encoding="utf-8"))
@@ -268,78 +230,60 @@ assert i1["synthetic"] is True
 assert i1["refusal_code"] == "FQUARRY-REF-872" and i1["exit_code"] == 3
 assert i1["date_moving_integrity_failure"] is True
 assert i1["output_digest"] == exp["case:matdb-i1"]
-print(f"{i1['inputs_digest']}|{exp['case:matdb-i1']}|{i1['output_digest']}")
 PY
-)"
-IFS='|' read -r S4_IN S4_EXP S4_OUT <<<"$S4_SUMMARY"
-t1="$(now_ms)"
-log_step "run-integrity-i1" "Sim" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID integrity" 3 "$((t1 - t0))" \
-  "{\"case:matdb-i1\":\"${S4_OUT}\"}" \
-  "{\"case_id\":\"MATDB-I1\",\"expected_digest\":\"${S4_EXP}\",\"inputs_digest\":\"${S4_IN}\",\"synthetic\":true}" \
-  "FQUARRY-REF-872"
 
-# Step 5: run-mutated-controls (execute ALL 7 mutated controls M01..M07)
-t0="$(now_ms)"
-MUT_CTRL_JSON="$OUT_DIR/mutated_controls_m01_m07.json"
-S5_SUMMARY="$(python3 -I - "$CASE_BIN" "$FIXTURES_DIR" "$CUT_ID" "$META_JSON" "$MUT_CTRL_JSON" <<'PY'
-import hashlib, json, subprocess, sys
-case_bin, fdir, cut, meta_path, out_path = sys.argv[1:6]
-meta = json.load(open(meta_path, "r", encoding="utf-8"))
+# Steps 5-11: run-mutated-control-m01..m07 (each mutated control is its own executed step; the
+# harness exits 0 only when the control was caught as expected)
+for cid in M01 M02 M03 M04 M05 M06 M07; do
+  step="run-mutated-control-$(tr '[:upper:]' '[:lower:]' <<<"$cid")"
+  run_step "$step" "Replay" 0 \
+    --input meta="$META_JSON" \
+    --detail-json "{\"case_id\":\"${cid}\",\"expected_digest\":\"$(expected_one "control:${cid}")\"}" \
+    --detail-from-stdout inputs_digest \
+    --detail-from-stdout output_digest \
+    --detail-from-stdout observed_exit_code \
+    --detail-from-stdout observed_refusal_code \
+    --detail-from-stdout passed_as_expected \
+    --detail-from-stdout synthetic \
+    -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" control "$cid"
+  python3 -I - "$OUT_DIR/${step}.out" "$META_JSON" "$cid" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+meta = json.load(open(sys.argv[2], "r", encoding="utf-8"))
+cid = sys.argv[3]
 exp = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
-results = {}
-in_digs, exp_digs, out_digs = [], [], []
-for cid in meta["mutated_control_ids"]:
-    proc = subprocess.run([case_bin, "--fixtures", fdir, "--cut", cut, "control", cid], capture_output=True, text=True)
-    assert proc.returncode == 0, f"{cid} rc={proc.returncode} stderr={proc.stderr}"
-    d = json.loads(proc.stdout)
-    assert d["passed_as_expected"] is True, d
-    assert d["synthetic"] is True, d
-    assert d["output_digest"] == exp[f"control:{cid}"], (cid, d["output_digest"], exp[f"control:{cid}"])
-    if d["observed_exit_code"] == 8:
-        assert d["observed_refusal_code"] == "FQUARRY-REF-233", d
-    else:
-        assert d["observed_exit_code"] == 3, d
-    results[cid] = d
-    in_digs.append(d["inputs_digest"])
-    exp_digs.append(exp[f"control:{cid}"])
-    out_digs.append(d["output_digest"])
-with open(out_path, "w", encoding="utf-8") as fh:
-    json.dump(results, fh, indent=2, sort_keys=True)
-h = lambda xs: hashlib.sha256(",".join(xs).encode()).hexdigest()
-print(f"{h(in_digs)}|{h(exp_digs)}|{h(out_digs)}")
+assert d["control_id"] == cid, d
+assert d["passed_as_expected"] is True, d
+assert d["synthetic"] is True, d
+assert d["output_digest"] == exp[f"control:{cid}"], (cid, d["output_digest"], exp[f"control:{cid}"])
+if d["observed_exit_code"] == 8:
+    assert d["observed_refusal_code"] == "FQUARRY-REF-233", d
+else:
+    assert d["observed_exit_code"] == 3, d
 PY
-)"
-IFS='|' read -r S5_IN S5_EXP S5_OUT <<<"$S5_SUMMARY"
-t1="$(now_ms)"
-log_step "run-mutated-controls" "Replay" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID control M01..M07" 0 "$((t1 - t0))" \
-  "{\"mutated_controls_7_outputs\":\"${S5_OUT}\"}" \
-  "{\"case_id\":\"M01-M07\",\"expected_digest\":\"${S5_EXP}\",\"inputs_digest\":\"${S5_IN}\",\"synthetic\":true}"
+done
 
-# Step 6: run-registered-entrypoint (execute rerun_gate_matdb_01_v1 and compare all 17 outputs)
-t0="$(now_ms)"
-RERUN_JSON="$OUT_DIR/rerun.json"
-"$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" rerun >"$RERUN_JSON"
-S6_SUMMARY="$(python3 -I - "$RERUN_JSON" "$META_JSON" <<'PY'
+# Step 12: run-registered-entrypoint (execute rerun_gate_matdb_01_v1; all 17 outputs must equal
+# the frozen expected outputs)
+run_step "run-registered-entrypoint" "Replay" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"rerun_gate_matdb_01_v1\",\"expected_digest\":\"${S1_EXP}\",\"inputs_digest\":\"${S1_IN}\"}" \
+  --detail-from-stdout outputs_digest \
+  --detail-from-stdout output_count \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --fixtures "$FIXTURES_DIR" --cut "$CUT_ID" rerun
+python3 -I - "$OUT_DIR/run-registered-entrypoint.out" "$META_JSON" <<'PY'
 import json, sys
 rr = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 meta = json.load(open(sys.argv[2], "r", encoding="utf-8"))
 assert rr["gate_id"] == "GATE-MATDB-01" and rr["synthetic"] is True
 assert rr["output_count"] == 17
 assert rr["outputs"] == meta["expected_outputs"]
-print(f"{rr['outputs_digest']}")
+assert rr["outputs_digest"] == meta["expected_outputs_digest"], (rr["outputs_digest"], meta["expected_outputs_digest"])
 PY
-)"
-t1="$(now_ms)"
-log_step "run-registered-entrypoint" "Replay" \
-  "gate_matdb_01_case --fixtures $FIXTURES_DIR --cut $CUT_ID rerun" 0 "$((t1 - t0))" \
-  "{\"rerun_17_outputs\":\"${S6_SUMMARY}\"}" \
-  "{\"case_id\":\"rerun_gate_matdb_01_v1\",\"expected_digest\":\"${S1_EXP}\",\"inputs_digest\":\"${S1_IN}\",\"synthetic\":true}"
 
-# Step 7: build real Ed25519-signed positive VerifyBundle + verifier TrustRoot + 5 mutated bundles,
-# then run `fquarry-verify bundle --trust <root> --json <positive.json>` (expect exit 0 + real receipt_id)
-t0="$(now_ms)"
+# Setup (not a roster step): assemble the Ed25519-signed positive VerifyBundle, the verifier
+# TrustRoot and 5 mutated bundles (see the NOT-fixed note in the header).
 GEN_OUT="$(python3 -I - "$META_JSON" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE" "$ACTUAL_HOST" <<'PY'
 import hashlib, json, os, struct, subprocess, sys
 
@@ -637,63 +581,91 @@ for fname, obj in [
 print(f"{pos['bundle_id']}|{omitted['bundle_id']}|{altered['bundle_id']}|{stage_digest}")
 PY
 )"
-IFS='|' read -r POS_ID OMIT_ID ALT_ID STAGE_DIGEST <<<"$GEN_OUT"
+IFS='|' read -r POS_ID _ _ STAGE_DIGEST <<<"$GEN_OUT"
 
+STAGED_TRUST="${STAGING_TRUST_DIR}/trust_root.json"
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
-chmod 0644 "${STAGING_TRUST_DIR}/trust_root.json"
-as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" "$TRUST_ROOT" || exit 7
+chmod 0644 "$STAGED_TRUST"
+as_verifier install -m 0600 "$STAGED_TRUST" "$TRUST_ROOT" || exit 7
 
-run_verify() {
-  local bundle_file="$1"
-  if [[ "$TWO_USER_MODE" == "true" ]]; then
-    sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  else
-    env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  fi
-}
-
-set +e
-VERIFY_OUT="$(run_verify "${BUNDLES_DIR}/positive.json")"
-V_RC=$?
-set -e
-t1="$(now_ms)"
-if [[ "$V_RC" -ne 0 ]]; then
-  echo "ERROR: positive GATE-MATDB-01 fquarry-verify bundle exited ${V_RC}, expected 0: ${VERIFY_OUT}" >&2
-  exit 8
+# The verifier runs with a cleared environment, as the verifier OS user in two-user mode. The
+# bundles, the trust root and the verifier binary are digested as --input by every verify step.
+VERIFY_ARGV=(env -i "$VERIFY_BIN")
+if [[ "$TWO_USER_MODE" == "true" ]]; then
+  VERIFY_ARGV=(sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN")
 fi
+
+# Step 13: verify-bundle (live positive `fquarry-verify bundle --trust`; the receipt id is
+# read from the verifier's recorded stdout)
+run_step "verify-bundle" "Replay" 0 \
+  --input bundle="${BUNDLES_DIR}/positive.json" \
+  --input trust_root="$STAGED_TRUST" \
+  --input verify_bin="$VERIFY_BIN" \
+  --detail-json "{\"case_id\":\"GATE-MATDB-01\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"runner_host\":\"${ACTUAL_HOST}\",\"synthetic\":true}" \
+  --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
+  -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "${BUNDLES_DIR}/positive.json"
 RECEIPT_ID="$(python3 -I -c '
 import json, sys
-env = json.loads(sys.stdin.read())
-v = env["data"]["verdict"]
-assert "Pass" in v, f"expected Pass verdict, got {v}"
-assert env["data"].get("synthetic") is True or env["data"].get("is_synthetic") is True or "Pass" in v
-rcpt = v["Pass"]["independent_rerun"]
-assert rcpt and not rcpt.startswith("self-verified"), f"placeholder receipt_id: {rcpt}"
+env = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+rcpt = env["data"]["verdict"]["Pass"]["independent_rerun"]
+assert rcpt.startswith("rcpt:verify:") and len(rcpt) == len("rcpt:verify:") + 64, f"invalid receipt_id: {rcpt}"
 print(rcpt)
-' <<<"$VERIFY_OUT")"
-log_step "verify-bundle" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} --json ${BUNDLES_DIR}/positive.json" 0 "$((t1 - t0))" \
-  "{\"positive_bundle\":\"${POS_ID}\"}" \
-  "{\"case_id\":\"GATE-MATDB-01\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"receipt_id\":\"${RECEIPT_ID}\",\"runner_host\":\"${ACTUAL_HOST}\",\"synthetic\":true}"
+' "$OUT_DIR/verify-bundle.out")"
 
-# Step 8: verify-mutated-bundles (5 mutated bundles MUST ALL exit 8 through `fquarry-verify bundle`)
-t0="$(now_ms)"
-for mfile in mutated_omit.json mutated_reorder.json mutated_duplicate.json mutated_altered_expected.json mutated_poisoned_input.json; do
-  set +e
-  M_OUT="$(run_verify "${BUNDLES_DIR}/${mfile}")"
-  M_RC=$?
-  set -e
-  if [[ "$M_RC" -ne 8 ]]; then
-    echo "ERROR: mutated bundle ${mfile} exited ${M_RC}, expected 8: ${M_OUT}" >&2
+# Steps 14-18: each mutated bundle is its own step and MUST exit 8 through
+# `fquarry-verify bundle`; the refusal code is read from the verifier's recorded stdout.
+for spec in omit:mutated_omit.json reorder:mutated_reorder.json duplicate:mutated_duplicate.json \
+  altered-expected:mutated_altered_expected.json poisoned-input:mutated_poisoned_input.json; do
+  mutation="${spec%%:*}"
+  bundle_file="${BUNDLES_DIR}/${spec#*:}"
+  bundle_id="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["bundle_id"])' "$bundle_file")"
+  run_step "verify-mutated-${mutation}" "Replay" 8 \
+    --input bundle="$bundle_file" \
+    --input trust_root="$STAGED_TRUST" \
+    --input verify_bin="$VERIFY_BIN" \
+    --detail-json "{\"case_id\":\"GATE-MATDB-01-MUTATED-${mutation}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${bundle_id}\",\"mutation\":\"${mutation}\",\"synthetic\":true}" \
+    --detail-from-stdout verifier_refusal_code=/refusal/code \
+    -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
+done
+
+# Final BD-017 check: hash chain, roster, this run id, this run's tail, and every record observed.
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+  --expect-tail "$LAST_RECORD" --require-observed >"$SUMMARY_PATH"
+
+# Step-log controls: a missing step, a reordered step, a duplicated step and a foreign run id
+# MUST each fail `e2e-log check` with exit 8.
+MISSING_LOG="$OUT_DIR/steps_missing.jsonl"
+REORDERED_LOG="$OUT_DIR/steps_reordered.jsonl"
+DUP_LOG="$OUT_DIR/steps_duplicate.jsonl"
+python3 -I -c '
+import sys
+lines = open(sys.argv[1], "r", encoding="utf-8").readlines()
+assert len(lines) == 18, f"expected 18 steps, got {len(lines)}"
+open(sys.argv[2], "w", encoding="utf-8").writelines(lines[:-2] + lines[-1:])
+swapped = list(lines)
+swapped[1], swapped[2] = swapped[2], swapped[1]
+open(sys.argv[3], "w", encoding="utf-8").writelines(swapped)
+open(sys.argv[4], "w", encoding="utf-8").writelines(lines + lines[-1:])
+' "$LOG_PATH" "$MISSING_LOG" "$REORDERED_LOG" "$DUP_LOG"
+
+set +e
+"$XTASK_BIN" e2e-log check --log "$MISSING_LOG" --roster "$ROSTER" >"$OUT_DIR/check_missing.json" 2>&1
+rc_missing=$?
+"$XTASK_BIN" e2e-log check --log "$REORDERED_LOG" --roster "$ROSTER" >"$OUT_DIR/check_reordered.json" 2>&1
+rc_reordered=$?
+"$XTASK_BIN" e2e-log check --log "$DUP_LOG" --roster "$ROSTER" >"$OUT_DIR/check_duplicate.json" 2>&1
+rc_duplicate=$?
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "${RUN_ID}-foreign" >"$OUT_DIR/check_foreign_run.json" 2>&1
+rc_foreign=$?
+set -e
+for pair in "missing:${rc_missing}:check_missing" "reordered:${rc_reordered}:check_reordered" \
+  "duplicate:${rc_duplicate}:check_duplicate" "foreign-run-id:${rc_foreign}:check_foreign_run"; do
+  IFS=':' read -r what rc file <<<"$pair"
+  if [[ "$rc" -ne 8 ]]; then
+    echo "ERROR: expected ${what} e2e-log check exit 8, got ${rc}" >&2
+    cat "$OUT_DIR/${file}.json" >&2
     exit 8
   fi
 done
-t1="$(now_ms)"
-log_step "verify-mutated-bundles" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} (5 mutated bundles: omit, reorder, duplicate, altered-expected, poisoned-input)" 8 "$((t1 - t0))" \
-  "{\"mutated_omit\":\"${OMIT_ID}\",\"mutated_altered\":\"${ALT_ID}\"}" \
-  "{\"case_id\":\"GATE-MATDB-01-MUTATED-BUNDLES\",\"expected_digest\":\"${ALT_ID}\",\"inputs_digest\":\"${OMIT_ID}\",\"synthetic\":true}" \
-  "FQUARRY-REF-233"
 
-"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
-echo "BD-021.08 GATE-MATDB-01 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; receipt=${RECEIPT_ID}; 8/8 hash-linked steps verified; summary=${SUMMARY_PATH})"
+echo "BD-021.08 GATE-MATDB-01 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; receipt=${RECEIPT_ID}; 18/18 steps executed and recorded by e2e-log run, incl. 7 mutated controls and 5 mutated bundles exit 8; missing/reordered/duplicate/foreign-run-id step-log controls exit 8; summary=${SUMMARY_PATH})"

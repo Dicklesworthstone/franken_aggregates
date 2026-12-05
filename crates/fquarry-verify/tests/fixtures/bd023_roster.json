@@ -1,5 +1,5 @@
 {
-  "roster_id": "bd-023.gate-gym-03.m0.v1",
+  "roster_id": "bd-023.gate-gym-03.m0.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
@@ -108,7 +108,7 @@
       "world": "Sim"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "required_detail_fields": ["case_id", "inputs_digest", "next_action_argv", "synthetic"],
       "step": "remedy-robot-docs-608",
       "world": "Reality"
     },
@@ -128,8 +128,28 @@
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
-      "step": "verify-mutated-bundles",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-omit",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-reorder",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-duplicate",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-altered-expected",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-poisoned-input",
       "world": "Replay"
     }
   ]

@@ -1,5 +1,5 @@
 {
-  "roster_id": "bd-016.gate-fa-01.m0.v1",
+  "roster_id": "bd-016.gate-fa-01.m0.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
@@ -83,13 +83,33 @@
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["binary_digest", "custody_mode", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "runner_host", "upstream_fa_ref"],
+      "required_detail_fields": ["binary_digest", "custody_mode", "fa_pin", "inputs_digest", "receipt_id", "runner_host"],
       "step": "verify-bundle",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["binary_digest", "effect_count", "fa_pin", "inputs_digest", "measured_byte_count", "receipt_id", "upstream_fa_ref"],
-      "step": "verify-mutated-bundles",
+      "required_detail_fields": ["binary_digest", "fa_pin", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-omit",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "fa_pin", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-reorder",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "fa_pin", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-duplicate",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "fa_pin", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-altered-expected",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["binary_digest", "fa_pin", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-poisoned-input",
       "world": "Replay"
     }
   ]

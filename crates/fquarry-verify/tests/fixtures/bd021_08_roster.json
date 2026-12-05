@@ -1,9 +1,9 @@
 {
-  "roster_id": "bd-021.08.gate-matdb-01.m0.v1",
+  "roster_id": "bd-021.08.gate-matdb-01.m0.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
+      "required_detail_fields": ["case_id", "disk_matches_embedded", "expected_digest", "inputs_digest", "synthetic"],
       "step": "digest-frozen-fixtures",
       "world": "Replay"
     },
@@ -23,8 +23,38 @@
       "world": "Sim"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
-      "step": "run-mutated-controls",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m01",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m02",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m03",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m04",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m05",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m06",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "observed_exit_code", "passed_as_expected", "synthetic"],
+      "step": "run-mutated-control-m07",
       "world": "Replay"
     },
     {
@@ -33,13 +63,33 @@
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "receipt_id", "synthetic"],
+      "required_detail_fields": ["case_id", "custody_mode", "expected_digest", "inputs_digest", "receipt_id", "runner_host", "synthetic"],
       "step": "verify-bundle",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "synthetic"],
-      "step": "verify-mutated-bundles",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-omit",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-reorder",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-duplicate",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-altered-expected",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "synthetic", "verifier_refusal_code"],
+      "step": "verify-mutated-poisoned-input",
       "world": "Replay"
     }
   ]

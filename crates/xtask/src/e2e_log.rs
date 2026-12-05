@@ -8,9 +8,18 @@
 //! reserved `detail.observation` key; `check --require-observed` refuses any record that `run`
 //! did not write or whose declared expectation was not met, and `check --run-id` /
 //! `--expect-tail` bind a log to one run so an older valid log cannot stand in for a new one.
+//! `run --detail-from-stdout KEY[=/json/pointer]` copies a detail value out of the command's own
+//! stdout (strict JSON, digested as `output_digests.stdout`) instead of taking it from the caller,
+//! and lists the copied keys under `observation.detail_from_stdout`.
 //! Limits: the log is hash-chained, not signed, so a hand-written JSONL can still imitate `run`
 //! output; the binding to the build is only what `observation.program_digest` and `--input`
 //! digests record.
+//!
+//! `script` builds the binaries an e2e script needs (`cargo build --locked`), runs the script with
+//! a fresh `TMPDIR`, and prints every `steps.jsonl` / `summary.json` it left there. It exists so an
+//! e2e script can run under `rch exec --clean-overlay --base <commit> -- cargo run -p xtask -- ...`
+//! (exact-commit mode only admits cargo commands), instead of on a synced shared working tree that
+//! carries other people's uncommitted edits.
 //!
 //! Wiring (owned by `CalmPanther` in `crates/xtask/`):
 //! - `crates/xtask/Cargo.toml`: add `fquarry-wire = { path = "../fquarry-wire" }`
@@ -47,7 +56,7 @@ const OBSERVATION_KEY: &str = "observation";
 /// `observation.by` marker written only by `e2e-log run`.
 const OBSERVED_BY: &str = "xtask e2e-log run";
 /// Every `e2e-log run` flag takes exactly one value.
-const RUN_VALUE_FLAGS: [&str; 12] = [
+const RUN_VALUE_FLAGS: [&str; 13] = [
     "--log",
     "--roster",
     "--run-id",
@@ -60,19 +69,20 @@ const RUN_VALUE_FLAGS: [&str; 12] = [
     "--output",
     "--input",
     "--detail-json",
+    "--detail-from-stdout",
 ];
 
 fn budget() -> DecodeBudget {
     DecodeBudget::standard()
 }
 
-/// Entry point dispatched from `xtask` main for `xtask e2e-log <begin|step|run|check> ...`.
+/// Entry point dispatched from `xtask` main for `xtask e2e-log <begin|step|run|check|script> ...`.
 pub fn run_cli(args: &[String]) -> i32 {
     let Some(subcmd) = args.first().map(String::as_str) else {
         emit_error(
             EXIT_USAGE,
             Some("FQUARRY-REF-492"),
-            "missing subcommand for `e2e-log` (expected begin|step|run|check)",
+            "missing subcommand for `e2e-log` (expected begin|step|run|check|script)",
         );
         return EXIT_USAGE;
     };
@@ -81,6 +91,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         "step" => cmd_step(&args[1..]),
         "run" => cmd_run(&args[1..]),
         "check" => cmd_check(&args[1..]),
+        "script" => cmd_script(&args[1..]),
         "--help" | "-h" | "help" => {
             println!("Usage:");
             println!("  xtask e2e-log begin --log <FILE> --roster <FILE> --run-id <ID>");
@@ -105,9 +116,14 @@ pub fn run_cli(args: &[String]) -> i32 {
             println!(
                 "                      [--input <K=PATH>]... [--output <K=PATH>]... [--stdout-file <FILE>] [--stderr-file <FILE>]"
             );
-            println!("                      [--detail-json <JSON>] -- <PROGRAM> [ARG]...");
+            println!(
+                "                      [--detail-json <JSON>] [--detail-from-stdout <KEY[=/POINTER]>]... -- <PROGRAM> [ARG]..."
+            );
             println!(
                 "  xtask e2e-log check <LOG> --roster <FILE> [--run-id <ID>] [--expect-tail <HEX>] [--require-observed]"
+            );
+            println!(
+                "  xtask e2e-log script [--package <P>]... [--bin <B>]... [--example <E>]... -- <SCRIPT> [ARG]..."
             );
             EXIT_OK
         }
@@ -115,7 +131,9 @@ pub fn run_cli(args: &[String]) -> i32 {
             emit_error(
                 EXIT_USAGE,
                 Some("FQUARRY-REF-492"),
-                &format!("unknown `e2e-log` subcommand `{other}` (expected begin|step|run|check)"),
+                &format!(
+                    "unknown `e2e-log` subcommand `{other}` (expected begin|step|run|check|script)"
+                ),
             );
             EXIT_USAGE
         }
@@ -618,6 +636,7 @@ fn cmd_run(args: &[String]) -> i32 {
     let mut outputs: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut inputs: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut detail: BTreeMap<String, Value> = BTreeMap::new();
+    let mut detail_from_stdout: BTreeMap<String, String> = BTreeMap::new();
 
     let mut i = 0usize;
     while i < flags.len() {
@@ -719,6 +738,38 @@ fn cmd_run(args: &[String]) -> i32 {
                     }
                 }
             }
+            "--detail-from-stdout" => {
+                let (key, pointer) = match v.split_once('=') {
+                    Some((k, p)) => (k, p.to_string()),
+                    None => (v, format!("/{v}")),
+                };
+                let key_ok = !key.is_empty()
+                    && key != OBSERVATION_KEY
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c));
+                if !key_ok || !(pointer.is_empty() || pointer.starts_with('/')) {
+                    emit_error(
+                        EXIT_USAGE,
+                        Some("FQUARRY-REF-492"),
+                        &format!(
+                            "`--detail-from-stdout` expects KEY or KEY=/json/pointer (KEY of [A-Za-z0-9_.:-], not `{OBSERVATION_KEY}`), got `{v}`"
+                        ),
+                    );
+                    return EXIT_USAGE;
+                }
+                if detail_from_stdout
+                    .insert(key.to_string(), pointer)
+                    .is_some()
+                {
+                    emit_error(
+                        EXIT_USAGE,
+                        Some("FQUARRY-REF-492"),
+                        &format!("duplicate `--detail-from-stdout` key `{key}`"),
+                    );
+                    return EXIT_USAGE;
+                }
+            }
             _ => unreachable!("flag membership checked against RUN_VALUE_FLAGS"),
         }
         i += 2;
@@ -745,6 +796,14 @@ fn cmd_run(args: &[String]) -> i32 {
             EXIT_USAGE,
             Some("FQUARRY-REF-492"),
             &format!("detail key `{OBSERVATION_KEY}` is written by `e2e-log run` itself"),
+        );
+        return EXIT_USAGE;
+    }
+    if let Some(key) = detail_from_stdout.keys().find(|k| detail.contains_key(*k)) {
+        emit_error(
+            EXIT_USAGE,
+            Some("FQUARRY-REF-492"),
+            &format!("detail key `{key}` is given by both --detail-json and --detail-from-stdout"),
         );
         return EXIT_USAGE;
     }
@@ -806,7 +865,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     let command = shell_join(argv);
     let observation = |met: bool| -> Value {
-        json!({
+        let mut obs = json!({
             "by": OBSERVED_BY,
             "program_path": program_path.display().to_string(),
             "program_digest": program_digest.as_str(),
@@ -814,11 +873,21 @@ fn cmd_run(args: &[String]) -> i32 {
             "expected_exit": expect_exit.as_u8(),
             "expected_refusal": expect_refusal,
             "expectation_met": met,
-        })
+        });
+        if !detail_from_stdout.is_empty()
+            && let Value::Object(map) = &mut obs
+        {
+            map.insert("detail_from_stdout".into(), json!(detail_from_stdout));
+        }
+        obs
     };
 
-    // Refuse a step the log would reject BEFORE running anything.
+    // Refuse a step the log would reject BEFORE running anything. Keys read from stdout are
+    // present (as null) so the roster's required-detail check sees them.
     let mut preflight_detail = detail.clone();
+    for key in detail_from_stdout.keys() {
+        preflight_detail.insert(key.clone(), Value::Null);
+    }
     preflight_detail.insert(OBSERVATION_KEY.to_owned(), observation(true));
     let preflight = StepRecordInput {
         step: step_name.clone(),
@@ -914,6 +983,36 @@ fn cmd_run(args: &[String]) -> i32 {
         }
     }
 
+    if !detail_from_stdout.is_empty() {
+        let parsed = match from_strict_json::<Value>(&output.stdout, budget()) {
+            Ok((value, _)) => value,
+            Err(e) => {
+                emit_error(
+                    EXIT_VERIFY,
+                    None,
+                    &format!(
+                        "step `{step_name}` stdout is not strict JSON ({}), so --detail-from-stdout cannot be read; nothing recorded",
+                        e.message
+                    ),
+                );
+                return EXIT_VERIFY;
+            }
+        };
+        for (key, pointer) in &detail_from_stdout {
+            let Some(value) = parsed.pointer(pointer) else {
+                emit_error(
+                    EXIT_VERIFY,
+                    None,
+                    &format!(
+                        "step `{step_name}` stdout has no value at `{pointer}` for detail `{key}`; nothing recorded"
+                    ),
+                );
+                return EXIT_VERIFY;
+            };
+            detail.insert(key.clone(), value.clone());
+        }
+    }
+
     let refusal_observed = expect_refusal.as_deref().is_some_and(|code| {
         contains_bytes(&output.stdout, code.as_bytes())
             || contains_bytes(&output.stderr, code.as_bytes())
@@ -957,6 +1056,162 @@ fn cmd_run(args: &[String]) -> i32 {
             if met { EXIT_OK } else { EXIT_VERIFY }
         }
         Err(code) => code,
+    }
+}
+
+/// `e2e-log script`: build the named cargo targets, run the e2e script with stdin closed and a fresh
+/// `TMPDIR`, then print the step logs and summaries it wrote there. Exits with the script's exit
+/// code (1 if it was killed by a signal), 5 if the build or the launch failed.
+fn cmd_script(args: &[String]) -> i32 {
+    let Some(sep) = args.iter().position(|a| a == "--") else {
+        emit_error(
+            EXIT_USAGE,
+            Some("FQUARRY-REF-492"),
+            "`e2e-log script` requires `-- <SCRIPT> [ARG]...` after its flags",
+        );
+        return EXIT_USAGE;
+    };
+    let (flags, script) = (&args[..sep], &args[sep + 1..]);
+    let Some(script_path) = script.first().filter(|s| !s.is_empty()) else {
+        emit_error(
+            EXIT_USAGE,
+            Some("FQUARRY-REF-492"),
+            "`e2e-log script` requires a script after `--`",
+        );
+        return EXIT_USAGE;
+    };
+    let mut build_args: Vec<String> = Vec::new();
+    for pair in flags.chunks(2) {
+        let (flag, value) = (pair[0].as_str(), pair.get(1).map(String::as_str));
+        let cargo_flag = match flag {
+            "--package" => "-p",
+            "--bin" => "--bin",
+            "--example" => "--example",
+            _ => {
+                emit_error(
+                    EXIT_USAGE,
+                    Some("FQUARRY-REF-492"),
+                    &format!("unknown flag `{flag}` for `e2e-log script`"),
+                );
+                return EXIT_USAGE;
+            }
+        };
+        let Some(value) = value.filter(|v| !v.is_empty() && !v.starts_with('-')) else {
+            emit_error(
+                EXIT_USAGE,
+                Some("FQUARRY-REF-492"),
+                &format!("missing value for `{flag}`"),
+            );
+            return EXIT_USAGE;
+        };
+        build_args.push(cargo_flag.to_owned());
+        build_args.push(value.to_owned());
+    }
+
+    if !build_args.is_empty() {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let status = Command::new(&cargo)
+            .args(["build", "--locked"])
+            .args(&build_args)
+            .stdin(Stdio::null())
+            .status();
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(s) => {
+                emit_error(
+                    EXIT_IO,
+                    None,
+                    &format!(
+                        "`cargo build --locked {}` failed: {s}",
+                        build_args.join(" ")
+                    ),
+                );
+                return EXIT_IO;
+            }
+            Err(e) => {
+                emit_error(EXIT_IO, None, &format!("failed to launch cargo: {e}"));
+                return EXIT_IO;
+            }
+        }
+    }
+
+    let tmp = match tempfile::Builder::new()
+        .prefix("fquarry-e2e-script-")
+        .tempdir()
+    {
+        Ok(dir) => dir.keep(),
+        Err(e) => {
+            emit_error(EXIT_IO, None, &format!("failed to create a temp dir: {e}"));
+            return EXIT_IO;
+        }
+    };
+    let status = match Command::new("bash")
+        .arg(script_path)
+        .args(&script[1..])
+        .env("TMPDIR", &tmp)
+        .stdin(Stdio::null())
+        .status()
+    {
+        Ok(s) => s,
+        Err(e) => {
+            emit_error(
+                EXIT_IO,
+                None,
+                &format!("failed to launch `bash {script_path}`: {e}"),
+            );
+            return EXIT_IO;
+        }
+    };
+
+    let mut found = Vec::new();
+    collect_script_logs(&tmp, 0, &mut found);
+    found.sort();
+    for path in &found {
+        match fs::read(path) {
+            Ok(bytes) => {
+                println!(
+                    "==> e2e-log script: {} ({} bytes, blake3 {})",
+                    path.display(),
+                    bytes.len(),
+                    blake3_digest(&bytes).as_str()
+                );
+                println!("{}", String::from_utf8_lossy(&bytes).trim_end());
+            }
+            Err(e) => println!("==> e2e-log script: {} unreadable: {e}", path.display()),
+        }
+    }
+    let code = status.code().unwrap_or(1);
+    println!(
+        "==> e2e-log script: `{script_path}` exited {code} ({} log file(s) under {})",
+        found.len(),
+        tmp.display()
+    );
+    code
+}
+
+/// Every `steps.jsonl` / `summary.json` under `dir` (bounded depth; symlinks not followed).
+fn collect_script_logs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_script_logs(&path, depth + 1, found);
+        } else if kind.is_file()
+            && matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some("steps.jsonl" | "summary.json")
+            )
+        {
+            found.push(path);
+        }
     }
 }
 

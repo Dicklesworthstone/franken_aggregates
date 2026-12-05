@@ -1,14 +1,14 @@
 {
-  "roster_id": "bd-015.gate-verify-03.m0.v1",
+  "roster_id": "bd-015.gate-verify-03.m0.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "lock_digest"],
+      "required_detail_fields": ["case_id", "fifth_variant_rejected", "inputs_digest", "lock_digest", "record_count"],
       "step": "check-stack-lock-and-5th-variant",
       "world": "Reality"
     },
     {
-      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest"],
+      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest", "resolved"],
       "step": "resolve-fa-pin",
       "world": "Reality"
     },
@@ -18,7 +18,7 @@
       "world": "Reality"
     },
     {
-      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest"],
+      "required_detail_fields": ["case_id", "commit", "evidence_status", "inputs_digest", "resolved"],
       "step": "resolve-frankensim-pin",
       "world": "Reality"
     },
@@ -28,12 +28,17 @@
       "world": "Reality"
     },
     {
-      "required_detail_fields": ["case_id", "inputs_digest", "mismatched_binary_digest", "pinned_binary_digest", "runner_host", "verdict"],
-      "step": "real-binary-positive-and-unpinned-negative",
+      "required_detail_fields": ["case_id", "inputs_digest", "pinned_binary_digest", "runner_host", "verdict"],
+      "step": "real-binary-positive",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest"],
+      "required_detail_fields": ["case_id", "inputs_digest", "mismatched_binary_digest", "pinned_binary_digest", "runner_host", "verdict"],
+      "step": "real-binary-unpinned-negative",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["all_passed", "case_id", "expected_digest", "inputs_digest", "output_digest"],
       "step": "negative-controls-530-507-531-532-rch",
       "world": "Replay"
     },
@@ -43,12 +48,32 @@
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest"],
-      "step": "verify-mutated-bundles",
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-omit",
       "world": "Replay"
     },
     {
-      "required_detail_fields": ["case_id", "inputs_digest", "lock_after", "lock_before", "unchanged"],
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-reorder",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-duplicate",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-altered-expected",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "expected_digest", "inputs_digest", "mutation", "verifier_refusal_code"],
+      "step": "verify-mutated-poisoned-input",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["case_id", "inputs_digest", "lock_after", "lock_before"],
       "step": "verify-lock-unchanged",
       "world": "Reality"
     }

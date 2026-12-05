@@ -4,6 +4,8 @@
 //! what it observed (exit code, stream and output-file digests, program digest), refuse what it
 //! cannot represent, refuse out-of-order steps before executing anything, and `check` must
 //! refuse caller-asserted records, unmet expectations, foreign run ids and a stale tail.
+//! `--detail-from-stdout` must copy detail values out of the observed stdout, satisfy the
+//! roster's required detail fields, and record nothing when stdout cannot supply them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,17 +47,31 @@ fn last_json(out: &Output) -> Value {
 }
 
 fn fixture(steps: &[&str]) -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
     let roster = StepRoster::from_step_names("e2e-log-run-test", steps.iter().copied())
         .expect("valid roster");
-    let roster_path = dir.path().join("roster.json");
-    fs::write(
-        &roster_path,
-        roster
+    fixture_from_roster_bytes(
+        &roster
             .canonical_jcs_bytes(DecodeBudget::standard())
             .expect("canonical roster"),
     )
-    .expect("write roster");
+}
+
+/// One `Sim` step named `only` whose roster requires `required` detail fields.
+fn fixture_requiring(required: &[&str]) -> Fixture {
+    let roster = serde_json::json!({
+        "roster_id": "e2e-log-run-test-required",
+        "schema": "fquarry.step_roster.v1",
+        "steps": [{"required_detail_fields": required, "step": "only", "world": "Sim"}],
+    });
+    fixture_from_roster_bytes(
+        &to_jcs_bytes(&roster, DecodeBudget::standard()).expect("canonical roster"),
+    )
+}
+
+fn fixture_from_roster_bytes(roster_bytes: &[u8]) -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let roster_path = dir.path().join("roster.json");
+    fs::write(&roster_path, roster_bytes).expect("write roster");
     let log = dir.path().join("steps.jsonl");
     let out = xtask(&[
         "e2e-log",
@@ -406,4 +422,165 @@ fn run_usage_errors_execute_nothing() {
     assert_ne!(run(&f, "only", "1", &[], &touch).status.code(), Some(0));
     assert!(!marker.exists());
     assert_eq!(fs::read_to_string(&f.log).expect("log"), "");
+}
+
+#[test]
+fn detail_from_stdout_copies_observed_values_and_satisfies_required_fields() {
+    let f = fixture_requiring(&["count", "digest", "label"]);
+    let stdout_json = r#"{"digest":"d1","nested":{"n":3,"absent":null}}"#;
+    let out = run(
+        &f,
+        "only",
+        "0",
+        &[
+            "--detail-json",
+            r#"{"label":"caller-known"}"#,
+            "--detail-from-stdout",
+            "count=/nested/n",
+            "--detail-from-stdout",
+            "digest",
+            "--detail-from-stdout",
+            "was_null=/nested/absent",
+        ],
+        &[SH, "-c", "printf '%s\\n' \"$1\"", "sh", stdout_json],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", last_json(&out));
+    let recs = records(&f);
+    assert_eq!(recs.len(), 1);
+    let detail = &recs[0].detail;
+    assert_eq!(detail["count"], serde_json::json!(3));
+    assert_eq!(detail["digest"], serde_json::json!("d1"));
+    assert_eq!(detail["was_null"], Value::Null);
+    assert_eq!(detail["label"], serde_json::json!("caller-known"));
+    assert_eq!(
+        detail["observation"]["detail_from_stdout"],
+        serde_json::json!({"count": "/nested/n", "digest": "/digest", "was_null": "/nested/absent"})
+    );
+    assert_eq!(
+        recs[0].output_digests["stdout"].as_str(),
+        digest_hex(format!("{stdout_json}\n").as_bytes())
+    );
+    assert_eq!(
+        check(&f, &["--run-id", RUN_ID, "--require-observed"])
+            .status
+            .code(),
+        Some(0)
+    );
+
+    // Without the stdout keys the roster's required fields are missing: refused before running.
+    let g = fixture_requiring(&["count"]);
+    let marker = g.dir.path().join("executed");
+    let refused = run(&g, "only", "0", &[], &["touch", p(&marker)]);
+    assert_ne!(refused.status.code(), Some(0), "{}", last_json(&refused));
+    assert!(
+        !marker.exists(),
+        "command ran despite a missing required field"
+    );
+}
+
+#[test]
+fn detail_from_stdout_records_nothing_when_stdout_cannot_supply_the_value() {
+    for script in [
+        r#"printf '{"other":1}\n'"#,
+        "printf 'not json\\n'",
+        r#"printf '{"count":1,"count":2}\n'"#,
+    ] {
+        let f = fixture_requiring(&["count"]);
+        let out = run(
+            &f,
+            "only",
+            "0",
+            &["--detail-from-stdout", "count"],
+            &[SH, "-c", script],
+        );
+        assert_eq!(out.status.code(), Some(8), "{script}: {}", last_json(&out));
+        assert_eq!(fs::read_to_string(&f.log).expect("log"), "", "{script}");
+    }
+}
+
+#[test]
+fn detail_from_stdout_usage_errors_execute_nothing() {
+    let cases: [&[&str]; 6] = [
+        &["--detail-from-stdout", "count=no-leading-slash"],
+        &["--detail-from-stdout", ""],
+        &["--detail-from-stdout", "observation"],
+        &["--detail-from-stdout", "bad/key=/x"],
+        &[
+            "--detail-from-stdout",
+            "count",
+            "--detail-from-stdout",
+            "count=/n",
+        ],
+        &[
+            "--detail-json",
+            r#"{"count":1}"#,
+            "--detail-from-stdout",
+            "count",
+        ],
+    ];
+    for extra in cases {
+        let f = fixture(&["only"]);
+        let marker = f.dir.path().join("executed");
+        let out = run(&f, "only", "0", extra, &["touch", p(&marker)]);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {}", last_json(&out));
+        assert!(
+            !marker.exists(),
+            "{extra:?}: command ran despite a usage error"
+        );
+        assert_eq!(fs::read_to_string(&f.log).expect("log"), "", "{extra:?}");
+    }
+}
+
+#[test]
+fn script_runs_with_a_fresh_tmpdir_prints_its_step_logs_and_keeps_its_exit_code() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = dir.path().join("fake_e2e.sh");
+    fs::write(
+        &script,
+        "set -eu\nmkdir -p \"$TMPDIR/run-1\"\nprintf '{\"seq\":0}\\n' >\"$TMPDIR/run-1/steps.jsonl\"\n\
+         printf '{\"ok\":true}' >\"$TMPDIR/run-1/summary.json\"\nprintf 'ignored' >\"$TMPDIR/run-1/other.txt\"\n\
+         read -r line || echo \"stdin closed\"\necho \"arg=$1\"\nexit 3\n",
+    )
+    .expect("write script");
+    let out = xtask(&["e2e-log", "script", "--", p(&script), "first-arg"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("stdin closed"), "{text}");
+    assert!(text.contains("arg=first-arg"), "{text}");
+    let steps_header = format!(
+        "steps.jsonl (10 bytes, blake3 {})",
+        digest_hex(b"{\"seq\":0}\n")
+    );
+    assert!(text.contains(&steps_header), "{text}");
+    assert!(text.contains("{\"seq\":0}"), "{text}");
+    assert!(text.contains("summary.json (11 bytes"), "{text}");
+    assert!(!text.contains("other.txt"), "{text}");
+    assert!(text.contains("exited 3 (2 log file(s) under"), "{text}");
+}
+
+#[test]
+fn script_usage_errors_run_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("executed");
+    let script = dir.path().join("touch.sh");
+    fs::write(&script, format!("touch '{}'\n", p(&marker))).expect("write script");
+    for args in [
+        vec!["e2e-log", "script", p(&script)],
+        vec!["e2e-log", "script", "--"],
+        vec!["e2e-log", "script", "--features", "x", "--", p(&script)],
+        vec!["e2e-log", "script", "--bin", "--", p(&script)],
+        vec![
+            "e2e-log",
+            "script",
+            "--package",
+            "--bin",
+            "x",
+            "--",
+            p(&script),
+        ],
+    ] {
+        let out = xtask(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert!(!marker.exists(), "script ran despite a usage error");
 }

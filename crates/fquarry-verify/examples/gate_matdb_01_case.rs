@@ -98,6 +98,15 @@ fn main() -> ExitCode {
                     "embedded_digest": embedded_d.as_str(),
                 }));
             }
+            // BLAKE3 over the RFC 8785 JCS bytes of each list, so a step log can record them
+            // from this output instead of a script re-deriving them.
+            let (Ok(inputs_jcs), Ok(outputs_jcs)) = (
+                to_jcs_bytes(&pinned_inputs, VERIFY_BUDGET),
+                to_jcs_bytes(&expected_outputs, VERIFY_BUDGET),
+            ) else {
+                eprintln!("failed to canonicalize pinned inputs or expected outputs");
+                return ExitCode::from(8);
+            };
             let out = serde_json::json!({
                 "gate_id": GATE_MATDB_01_ID,
                 "roster_id": GATE_MATDB_01_ROSTER_ID,
@@ -106,7 +115,9 @@ fn main() -> ExitCode {
                 "disk_matches_embedded": disk_matches_embedded,
                 "fixture_files": fixture_files,
                 "pinned_inputs": pinned_inputs,
+                "pinned_inputs_digest": blake3_wire_digest(&inputs_jcs).as_str(),
                 "expected_outputs": expected_outputs,
+                "expected_outputs_digest": blake3_wire_digest(&outputs_jcs).as_str(),
             });
             println!("{out}");
             if disk_matches_embedded {

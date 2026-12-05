@@ -4,15 +4,21 @@
 # real sibling pin resolution for FA `455fd0fd...` and FrankenSim `1db0c116...`,
 # real binary BLAKE3 hashing via `rch --target` dispatch or pre-built binaries with
 # honest `Ineligible:UNPINNED` whenever a pinned build is unavailable on this host,
-# real compiled-binary positive + mismatched/working-tree UNPINNED negative,
-# refusal/negative controls 530/507/531/532 + RCH local-fallback guard, live
-# `fquarry-verify bundle --trust` positive + 5 mutated bundles, and BD-017
-# `xtask e2e-log` intact + 3 tampered step-log controls).
+# real compiled-binary positive and mismatched-binary UNPINNED negative (one step each),
+# refusal/negative controls 530/507/531/532 + RCH local-fallback guard, and live
+# `fquarry-verify bundle --trust` on the signed positive bundle + 5 mutated bundles).
 #
-# Drives pre-built binaries ONLY (zero `cargo test` inside E2E, zero fake
-# `fquarry-verify pin-conformance`/`builtin` commands, zero ASCII-label binary
-# hashes, zero fabricated runner host, real measured durations, truthful
-# custody_mode, and real verifier receipt_id).
+# Every one of the 15 roster steps (`bd015_roster.json`) is executed BY `xtask e2e-log
+# run`, which records the observed exit code, duration, argv digest, stdout/stderr digests
+# and program/--input digests; values from a command's output are copied from its recorded
+# stdout. The log is checked with `--run-id --expect-tail --require-observed`, and missing,
+# reordered, duplicated and foreign-run-id step logs must fail the check.
+#
+# NOT fixed here: the positive and mutated bundles are still assembled by the Python block
+# below, whose build provenance (toolchain/source-tree/lock/feature digests, the fquarry-verify
+# component commit, the oracle derivation) is label hashes and a stale commit, not measured
+# values; only the fquarry-verify binary digest in it is real. The verifier checks signatures,
+# roster and recomputed outputs, not those.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -120,56 +126,62 @@ else
 fi
 as_verifier chmod 0700 "$VERIFIER_DIR" || exit 7
 
-now_ms() {
-  python3 -I -c 'import time; print(int(time.time() * 1000))'
+# Every step record is written by `xtask e2e-log run`: it executes the argv itself (no shell,
+# stdin closed) and records the observed exit code, duration, argv digest, stdout/stderr digests
+# and the program/--input digests. Detail values that come from a command's output are copied
+# from its recorded stdout (`--detail-from-stdout`), never re-typed here. A step that fails, or
+# whose exit code differs from the declared expectation, stops the script.
+LAST_RECORD=""
+run_step() {
+  local step="$1" world="$2" expect="$3"
+  shift 3
+  local status="$OUT_DIR/log_${step}.json"
+  if ! "$XTASK_BIN" e2e-log run --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+    --step "$step" --world "$world" --expect-exit "$expect" \
+    --stdout-file "$OUT_DIR/${step}.out" --stderr-file "$OUT_DIR/${step}.err" "$@" >"$status"; then
+    echo "ERROR: step ${step} failed or missed its expectation (expected exit ${expect}):" >&2
+    cat "$status" "$OUT_DIR/${step}.err" >&2 2>/dev/null || true
+    exit 8
+  fi
+  LAST_RECORD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["record_digest"])' "$status")"
+}
+
+# The observation `run` wrote for the most recent step (program and --input digests).
+last_observation() {
+  python3 -I -c 'import json,sys; print(json.dumps(json.loads(open(sys.argv[1], encoding="utf-8").read().splitlines()[-1])["detail"]["observation"]))' "$LOG_PATH"
 }
 
 "$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG_PATH" >"$OUT_DIR/begin.json" || { cat "$OUT_DIR/begin.json" >&2; exit 8; }
 
-log_step() {
-  local step="$1" world="$2" cmd_str="$3" ec="$4" dur="$5" out_dig_json="$6" det_json="$7" ref_code="${8:-}"
-  local args=(
-    e2e-log step
-    --log "$LOG_PATH"
-    --roster "$ROSTER"
-    --run-id "$RUN_ID"
-    --step "$step"
-    --world "$world"
-    --command "$cmd_str"
-    --exit-code "$ec"
-    --duration-ms "$dur"
-    --output-digests-json "$out_dig_json"
-    --detail-json "$det_json"
-  )
-  if [[ -n "$ref_code" ]]; then
-    args+=(--refusal-code "$ref_code")
-  fi
-  "$XTASK_BIN" "${args[@]}" >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
-}
-
-# Fetch canonical metadata for BuiltinGateVerify03M0V1
+# Setup (not a roster step): the frozen GATE-VERIFY-03 metadata (expected outputs). Steps that
+# take an expectation from it digest it as --input meta.
 META_JSON="$OUT_DIR/meta.json"
 "$CASE_BIN" --cut "$CUT_ID" meta >"$META_JSON"
 ROSTER_DIGEST="$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); assert len(m["expected_outputs"])==6; print(m["roster_digest"])' "$META_JSON")"
+expected_one() {
+  python3 -I -c 'import json,sys; print({o["name"]: o["digest"] for o in json.load(open(sys.argv[1]))["expected_outputs"]}[sys.argv[2]])' "$META_JSON" "$1"
+}
 
 # Step 1: check-stack-lock-and-5th-variant (decode real franken-stack.lock + reject 5th EvidenceStatus variant)
-t0="$(now_ms)"
-LOCK_JSON="$OUT_DIR/check_lock.json"
-"$CASE_BIN" check-lock --lock "$LOCK_PATH" >"$LOCK_JSON"
-LOCK_BEFORE="$(python3 -I - "$LOCK_JSON" <<'PY'
+run_step "check-stack-lock-and-5th-variant" "Reality" 0 \
+  --input franken_stack_lock="$LOCK_PATH" \
+  --detail-json '{"case_id":"franken-stack.lock-decode-and-5th-variant"}' \
+  --detail-from-stdout lock_digest \
+  --detail-from-stdout inputs_digest=/lock_digest \
+  --detail-from-stdout fifth_variant_rejected \
+  --detail-from-stdout record_count \
+  -- "$CASE_BIN" check-lock --lock "$LOCK_PATH"
+LOCK_BEFORE="$(python3 -I - "$OUT_DIR/check-stack-lock-and-5th-variant.out" "$(last_observation)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+obs = json.loads(sys.argv[2])
 assert d["fifth_variant_rejected"] is True, d
 assert d["record_count"] >= 10, d
 assert d["lock_bytes"] > 0, d
+assert d["lock_digest"] == obs["input_digests"]["franken_stack_lock"], (d["lock_digest"], obs["input_digests"])
 print(d["lock_digest"])
 PY
 )"
-t1="$(now_ms)"
-log_step "check-stack-lock-and-5th-variant" "Reality" \
-  "gate_verify_03_case check-lock --lock $LOCK_PATH" 0 "$((t1 - t0))" \
-  "{\"franken_stack_lock\":\"${LOCK_BEFORE}\"}" \
-  "{\"case_id\":\"franken-stack.lock-decode-and-5th-variant\",\"expected_digest\":\"${LOCK_BEFORE}\",\"inputs_digest\":\"${LOCK_BEFORE}\",\"lock_digest\":\"${LOCK_BEFORE}\"}"
 
 # Helper: optionally dispatch a real pinned sibling build through `rch --target` (explicit
 # BD015_ENABLE_RCH_PIN_BUILD=1 when rch + sibling git repo with the pinned commit exist).
@@ -209,26 +221,66 @@ else:
 PY
 }
 
-# Step 2: resolve-fa-pin (real local sibling commit probe; honest NotReproducedHere if absent)
-t0="$(now_ms)"
-FA_RESOLVE_JSON="$OUT_DIR/resolve_fa.json"
-"$CASE_BIN" resolve --component franken_accounting --commit "$FA_PIN" --repo "$FA_REPO" >"$FA_RESOLVE_JSON"
-FA_RES_SUMMARY="$(python3 -I - "$FA_RESOLVE_JSON" <<'PY'
+# Steps 2 and 4: resolve-<component>-pin (real local sibling commit probe; honest
+# NotReproducedHere if the sibling repo or commit is absent). Sets PIN_RESOLVED. The step
+# helpers run in this shell, never inside `$(...)`, so LAST_RECORD and `exit` keep working.
+PIN_RESOLVED=""
+resolve_pin_step() {
+  local step="$1" component="$2" commit="$3" repo="$4"
+  run_step "$step" "Reality" 0 \
+    --detail-json "{\"case_id\":\"${step}\",\"commit\":\"${commit}\",\"inputs_digest\":\"${LOCK_BEFORE}\"}" \
+    --detail-from-stdout evidence_status \
+    --detail-from-stdout resolved \
+    -- "$CASE_BIN" resolve --component "$component" --commit "$commit" --repo "$repo"
+  PIN_RESOLVED="$(python3 -I - "$OUT_DIR/${step}.out" "$commit" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-assert d["commit"] == "455fd0fd5f3a4b512f54685e96249924362e4385", d
-print(f"{str(d['resolved']).lower()}|{d['evidence_status']}")
+assert d["commit"] == sys.argv[2], d
+print(str(d["resolved"]).lower())
 PY
 )"
-IFS='|' read -r FA_RESOLVED FA_EVID_STATUS <<<"$FA_RES_SUMMARY"
-t1="$(now_ms)"
-log_step "resolve-fa-pin" "Reality" \
-  "gate_verify_03_case resolve --component franken_accounting --commit $FA_PIN --repo $FA_REPO" 0 "$((t1 - t0))" \
-  "{\"fa_resolve_inputs\":\"${LOCK_BEFORE}\"}" \
-  "{\"case_id\":\"resolve-fa-pin\",\"commit\":\"${FA_PIN}\",\"evidence_status\":\"${FA_EVID_STATUS}\",\"inputs_digest\":\"${LOCK_BEFORE}\"}"
+}
 
-# Step 3: evaluate-fa-pin-build (hash REAL pinned fa binary if supplied/built; else honest Ineligible:UNPINNED)
-t0="$(now_ms)"
+# Steps 3 and 5: evaluate-<component>-pin-build. With a built pinned binary (supplied, or built
+# through `rch --target` when BD015_ENABLE_RCH_PIN_BUILD=1) the expectation is exit 0 Eligible;
+# without one it is exit 8 Ineligible:UNPINNED. Either way the binary digest, runner host and
+# verdict are read from the recorded output. Sets PIN_VERDICT.
+PIN_VERDICT=""
+evaluate_pin_step() {
+  local step="$1" commit="$2" bin_path="$3"
+  shift 3
+  local expect=8 inputs=()
+  if [[ -n "$bin_path" && -r "$bin_path" ]]; then
+    expect=0
+    inputs=(--input pinned_bin="$bin_path")
+  fi
+  run_step "$step" "Reality" "$expect" ${inputs[@]+"${inputs[@]}"} \
+    --detail-json "{\"case_id\":\"${step}\",\"commit\":\"${commit}\",\"inputs_digest\":\"${LOCK_BEFORE}\",\"target_triple\":\"${TARGET_TRIPLE}\"}" \
+    --detail-from-stdout binary_digest=/pinned_binary_digest \
+    --detail-from-stdout runner_host \
+    --detail-from-stdout verdict=/eligibility/outcome \
+    -- "$CASE_BIN" "$@"
+  PIN_VERDICT="$(python3 -I - "$OUT_DIR/${step}.out" "$expect" "$(last_observation)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+expect = int(sys.argv[2])
+obs = json.loads(sys.argv[3])
+elig = d["eligibility"]
+if expect == 0:
+    assert elig["outcome"] == "eligible", d
+    assert d["pinned_binary_bytes"] > 0, d
+    assert d["pinned_binary_digest"] == obs["input_digests"]["pinned_bin"], (d["pinned_binary_digest"], obs["input_digests"])
+    print("Eligible")
+else:
+    assert elig["outcome"] == "ineligible", d
+    assert elig["reason"].get("kind") == "unpinned_build", d
+    print("Ineligible:UNPINNED")
+PY
+)"
+}
+
+resolve_pin_step "resolve-fa-pin" franken_accounting "$FA_PIN" "$FA_REPO"
+FA_RESOLVED="$PIN_RESOLVED"
 FA_BIN_PATH="${BD015_FA_PINNED_BIN:-}"
 FA_BUILD_HOST="$ACTUAL_HOST"
 if [[ -z "$FA_BIN_PATH" && "$FA_RESOLVED" == "true" ]]; then
@@ -239,7 +291,6 @@ if [[ -z "$FA_BIN_PATH" && "$FA_RESOLVED" == "true" ]]; then
     FA_BUILD_HOST="$RCH_FA_WORKER"
   fi
 fi
-FA_EVAL_JSON="$OUT_DIR/eval_fa.json"
 FA_EVAL_ARGS=(
   evaluate-binary
   --component franken_accounting
@@ -256,59 +307,11 @@ if [[ -n "$FA_BIN_PATH" && -r "$FA_BIN_PATH" ]]; then
 else
   FA_EVAL_ARGS+=(--why "OPEN-PROG-3: no built pinned franken_accounting binary at $FA_PIN available on host $ACTUAL_HOST")
 fi
-set +e
-"$CASE_BIN" "${FA_EVAL_ARGS[@]}" >"$FA_EVAL_JSON"
-FA_EVAL_RC=$?
-set -e
-FA_EVAL_SUMMARY="$(python3 -I - "$FA_EVAL_JSON" "$FA_EVAL_RC" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-rc = int(sys.argv[2])
-elig = d["eligibility"]
-outcome = elig["outcome"]
-if outcome == "eligible":
-    assert rc == 0, (rc, d)
-    assert d["pinned_binary_bytes"] > 0, d
-    assert d["pinned_binary_digest"] != "0" * 64, d
-    verdict = "Eligible"
-    ref_code = ""
-else:
-    assert rc == 8, (rc, d)
-    assert outcome == "ineligible", d
-    assert elig["reason"].get("kind") == "unpinned_build", d
-    verdict = "Ineligible:UNPINNED"
-    ref_code = ""
-print(f"{verdict}|{d['pinned_binary_digest']}|{d['output_digest']}|{d['runner_host'] or 'none'}|{ref_code}")
-PY
-)"
-IFS='|' read -r FA_VERDICT FA_BIN_DIGEST FA_OUT_DIGEST FA_HOST_RECORDED FA_REF_CODE <<<"$FA_EVAL_SUMMARY"
-t1="$(now_ms)"
-log_step "evaluate-fa-pin-build" "Reality" \
-  "gate_verify_03_case evaluate-binary --component franken_accounting --commit $FA_PIN --target $TARGET_TRIPLE" "$FA_EVAL_RC" "$((t1 - t0))" \
-  "{\"fa_pin_eval\":\"${FA_OUT_DIGEST}\"}" \
-  "{\"binary_digest\":\"${FA_BIN_DIGEST}\",\"case_id\":\"evaluate-fa-pin-build\",\"commit\":\"${FA_PIN}\",\"inputs_digest\":\"${LOCK_BEFORE}\",\"runner_host\":\"${FA_HOST_RECORDED}\",\"target_triple\":\"${TARGET_TRIPLE}\",\"verdict\":\"${FA_VERDICT}\"}" \
-  "$FA_REF_CODE"
+evaluate_pin_step "evaluate-fa-pin-build" "$FA_PIN" "$FA_BIN_PATH" "${FA_EVAL_ARGS[@]}"
+FA_VERDICT="$PIN_VERDICT"
 
-# Step 4: resolve-frankensim-pin
-t0="$(now_ms)"
-FSIM_RESOLVE_JSON="$OUT_DIR/resolve_frankensim.json"
-"$CASE_BIN" resolve --component FrankenSim --commit "$FSIM_PIN" --repo "$FSIM_REPO" >"$FSIM_RESOLVE_JSON"
-FSIM_RES_SUMMARY="$(python3 -I - "$FSIM_RESOLVE_JSON" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-assert d["commit"] == "1db0c116997d5a8fcbd06483c1ecb48b9de44578", d
-print(f"{str(d['resolved']).lower()}|{d['evidence_status']}")
-PY
-)"
-IFS='|' read -r FSIM_RESOLVED FSIM_EVID_STATUS <<<"$FSIM_RES_SUMMARY"
-t1="$(now_ms)"
-log_step "resolve-frankensim-pin" "Reality" \
-  "gate_verify_03_case resolve --component FrankenSim --commit $FSIM_PIN --repo $FSIM_REPO" 0 "$((t1 - t0))" \
-  "{\"frankensim_resolve_inputs\":\"${LOCK_BEFORE}\"}" \
-  "{\"case_id\":\"resolve-frankensim-pin\",\"commit\":\"${FSIM_PIN}\",\"evidence_status\":\"${FSIM_EVID_STATUS}\",\"inputs_digest\":\"${LOCK_BEFORE}\"}"
-
-# Step 5: evaluate-frankensim-pin-build (hash REAL pinned FrankenSim binary if supplied/built; else honest Ineligible:UNPINNED)
-t0="$(now_ms)"
+resolve_pin_step "resolve-frankensim-pin" FrankenSim "$FSIM_PIN" "$FSIM_REPO"
+FSIM_RESOLVED="$PIN_RESOLVED"
 FSIM_BIN_PATH="${BD015_FRANKENSIM_PINNED_BIN:-}"
 FSIM_BUILD_HOST="$ACTUAL_HOST"
 if [[ -z "$FSIM_BIN_PATH" && "$FSIM_RESOLVED" == "true" ]]; then
@@ -319,7 +322,6 @@ if [[ -z "$FSIM_BIN_PATH" && "$FSIM_RESOLVED" == "true" ]]; then
     FSIM_BUILD_HOST="$RCH_FSIM_WORKER"
   fi
 fi
-FSIM_EVAL_JSON="$OUT_DIR/eval_frankensim.json"
 FSIM_EVAL_ARGS=(
   evaluate-binary
   --component FrankenSim
@@ -336,121 +338,85 @@ if [[ -n "$FSIM_BIN_PATH" && -r "$FSIM_BIN_PATH" ]]; then
 else
   FSIM_EVAL_ARGS+=(--why "OPEN-PROG-3: no built pinned FrankenSim xtask binary at $FSIM_PIN available on host $ACTUAL_HOST")
 fi
-set +e
-"$CASE_BIN" "${FSIM_EVAL_ARGS[@]}" >"$FSIM_EVAL_JSON"
-FSIM_EVAL_RC=$?
-set -e
-FSIM_EVAL_SUMMARY="$(python3 -I - "$FSIM_EVAL_JSON" "$FSIM_EVAL_RC" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-rc = int(sys.argv[2])
-elig = d["eligibility"]
-outcome = elig["outcome"]
-if outcome == "eligible":
-    assert rc == 0, (rc, d)
-    assert d["pinned_binary_bytes"] > 0, d
-    assert d["pinned_binary_digest"] != "0" * 64, d
-    verdict = "Eligible"
-else:
-    assert rc == 8, (rc, d)
-    assert outcome == "ineligible", d
-    assert elig["reason"].get("kind") == "unpinned_build", d
-    verdict = "Ineligible:UNPINNED"
-print(f"{verdict}|{d['pinned_binary_digest']}|{d['output_digest']}|{d['runner_host'] or 'none'}")
-PY
-)"
-IFS='|' read -r FSIM_VERDICT FSIM_BIN_DIGEST FSIM_OUT_DIGEST FSIM_HOST_RECORDED <<<"$FSIM_EVAL_SUMMARY"
-t1="$(now_ms)"
-log_step "evaluate-frankensim-pin-build" "Reality" \
-  "gate_verify_03_case evaluate-binary --component FrankenSim --commit $FSIM_PIN --target $TARGET_TRIPLE" "$FSIM_EVAL_RC" "$((t1 - t0))" \
-  "{\"frankensim_pin_eval\":\"${FSIM_OUT_DIGEST}\"}" \
-  "{\"binary_digest\":\"${FSIM_BIN_DIGEST}\",\"case_id\":\"evaluate-frankensim-pin-build\",\"commit\":\"${FSIM_PIN}\",\"inputs_digest\":\"${LOCK_BEFORE}\",\"runner_host\":\"${FSIM_HOST_RECORDED}\",\"target_triple\":\"${TARGET_TRIPLE}\",\"verdict\":\"${FSIM_VERDICT}\"}"
+evaluate_pin_step "evaluate-frankensim-pin-build" "$FSIM_PIN" "$FSIM_BIN_PATH" "${FSIM_EVAL_ARGS[@]}"
+FSIM_VERDICT="$PIN_VERDICT"
 
-# Step 6: real-binary-positive-and-unpinned-negative — hashes REAL compiled executables on disk
-# (`$VERIFY_BIN` matched positive -> exit 0 Eligible; mismatched real binary -> working-tree `fa`
-# if present, else `$XTASK_BIN` -> exit 8 Ineligible:UNPINNED; ZERO label hashes!).
-t0="$(now_ms)"
-REAL_POS_JSON="$OUT_DIR/real_bin_pos.json"
-REAL_NEG_JSON="$OUT_DIR/real_bin_neg.json"
+# Steps 6-7: real compiled executables on disk. The positive pins and observes `$VERIFY_BIN`
+# (exit 0 Eligible); the negative observes a different real binary (the working-tree `fa` if
+# present, else `$XTASK_BIN`) against the same pin (exit 8 Ineligible:UNPINNED). Both binaries
+# are digested by `run` as --input and must equal the digests the harness reports.
 UNPINNED_CANDIDATE="$XTASK_BIN"
 if [[ -r "$FA_REPO/target/debug/fa" ]]; then
   UNPINNED_CANDIDATE="$FA_REPO/target/debug/fa"
 fi
-"$CASE_BIN" evaluate-binary \
-  --component fquarry-verify-real-binary-control \
-  --posture Worker \
-  --commit "$FA_PIN" \
-  --locator "local-unpushed://real-binary-control" \
-  --target "$TARGET_TRIPLE" \
-  --runner-kind RchWorker \
-  --runner-host "$ACTUAL_HOST" \
-  --features default \
-  --pinned-bin "$VERIFY_BIN" \
-  --observed-bin "$VERIFY_BIN" >"$REAL_POS_JSON"
-
-set +e
-"$CASE_BIN" evaluate-binary \
-  --component fquarry-verify-real-binary-control \
-  --posture Worker \
-  --commit "$FA_PIN" \
-  --locator "local-unpushed://real-binary-control" \
-  --target "$TARGET_TRIPLE" \
-  --runner-kind RchWorker \
-  --runner-host "$ACTUAL_HOST" \
-  --features default \
-  --pinned-bin "$VERIFY_BIN" \
-  --observed-bin "$UNPINNED_CANDIDATE" >"$REAL_NEG_JSON"
-REAL_NEG_RC=$?
-set -e
-if [[ "$REAL_NEG_RC" -ne 8 ]]; then
-  echo "ERROR: mismatched real binary negative exited ${REAL_NEG_RC}, expected 8: $(cat "$REAL_NEG_JSON")" >&2
-  exit 8
-fi
-REAL_BIN_SUMMARY="$(python3 -I - "$REAL_POS_JSON" "$REAL_NEG_JSON" <<'PY'
+REAL_BIN_ARGS=(
+  evaluate-binary
+  --component fquarry-verify-real-binary-control
+  --posture Worker
+  --commit "$FA_PIN"
+  --locator "local-unpushed://real-binary-control"
+  --target "$TARGET_TRIPLE"
+  --runner-kind RchWorker
+  --runner-host "$ACTUAL_HOST"
+  --features default
+  --pinned-bin "$VERIFY_BIN"
+)
+run_step "real-binary-positive" "Replay" 0 \
+  --input pinned_bin="$VERIFY_BIN" \
+  --detail-json "{\"case_id\":\"real-binary-hash-positive\",\"runner_host\":\"${ACTUAL_HOST}\"}" \
+  --detail-from-stdout pinned_binary_digest \
+  --detail-from-stdout inputs_digest=/pinned_binary_digest \
+  --detail-from-stdout verdict=/eligibility/outcome \
+  -- "$CASE_BIN" "${REAL_BIN_ARGS[@]}" --observed-bin "$VERIFY_BIN"
+RB_PIN_DIG="$(python3 -I - "$OUT_DIR/real-binary-positive.out" "$(last_observation)" <<'PY'
 import json, sys
 pos = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-neg = json.load(open(sys.argv[2], "r", encoding="utf-8"))
+obs = json.loads(sys.argv[2])
 assert pos["eligibility"]["outcome"] == "eligible", pos
 assert pos["pinned_binary_bytes"] > 1024, pos
-assert pos["pinned_binary_digest"] == pos["observed_binary_digest"], pos
+assert pos["pinned_binary_digest"] == pos["observed_binary_digest"] == obs["input_digests"]["pinned_bin"], (pos, obs["input_digests"])
+print(pos["pinned_binary_digest"])
+PY
+)"
+run_step "real-binary-unpinned-negative" "Replay" 8 \
+  --input pinned_bin="$VERIFY_BIN" \
+  --input observed_bin="$UNPINNED_CANDIDATE" \
+  --detail-json "{\"case_id\":\"real-binary-hash-unpinned-negative\",\"runner_host\":\"${ACTUAL_HOST}\"}" \
+  --detail-from-stdout pinned_binary_digest \
+  --detail-from-stdout mismatched_binary_digest=/observed_binary_digest \
+  --detail-from-stdout inputs_digest=/pinned_binary_digest \
+  --detail-from-stdout verdict=/eligibility/outcome \
+  -- "$CASE_BIN" "${REAL_BIN_ARGS[@]}" --observed-bin "$UNPINNED_CANDIDATE"
+python3 -I - "$OUT_DIR/real-binary-unpinned-negative.out" "$(last_observation)" "$RB_PIN_DIG" <<'PY'
+import json, sys
+neg = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+obs = json.loads(sys.argv[2])
 assert neg["eligibility"]["outcome"] == "ineligible", neg
 assert neg["eligibility"]["reason"].get("kind") == "unpinned_build", neg
 assert neg["observed_binary_bytes"] > 1024, neg
-assert neg["observed_binary_digest"] != pos["pinned_binary_digest"], (pos, neg)
-print(f"{pos['pinned_binary_digest']}|{neg['observed_binary_digest']}|{pos['output_digest']}|{neg['output_digest']}")
+assert neg["observed_binary_digest"] == obs["input_digests"]["observed_bin"], (neg["observed_binary_digest"], obs["input_digests"])
+assert neg["observed_binary_digest"] != sys.argv[3], neg
 PY
-)"
-IFS='|' read -r RB_PIN_DIG RB_MIS_DIG RB_POS_OUT RB_NEG_OUT <<<"$REAL_BIN_SUMMARY"
-t1="$(now_ms)"
-log_step "real-binary-positive-and-unpinned-negative" "Replay" \
-  "gate_verify_03_case evaluate-binary --pinned-bin $VERIFY_BIN (pos=$VERIFY_BIN, neg=$UNPINNED_CANDIDATE)" 0 "$((t1 - t0))" \
-  "{\"real_pos\":\"${RB_POS_OUT}\",\"real_unpinned_neg\":\"${RB_NEG_OUT}\"}" \
-  "{\"case_id\":\"real-binary-hash-positive-and-unpinned-negative\",\"inputs_digest\":\"${RB_PIN_DIG}\",\"mismatched_binary_digest\":\"${RB_MIS_DIG}\",\"pinned_binary_digest\":\"${RB_PIN_DIG}\",\"runner_host\":\"${ACTUAL_HOST}\",\"verdict\":\"Eligible+Ineligible:UNPINNED\"}"
 
-# Step 7: negative-controls-530-507-531-532-rch
-t0="$(now_ms)"
-NEG_JSON="$OUT_DIR/negative_controls.json"
-"$CASE_BIN" --cut "$CUT_ID" negative-controls >"$NEG_JSON"
-NEG_SUMMARY="$(python3 -I - "$META_JSON" "$NEG_JSON" <<'PY'
+# Step 8: negative-controls-530-507-531-532-rch
+run_step "negative-controls-530-507-531-532-rch" "Replay" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"GATE-VERIFY-03-NEGATIVE-CONTROLS\",\"expected_digest\":\"$(expected_one negative_controls)\"}" \
+  --detail-from-stdout all_passed \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout output_digest \
+  -- "$CASE_BIN" --cut "$CUT_ID" negative-controls
+python3 -I - "$META_JSON" "$OUT_DIR/negative-controls-530-507-531-532-rch.out" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 neg = json.load(open(sys.argv[2], "r", encoding="utf-8"))
 exp_by_name = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
 assert neg["all_passed"] is True, neg
 assert neg["output_digest"] == exp_by_name["negative_controls"], (neg["output_digest"], exp_by_name["negative_controls"])
-print(f"{neg['inputs_digest']}|{exp_by_name['negative_controls']}|{neg['output_digest']}")
 PY
-)"
-IFS='|' read -r NC_IN NC_EXP NC_OUT <<<"$NEG_SUMMARY"
-t1="$(now_ms)"
-log_step "negative-controls-530-507-531-532-rch" "Replay" \
-  "gate_verify_03_case --cut $CUT_ID negative-controls" 0 "$((t1 - t0))" \
-  "{\"negative_controls\":\"${NC_OUT}\"}" \
-  "{\"case_id\":\"GATE-VERIFY-03-NEGATIVE-CONTROLS\",\"expected_digest\":\"${NC_EXP}\",\"inputs_digest\":\"${NC_IN}\"}"
 
-# Step 8: verify-bundle (build Ed25519-signed positive VerifyBundle + TrustRoot + 5 mutated bundles,
-# run live `fquarry-verify bundle --trust <root> --json <positive>` expecting exit 0 + real receipt_id)
-t0="$(now_ms)"
+# Setup (not a roster step): assemble the Ed25519-signed positive VerifyBundle, the verifier
+# TrustRoot and 5 mutated bundles (see the NOT-fixed note in the header).
 GEN_OUT="$(python3 -I - "$META_JSON" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE" "$ACTUAL_HOST" "$RB_PIN_DIG" <<'PY'
 import hashlib, json, os, struct, subprocess, sys
 
@@ -747,120 +713,105 @@ for fname, obj in [
 print(f"{pos['bundle_id']}|{omitted['bundle_id']}|{altered['bundle_id']}|{stage_digest}")
 PY
 )"
-IFS='|' read -r POS_ID OMIT_ID ALT_ID STAGE_DIGEST <<<"$GEN_OUT"
+IFS='|' read -r POS_ID _ _ STAGE_DIGEST <<<"$GEN_OUT"
 
+STAGED_TRUST="${STAGING_TRUST_DIR}/trust_root.json"
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
-chmod 0644 "${STAGING_TRUST_DIR}/trust_root.json"
-as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" "$TRUST_ROOT" || exit 7
+chmod 0644 "$STAGED_TRUST"
+as_verifier install -m 0600 "$STAGED_TRUST" "$TRUST_ROOT" || exit 7
 
-run_verify() {
-  local bundle_file="$1"
-  if [[ "$TWO_USER_MODE" == "true" ]]; then
-    sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  else
-    env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  fi
-}
-
-set +e
-VERIFY_OUT="$(run_verify "${BUNDLES_DIR}/positive.json")"
-V_RC=$?
-set -e
-t1="$(now_ms)"
-if [[ "$V_RC" -ne 0 ]]; then
-  echo "ERROR: positive GATE-VERIFY-03 fquarry-verify bundle exited ${V_RC}, expected 0: ${VERIFY_OUT}" >&2
-  exit 8
+# The verifier runs with a cleared environment, as the verifier OS user in two-user mode. The
+# bundles, the trust root and the verifier binary are digested as --input by every verify step.
+VERIFY_ARGV=(env -i "$VERIFY_BIN")
+if [[ "$TWO_USER_MODE" == "true" ]]; then
+  VERIFY_ARGV=(sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN")
 fi
+
+# Step 9: verify-bundle (live positive `fquarry-verify bundle --trust`; the receipt id is
+# read from the verifier's recorded stdout)
+run_step "verify-bundle" "Replay" 0 \
+  --input bundle="${BUNDLES_DIR}/positive.json" \
+  --input trust_root="$STAGED_TRUST" \
+  --input verify_bin="$VERIFY_BIN" \
+  --detail-json "{\"case_id\":\"GATE-VERIFY-03\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"runner_host\":\"${ACTUAL_HOST}\"}" \
+  --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
+  -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "${BUNDLES_DIR}/positive.json"
 RECEIPT_ID="$(python3 -I -c '
 import json, sys
-env = json.loads(sys.stdin.read())
-v = env["data"]["verdict"]
-assert "Pass" in v, f"expected Pass verdict, got {v}"
-rcpt = v["Pass"]["independent_rerun"]
-assert rcpt and not rcpt.startswith("self-verified") and not rcpt.startswith("rcpt:bd-015"), f"placeholder receipt_id: {rcpt}"
+env = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+rcpt = env["data"]["verdict"]["Pass"]["independent_rerun"]
+assert rcpt.startswith("rcpt:verify:") and len(rcpt) == len("rcpt:verify:") + 64, f"invalid receipt_id: {rcpt}"
+assert not rcpt.startswith("rcpt:bd-015"), f"placeholder receipt_id: {rcpt}"
 print(rcpt)
-' <<<"$VERIFY_OUT")"
-log_step "verify-bundle" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} --json ${BUNDLES_DIR}/positive.json" 0 "$((t1 - t0))" \
-  "{\"positive_bundle\":\"${POS_ID}\"}" \
-  "{\"case_id\":\"GATE-VERIFY-03\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"receipt_id\":\"${RECEIPT_ID}\",\"runner_host\":\"${ACTUAL_HOST}\"}"
+' "$OUT_DIR/verify-bundle.out")"
 
-# Step 9: verify-mutated-bundles (all 5 mutated bundles MUST exit 8 through `fquarry-verify bundle`)
-t0="$(now_ms)"
-for mfile in mutated_omit.json mutated_reorder.json mutated_duplicate.json mutated_altered_expected.json mutated_poisoned_input.json; do
-  set +e
-  M_OUT="$(run_verify "${BUNDLES_DIR}/${mfile}")"
-  M_RC=$?
-  set -e
-  if [[ "$M_RC" -ne 8 ]]; then
-    echo "ERROR: mutated bundle ${mfile} exited ${M_RC}, expected 8: ${M_OUT}" >&2
-    exit 8
-  fi
+# Steps 10-14: each mutated bundle is its own step and MUST exit 8 through
+# `fquarry-verify bundle`; the refusal code is read from the verifier's recorded stdout.
+for spec in omit:mutated_omit.json reorder:mutated_reorder.json duplicate:mutated_duplicate.json \
+  altered-expected:mutated_altered_expected.json poisoned-input:mutated_poisoned_input.json; do
+  mutation="${spec%%:*}"
+  bundle_file="${BUNDLES_DIR}/${spec#*:}"
+  bundle_id="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["bundle_id"])' "$bundle_file")"
+  run_step "verify-mutated-${mutation}" "Replay" 8 \
+    --input bundle="$bundle_file" \
+    --input trust_root="$STAGED_TRUST" \
+    --input verify_bin="$VERIFY_BIN" \
+    --detail-json "{\"case_id\":\"GATE-VERIFY-03-MUTATED-${mutation}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${bundle_id}\",\"mutation\":\"${mutation}\"}" \
+    --detail-from-stdout verifier_refusal_code=/refusal/code \
+    -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
 done
-t1="$(now_ms)"
-log_step "verify-mutated-bundles" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} (5 mutated bundles: omit, reorder, duplicate, altered-expected, poisoned-input)" 8 "$((t1 - t0))" \
-  "{\"mutated_omit\":\"${OMIT_ID}\",\"mutated_altered\":\"${ALT_ID}\"}" \
-  "{\"case_id\":\"GATE-VERIFY-03-MUTATED-BUNDLES\",\"expected_digest\":\"${ALT_ID}\",\"inputs_digest\":\"${OMIT_ID}\"}" \
-  "FQUARRY-REF-233"
 
-# Step 10: verify-lock-unchanged (confirm franken-stack.lock is byte-identical before and after)
-t0="$(now_ms)"
-LOCK_AFTER_JSON="$OUT_DIR/check_lock_after.json"
-"$CASE_BIN" check-lock --lock "$LOCK_PATH" >"$LOCK_AFTER_JSON"
-LOCK_AFTER="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["lock_digest"])' "$LOCK_AFTER_JSON")"
+# Step 15: verify-lock-unchanged (franken-stack.lock must be byte-identical after the run; the
+# after-digest is read from the recorded output and compared here)
+run_step "verify-lock-unchanged" "Reality" 0 \
+  --input franken_stack_lock="$LOCK_PATH" \
+  --detail-json "{\"case_id\":\"franken-stack.lock-unchanged\",\"inputs_digest\":\"${ROSTER_DIGEST}\",\"lock_before\":\"${LOCK_BEFORE}\"}" \
+  --detail-from-stdout lock_after=/lock_digest \
+  -- "$CASE_BIN" check-lock --lock "$LOCK_PATH"
+LOCK_AFTER="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["lock_digest"])' "$OUT_DIR/verify-lock-unchanged.out")"
 if [[ "$LOCK_BEFORE" != "$LOCK_AFTER" ]]; then
   echo "ERROR: franken-stack.lock mutated during BD-015 execution (${LOCK_BEFORE} != ${LOCK_AFTER})" >&2
   exit 8
 fi
-t1="$(now_ms)"
-log_step "verify-lock-unchanged" "Reality" \
-  "gate_verify_03_case check-lock --lock $LOCK_PATH (immutability check)" 0 "$((t1 - t0))" \
-  "{\"lock_after\":\"${LOCK_AFTER}\"}" \
-  "{\"case_id\":\"franken-stack.lock-unchanged\",\"inputs_digest\":\"${ROSTER_DIGEST}\",\"lock_after\":\"${LOCK_AFTER}\",\"lock_before\":\"${LOCK_BEFORE}\",\"unchanged\":true}"
 
-# Verify intact 10-step BD-017 JSONL chain passes exit 0.
-"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
+# Final BD-017 check: hash chain, roster, this run id, this run's tail, and every record observed.
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+  --expect-tail "$LAST_RECORD" --require-observed >"$SUMMARY_PATH"
 
-# Step-log tamper control 1: missing step (drop penultimate step -> 9 lines) fails exit 8.
-MISSING_LOG="$WORKDIR/missing.jsonl"
-head -n 8 "$LOG_PATH" >"$MISSING_LOG"
-tail -n 1 "$LOG_PATH" >>"$MISSING_LOG"
+# Step-log controls: a missing step, a reordered step, a duplicated step and a foreign run id
+# MUST each fail `e2e-log check` with exit 8.
+MISSING_LOG="$OUT_DIR/steps_missing.jsonl"
+REORDERED_LOG="$OUT_DIR/steps_reordered.jsonl"
+DUP_LOG="$OUT_DIR/steps_duplicate.jsonl"
+python3 -I -c '
+import sys
+lines = open(sys.argv[1], "r", encoding="utf-8").readlines()
+assert len(lines) == 15, f"expected 15 steps, got {len(lines)}"
+open(sys.argv[2], "w", encoding="utf-8").writelines(lines[:-2] + lines[-1:])
+swapped = list(lines)
+swapped[1], swapped[2] = swapped[2], swapped[1]
+open(sys.argv[3], "w", encoding="utf-8").writelines(swapped)
+open(sys.argv[4], "w", encoding="utf-8").writelines(lines + lines[-1:])
+' "$LOG_PATH" "$MISSING_LOG" "$REORDERED_LOG" "$DUP_LOG"
+
 set +e
-"$XTASK_BIN" e2e-log check --log "$MISSING_LOG" --roster "$ROSTER" >/dev/null 2>&1
-MISSING_RC=$?
+"$XTASK_BIN" e2e-log check --log "$MISSING_LOG" --roster "$ROSTER" >"$OUT_DIR/check_missing.json" 2>&1
+rc_missing=$?
+"$XTASK_BIN" e2e-log check --log "$REORDERED_LOG" --roster "$ROSTER" >"$OUT_DIR/check_reordered.json" 2>&1
+rc_reordered=$?
+"$XTASK_BIN" e2e-log check --log "$DUP_LOG" --roster "$ROSTER" >"$OUT_DIR/check_duplicate.json" 2>&1
+rc_duplicate=$?
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "${RUN_ID}-foreign" >"$OUT_DIR/check_foreign_run.json" 2>&1
+rc_foreign=$?
 set -e
-if [[ "$MISSING_RC" -ne 8 ]]; then
-  echo "ERROR: missing step log exited ${MISSING_RC}, expected 8" >&2
-  exit 8
-fi
+for pair in "missing:${rc_missing}:check_missing" "reordered:${rc_reordered}:check_reordered" \
+  "duplicate:${rc_duplicate}:check_duplicate" "foreign-run-id:${rc_foreign}:check_foreign_run"; do
+  IFS=':' read -r what rc file <<<"$pair"
+  if [[ "$rc" -ne 8 ]]; then
+    echo "ERROR: expected ${what} e2e-log check exit 8, got ${rc}" >&2
+    cat "$OUT_DIR/${file}.json" >&2
+    exit 8
+  fi
+done
 
-# Step-log tamper control 2: reordered step (swap steps 2 and 3) fails exit 8.
-REORDERED_LOG="$WORKDIR/reordered.jsonl"
-head -n 1 "$LOG_PATH" >"$REORDERED_LOG"
-sed -n '3p' "$LOG_PATH" >>"$REORDERED_LOG"
-sed -n '2p' "$LOG_PATH" >>"$REORDERED_LOG"
-tail -n +4 "$LOG_PATH" >>"$REORDERED_LOG"
-set +e
-"$XTASK_BIN" e2e-log check --log "$REORDERED_LOG" --roster "$ROSTER" >/dev/null 2>&1
-REORDERED_RC=$?
-set -e
-if [[ "$REORDERED_RC" -ne 8 ]]; then
-  echo "ERROR: reordered step log exited ${REORDERED_RC}, expected 8" >&2
-  exit 8
-fi
-
-# Step-log tamper control 3: duplicate step fails exit 8.
-DUP_LOG="$WORKDIR/dup.jsonl"
-cat "$LOG_PATH" >"$DUP_LOG"
-tail -n 1 "$LOG_PATH" >>"$DUP_LOG"
-set +e
-"$XTASK_BIN" e2e-log check --log "$DUP_LOG" --roster "$ROSTER" >/dev/null 2>&1
-DUP_RC=$?
-set -e
-if [[ "$DUP_RC" -ne 8 ]]; then
-  echo "ERROR: duplicate step log exited ${DUP_RC}, expected 8" >&2
-  exit 8
-fi
-
-echo "BD-015 GATE-VERIFY-03 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; target=${TARGET_TRIPLE}; fa=${FA_VERDICT}; frankensim=${FSIM_VERDICT}; receipt=${RECEIPT_ID}; 10/10 hash-linked steps verified; 5/5 mutated bundles + 3/3 tampered step-logs rejected exit 8; lock_unchanged=true; summary=${SUMMARY_PATH})"
+echo "BD-015 GATE-VERIFY-03 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; target=${TARGET_TRIPLE}; fa=${FA_VERDICT}; frankensim=${FSIM_VERDICT}; receipt=${RECEIPT_ID}; 15/15 steps executed and recorded by e2e-log run, incl. 5 mutated bundles exit 8; missing/reordered/duplicate/foreign-run-id step-log controls exit 8; lock_unchanged=true; summary=${SUMMARY_PATH})"

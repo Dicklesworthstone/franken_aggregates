@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # BD-023 (fq-z4r) logged end-to-end verification script for GATE-GYM-03 M0
-# (frozen PX-AGG-01..20 roster, live per-probe execution, parsed M0 remedy route
-# `fquarry robot-docs refusal FQUARRY-REF-608 --json`, all 20 dead-detector +
-# roster + paired-arm mutated controls, separate PX-AGG-21 diagnostic, live
-# `fquarry-verify bundle --trust` positive + 5 mutated bundles, and BD-017
-# `xtask e2e-log` intact + 3 tamper controls).
+# (frozen PX-AGG-01..20 roster, live per-probe execution, the M0 remedy route parsed from
+# PX-AGG-10's next action and executed (`fquarry robot-docs refusal FQUARRY-REF-608 --json`),
+# all 20 dead-detector + roster + paired-arm mutated controls, separate PX-AGG-21 diagnostic,
+# live `fquarry-verify bundle --trust` on the signed positive bundle + 5 mutated bundles).
 #
-# Drives pre-built binaries ONLY (zero `cargo test` inside E2E, zero fake
-# `fquarry-verify builtin ...` strings, frozen preregistered roster, real
-# measured durations, real hostname, truthful custody_mode, and real verifier
-# receipt_id).
+# Every one of the 30 roster steps (`bd023_roster.json`) is executed BY `xtask e2e-log run`,
+# which records the observed exit code, duration, argv digest, stdout/stderr digests and
+# program/--input digests; values from a command's output are copied from its recorded
+# stdout. The log is checked with `--run-id --expect-tail --require-observed`, and missing,
+# reordered, duplicated and foreign-run-id step logs must fail the check.
+#
+# NOT fixed here: the positive and mutated bundles are still assembled by the Python block
+# below, whose build provenance (toolchain/source-tree/lock/feature digests, the fquarry-verify
+# commit and binary digest, the oracle derivation) is label hashes and a stale commit, not
+# measured values. The verifier checks signatures, roster and recomputed outputs, not those.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -98,79 +103,80 @@ else
 fi
 as_verifier chmod 0700 "$VERIFIER_DIR" || exit 7
 
-now_ms() {
-  python3 -I -c 'import time; print(int(time.time() * 1000))'
+# Every step record is written by `xtask e2e-log run`: it executes the argv itself (no shell,
+# stdin closed) and records the observed exit code, duration, argv digest, stdout/stderr digests
+# and the program/--input digests. Detail values that come from a command's output are copied
+# from its recorded stdout (`--detail-from-stdout`), never re-typed here. A step that fails, or
+# whose exit code differs from the declared expectation, stops the script.
+LAST_RECORD=""
+run_step() {
+  local step="$1" world="$2" expect="$3"
+  shift 3
+  local status="$OUT_DIR/log_${step}.json"
+  if ! "$XTASK_BIN" e2e-log run --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+    --step "$step" --world "$world" --expect-exit "$expect" \
+    --stdout-file "$OUT_DIR/${step}.out" --stderr-file "$OUT_DIR/${step}.err" "$@" >"$status"; then
+    echo "ERROR: step ${step} failed or missed its expectation (expected exit ${expect}):" >&2
+    cat "$status" "$OUT_DIR/${step}.err" >&2 2>/dev/null || true
+    exit 8
+  fi
+  LAST_RECORD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["record_digest"])' "$status")"
+}
+
+# The observation `run` wrote for the most recent step (program and --input digests).
+last_observation() {
+  python3 -I -c 'import json,sys; print(json.dumps(json.loads(open(sys.argv[1], encoding="utf-8").read().splitlines()[-1])["detail"]["observation"]))' "$LOG_PATH"
 }
 
 "$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG_PATH" >"$OUT_DIR/begin.json" || { cat "$OUT_DIR/begin.json" >&2; exit 8; }
 
-log_step() {
-  local step="$1" world="$2" cmd_str="$3" ec="$4" dur="$5" out_dig_json="$6" det_json="$7" ref_code="${8:-}"
-  local args=(
-    e2e-log step
-    --log "$LOG_PATH"
-    --roster "$ROSTER"
-    --run-id "$RUN_ID"
-    --step "$step"
-    --world "$world"
-    --command "$cmd_str"
-    --exit-code "$ec"
-    --duration-ms "$dur"
-    --output-digests-json "$out_dig_json"
-    --detail-json "$det_json"
-  )
-  if [[ -n "$ref_code" ]]; then
-    args+=(--refusal-code "$ref_code")
-  fi
-  "$XTASK_BIN" "${args[@]}" >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
+expected_one() {
+  python3 -I -c 'import json,sys; print({o["name"]: o["digest"] for o in json.load(open(sys.argv[1]))["expected_outputs"]}[sys.argv[2]])' "$META_JSON" "$1"
 }
 
-# Step 1: digest-frozen-roster (query canonical frozen roster metadata and expected outputs)
-t0="$(now_ms)"
-META_JSON="$OUT_DIR/meta.json"
-"$CASE_BIN" --cut "$CUT_ID" meta >"$META_JSON"
-S1_SUMMARY="$(python3 -I - "$META_JSON" <<'PY'
+# Step 1: digest-frozen-roster (canonical frozen roster metadata and expected outputs)
+META_JSON="$OUT_DIR/digest-frozen-roster.out"
+run_step "digest-frozen-roster" "Replay" 0 \
+  --detail-json '{"case_id":"px-m0-roster-20"}' \
+  --detail-from-stdout inputs_digest=/roster_digest \
+  --detail-from-stdout expected_digest=/bound_roster_digest \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --cut "$CUT_ID" meta
+python3 -I - "$META_JSON" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 assert meta["gate_id"] == "GATE-GYM-03", meta
 assert meta["synthetic"] is True, meta
-assert len(meta["probe_ids"]) == 20, meta
+assert meta["probe_ids"] == [f"PX-AGG-{n:02d}" for n in range(1, 21)], meta["probe_ids"]
 assert len(meta["pinned_inputs"]) == 1, meta
 assert meta["pinned_inputs"][0]["name"] == "px_m0_roster", meta
 assert len(meta["expected_outputs"]) == 23, meta
 exp_by_name = {o["name"]: o["digest"] for o in meta["expected_outputs"]}
 assert exp_by_name["roster_digest"] == meta["bound_roster_digest"], meta
-print(f"{meta['roster_digest']}|{meta['bound_roster_digest']}")
 PY
-)"
-IFS='|' read -r ROSTER_DIGEST BOUND_ROSTER_DIGEST <<<"$S1_SUMMARY"
-t1="$(now_ms)"
-log_step "digest-frozen-roster" "Replay" \
-  "gate_gym_03_case --cut $CUT_ID meta" 0 "$((t1 - t0))" \
-  "{\"roster_digest\":\"${BOUND_ROSTER_DIGEST}\"}" \
-  "{\"case_id\":\"px-m0-roster-20\",\"expected_digest\":\"${BOUND_ROSTER_DIGEST}\",\"inputs_digest\":\"${ROSTER_DIGEST}\",\"synthetic\":true}"
 
-# Steps 2..21: execute EVERY single probe PX-AGG-01..20 live through `gate_gym_03_case probe`
-PX10_OUT="$OUT_DIR/probe_PX-AGG-10.json"
+# Steps 2-21: every probe PX-AGG-01..20 is its own executed step. The harness exits with the
+# probe's exit code: 0, except PX-AGG-10 (disabled detector) which must exit 8 with
+# FQUARRY-REF-608 present in its recorded output.
 for n in $(seq -w 1 20); do
   PROBE_ID="PX-AGG-${n}"
   STEP_NAME="probe-px-agg-${n}"
-  PROBE_OUT="$OUT_DIR/probe_${PROBE_ID}.json"
-  t0="$(now_ms)"
-  set +e
-  "$CASE_BIN" --cut "$CUT_ID" probe "$PROBE_ID" >"$PROBE_OUT"
-  P_RC=$?
-  set -e
-  t1="$(now_ms)"
-  EXPECTED_RC=0
+  EXPECT=(0)
   if [[ "$PROBE_ID" == "PX-AGG-10" ]]; then
-    EXPECTED_RC=8
+    EXPECT=(8 --expect-refusal FQUARRY-REF-608)
   fi
-  if [[ "$P_RC" -ne "$EXPECTED_RC" ]]; then
-    echo "ERROR: ${PROBE_ID} exited ${P_RC}, expected ${EXPECTED_RC}: $(cat "$PROBE_OUT")" >&2
-    exit 8
-  fi
-  PROBE_SUMMARY="$(python3 -I - "$META_JSON" "$PROBE_OUT" "$PROBE_ID" "$EXPECTED_RC" <<'PY'
+  run_step "$STEP_NAME" "Sim" "${EXPECT[@]}" \
+    --input meta="$META_JSON" \
+    --detail-json "{\"case_id\":\"${PROBE_ID}\",\"expected_digest\":\"$(expected_one "$PROBE_ID")\"}" \
+    --detail-from-stdout applicability \
+    --detail-from-stdout detector \
+    --detail-from-stdout escaped \
+    --detail-from-stdout inputs_digest \
+    --detail-from-stdout output_digest \
+    --detail-from-stdout positive_control_fired \
+    --detail-from-stdout synthetic \
+    -- "$CASE_BIN" --cut "$CUT_ID" probe "$PROBE_ID"
+  python3 -I - "$META_JSON" "$OUT_DIR/${STEP_NAME}.out" "$PROBE_ID" "${EXPECT[0]}" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 res = json.load(open(sys.argv[2], "r", encoding="utf-8"))
@@ -189,61 +195,45 @@ if pid == "PX-AGG-10":
 else:
     assert res["applicability"] == "exercised", res
     assert res["positive_control_fired"] is True, res
-ref_code = res["refusal_code"] or ""
-detail = json.dumps({
-    "applicability": res["applicability"],
-    "case_id": pid,
-    "detector": res["detector"],
-    "escaped": res["escaped"],
-    "expected_digest": exp_by_name[pid],
-    "inputs_digest": res["inputs_digest"],
-    "positive_control_fired": res["positive_control_fired"],
-    "synthetic": True,
-}, sort_keys=True, separators=(",", ":"))
-print(f"{res['output_digest']}|{ref_code}|{detail}")
 PY
-)"
-  IFS='|' read -r P_OUT_DIG P_REF_CODE P_DETAIL <<<"$PROBE_SUMMARY"
-  log_step "$STEP_NAME" "Sim" \
-    "gate_gym_03_case --cut $CUT_ID probe $PROBE_ID" "$P_RC" "$((t1 - t0))" \
-    "{\"${PROBE_ID}\":\"${P_OUT_DIG}\"}" \
-    "$P_DETAIL" \
-    "$P_REF_CODE"
 done
 
-# Step 22: parse PX-AGG-10's actual next_action_argv and execute live M0 remedy command!
-t0="$(now_ms)"
-REMEDY_OUT="$OUT_DIR/remedy_608.json"
-REMEDY_SUMMARY="$(python3 -I - "$FQUARRY_BIN" "$PX10_OUT" "$REMEDY_OUT" <<'PY'
-import hashlib, json, subprocess, sys
-fq_bin, px10_path, out_path = sys.argv[1:4]
-px10 = json.load(open(px10_path, "r", encoding="utf-8"))
-argv = px10["next_action_argv"]
-assert argv == ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-608"], argv
-proc = subprocess.run([fq_bin, *argv[1:], "--json"], capture_output=True, text=True)
-assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
-payload = json.loads(proc.stdout)
-raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-assert "FQUARRY-REF-608" in proc.stdout, payload
-with open(out_path, "wb") as fh:
-    fh.write(raw)
-out_dig = hashlib.sha256(raw).hexdigest()
-exp_dig = hashlib.sha256(b"FQUARRY-REF-608").hexdigest()
-print(f"{px10['output_digest']}|{exp_dig}|{out_dig}")
-PY
-)"
-IFS='|' read -r R_IN R_EXP R_OUT <<<"$REMEDY_SUMMARY"
-t1="$(now_ms)"
-log_step "remedy-robot-docs-608" "Reality" \
-  "fquarry robot-docs refusal FQUARRY-REF-608 --json (parsed from PX-AGG-10 next_actions)" 0 "$((t1 - t0))" \
-  "{\"remedy_608\":\"${R_OUT}\"}" \
-  "{\"case_id\":\"remedy-FQUARRY-REF-608\",\"expected_digest\":\"${R_EXP}\",\"inputs_digest\":\"${R_IN}\",\"synthetic\":true}"
+# Step 22: remedy-robot-docs-608 (execute the remedy route parsed from PX-AGG-10's recorded
+# next_action_argv: its argv[0] `fquarry` is the built fquarry binary, plus `--json`)
+PX10_OUT="$OUT_DIR/probe-px-agg-10.out"
+REMEDY_ARGS=()
+while IFS= read -r arg; do REMEDY_ARGS+=("$arg"); done < <(python3 -I -c '
+import json, sys
+argv = json.load(open(sys.argv[1], "r", encoding="utf-8"))["next_action_argv"]
+assert argv[0] == "fquarry" and all("\n" not in a for a in argv), argv
+print("\n".join(argv[1:]))
+' "$PX10_OUT")
+IFS='|' read -r PX10_DIGEST PX10_ARGV_JSON <<<"$(python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+print(d["output_digest"] + "|" + json.dumps(d["next_action_argv"], separators=(",", ":")))
+' "$PX10_OUT")"
+run_step "remedy-robot-docs-608" "Reality" 0 \
+  --input px_agg_10_output="$PX10_OUT" \
+  --detail-json "{\"case_id\":\"remedy-FQUARRY-REF-608\",\"inputs_digest\":\"${PX10_DIGEST}\",\"next_action_argv\":${PX10_ARGV_JSON},\"synthetic\":true}" \
+  -- "$FQUARRY_BIN" "${REMEDY_ARGS[@]}" --json
+python3 -I -c '
+import json, sys
+raw = open(sys.argv[1], "r", encoding="utf-8").read()
+json.loads(raw)
+assert "FQUARRY-REF-608" in raw, raw[:400]
+' "$OUT_DIR/remedy-robot-docs-608.out"
 
-# Step 23: execute ALL mutated controls live via `gate_gym_03_case mutated-controls`
-t0="$(now_ms)"
-MUT_OUT="$OUT_DIR/mutated_controls.json"
-"$CASE_BIN" --cut "$CUT_ID" mutated-controls >"$MUT_OUT"
-MUT_SUMMARY="$(python3 -I - "$META_JSON" "$MUT_OUT" <<'PY'
+# Step 23: mutated-controls (all 20 dead-detector probes + roster + paired-arm controls)
+run_step "mutated-controls" "Replay" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"MUTATED-CONTROLS-ALL-20\",\"expected_digest\":\"$(expected_one mutated_controls)\"}" \
+  --detail-from-stdout dead_detector_probes_tested \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout output_digest \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --cut "$CUT_ID" mutated-controls
+python3 -I - "$META_JSON" "$OUT_DIR/mutated-controls.out" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 mut = json.load(open(sys.argv[2], "r", encoding="utf-8"))
@@ -256,21 +246,18 @@ assert len(rep["dead_detector_escaped_ids"]) == 20, rep
 assert rep["paired_arm_control"]["omission_detected"] is True, rep
 assert rep["paired_arm_control"]["refusal_code"] == "FQUARRY-REF-608", rep
 assert rep["paired_arm_control"]["exit_code"] == 8, rep
-print(f"{mut['inputs_digest']}|{exp_by_name['mutated_controls']}|{mut['output_digest']}|{mut['dead_detector_probes_tested']}")
 PY
-)"
-IFS='|' read -r M_IN M_EXP M_OUT M_COUNT <<<"$MUT_SUMMARY"
-t1="$(now_ms)"
-log_step "mutated-controls" "Replay" \
-  "gate_gym_03_case --cut $CUT_ID mutated-controls" 0 "$((t1 - t0))" \
-  "{\"mutated_controls\":\"${M_OUT}\"}" \
-  "{\"case_id\":\"MUTATED-CONTROLS-ALL-20\",\"dead_detector_probes_tested\":${M_COUNT},\"expected_digest\":\"${M_EXP}\",\"inputs_digest\":\"${M_IN}\",\"synthetic\":true}"
 
-# Step 24: execute separate PX-AGG-21 C122 diagnostic live (outside 0/20 denominator)
-t0="$(now_ms)"
-DIAG_OUT="$OUT_DIR/diagnostic_px21.json"
-"$CASE_BIN" --cut "$CUT_ID" diagnostic >"$DIAG_OUT"
-DIAG_SUMMARY="$(python3 -I - "$META_JSON" "$DIAG_OUT" <<'PY'
+# Step 24: diagnostic-px-agg-21 (separate PX-AGG-21 C122 diagnostic, outside the 0/20 denominator)
+run_step "diagnostic-px-agg-21" "Sim" 0 \
+  --input meta="$META_JSON" \
+  --detail-json "{\"case_id\":\"PX-AGG-21\",\"expected_digest\":\"$(expected_one px_agg_21_diagnostic)\"}" \
+  --detail-from-stdout inputs_digest \
+  --detail-from-stdout outside_m0_denominator \
+  --detail-from-stdout output_digest \
+  --detail-from-stdout synthetic \
+  -- "$CASE_BIN" --cut "$CUT_ID" diagnostic
+python3 -I - "$META_JSON" "$OUT_DIR/diagnostic-px-agg-21.out" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 diag = json.load(open(sys.argv[2], "r", encoding="utf-8"))
@@ -279,19 +266,10 @@ assert diag["case_id"] == "PX-AGG-21", diag
 assert diag["outside_m0_denominator"] is True, diag
 assert diag["passed"] is True, diag
 assert diag["output_digest"] == exp_by_name["px_agg_21_diagnostic"], (diag["output_digest"], exp_by_name["px_agg_21_diagnostic"])
-print(f"{diag['inputs_digest']}|{exp_by_name['px_agg_21_diagnostic']}|{diag['output_digest']}")
 PY
-)"
-IFS='|' read -r D_IN D_EXP D_OUT <<<"$DIAG_SUMMARY"
-t1="$(now_ms)"
-log_step "diagnostic-px-agg-21" "Sim" \
-  "gate_gym_03_case --cut $CUT_ID diagnostic" 0 "$((t1 - t0))" \
-  "{\"px_agg_21_diagnostic\":\"${D_OUT}\"}" \
-  "{\"case_id\":\"PX-AGG-21\",\"expected_digest\":\"${D_EXP}\",\"inputs_digest\":\"${D_IN}\",\"outside_m0_denominator\":true,\"synthetic\":true}"
 
-# Step 25: build real Ed25519-signed positive VerifyBundle + verifier TrustRoot + 5 mutated bundles,
-# then run `fquarry-verify bundle --trust <root> --json <positive>` (expect exit 0 + real receipt_id)
-t0="$(now_ms)"
+# Setup (not a roster step): assemble the Ed25519-signed positive VerifyBundle, the verifier
+# TrustRoot and 5 mutated bundles (see the NOT-fixed note in the header).
 GEN_OUT="$(python3 -I - "$META_JSON" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE" "$ACTUAL_HOST" <<'PY'
 import hashlib, json, os, struct, subprocess, sys
 
@@ -588,105 +566,91 @@ for fname, obj in [
 print(f"{pos['bundle_id']}|{omitted['bundle_id']}|{altered['bundle_id']}|{stage_digest}")
 PY
 )"
-IFS='|' read -r POS_ID OMIT_ID ALT_ID STAGE_DIGEST <<<"$GEN_OUT"
+IFS='|' read -r POS_ID _ _ STAGE_DIGEST <<<"$GEN_OUT"
 
+STAGED_TRUST="${STAGING_TRUST_DIR}/trust_root.json"
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
-chmod 0644 "${STAGING_TRUST_DIR}/trust_root.json"
-as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" "$TRUST_ROOT" || exit 7
+chmod 0644 "$STAGED_TRUST"
+as_verifier install -m 0600 "$STAGED_TRUST" "$TRUST_ROOT" || exit 7
 
-run_verify() {
-  local bundle_file="$1"
-  if [[ "$TWO_USER_MODE" == "true" ]]; then
-    sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  else
-    env -i "$VERIFY_BIN" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
-  fi
-}
-
-set +e
-VERIFY_OUT="$(run_verify "${BUNDLES_DIR}/positive.json")"
-V_RC=$?
-set -e
-t1="$(now_ms)"
-if [[ "$V_RC" -ne 0 ]]; then
-  echo "ERROR: positive GATE-GYM-03 fquarry-verify bundle exited ${V_RC}, expected 0: ${VERIFY_OUT}" >&2
-  exit 8
+# The verifier runs with a cleared environment, as the verifier OS user in two-user mode. The
+# bundles, the trust root and the verifier binary are digested as --input by every verify step.
+VERIFY_ARGV=(env -i "$VERIFY_BIN")
+if [[ "$TWO_USER_MODE" == "true" ]]; then
+  VERIFY_ARGV=(sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN")
 fi
+
+# Step 25: verify-bundle (live positive `fquarry-verify bundle --trust`; the receipt id is
+# read from the verifier's recorded stdout)
+run_step "verify-bundle" "Replay" 0 \
+  --input bundle="${BUNDLES_DIR}/positive.json" \
+  --input trust_root="$STAGED_TRUST" \
+  --input verify_bin="$VERIFY_BIN" \
+  --detail-json "{\"case_id\":\"GATE-GYM-03\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"runner_host\":\"${ACTUAL_HOST}\",\"synthetic\":true}" \
+  --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
+  -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "${BUNDLES_DIR}/positive.json"
 RECEIPT_ID="$(python3 -I -c '
 import json, sys
-env = json.loads(sys.stdin.read())
-v = env["data"]["verdict"]
-assert "Pass" in v, f"expected Pass verdict, got {v}"
-rcpt = v["Pass"]["independent_rerun"]
-assert rcpt and not rcpt.startswith("self-verified") and not rcpt.startswith("rcpt:bd-023"), f"placeholder receipt_id: {rcpt}"
+env = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+rcpt = env["data"]["verdict"]["Pass"]["independent_rerun"]
+assert rcpt.startswith("rcpt:verify:") and len(rcpt) == len("rcpt:verify:") + 64, f"invalid receipt_id: {rcpt}"
 print(rcpt)
-' <<<"$VERIFY_OUT")"
-log_step "verify-bundle" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} --json ${BUNDLES_DIR}/positive.json" 0 "$((t1 - t0))" \
-  "{\"positive_bundle\":\"${POS_ID}\"}" \
-  "{\"case_id\":\"GATE-GYM-03\",\"custody_mode\":\"${CUSTODY_MODE}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${POS_ID}\",\"receipt_id\":\"${RECEIPT_ID}\",\"runner_host\":\"${ACTUAL_HOST}\",\"synthetic\":true}"
+' "$OUT_DIR/verify-bundle.out")"
 
-# Step 26: verify-mutated-bundles (all 5 mutated bundles MUST exit 8 through `fquarry-verify bundle`)
-t0="$(now_ms)"
-for mfile in mutated_omit.json mutated_reorder.json mutated_duplicate.json mutated_altered_expected.json mutated_poisoned_input.json; do
-  set +e
-  M_OUT="$(run_verify "${BUNDLES_DIR}/${mfile}")"
-  M_RC=$?
-  set -e
-  if [[ "$M_RC" -ne 8 ]]; then
-    echo "ERROR: mutated bundle ${mfile} exited ${M_RC}, expected 8: ${M_OUT}" >&2
+# Steps 26-30: each mutated bundle is its own step and MUST exit 8 through
+# `fquarry-verify bundle`; the refusal code is read from the verifier's recorded stdout.
+for spec in omit:mutated_omit.json reorder:mutated_reorder.json duplicate:mutated_duplicate.json \
+  altered-expected:mutated_altered_expected.json poisoned-input:mutated_poisoned_input.json; do
+  mutation="${spec%%:*}"
+  bundle_file="${BUNDLES_DIR}/${spec#*:}"
+  bundle_id="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["bundle_id"])' "$bundle_file")"
+  run_step "verify-mutated-${mutation}" "Replay" 8 \
+    --input bundle="$bundle_file" \
+    --input trust_root="$STAGED_TRUST" \
+    --input verify_bin="$VERIFY_BIN" \
+    --detail-json "{\"case_id\":\"GATE-GYM-03-MUTATED-${mutation}\",\"expected_digest\":\"${STAGE_DIGEST}\",\"inputs_digest\":\"${bundle_id}\",\"mutation\":\"${mutation}\",\"synthetic\":true}" \
+    --detail-from-stdout verifier_refusal_code=/refusal/code \
+    -- "${VERIFY_ARGV[@]}" bundle --trust "$TRUST_ROOT" --json "$bundle_file"
+done
+
+# Final BD-017 check: hash chain, roster, this run id, this run's tail, and every record observed.
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
+  --expect-tail "$LAST_RECORD" --require-observed >"$SUMMARY_PATH"
+
+# Step-log controls: a missing step, a reordered step, a duplicated step and a foreign run id
+# MUST each fail `e2e-log check` with exit 8.
+MISSING_LOG="$OUT_DIR/steps_missing.jsonl"
+REORDERED_LOG="$OUT_DIR/steps_reordered.jsonl"
+DUP_LOG="$OUT_DIR/steps_duplicate.jsonl"
+python3 -I -c '
+import sys
+lines = open(sys.argv[1], "r", encoding="utf-8").readlines()
+assert len(lines) == 30, f"expected 30 steps, got {len(lines)}"
+open(sys.argv[2], "w", encoding="utf-8").writelines(lines[:-2] + lines[-1:])
+swapped = list(lines)
+swapped[1], swapped[2] = swapped[2], swapped[1]
+open(sys.argv[3], "w", encoding="utf-8").writelines(swapped)
+open(sys.argv[4], "w", encoding="utf-8").writelines(lines + lines[-1:])
+' "$LOG_PATH" "$MISSING_LOG" "$REORDERED_LOG" "$DUP_LOG"
+
+set +e
+"$XTASK_BIN" e2e-log check --log "$MISSING_LOG" --roster "$ROSTER" >"$OUT_DIR/check_missing.json" 2>&1
+rc_missing=$?
+"$XTASK_BIN" e2e-log check --log "$REORDERED_LOG" --roster "$ROSTER" >"$OUT_DIR/check_reordered.json" 2>&1
+rc_reordered=$?
+"$XTASK_BIN" e2e-log check --log "$DUP_LOG" --roster "$ROSTER" >"$OUT_DIR/check_duplicate.json" 2>&1
+rc_duplicate=$?
+"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" --run-id "${RUN_ID}-foreign" >"$OUT_DIR/check_foreign_run.json" 2>&1
+rc_foreign=$?
+set -e
+for pair in "missing:${rc_missing}:check_missing" "reordered:${rc_reordered}:check_reordered" \
+  "duplicate:${rc_duplicate}:check_duplicate" "foreign-run-id:${rc_foreign}:check_foreign_run"; do
+  IFS=':' read -r what rc file <<<"$pair"
+  if [[ "$rc" -ne 8 ]]; then
+    echo "ERROR: expected ${what} e2e-log check exit 8, got ${rc}" >&2
+    cat "$OUT_DIR/${file}.json" >&2
     exit 8
   fi
 done
-t1="$(now_ms)"
-log_step "verify-mutated-bundles" "Replay" \
-  "fquarry-verify bundle --trust ${TRUST_ROOT} (5 mutated bundles: omit, reorder, duplicate, altered-expected, poisoned-input)" 8 "$((t1 - t0))" \
-  "{\"mutated_omit\":\"${OMIT_ID}\",\"mutated_altered\":\"${ALT_ID}\"}" \
-  "{\"case_id\":\"GATE-GYM-03-MUTATED-BUNDLES\",\"expected_digest\":\"${ALT_ID}\",\"inputs_digest\":\"${OMIT_ID}\",\"synthetic\":true}" \
-  "FQUARRY-REF-233"
 
-# Verify intact 26-step BD-017 JSONL chain passes exit 0.
-"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
-
-# Step-log tamper control 1: missing step (drop penultimate step) fails exit 8.
-MISSING_LOG="$WORKDIR/missing.jsonl"
-head -n 24 "$LOG_PATH" >"$MISSING_LOG"
-tail -n 1 "$LOG_PATH" >>"$MISSING_LOG"
-set +e
-"$XTASK_BIN" e2e-log check --log "$MISSING_LOG" --roster "$ROSTER" >/dev/null 2>&1
-MISSING_RC=$?
-set -e
-if [[ "$MISSING_RC" -ne 8 ]]; then
-  echo "ERROR: missing step log exited ${MISSING_RC}, expected 8" >&2
-  exit 8
-fi
-
-# Step-log tamper control 2: reordered step (swap steps 2 and 3) fails exit 8.
-REORDERED_LOG="$WORKDIR/reordered.jsonl"
-head -n 1 "$LOG_PATH" >"$REORDERED_LOG"
-sed -n '3p' "$LOG_PATH" >>"$REORDERED_LOG"
-sed -n '2p' "$LOG_PATH" >>"$REORDERED_LOG"
-tail -n +4 "$LOG_PATH" >>"$REORDERED_LOG"
-set +e
-"$XTASK_BIN" e2e-log check --log "$REORDERED_LOG" --roster "$ROSTER" >/dev/null 2>&1
-REORDERED_RC=$?
-set -e
-if [[ "$REORDERED_RC" -ne 8 ]]; then
-  echo "ERROR: reordered step log exited ${REORDERED_RC}, expected 8" >&2
-  exit 8
-fi
-
-# Step-log tamper control 3: duplicate step fails exit 8.
-DUP_LOG="$WORKDIR/dup.jsonl"
-cat "$LOG_PATH" >"$DUP_LOG"
-tail -n 1 "$LOG_PATH" >>"$DUP_LOG"
-set +e
-"$XTASK_BIN" e2e-log check --log "$DUP_LOG" --roster "$ROSTER" >/dev/null 2>&1
-DUP_RC=$?
-set -e
-if [[ "$DUP_RC" -ne 8 ]]; then
-  echo "ERROR: duplicate step log exited ${DUP_RC}, expected 8" >&2
-  exit 8
-fi
-
-echo "BD-023 GATE-GYM-03 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; receipt=${RECEIPT_ID}; 26/26 hash-linked steps verified; 5/5 mutated bundles + 3/3 tampered step-logs rejected exit 8; summary=${SUMMARY_PATH})"
+echo "BD-023 GATE-GYM-03 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; receipt=${RECEIPT_ID}; 30/30 steps executed and recorded by e2e-log run, incl. 20 probes, the parsed remedy route and 5 mutated bundles exit 8; missing/reordered/duplicate/foreign-run-id step-log controls exit 8; summary=${SUMMARY_PATH})"
