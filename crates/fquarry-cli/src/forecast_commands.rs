@@ -16,19 +16,22 @@
 //!   - `FQUARRY-REF-223` (exit 4) -> `fquarry forecast lanes --show-power`
 //!   - `FQUARRY-REF-308` (exit 8) -> `fquarry forecast due --lane L`
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::forecast_registry::{
-    EXPECTED_LANE_IDS, ForecastRegistryError, ForecastTapeStore, MirrorSnapshotOutcome,
-    OpportunityDisposition, OpportunityRoster, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
+    EXPECTED_LANE_IDS, ForecastRegistration, ForecastRegistryError, ForecastTapeStore, LeadClass,
+    MirrorSnapshotOutcome, OpportunityDisposition, OpportunityRoster, ResolutionReceipt,
+    WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
     audit_roster_coverage, canonical_forecast_lanes_digest, load_external_witness_trust_config,
     read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
 };
-use fquarry_wire::WorldRef;
+use fquarry_wire::{WireDigest, WorldRef};
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
 use fquarry_wire::envelope::{Envelope, NextAction, ScopeKind};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::parser::ParsedCommand;
@@ -650,9 +653,150 @@ fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError
     }
 }
 
+/// Available-case losses share a sum only within the same declared target and policy.
+/// Periods remain visible observations, never independent information by assumption.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+struct ScoreScope {
+    lane: String,
+    author: String,
+    publisher: String,
+    series: String,
+    support: String,
+    publisher_unit: String,
+    target_vintage: String,
+    resolver: String,
+    scoring_rule: String,
+    baseline: String,
+    segment: String,
+    lead_class: LeadClass,
+    model: WireDigest,
+}
+
+#[derive(Default)]
+struct ScoreTotals {
+    registered_count: usize,
+    scored_count: usize,
+    forecast: u128,
+    baseline: u128,
+    periods: BTreeSet<String>,
+    opportunities: BTreeSet<String>,
+}
+
+impl ScoreTotals {
+    fn add_loss(
+        &mut self,
+        forecast: u128,
+        baseline: u128,
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
+        let overflow = || {
+            ForecastRegistryError::chronology_or_roster(
+                "scoped forecast loss total exceeds the exact u128 range",
+                lane,
+            )
+        };
+        let forecast = self.forecast.checked_add(forecast).ok_or_else(overflow)?;
+        let baseline = self.baseline.checked_add(baseline).ok_or_else(overflow)?;
+        self.forecast = forecast;
+        self.baseline = baseline;
+        self.scored_count += 1;
+        Ok(())
+    }
+
+    fn render(self, scope: ScoreScope) -> Value {
+        let has_scores = self.scored_count != 0;
+        json!({
+            "scope": scope,
+            "registered_count": self.registered_count,
+            "scored_count": self.scored_count,
+            "periods": self.periods,
+            "opportunities": self.opportunities,
+            "score_status": if has_scores { "AvailableCaseDescriptiveOnly" } else { "AwaitingResolvedOutcomes" },
+            "sum_abs_error_forecast_scaled": has_scores.then(|| self.forecast.to_string()),
+            "sum_abs_error_baseline_scaled": has_scores.then(|| self.baseline.to_string()),
+            "net_mae_improvement_scaled": has_scores.then(|| signed_loss_difference(self.baseline, self.forecast)),
+        })
+    }
+}
+
+fn signed_loss_difference(baseline: u128, forecast: u128) -> String {
+    if baseline >= forecast {
+        (baseline - forecast).to_string()
+    } else {
+        format!("-{}", forecast - baseline)
+    }
+}
+
+fn score_cohorts(
+    roster: &OpportunityRoster,
+    registrations: &[&ForecastRegistration],
+    receipts: &BTreeMap<String, ResolutionReceipt>,
+) -> Result<Vec<Value>, ForecastRegistryError> {
+    let rows: BTreeMap<_, _> = roster
+        .rows
+        .iter()
+        .map(|row| (row.opportunity.as_str(), row))
+        .collect();
+    let mut cohorts: BTreeMap<ScoreScope, ScoreTotals> = BTreeMap::new();
+    for reg in registrations {
+        let row = rows.get(reg.opportunity.as_str()).ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "scored registration is absent from the frozen roster",
+                &reg.lane,
+            )
+        })?;
+        let scope = ScoreScope {
+            lane: reg.lane.clone(),
+            author: reg.author.clone(),
+            publisher: row.publisher.clone(),
+            series: row.series.clone(),
+            support: row.support.clone(),
+            publisher_unit: row.publisher_unit.clone(),
+            target_vintage: row.outcome_vintage.clone(),
+            resolver: row.resolver.clone(),
+            scoring_rule: row.scoring_baseline.scoring_rule.clone(),
+            baseline: row.scoring_baseline.baseline_id.clone(),
+            segment: reg.segment.clone(),
+            lead_class: reg.lead_class,
+            model: reg.model.clone(),
+        };
+        let totals = cohorts.entry(scope).or_default();
+        totals.registered_count += 1;
+        totals.periods.insert(row.period.clone());
+        totals.opportunities.insert(reg.opportunity.clone());
+        if let Some(receipt) = receipts.get(&reg.opportunity)
+            && receipt.scored
+            && receipt.closure == OpportunityDisposition::Resolved
+        {
+            if row.scoring_baseline.scoring_rule != "mae_exact_scaled" {
+                return Err(ForecastRegistryError::promotion_or_coverage_missing(
+                    "the recorded scoring rule has no admitted exact point-score implementation",
+                ));
+            }
+            let (Some(forecast), Some(baseline)) = (
+                receipt.abs_error_forecast_scaled,
+                receipt.abs_error_baseline_scaled,
+            ) else {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    "scored resolution is missing its exact paired losses",
+                    &reg.lane,
+                ));
+            };
+            totals.add_loss(forecast, baseline, &reg.lane)?;
+        }
+    }
+    Ok(cohorts
+        .into_iter()
+        .map(|(scope, totals)| totals.render(scope))
+        .collect())
+}
+
 fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let lane_opt = command.options.get("lane").map(String::as_str);
-    let effective_lane = lane_opt.unwrap_or("RL-AGG-04");
+    let effective_lane = command
+        .options
+        .get("lane")
+        .map(String::as_str)
+        .unwrap_or("RL-AGG-04");
     let author_opt = command.options.get("author").map(String::as_str);
     let require_promoted = command.flags.contains("require-promoted");
 
@@ -660,12 +804,16 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         let tape_path = Path::new(dir);
         if !tape_path.is_dir() {
             return Err(io_err(format!(
-                "forecast tape directory `{}` does not exist",
+                "forecast tape directory '{}' does not exist",
                 tape_path.display()
             )));
         }
         let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
-        let store = if ForecastTapeStore::exists_at(&store_dir) {
+        let has_trust = command.options.contains_key("witness-config")
+            || std::env::var(WITNESS_CONFIG_ENV_VAR)
+                .is_ok_and(|value| !value.trim().is_empty());
+        let verify_witnesses = has_trust || !ForecastTapeStore::exists_at(&store_dir);
+        let store = if !verify_witnesses {
             match ForecastTapeStore::open_existing(&store_dir) {
                 Ok(s) => s,
                 Err(e) => return Ok(render_registry_error(command, e, WorldRef::Reality, false)),
@@ -700,15 +848,12 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         let matching_regs: Vec<_> = state
             .registrations
             .values()
-            .filter(|r| {
-                lane_opt.is_none_or(|l| r.lane == l) && author_opt.is_none_or(|a| r.author == a)
-            })
+            .filter(|r| r.lane == effective_lane && author_opt.is_none_or(|a| r.author == a))
             .collect();
         let matching_receipts: Vec<_> = matching_regs
             .iter()
             .filter_map(|r| state.receipts.get(&r.opportunity))
             .collect();
-
         let scored_receipts: Vec<_> = matching_receipts
             .iter()
             .copied()
@@ -728,36 +873,53 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             })
             .count();
 
-        let sum_abs_forecast: u128 = scored_receipts
-            .iter()
-            .filter_map(|r| r.abs_error_forecast_scaled)
-            .sum();
-        let sum_abs_baseline: u128 = scored_receipts
-            .iter()
-            .filter_map(|r| r.abs_error_baseline_scaled)
-            .sum();
-        let net_mae_improvement_scaled: i128 =
-            (sum_abs_baseline as i128) - (sum_abs_forecast as i128);
+        let cohorts = match score_cohorts(&state.roster, &matching_regs, &state.receipts) {
+            Ok(cohorts) => cohorts,
+            Err(err) => {
+                return Ok(render_registry_error(
+                    command,
+                    err,
+                    WorldRef::Reality,
+                    state.roster.synthetic,
+                ));
+            }
+        };
+        let coverage = match audit_roster_coverage(state, Some(effective_lane), false) {
+            Ok(coverage) => coverage,
+            Err(err) => {
+                return Ok(render_registry_error(
+                    command,
+                    err,
+                    WorldRef::Reality,
+                    state.roster.synthetic,
+                ));
+            }
+        };
+        let single_cohort = if cohorts.len() == 1 {
+            cohorts.first()
+        } else {
+            None
+        };
+        let aggregate = |field: &str| {
+            single_cohort
+                .and_then(|cohort| cohort.get(field))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
 
-        // Witness-verified iff at least one verified original-capture registration exists in scope.
-        let witness_verified = state.is_original_capture && !matching_regs.is_empty();
-
-        // Count audited effective RL-AGG-04 items directly from persisted scored receipts.
-        let rl04_scored_items: u64 = state
-            .registrations
-            .values()
-            .filter(|r| r.lane == "RL-AGG-04" && author_opt.is_none_or(|a| r.author == a))
-            .filter_map(|r| state.receipts.get(&r.opportunity))
-            .filter(|rcpt| rcpt.scored && rcpt.closure == OpportunityDisposition::Resolved)
-            .count() as u64;
-
+        // A hash-valid stored flag is not a fresh verification against an external trust root.
+        let witness_verified = verify_witnesses
+            && state.is_original_capture
+            && !state.roster.synthetic
+            && !matching_regs.is_empty();
         let dot_monitor = if effective_lane == "RL-AGG-04" {
-            let dot =
-                register_gate_fcst_03_dot_monitor(rl04_scored_items).map_err(|e| QueryError {
-                    code: e.code(),
-                    exit: e.exit_code(),
-                    message: e.message().to_owned(),
-                })?;
+            // Raw rows do not measure dependence-adjusted information, calibration or power.
+            // No admitted effective-information audit is available on this route yet.
+            let dot = register_gate_fcst_03_dot_monitor(0).map_err(|e| QueryError {
+                code: e.code(),
+                exit: e.exit_code(),
+                message: e.message().to_owned(),
+            })?;
             if require_promoted
                 && let Err(err) = dot.evaluate_promotion_eligibility(witness_verified)
             {
@@ -774,13 +936,13 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
                 let err = if !witness_verified {
                     ForecastRegistryError::unwitnessed_or_late(
                         format!(
-                            "missing verified independent witness registrations for `{effective_lane}`"
+                            "missing verified independent witness registrations for '{effective_lane}'"
                         ),
                         effective_lane,
                     )
                 } else {
                     ForecastRegistryError::promotion_or_coverage_missing(format!(
-                        "lane `{effective_lane}` power/dependence qualification stays Pending (OPEN-FCST-2)"
+                        "lane '{effective_lane}' power/dependence qualification stays Pending (OPEN-FCST-2)"
                     ))
                 };
                 return Ok(render_registry_error(
@@ -803,14 +965,24 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             "roster_digest": state.roster_digest,
             "journal_head": store.head().head_digest,
             "witness_verified": witness_verified,
+            "witness_assurance": if witness_verified { "VerifiedAgainstExternalTrust" } else { "RecordedAtImportNotReverified" },
             "registered_count": matching_regs.len(),
-            "resolved_count": matching_receipts.len(),
+            "receipt_count": matching_receipts.len(),
+            "resolved_count": matching_receipts.iter().filter(|r| r.closure == OpportunityDisposition::Resolved).count(),
             "scored_count": scored_receipts.len(),
+            "raw_scored_items": scored_receipts.len(),
+            "effective_information_status": "PendingDependenceAudit",
+            "audited_effective_items": null,
             "unresolved_count": unresolved_count,
             "pending_count": pending_count,
-            "sum_abs_error_forecast_scaled": sum_abs_forecast.to_string(),
-            "sum_abs_error_baseline_scaled": sum_abs_baseline.to_string(),
-            "net_mae_improvement_scaled": net_mae_improvement_scaled.to_string(),
+            "coverage": coverage,
+            "coverage_scope": "EntireLaneRoster",
+            "score_scope": "AvailableCaseDescriptiveOnly",
+            "score_cohort_count": cohorts.len(),
+            "sum_abs_error_forecast_scaled": aggregate("sum_abs_error_forecast_scaled"),
+            "sum_abs_error_baseline_scaled": aggregate("sum_abs_error_baseline_scaled"),
+            "net_mae_improvement_scaled": aggregate("net_mae_improvement_scaled"),
+            "score_cohorts": cohorts,
             "claim_ceiling": "PublicMonitorLaneOnly",
             "operating_skill_claim": false,
             "dot_monitor": dot_monitor,
@@ -818,15 +990,13 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         return Ok(env);
     }
 
-    // Without --tape-dir: no witnessed tape is loaded, so promotion MUST fail closed (`308` if
-    // unwitnessed per KILL-FCST-1); non-promoted queries on RL-AGG-04 report the registered
-    // monitor spec with `witness_verified: false` and `audited_effective_items: 0`.
+    // Without a witnessed tape, a prospective promotion request remains unavailable.
     if require_promoted {
         return Ok(render_registry_error(
             command,
             ForecastRegistryError::unwitnessed_or_late(
                 format!(
-                    "missing verified witnessed --tape-dir blocks `{effective_lane}` prospective promotion immediately (KILL-FCST-1)"
+                    "missing verified witnessed --tape-dir blocks '{effective_lane}' prospective promotion immediately (KILL-FCST-1)"
                 ),
                 effective_lane,
             ),
@@ -854,14 +1024,66 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         "lane": effective_lane,
         "author": author_opt,
         "witness_verified": false,
+        "witness_assurance": "NoTapeLoaded",
         "registered_count": 0,
+        "receipt_count": 0,
         "resolved_count": 0,
         "scored_count": 0,
+        "raw_scored_items": 0,
+        "effective_information_status": "PendingDependenceAudit",
+        "audited_effective_items": null,
+        "score_scope": "AvailableCaseDescriptiveOnly",
+        "score_cohort_count": 0,
+        "score_cohorts": [],
+        "sum_abs_error_forecast_scaled": null,
+        "sum_abs_error_baseline_scaled": null,
+        "net_mae_improvement_scaled": null,
         "claim_ceiling": "PublicMonitorLaneOnly",
         "operating_skill_claim": false,
         "dot_monitor": dot_monitor,
     }));
     Ok(env)
+}
+
+#[cfg(test)]
+mod score_tests {
+    use super::{ScoreTotals, signed_loss_difference};
+
+    #[test]
+    fn signed_paired_losses_cover_the_full_u128_range_without_casting() {
+        assert_eq!(
+            signed_loss_difference(u128::MAX, 0),
+            "340282366920938463463374607431768211455"
+        );
+        assert_eq!(
+            signed_loss_difference(0, u128::MAX),
+            "-340282366920938463463374607431768211455"
+        );
+        assert_eq!(
+            signed_loss_difference(170141183460469231731687303715884105728, 1),
+            "170141183460469231731687303715884105727"
+        );
+        assert_eq!(signed_loss_difference(u128::MAX, u128::MAX), "0");
+    }
+
+    #[test]
+    fn scoped_loss_overflow_refuses_without_partial_totals() {
+        let mut forecast_overflow = ScoreTotals::default();
+        forecast_overflow.add_loss(u128::MAX, 7, "RL-AGG-04").unwrap();
+        let error = forecast_overflow.add_loss(1, 1, "RL-AGG-04").unwrap_err();
+        assert_eq!(error.code(), "FQUARRY-REF-222");
+        assert_eq!(error.exit_code(), 8);
+        assert_eq!(forecast_overflow.forecast, u128::MAX);
+        assert_eq!(forecast_overflow.baseline, 7);
+        assert_eq!(forecast_overflow.scored_count, 1);
+
+        let mut baseline_overflow = ScoreTotals::default();
+        baseline_overflow.add_loss(7, u128::MAX, "RL-AGG-04").unwrap();
+        assert!(baseline_overflow.add_loss(1, 1, "RL-AGG-04").is_err());
+        assert_eq!(baseline_overflow.forecast, 7);
+        assert_eq!(baseline_overflow.baseline, u128::MAX);
+        assert_eq!(baseline_overflow.scored_count, 1);
+    }
 }
 
 fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {

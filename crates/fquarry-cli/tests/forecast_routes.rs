@@ -8,15 +8,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
+use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::forecast_registry::{
     ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE, DIGEST_ALGORITHM,
     Day1TapeHeader, ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
-    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, FrozenScoringBaseline, IntakeWitnessRecord,
-    LeadClass, MirrorSnapshotOutcome, OpportunityRoster, OpportunityRow,
+    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastTapeStore, FrozenScoringBaseline,
+    IntakeWitnessRecord, LeadClass, MirrorSnapshotOutcome, OpportunityRoster, OpportunityRow,
     PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, StreamRole, TapeEntryIndex,
     TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig,
-    canonical_forecast_lanes_digest,
+    canonical_forecast_lanes_digest, read_bd048_tape_dir,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
@@ -56,7 +57,14 @@ struct CliFixture {
 }
 
 fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
-    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    write_bd048_cli_fixture_with_rows(root, |_| {})
+}
+
+fn write_bd048_cli_fixture_with_rows(
+    root: &Path,
+    customize: impl FnOnce(&mut Vec<OpportunityRow>),
+) -> CliFixture {
+    let budget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
     let tape_dir = root.join("bd048_tape");
     let snaps_dir = root.join("snapshots");
     fs::create_dir_all(&tape_dir).unwrap();
@@ -125,13 +133,15 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     };
 
     let lanes_digest = canonical_forecast_lanes_digest();
+    let mut rows = vec![row_bls, row_dot];
+    customize(&mut rows);
     let roster = OpportunityRoster {
         schema: FORECAST_ROSTER_SCHEMA.into(),
         roster_id: "roster.cli.v1".into(),
         roster_principal: "cli-roster-fixer".into(),
         lanes_file_digest: lanes_digest.clone(),
         synthetic: false,
-        rows: vec![row_bls, row_dot],
+        rows,
     };
     let (roster_bytes, roster_digest) = roster
         .canonical_bytes_and_digest(Some(&lanes_digest))
@@ -145,30 +155,13 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     let mut commit_bls_hex = String::new();
     let mut dist_bls_path = PathBuf::new();
 
-    for (opp, lane, unit, vintage, base_id, lead, dist_val, base_val, resolver) in [
-        (
-            "opp.bls.cli.1",
-            "RL-AGG-03",
-            "index_points",
-            "preliminary_first_print",
-            "seasonal_persistence_v1",
-            LeadClass::RegisteredNowcast,
-            "31250",
-            "31000",
-            "resolver.bls.v1",
-        ),
-        (
-            "opp.dot.cli.1",
-            "RL-AGG-04",
-            "USD/short_ton",
-            "first_bid_tab",
-            "dot_seasonal_baseline_v1",
-            LeadClass::StrictForesight,
-            "2450",
-            "2600",
-            "resolver.dot.v1",
-        ),
-    ] {
+    for row in &roster.rows {
+        let opp = row.opportunity.as_str();
+        let (dist_val, base_val) = if opp == "opp.bls.cli.1" {
+            ("31250", "31000")
+        } else {
+            ("2450", "2600")
+        };
         let dist_bytes = format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes();
         let base_bytes = format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes();
         let input_bytes = b"{\"as_of\":\"2026-11-30\"}".to_vec();
@@ -177,17 +170,17 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
             roster_digest: roster_digest.clone(),
             opportunity: opp.into(),
             author: "cli-author".into(),
-            lane: lane.into(),
+            lane: row.lane.clone(),
             segment: "seg.cli.1".into(),
-            lead_class: lead,
-            unit: unit.into(),
-            target_vintage: vintage.into(),
+            lead_class: row.lead_class,
+            unit: row.publisher_unit.clone(),
+            target_vintage: row.outcome_vintage.clone(),
             model: digest_of(b"model-cli"),
             distribution_manifest: ByteManifestDigest::from_bytes(
                 StreamRole::Distribution,
                 &dist_bytes,
             ),
-            baseline: base_id.into(),
+            baseline: row.scoring_baseline.baseline_id.clone(),
             baseline_manifest: ByteManifestDigest::from_bytes(StreamRole::Baseline, &base_bytes),
             input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
             valid_at: PosixNanos(250),
@@ -195,7 +188,7 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
                 lower_bound_ns: Some(PosixNanos(50)),
                 upper_bound_ns: Some(PosixNanos(90)),
             },
-            resolver: resolver.into(),
+            resolver: row.resolver.clone(),
         };
         let (comm_bytes, comm_dig) = comm.canonical_bytes_and_digest().unwrap();
         let mut wit = IntakeWitnessRecord {
@@ -250,8 +243,8 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
         roster_digest,
         synthetic: false,
         trust_status: TapeTrustStatus::OwnerWitnessProvisioned,
-        due_rows: 2,
-        committed_rows: 2,
+        due_rows: u64::try_from(roster.rows.len()).unwrap(),
+        committed_rows: u64::try_from(roster.rows.len()).unwrap(),
         disposition_rows: 0,
         open_rows: 0,
         entries: header_entries,
@@ -308,8 +301,8 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     let (snap_p1_path, snap_p1_artifact_hex) = write_snap(
         "snap_p1",
         "opp.bls.cli.1",
-        "RL-AGG-03",
-        "preliminary_first_print",
+        &roster.row_by_id("opp.bls.cli.1").unwrap().lane,
+        &roster.row_by_id("opp.bls.cli.1").unwrap().outcome_vintage,
         31_200,
     );
     let (snap_n6_path, _) = write_snap(
@@ -436,6 +429,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         reg.data.as_ref().unwrap()["frozen_commitment_digest"],
         fx.commit_bls_hex
     );
+
+    let pending_score = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-03",
+        "--tape-dir",
+        &tape,
+        "--json",
+    ]);
+    assert_eq!(pending_score.exit.as_u8(), 0, "{pending_score:?}");
+    let pending_data = pending_score.data.as_ref().unwrap();
+    assert_eq!(pending_data["pending_count"], 1);
+    assert_eq!(pending_data["score_cohort_count"], 1);
+    assert!(pending_data["net_mae_improvement_scaled"].is_null());
 
     // 4. REF-221 (exit 6) on alternate --baseline -> remedy `forecast show`
     let ref221 = invoke(&[
@@ -580,7 +588,8 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     // 7. Planted negatives & positives for `forecast score` (Defect #7a):
     //    - nonexistent --tape-dir -> exit 5
     //    - RL-AGG-03 computes real persisted score (net_mae_improvement = 150) & dot_monitor = null
-    //    - RL-AGG-04 computes real audited_effective_items = 1, witness_verified = true
+    //    - the default scopes to DOT only, and raw rows never certify effective information
+    //    - explicit external trust is required for fresh witness verification
     //    - RL-AGG-04 --require-promoted WITH verified tape (<341 items) -> REF-223 (exit 4) -> lanes --show-power
     //    - RL-AGG-04 --require-promoted WITHOUT tape/witness -> REF-308 (exit 8) -> due
     let score_missing_dir = invoke(&[
@@ -593,6 +602,20 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "--json",
     ]);
     assert_eq!(score_missing_dir.exit.as_u8(), 5);
+
+    let default_score = invoke(&["forecast", "score", "--tape-dir", &tape, "--json"]);
+    assert_eq!(default_score.exit.as_u8(), 0, "{default_score:?}");
+    let default_data = default_score.data.as_ref().unwrap();
+    assert_eq!(default_data["lane"], "RL-AGG-04");
+    assert_eq!(default_data["registered_count"], 1);
+    assert_eq!(default_data["scored_count"], 1);
+    assert_eq!(default_data["net_mae_improvement_scaled"], "150");
+    assert_eq!(default_data["coverage"]["due_roster_rows"], 1);
+    assert_eq!(default_data["witness_verified"], false);
+    assert_eq!(
+        default_data["witness_assurance"],
+        "RecordedAtImportNotReverified"
+    );
 
     let score_bls = invoke(&[
         "forecast",
@@ -622,13 +645,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "cli-author",
         "--tape-dir",
         &tape,
+        "--witness-config",
+        &trust_s,
         "--json",
     ]);
     assert_eq!(score_dot.exit.as_u8(), 0, "{score_dot:?}");
     assert_eq!(score_dot.data.as_ref().unwrap()["witness_verified"], true);
+    assert_eq!(score_dot.data.as_ref().unwrap()["raw_scored_items"], 1);
     assert_eq!(
         score_dot.data.as_ref().unwrap()["dot_monitor"]["audited_effective_items"],
-        1
+        0
+    );
+    assert!(score_dot.data.as_ref().unwrap()["audited_effective_items"].is_null());
+    assert_eq!(
+        score_dot.data.as_ref().unwrap()["dot_monitor"]["skill_claim_status"],
+        "Pending"
     );
 
     let ref223 = invoke(&[
@@ -638,6 +669,8 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "RL-AGG-04",
         "--tape-dir",
         &tape,
+        "--witness-config",
+        &trust_s,
         "--require-promoted",
         "--json",
     ]);
@@ -661,4 +694,164 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(ref308.exit.as_u8(), 8);
     assert_eq!(ref308.refusal.as_ref().unwrap().code, "FQUARRY-REF-308");
     assert_eq!(ref308.next_actions[0].argv[1..3], ["forecast", "due"]);
+}
+
+#[test]
+fn scores_pool_only_matching_target_units_supports_and_baselines() {
+    // Both rows have forecast loss 50 and baseline loss 200. The combined improvement
+    // is 300 only when their declared scoring scopes match.
+    for difference in ["none", "unit", "support", "baseline", "series"] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            match difference {
+                "none" => {}
+                "unit" => rows[0].publisher_unit = "USD/cubic_yard".into(),
+                "support" => rows[0].support = "TX:other-project".into(),
+                "baseline" => rows[0].scoring_baseline.baseline_id = "other-frozen-baseline".into(),
+                "series" => rows[0].series = "ITEM-340".into(),
+                _ => unreachable!(),
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        for snapshot in [&fx.snap_p1_path, &fx.snap_rl04_path] {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let result = invoke(&[
+                "forecast",
+                "resolve",
+                "--lane",
+                "RL-AGG-04",
+                "--tape-dir",
+                &tape,
+                "--snapshot-file",
+                &snapshot,
+                "--witness-config",
+                &trust,
+                "--json",
+            ]);
+            assert_eq!(result.exit.as_u8(), 0, "{difference}: {result:?}");
+        }
+        let args = [
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--json",
+        ];
+        let result = invoke(&args);
+        assert_eq!(result.exit.as_u8(), 0, "{difference}: {result:?}");
+        let data = result.data.as_ref().unwrap();
+        assert_eq!(data["scored_count"], 2);
+        assert_eq!(data["coverage"]["due_roster_rows"], 2);
+        if difference == "none" {
+            assert_eq!(data["score_cohort_count"], 1);
+            assert_eq!(data["sum_abs_error_forecast_scaled"], "100");
+            assert_eq!(data["sum_abs_error_baseline_scaled"], "400");
+            assert_eq!(data["net_mae_improvement_scaled"], "300");
+        } else {
+            assert_eq!(data["score_cohort_count"], 2);
+            assert!(data["sum_abs_error_forecast_scaled"].is_null());
+            assert!(data["sum_abs_error_baseline_scaled"].is_null());
+            assert!(data["net_mae_improvement_scaled"].is_null());
+            for cohort in data["score_cohorts"].as_array().unwrap() {
+                assert_eq!(cohort["scored_count"], 1);
+                assert_eq!(cohort["net_mae_improvement_scaled"], "150");
+            }
+        }
+        let repeated = invoke(&args);
+        assert_eq!(
+            repeated.data.as_ref().unwrap()["score_cohorts"],
+            data["score_cohorts"]
+        );
+    }
+}
+
+#[test]
+fn raw_dot_panel_at_information_target_stays_descriptive() {
+    let tmp = tempdir().unwrap();
+    let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+        let template = rows[1].clone();
+        for index in 1..341 {
+            let mut row = template.clone();
+            row.opportunity = format!("opp.dot.cli.extra.{index}");
+            rows.push(row);
+        }
+    });
+    let trust: WitnessTrustConfig =
+        serde_json::from_slice(&fs::read(&fx.external_trust_path).unwrap()).unwrap();
+    let tape = read_bd048_tape_dir(&fx.tape_dir, &trust, false, None).unwrap();
+    let cut = EvidenceCutId::new("cut.bd020.day1-import").unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(
+        ForecastTapeStore::store_dir_for_tape(&fx.tape_dir),
+        &tape,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    let snapshot: MirrorSnapshotOutcome =
+        serde_json::from_slice(&fs::read(&fx.snap_rl04_path).unwrap()).unwrap();
+    let artifact = fs::read(
+        fx.snap_rl04_path
+            .parent()
+            .unwrap()
+            .join(format!("{}.json", snapshot.artifact_digest.as_str())),
+    )
+    .unwrap();
+    let opportunities: Vec<_> = store
+        .state()
+        .registrations
+        .values()
+        .filter(|registration| registration.lane == "RL-AGG-04")
+        .map(|registration| registration.opportunity.clone())
+        .collect();
+    assert_eq!(opportunities.len(), 341);
+    for opportunity in opportunities {
+        let mut outcome = snapshot.clone();
+        outcome.cell = format!("{opportunity}:2026-12");
+        outcome.opportunity = opportunity;
+        store
+            .resolve_against_snapshot(&outcome, &artifact, &trust, false)
+            .unwrap();
+    }
+    let tape_dir = fx.tape_dir.to_string_lossy().into_owned();
+    let trust_path = fx.external_trust_path.to_string_lossy().into_owned();
+    let result = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-04",
+        "--tape-dir",
+        &tape_dir,
+        "--witness-config",
+        &trust_path,
+        "--json",
+    ]);
+    assert_eq!(result.exit.as_u8(), 0, "{result:?}");
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["raw_scored_items"], 341);
+    assert_eq!(data["witness_verified"], true);
+    assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+    assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+    assert!(data["audited_effective_items"].is_null());
+    let promotion = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-04",
+        "--tape-dir",
+        &tape_dir,
+        "--witness-config",
+        &trust_path,
+        "--require-promoted",
+        "--json",
+    ]);
+    assert_eq!(promotion.exit.as_u8(), 4, "{promotion:?}");
+    assert_eq!(promotion.refusal.as_ref().unwrap().code, "FQUARRY-REF-223");
 }

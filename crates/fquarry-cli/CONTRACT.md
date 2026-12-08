@@ -26,7 +26,10 @@ domain laws against its explicitly supplied opening configuration.
 Sim scenario in a new directory. It never replaces an existing root. Setup fixes the world,
 company, physical resource definitions, exact openings, authority ceilings, scope, modeled
 permit evidence and evaluation instant. Its response is `Prepared`, with the scenario digest
-and a bound example request. `robot-docs schemas` publishes the complete setup and request shapes.
+and an example request bound to the actual world, time, resources and usable capacity. The request
+is null, with `next_request_unavailable_reason`, when no positive admission is available because
+of capacity, permit coverage, enforcement or revocation. `robot-docs schemas` publishes the
+complete setup and request shapes.
 
 `intake --cell /absolute/root --input request.json` proposes a reservation, fulfilment, linked
 correction or release through `fquarry-runtime` and the existing fenced authority/obligation
@@ -107,6 +110,51 @@ digest, trust root and optional signed checkpoint. The producer export never cre
 external roster or witness, and supplied build metadata does not establish build admission.
 Without an authenticated checkpoint the verifier can report only local historical replay.
 Neither route issues a milestone gate `Pass` for this slice.
+
+## Forecast scoring (BD-020)
+
+**DESIGN — plan §11.4–11.5, INV-FCST-2/3:** `forecast score` reports descriptive
+paired losses from persisted, checked resolutions. Its default lane is `RL-AGG-04`;
+omitting `--lane` never pools other lanes under the DOT label.
+
+`score_cohorts` separates author, publisher, series, support, publisher unit, target
+vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
+Every cohort retains its periods and opportunities in deterministic order. Its exact
+loss totals are available only for resolved scores under `mae_exact_scaled`.
+An unsupported frozen rule never receives an absolute-error score. No explicit
+scale conversion, cross-support pooling, normalizer or inference is implied.
+
+The top-level loss fields are populated only when exactly one cohort exists and
+has scored outcomes; otherwise they are null and the cohort array supplies the
+scoped results. Empty or pending outcomes are not zero-loss observations.
+`net_mae_improvement_scaled` retains its existing field name: it is the baseline
+**total** absolute loss minus the forecast total, not a mean. The accompanying
+`scored_count` is the raw denominator. Totals use checked unsigned arithmetic,
+and their signed difference is an exact decimal string, including differences
+whose magnitude exceeds signed 128-bit range. Overflow of either unsigned total
+refuses with FQUARRY-REF-222 (exit 8), never wraparound.
+
+The response labels scores `AvailableCaseDescriptiveOnly`. Its `coverage` is
+an audit of the **entire selected lane roster**, including unsubmitted, pending
+and evidenced closed dispositions, even when `--author` narrows the score rows.
+It is not a certified author-selection, horizon, regime or causal calibration.
+
+`raw_scored_items` counts observations. `audited_effective_items` is null and
+`effective_information_status` remains `PendingDependenceAudit`; the DOT
+monitor receives zero admitted effective information. A raw panel of 341 or more
+rows therefore cannot unlock promotion. Independent dependence, calibration and
+power admission are still required. `--require-promoted` returns FQUARRY-REF-223
+(exit 4) with verified witnesses while that admission is absent.
+
+Reading an existing tape without an external witness configuration checks stored
+integrity and reports `RecordedAtImportNotReverified`, with
+`witness_verified = false`. Explicit `--witness-config` (or the existing
+witness-config environment setting) revalidates the original tape against that
+trust root before reporting `VerifiedAgainstExternalTrust`. Missing independent
+witness verification withholds prospective promotion with FQUARRY-REF-308 (exit 8).
+This distinction does not turn locally supplied trust roots into independent gate
+receipts. All forecast results retain `PublicMonitorLaneOnly` and no operating
+skill claim.
 
 ## Registry and argv
 
