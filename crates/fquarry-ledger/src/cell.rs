@@ -456,10 +456,24 @@ impl Cell {
         request: &ReadCutRequest,
         observations: Option<&HeadObservations>,
     ) -> Result<ReadSnapshot, CellError> {
-        let (active, _, mut journal) = {
-            let _guard = self.lock(false)?;
-            self.active_locked()?
-        };
+        self.read_cut_guarded(observations, |_| Ok(request.clone()))
+    }
+
+    /// Authorize and resolve a stored selector against the same locked active
+    /// prefix used to assess the selected read. The callback must be read-only
+    /// and must not recursively enter this cell. It runs before a selected
+    /// receipt's presence, history or projection can be returned.
+    pub fn read_cut_guarded<G>(
+        &self,
+        observations: Option<&HeadObservations>,
+        select: G,
+    ) -> Result<ReadSnapshot, CellError>
+    where
+        G: FnOnce(&VerifiedJournal) -> Result<ReadCutRequest, CellError>,
+    {
+        let _guard = self.lock(false)?;
+        let (active, _, mut journal) = self.active_locked()?;
+        let request = select(&journal)?;
         if let CutSelector::At(selected) = &request.selector
             && selected != &active
         {
@@ -479,7 +493,7 @@ impl Cell {
         Ok(ReadSnapshot::assess(
             journal,
             active.as_ref(),
-            request,
+            &request,
             observations,
         ))
     }

@@ -784,3 +784,12 @@ Focused synthetic controls cover append/reopen/score with independently calculat
 absolute losses, concurrent admissions, unchanged Day-1 reimport, exact retry after resolution,
 late/unsigned/substituted inputs, closed dispositions, rehashed metadata and altered external
 verification keys. These controls do not establish live-source chronology or gate admission.
+
+## Guarded stored-cut resolution
+
+DESIGN (BD-009 / BD-024.02): `Cell::read_cut_guarded` runs a caller-owned read access
+check and resolves its requested cut from the verified active journal under the same
+shared lock. The lock remains held through historical-prefix verification and read-evidence
+assessment. A selected head must belong to that committed chain; prepared forks cannot
+become history. The callback is read-only and cannot reenter the cell. This API creates
+no writer epoch, publication, recovery or source witness.

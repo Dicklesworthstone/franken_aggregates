@@ -325,6 +325,219 @@ fn cell_orientation_withholds_both_action_projections_when_original_tokens_are_n
 }
 
 #[test]
+fn stored_ledger_replays_original_receipt_cuts_from_installed_configuration() {
+    let fixture = Fixture::new();
+    let root = fixture.root.to_str().unwrap();
+    let empty = invoke(&["ledger", "replay", "--cell", root, "--json"]);
+    assert_eq!(empty.exit.as_u8(), 0, "{empty:?}");
+    assert!(empty.data.as_ref().unwrap()["head"].is_null());
+    assert!(empty.as_of.committed_head.is_none());
+    assert_eq!(empty.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"], "100");
+
+    let reserved = fixture.submit(&fixture.request);
+    assert_eq!(reserved.exit.as_u8(), 0, "{reserved:?}");
+    let first = &reserved.data.as_ref().unwrap()["head"];
+    let mut alias = fixture.request.clone();
+    alias["identity"]["occurrence"] = json!("reserve-alias");
+    let aliased = fixture.submit(&alias);
+    assert_eq!(aliased.exit.as_u8(), 0, "{aliased:?}");
+    let alias_head = &aliased.data.as_ref().unwrap()["head"];
+    let mut fulfil = fixture.request.clone();
+    fulfil["identity"]["occurrence"] = json!("deliver-part");
+    fulfil["identity"]["transition"] = json!("deliver-part");
+    fulfil["identity"]["phase"] = json!("Fulfilled");
+    fulfil["identity"]["predecessor"] = json!("reserve-1");
+    fulfil["operation"] = json!({"Fulfil":{
+        "amounts":{"stock":"20","slots":"15","headroom":"3"},
+    }});
+    let delivered = fixture.submit(&fulfil);
+    assert_eq!(delivered.exit.as_u8(), 0, "{delivered:?}");
+    let active = &delivered.data.as_ref().unwrap()["head"];
+    let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
+        let path = fixture.root.join("cell").join(name);
+        (path.clone(), fs::read(path).unwrap())
+    });
+
+    for occurrence in ["reserve-1", "reserve-alias"] {
+        let replay = invoke(&["ledger", "replay", "--cell", root, "--receipt", occurrence, "--json"]);
+        assert_eq!(replay.exit.as_u8(), 0, "{replay:?}");
+        assert!(replay.synthetic);
+        assert!(replay.effect.is_none());
+        assert_ne!(replay.status, Status::CommittedSim);
+        let data = replay.data.as_ref().unwrap();
+        assert_eq!(data["head"], *first);
+        assert_eq!(data["frames"], "1");
+        assert_eq!(data["aliases"], "0");
+        assert_eq!(data["requested_receipt"], occurrence);
+        assert_eq!(data["original_receipt"], reserved.data.as_ref().unwrap()["receipt"]);
+        assert_eq!(data["read_evidence"]["freshness"], "Historical");
+        assert_eq!(data["input_resolution"], "OwnerProvisionedSyntheticScenario");
+        assert_eq!(data["current_receipt_authority_checked"], true);
+        assert_eq!(data["independent_verification"], false);
+        assert_eq!(data["appended_frames"], "0");
+        let stock = &data["reservation_projection"]["balances"]["stock"];
+        assert_eq!((stock["physical"].as_str(), stock["reserved"].as_str(), stock["free"].as_str()),
+            (Some("100"), Some("60"), Some("40")));
+    }
+    let trace = invoke(&["ledger", "trace", "--cell", root, "--head", alias_head["digest"].as_str().unwrap(), "--json"]);
+    assert_eq!(trace.exit.as_u8(), 0, "{trace:?}");
+    let trace_data = trace.data.as_ref().unwrap();
+    assert_eq!(trace_data["head"], *alias_head);
+    assert_eq!(trace_data["frames"], "2");
+    assert_eq!(trace_data["aliases"], "1");
+    assert_eq!(trace_data["entries"][1]["identity"]["occurrence"], "reserve-alias");
+    assert_eq!(trace_data["entries"][1]["applies_effect"], false);
+
+    for route in ["show", "verify", "trace", "replay"] {
+        let read = invoke(&["ledger", route, "--cell", root, "--head", "active", "--json"]);
+        assert_eq!(read.exit.as_u8(), 0, "{read:?}");
+        let data = read.data.as_ref().unwrap();
+        assert_eq!(data["head"], *active);
+        assert_eq!(data["frames"], "3");
+        assert_eq!(data["original_effects"], "2");
+        assert!(read.effect.is_none());
+        if route == "replay" {
+            let stock = &data["reservation_projection"]["balances"]["stock"];
+            assert_eq!((stock["physical"].as_str(), stock["reserved"].as_str(), stock["free"].as_str()),
+                (Some("80"), Some("40"), Some("40")));
+        }
+    }
+    let genesis = invoke(&["ledger", "replay", "--cell", root, "--head", "genesis", "--json"]);
+    assert_eq!(genesis.exit.as_u8(), 0, "{genesis:?}");
+    assert_eq!(genesis.data.as_ref().unwrap()["frames"], "0");
+    assert_eq!(genesis.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"], "100");
+    for (path, bytes) in controls {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn stored_ledger_preserves_scoped_history_when_current_freshness_is_unavailable() {
+    let fixture = Fixture::new();
+    let root = fixture.root.to_str().unwrap();
+    let first = fixture.submit(&fixture.request);
+    assert_eq!(first.exit.as_u8(), 0);
+    let mut alias = fixture.request.clone();
+    alias["identity"]["occurrence"] = json!("later-alias");
+    assert_eq!(fixture.submit(&alias).exit.as_u8(), 0);
+    for (selector, value, freshness, reason) in [
+        ("--receipt", "reserve-1", "Stale", "SupersededHead"),
+        ("--head", "active", "Unknown", "MissingRoster"),
+    ] {
+        let read = invoke(&["ledger", "replay", "--cell", root, selector, value, "--require-current", "--json"]);
+        assert_eq!(read.exit.as_u8(), 4, "{read:?}");
+        assert_eq!(read.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
+        let data = read.data.as_ref().unwrap();
+        assert_eq!(data["read_evidence"]["freshness"], freshness);
+        assert_eq!(data["read_evidence"]["degradation"], reason);
+        assert_eq!(data["current_decision_admission"], "Withheld");
+        assert_eq!(data["reservation_projection"]["balances"]["stock"]["free"], "40");
+        assert!(read.as_of.committed_head.is_some());
+        assert!(read.effect.is_none());
+    }
+    let incompatible = invoke(&["ledger", "show", "--cell", root, "--historical", "--require-current", "--json"]);
+    assert_eq!(incompatible.exit.as_u8(), 2);
+}
+
+#[test]
+fn stored_ledger_never_falls_back_from_bad_selectors_or_initializes_a_missing_cell() {
+    let fixture = Fixture::new();
+    let root = fixture.root.to_str().unwrap();
+    assert_eq!(fixture.submit(&fixture.request).exit.as_u8(), 0);
+    let unknown = "d".repeat(64);
+    for args in [
+        vec!["--head", unknown.as_str()],
+        vec!["--receipt", "unrecorded-occurrence"],
+    ] {
+        let mut argv = vec!["ledger", "replay", "--cell", root];
+        argv.extend(args);
+        argv.push("--json");
+        let rejected = invoke(&argv);
+        assert_eq!(rejected.exit.as_u8(), 6, "{rejected:?}");
+        assert_eq!(rejected.refusal.as_ref().unwrap().code, "FQUARRY-REF-231");
+        assert!(rejected.data.is_none());
+    }
+    for args in [
+        vec!["--head", "not-a-digest"],
+        vec!["--head", "active", "--receipt", "reserve-1"],
+        vec!["--input", "must-not-open.json"],
+    ] {
+        let mut argv = vec!["ledger", "show", "--cell", root];
+        argv.extend(args);
+        argv.push("--json");
+        assert_eq!(invoke(&argv).exit.as_u8(), 2);
+    }
+    let missing = fixture.directory.path().join("missing-read-root");
+    let absent = invoke(&["ledger", "show", "--cell", missing.to_str().unwrap(), "--json"]);
+    assert_eq!(absent.exit.as_u8(), 5, "{absent:?}");
+    assert!(!missing.exists());
+    assert_eq!(invoke(&["ledger", "show", "--cell", "relative-cell", "--json"]).exit.as_u8(), 2);
+}
+
+#[test]
+fn stored_ledger_denies_revoked_reads_before_private_recovery_or_head_details() {
+    let fixture = Fixture::new();
+    let root = fixture.root.to_str().unwrap();
+    assert_eq!(fixture.submit(&fixture.request).exit.as_u8(), 0);
+    let mut scenario = fquarry_runtime::intake::scenario_example();
+    scenario["permit_enforcement"] = json!("ActiveHold");
+    let held = fixture.directory.path().join("held-read-control");
+    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap()).unwrap();
+    fs::copy(held.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    let historical = invoke(&["ledger", "replay", "--cell", root, "--receipt", "reserve-1", "--json"]);
+    assert_eq!(historical.exit.as_u8(), 0, "{historical:?}");
+    assert_eq!(historical.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["reserved"], "60");
+
+    fs::write(fixture.root.join("cell/RECOVERY"), b"private-pending-control").unwrap();
+    let unresolved = invoke(&["ledger", "replay", "--cell", root, "--receipt", "reserve-1", "--json"]);
+    assert_eq!(unresolved.exit.as_u8(), 4, "{unresolved:?}");
+    assert_eq!(unresolved.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
+    assert!(unresolved.data.is_none());
+    assert!(unresolved.as_of.committed_head.is_none());
+    assert!(unresolved.effect.is_none());
+    assert_eq!(fs::read(fixture.root.join("cell/RECOVERY")).unwrap(), b"private-pending-control");
+
+    scenario["mandate_revoked"] = json!(true);
+    let revoked = fixture.directory.path().join("revoked-read-control");
+    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap()).unwrap();
+    fs::copy(revoked.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fs::write(fixture.root.join("cell/HEAD"), b"private-corrupt-head").unwrap();
+    for route in ["show", "trace", "verify", "replay"] {
+        for receipt in ["reserve-1", "absent-receipt"] {
+            let denied = invoke(&["ledger", route, "--cell", root, "--receipt", receipt, "--json"]);
+            assert_eq!(denied.exit.as_u8(), 7, "{denied:?}");
+            assert_eq!(denied.refusal.as_ref().unwrap().code, "FQUARRY-REF-307");
+            assert!(denied.data.is_none());
+            assert!(denied.as_of.committed_head.is_none());
+            assert!(!serde_json::to_string(&denied).unwrap().contains("private-"));
+        }
+    }
+}
+
+#[test]
+fn stored_ledger_rejects_a_replaced_opening_instead_of_reinterpreting_old_receipts() {
+    let fixture = Fixture::new();
+    assert_eq!(fixture.submit(&fixture.request).exit.as_u8(), 0);
+    let head_before = fs::read(fixture.root.join("cell/HEAD")).unwrap();
+    let mut scenario = fquarry_runtime::intake::scenario_example();
+    scenario["resources"][0]["opening"] = json!("1000");
+    let replacement = fixture.directory.path().join("changed-opening-control");
+    fquarry_runtime::intake::provision_synthetic(&replacement, &serde_json::to_vec(&scenario).unwrap()).unwrap();
+    fs::copy(replacement.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    for route in ["show", "verify", "trace", "replay"] {
+        let rejected = invoke(&[
+            "ledger", route, "--cell", fixture.root.to_str().unwrap(),
+            "--receipt", "reserve-1", "--json",
+        ]);
+        assert_eq!(rejected.exit.as_u8(), 6, "{rejected:?}");
+        assert_eq!(rejected.refusal.as_ref().unwrap().code, "FQUARRY-REF-231");
+        assert!(rejected.data.is_none());
+        assert!(rejected.effect.is_none());
+    }
+    assert_eq!(fs::read(fixture.root.join("cell/HEAD")).unwrap(), head_before);
+}
+
+#[test]
 fn ordinary_intake_and_reopened_status_preserve_exact_resources() {
     let fixture = Fixture::new();
     let first = fixture.submit(&fixture.request);

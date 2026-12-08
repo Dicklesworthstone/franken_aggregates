@@ -282,3 +282,22 @@ REF-531/4. This read-only bridge creates no ledger mutation or source admission 
 Independent native verification receipts on both targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`)
 from a separate verifier principal remain Pending until BD-013 / BD-068 issues them (`PassSelfVerified` only).
 No output grants real-world execution, legal, reserve, geotechnical or source-qualification authority.
+
+## Stored ledger reads from a synthetic scenario
+
+DESIGN (BD-024.02 / BD-009): `intake::read_ledger` resolves active, genesis, committed-head
+and original-occurrence selectors in an existing owner-provisioned synthetic cell. A transport
+alias selects its original durable receipt and prefix. Current receipt authority is required
+before opening the cell, while selecting the cut under its shared lock, and before returning.
+Revoked scope yields the same opaque denial for present and absent receipts; historical
+selection does not revive old read rights. A modeled obligation hold does not erase an
+already recorded effect.
+
+The installed scenario supplies the exact resource configuration. Replaying the selected
+authorized-reservation prefix checks the original admission arithmetic and configuration
+digest, rejecting a substituted opening. It does not reauthorize old effects against today's
+resources. Unknown heads and absent receipts refuse rather than selecting another cut.
+Pending recovery returns REF-238/4 with no invented transaction or head; the read never
+initializes, claims a writer, appends or repairs. The returned snapshot preserves its historical
+or current-purpose evidence. External source freshness, complete opportunity coverage and
+independent admission are not established by this local synthetic read.

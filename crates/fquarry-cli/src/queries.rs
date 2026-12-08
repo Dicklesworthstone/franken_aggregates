@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fquarry_core::contract::{
     AbsenceClass, AbsenceRecord, ClaimError, ClaimScope, KnowledgeState, MissingValue,
@@ -24,12 +24,13 @@ use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::replay_authorized_reservations;
 use fquarry_ledger::cell::{Cell, CellError};
 use fquarry_ledger::journal::{JournalContext, JournalError, JournalLimits, JournalTip};
-use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose};
+use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose, ReadSnapshot};
 use fquarry_ledger::reservation::{
     ReservationConfig, ReservationError, ReservationLimits, ReservationScope, ResourceSpec,
 };
 use fquarry_ledger::reservation_cell::replay_reservations;
 use fquarry_ledger::witness::{JournalReplayBundle, ReplayBinding};
+use fquarry_runtime::intake::{self, LedgerReadSelector};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
 use fquarry_wire::envelope::{DegradeReason, EvidenceCutView};
 use fquarry_wire::exact::ExactU128;
@@ -715,6 +716,90 @@ pub fn query_ledger(
             "active head differs from the explicitly selected tip",
         ));
     }
+    let reservation = query
+        .reservation
+        .as_ref()
+        .filter(|_| route == "ledger replay")
+        .map(|input| -> Result<_, QueryError> {
+            Ok((input.resolve(&context)?, input.authorized))
+        })
+        .transpose()?;
+    project_ledger(
+        route,
+        &snapshot,
+        expected.as_ref(),
+        require_current,
+        reservation.as_ref().map(|(config, authorized)| (config, *authorized)),
+        query.export.as_ref(),
+    )
+}
+
+/// Resolve a real stored head or original occurrence using the installed
+/// synthetic scenario, without accepting caller-supplied openings or authority.
+pub fn query_stored_ledger(
+    route: &str,
+    root: &Path,
+    selector: &LedgerReadSelector,
+    require_current: bool,
+    historical: bool,
+) -> Result<QueryOutput, QueryError> {
+    if !matches!(
+        route,
+        "ledger show" | "ledger trace" | "ledger verify" | "ledger replay"
+    ) || (require_current && historical)
+    {
+        return Err(QueryError::new("FQUARRY-REF-492", 2, "invalid ledger read request"));
+    }
+    if !root.is_absolute() {
+        return Err(QueryError::new(
+            "FQUARRY-REF-492",
+            2,
+            "--cell must be an explicit absolute local path",
+        ));
+    }
+    // An explicitly named cut or replay is historical unless the caller asks
+    // to qualify it for a current decision. No source-freshness proof is inferred.
+    let historical = historical
+        || (!require_current
+            && (route == "ledger replay" || !matches!(selector, LedgerReadSelector::Active)));
+    let read = intake::read_ledger(
+        root,
+        selector,
+        if historical { ReadPurpose::Historical } else { ReadPurpose::CurrentDecision },
+    )
+    .map_err(|error| QueryError::new(error.code(), error.exit_code(), error.to_string()))?;
+    let mut output = project_ledger(
+        route,
+        &read.snapshot,
+        read.snapshot.journal().tip(),
+        require_current,
+        Some((&read.configuration, true)),
+        None,
+    )?;
+    output.data["input_resolution"] = json!("OwnerProvisionedSyntheticScenario");
+    output.data["scenario_digest"] = json!(read.scenario_digest);
+    output.data["resource_configuration_digest"] = json!(read.configuration.digest());
+    output.data["current_receipt_authority_checked"] = json!(true);
+    output.data["source_authentication"] = json!("StipulatedSynthetic");
+    output.data["read_purpose"] = json!(if historical {"Historical"} else {"CurrentDecision"});
+    output.data["requested_receipt"] = json!(match selector {
+        LedgerReadSelector::Receipt(occurrence) => Some(occurrence),
+        _ => None,
+    });
+    output.data["original_receipt"] = json!(read.receipt);
+    Ok(output)
+}
+
+fn project_ledger(
+    route: &str,
+    snapshot: &ReadSnapshot,
+    expected: Option<&JournalTip>,
+    require_current: bool,
+    reservation: Option<(&ReservationConfig, bool)>,
+    export: Option<&ReplayBinding>,
+) -> Result<QueryOutput, QueryError> {
+    let journal = snapshot.journal();
+    let context = journal.context();
     let evidence = snapshot.evidence();
     // Preserve the projection and the exact served head when current-decision
     // admission is withheld. The renderer maps this warning to exit 4.
@@ -732,7 +817,7 @@ pub fn query_ledger(
         "original_effects": ExactU128(journal.entries().iter().filter(|e| e.applies_effect()).count() as u128),
         "aliases": ExactU128(journal.entries().iter().filter(|e| e.is_alias()).count() as u128),
         "read_evidence": {
-            "requested_head": tip_json(expected.as_ref()),
+            "requested_head": tip_json(expected),
             "committed_head": tip_json(evidence.committed_head()),
             "world": context.world(), "cut": context.cut(),
             "freshness": format!("{:?}", evidence.freshness()),
@@ -749,7 +834,7 @@ pub fn query_ledger(
         })).collect::<Vec<_>>());
     }
     if route == "ledger replay" {
-        if let Some(binding) = &query.export {
+        if let Some(binding) = export {
             let bundle = JournalReplayBundle::from_verified(journal, binding.clone())?;
             data["replay_bundle_digest"] = json!(bundle.digest()?);
             data["replay_bundle"] = json!(bundle);
@@ -757,13 +842,12 @@ pub fn query_ledger(
                 json!("CallerSuppliedMetadataRequiresIndependentExpectation");
         }
         data["reservation_projection"] = Value::Null;
-        if let Some(reservation) = &query.reservation {
-            let config = reservation.resolve(&context)?;
+        if let Some((config, authority_record)) = reservation {
             let authorized;
             let plain;
-            let state = if reservation.authorized {
+            let state = if authority_record {
                 authorized = replay_authorized_reservations(
-                    &config,
+                    config,
                     journal,
                     ReservationLimits::default(),
                     DecodeBudget::standard(),
@@ -771,7 +855,7 @@ pub fn query_ledger(
                 authorized.resources()
             } else {
                 plain = replay_reservations(
-                    &config,
+                    config,
                     journal,
                     ReservationLimits::default(),
                     DecodeBudget::standard(),
@@ -792,10 +876,10 @@ pub fn query_ledger(
                 "configuration": config.digest(), "scope": config.scope(), "balances": balances,
                 "reservations": ExactU128(state.reservation_count() as u128),
                 "tickets": ExactU128(state.ticket_count() as u128),
-                "authority_record_math_checked": reservation.authorized,
+                "authority_record_math_checked": authority_record,
                 "current_authority_verified": false,
             });
-            if query.export.is_some() {
+            if export.is_some() {
                 // Export the exact digest preimage only after the caller's
                 // pinned configuration has successfully replayed this prefix.
                 // It remains a supplied opening, not independently measured stock.

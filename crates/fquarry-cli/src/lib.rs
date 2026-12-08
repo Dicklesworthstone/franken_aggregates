@@ -293,7 +293,19 @@ fn execute(
                 "max_worker_input_bytes":fquarry_wire::corpus::quarantine_worker::MAX_WORKER_INPUT_BYTES,
                 "max_timeout_ms":30000,
                 "input":"regular local --file; source and dialect registered together",
+                "workbook_table":"--workbook-table FILE selects an explicit XLSX sheet, header row, data row range and columns",
+                "workbook_selection_fields":["sheet","header_row","first_data_row","last_data_row","columns"],
+                "workbook_column_fields":["column","expected_header","output_header"],
+                "workbook_scope":"verified coordinates and headers; caller-selected range; no guessed years, formula evaluation or independent admission",
                 "assurance":"caller-supplied local bytes; no independent source or worker admission",
+            },
+            "stored_ledger":{
+                "cell":"--cell /absolute/path/to/owner-provisioned-synthetic-cell",
+                "selectors":["--head active","--head genesis","--head DIGEST","--receipt ORIGINAL_OCCURRENCE_OR_ALIAS"],
+                "default":"active committed head; replay and named cuts are historical unless --require-current is requested",
+                "configuration":"loaded from the installed scenario and checked by replay; no caller-supplied opening required",
+                "authority":"current receipt access required for all cuts, including historical ones",
+                "effects":"read only; no publication, writer claim, initialization or recovery",
             },
             "exact_numbers":"canonical decimal strings; ratios use reduced num/den strings",
             "unavailable_cut":{"cut_id":null,"committed_head":null,"valid_at":null,
@@ -329,6 +341,40 @@ fn execute(
             &local_input(command, provenance)?,
             command.flags.contains("show-flip"),
         ),
+        path if path.starts_with("ledger ") && command.options.contains_key("cell") => {
+            use fquarry_runtime::intake::LedgerReadSelector;
+            let invalid = |message: &str| QueryError {
+                code: "FQUARRY-REF-492", exit: 2, message: message.into(),
+            };
+            if command.options.contains_key("input")
+                || (command.options.contains_key("head") && command.options.contains_key("receipt"))
+            {
+                return Err(invalid("a stored ledger read requires one selector and no --input"));
+            }
+            let selector = if let Some(receipt) = command.options.get("receipt") {
+                LedgerReadSelector::Receipt(
+                    fquarry_core::ids::OccurrenceId::new(receipt)
+                        .map_err(|_| invalid("--receipt must be a valid original occurrence or retry alias"))?,
+                )
+            } else {
+                match command.options.get("head").map(String::as_str) {
+                    None | Some("active") => LedgerReadSelector::Active,
+                    Some("genesis") => LedgerReadSelector::Genesis,
+                    Some(digest) => LedgerReadSelector::Head(
+                        fquarry_wire::WireDigest::parse_hex(digest)
+                            .map_err(|_| invalid("--head must be active, genesis or a canonical digest"))?,
+                    ),
+                }
+            };
+            *provenance = Some((WorldRef::Sim, true));
+            queries::query_stored_ledger(
+                path,
+                std::path::Path::new(command.options.get("cell").expect("cell option checked")),
+                &selector,
+                command.flags.contains("require-current"),
+                command.flags.contains("historical"),
+            )
+        }
         path if path.starts_with("ledger ") => queries::query_ledger(
             path,
             &local_input(command, provenance)?,

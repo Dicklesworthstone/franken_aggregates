@@ -536,7 +536,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.02"
 proof = "GATE-SURF-01"
-summary = "Reconstruct a historical prefix without committing another effect."
+summary = "Replay a stored cell head or original receipt with its installed resource configuration."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
@@ -544,11 +544,11 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--historical", "--require-current", "--explain", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = [["historical", "require-current"]]
-examples = [["ledger", "replay", "--input", "ledger.json", "--json"]]
+mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"]]
+examples = [["ledger", "replay", "--cell", "/path/to/synthetic-cell", "--receipt", "load-001", "--json"], ["ledger", "replay", "--input", "ledger.json", "--json"]]
 
 [[verbs]]
 id = "ledger.show"
@@ -557,7 +557,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.02"
 proof = "GATE-SURF-01"
-summary = "Read a verified journal prefix and its scoped freshness evidence."
+summary = "Read an existing cell's active or named committed head and scoped freshness evidence."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
@@ -565,11 +565,11 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--historical", "--require-current", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = [["historical", "require-current"]]
-examples = [["ledger", "show", "--input", "ledger.json", "--json"]]
+mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"]]
+examples = [["ledger", "show", "--cell", "/path/to/synthetic-cell", "--head", "active", "--json"], ["ledger", "show", "--input", "ledger.json", "--json"]]
 
 [[verbs]]
 id = "ledger.trace"
@@ -578,7 +578,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.02"
 proof = "GATE-SURF-01"
-summary = "Inspect the frame and business-effect identities in a verified prefix."
+summary = "Trace a stored receipt or committed head through original and retry-alias frames."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
@@ -586,11 +586,11 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--historical", "--require-current", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = [["historical", "require-current"]]
-examples = [["ledger", "trace", "--input", "ledger.json", "--json"]]
+mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"]]
+examples = [["ledger", "trace", "--cell", "/path/to/synthetic-cell", "--receipt", "load-001", "--json"], ["ledger", "trace", "--input", "ledger.json", "--json"]]
 
 [[verbs]]
 id = "ledger.verify"
@@ -599,7 +599,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.02"
 proof = "GATE-SURF-01"
-summary = "Check bounded journal integrity against the supplied context and head."
+summary = "Verify a stored committed prefix and installed resource configuration, or an explicit local query."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
@@ -607,11 +607,11 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--historical", "--require-current", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = [["historical", "require-current"]]
-examples = [["ledger", "verify", "--input", "ledger.json", "--json"]]
+mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"]]
+examples = [["ledger", "verify", "--cell", "/path/to/synthetic-cell", "--head", "active", "--json"], ["ledger", "verify", "--input", "ledger.json", "--json"]]
 
 [[verbs]]
 id = "mirror.fetch"

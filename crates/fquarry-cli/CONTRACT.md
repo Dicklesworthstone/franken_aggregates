@@ -521,6 +521,29 @@ remain public-release monitors with pending qualification and no operating-skill
 Tests under `tests/` and the repository's RCH checks provide the validation seams. Their
 presence alone is not a passing run or an independent gate receipt.
 
+## Stored cell ledger reads
+
+DESIGN (BD-024.02 / BD-009): `ledger show|trace|verify|replay --cell DIR` resolves
+the installed owner-provisioned synthetic scenario and its exact resource configuration.
+The default selects the active committed head; `--head active`, `--head genesis`,
+`--head DIGEST` and `--receipt OCCURRENCE` are explicit alternatives. A receipt alias
+resolves to the original durable disposition and its original prefix. Unknown heads
+and absent receipts refuse instead of falling back to the active head. `--cell` and
+`--input` are exclusive, as are `--head` and `--receipt`.
+
+Named cuts and replay default to a historical read. `--require-current` evaluates
+the selected cut as a current-purpose read; missing source watermarks and freshness
+limits yield REF-238/4 with the usable scoped projection retained. `--historical`
+is exclusive with `--require-current`. Local integrity, recorded admission arithmetic
+and current receipt access never certify external observations or independent coverage.
+
+The runtime checks current receipt authority before storage access, during selection
+under the shared cell lock, and before returning. A historical receipt does not revive
+a revoked read scope. Replay folds the selected prefix against the installed opening
+and exposes exact physical, reserved and free balances, without reauthorizing old
+business effects. These routes never initialize, recover, claim a writer or append.
+Pending storage recovery returns REF-238/4 with no invented cut or transaction.
+
 ### Continuing witnessed registrations
 
 DESIGN (BD-020, ADR-FCST-01/02): `forecast register --opportunity ID --tape-dir DIR

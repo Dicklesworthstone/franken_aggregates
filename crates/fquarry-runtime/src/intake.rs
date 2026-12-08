@@ -22,6 +22,7 @@ use fquarry_core::contract::authority::{
 };
 use fquarry_core::contract::obligation::{ObligationContext, ObligationError};
 use fquarry_core::ids::{IdError, OccurrenceId, WorldRef};
+use fquarry_core::time::AvailabilityBound;
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
     ObligationAuthoritySnapshot, authorized_reservation_status,
@@ -32,8 +33,11 @@ use fquarry_ledger::cell::{Cell, CellError, RecoverySelection};
 use fquarry_ledger::effect::{
     EffectError, EffectIdentity, EffectRequest, FrameDisposition, StoredDisposition,
 };
-use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, VerifiedJournal};
-use fquarry_ledger::reservation::{ReservationError, ReservationLimits, ReservationOperation};
+use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, JournalTip, VerifiedJournal};
+use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose, ReadSnapshot};
+use fquarry_ledger::reservation::{
+    ReservationConfig, ReservationError, ReservationLimits, ReservationOperation,
+};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use fquarry_wire::{WireDigest, WireError};
@@ -82,6 +86,27 @@ pub struct CellOverview {
     pub next_occurrence: Option<OccurrenceId>,
     pub recovery_required: bool,
     pub obligation_hold: HoldState,
+}
+
+/// Selection within an owner-provisioned synthetic cell. A receipt resolves to
+/// its original durable disposition, including when requested by a retry alias.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerReadSelector {
+    Active,
+    Genesis,
+    Head(WireDigest),
+    Receipt(OccurrenceId),
+}
+
+/// Current receipt access and the selected journal are checked before this
+/// internal view is returned. Its opening remains a stipulated synthetic input;
+/// a successful local read supplies no independent observation or gate witness.
+#[derive(Debug)]
+pub struct StoredLedgerRead {
+    pub snapshot: ReadSnapshot,
+    pub configuration: ReservationConfig,
+    pub scenario_digest: WireDigest,
+    pub receipt: Option<StoredDisposition>,
 }
 
 /// Cancellation is shared with the supervising caller. Deadlines are host time
@@ -691,6 +716,100 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
     Ok(CellOverview {
         data, world: scenario.world().clone(), mandate: MANDATE.into(), principal: PRINCIPAL.into(),
         next_occurrence, recovery_required, obligation_hold: obligations.hold(),
+    })
+}
+
+/// Read a named committed cut using the installed scenario's exact resource
+/// configuration. Current receipt authority is required even for old cuts and
+/// is checked before opening storage, while selecting under the reader lock,
+/// and before returning. This path never recovers, claims a writer or appends.
+pub fn read_ledger(
+    root: &Path,
+    selector: &LedgerReadSelector,
+    purpose: ReadPurpose,
+) -> Result<StoredLedgerRead, RuntimeError> {
+    let scenario = scenario::load(root)?;
+    let read_subject = match selector {
+        LedgerReadSelector::Receipt(occurrence) => occurrence.clone(),
+        _ => OccurrenceId::new("synthetic-ledger-read")?,
+    };
+    let authorize = || -> Result<(), CellError> {
+        check_receipt_scope(root, &scenario, &read_subject)
+            .map_err(|_| AuthorityError::ScopeUnavailable.into())
+    };
+    authorize()?;
+    let read_error = |error: CellError| match error {
+        CellError::OutcomeUnknown { .. } => RuntimeError::new(
+            "FQUARRY-REF-238",
+            4,
+            "cell recovery is required before a committed read cut is available",
+        ),
+        other => other.into(),
+    };
+    let cell = Cell::open_existing(
+        root.join("cell"),
+        scenario.config.context().clone(),
+        JournalLimits::default(),
+    )
+    .map_err(read_error)?;
+    let mut receipt = None;
+    let snapshot = cell
+        .read_cut_guarded(None, |journal| {
+            authorize()?;
+            let selector = match selector {
+                LedgerReadSelector::Active => CutSelector::Active,
+                LedgerReadSelector::Genesis => CutSelector::At(None),
+                LedgerReadSelector::Head(digest) => {
+                    let record = journal
+                        .entries()
+                        .iter()
+                        .map(|entry| entry.recorded_at())
+                        .find(|record| &record.frame == digest)
+                        .ok_or(CasError::ContextMismatch(
+                            "requested head is outside the committed prefix",
+                        ))?;
+                    CutSelector::At(Some(JournalTip::new(
+                        record.frame.clone(),
+                        record.sequence,
+                    )))
+                }
+                LedgerReadSelector::Receipt(occurrence) => {
+                    let original = journal
+                        .effect_index()
+                        .lookup(occurrence)
+                        .ok_or(CasError::ContextMismatch(
+                            "requested receipt is absent from the committed prefix",
+                        ))?;
+                    receipt = Some(original.clone());
+                    CutSelector::At(Some(JournalTip::new(
+                        original.frame.clone(),
+                        original.sequence,
+                    )))
+                }
+            };
+            Ok(ReadCutRequest {
+                selector,
+                purpose,
+                required: BTreeMap::new(),
+                evaluated_at: AvailabilityBound::Unknown,
+            })
+        })
+        .map_err(read_error)?;
+    // Historical reconstruction checks the recorded admission math. Current
+    // authority authorizes the read, never reauthorizes old effects or turns a
+    // modeled obligation hold into a reason to erase their historical receipt.
+    replay_authorized_reservations(
+        &scenario.config,
+        snapshot.journal(),
+        ReservationLimits::default(),
+        INPUT_BUDGET,
+    )?;
+    authorize()?;
+    Ok(StoredLedgerRead {
+        snapshot,
+        configuration: scenario.config,
+        scenario_digest: scenario.digest,
+        receipt,
     })
 }
 
