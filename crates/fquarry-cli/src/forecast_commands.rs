@@ -27,8 +27,9 @@ use fquarry_ledger::forecast_registry::{
     ForecastRegistryError, ForecastTapeStore, LeadClass, MirrorSnapshotOutcome,
     OpportunityDisposition, OpportunityRoster,
     ResolutionReceipt, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
-    audit_roster_coverage, canonical_forecast_lanes_digest, load_external_witness_trust_config,
-    read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
+    audit_roster_coverage, canonical_forecast_lanes_digest, decode_commitment_strict,
+    load_external_witness_trust_config, read_bd048_tape_dir, read_witnessed_entry_dir,
+    register_gate_fcst_03_dot_monitor,
 };
 use fquarry_wire::{WireDigest, WorldRef};
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
@@ -429,7 +430,7 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         }
     };
 
-    let store = match import_or_verify_bd048_store(Path::new(dir), &trust) {
+    let mut store = match import_or_verify_bd048_store(Path::new(dir), &trust) {
         Ok(s) => s,
         Err(Ok(reg_err)) => {
             return Ok(render_registry_error(
@@ -441,6 +442,58 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         }
         Err(Err(qerr)) => return Err(qerr),
     };
+    let mut registration_action = "ImportedRegistration";
+    if let Some(entry_dir) = command.options.get("entry-dir") {
+        let admission = (|| {
+            let entry = read_witnessed_entry_dir(Path::new(entry_dir))?;
+            let (commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes)?;
+            if commitment.opportunity != *opp {
+                return Err(ForecastRegistryError::baseline_conflict(
+                    "--opportunity does not match the witnessed commitment",
+                    opp,
+                ));
+            }
+            let row = store.state().roster.row_by_id(opp).ok_or_else(|| {
+                ForecastRegistryError::chronology_or_roster(
+                    "witnessed registration is absent from the frozen opportunity roster",
+                    &commitment.lane,
+                )
+            })?;
+            if let Some(offered) = baseline
+                && (offered != row.scoring_baseline.baseline_id || offered != commitment.baseline)
+            {
+                return Err(ForecastRegistryError::baseline_conflict(
+                    "--baseline differs from the witnessed commitment or frozen opportunity",
+                    opp,
+                ));
+            }
+            if let Some(dist_path) = command.options.get("dist") {
+                let bytes = fs::read(dist_path).map_err(|e| {
+                    ForecastRegistryError::io(format!("unable to read --dist: {e}"))
+                })?;
+                if bytes != entry.distribution_bytes {
+                    return Err(ForecastRegistryError::unwitnessed_or_late(
+                        "--dist does not match the witnessed distribution bytes",
+                        &commitment.lane,
+                    ));
+                }
+            }
+            store.register_witnessed_entry(&entry, &trust, false)
+        })();
+        match admission {
+            Ok((_, was_new)) => {
+                registration_action = if was_new { "Appended" } else { "ExactRetry" };
+            }
+            Err(err) => {
+                return Ok(render_registry_error(
+                    command,
+                    err,
+                    WorldRef::Reality,
+                    store.state().roster.synthetic,
+                ));
+            }
+        }
+    }
     let state = store.state();
     let mut env = crate::base(&command.path);
     env.world = WorldRef::Reality;
@@ -477,7 +530,9 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         ));
     }
 
-    if let Some(dist_path) = command.options.get("dist") {
+    if let Some(dist_path) = command.options.get("dist")
+        && !command.options.contains_key("entry-dir")
+    {
         let dist_bytes = fs::read(dist_path)
             .map_err(|e| io_err(format!("unable to read --dist `{dist_path}`: {e}")))?;
         let actual_digest =
@@ -501,6 +556,7 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
 
     env.data = Some(json!({
         "schema": "fquarry.forecast-register.v1",
+        "registration_action": registration_action,
         "opportunity": reg.opportunity,
         "lane": reg.lane,
         "frozen_commitment_digest": reg.commitment,

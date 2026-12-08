@@ -58,6 +58,96 @@ struct CliFixture {
     snap_rl04_path: PathBuf,
 }
 
+fn pending_registration_fixture(root: &Path) -> (CliFixture, PathBuf) {
+    let fixture = write_bd048_cli_fixture(root);
+    let entry_dir = root.join("witnessed_registration");
+    fs::create_dir(&entry_dir).unwrap();
+    let original = fixture.tape_dir.join("commitments/opp.bls.cli.1");
+    for name in ["commitment.json", "distribution.bin", "baseline.bin", "as_of_inputs.bin"] {
+        fs::copy(original.join(name), entry_dir.join(name)).unwrap();
+    }
+    fs::copy(fixture.tape_dir.join("witnesses/opp.bls.cli.1.json"), entry_dir.join("witness.json")).unwrap();
+    let header_path = fixture.tape_dir.join("tape_header.json");
+    let mut header: Day1TapeHeader = serde_json::from_slice(&fs::read(&header_path).unwrap()).unwrap();
+    header.entries.retain(|entry| entry.opportunity != "opp.bls.cli.1");
+    header.committed_rows = 1;
+    header.open_rows = 1;
+    fs::write(header_path, to_jcs_bytes(&header, DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384)).unwrap()).unwrap();
+    (fixture, entry_dir)
+}
+
+#[test]
+fn forecast_register_appends_new_witnessed_entry_then_scores_it_after_restart() {
+    let dir = tempdir().unwrap();
+    let (fixture, entry_dir) = pending_registration_fixture(dir.path());
+    let tape = fixture.tape_dir.to_str().unwrap();
+    let trust = fixture.external_trust_path.to_str().unwrap();
+    let entry = entry_dir.to_str().unwrap();
+    let original_header = fs::read(fixture.tape_dir.join("tape_header.json")).unwrap();
+    let args = ["forecast", "register", "--opportunity", "opp.bls.cli.1",
+        "--entry-dir", entry, "--baseline", "seasonal_persistence_v1", "--dist",
+        fixture.dist_bls_path.to_str().unwrap(), "--tape-dir", tape,
+        "--witness-config", trust, "--json"];
+    let result = invoke(&args);
+    assert_eq!(result.exit.as_u8(), 0, "{result:?}");
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["registration_action"], "Appended");
+    assert_eq!(data["journal_seq"], 1);
+    assert_eq!(data["frozen_commitment_digest"], fixture.commit_bls_hex);
+    assert!(data["evidence_cut"].as_str().unwrap().starts_with("cut.bd020.registration."));
+    let admitted_head = data["journal_head"].clone();
+    let retry = invoke(&args);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["registration_action"], "ExactRetry");
+    assert_eq!(retry.data.as_ref().unwrap()["journal_head"], admitted_head);
+    assert_eq!(fs::read(fixture.tape_dir.join("tape_header.json")).unwrap(), original_header);
+
+    let resolved = invoke(&["forecast", "resolve", "--lane", "RL-AGG-03", "--snapshot",
+        &fixture.snap_p1_artifact_hex, "--snapshot-file", fixture.snap_p1_path.to_str().unwrap(),
+        "--tape-dir", tape, "--witness-config", trust, "--json"]);
+    assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+    let shown = invoke(&["forecast", "show", "--opportunity", "opp.bls.cli.1", "--tape-dir", tape, "--json"]);
+    assert_eq!(shown.exit.as_u8(), 0, "{shown:?}");
+    let receipt = &shown.data.as_ref().unwrap()["receipt"];
+    assert_eq!(receipt["abs_error_forecast_scaled"], "50");
+    assert_eq!(receipt["abs_error_baseline_scaled"], "200");
+    assert_eq!(receipt["closure"], "resolved");
+    let scored = invoke(&["forecast", "score", "--lane", "RL-AGG-03", "--author", "cli-author",
+        "--tape-dir", tape, "--witness-config", trust, "--json"]);
+    assert_eq!(scored.exit.as_u8(), 0, "{scored:?}");
+    assert_eq!(scored.data.as_ref().unwrap()["sum_abs_error_forecast_scaled"], "50");
+    assert_eq!(scored.data.as_ref().unwrap()["sum_abs_error_baseline_scaled"], "200");
+    let retry = invoke(&args);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["registration_action"], "ExactRetry");
+    assert_eq!(retry.data.as_ref().unwrap()["journal_seq"], 2);
+}
+
+#[test]
+fn forecast_register_checks_asserted_opportunity_baseline_and_distribution_before_append() {
+    let dir = tempdir().unwrap();
+    let (fixture, entry_dir) = pending_registration_fixture(dir.path());
+    let tape = fixture.tape_dir.to_str().unwrap();
+    let trust = fixture.external_trust_path.to_str().unwrap();
+    let entry = entry_dir.to_str().unwrap();
+    let other_dist = dir.path().join("different_distribution.json");
+    fs::write(&other_dist, br#"{"median_scaled":"1"}"#).unwrap();
+    for (opportunity, baseline, distribution, code, exit) in [
+        ("opp.dot.cli.1", "seasonal_persistence_v1", fixture.dist_bls_path.as_path(), "FQUARRY-REF-221", 6),
+        ("opp.bls.cli.1", "different_baseline", fixture.dist_bls_path.as_path(), "FQUARRY-REF-221", 6),
+        ("opp.bls.cli.1", "seasonal_persistence_v1", other_dist.as_path(), "FQUARRY-REF-308", 8),
+    ] {
+        let result = invoke(&["forecast", "register", "--opportunity", opportunity, "--entry-dir", entry,
+            "--baseline", baseline, "--dist", distribution.to_str().unwrap(), "--tape-dir", tape,
+            "--witness-config", trust, "--json"]);
+        assert_eq!(result.exit.as_u8(), exit, "{result:?}");
+        assert_eq!(result.refusal.as_ref().unwrap().code, code);
+        let store = ForecastTapeStore::open_existing(ForecastTapeStore::store_dir_for_tape(&fixture.tape_dir)).unwrap();
+        assert_eq!(store.head().seq, 0);
+        assert!(!store.state().registrations.contains_key("opp.bls.cli.1"));
+    }
+}
+
 fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     write_bd048_cli_fixture_with_rows(root, |_| {})
 }

@@ -2411,6 +2411,46 @@ pub struct RawTapeEntry {
     pub witness_raw_bytes: Vec<u8>,
 }
 
+/// Read a standalone, externally witnessed registration bundle. The five fixed filenames are
+/// bytes to verify, never a source of trust configuration or a replacement opportunity roster.
+pub fn read_witnessed_entry_dir(path: &Path) -> Result<RawTapeEntry, ForecastRegistryError> {
+    use std::io::Read;
+
+    ensure_non_symlink_dir(path)?;
+    let read = |name: &str| -> Result<Vec<u8>, ForecastRegistryError> {
+        let file_path = path.join(name);
+        let meta = fs::symlink_metadata(&file_path)
+            .map_err(|e| ForecastRegistryError::io(format!("read entry metadata: {e}")))?;
+        let limit = 2 * 1024 * 1024;
+        if !meta.file_type().is_file() || meta.len() > limit {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "witnessed entry streams must be regular non-symlink files of at most 2 MiB",
+                "RL-AGG-01",
+            ));
+        }
+        let file = fs::File::open(&file_path)
+            .map_err(|e| ForecastRegistryError::io(format!("open entry stream: {e}")))?;
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| ForecastRegistryError::io(format!("read entry stream: {e}")))?;
+        if bytes.len() as u64 > limit {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "witnessed entry stream exceeds 2 MiB",
+                "RL-AGG-01",
+            ));
+        }
+        Ok(bytes)
+    };
+    Ok(RawTapeEntry {
+        commitment_raw_bytes: read("commitment.json")?,
+        distribution_bytes: read("distribution.bin")?,
+        baseline_bytes: read("baseline.bin")?,
+        input_bytes: read("as_of_inputs.bin")?,
+        witness_raw_bytes: read("witness.json")?,
+    })
+}
+
 /// Complete Day-1 tape input to [`import_day1_tape_into_cas`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawDay1Tape {
@@ -3001,57 +3041,9 @@ pub fn import_day1_tape_into_cas(
         .collect();
 
     for ve in validated_entries {
-        let put_raw = |purpose: &str, raw: &[u8]| -> Result<WireDigest, ForecastRegistryError> {
-            let exp = ExchangeExpectation::new(
-                purpose,
-                evidence_cut,
-                ExpectedParent::Head(roster_cas_ref.digest().clone()),
-                "bd020-importer",
-                "public-monitor-lane",
-                BodyEncoding::Opaque,
-            )?;
-            let manifest = exp.manifest_for(raw)?;
-            let r = cas.put_exchange(raw, &manifest, &exp)?;
-            Ok(r.digest().clone())
-        };
-        let cas_commitment_ref = put_raw("forecast_commitment_raw", &ve.raw.commitment_raw_bytes)?;
-        let cas_distribution_ref =
-            put_raw("forecast_distribution_raw", &ve.raw.distribution_bytes)?;
-        let cas_baseline_ref = put_raw("forecast_baseline_raw", &ve.raw.baseline_bytes)?;
-        let cas_inputs_ref = put_raw("forecast_inputs_raw", &ve.raw.input_bytes)?;
-        let cas_witness_ref = put_raw("forecast_witness_raw", &ve.raw.witness_raw_bytes)?;
-
-        let reg = ForecastRegistration {
-            id: format!("fcst.{}", &ve.commitment_digest.as_str()[..16]),
-            opportunity: ve.commitment.opportunity.clone(),
-            author: ve.commitment.author.clone(),
-            lane: ve.commitment.lane.clone(),
-            segment: ve.commitment.segment.clone(),
-            lead_class: ve.commitment.lead_class,
-            unit: ve.commitment.unit.clone(),
-            target_vintage: ve.commitment.target_vintage.clone(),
-            model: ve.commitment.model.clone(),
-            distribution: ve.commitment.distribution_manifest.blake3.clone(),
-            baseline: ve.commitment.baseline.clone(),
-            baseline_digest: ve.commitment.baseline_manifest.blake3.clone(),
-            inputs: evidence_cut.clone(),
-            resolver: ve.commitment.resolver.clone(),
-            commitment: ve.commitment_digest,
-            witness: ve.witness.witness_id.clone(),
-            witness_upper_bound_ns: ve.witness_upper,
-            valid_at: ve.commitment.valid_at,
-            known_at: ve.commitment.known_at,
-            cas_commitment_ref,
-            cas_distribution_ref,
-            cas_baseline_ref,
-            cas_inputs_ref,
-            cas_witness_ref,
-        };
-        dispositions.insert(
-            ve.commitment.opportunity.clone(),
-            OpportunityDisposition::Pending,
-        );
-        registrations.insert(ve.commitment.opportunity, reg);
+        let reg = persist_validated_entry(cas, &roster_cas_ref, evidence_cut, ve)?;
+        dispositions.insert(reg.opportunity.clone(), OpportunityDisposition::Pending);
+        registrations.insert(reg.opportunity.clone(), reg);
     }
 
     let is_original_capture = tape.is_original_capture && !roster.synthetic;
@@ -3066,6 +3058,59 @@ pub fn import_day1_tape_into_cas(
         disposition_records: validated_dispositions,
         receipts: BTreeMap::new(),
         claim_families: ClaimFamilyRegistry::default(),
+    })
+}
+
+fn persist_validated_entry(
+    cas: &CasStore,
+    roster_cas_ref: &ExchangeRef,
+    evidence_cut: &EvidenceCutId,
+    ve: ValidatedEntry,
+) -> Result<ForecastRegistration, ForecastRegistryError> {
+    let put_raw = |purpose: &str, raw: &[u8]| -> Result<WireDigest, ForecastRegistryError> {
+        let exp = ExchangeExpectation::new(
+            purpose,
+            evidence_cut,
+            ExpectedParent::Head(roster_cas_ref.digest().clone()),
+            "bd020-importer",
+            "public-monitor-lane",
+            BodyEncoding::Opaque,
+        )?;
+        let manifest = exp.manifest_for(raw)?;
+        let r = cas.put_exchange(raw, &manifest, &exp)?;
+        Ok(r.digest().clone())
+    };
+    let cas_commitment_ref = put_raw("forecast_commitment_raw", &ve.raw.commitment_raw_bytes)?;
+    let cas_distribution_ref = put_raw("forecast_distribution_raw", &ve.raw.distribution_bytes)?;
+    let cas_baseline_ref = put_raw("forecast_baseline_raw", &ve.raw.baseline_bytes)?;
+    let cas_inputs_ref = put_raw("forecast_inputs_raw", &ve.raw.input_bytes)?;
+    let cas_witness_ref = put_raw("forecast_witness_raw", &ve.raw.witness_raw_bytes)?;
+
+    Ok(ForecastRegistration {
+        id: format!("fcst.{}", &ve.commitment_digest.as_str()[..16]),
+        opportunity: ve.commitment.opportunity.clone(),
+        author: ve.commitment.author.clone(),
+        lane: ve.commitment.lane.clone(),
+        segment: ve.commitment.segment.clone(),
+        lead_class: ve.commitment.lead_class,
+        unit: ve.commitment.unit.clone(),
+        target_vintage: ve.commitment.target_vintage.clone(),
+        model: ve.commitment.model.clone(),
+        distribution: ve.commitment.distribution_manifest.blake3.clone(),
+        baseline: ve.commitment.baseline.clone(),
+        baseline_digest: ve.commitment.baseline_manifest.blake3.clone(),
+        inputs: evidence_cut.clone(),
+        resolver: ve.commitment.resolver.clone(),
+        commitment: ve.commitment_digest,
+        witness: ve.witness.witness_id.clone(),
+        witness_upper_bound_ns: ve.witness_upper,
+        valid_at: ve.commitment.valid_at,
+        known_at: ve.commitment.known_at,
+        cas_commitment_ref,
+        cas_distribution_ref,
+        cas_baseline_ref,
+        cas_inputs_ref,
+        cas_witness_ref,
     })
 }
 
@@ -3175,7 +3220,7 @@ fn committed_prediction_bytes(
     {
         let bytes = load_forecast_stream(
             cas,
-            &tape.evidence_cut,
+            &reg.inputs,
             tape.roster_cas_ref.digest(),
             purpose,
             stream_ref,
@@ -3708,6 +3753,9 @@ pub enum ForecastTapeEvent {
         registrations: Vec<ForecastRegistration>,
         dispositions: Vec<RowDispositionRecord>,
     },
+    ForecastRegistered {
+        registration: ForecastRegistration,
+    },
     OpportunityResolved {
         receipt: ResolutionReceipt,
         snapshot_artifact_cas_ref: WireDigest,
@@ -3770,6 +3818,37 @@ pub struct ForecastTapeStore {
     cas: CasStore,
     state: ImportedForecastTape,
     head: ForecastTapeHead,
+    genesis_commitments: BTreeMap<String, WireDigest>,
+}
+
+fn registration_evidence_cut(
+    previous_head: &WireDigest,
+) -> Result<EvidenceCutId, ForecastRegistryError> {
+    EvidenceCutId::new(&format!("cut.bd020.registration.{}", previous_head.as_str()))
+        .map_err(|e| ForecastRegistryError::wire(e.to_string()))
+}
+
+fn require_unfilled_opportunity(
+    state: &ImportedForecastTape,
+    opportunity: &str,
+) -> Result<(), ForecastRegistryError> {
+    if state.roster.row_by_id(opportunity).is_none() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "new registration is absent from the frozen opportunity roster",
+            "RL-AGG-01",
+        ));
+    }
+    if state.registrations.contains_key(opportunity)
+        || state.disposition_records.contains_key(opportunity)
+        || state.receipts.contains_key(opportunity)
+        || state.dispositions.contains_key(opportunity)
+    {
+        return Err(ForecastRegistryError::baseline_conflict(
+            "registration cannot replace an existing forecast or evidenced disposition",
+            opportunity,
+        ));
+    }
+    Ok(())
 }
 
 impl ForecastTapeStore {
@@ -3885,6 +3964,7 @@ impl ForecastTapeStore {
         let mut prev = forecast_tape_genesis_prev();
         let mut last_seq = 0u64;
         let mut state: Option<ImportedForecastTape> = None;
+        let mut genesis_commitments = BTreeMap::new();
 
         for (idx, line) in lines.iter().enumerate() {
             let line_jcs = canonicalize_jcs(line.as_bytes(), FORECAST_BUDGET).map_err(|e| {
@@ -4038,6 +4118,8 @@ impl ForecastTapeStore {
                                 &reg.lane,
                             ));
                         }
+                        genesis_commitments
+                            .insert(reg.opportunity.clone(), reg.commitment.clone());
                         disp_map.insert(reg.opportunity.clone(), OpportunityDisposition::Pending);
                         reg_map.insert(reg.opportunity.clone(), reg);
                     }
@@ -4054,6 +4136,32 @@ impl ForecastTapeStore {
                         receipts: BTreeMap::new(),
                         claim_families: ClaimFamilyRegistry::default(),
                     });
+                }
+                ForecastTapeEvent::ForecastRegistered { registration } => {
+                    let st = state.as_mut().ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "ForecastRegistered appeared before TapeImported",
+                            "RL-AGG-01",
+                        )
+                    })?;
+                    require_unfilled_opportunity(st, &registration.opportunity).map_err(|_| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "recorded registration overwrites another admission or disposition",
+                            &registration.lane,
+                        )
+                    })?;
+                    let cut = registration_evidence_cut(&frame.prev)?;
+                    verify_recorded_registration(
+                        &cas,
+                        &st.roster,
+                        &st.roster_digest,
+                        st.roster_cas_ref.digest(),
+                        &cut,
+                        &registration,
+                    )?;
+                    st.dispositions
+                        .insert(registration.opportunity.clone(), OpportunityDisposition::Pending);
+                    st.registrations.insert(registration.opportunity.clone(), registration);
                 }
                 ForecastTapeEvent::OpportunityResolved {
                     receipt,
@@ -4163,6 +4271,7 @@ impl ForecastTapeStore {
             cas,
             state,
             head,
+            genesis_commitments,
         })
     }
 
@@ -4247,13 +4356,7 @@ impl ForecastTapeStore {
                     ));
                 }
             }
-            let committed_commitments: BTreeMap<String, WireDigest> = existing
-                .state
-                .registrations
-                .iter()
-                .map(|(k, v)| (k.clone(), v.commitment.clone()))
-                .collect();
-            if offered_commitments != committed_commitments {
+            if offered_commitments != existing.genesis_commitments {
                 return Err(ForecastRegistryError::chronology_or_roster(
                     "tape commitment set diverges from already-committed append-only forecast journal (entry deleted, added, or mutated)",
                     "RL-AGG-01",
@@ -4264,6 +4367,27 @@ impl ForecastTapeStore {
                     "tape explicit dispositions diverge from already-committed append-only forecast journal",
                     "RL-AGG-01",
                 ));
+            }
+            // Later admissions are absent from the immutable Day-1 source tape. Verify their
+            // retained witnesses against the independently supplied root on every live import,
+            // as well as the semantic/CAS consistency established by journal replay above.
+            for reg in existing.state.registrations.values() {
+                let raw = load_forecast_stream(
+                    &existing.cas,
+                    &reg.inputs,
+                    existing.state.roster_cas_ref.digest(),
+                    "forecast_witness_raw",
+                    &reg.cas_witness_ref,
+                )?;
+                let (witness, _): (IntakeWitnessRecord, _) =
+                    from_strict_json(&raw, FORECAST_BUDGET)?;
+                witness.verify_against_trust_root(
+                    trust,
+                    &reg.commitment,
+                    &reg.author,
+                    allow_synthetic,
+                    &reg.lane,
+                )?;
             }
             return Ok(existing);
         }
@@ -4317,12 +4441,105 @@ impl ForecastTapeStore {
         append_journal_line(&root.join("journal.jsonl"), &frame_bytes)?;
         write_head_atomic(&root, &head)?;
 
+        let genesis_commitments = state
+            .registrations
+            .iter()
+            .map(|(opportunity, registration)| {
+                (opportunity.clone(), registration.commitment.clone())
+            })
+            .collect();
         Ok(Self {
             root,
             cas,
             state,
             head,
+            genesis_commitments,
         })
+    }
+
+    /// Admit an independently witnessed forecast for a still-unfilled frozen opportunity.
+    ///
+    /// The original Day-1 roster and import remain immutable. Each new admission binds its input
+    /// cut to the preceding journal head. An exact retry revalidates the witness and all retained
+    /// bytes, returning the original registration without another frame, even after resolution.
+    pub fn register_witnessed_entry(
+        &mut self,
+        entry: &RawTapeEntry,
+        trust: &WitnessTrustConfig,
+        allow_synthetic: bool,
+    ) -> Result<(ForecastRegistration, bool), ForecastRegistryError> {
+        let _lock = lock_forecast_store(&self.root, true)?;
+        self.refresh_locked()?;
+
+        let roster_exp = ExchangeExpectation::new(
+            "forecast_day1_roster",
+            &self.state.evidence_cut,
+            ExpectedParent::Genesis,
+            "bd020-importer",
+            "public-monitor-lane",
+            BodyEncoding::Opaque,
+        )?;
+        let roster_raw_bytes = self.cas
+            .get_exchange(&self.state.roster_cas_ref, &roster_exp)?.body;
+        let offered = RawDay1Tape {
+            roster_raw_bytes,
+            entries: vec![entry.clone()],
+            explicit_dispositions: BTreeMap::new(),
+            is_original_capture: self.state.is_original_capture,
+        };
+        let validated = validate_raw_tape(&offered, trust, None, allow_synthetic, None)?;
+        let ve = validated.validated_entries.into_iter().next().ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "witnessed registration bundle contains no entry",
+                "RL-AGG-01",
+            )
+        })?;
+        if let Some(existing) = self.state.registrations.get(&ve.commitment.opportunity) {
+            let retained = [
+                ("forecast_commitment_raw", &existing.cas_commitment_ref, &entry.commitment_raw_bytes),
+                ("forecast_distribution_raw", &existing.cas_distribution_ref, &entry.distribution_bytes),
+                ("forecast_baseline_raw", &existing.cas_baseline_ref, &entry.baseline_bytes),
+                ("forecast_inputs_raw", &existing.cas_inputs_ref, &entry.input_bytes),
+                ("forecast_witness_raw", &existing.cas_witness_ref, &entry.witness_raw_bytes),
+            ];
+            for (purpose, cas_ref, offered_bytes) in retained {
+                let bytes = load_forecast_stream(
+                    &self.cas,
+                    &existing.inputs,
+                    self.state.roster_cas_ref.digest(),
+                    purpose,
+                    cas_ref,
+                )?;
+                if bytes != *offered_bytes {
+                    return Err(ForecastRegistryError::baseline_conflict(
+                        "opportunity already has a different committed forecast or witness",
+                        &ve.commitment.opportunity,
+                    ));
+                }
+            }
+            return Ok((existing.clone(), false));
+        }
+        require_unfilled_opportunity(&self.state, &ve.commitment.opportunity)?;
+        if self.head.frame_count >= MAX_TAPE_JOURNAL_FRAMES as u64 {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "forecast journal frame budget exhausted",
+                &ve.commitment.lane,
+            ));
+        }
+        let cut = registration_evidence_cut(&self.head.head_digest)?;
+        let registration = persist_validated_entry(
+            &self.cas,
+            &self.state.roster_cas_ref,
+            &cut,
+            ve,
+        )?;
+        self.append_event_locked(ForecastTapeEvent::ForecastRegistered {
+            registration: registration.clone(),
+        })?;
+        self.state.dispositions
+            .insert(registration.opportunity.clone(), OpportunityDisposition::Pending);
+        self.state.registrations.insert(registration.opportunity.clone(), registration.clone());
+        Ok((registration, true))
     }
 
     /// Resolve an opportunity and atomically persist the `ResolutionReceipt` + archived bytes

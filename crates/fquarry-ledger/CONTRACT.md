@@ -750,3 +750,37 @@ denominator cancellation, the raw support bound, invalid mass/shape refusals, fr
 vintage checks, pre-publication arithmetic refusal and rehashed receipt mutations. CRPS property
 cases use an independent integer-mass pairwise formula and check translation, positive unit scaling
 and permutation invariance. These controls do not issue a milestone gate `Pass`.
+
+### Continuing witnessed forecast registration
+
+DESIGN (BD-020, ADR-FCST-01/02, INV-FCST-1/2): `register_witnessed_entry` admits a
+complete, independently witnessed commitment for an unfilled opportunity in the already
+frozen roster. It reuses the original import checks for all pinned streams, the external
+witness signature, author/roster separation, frozen lane/unit/vintage/resolver/baseline,
+input availability and both intake cutoffs before writing any candidate object. Existing
+forecasts and evidenced dispositions cannot be replaced; roster expansion is not provided.
+
+The new `ForecastRegistered` event retains the five original streams in CAS and binds
+`registration.inputs` to `cut.bd020.registration.<previous-journal-head>`. Replay checks
+that cut against the preceding frame and verifies the retained commitment, witness and
+stream bindings before exposing the registration. Scoring uses each registration's own
+CAS input cut, so later admissions remain resolvable after reopening. The permanent store
+lock serializes these admissions with resolutions and inferential spending.
+
+An exact retry verifies the supplied signature and compares all five byte streams with
+the retained originals. It returns the existing registration without a new frame, including
+after resolution. Different commitments or witness bytes for an occupied opportunity
+refuse FQUARRY-REF-221 (exit 6). Unwitnessed, substituted or late streams refuse 308/8;
+off-roster or inconsistent recorded admissions refuse 222/8.
+
+Reimport still compares the original Day-1 tape against its immutable genesis commitment
+set. It also re-verifies all retained intake witnesses, including later admissions, against
+the supplied external trust root. New registrations never rewrite the original source tape,
+erase omissions or supply a missing original capture. The bundle reader accepts fixed files
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
+each a regular non-symlink file bounded to 2 MiB; trust configuration is supplied separately.
+
+Focused synthetic controls cover append/reopen/score with independently calculated 50/200
+absolute losses, concurrent admissions, unchanged Day-1 reimport, exact retry after resolution,
+late/unsigned/substituted inputs, closed dispositions, rehashed metadata and altered external
+verification keys. These controls do not establish live-source chronology or gate admission.

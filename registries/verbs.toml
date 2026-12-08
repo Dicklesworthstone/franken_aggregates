@@ -439,7 +439,7 @@ effects = ["forecast-tape", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "opportunity", value_name = "ID", required = false }, { name = "dist", value_name = "FILE", required = false }, { name = "baseline", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "witness-config", value_name = "FILE", required = false }]
+options = [{ name = "opportunity", value_name = "ID", required = false }, { name = "dist", value_name = "FILE", required = false }, { name = "baseline", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "witness-config", value_name = "FILE", required = false }, { name = "entry-dir", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []

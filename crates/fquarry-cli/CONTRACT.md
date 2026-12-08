@@ -520,3 +520,18 @@ remain public-release monitors with pending qualification and no operating-skill
 
 Tests under `tests/` and the repository's RCH checks provide the validation seams. Their
 presence alone is not a passing run or an independent gate receipt.
+
+### Continuing witnessed registrations
+
+DESIGN (BD-020, ADR-FCST-01/02): `forecast register --opportunity ID --tape-dir DIR
+--entry-dir DIR --witness-config FILE` admits a complete independently witnessed bundle
+for an unfilled opportunity in the original frozen roster. The entry directory supplies
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
+each bounded to 2 MiB. Trust remains separately supplied; the CLI never mints a witness or
+edits the Day-1 source tape. Optional `--baseline` and `--dist` assertions are checked before
+append. The response identifies `Appended`, `ExactRetry` or the existing
+`ImportedRegistration` path in `registration_action`. Exact retry preserves the existing
+registration and creates no new frame, including after resolution. Existing forecasts and
+dispositions cannot be replaced and new opportunities cannot be invented. The new registration
+is reachable through ordinary show, resolve, score and audit routes; all existing
+`PublicMonitorLaneOnly` limits remain.

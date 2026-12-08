@@ -296,6 +296,206 @@ fn build_signed_two_opportunity_tape(
     tape
 }
 
+#[test]
+fn witnessed_registration_appends_replays_scores_and_preserves_day1_genesis() {
+    let (sk, trust) = fixture_keypair();
+    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let mut day1 = complete.clone();
+    let pending = day1.entries.pop().unwrap();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.day1").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let original_head = store.head().head_digest.clone();
+    let (registration, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(was_new);
+    assert_eq!(store.head().seq, 1);
+    assert_eq!(store.state().registrations.len(), 2);
+    assert_eq!(registration.inputs.as_str(), format!("cut.bd020.registration.{original_head}"));
+    assert_eq!(store.state().evidence_cut, cut);
+    let admitted_head = store.head().clone();
+
+    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(!was_new);
+    assert_eq!(retry, registration);
+    assert_eq!(store.head(), &admitted_head);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(reopened.state().registrations[&registration.opportunity], registration);
+
+    // The immutable source tape still reimports after registrations have grown; moving the new
+    // registration into genesis would rewrite the original Day-1 history and must refuse.
+    let reimported =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    assert_eq!(reimported.head(), &admitted_head);
+    let error =
+        ForecastTapeStore::import_or_verify(&root, &complete, &trust, &cut, false, None).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+
+    let (snapshot, artifact) = make_snapshot_and_artifact(&sk, &trust, SnapshotSpec {
+        opp: "opp.bls.wpu1321.2027-01",
+        ..SnapshotSpec::bls_first_print()
+    });
+    let receipt = store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+    // Independent known answer: |31,250 - 31,200| = 50; |31,000 - 31,200| = 200.
+    assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
+    assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
+    let resolved_head = store.head().clone();
+    assert_eq!(ForecastTapeStore::open_existing(&root).unwrap().state().receipts[&registration.opportunity], receipt);
+    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(!was_new);
+    assert_eq!(retry, registration);
+    assert_eq!(store.head(), &resolved_head);
+}
+
+#[test]
+fn witnessed_registration_rejects_late_unwitnessed_and_substituted_bytes_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.negatives").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let before_head = fs::read(root.join("head.json")).unwrap();
+    let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let before_objects = fs::read_dir(root.join("cas/objects")).unwrap().count();
+    for case in 0..4 {
+        let mut entry = complete.entries[0].clone();
+        if case == 0 {
+            entry.distribution_bytes.push(b' ');
+        } else if case == 1 {
+            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            witness.signature = None;
+            entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+        } else if case == 2 {
+            let (late, _, _) = build_signed_tape(&sk, &trust, 200, 200, Some(300), Some(90));
+            entry = late.entries[0].clone();
+        } else {
+            let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+            commitment.opportunity = "opp.not.in.frozen.roster".into();
+            let (raw, digest) = commitment.canonical_bytes_and_digest().unwrap();
+            entry.commitment_raw_bytes = raw;
+            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            witness.commitment_digest = digest;
+            witness.signature = Some(WitnessSignature {
+                algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+                signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+            });
+            entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+        }
+        let error = store.register_witnessed_entry(&entry, &trust, false).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), (if case == 3 { "FQUARRY-REF-222" } else { "FQUARRY-REF-308" }, 8));
+        assert_eq!(fs::read(root.join("head.json")).unwrap(), before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), before_objects);
+        assert!(store.state().registrations.is_empty());
+    }
+    assert!(store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+}
+
+#[test]
+fn witnessed_registration_cannot_rewrite_a_closed_disposition_or_committed_witness() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let dir = tempdir().unwrap();
+    let cut = EvidenceCutId::new("cut.registration.closed").unwrap();
+    let mut closed = complete.clone();
+    closed.entries.clear();
+    let opportunity = "opp.bls.wpu1321.2026-12";
+    closed.explicit_dispositions.insert(opportunity.into(), RowDispositionRecord {
+        opportunity: opportunity.into(),
+        kind: OpportunityDisposition::Declined,
+        evidence_summary: "Synthetic test: author declined before capture".into(),
+        evidence_digest: Some(digest_of(b"synthetic-decline-evidence")),
+        refusal_code: None,
+    });
+    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("closed"), &closed, &trust, &cut, false, None).unwrap();
+    let error = store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(store.head().seq, 0);
+
+    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("committed"), &complete, &trust, &cut, false, None).unwrap();
+    assert!(!store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+    let (different_witness, _, _) = build_signed_tape(&sk, &trust, 101, 200, Some(300), Some(90));
+    let error = store.register_witnessed_entry(&different_witness.entries[0], &trust, false).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(store.head().seq, 0);
+}
+
+#[test]
+fn concurrent_witnessed_registrations_preserve_both_admissions() {
+    let (sk, trust) = fixture_keypair();
+    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.concurrent").unwrap();
+    ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let mut first = ForecastTapeStore::open_existing(&root).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let barrier = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            first.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap()
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            second.register_witnessed_entry(&complete.entries[1], &trust, false).unwrap()
+        });
+        assert!(a.join().unwrap().1);
+        assert!(b.join().unwrap().1);
+    });
+    let store = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(store.head().seq, 2);
+    assert_eq!(store.state().registrations.len(), 2);
+    assert_ne!(store.state().registrations.values().next().unwrap().inputs,
+        store.state().registrations.values().next_back().unwrap().inputs);
+    assert_eq!(ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap().head(), store.head());
+}
+
+#[test]
+fn appended_registration_replay_refuses_rehashed_input_cut_and_metadata_changes() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let cut = EvidenceCutId::new("cut.registration.rehash").unwrap();
+    for field in ["author", "inputs", "witness", "unit"] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+        store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+        rewrite_forecast_journal(&root, |frames| {
+            frames[1]["event"]["registration"][field] = json!("forged-field");
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}");
+    }
+}
+
+#[test]
+fn live_reimport_reverifies_witnesses_of_later_registrations() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.trust").unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+    let mut wrong_trust = trust.clone();
+    wrong_trust.verification_endpoint_or_key = format!("{WITNESS_KEY_PREFIX_ED25519}{}",
+        hex_encode(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()));
+    let error = ForecastTapeStore::import_or_verify(&root, &day1, &wrong_trust, &cut, false, None).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
+}
+
 fn build_signed_brier_tape(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
