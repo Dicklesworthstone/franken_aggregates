@@ -25,13 +25,15 @@ use fquarry_ledger::forecast_registry::{
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
     dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
-    exact_binomial_cutoff, import_day1_tape_into_cas, load_external_witness_trust_config,
-    read_bd048_tape_dir, register_gate_fcst_03_dot_monitor, resolve_against_snapshot,
+    exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
+    load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
+    resolve_against_snapshot,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactRatio, PosixNanos};
 use proptest::prelude::*;
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn digest_of(bytes: &[u8]) -> WireDigest {
@@ -781,6 +783,189 @@ fn planted_negative_defect3_append_only_store_atomic_prevalidation_and_immutabil
     assert_eq!(
         (err_tamper.code(), err_tamper.exit_code()),
         ("FQUARRY-REF-222", 8)
+    );
+}
+
+// Mutate semantic content while retaining a valid canonical hash chain and matching head.
+// These controls must fail on source binding or arithmetic, not on a stale digest.
+fn rewrite_forecast_journal(root: &Path, change: impl FnOnce(&mut [Value])) {
+    let budget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
+    let mut frames: Vec<Value> = fs::read_to_string(root.join("journal.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    change(&mut frames);
+    let mut previous = forecast_tape_genesis_prev();
+    let mut journal = Vec::new();
+    for frame in &mut frames {
+        frame["prev"] = json!(previous.as_str());
+        let bytes = to_jcs_bytes(frame, budget).unwrap();
+        previous = digest_of(&bytes);
+        journal.extend_from_slice(&bytes);
+        journal.push(b'\n');
+    }
+    let mut head: Value =
+        serde_json::from_slice(&fs::read(root.join("head.json")).unwrap()).unwrap();
+    head["head_digest"] = json!(previous.as_str());
+    fs::write(root.join("journal.jsonl"), journal).unwrap();
+    fs::write(root.join("head.json"), to_jcs_bytes(&head, budget).unwrap()).unwrap();
+}
+
+#[test]
+fn forecast_replay_rechecks_registration_metadata_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.replay.registration").unwrap();
+    for (field, forged) in [
+        ("author", json!("different-author")),
+        ("model", json!(digest_of(b"different-model").as_str())),
+        ("unit", json!("different-unit")),
+        ("witness_upper_bound_ns", json!("99")),
+        ("commitment", json!(digest_of(b"different-commitment").as_str())),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            frames[0]["event"]["registrations"][0][field] = forged;
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn forecast_replay_rejects_duplicate_and_foreign_roster_members() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.replay.membership").unwrap();
+    for case in 0..4 {
+        let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+        let collection = if case < 2 {
+            "registrations"
+        } else {
+            tape.entries.clear();
+            let record = RowDispositionRecord {
+                opportunity: "opp.bls.wpu1321.2026-12".into(),
+                kind: OpportunityDisposition::Missing,
+                evidence_summary: "Recorded missing forecast in test roster".into(),
+                evidence_digest: Some(digest_of(b"missing-forecast-record")),
+                refusal_code: None,
+            };
+            tape.explicit_dispositions
+                .insert(record.opportunity.clone(), record);
+            "dispositions"
+        };
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let entries = frames[0]["event"][collection].as_array_mut().unwrap();
+            let mut extra = entries[0].clone();
+            if case % 2 == 1 {
+                extra["opportunity"] = json!("opp.outside.frozen.roster");
+            }
+            entries.push(extra);
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
+fn forecast_replay_recomputes_resolution_scores_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.replay.resolution").unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    for (field, forged) in [
+        ("abs_error_forecast_scaled", json!("0")),
+        ("abs_error_baseline_scaled", Value::Null),
+        ("forecast_value_scaled", json!("31251")),
+        ("actual_value_scaled", json!("31201")),
+        ("edition", json!("revised_4m")),
+        ("opportunity", json!("opp.outside.frozen.roster")),
+        ("scored", json!(false)),
+        ("closure", json!("pending")),
+        ("closure", json!("unresolved")),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        // Independent arithmetic: |31250 - 31200| = 50; |31000 - 31200| = 200.
+        assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
+        assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&receipt.opportunity], receipt);
+        rewrite_forecast_journal(&root, |frames| {
+            frames[1]["event"]["receipt"][field] = forged;
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn forecast_resolution_withholds_unsupported_frozen_rule_without_append() {
+    let (sk, trust) = fixture_keypair();
+    let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    roster.rows[0].scoring_baseline.scoring_rule = "brier".into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+    let (mut commitment, _, _) =
+        decode_commitment_strict(&tape.entries[0].commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    tape.entries[0].commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&tape.entries[0].witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    tape.entries[0].witness_raw_bytes =
+        to_jcs_bytes(&witness, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.replay.unsupported-rule").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let before_head = store.head().clone();
+    let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let error = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-223", 4));
+    assert_eq!(store.head(), &before_head);
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert!(reopened.state().receipts.is_empty());
+    assert_eq!(
+        reopened.state().dispositions[&snapshot.opportunity],
+        OpportunityDisposition::Pending
     );
 }
 

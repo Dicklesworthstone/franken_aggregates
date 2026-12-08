@@ -2767,6 +2767,221 @@ fn conservative_min_bound(a: Option<PosixNanos>, b: Option<PosixNanos>) -> Optio
     }
 }
 
+fn require_supported_point_score(row: &OpportunityRow) -> Result<(), ForecastRegistryError> {
+    if row.scoring_baseline.scoring_rule != "mae_exact_scaled" {
+        return Err(ForecastRegistryError::promotion_or_coverage_missing(format!(
+            "scoring rule `{}` for `{}` is not supported by the committed median scorer; the opportunity remains unscored",
+            row.scoring_baseline.scoring_rule, row.opportunity
+        )));
+    }
+    Ok(())
+}
+
+fn load_forecast_stream(
+    cas: &CasStore,
+    evidence_cut: &EvidenceCutId,
+    roster_cas_ref: &WireDigest,
+    purpose: &str,
+    stream_ref: &WireDigest,
+) -> Result<Vec<u8>, ForecastRegistryError> {
+    let exp = ExchangeExpectation::new(
+        purpose,
+        evidence_cut,
+        ExpectedParent::Head(roster_cas_ref.clone()),
+        "bd020-importer",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )?;
+    Ok(cas
+        .get_exchange(&ExchangeRef::from_digest(stream_ref.clone()), &exp)?
+        .body)
+}
+
+fn committed_point_values(
+    cas: &CasStore,
+    tape: &ImportedForecastTape,
+    reg: &ForecastRegistration,
+) -> Result<(i128, i128), ForecastRegistryError> {
+    let mut values = [0; 2];
+    for (index, (purpose, stream_ref, digest, role)) in [
+        (
+            "forecast_distribution_raw",
+            &reg.cas_distribution_ref,
+            &reg.distribution,
+            StreamRole::Distribution,
+        ),
+        (
+            "forecast_baseline_raw",
+            &reg.cas_baseline_ref,
+            &reg.baseline_digest,
+            StreamRole::Baseline,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bytes = load_forecast_stream(
+            cas,
+            &tape.evidence_cut,
+            tape.roster_cas_ref.digest(),
+            purpose,
+            stream_ref,
+        )?;
+        if &digest_blake3(&bytes) != digest {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "CAS forecast stream disagrees with its committed registration digest",
+                &reg.lane,
+            ));
+        }
+        values[index] = decode_committed_scaled_value(&bytes, role, &reg.lane)?;
+    }
+    Ok((values[0], values[1]))
+}
+
+// Reopening establishes consistency with retained bytes, not a new trust-root verification.
+fn verify_recorded_registration(
+    cas: &CasStore,
+    roster: &OpportunityRoster,
+    roster_digest: &WireDigest,
+    roster_cas_ref: &WireDigest,
+    evidence_cut: &EvidenceCutId,
+    reg: &ForecastRegistration,
+) -> Result<(), ForecastRegistryError> {
+    let load = |purpose, stream_ref| {
+        load_forecast_stream(cas, evidence_cut, roster_cas_ref, purpose, stream_ref)
+    };
+    let commitment_bytes = load("forecast_commitment_raw", &reg.cas_commitment_ref)?;
+    let (commitment, _, digest) = decode_commitment_strict(&commitment_bytes)?;
+    commitment.verify_pinned_streams(
+        &load("forecast_distribution_raw", &reg.cas_distribution_ref)?,
+        &load("forecast_baseline_raw", &reg.cas_baseline_ref)?,
+        &load("forecast_inputs_raw", &reg.cas_inputs_ref)?,
+    )?;
+    let witness_bytes = load("forecast_witness_raw", &reg.cas_witness_ref)?;
+    let witness_jcs = canonicalize_jcs(&witness_bytes, FORECAST_BUDGET)?;
+    let (witness, _): (IntakeWitnessRecord, _) =
+        from_strict_json(&witness_jcs, FORECAST_BUDGET)?;
+    let row = roster.row_by_id(&reg.opportunity).ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "recorded registration is absent from the frozen roster",
+            &reg.lane,
+        )
+    })?;
+
+    if reg.id != format!("fcst.{}", &digest.as_str()[..16])
+        || reg.commitment != digest
+        || reg.opportunity != commitment.opportunity
+        || reg.author != commitment.author
+        || reg.lane != commitment.lane
+        || reg.segment != commitment.segment
+        || reg.lead_class != commitment.lead_class
+        || reg.unit != commitment.unit
+        || reg.target_vintage != commitment.target_vintage
+        || reg.model != commitment.model
+        || reg.distribution != commitment.distribution_manifest.blake3
+        || reg.baseline != commitment.baseline
+        || reg.baseline_digest != commitment.baseline_manifest.blake3
+        || &reg.inputs != evidence_cut
+        || reg.resolver != commitment.resolver
+        || reg.valid_at != commitment.valid_at
+        || reg.known_at != commitment.known_at
+        || reg.witness != witness.witness_id
+        || Some(reg.witness_upper_bound_ns) != witness.upper_time_bound_ns
+        || witness.commitment_digest != digest
+        || witness.purpose != COMMITMENT_SIGNING_PURPOSE
+        || witness.time_proof_source != TimeProofSource::IndependentWitness
+        || witness.witness_id.trim().is_empty()
+        || witness.trust_root_id.trim().is_empty()
+        || witness.witness_principal.trim().is_empty()
+        || witness.witness_principal == reg.author
+        || &commitment.roster_digest != roster_digest
+        || reg.author == roster.roster_principal
+        || reg.lane != row.lane
+        || reg.lead_class != row.lead_class
+        || reg.unit != row.publisher_unit
+        || reg.target_vintage != row.outcome_vintage
+        || reg.resolver != row.resolver
+        || reg.baseline != row.scoring_baseline.baseline_id
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "recorded registration disagrees with its retained commitment, witness or frozen opportunity",
+            &row.lane,
+        ));
+    }
+    let upper = reg.witness_upper_bound_ns;
+    if upper.as_nanos() >= row.intake_deadline_ns.as_nanos()
+        || row
+            .earliest_disclosure_lower_bound_ns
+            .is_some_and(|lo| upper.as_nanos() >= lo.as_nanos())
+        || (reg.lead_class == LeadClass::StrictForesight
+            && upper.as_nanos() >= reg.valid_at.as_nanos())
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "recorded registration violates its frozen intake chronology",
+            &row.lane,
+        ));
+    }
+    reg.known_at.verify_precedes_witness(upper, &row.lane)
+}
+
+fn verify_recorded_resolution(
+    cas: &CasStore,
+    tape: &ImportedForecastTape,
+    receipt: &ResolutionReceipt,
+    artifact: &[u8],
+) -> Result<(), ForecastRegistryError> {
+    let reg = tape.registrations.get(&receipt.opportunity).ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "recorded resolution has no imported registration",
+            "RL-AGG-01",
+        )
+    })?;
+    let row = tape.roster.row_by_id(&receipt.opportunity).ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "recorded resolution is absent from the frozen roster",
+            &reg.lane,
+        )
+    })?;
+    if receipt.edition != reg.target_vintage
+        || receipt.cell.trim().is_empty()
+        || receipt.publication.trim().is_empty()
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "recorded resolution has an invalid target vintage or empty source binding",
+            &reg.lane,
+        ));
+    }
+    if receipt.closure == OpportunityDisposition::Resolved {
+        require_supported_point_score(row)?;
+        let (forecast, baseline) = committed_point_values(cas, tape, reg)?;
+        let actual = decode_archived_actual_scaled(artifact, &reg.lane)?;
+        if receipt.scored
+            && receipt.forecast_value_scaled == Some(forecast)
+            && receipt.baseline_value_scaled == Some(baseline)
+            && receipt.actual_value_scaled == Some(actual)
+            && receipt.abs_error_forecast_scaled == Some(forecast.abs_diff(actual))
+            && receipt.abs_error_baseline_scaled == Some(baseline.abs_diff(actual))
+        {
+            return Ok(());
+        }
+    } else if matches!(
+        receipt.closure,
+        OpportunityDisposition::Unresolved | OpportunityDisposition::Retrospective
+    ) && !receipt.scored
+        && receipt.forecast_value_scaled.is_none()
+        && receipt.baseline_value_scaled.is_none()
+        && receipt.actual_value_scaled.is_none()
+        && receipt.abs_error_forecast_scaled.is_none()
+        && receipt.abs_error_baseline_scaled.is_none()
+    {
+        return Ok(());
+    }
+    Err(ForecastRegistryError::chronology_or_roster(
+        "recorded resolution state or arithmetic disagrees with its committed forecast and archived outcome",
+        &reg.lane,
+    ))
+}
+
 /// Resolve an imported forecast registration against verified archived snapshot bytes (`ADR-DATA-07`).
 ///
 /// Enforces:
@@ -2865,9 +3080,9 @@ pub fn resolve_against_snapshot(
             &row.lane,
         ));
     }
-    if snapshot.publication_witness_id.trim().is_empty() {
+    if snapshot.publication_witness_id.trim().is_empty() || snapshot.cell.trim().is_empty() {
         return Err(ForecastRegistryError::chronology_or_roster(
-            "snapshot publication_witness_id must be non-empty (ADR-FCST-02)",
+            "snapshot publication_witness_id and source cell must be non-empty (ADR-FCST-02)",
             &row.lane,
         ));
     }
@@ -2984,48 +3199,9 @@ pub fn resolve_against_snapshot(
         return Ok((receipt, snap_cas_ref));
     }
 
-    // P1: read committed distribution & baseline DIRECTLY from CasStore (re-verifying digests!).
-    let dist_exp = ExchangeExpectation::new(
-        "forecast_distribution_raw",
-        &tape.evidence_cut,
-        ExpectedParent::Head(tape.roster_cas_ref.digest().clone()),
-        "bd020-importer",
-        "public-monitor-lane",
-        BodyEncoding::Opaque,
-    )?;
-    let loaded_dist = cas.get_exchange(
-        &ExchangeRef::from_digest(reg.cas_distribution_ref.clone()),
-        &dist_exp,
-    )?;
-    if digest_blake3(&loaded_dist.body) != reg.distribution {
-        return Err(ForecastRegistryError::chronology_or_roster(
-            "CAS distribution body digest disagrees with committed registration distribution digest",
-            &row.lane,
-        ));
-    }
-    let forecast_val =
-        decode_committed_scaled_value(&loaded_dist.body, StreamRole::Distribution, &row.lane)?;
-
-    let base_exp = ExchangeExpectation::new(
-        "forecast_baseline_raw",
-        &tape.evidence_cut,
-        ExpectedParent::Head(tape.roster_cas_ref.digest().clone()),
-        "bd020-importer",
-        "public-monitor-lane",
-        BodyEncoding::Opaque,
-    )?;
-    let loaded_base = cas.get_exchange(
-        &ExchangeRef::from_digest(reg.cas_baseline_ref.clone()),
-        &base_exp,
-    )?;
-    if digest_blake3(&loaded_base.body) != reg.baseline_digest {
-        return Err(ForecastRegistryError::chronology_or_roster(
-            "CAS baseline body digest disagrees with committed registration baseline digest",
-            &row.lane,
-        ));
-    }
-    let baseline_val =
-        decode_committed_scaled_value(&loaded_base.body, StreamRole::Baseline, &row.lane)?;
+    // A point forecast cannot silently substitute absolute loss for a frozen Brier/CRPS rule.
+    require_supported_point_score(&row)?;
+    let (forecast_val, baseline_val) = committed_point_values(cas, tape, &reg)?;
 
     // Verify actual outcome directly against the archived resolving bytes.
     let archived_actual = decode_archived_actual_scaled(snapshot_artifact_bytes, &row.lane)?;
@@ -3177,7 +3353,11 @@ impl ForecastTapeStore {
     /// - contiguous `seq = 0, 1, ...` and unbroken BLAKE3 `prev` hash chain from genesis;
     /// - `head.json` exact match with final frame `(seq, frame_count, head_digest, roster_digest)`;
     /// - every referenced CAS object (`roster`, every registration's 5 streams, every resolved
-    ///   snapshot artifact) still exists and passes `CasStore::get_exchange` integrity checks.
+    ///   snapshot artifact) still exists and passes `CasStore::get_exchange` integrity checks;
+    /// - registrations reproduce their retained commitment/witness metadata and roster bindings;
+    /// - resolution states and point-score arithmetic reproduce the committed and archived bytes.
+    ///
+    /// These checks do not authenticate an external witness trust root or prove complete capture.
     pub fn open_existing(store_root: impl AsRef<Path>) -> Result<Self, ForecastRegistryError> {
         let root = store_root.as_ref().to_path_buf();
         ensure_non_symlink_dir(&root)?;
@@ -3323,7 +3503,10 @@ impl ForecastTapeStore {
                     let (roster, _): (OpportunityRoster, _) =
                         from_strict_json(&r_jcs, FORECAST_BUDGET)?;
                     let (_, recomputed_roster_digest) = roster.canonical_bytes_and_digest(None)?;
-                    if recomputed_roster_digest != roster_digest || roster.synthetic != synthetic {
+                    if recomputed_roster_digest != roster_digest
+                        || roster.synthetic != synthetic
+                        || (synthetic && is_original_capture)
+                    {
                         return Err(ForecastRegistryError::chronology_or_roster(
                             "CAS roster disagrees with committed TapeImported frame",
                             "RL-AGG-01",
@@ -3336,29 +3519,37 @@ impl ForecastTapeStore {
                     let mut disp_recs = BTreeMap::new();
 
                     for d in dispositions {
-                        d.validate("RL-AGG-01")?;
+                        let row = roster.row_by_id(&d.opportunity).ok_or_else(|| {
+                            ForecastRegistryError::chronology_or_roster(
+                                "recorded disposition is absent from the frozen roster",
+                                "RL-AGG-01",
+                            )
+                        })?;
+                        d.validate(&row.lane)?;
+                        if disp_recs.contains_key(&d.opportunity) {
+                            return Err(ForecastRegistryError::chronology_or_roster(
+                                "duplicate recorded disposition in imported tape",
+                                &row.lane,
+                            ));
+                        }
                         disp_map.insert(d.opportunity.clone(), d.kind);
                         disp_recs.insert(d.opportunity.clone(), d);
                     }
 
                     for reg in registrations {
-                        for (purpose, cas_ref) in [
-                            ("forecast_commitment_raw", &reg.cas_commitment_ref),
-                            ("forecast_distribution_raw", &reg.cas_distribution_ref),
-                            ("forecast_baseline_raw", &reg.cas_baseline_ref),
-                            ("forecast_inputs_raw", &reg.cas_inputs_ref),
-                            ("forecast_witness_raw", &reg.cas_witness_ref),
-                        ] {
-                            let exp = ExchangeExpectation::new(
-                                purpose,
-                                &evidence_cut,
-                                ExpectedParent::Head(roster_cas_ref.clone()),
-                                "bd020-importer",
-                                "public-monitor-lane",
-                                BodyEncoding::Opaque,
-                            )?;
-                            let _ =
-                                cas.get_exchange(&ExchangeRef::from_digest(cas_ref.clone()), &exp)?;
+                        verify_recorded_registration(
+                            &cas,
+                            &roster,
+                            &roster_digest,
+                            &roster_cas_ref,
+                            &evidence_cut,
+                            &reg,
+                        )?;
+                        if reg_map.contains_key(&reg.opportunity) {
+                            return Err(ForecastRegistryError::chronology_or_roster(
+                                "duplicate recorded registration in imported tape",
+                                &reg.lane,
+                            ));
                         }
                         if disp_recs.contains_key(&reg.opportunity) {
                             return Err(ForecastRegistryError::chronology_or_roster(
@@ -3414,6 +3605,7 @@ impl ForecastTapeStore {
                             "RL-AGG-01",
                         ));
                     }
+                    verify_recorded_resolution(&cas, st, &receipt, &loaded_snap.body)?;
                     if let Some(prev_disp) = st.dispositions.get(&receipt.opportunity).copied()
                         && prev_disp.is_closed_for_due_row()
                     {

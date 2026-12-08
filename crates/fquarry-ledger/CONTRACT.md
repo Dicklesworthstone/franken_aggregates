@@ -637,3 +637,29 @@ Reality evidence, independent gate Pass or claim of resource-arithmetic verifica
 Local controls in `tests/witnessed_replay.rs` cover original-byte preservation, real CAS reopen,
 alias identity without another effect, explicit genesis, synthetic provenance and signature-preimage
 bindings. They leave BD-009's full witness/first-vintage battery and two-principal gate open.
+
+## Forecast tape replay and point scoring (BD-020)
+
+DESIGN (ADR-FCST-01/02/03, INV-FCST-1): reopening a forecast tape checks recorded registrations
+against their retained commitment, distribution, baseline, input and witness bytes. Registration
+identity, target, model, segment, units, baseline and time bounds must reproduce those bytes and
+the frozen roster. Duplicate or foreign registrations/dispositions and synthetic records claiming
+original capture are refused. Historical replay retains the roster's pinned lane-registry digest.
+
+For each resolved receipt, replay reloads the committed point forecasts and archived actual outcome,
+recomputes both exact absolute errors and checks the recorded values, target vintage and closure.
+Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
+registration metadata or loss fields consistent with their retained source bytes.
+
+The median scorer supports the explicitly frozen `mae_exact_scaled` rule. Other rule names can still
+be captured and imported; an eligible resolution with an unsupported rule is withheld with
+FQUARRY-REF-223 (exit 4) before appending a receipt. It never silently substitutes absolute loss for
+Brier, CRPS or another declared scoring rule. Scored historical receipts under unsupported rules are
+also withheld on replay. Correct existing point-score receipts retain their original wire format.
+
+These are structural and arithmetic checks. A local hash chain does not authenticate an external
+witness trust root, independently establish chronology or prove complete opportunity capture. Fresh
+intake-witness verification still requires the original tape and independently provisioned trust;
+publication-witness reauthentication requires evidence beyond the stored receipt and artifact alone.
+The focused controls in `tests/forecast_registry_unit_and_props.rs` include rehashed semantic
+mutations and unsupported-rule withholding. They do not issue a milestone gate `Pass`.
