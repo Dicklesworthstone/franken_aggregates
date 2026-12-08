@@ -638,7 +638,7 @@ Local controls in `tests/witnessed_replay.rs` cover original-byte preservation, 
 alias identity without another effect, explicit genesis, synthetic provenance and signature-preimage
 bindings. They leave BD-009's full witness/first-vintage battery and two-principal gate open.
 
-## Forecast tape replay and point scoring (BD-020)
+## Forecast tape replay and exact scoring (BD-020)
 
 DESIGN (ADR-FCST-01/02/03, INV-FCST-1): reopening a forecast tape checks recorded registrations
 against their retained commitment, distribution, baseline, input and witness bytes. Registration
@@ -646,20 +646,41 @@ identity, target, model, segment, units, baseline and time bounds must reproduce
 the frozen roster. Duplicate or foreign registrations/dispositions and synthetic records claiming
 original capture are refused. Historical replay retains the roster's pinned lane-registry digest.
 
-For each resolved receipt, replay reloads the committed point forecasts and archived actual outcome,
-recomputes both exact absolute errors and checks the recorded values, target vintage and closure.
+For each resolved receipt, replay reloads the committed predictions and archived actual outcome,
+recomputes both exact losses and checks the recorded values, target vintage and closure.
 Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
 registration metadata or loss fields consistent with their retained source bytes.
 
-The median scorer supports the explicitly frozen `mae_exact_scaled` rule. Other rule names can still
-be captured and imported; an eligible resolution with an unsupported rule is withheld with
-FQUARRY-REF-223 (exit 4) before appending a receipt. It never silently substitutes absolute loss for
-Brier, CRPS or another declared scoring rule. Scored historical receipts under unsupported rules are
-also withheld on replay. Correct existing point-score receipts retain their original wire format.
+DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled` and
+`brier_exact_ratio`. The former reads `{"median_scaled":"<i128>"}` and records absolute errors.
+The latter requires strict committed distribution and baseline objects of the form
+`{"probability":{"num":"9","den":"10"}}`, with canonical reduced exact ratios in `[0,1]`.
+An archived Brier outcome must explicitly encode `{"actual_value_scaled":"0"}` or `"1"` for
+the frozen binary event. The scorer never invents a threshold over a continuous publisher value,
+changes the registered resolver or substitutes a later publication vintage.
+
+`BrierScore` retains both probabilities, the binary outcome, both exact squared losses and signed
+baseline-minus-forecast improvement. It reuses checked core ratio subtraction and multiplication,
+including reduction before narrowing intermediate results. Invalid probabilities, nonbinary outcomes
+and unrepresentable exact arithmetic refuse before a resolution artifact or receipt is written.
+The result appears only in optional `ResolutionReceipt.brier_score`; Brier receipts leave all five
+legacy point-score fields null. On MAE and unscored receipts this new field is omitted entirely,
+preserving their existing canonical wire bytes and hash chains. Replay rejects mixed score fields,
+altered probabilities, outcome or losses even when the journal has been rehashed.
+
+Other rule names can still be captured and imported under the existing point-stream representation;
+an eligible resolution with an unsupported rule is withheld with FQUARRY-REF-223 (exit 4) before
+appending a receipt. No score is substituted for CRPS, an unspecified `brier` rule or another declared
+rule. Scored historical receipts under unsupported rules are also withheld on replay. Brier support
+does not admit a calibration, inferential promotion or operating-skill claim.
 
 These are structural and arithmetic checks. A local hash chain does not authenticate an external
 witness trust root, independently establish chronology or prove complete opportunity capture. Fresh
 intake-witness verification still requires the original tape and independently provisioned trust;
 publication-witness reauthentication requires evidence beyond the stored receipt and artifact alone.
 The focused controls in `tests/forecast_registry_unit_and_props.rs` include rehashed semantic
-mutations and unsupported-rule withholding. They do not issue a milestone gate `Pass`.
+mutations, unsupported-rule withholding, legacy MAE byte preservation, probability and arithmetic
+refusals, and independent Brier known answers: `.90` versus `.50` yields `−.56` at outcome `0` and
+`+.24` at outcome `1`; `.60` versus the frozen `.80` yields `−.12` at outcome `1`. Property cases
+compare hundredth-grid probabilities with independently calculated integer-squared losses. These
+controls do not issue a milestone gate `Pass`.

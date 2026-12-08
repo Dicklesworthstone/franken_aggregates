@@ -120,8 +120,8 @@ omitting `--lane` never pools other lanes under the DOT label.
 `score_cohorts` separates author, publisher, series, support, publisher unit, target
 vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
 Every cohort retains its periods and opportunities in deterministic order. Its exact
-loss totals are available only for resolved scores under `mae_exact_scaled`.
-An unsupported frozen rule never receives an absolute-error score. No explicit
+loss totals are available for resolved scores under `mae_exact_scaled` or
+`brier_exact_ratio`. An unsupported frozen rule never receives a substitute score. No explicit
 scale conversion, cross-support pooling, normalizer or inference is implied.
 
 The top-level loss fields are populated only when exactly one cohort exists and
@@ -133,6 +133,24 @@ scoped results. Empty or pending outcomes are not zero-loss observations.
 and their signed difference is an exact decimal string, including differences
 whose magnitude exceeds signed 128-bit range. Overflow of either unsigned total
 refuses with FQUARRY-REF-222 (exit 8), never wraparound.
+
+For `brier_exact_ratio`, the committed forecast and frozen baseline contain
+`{"probability":{"num":"9","den":"10"}}`-shaped exact, reduced probabilities
+in `[0,1]`. The registered binary resolver supplies an archived outcome of exactly
+`0` or `1`; neither intake nor scoring invents a threshold over a continuous target.
+The immutable receipt carries `brier_score` with both probabilities, the binary
+outcome, exact squared losses, and baseline-minus-forecast improvement. Its five
+legacy point-score fields are null. Existing MAE receipts omit `brier_score` and
+retain their prior canonical encoding.
+
+The report's `brier_score_totals` contains `sum_forecast_loss`, `sum_baseline_loss`,
+`net_improvement`, `mean_forecast_loss`, `mean_baseline_loss`, and `mean_improvement`
+as canonical exact ratios. Means divide the unweighted available-case sums by
+`scored_count`. These are descriptive binary scores, without independence or
+calibration claims. MAE fields are null for Brier cohorts, and Brier totals are null
+for MAE cohorts. Heterogeneous or empty cohorts provide no top-level total of either
+kind. Exact ratio overflow refuses with FQUARRY-REF-222 before returning a report.
+Replay recomputes Brier losses from the retained commitment and outcome bytes.
 
 The response labels scores `AvailableCaseDescriptiveOnly`. Its `coverage` is
 an audit of the **entire selected lane roster**, including unsubmitted, pending

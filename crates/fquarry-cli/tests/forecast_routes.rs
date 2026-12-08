@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::forecast_registry::{
-    ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE, DIGEST_ALGORITHM,
+    BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE,
+    DIGEST_ALGORITHM,
     Day1TapeHeader, ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
     FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastTapeStore, FrozenScoringBaseline,
     IntakeWitnessRecord, LeadClass, MirrorSnapshotOutcome, OpportunityRoster, OpportunityRow,
@@ -162,8 +163,17 @@ fn write_bd048_cli_fixture_with_rows(
         } else {
             ("2450", "2600")
         };
-        let dist_bytes = format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes();
-        let base_bytes = format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes();
+        let (dist_bytes, base_bytes) = if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+            (
+                b"{\"probability\":{\"num\":\"9\",\"den\":\"10\"}}".to_vec(),
+                b"{\"probability\":{\"num\":\"1\",\"den\":\"2\"}}".to_vec(),
+            )
+        } else {
+            (
+                format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes(),
+                format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes(),
+            )
+        };
         let input_bytes = b"{\"as_of\":\"2026-11-30\"}".to_vec();
         let comm = ForecastCommitment {
             schema: FORECAST_COMMITMENT_SCHEMA.into(),
@@ -298,12 +308,18 @@ fn write_bd048_cli_fixture_with_rows(
         (path, art_dig.as_str().to_owned())
     };
 
+    let bls_row = roster.row_by_id("opp.bls.cli.1").unwrap();
+    let dot_row = roster.row_by_id("opp.dot.cli.1").unwrap();
     let (snap_p1_path, snap_p1_artifact_hex) = write_snap(
         "snap_p1",
         "opp.bls.cli.1",
-        &roster.row_by_id("opp.bls.cli.1").unwrap().lane,
-        &roster.row_by_id("opp.bls.cli.1").unwrap().outcome_vintage,
-        31_200,
+        &bls_row.lane,
+        &bls_row.outcome_vintage,
+        if bls_row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+            0
+        } else {
+            31_200
+        },
     );
     let (snap_n6_path, _) = write_snap(
         "snap_n6",
@@ -315,9 +331,13 @@ fn write_bd048_cli_fixture_with_rows(
     let (snap_rl04_path, _) = write_snap(
         "snap_rl04",
         "opp.dot.cli.1",
-        "RL-AGG-04",
-        "first_bid_tab",
-        2_400,
+        &dot_row.lane,
+        &dot_row.outcome_vintage,
+        if dot_row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+            0
+        } else {
+            2_400
+        },
     );
 
     CliFixture {
@@ -767,6 +787,157 @@ fn scores_pool_only_matching_target_units_supports_and_baselines() {
         assert_eq!(
             repeated.data.as_ref().unwrap()["score_cohorts"],
             data["score_cohorts"]
+        );
+    }
+}
+
+#[test]
+fn exact_brier_scores_survive_replay_and_never_mix_with_point_losses() {
+    // For an event that did not occur: .9^2 = .81, .5^2 = .25, d = -.56.
+    // Two matching rows therefore sum to 1.62 and .50, with mean d = -.56.
+    for mixed_rules in [false, true] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            rows[0].publisher_unit = "binary_event_indicator".into();
+            rows[0].scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+            if !mixed_rules {
+                rows[1].publisher_unit = "binary_event_indicator".into();
+                rows[1].scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        let pending = invoke(&[
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--witness-config",
+            &trust,
+            "--json",
+        ]);
+        assert_eq!(pending.exit.as_u8(), 0, "{pending:?}");
+        assert!(pending.data.as_ref().unwrap()["brier_score_totals"].is_null());
+        assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
+
+        let conflict = invoke(&[
+            "forecast",
+            "register",
+            "--opportunity",
+            "opp.bls.cli.1",
+            "--baseline",
+            "alternate-probability-baseline",
+            "--tape-dir",
+            &tape,
+            "--witness-config",
+            &trust,
+            "--json",
+        ]);
+        assert_eq!(conflict.exit.as_u8(), 6, "{conflict:?}");
+        assert_eq!(conflict.refusal.as_ref().unwrap().code, "FQUARRY-REF-221");
+
+        for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let resolved = invoke(&[
+                "forecast",
+                "resolve",
+                "--lane",
+                "RL-AGG-04",
+                "--tape-dir",
+                &tape,
+                "--snapshot-file",
+                &snapshot,
+                "--witness-config",
+                &trust,
+                "--json",
+            ]);
+            assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+            let receipt = &resolved.data.as_ref().unwrap()["receipt"];
+            if index == 0 || !mixed_rules {
+                assert_eq!(receipt["brier_score"]["actual_outcome"], false);
+                assert_eq!(
+                    receipt["brier_score"]["improvement"],
+                    serde_json::json!({"num":"-14","den":"25"})
+                );
+                for field in [
+                    "forecast_value_scaled",
+                    "baseline_value_scaled",
+                    "actual_value_scaled",
+                    "abs_error_forecast_scaled",
+                    "abs_error_baseline_scaled",
+                ] {
+                    assert!(receipt[field].is_null(), "Brier must not populate {field}");
+                }
+            } else {
+                assert!(receipt.get("brier_score").is_none());
+            }
+        }
+
+        // No trust argument: reopen and replay the retained commitments and outcomes.
+        let score = invoke(&[
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--json",
+        ]);
+        assert_eq!(score.exit.as_u8(), 0, "{score:?}");
+        let data = score.data.as_ref().unwrap();
+        assert_eq!(data["scored_count"], 2);
+        assert!(data["sum_abs_error_forecast_scaled"].is_null());
+        assert!(data["sum_abs_error_baseline_scaled"].is_null());
+        assert!(data["net_mae_improvement_scaled"].is_null());
+        assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+        assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+        assert!(data["audited_effective_items"].is_null());
+        let cohorts = data["score_cohorts"].as_array().unwrap();
+        if mixed_rules {
+            assert_eq!(cohorts.len(), 2);
+            assert!(data["brier_score_totals"].is_null());
+            let point = cohorts
+                .iter()
+                .find(|c| c["scope"]["scoring_rule"] == "mae_exact_scaled")
+                .unwrap();
+            assert_eq!(point["net_mae_improvement_scaled"], "150");
+            assert!(point["brier_score_totals"].is_null());
+        } else {
+            assert_eq!(cohorts.len(), 1);
+            assert_eq!(
+                data["brier_score_totals"]["sum_forecast_loss"],
+                serde_json::json!({"num":"81","den":"50"})
+            );
+            assert_eq!(
+                data["brier_score_totals"]["sum_baseline_loss"],
+                serde_json::json!({"num":"1","den":"2"})
+            );
+            assert_eq!(
+                data["brier_score_totals"]["net_improvement"],
+                serde_json::json!({"num":"-28","den":"25"})
+            );
+        }
+        let brier = cohorts
+            .iter()
+            .find(|c| c["scope"]["scoring_rule"] == BRIER_EXACT_RATIO_RULE)
+            .unwrap();
+        assert!(brier["sum_abs_error_forecast_scaled"].is_null());
+        assert_eq!(
+            brier["brier_score_totals"]["mean_forecast_loss"],
+            serde_json::json!({"num":"81","den":"100"})
+        );
+        assert_eq!(
+            brier["brier_score_totals"]["mean_baseline_loss"],
+            serde_json::json!({"num":"1","den":"4"})
+        );
+        assert_eq!(
+            brier["brier_score_totals"]["mean_improvement"],
+            serde_json::json!({"num":"-14","den":"25"})
         );
     }
 }

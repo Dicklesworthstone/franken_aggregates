@@ -12,7 +12,8 @@ use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::cas::{CasStore, StoreLimits};
 use fquarry_ledger::forecast_registry::{
-    AlarmEventSpec, ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE,
+    AlarmEventSpec, BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION,
+    COMMITMENT_SIGNING_PURPOSE,
     CalibrationEligibility, CalibrationRecord, CalibrationRegistry, ClaimFamilyId,
     ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, EProcessSpec,
     ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
@@ -24,10 +25,11 @@ use fquarry_ledger::forecast_registry::{
     TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
+    decode_committed_probability,
     dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
-    resolve_against_snapshot,
+    resolve_against_snapshot, score_brier_exact,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -258,6 +260,53 @@ fn build_signed_tape(
         is_original_capture: true,
     };
     (tape, roster_digest, commitment_digest)
+}
+
+fn build_signed_brier_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    forecast_probability: Value,
+    baseline_probability: Value,
+    edition: &str,
+) -> RawDay1Tape {
+    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    let row = &mut roster.rows[0];
+    row.scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+    row.scoring_baseline.description = "Probability that the registered print exceeds 100".into();
+    row.series = "WPU1321_above_100".into();
+    row.publisher_unit = "binary_event".into();
+    row.outcome_vintage = edition.into();
+    row.resolver = "resolver.bls.wpu1321.binary.v1".into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+
+    let entry = &mut tape.entries[0];
+    entry.distribution_bytes =
+        to_jcs_bytes(&json!({"probability": forecast_probability}), budget).unwrap();
+    entry.baseline_bytes =
+        to_jcs_bytes(&json!({"probability": baseline_probability}), budget).unwrap();
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    commitment.unit = "binary_event".into();
+    commitment.target_vintage = edition.into();
+    commitment.resolver = "resolver.bls.wpu1321.binary.v1".into();
+    commitment.distribution_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Distribution, &entry.distribution_bytes);
+    commitment.baseline_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Baseline, &entry.baseline_bytes);
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    entry.commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    entry.witness_raw_bytes = to_jcs_bytes(&witness, budget).unwrap();
+    tape
 }
 
 fn write_bd048_tape_on_disk(
@@ -967,6 +1016,373 @@ fn forecast_resolution_withholds_unsupported_frozen_rule_without_append() {
         reopened.state().dispositions[&snapshot.opportunity],
         OpportunityDisposition::Pending
     );
+}
+
+#[test]
+fn brier_exact_scores_registered_binary_events_and_preserves_vintages() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.known-answers").unwrap();
+    // Independent hand answers (plan §11.4, BD-050):
+    // .90/.50, y=0: .81/.25 => -.56; y=1: .01/.25 => +.24.
+    // .60/.80, y=1: .16/.04 => -.12. Revision is a separately frozen target.
+    for (forecast, baseline, actual, edition, loss_f, loss_b, improvement) in [
+        (
+            (9, 10),
+            (1, 2),
+            0,
+            "preliminary_first_print",
+            (81, 100),
+            (1, 4),
+            (-14, 25),
+        ),
+        ((9, 10), (1, 2), 1, "revised_print", (1, 100), (1, 4), (6, 25)),
+        (
+            (3, 5),
+            (4, 5),
+            1,
+            "preliminary_first_print",
+            (4, 25),
+            (1, 25),
+            (-3, 25),
+        ),
+    ] {
+        let forecast = ExactRatio::new_canonical(forecast.0, forecast.1).unwrap();
+        let baseline = ExactRatio::new_canonical(baseline.0, baseline.1).unwrap();
+        let tape = build_signed_brier_tape(&sk, &trust, json!(forecast), json!(baseline), edition);
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                edition,
+                actual_scaled: actual,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(receipt.scored);
+        assert_eq!(receipt.closure, OpportunityDisposition::Resolved);
+        let score = receipt.brier_score.as_ref().unwrap();
+        assert_eq!(score.forecast_probability, forecast);
+        assert_eq!(score.baseline_probability, baseline);
+        assert_eq!(score.actual_outcome, actual == 1);
+        assert_eq!(
+            score.forecast_loss,
+            ExactRatio::new_canonical(loss_f.0, loss_f.1).unwrap()
+        );
+        assert_eq!(
+            score.baseline_loss,
+            ExactRatio::new_canonical(loss_b.0, loss_b.1).unwrap()
+        );
+        assert_eq!(
+            score.improvement,
+            ExactRatio::new_canonical(improvement.0, improvement.1).unwrap()
+        );
+        assert!(receipt.forecast_value_scaled.is_none());
+        assert!(receipt.baseline_value_scaled.is_none());
+        assert!(receipt.actual_value_scaled.is_none());
+        assert!(receipt.abs_error_forecast_scaled.is_none());
+        assert!(receipt.abs_error_baseline_scaled.is_none());
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+        let verified =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert_eq!(verified.head(), store.head());
+    }
+}
+
+#[test]
+fn brier_probability_import_rejects_malformed_or_out_of_range_values_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.invalid-probability").unwrap();
+    for invalid in [
+        json!({"num":"-1", "den":"10"}),
+        json!({"num":"11", "den":"10"}),
+        json!({"num":"1", "den":"0"}),
+        json!({"num":"2", "den":"4"}),
+        json!({"num":"0", "den":"10"}),
+        json!({"num":1, "den":"2"}),
+        json!(0.5),
+        Value::Null,
+    ] {
+        for invalid_baseline in [false, true] {
+            let valid = json!({"num":"1", "den":"2"});
+            let (forecast, baseline) = if invalid_baseline {
+                (valid, invalid.clone())
+            } else {
+                (invalid.clone(), valid)
+            };
+            let tape = build_signed_brier_tape(
+                &sk,
+                &trust,
+                forecast,
+                baseline,
+                "preliminary_first_print",
+            );
+            let dir = tempdir().unwrap();
+            let root = dir.path().join("store");
+            let error =
+                ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                    .unwrap_err();
+            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert_eq!(error.exit_code(), 8);
+            assert!(
+                !root.exists(),
+                "invalid probability must fail before creating the store"
+            );
+        }
+    }
+    for bytes in [
+        br#"{"median_scaled":"1"}"#.as_slice(),
+        br#"{"probability":{"num":"1","den":"2"},"threshold":"100"}"#.as_slice(),
+    ] {
+        assert!(
+            decode_committed_probability(bytes, StreamRole::Distribution, "RL-AGG-03").is_err()
+        );
+    }
+}
+
+#[test]
+fn brier_rejects_wrong_vintage_nonbinary_outcomes_and_overflow_before_append() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.refusals").unwrap();
+    let half = ExactRatio::new_canonical(1, 2).unwrap();
+    let tiny = ExactRatio::new_canonical(1, 1u128 << 64).unwrap();
+    for (forecast, actual, edition) in [
+        (half, 1, "revised_print"),
+        (half, -1, "preliminary_first_print"),
+        (half, 2, "preliminary_first_print"),
+        (tiny, 0, "preliminary_first_print"),
+    ] {
+        let tape = build_signed_brier_tape(
+            &sk,
+            &trust,
+            json!(forecast),
+            json!(half),
+            "preliminary_first_print",
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let before_head = store.head().clone();
+        let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+        let object_count = fs::read_dir(root.join("cas/objects")).unwrap().count();
+        let exchange_count = fs::read_dir(root.join("cas/exchanges")).unwrap().count();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: actual,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let error = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(store.head(), &before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(
+            fs::read_dir(root.join("cas/objects")).unwrap().count(),
+            object_count
+        );
+        assert_eq!(
+            fs::read_dir(root.join("cas/exchanges")).unwrap().count(),
+            exchange_count
+        );
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert!(reopened.state().receipts.is_empty());
+        assert_eq!(
+            reopened.state().dispositions[&snapshot.opportunity],
+            OpportunityDisposition::Pending
+        );
+    }
+
+    let tape = build_signed_brier_tape(
+        &sk,
+        &trust,
+        json!({"num":"3","den":"5"}),
+        json!({"num":"4","den":"5"}),
+        "preliminary_first_print",
+    );
+    let dir = tempdir().unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let error = import_day1_tape_into_cas(
+        &cas,
+        &tape,
+        &trust,
+        &cut,
+        Some(("opp.bls.wpu1321.2026-12", "alternate_probability_30")),
+        false,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+
+    // 1/2^63 squared fits exactly; 1/2^64 squared cannot fit a u128 denominator.
+    let zero = ExactRatio::new_canonical(0, 1).unwrap();
+    let representable = score_brier_exact(
+        ExactRatio::new_canonical(1, 1u128 << 63).unwrap(),
+        zero,
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap();
+    assert_eq!(
+        representable.forecast_loss,
+        ExactRatio::new_canonical(1, 1u128 << 126).unwrap()
+    );
+    assert_eq!(
+        representable.improvement,
+        ExactRatio::new_canonical(-1, 1u128 << 126).unwrap()
+    );
+    // Each loss fits, but their reduced difference requires a denominator wider than u128.
+    let error = score_brier_exact(
+        ExactRatio::new_canonical(1, (1u128 << 63) - 1).unwrap(),
+        ExactRatio::new_canonical(1, (1u128 << 63) + 1).unwrap(),
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+}
+
+#[test]
+fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_brier_tape(
+        &sk,
+        &trust,
+        json!({"num":"9","den":"10"}),
+        json!({"num":"1","den":"2"}),
+        "preliminary_first_print",
+    );
+    let cut = EvidenceCutId::new("cut.brier.replay").unwrap();
+    let (snapshot, artifact) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            actual_scaled: 0,
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    for (field, forged) in [
+        ("forecast_probability", json!({"num":"1","den":"2"})),
+        ("baseline_probability", json!({"num":"3","den":"5"})),
+        ("actual_outcome", json!(true)),
+        ("forecast_loss", json!({"num":"0","den":"1"})),
+        ("baseline_loss", json!({"num":"1","den":"1"})),
+        ("improvement", json!({"num":"14","den":"25"})),
+        ("missing_score", Value::Null),
+        ("mixed_mae_score", json!("81")),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let receipt = &mut frames[1]["event"]["receipt"];
+            match field {
+                "missing_score" => {
+                    receipt.as_object_mut().unwrap().remove("brier_score");
+                }
+                "mixed_mae_score" => receipt["abs_error_forecast_scaled"] = forged,
+                _ => receipt["brier_score"][field] = forged,
+            }
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn mae_resolution_retains_legacy_canonical_receipt_bytes() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.mae.legacy-wire").unwrap();
+    let dir = tempdir().unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(
+        dir.path().join("store"),
+        &tape,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let receipt = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    let legacy = json!({
+        "opportunity":"opp.bls.wpu1321.2026-12",
+        "edition":"preliminary_first_print",
+        "artifact":digest_of(&artifact),
+        "cell":"WPU1321:2026-12",
+        "publication":"pub.bls.2026-12.first",
+        "closure":"resolved",
+        "scored":true,
+        "forecast_value_scaled":"31250",
+        "baseline_value_scaled":"31000",
+        "actual_value_scaled":"31200",
+        "abs_error_forecast_scaled":"50",
+        "abs_error_baseline_scaled":"200"
+    });
+    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    assert_eq!(
+        to_jcs_bytes(&receipt, budget).unwrap(),
+        to_jcs_bytes(&legacy, budget).unwrap()
+    );
+}
+
+proptest! {
+    #[test]
+    fn brier_hundredth_probabilities_match_independent_integer_answers(
+        forecast in 0i128..=100,
+        baseline in 0i128..=100,
+        outcome in any::<bool>(),
+    ) {
+        let actual = if outcome { 1 } else { 0 };
+        let score = score_brier_exact(
+            ExactRatio::reduced(forecast, 100).unwrap(),
+            ExactRatio::reduced(baseline, 100).unwrap(),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        let forecast_error = forecast - actual * 100;
+        let baseline_error = baseline - actual * 100;
+        let forecast_squared = forecast_error * forecast_error;
+        let baseline_squared = baseline_error * baseline_error;
+        prop_assert_eq!(
+            score.forecast_loss,
+            ExactRatio::reduced(forecast_squared, 10_000).unwrap()
+        );
+        prop_assert_eq!(
+            score.baseline_loss,
+            ExactRatio::reduced(baseline_squared, 10_000).unwrap()
+        );
+        prop_assert_eq!(
+            score.improvement,
+            ExactRatio::reduced(baseline_squared - forecast_squared, 10_000).unwrap()
+        );
+    }
 }
 
 /// Planted negative for Defect #4, #5, #6, #8: bare `Resolved` disposition rejected,

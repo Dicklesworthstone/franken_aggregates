@@ -30,6 +30,7 @@ use std::path::{Component, Path, PathBuf};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
+use fquarry_core::money::ExactRatio as CheckedRatio;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactRatio, MAX_SAFE_JSON_INT, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
@@ -56,6 +57,7 @@ pub const DIGEST_ALGORITHM: &str = "blake3-256";
 pub const WITNESS_SIGNATURE_ALGORITHM_ED25519: &str = "ed25519";
 pub const WITNESS_KEY_PREFIX_ED25519: &str = "ed25519:";
 pub const WITNESS_CONFIG_ENV_VAR: &str = "FQUARRY_FORECAST_WITNESS_CONFIG";
+pub const BRIER_EXACT_RATIO_RULE: &str = "brier_exact_ratio";
 
 /// Embedded canonical bytes of `registries/forecast_lanes.toml` for exact `lanes_file_digest` checks.
 pub const CANONICAL_FORECAST_LANES_TOML: &str =
@@ -385,6 +387,98 @@ pub fn decode_committed_scaled_value(
         )
     })?;
     parse_canonical_i128_str(s, "median_scaled")
+}
+
+/// Decode a binary-event probability from its exact committed bytes.
+///
+/// The frozen `brier_exact_ratio` rule requires exactly
+/// `{"probability":{"num":"<i128>","den":"<u128>"}}`, with a canonical reduced ratio
+/// in `[0,1]`. A point median, floating probability or implicit event threshold is not accepted.
+pub fn decode_committed_probability(
+    bytes: &[u8],
+    _role: StreamRole,
+    lane: &str,
+) -> Result<ExactRatio, ForecastRegistryError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct CommittedProbability {
+        probability: ExactRatio,
+    }
+
+    let jcs = canonicalize_jcs(bytes, FORECAST_BUDGET)?;
+    let (committed, _): (CommittedProbability, _) = from_strict_json(&jcs, FORECAST_BUDGET)?;
+    validate_probability(committed.probability, lane)?;
+    Ok(committed.probability)
+}
+
+fn validate_probability(
+    probability: ExactRatio,
+    lane: &str,
+) -> Result<(), ForecastRegistryError> {
+    if probability.num() < 0 || probability.num().unsigned_abs() > probability.den() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "committed Brier probability must be an exact ratio in [0,1]",
+            lane,
+        ));
+    }
+    Ok(())
+}
+
+/// Exact binary Brier losses and baseline-minus-forecast improvement (plan §11.4).
+///
+/// The resolver supplies an already registered binary event's `0` or `1`; this function never
+/// invents a threshold over a continuous publication. Checked core ratio arithmetic reduces
+/// intermediate results and refuses an unrepresentable exact loss or difference.
+pub fn score_brier_exact(
+    forecast_probability: ExactRatio,
+    baseline_probability: ExactRatio,
+    actual: i128,
+    lane: &str,
+) -> Result<BrierScore, ForecastRegistryError> {
+    validate_probability(forecast_probability, lane)?;
+    validate_probability(baseline_probability, lane)?;
+    if !matches!(actual, 0 | 1) {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "brier_exact_ratio requires an archived binary outcome of exactly 0 or 1",
+            lane,
+        ));
+    }
+    let overflow = |_| {
+        ForecastRegistryError::chronology_or_roster(
+            "exact Brier loss or improvement exceeds the canonical ratio representation",
+            lane,
+        )
+    };
+    let loss = |probability: ExactRatio| -> Result<CheckedRatio, ForecastRegistryError> {
+        let error = CheckedRatio::from(probability)
+            .checked_sub(CheckedRatio::from_integer(actual))
+            .map_err(overflow)?;
+        error.checked_mul(error).map_err(overflow)
+    };
+    let forecast_loss = loss(forecast_probability)?;
+    let baseline_loss = loss(baseline_probability)?;
+    let improvement = baseline_loss.checked_sub(forecast_loss).map_err(overflow)?;
+    Ok(BrierScore {
+        forecast_probability,
+        baseline_probability,
+        actual_outcome: actual == 1,
+        forecast_loss: forecast_loss.into_wire(),
+        baseline_loss: baseline_loss.into_wire(),
+        improvement: improvement.into_wire(),
+    })
+}
+
+fn validate_committed_prediction(
+    bytes: &[u8],
+    role: StreamRole,
+    row: &OpportunityRow,
+) -> Result<(), ForecastRegistryError> {
+    if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+        decode_committed_probability(bytes, role, &row.lane)?;
+    } else {
+        decode_committed_scaled_value(bytes, role, &row.lane)?;
+    }
+    Ok(())
 }
 
 /// Decode an archived snapshot's actual scaled outcome from raw verified artifact bytes.
@@ -2000,11 +2094,24 @@ pub struct ForecastRegistration {
     pub cas_witness_ref: WireDigest,
 }
 
+/// Exact proper-score result for the frozen `brier_exact_ratio` rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrierScore {
+    pub forecast_probability: ExactRatio,
+    pub baseline_probability: ExactRatio,
+    pub actual_outcome: bool,
+    pub forecast_loss: ExactRatio,
+    pub baseline_loss: ExactRatio,
+    /// Signed baseline loss minus forecast loss; positive means a lower forecast loss.
+    pub improvement: ExactRatio,
+}
+
 /// Verbatim §11.4 `ResolutionReceipt` retaining the actual edition and exact score metadata.
 ///
-/// `forecast_value_scaled` and `baseline_value_scaled` are ALWAYS decoded from the committed
-/// CAS distribution and baseline streams (`reg.cas_distribution_ref`, `reg.cas_baseline_ref`),
-/// never from caller-supplied snapshot fields.
+/// Point values or Brier probabilities are decoded from the committed CAS distribution and
+/// baseline streams, never from caller-supplied snapshot fields. Brier receipts leave all five
+/// point-score fields empty. Omitting `brier_score` preserves the exact legacy MAE encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolutionReceipt {
@@ -2025,6 +2132,8 @@ pub struct ResolutionReceipt {
     pub abs_error_forecast_scaled: Option<u128>,
     #[serde(default, with = "opt_u128_str")]
     pub abs_error_baseline_scaled: Option<u128>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brier_score: Option<BrierScore>,
 }
 
 /// Recorded investigation opened when a monitor alarm fires (`ADR-FCST-04`, §11.4).
@@ -2574,16 +2683,12 @@ fn validate_raw_tape(
             .verify_precedes_witness(witness_upper, &commitment.lane)?;
 
         // Verify committed distribution and baseline streams parse cleanly before admission.
-        let _ = decode_committed_scaled_value(
+        validate_committed_prediction(
             &entry.distribution_bytes,
             StreamRole::Distribution,
-            &commitment.lane,
+            row,
         )?;
-        let _ = decode_committed_scaled_value(
-            &entry.baseline_bytes,
-            StreamRole::Baseline,
-            &commitment.lane,
-        )?;
+        validate_committed_prediction(&entry.baseline_bytes, StreamRole::Baseline, row)?;
 
         validated_entries.push(ValidatedEntry {
             commitment,
@@ -2767,10 +2872,13 @@ fn conservative_min_bound(a: Option<PosixNanos>, b: Option<PosixNanos>) -> Optio
     }
 }
 
-fn require_supported_point_score(row: &OpportunityRow) -> Result<(), ForecastRegistryError> {
-    if row.scoring_baseline.scoring_rule != "mae_exact_scaled" {
+fn require_supported_score(row: &OpportunityRow) -> Result<(), ForecastRegistryError> {
+    if !matches!(
+        row.scoring_baseline.scoring_rule.as_str(),
+        "mae_exact_scaled" | BRIER_EXACT_RATIO_RULE
+    ) {
         return Err(ForecastRegistryError::promotion_or_coverage_missing(format!(
-            "scoring rule `{}` for `{}` is not supported by the committed median scorer; the opportunity remains unscored",
+            "scoring rule `{}` for `{}` is not supported by the exact forecast scorers; the opportunity remains unscored",
             row.scoring_baseline.scoring_rule, row.opportunity
         )));
     }
@@ -2797,24 +2905,22 @@ fn load_forecast_stream(
         .body)
 }
 
-fn committed_point_values(
+fn committed_prediction_bytes(
     cas: &CasStore,
     tape: &ImportedForecastTape,
     reg: &ForecastRegistration,
-) -> Result<(i128, i128), ForecastRegistryError> {
-    let mut values = [0; 2];
-    for (index, (purpose, stream_ref, digest, role)) in [
+) -> Result<[Vec<u8>; 2], ForecastRegistryError> {
+    let mut streams = [Vec::new(), Vec::new()];
+    for (index, (purpose, stream_ref, digest)) in [
         (
             "forecast_distribution_raw",
             &reg.cas_distribution_ref,
             &reg.distribution,
-            StreamRole::Distribution,
         ),
         (
             "forecast_baseline_raw",
             &reg.cas_baseline_ref,
             &reg.baseline_digest,
-            StreamRole::Baseline,
         ),
     ]
     .into_iter()
@@ -2833,9 +2939,36 @@ fn committed_point_values(
                 &reg.lane,
             ));
         }
-        values[index] = decode_committed_scaled_value(&bytes, role, &reg.lane)?;
+        streams[index] = bytes;
     }
-    Ok((values[0], values[1]))
+    Ok(streams)
+}
+
+fn committed_point_values(
+    cas: &CasStore,
+    tape: &ImportedForecastTape,
+    reg: &ForecastRegistration,
+) -> Result<(i128, i128), ForecastRegistryError> {
+    let [forecast, baseline] = committed_prediction_bytes(cas, tape, reg)?;
+    Ok((
+        decode_committed_scaled_value(&forecast, StreamRole::Distribution, &reg.lane)?,
+        decode_committed_scaled_value(&baseline, StreamRole::Baseline, &reg.lane)?,
+    ))
+}
+
+fn committed_brier_score(
+    cas: &CasStore,
+    tape: &ImportedForecastTape,
+    reg: &ForecastRegistration,
+    actual: i128,
+) -> Result<BrierScore, ForecastRegistryError> {
+    let [forecast, baseline] = committed_prediction_bytes(cas, tape, reg)?;
+    score_brier_exact(
+        decode_committed_probability(&forecast, StreamRole::Distribution, &reg.lane)?,
+        decode_committed_probability(&baseline, StreamRole::Baseline, &reg.lane)?,
+        actual,
+        &reg.lane,
+    )
 }
 
 // Reopening establishes consistency with retained bytes, not a new trust-root verification.
@@ -2852,9 +2985,11 @@ fn verify_recorded_registration(
     };
     let commitment_bytes = load("forecast_commitment_raw", &reg.cas_commitment_ref)?;
     let (commitment, _, digest) = decode_commitment_strict(&commitment_bytes)?;
+    let distribution = load("forecast_distribution_raw", &reg.cas_distribution_ref)?;
+    let baseline = load("forecast_baseline_raw", &reg.cas_baseline_ref)?;
     commitment.verify_pinned_streams(
-        &load("forecast_distribution_raw", &reg.cas_distribution_ref)?,
-        &load("forecast_baseline_raw", &reg.cas_baseline_ref)?,
+        &distribution,
+        &baseline,
         &load("forecast_inputs_raw", &reg.cas_inputs_ref)?,
     )?;
     let witness_bytes = load("forecast_witness_raw", &reg.cas_witness_ref)?;
@@ -2867,6 +3002,8 @@ fn verify_recorded_registration(
             &reg.lane,
         )
     })?;
+    validate_committed_prediction(&distribution, StreamRole::Distribution, row)?;
+    validate_committed_prediction(&baseline, StreamRole::Baseline, row)?;
 
     if reg.id != format!("fcst.{}", &digest.as_str()[..16])
         || reg.commitment != digest
@@ -2952,17 +3089,32 @@ fn verify_recorded_resolution(
         ));
     }
     if receipt.closure == OpportunityDisposition::Resolved {
-        require_supported_point_score(row)?;
-        let (forecast, baseline) = committed_point_values(cas, tape, reg)?;
+        require_supported_score(row)?;
         let actual = decode_archived_actual_scaled(artifact, &reg.lane)?;
-        if receipt.scored
-            && receipt.forecast_value_scaled == Some(forecast)
-            && receipt.baseline_value_scaled == Some(baseline)
-            && receipt.actual_value_scaled == Some(actual)
-            && receipt.abs_error_forecast_scaled == Some(forecast.abs_diff(actual))
-            && receipt.abs_error_baseline_scaled == Some(baseline.abs_diff(actual))
-        {
-            return Ok(());
+        if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+            let expected = committed_brier_score(cas, tape, reg, actual)?;
+            if receipt.scored
+                && receipt.brier_score.as_ref() == Some(&expected)
+                && receipt.forecast_value_scaled.is_none()
+                && receipt.baseline_value_scaled.is_none()
+                && receipt.actual_value_scaled.is_none()
+                && receipt.abs_error_forecast_scaled.is_none()
+                && receipt.abs_error_baseline_scaled.is_none()
+            {
+                return Ok(());
+            }
+        } else {
+            let (forecast, baseline) = committed_point_values(cas, tape, reg)?;
+            if receipt.scored
+                && receipt.brier_score.is_none()
+                && receipt.forecast_value_scaled == Some(forecast)
+                && receipt.baseline_value_scaled == Some(baseline)
+                && receipt.actual_value_scaled == Some(actual)
+                && receipt.abs_error_forecast_scaled == Some(forecast.abs_diff(actual))
+                && receipt.abs_error_baseline_scaled == Some(baseline.abs_diff(actual))
+            {
+                return Ok(());
+            }
         }
     } else if matches!(
         receipt.closure,
@@ -2973,6 +3125,7 @@ fn verify_recorded_resolution(
         && receipt.actual_value_scaled.is_none()
         && receipt.abs_error_forecast_scaled.is_none()
         && receipt.abs_error_baseline_scaled.is_none()
+        && receipt.brier_score.is_none()
     {
         return Ok(());
     }
@@ -3118,6 +3271,7 @@ pub fn resolve_against_snapshot(
             actual_value_scaled: None,
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
+            brier_score: None,
         };
         tape.dispositions.insert(
             snapshot.opportunity.clone(),
@@ -3189,6 +3343,7 @@ pub fn resolve_against_snapshot(
             actual_value_scaled: None,
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
+            brier_score: None,
         };
         tape.dispositions.insert(
             snapshot.opportunity.clone(),
@@ -3199,9 +3354,7 @@ pub fn resolve_against_snapshot(
         return Ok((receipt, snap_cas_ref));
     }
 
-    // A point forecast cannot silently substitute absolute loss for a frozen Brier/CRPS rule.
-    require_supported_point_score(&row)?;
-    let (forecast_val, baseline_val) = committed_point_values(cas, tape, &reg)?;
+    require_supported_score(&row)?;
 
     // Verify actual outcome directly against the archived resolving bytes.
     let archived_actual = decode_archived_actual_scaled(snapshot_artifact_bytes, &row.lane)?;
@@ -3216,10 +3369,7 @@ pub fn resolve_against_snapshot(
         ));
     }
 
-    let snap_cas_ref = archive_snapshot_bytes()?;
-    let abs_f = forecast_val.abs_diff(archived_actual);
-    let abs_b = baseline_val.abs_diff(archived_actual);
-    let receipt = ResolutionReceipt {
+    let mut receipt = ResolutionReceipt {
         opportunity: snapshot.opportunity.clone(),
         edition: snapshot.edition.clone(),
         artifact: snapshot.artifact_digest.clone(),
@@ -3227,12 +3377,25 @@ pub fn resolve_against_snapshot(
         publication: snapshot.publication_witness_id.clone(),
         closure: OpportunityDisposition::Resolved,
         scored: true,
-        forecast_value_scaled: Some(forecast_val),
-        baseline_value_scaled: Some(baseline_val),
-        actual_value_scaled: Some(archived_actual),
-        abs_error_forecast_scaled: Some(abs_f),
-        abs_error_baseline_scaled: Some(abs_b),
+        forecast_value_scaled: None,
+        baseline_value_scaled: None,
+        actual_value_scaled: None,
+        abs_error_forecast_scaled: None,
+        abs_error_baseline_scaled: None,
+        brier_score: None,
     };
+    if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
+        receipt.brier_score = Some(committed_brier_score(cas, tape, &reg, archived_actual)?);
+    } else {
+        let (forecast, baseline) = committed_point_values(cas, tape, &reg)?;
+        receipt.forecast_value_scaled = Some(forecast);
+        receipt.baseline_value_scaled = Some(baseline);
+        receipt.actual_value_scaled = Some(archived_actual);
+        receipt.abs_error_forecast_scaled = Some(forecast.abs_diff(archived_actual));
+        receipt.abs_error_baseline_scaled = Some(baseline.abs_diff(archived_actual));
+    }
+    // Invalid probabilities, outcomes and arithmetic cannot leave an archived resolution behind.
+    let snap_cas_ref = archive_snapshot_bytes()?;
     tape.dispositions.insert(
         snapshot.opportunity.clone(),
         OpportunityDisposition::Resolved,
