@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::Barrier;
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
@@ -261,6 +262,38 @@ fn build_signed_tape(
         is_original_capture: true,
     };
     (tape, roster_digest, commitment_digest)
+}
+
+fn build_signed_two_opportunity_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+) -> RawDay1Tape {
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    let mut second = roster.rows[0].clone();
+    second.opportunity = "opp.bls.wpu1321.2027-01".into();
+    second.period = "2027-01".into();
+    roster.rows.push(second);
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+    tape.entries.push(tape.entries[0].clone());
+    for (index, (entry, row)) in tape.entries.iter_mut().zip(&roster.rows).enumerate() {
+        let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+        commitment.roster_digest = roster_digest.clone();
+        commitment.opportunity = row.opportunity.clone();
+        let (bytes, digest) = commitment.canonical_bytes_and_digest().unwrap();
+        entry.commitment_raw_bytes = bytes;
+        let mut witness: IntakeWitnessRecord =
+            serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+        witness.witness_id = format!("wit.day1.{index}");
+        witness.commitment_digest = digest;
+        witness.signature = Some(WitnessSignature {
+            algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+            signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+        });
+        entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+    }
+    tape
 }
 
 fn build_signed_brier_tape(
@@ -884,6 +917,286 @@ fn planted_negative_defect3_append_only_store_atomic_prevalidation_and_immutabil
         (err_tamper.code(), err_tamper.exit_code()),
         ("FQUARRY-REF-222", 8)
     );
+}
+
+#[test]
+fn forecast_stale_and_concurrent_handles_preserve_both_resolutions() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_two_opportunity_tape(&sk, &trust);
+    let cut = EvidenceCutId::new("cut.forecast.concurrent").unwrap();
+    for concurrent in [false, true] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut first =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(first.head(), second.head());
+        let (snapshot_a, artifact_a) =
+            make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+        let (mut snapshot_b, artifact_b) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                opp: "opp.bls.wpu1321.2027-01",
+                actual_scaled: 31_250,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        snapshot_b.cell = "WPU1321:2027-01".into();
+        if concurrent {
+            let barrier = Barrier::new(2);
+            std::thread::scope(|scope| {
+                let a = scope.spawn(|| {
+                    barrier.wait();
+                    first.resolve_against_snapshot(&snapshot_a, &artifact_a, &trust, false)
+                });
+                let b = scope.spawn(|| {
+                    barrier.wait();
+                    second.resolve_against_snapshot(&snapshot_b, &artifact_b, &trust, false)
+                });
+                a.join().unwrap().unwrap();
+                b.join().unwrap().unwrap();
+            });
+        } else {
+            first
+                .resolve_against_snapshot(&snapshot_a, &artifact_a, &trust, false)
+                .unwrap();
+            second
+                .resolve_against_snapshot(&snapshot_b, &artifact_b, &trust, false)
+                .unwrap();
+        }
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!((reopened.head().seq, reopened.head().frame_count), (2, 3));
+        assert_eq!(reopened.state().receipts.len(), 2);
+        let receipt_a = &reopened.state().receipts["opp.bls.wpu1321.2026-12"];
+        let receipt_b = &reopened.state().receipts["opp.bls.wpu1321.2027-01"];
+        assert_eq!(
+            (receipt_a.abs_error_forecast_scaled, receipt_a.abs_error_baseline_scaled),
+            (Some(50), Some(200))
+        );
+        assert_eq!(
+            (receipt_b.abs_error_forecast_scaled, receipt_b.abs_error_baseline_scaled),
+            (Some(0), Some(250))
+        );
+    }
+}
+
+#[test]
+fn forecast_concurrent_imports_commit_only_one_genesis() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.import-race").unwrap();
+    let barrier = Barrier::new(2);
+    let (first, second) = std::thread::scope(|scope| {
+        let import = || {
+            barrier.wait();
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap()
+        };
+        let a = scope.spawn(import);
+        let b = scope.spawn(import);
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_eq!(first.head(), second.head());
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!((reopened.head().seq, reopened.head().frame_count), (0, 1));
+    assert_eq!(reopened.state().registrations.len(), 1);
+
+    // Reproduce a pre-lock-format store without discarding any fixture bytes. Opening it adds
+    // only the permanent lock; committed encodings and their digest remain exactly unchanged.
+    let head_before = fs::read(root.join("head.json")).unwrap();
+    let journal_before = fs::read(root.join("journal.jsonl")).unwrap();
+    fs::rename(root.join("LOCK"), dir.path().join("retained-fixture-lock")).unwrap();
+    let legacy = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(legacy.head(), reopened.head());
+    assert_eq!(fs::read(root.join("head.json")).unwrap(), head_before);
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), journal_before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let lock = root.join("LOCK");
+        let writable = fs::metadata(&lock).unwrap().permissions();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o400)).unwrap();
+        let read_only = ForecastTapeStore::open_existing(&root);
+        fs::set_permissions(&lock, writable).unwrap();
+        assert_eq!(read_only.unwrap().head(), reopened.head());
+    }
+}
+
+#[test]
+fn forecast_stale_duplicate_and_changed_committed_history_refuse_without_append() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.stale").unwrap();
+    let mut first =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let genesis_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let genesis_head = fs::read(root.join("head.json")).unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    first
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    let committed = fs::read(root.join("journal.jsonl")).unwrap();
+    let err = second
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(second.head(), first.head(), "refusal retains the refreshed snapshot");
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), committed);
+
+    // The stale handle must recheck disk integrity even for an unrelated mutation.
+    let family = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    let mut broken = committed.clone();
+    broken.extend_from_slice(b"{incomplete-tail");
+    fs::write(root.join("journal.jsonl"), &broken).unwrap();
+    assert!(second.register_claim_family(family.clone()).is_err());
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), broken);
+
+    // A valid but rolled-back prefix also cannot replace a head this handle already observed.
+    fs::write(root.join("journal.jsonl"), &genesis_journal).unwrap();
+    fs::write(root.join("head.json"), &genesis_head).unwrap();
+    assert!(ForecastTapeStore::open_existing(&root).is_ok());
+    let err = first.register_claim_family(family).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), genesis_journal);
+    assert_eq!(fs::read(root.join("head.json")).unwrap(), genesis_head);
+}
+
+#[test]
+fn forecast_writer_refuses_rehashed_replacement_of_its_observed_head() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.replaced-history").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut family = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    store.register_claim_family(family.clone()).unwrap();
+    family.definition = "A different but structurally valid family definition".into();
+    let (_, changed_digest) = family.to_canonical_jcs().unwrap();
+    rewrite_forecast_journal(&root, |frames| {
+        frames[1]["event"]["spec"] = serde_json::to_value(&family).unwrap();
+        frames[1]["event"]["spec_digest"] = serde_json::to_value(changed_digest).unwrap();
+    });
+    assert!(ForecastTapeStore::open_existing(&root).is_ok());
+    let replaced = fs::read(root.join("journal.jsonl")).unwrap();
+    family.id = ClaimFamilyId::new("cf.new-after-replacement").unwrap();
+    let err = store.register_claim_family(family).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), replaced);
+}
+
+#[test]
+fn forecast_stale_handles_preserve_claim_families_and_cumulative_spending() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.shared-spend").unwrap();
+    let mut first =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let family_a = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    let mut family_b = family_a.clone();
+    family_b.id = ClaimFamilyId::new("cf.independent.second").unwrap();
+    first.register_claim_family(family_a.clone()).unwrap();
+    second.register_claim_family(family_b.clone()).unwrap();
+    let spend = |index, request: &str| {
+        let index = NonZeroU64::new(index).unwrap();
+        SpendEntry {
+            family: family_a.id.clone(),
+            index,
+            request: request.into(),
+            canonical_request: digest_of(request.as_bytes()),
+            alpha: alpha_for_index(index).unwrap(),
+            disposition: InferentialDisposition::Admitted,
+        }
+    };
+    let first_spend = spend(1, "request-one");
+    assert!(first.record_spend(first_spend.clone()).unwrap().1);
+    let err = second.record_spend(spend(1, "request-two")).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert!(second.record_spend(spend(2, "request-two")).unwrap().1);
+    let before_retry = fs::read(root.join("journal.jsonl")).unwrap();
+    assert_eq!(first.record_spend(first_spend.clone()).unwrap(), (first_spend, false));
+    let err = first.register_claim_family(family_a.clone()).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-221", 6));
+    let mut conflicting = spend(1, "request-one");
+    conflicting.canonical_request = digest_of(b"changed request");
+    let err = second.record_spend(conflicting).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_retry);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!((reopened.head().seq, reopened.head().frame_count), (4, 5));
+    assert_eq!(reopened.state().claim_families.family(&family_a.id), Some(&family_a));
+    assert_eq!(reopened.state().claim_families.family(&family_b.id), Some(&family_b));
+    assert_eq!(reopened.state().claim_families.spends_for(&family_a.id).len(), 2);
+    assert_eq!(first.head(), reopened.head());
+    assert_eq!(second.head(), reopened.head());
+}
+
+#[test]
+fn forecast_import_preserves_invalid_and_partial_initializations() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.partial").unwrap();
+    let absent = dir.path().join("invalid");
+    let mut invalid = tape.clone();
+    invalid.entries[0].distribution_bytes = b"wrong committed bytes".to_vec();
+    assert!(
+        ForecastTapeStore::import_or_verify(&absent, &invalid, &trust, &cut, false, None).is_err()
+    );
+    assert!(!absent.exists(), "invalid first import must not create even a lock file");
+
+    for artifact in ["cas", "journal.jsonl", "head.json", ".head.tmp.abandoned", "LOCK"] {
+        let root = dir.path().join(artifact);
+        fs::create_dir(&root).unwrap();
+        let retained = root.join(artifact);
+        if matches!(artifact, "cas" | "LOCK") {
+            fs::create_dir(&retained).unwrap();
+            fs::write(retained.join("original-bytes"), b"retain me").unwrap();
+        } else {
+            fs::write(&retained, b"retain me").unwrap();
+        }
+        assert!(
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).is_err()
+        );
+        let retained_file = if matches!(artifact, "cas" | "LOCK") {
+            retained.join("original-bytes")
+        } else {
+            retained
+        };
+        assert_eq!(fs::read(retained_file).unwrap(), b"retain me");
+        if artifact != "journal.jsonl" {
+            assert!(!root.join("journal.jsonl").exists());
+        }
+        if artifact != "head.json" {
+            assert!(!root.join("head.json").exists());
+        }
+    }
+    #[cfg(unix)]
+    {
+        let root = dir.path().join("symlink-lock");
+        fs::create_dir(&root).unwrap();
+        let target = dir.path().join("retained-lock-target");
+        fs::write(&target, b"retain target").unwrap();
+        std::os::unix::fs::symlink(&target, root.join("LOCK")).unwrap();
+        let err =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                .unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(fs::read(target).unwrap(), b"retain target");
+        assert!(!root.join("journal.jsonl").exists());
+        assert!(!root.join("head.json").exists());
+    }
 }
 
 // Mutate semantic content while retaining a valid canonical hash chain and matching head.

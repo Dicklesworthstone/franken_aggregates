@@ -640,6 +640,36 @@ bindings. They leave BD-009's full witness/first-vintage battery and two-princip
 
 ## Forecast tape replay and exact scoring (BD-020)
 
+DESIGN (INV-FCST-4, ADR-LEDGER-01): a permanent per-store `LOCK` file serializes initial
+import, resolution, claim-family registration and inferential spending using the operating system's
+exclusive file lock. The lock inode is never replaced during publication. Opening a store holds a
+shared lock across head, journal and CAS verification, so readers observe one completed publication.
+Existing stores establish this additive lock file without changing their canonical head, journal or
+CAS encoding; this first open requires permission to create the lock file in the store directory.
+
+Every mutation replays and verifies the latest committed head while holding the exclusive lock,
+then validates the request against that state. Independently opened or cloned handles can therefore
+resolve different opportunities and retain cumulative claim-family spend. A handle also requires
+the latest journal to contain its previously verified head as an unchanged prefix; rollback or a
+replaced history is refused with FQUARRY-REF-222 (exit 8). The `state()` and `head()` accessors expose
+the handle's last verified snapshot, refreshed by its next mutation or by reopening the store.
+
+An already closed opportunity refuses with 222; duplicate family registration and a changed
+payload under a committed spend request refuse with 221 (exit 6). An exact spend retry returns the
+committed admission without another frame; a new request must use the next committed index.
+Initial import rechecks for an existing genesis under the same lock, so simultaneous identical
+imports verify one committed genesis. Invalid new tapes create no store files. A CAS, staged head
+or other partial initialization without a committed journal/head pair is retained and refused,
+as is a damaged or inconsistent journal on mutation. This path never truncates, repairs or silently
+reimports such state. These local serialization controls do not qualify a storage durability
+profile or provide interrupted-publication recovery.
+
+The forecast tests exercise stale and simultaneous independent handles, competing initial imports,
+duplicate resolution, cumulative family registration and spend, retry/conflict behavior, corrupt
+tails, rolled-back and rehashed replacement histories, and retained partial initialization. Legacy
+store reopening preserves committed bytes; Unix controls also cover read-only existing lock files
+and refusal of symlink locks. These controls are not a durability qualification or gate `Pass`.
+
 DESIGN (ADR-FCST-01/02/03, INV-FCST-1): reopening a forecast tape checks recorded registrations
 against their retained commitment, distribution, baseline, input and witness bytes. Registration
 identity, target, model, segment, units, baseline and time bounds must reproduce those bytes and

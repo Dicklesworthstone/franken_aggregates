@@ -28,6 +28,9 @@ use std::io::Write;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
@@ -3755,6 +3758,12 @@ pub struct ForecastTapeHead {
 /// - `journal.jsonl` — append-only RFC 8785 JCS lines of [`ForecastTapeFrame`] hash-chained
 ///   from [`forecast_tape_genesis_prev`];
 /// - `head.json` — atomically replaced canonical [`ForecastTapeHead`] pinning `(seq, head_digest)`.
+/// - `LOCK` — permanent OS-lock inode, never replaced with the head or journal.
+///
+/// Handles retain a verified read snapshot. Each mutation locks and replays the current committed
+/// descendant before validating the operation, so independent handles cannot publish from stale
+/// state. Readers hold a shared lock through replay, and writers hold an exclusive lock through
+/// the final head barrier. Interrupted or inconsistent journals are refused, never repaired here.
 #[derive(Clone, Debug)]
 pub struct ForecastTapeStore {
     root: PathBuf,
@@ -3802,6 +3811,16 @@ impl ForecastTapeStore {
     /// These checks do not authenticate an external witness trust root or prove complete capture.
     pub fn open_existing(store_root: impl AsRef<Path>) -> Result<Self, ForecastRegistryError> {
         let root = store_root.as_ref().to_path_buf();
+        let _lock = lock_forecast_store(&root, false)?;
+        Self::open_existing_locked(root, None)
+    }
+
+    // The caller holds the permanent store lock. Keeping replay separate avoids nested OS locks
+    // when import or a mutation must verify the current head under its exclusive lock.
+    fn open_existing_locked(
+        root: PathBuf,
+        observed_head: Option<&ForecastTapeHead>,
+    ) -> Result<Self, ForecastRegistryError> {
         ensure_non_symlink_dir(&root)?;
         let journal_path = root.join("journal.jsonl");
         let head_path = root.join("head.json");
@@ -3833,6 +3852,14 @@ impl ForecastTapeStore {
         if head.schema != FORECAST_TAPE_HEAD_SCHEMA {
             return Err(ForecastRegistryError::chronology_or_roster(
                 format!("unexpected forecast tape head schema `{}`", head.schema),
+                "RL-AGG-01",
+            ));
+        }
+        if let Some(observed) = observed_head
+            && (head.seq < observed.seq || head.roster_digest != observed.roster_digest)
+        {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "forecast tape no longer descends from this handle's verified head",
                 "RL-AGG-01",
             ));
         }
@@ -3910,6 +3937,15 @@ impl ForecastTapeStore {
                 ));
             }
             prev = digest_blake3(&line_jcs);
+            if let Some(observed) = observed_head
+                && frame.seq == observed.seq
+                && prev != observed.head_digest
+            {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    "forecast tape rewrote this handle's previously verified history",
+                    "RL-AGG-01",
+                ));
+            }
             last_seq = frame.seq;
 
             match frame.event {
@@ -4141,9 +4177,26 @@ impl ForecastTapeStore {
         expected_lanes_digest: Option<&WireDigest>,
     ) -> Result<Self, ForecastRegistryError> {
         let root = store_root.as_ref().to_path_buf();
+        if !Self::exists_at(&root) {
+            // Invalid first-time tapes leave no store directory, CAS objects or lock file.
+            let parent = root.parent().unwrap_or_else(|| Path::new("."));
+            if !parent.exists() {
+                return Err(ForecastRegistryError::io(format!(
+                    "parent directory `{}` does not exist",
+                    parent.display()
+                )));
+            }
+            let _ = validate_raw_tape(tape, trust, None, allow_synthetic, expected_lanes_digest)?;
+            fs::create_dir_all(&root).map_err(|e| {
+                ForecastRegistryError::io(format!("mkdir `{}`: {e}", root.display()))
+            })?;
+        }
+
+        let _lock = lock_forecast_store(&root, true)?;
+        // Another importer may have committed while this caller validated or waited for the lock.
         if Self::exists_at(&root) {
             // Re-verify existing persisted journal + CAS first!
-            let existing = Self::open_existing(&root)?;
+            let existing = Self::open_existing_locked(root.clone(), None)?;
             // Validate offered tape against trust root & verify exact match with committed genesis:
             // check roster digest + exact set of registration commitments + dispositions.
             let lanes_digest = expected_lanes_digest
@@ -4215,20 +4268,19 @@ impl ForecastTapeStore {
             return Ok(existing);
         }
 
-        // First-time import: validate completely BEFORE creating store directories or writing CAS!
-        let tmp_parent = root.parent().unwrap_or_else(|| Path::new("."));
-        if !tmp_parent.exists() {
-            return Err(ForecastRegistryError::io(format!(
-                "parent directory `{}` does not exist",
-                tmp_parent.display()
-            )));
+        // Only an empty namespace (plus its permanent lock) may receive genesis. A leftover CAS,
+        // staged head or other partial state requires explicit inspection, not a second import.
+        for entry in fs::read_dir(&root).map_err(|e| {
+            ForecastRegistryError::io(format!("read store directory `{}`: {e}", root.display()))
+        })? {
+            let entry = entry.map_err(|e| ForecastRegistryError::io(e.to_string()))?;
+            if entry.file_name() != "LOCK" {
+                return Err(ForecastRegistryError::chronology_or_roster(
+                    "forecast tape store contains partial initialization without a committed head",
+                    "RL-AGG-01",
+                ));
+            }
         }
-
-        // Pre-validate everything in-memory first before creating `root` or writing CAS/journal.
-        let _ = validate_raw_tape(tape, trust, None, allow_synthetic, expected_lanes_digest)?;
-
-        fs::create_dir_all(&root)
-            .map_err(|e| ForecastRegistryError::io(format!("mkdir `{}`: {e}", root.display())))?;
         let cas = CasStore::open(root.join("cas"), StoreLimits::default())?;
         let state = import_day1_tape_into_cas(
             &cas,
@@ -4282,6 +4334,8 @@ impl ForecastTapeStore {
         pub_trust: &WitnessTrustConfig,
         allow_synthetic: bool,
     ) -> Result<ResolutionReceipt, ForecastRegistryError> {
+        let _lock = lock_forecast_store(&self.root, true)?;
+        self.refresh_locked()?;
         let mut trial_state = self.state.clone();
         let (receipt, snap_cas_ref) = resolve_against_snapshot(
             &self.cas,
@@ -4291,7 +4345,7 @@ impl ForecastTapeStore {
             pub_trust,
             allow_synthetic,
         )?;
-        self.append_event(ForecastTapeEvent::OpportunityResolved {
+        self.append_event_locked(ForecastTapeEvent::OpportunityResolved {
             receipt: receipt.clone(),
             snapshot_artifact_cas_ref: snap_cas_ref,
         })?;
@@ -4304,9 +4358,11 @@ impl ForecastTapeStore {
         &mut self,
         spec: ClaimFamilySpec,
     ) -> Result<WireDigest, ForecastRegistryError> {
+        let _lock = lock_forecast_store(&self.root, true)?;
+        self.refresh_locked()?;
         let mut trial = self.state.claim_families.clone();
         let digest = trial.register_family(spec.clone())?;
-        self.append_event(ForecastTapeEvent::ClaimFamilyRegistered {
+        self.append_event_locked(ForecastTapeEvent::ClaimFamilyRegistered {
             spec,
             spec_digest: digest.clone(),
         })?;
@@ -4322,10 +4378,12 @@ impl ForecastTapeStore {
         &mut self,
         entry: SpendEntry,
     ) -> Result<(SpendEntry, bool), ForecastRegistryError> {
+        let _lock = lock_forecast_store(&self.root, true)?;
+        self.refresh_locked()?;
         let mut trial = self.state.claim_families.clone();
         let (committed, was_new) = trial.record_spend(entry)?;
         if was_new {
-            self.append_event(ForecastTapeEvent::InferentialSpendRecorded {
+            self.append_event_locked(ForecastTapeEvent::InferentialSpendRecorded {
                 entry: committed.clone(),
             })?;
             self.state.claim_families = trial;
@@ -4333,7 +4391,12 @@ impl ForecastTapeStore {
         Ok((committed, was_new))
     }
 
-    fn append_event(&mut self, event: ForecastTapeEvent) -> Result<(), ForecastRegistryError> {
+    fn refresh_locked(&mut self) -> Result<(), ForecastRegistryError> {
+        *self = Self::open_existing_locked(self.root.clone(), Some(&self.head))?;
+        Ok(())
+    }
+
+    fn append_event_locked(&mut self, event: ForecastTapeEvent) -> Result<(), ForecastRegistryError> {
         let next_seq = self.head.seq + 1;
         let frame = ForecastTapeFrame {
             schema: FORECAST_TAPE_FRAME_SCHEMA.into(),
@@ -4354,6 +4417,97 @@ impl ForecastTapeStore {
         self.head = new_head;
         Ok(())
     }
+}
+
+// Lock a permanent inode rather than head.json, which publication atomically replaces. The
+// create_new race is intentional: every opener must use the same existing inode. Legacy stores
+// acquire this additive control file without changing their committed journal or CAS bytes.
+fn lock_forecast_store(root: &Path, exclusive: bool) -> Result<File, ForecastRegistryError> {
+    ensure_non_symlink_dir(root)?;
+    let path = root.join("LOCK");
+    let open_existing = || {
+        let metadata = fs::symlink_metadata(&path).map_err(|e| {
+            ForecastRegistryError::io(format!("inspect forecast store lock: {e}"))
+        })?;
+        if !metadata.file_type().is_file() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "forecast store LOCK must be a regular non-symlink file",
+                "RL-AGG-01",
+            ));
+        }
+        OpenOptions::new()
+            .read(true)
+            .write(exclusive)
+            .open(&path)
+            .map_err(|e| ForecastRegistryError::io(format!("open forecast store lock: {e}")))
+    };
+    let file = match fs::symlink_metadata(&path) {
+        Ok(_) => open_existing()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            match options.open(&path) {
+                Ok(file) => {
+                    file.sync_all().map_err(|e| {
+                        ForecastRegistryError::io(format!("sync forecast store lock: {e}"))
+                    })?;
+                    sync_parent_dir(&path)?;
+                    file
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    open_existing()?
+                }
+                Err(error) => {
+                    return Err(ForecastRegistryError::io(format!(
+                        "create forecast store lock: {error}"
+                    )));
+                }
+            }
+        }
+        Err(error) => {
+            return Err(ForecastRegistryError::io(format!(
+                "inspect forecast store lock: {error}"
+            )));
+        }
+    };
+    let opened_metadata = file.metadata().map_err(|e| {
+        ForecastRegistryError::io(format!("inspect opened forecast store lock: {e}"))
+    })?;
+    if !opened_metadata.is_file() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "forecast store LOCK must be a regular file",
+            "RL-AGG-01",
+        ));
+    }
+    if exclusive {
+        file.lock()
+    } else {
+        file.lock_shared()
+    }
+    .map_err(|e| ForecastRegistryError::io(format!("acquire forecast store lock: {e}")))?;
+
+    let locked_metadata = fs::symlink_metadata(&path).map_err(|e| {
+        ForecastRegistryError::io(format!("inspect locked forecast store path: {e}"))
+    })?;
+    if !locked_metadata.file_type().is_file() {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "forecast store LOCK changed while acquiring the lock",
+            "RL-AGG-01",
+        ));
+    }
+    #[cfg(unix)]
+    if opened_metadata.dev() != locked_metadata.dev()
+        || opened_metadata.ino() != locked_metadata.ino()
+    {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "forecast store LOCK inode changed while acquiring the lock",
+            "RL-AGG-01",
+        ));
+    }
+    // Closing this owned file releases the OS lock on every success and error path.
+    Ok(file)
 }
 
 fn ensure_non_symlink_dir(path: &Path) -> Result<(), ForecastRegistryError> {
