@@ -13,7 +13,11 @@ use fquarry_core::contract::{
     PopulationManifest, QuantityClaim, SearchRecord, SourceEvidence, SourceRecordId, SumRecipe,
     ValueState, aggregate_quantities,
 };
-use fquarry_core::ids::{EvidenceCutId, SimRunId, SimWorldId, UnitId};
+use fquarry_core::contract::uncertainty::{
+    DecisionClaim, LatentId, StructuralVariantId, UncertaintyError, UncertaintyRequirements,
+    UncertaintySpec,
+};
+use fquarry_core::ids::{ClaimId, EvidenceCutId, SimRunId, SimWorldId, UnitId};
 use fquarry_core::time::{AvailabilityBound, CutCompleteness, EvidenceCut};
 use fquarry_core::units::Qty;
 use fquarry_ledger::CasError;
@@ -87,7 +91,7 @@ macro_rules! query_error_from {
         }
     )+ };
 }
-query_error_from!(ClaimError, CasError, JournalError, ReservationError);
+query_error_from!(ClaimError, UncertaintyError, CasError, JournalError, ReservationError);
 
 impl From<CellError> for QueryError {
     fn from(error: CellError) -> Self {
@@ -113,6 +117,43 @@ struct ClaimQuery {
     cut: EvidenceCut,
     claims: Vec<ClaimInput>,
     recipe: Option<SumRecipe>,
+    decision: Option<DecisionInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionInput {
+    root: UncertaintySpec,
+    expected_root: WireDigest,
+    requirements: DecisionRequirementsInput,
+    sources: Vec<ClaimInput>,
+    threshold: Qty,
+}
+
+/// Consumer declarations are supplied separately from the proposed root. Local
+/// input does not authenticate them or admit them for a non-synthetic decision.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionRequirementsInput {
+    scope: ClaimScope,
+    material_bindings: BTreeMap<ClaimId, BTreeSet<LatentId>>,
+    variants: BTreeSet<StructuralVariantId>,
+    probability_law: Option<SourceRecordId>,
+    evidence: SourceEvidence,
+    zero_sensitivity_proofs: BTreeSet<SourceRecordId>,
+}
+
+impl From<DecisionRequirementsInput> for UncertaintyRequirements {
+    fn from(input: DecisionRequirementsInput) -> Self {
+        Self {
+            scope: input.scope,
+            material_bindings: input.material_bindings,
+            variants: input.variants,
+            probability_law: input.probability_law,
+            evidence: input.evidence,
+            zero_sensitivity_proofs: input.zero_sensitivity_proofs,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -183,6 +224,16 @@ enum AbsenceInput {
 }
 
 impl ClaimInput {
+    fn is_hidden(&self) -> bool {
+        !self.evidence.restrictions.is_empty()
+            || matches!(
+                &self.value,
+                ClaimValue::Missing {
+                    state: MissingInput::Suppressed,
+                }
+            )
+    }
+
     fn resolve(self) -> Result<QuantityClaim, QueryError> {
         match self.value {
             ClaimValue::Numeric {
@@ -232,6 +283,16 @@ impl ClaimInput {
     }
 }
 
+fn redacted_claim_query() -> QueryOutput {
+    QueryOutput {
+        data: json!({"state": "Redacted"}),
+        world: WorldRef::Sim,
+        synthetic: true,
+        as_of: None,
+        warnings: vec![],
+    }
+}
+
 /// Project existing core claim operations. Supplied witness references remain
 /// declared synthetic inputs, not authenticated public or tenant evidence.
 pub fn query_claim(route: &str, input: &[u8]) -> Result<QueryOutput, QueryError> {
@@ -268,10 +329,6 @@ pub fn query_claim_with_options(
             query.cut.fields().world,
             fquarry_core::ids::WorldRef::Sim(..)
         )
-        || query
-            .claims
-            .iter()
-            .any(|claim| !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..)))
     {
         return Err(QueryError::new(
             "FQUARRY-REF-307",
@@ -279,14 +336,48 @@ pub fn query_claim_with_options(
             "this local claim input route admits synthetic Sim input only",
         ));
     }
-    if query.claims.is_empty() || query.claims.len() > 128 {
+    // Inspect every declared restriction before resolving any witness, scope or
+    // numerical error. A cancelled or otherwise inactive component still holds
+    // its restrictions, and this route accepts no caller-supplied grants.
+    if query.claims.iter().any(ClaimInput::is_hidden)
+        || query.decision.as_ref().is_some_and(|decision| {
+            !decision.root.evidence.restrictions.is_empty()
+                || !decision.requirements.evidence.restrictions.is_empty()
+                || decision.sources.iter().any(ClaimInput::is_hidden)
+        })
+    {
+        return Ok(redacted_claim_query());
+    }
+    if query
+        .claims
+        .iter()
+        .any(|claim| !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..)))
+        || query.decision.as_ref().is_some_and(|decision| {
+            !matches!(decision.root.scope.world, fquarry_core::ids::WorldRef::Sim(..))
+                || !matches!(
+                    decision.requirements.scope.world,
+                    fquarry_core::ids::WorldRef::Sim(..)
+                )
+                || decision.sources.iter().any(|claim| {
+                    !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..))
+                })
+        })
+    {
+        return Err(QueryError::new(
+            "FQUARRY-REF-307",
+            7,
+            "this local claim input route admits synthetic Sim input only",
+        ));
+    }
+    let decision_source_count = query.decision.as_ref().map_or(0, |input| input.sources.len());
+    if query.claims.is_empty() || query.claims.len() + decision_source_count > 128 {
         return Err(QueryError::new(
             "FQUARRY-REF-236",
             8,
-            "claim input count must be between 1 and 128",
+            "claim input count, including decision sources, must be between 1 and 128",
         ));
     }
-    let sources: Vec<_> = query
+    let mut sources: Vec<_> = query
         .claims
         .iter()
         .map(|claim| claim.evidence.record.clone())
@@ -300,13 +391,7 @@ pub fn query_claim_with_options(
     for claim in &claims {
         let projection = claim.project_at_cut(claim.scope(), &query.cut, &grants)?;
         if projection.state == KnowledgeState::Redacted {
-            return Ok(QueryOutput {
-                data: json!({"state": "Redacted"}),
-                world: WorldRef::Sim,
-                synthetic: true,
-                as_of: None,
-                warnings: vec![],
-            });
+            return Ok(redacted_claim_query());
         }
     }
     let combined = match &query.recipe {
@@ -320,30 +405,108 @@ pub fn query_claim_with_options(
             ));
         }
     };
-    let projection = combined.project_at_cut(combined.scope(), &query.cut, &grants)?;
+    let mut projection = combined.project_at_cut(combined.scope(), &query.cut, &grants)?;
+    let mut parents: Vec<_> = claims.iter().map(|claim| claim.id().clone()).collect();
+    let decision_view = if let Some(input) = query.decision {
+        sources.extend(input.sources.iter().map(|claim| claim.evidence.record.clone()));
+        sources.push(input.requirements.evidence.record.clone());
+        let components: Vec<_> = input
+            .sources
+            .into_iter()
+            .map(ClaimInput::resolve)
+            .collect::<Result<_, _>>()?;
+        let component_projections: Vec<_> = components
+            .iter()
+            .map(|claim| claim.project_at_cut(claim.scope(), &query.cut, &grants))
+            .collect::<Result<_, _>>()?;
+        if component_projections.iter().any(|item| item.state == KnowledgeState::Redacted) {
+            return Ok(redacted_claim_query());
+        }
+        parents.extend(components.iter().map(|claim| claim.id().clone()));
+        let requirements = UncertaintyRequirements::from(input.requirements);
+        let held_assumptions = if show_flip {
+            json!([{
+                "coverage": "ConditionalOnDeclaredWorlds",
+                "scope": requirements.scope,
+                "uncertainty_root": input.expected_root,
+                "anchor_world": input.root.anchor,
+                "source_claims": component_projections,
+                "material_bindings": requirements.material_bindings,
+                "structural_variants": requirements.variants,
+                "components": input.root.components,
+                "intercept": input.root.intercept,
+                "coefficients": input.root.coefficients,
+                "joint_worlds": input.root.worlds,
+                "probability_law": requirements.probability_law,
+                "residual": input.root.residual,
+                "zero_sensitivity_proofs": requirements.zero_sensitivity_proofs,
+                "model_evidence": requirements.evidence,
+            }])
+        } else {
+            Value::Null
+        };
+        let root = input.root.resolve(
+            &input.expected_root,
+            &requirements,
+            &components.iter().collect::<Vec<_>>(),
+        )?;
+        let decision = DecisionClaim::admit(&combined, &[root])?.project_at_cut(
+            combined.scope(),
+            &query.cut,
+            &grants,
+            input.threshold,
+        )?;
+        if decision.state == KnowledgeState::Redacted {
+            return Ok(redacted_claim_query());
+        }
+        projection = decision.claim.clone().ok_or_else(|| {
+            QueryError::new("FQUARRY-REF-202", 3, "decision projection has no visible target claim")
+        })?;
+        Some((decision, held_assumptions))
+    } else {
+        None
+    };
     let mut data = json!({
         "schema": "fquarry.claim-read.v1", "projection": projection,
         "scope": combined.scope(), "evidence_cut": query.cut,
         "input_assurance": "CallerSuppliedSyntheticInput",
         "independent_verification": false,
     });
+    if let Some((decision, _)) = &decision_view {
+        data["uncertainty"] = json!(decision.uncertainty);
+    }
     if matches!(route, "claim explain" | "claim why" | "claim trace") {
         data["source_records"] = json!(sources);
-        data["parents"] = json!(claims.iter().map(QuantityClaim::id).collect::<Vec<_>>());
-        data["ancestry"] = json!(combined.ancestry());
+        data["parents"] = json!(parents);
+        data["ancestry"] = match &decision_view {
+            Some((decision, _)) => json!(decision.ancestry),
+            None => json!(combined.ancestry()),
+        };
         data["recipe"] = json!(query.recipe);
     }
     if matches!(route, "claim explain" | "claim why") {
-        data["flip_analysis"] = if show_flip {
-            json!({
+        data["flip_analysis"] = match (&decision_view, show_flip) {
+            (Some((decision, held_assumptions)), true) => json!({
+                "requested": true,
+                "status": "Available",
+                "visible_decision_boundary": decision.comparison,
+                "derived_flip_margin": null,
+                "held_assumptions": held_assumptions,
+            }),
+            (Some(_), false) => json!({
+                "status": "NotRequested",
+                "reason": "use --show-flip to view the supplied finite decision model",
+            }),
+            (None, true) => json!({
                 "requested": true,
                 "status": "Unavailable",
                 "reason": "no decision model was supplied",
                 "visible_decision_boundary": null,
                 "held_assumptions": [],
-            })
-        } else {
-            json!({"status": "Unavailable", "reason": "no decision model was supplied"})
+            }),
+            (None, false) => {
+                json!({"status": "Unavailable", "reason": "no decision model was supplied"})
+            }
         };
     }
     let fields = query.cut.fields();

@@ -371,10 +371,22 @@ Top-level fields are:
 | `cut` | Validated core `EvidenceCut`, serialized as `id` and `fields` |
 | `claims` | Between 1 and 128 `ClaimInput` objects |
 | `recipe` | Optional core `SumRecipe`; required for more than one claim |
+| `decision` | Optional finite threshold model; absent or null preserves the ordinary claim read |
 
 Each `ClaimInput` has `scope`, `evidence` and `value`. `scope` is a core `ClaimScope`;
 the cut and every claim scope must identify Sim. `evidence` is `SourceEvidence`
 (`record`, evidence `class`, and `restrictions`). No caller-supplied grant is accepted.
+
+A `decision` contains `root` (`fquarry.finite-uncertainty.v1`), `expected_root`,
+`requirements`, `sources` (additional `ClaimInput` objects), and an exact `threshold`
+`Qty`. Target claims and decision sources together are limited to 128. The target is
+the existing single claim or explicit sum recipe. Requirements independently declare
+`scope`, `material_bindings`, `variants`, `probability_law`, `evidence` and
+`zero_sensitivity_proofs`; the handler never derives them from the candidate root.
+Cut, target, model, requirement and source scopes must all be Sim. Core resolution
+validates the expected root, complete material/latent/variant roster, source identities
+and target anchor before projection at the supplied evidence cut. Supplied requirements
+and proof references remain caller declarations, not authenticated evidence.
 
 `value` is tagged by `kind`:
 
@@ -391,7 +403,19 @@ synthetic input with the core constructors.
 
 Restricted or suppressed output is only `{"state":"Redacted"}` and carries no disclosed cut.
 Other output remains labeled `CallerSuppliedSyntheticInput` with
-`independent_verification = false`. Flip analysis remains explicitly unavailable.
+`independent_verification = false`. Restricted model or requirement evidence and
+restricted or suppressed components, including cancelled inputs, also produce only
+Redacted before witness or numerical diagnostics can disclose details.
+
+A supplied model changes the ordinary projection to Estimated or Indeterminate.
+`claim explain --show-flip` and `claim why --show-flip` return exact finite
+threshold-difference bounds, extremizing world witnesses, direction and permitted
+probabilities in `flip_analysis.visible_decision_boundary`. Held assumptions include
+the explicit affine graph, joint worlds, component projections and consumer declarations.
+Coverage stays `ConditionalOnDeclaredWorlds`; no independence, continuous coverage or
+operational feasibility is inferred. `derived_flip_margin` is null because no named
+scalar slice is admitted. Unquantified residuals withhold probabilities. Without
+`--show-flip`, an admitted model reports NotRequested; absent models retain Unavailable.
 
 ### Ledger input: fquarry.ledger-query.v1
 
