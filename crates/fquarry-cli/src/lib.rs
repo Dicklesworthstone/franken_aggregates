@@ -9,6 +9,7 @@ pub mod envelope;
 pub mod forecast_commands;
 pub mod parser;
 pub mod queries;
+mod quarantine_worker;
 pub mod registry;
 pub mod remedy;
 pub mod rider_status;
@@ -279,6 +280,21 @@ fn execute(
                 "fquarry.claim-query.v1","fquarry.ledger-query.v1","fquarry.intake.v1"],
             "unit_example":catalog::unit_example(),
             "synthetic_intake":runtime_commands::input_contracts(),
+            "claim_decision":{
+                "optional_field":"decision",
+                "fields":["root","expected_root","requirements","sources","threshold"],
+                "requirements":["scope","material_bindings","variants","probability_law","evidence","zero_sensitivity_proofs"],
+                "view":["claim","explain","--show-flip"],
+                "scope":"caller-supplied synthetic Sim, explicit finite joint worlds",
+            },
+            "data_quarantine":{
+                "container_worker":"--worker-bin /absolute/path/to/fquarry-ingest (separate ingest build)",
+                "worker_protocol":"fquarry.quarantine-worker.v1",
+                "max_worker_input_bytes":fquarry_wire::corpus::quarantine_worker::MAX_WORKER_INPUT_BYTES,
+                "max_timeout_ms":30000,
+                "input":"regular local --file; source and dialect registered together",
+                "assurance":"caller-supplied local bytes; no independent source or worker admission",
+            },
             "exact_numbers":"canonical decimal strings; ratios use reduced num/den strings",
             "unavailable_cut":{"cut_id":null,"committed_head":null,"valid_at":null,
                 "known_at":null,"freshness_lag_ms":null,"completeness":"Unavailable"},

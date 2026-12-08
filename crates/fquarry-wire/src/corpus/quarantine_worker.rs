@@ -1,0 +1,175 @@
+//! Bounded, content-bound summaries from the isolated ingest worker (BD-019.03 / BD-011).
+//! No row values, raw input, filesystem authority, or source-admission claims cross this DTO.
+
+use serde::{Deserialize, Serialize};
+use crate::canonical::{DecodeBudget, from_strict_json};
+use crate::{WireDigest, WireError, WireErrorKind};
+use super::{QuarantineReportWire, is_zero_digest};
+
+pub const QUARANTINE_WORKER_SCHEMA: &str = "fquarry.quarantine-worker.v1";
+pub const MAX_WORKER_INPUT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_WORKER_REPLY_BYTES: usize = 16 * 1024;
+pub const WORKER_REPLY_BUDGET: DecodeBudget =
+    DecodeBudget::new(MAX_WORKER_REPLY_BYTES, 32 * 1024, 12, 128);
+
+/// Identity supplied before dispatch. The registry digest is SHA-256 of the exact
+/// embedded TOML bytes, separate from either closure's semantic registry hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineWorkerRequest {
+    pub schema: String,
+    pub source_id: String,
+    pub dialect_id: String,
+    pub content_sha256: WireDigest,
+    pub dialect_registry_sha256: WireDigest,
+    pub check_pii: bool,
+}
+
+impl QuarantineWorkerRequest {
+    pub fn validate(&self) -> Result<(), WireError> {
+        if self.schema != QUARANTINE_WORKER_SCHEMA
+            || !identifier(&self.source_id)
+            || !identifier(&self.dialect_id)
+            || is_zero_digest(&self.content_sha256)
+            || is_zero_digest(&self.dialect_registry_sha256)
+        {
+            return Err(invalid("invalid quarantine worker request identity"));
+        }
+        Ok(())
+    }
+}
+
+/// Bounded extraction evidence. Raw member names and row values stay inside ingest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineZipWitness {
+    pub archive_sha256: WireDigest,
+    pub member_sha256: WireDigest,
+    pub archive_bytes: u64,
+    pub member_bytes: u64,
+    pub archive_entries: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineWorkerSummary {
+    pub report: QuarantineReportWire,
+    pub suppressed_cells_count: u64,
+    /// Canonical signed decimal, never a JSON floating-point number.
+    pub accepted_tons_sum: String,
+    pub parsed_ole2_biff8: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_member: Option<QuarantineZipWitness>,
+}
+
+/// Only fixed refusal identities cross the worker boundary. Source-bearing error
+/// messages and suggested shell commands are deliberately absent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineWorkerRefusal {
+    pub code: String,
+    pub exit_code: u8,
+    pub guard: String,
+    pub reason: String,
+}
+
+impl QuarantineWorkerRefusal {
+    pub fn canonical_code(&self) -> Option<&'static str> {
+        match (self.code.as_str(), self.exit_code, self.guard.as_str()) {
+            ("FQUARRY-REF-232", 8, "G-DATA-QUAR") => Some("FQUARRY-REF-232"),
+            ("FQUARRY-REF-235", 5, "G-DATA-QUAR") => Some("FQUARRY-REF-235"),
+            ("FQUARRY-REF-252", 7, "G-DATA-CONF") => Some("FQUARRY-REF-252"),
+            ("FQUARRY-REF-254", 3, "G-DATA-SYNTH") => Some("FQUARRY-REF-254"),
+            ("FQUARRY-REF-260", 3, "G-DATA-QUAR") => Some("FQUARRY-REF-260"),
+            ("FQUARRY-REF-261", 8, "G-DATA-QUAR") => Some("FQUARRY-REF-261"),
+            ("FQUARRY-REF-265", 7, "G-DATA-CONF") => Some("FQUARRY-REF-265"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum QuarantineWorkerResult {
+    Accepted { summary: QuarantineWorkerSummary },
+    Refused { refusal: QuarantineWorkerRefusal },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantineWorkerReply {
+    pub request: QuarantineWorkerRequest,
+    pub result: QuarantineWorkerResult,
+}
+
+impl QuarantineWorkerReply {
+    pub fn exit_code(&self) -> u8 {
+        match &self.result {
+            QuarantineWorkerResult::Accepted { .. } => 0,
+            QuarantineWorkerResult::Refused { refusal } => refusal.exit_code,
+        }
+    }
+}
+
+/// Strictly validate a complete reply against the request and observed process exit.
+/// Stale/swapped identities, contradictory counters and truncated replies refuse.
+pub fn decode_worker_reply(
+    bytes: &[u8], expected: &QuarantineWorkerRequest, process_exit: i32,
+) -> Result<QuarantineWorkerReply, WireError> {
+    expected.validate()?;
+    let (reply, _): (QuarantineWorkerReply, _) = from_strict_json(bytes, WORKER_REPLY_BUDGET)?;
+    if &reply.request != expected || process_exit != i32::from(reply.exit_code()) {
+        return Err(invalid("quarantine worker reply does not match dispatch identity or process exit"));
+    }
+    match &reply.result {
+        QuarantineWorkerResult::Accepted { summary } => {
+            let report = &summary.report;
+            let accounted = report.rows_accepted.checked_add(report.rows_quarantined)
+                .and_then(|n| n.checked_add(report.rows_excluded));
+            if report.source_id != expected.source_id
+                || report.dialect_id != expected.dialect_id
+                || report.rows_dropped != 0 || accounted != Some(report.rows_in)
+                || report.pii_tokens_detected != 0
+                || report.structural_subtotals_tagged > report.rows_excluded
+                || report.duplicate_candidates_flagged > report.rows_accepted
+                || report.compute_report_sha256()? != report.quarantine_sha256
+            {
+                return Err(invalid("quarantine worker report integrity check failed"));
+            }
+            let total = summary.accepted_tons_sum.parse::<i128>()
+                .map_err(|_| invalid("quarantine worker total is not an exact integer"))?;
+            if total.to_string() != summary.accepted_tons_sum {
+                return Err(invalid("quarantine worker total is not canonical"));
+            }
+            if let Some(zip) = &summary.zip_member {
+                if zip.archive_sha256 != expected.content_sha256
+                    || is_zero_digest(&zip.member_sha256) || zip.archive_bytes == 0
+                    || zip.archive_bytes > MAX_WORKER_INPUT_BYTES as u64
+                    || zip.member_bytes > 128 * 1024 * 1024
+                    || !(1..=1024).contains(&zip.archive_entries)
+                    || summary.parsed_ole2_biff8
+                {
+                    return Err(invalid("quarantine worker ZIP provenance is invalid"));
+                }
+            }
+        }
+        QuarantineWorkerResult::Refused { refusal } => {
+            if refusal.canonical_code().is_none() || refusal.reason.is_empty()
+                || refusal.reason.len() > 128
+                || !refusal.reason.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(invalid("quarantine worker refusal identity is invalid"));
+            }
+        }
+    }
+    Ok(reply)
+}
+
+fn identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn invalid(message: &str) -> WireError {
+    WireError::new(WireErrorKind::EnvelopeContractViolation, message)
+}

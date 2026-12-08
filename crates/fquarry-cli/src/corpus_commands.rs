@@ -26,6 +26,7 @@ use fquarry_wire::corpus::{
     contains_direct_contact_pii, decode_corpus_manifest_strict, is_zero_digest, sha256_wire_digest,
 };
 use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::quarantine_worker::QuarantineWorkerResult;
 use fquarry_wire::envelope::{
     Envelope, ExitCode, LicenceTierWire, NextAction, ReceiptView, RefusalKind, RefusalView,
     RetryClass, ScopeKind,
@@ -298,7 +299,65 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         ));
     };
 
+    if command.options.contains_key("worker-bin") {
+        let (reply, witness) = crate::quarantine_worker::execute(command)?;
+        return match reply.result {
+            QuarantineWorkerResult::Accepted { summary } => {
+                let total = summary.accepted_tons_sum.parse::<i128>().map_err(|_| QueryError {
+                    code: "FQUARRY-REF-491", exit: 8, message: "invalid verified worker total".into(),
+                })?;
+                let mut env = quarantine_ok_envelope(
+                    source_id, dialect, reply.request.content_sha256,
+                    command.flags.contains("emit-report"), summary.report,
+                    summary.suppressed_cells_count, total,
+                );
+                if let Some(data) = env.data.as_mut() {
+                    data["ingest_worker"] = json!({
+                        "protocol": reply.request.schema,
+                        "dialect_registry_sha256": reply.request.dialect_registry_sha256,
+                        "zip_member": summary.zip_member,
+                        "parsed_ole2_biff8": summary.parsed_ole2_biff8,
+                        "process_witness": witness,
+                        "input_assurance": "CallerSuppliedLocalBytes",
+                        "independently_admitted": false,
+                    });
+                }
+                Ok(env)
+            }
+            QuarantineWorkerResult::Refused { refusal } => {
+                let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
+                for option in ["worker-bin", "timeout-ms"] {
+                    if let Some(value) = command.options.get(option) {
+                        remedy.argv.extend([format!("--{option}"), value.clone()]);
+                    }
+                }
+                if command.flags.contains("check-pii") {
+                    remedy.argv.push("--check-pii".into());
+                }
+                Ok(ingest_refusal(
+                    "data quarantine",
+                    refusal.canonical_code().ok_or_else(|| QueryError {
+                        code: "FQUARRY-REF-491", exit: 8, message: "invalid worker refusal".into(),
+                    })?,
+                    refusal.exit_code, &refusal.guard, &refusal.reason,
+                    format!("ingest quarantine refused: {}", refusal.reason), remedy,
+                ))
+            }
+        };
+    }
+    if command.options.contains_key("timeout-ms") {
+        return Err(QueryError {
+            code: "FQUARRY-REF-492", exit: 2,
+            message: "--timeout-ms requires --worker-bin FILE for data quarantine".into(),
+        });
+    }
     let raw = read_local_bytes(file_path)?;
+    if crate::quarantine_worker::looks_like_zip(&raw) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "ZIP quarantine requires --worker-bin /absolute/path/to/fquarry-ingest from the isolated ingest build".into(),
+        });
+    }
     let content_digest = sha256_wire_digest(&raw);
     let check_pii = command.flags.contains("check-pii");
     let emit_report = command.flags.contains("emit-report");
@@ -593,10 +652,23 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
         } else {
             rows_accepted += 1;
-            let tons = get_ci(&map, "PRODUCTION_TONS")
+            let ton_cell = get_ci(&map, "PRODUCTION_TONS")
                 .or_else(|| get_ci(&map, "SOURCE_TONS"))
-                .or_else(|| get_ci(&map, "TONS"))
-                .and_then(|s| s.replace(',', "").parse::<i128>().ok());
+                .or_else(|| get_ci(&map, "TONS"));
+            let tons = match ton_cell {
+                Some(value) if !value.is_empty() && !supp_tokens.contains(value) => {
+                    match value.replace(',', "").parse::<i128>() {
+                        Ok(value) => Some(value),
+                        Err(_) => return Ok(ingest_refusal(
+                            "data quarantine", "FQUARRY-REF-261", 8, "G-DATA-QUAR",
+                            "accepted_tons_value_not_exact_integer",
+                            "an accepted production cell is not a representable exact integer".into(),
+                            quarantine_remedy(file_path, dialect_id, source_id),
+                        )),
+                    }
+                }
+                _ => None,
+            };
             if let Some(t) = tons {
                 let Some(sum) = accepted_tons_sum.checked_add(t) else {
                     return Ok(ingest_refusal(

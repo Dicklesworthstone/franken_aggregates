@@ -31,8 +31,19 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 | `steplog` | §40.3, ADR-VERIFY-05/06 (BD-017) | Hash-linked JSONL `StepRecord` (10 BD-001.01 snake_case fields + `seq` + `prev`), `StepRoster`, `StepLogWriter`, offline `check_log` + `LogDefect` (exit 8 on defect), and bootstrap field-name parity check |
 | `exchange` | `FMT-EXCHANGE-1` (`fquarry.exchange.v1`, BD-008) | Context-bound `ExchangeManifest`, explicit `ExpectedParent`, `BodyEncoding`, and strict canonical manifest decoder |
 | `corpus::delimited` | `FMT-DIALECT-1` delimited-record syntax | Bounded logical record/field framing, complete raw record slices, source positions, and content-free typed syntax errors; no source policy or I/O |
+| `corpus::quarantine_worker` | `fquarry.quarantine-worker.v1` | Input/registry-bound summary protocol and strict reply validation between isolated ingest and main; no raw rows or filesystem authority |
 
 ## Inputs
+
+The quarantine worker protocol binds SHA-256 of the complete input and of the exact
+embedded registry bytes, source/dialect identifiers and requested PII checking. Replies
+are limited to 16 KiB and use the existing strict JSON codec (including duplicate-key
+and unknown-field refusal). Accepted summaries require matching identities and process
+exit, exact row conservation without overflow or dropped rows, zero residual PII,
+verified report digest and a canonical `i128` decimal total. ZIP witnesses bind the
+original archive and member digests with 64 MiB/128 MiB/1024-entry bounds. Refusals use
+only fixed code/exit/guard tuples and bounded reason identifiers. No raw row, member
+name, error message, executable authentication or independent admission is conveyed.
 
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).

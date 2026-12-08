@@ -249,10 +249,46 @@ logical record. Diagnostics contain source positions, never source field content
 
 Source policy, column stripping, suppression, structural subtotal classification and
 report construction remain in the consumer; the shared codec performs no fetching,
-container extraction or normalization. The existing 512 KiB local input limit remains
-in force. Accepted production totals use checked integer addition and refuse
+container extraction or normalization. The inline plain-text path retains its 512 KiB
+local input limit. Accepted production totals use checked integer addition and refuse
 FQUARRY-REF-261 on overflow. Synthetic parser regressions do not qualify a live source
 capture or close the real-workbook ingestion gap.
+
+### Isolated container worker (BD-019.03 / BD-011)
+
+`data quarantine --worker-bin /absolute/path/to/fquarry-ingest` dispatches a regular
+local `--file` through `fquarry-runtime::quarantine`. Build the worker from the separate
+`ingest/Cargo.toml` workspace; main has no Cargo edge into ingest or its ZIP parser.
+The registered `--timeout-ms` option accepts 0 through 30000 (default 30000) and requires
+`--worker-bin`. Worker input is bounded to 64 MiB. Stdin remains available only on the
+existing inline path. ZIP signatures on that path require the worker with REF-531/4;
+an unavailable optional executable also returns REF-531/4 before dispatch.
+
+For example, a locally mirrored MSHA archive can be quarantined with:
+
+```sh
+fquarry data quarantine --file /data/Mines.zip --source msha.mines \
+  --dialect msha_pipe_zip_v1 --worker-bin /opt/fquarry/fquarry-ingest \
+  --timeout-ms 30000 --check-pii --emit-report --json
+```
+
+The request binds the raw input SHA-256 and exact embedded dialect-registry TOML
+SHA-256. The worker verifies both before parsing; main validates a bounded strict
+reply, source/dialect identity, process exit, checked row conservation, zero residual
+PII, report digest, canonical exact total and ZIP provenance. Only summary counters
+and digests cross the boundary; raw rows, member names and source-bearing errors do
+not. Valid nonzero domain refusals retain their original code and retry argv, including
+worker and timeout options. Timeouts, cancellation, output overflow and signals never
+produce an accepted partial report. Both paths refuse a nonempty, nonsuppressed selected
+production cell that cannot be represented as an exact integer, rather than silently
+omitting its contribution to the reported total.
+
+Successful output retains `fquarry.quarantine-result.v1` and adds `ingest_worker`
+with extraction digests and the verified process witness. `CallerSuppliedLocalBytes`
+and `independently_admitted = false` describe its assurance: this does not authenticate
+capture provenance, rights, the caller-selected executable, or a real-source gate.
+The explicit ignored cross-closure test requires `FQUARRY_INGEST_TEST_BIN` to identify
+a separately built worker on the executor; invoking it without that binary fails.
 
 ## Registry and argv
 

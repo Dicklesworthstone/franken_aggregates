@@ -58,3 +58,42 @@ alter the durable `QuarantineReportWire` schema and row-report digest. Member na
 are untrusted metadata. ZIP input under a workbook dialect refuses explicitly until
 a real worksheet decoder is available; it cannot succeed by treating XLSX bytes as
 delimited text. ZIP tests build synthetic archives and make no real-source gate claim.
+
+## Supervised quarantine worker
+
+DESIGN (BD-019.03 / BD-011): the `fquarry-ingest` executable accepts one absolute local
+file, a registered source/dialect pair, the expected file SHA-256 and the SHA-256 of the
+exact embedded dialect registry. It checks the 64 MiB input limit and both digests before
+container parsing. Duplicate or unknown arguments refuse without echoing their values.
+The worker performs no fetching and writes no extracted members or corpus state.
+
+Only the leaf-wire `fquarry.quarantine-worker.v1` reply crosses back to main: dispatch
+identity, row-conservation report, suppression count, an exact integer total, container
+flags, and optional archive/member digest and size witnesses. Raw rows, member names,
+source-bearing error messages and suggested shell commands do not cross this boundary.
+Typed refusals return their registered nonzero exit and a bounded static reason. Main
+checks the reply against the dispatched identity and observed process exit before using it.
+`fquarry-runtime` owns process supervision, deadlines, bounded output, scrubbing and reaping;
+the ingest closure gains no dependency on main, runtime or `asupersync`.
+
+Totals use the first present column in `PRODUCTION_TONS`, `SOURCE_TONS`, `TONS` order,
+only over accepted rows. Integer values accumulate with checked i128 addition. A nonempty
+selected text value, including an out-of-range integer or unsupported fractional value,
+refuses with `FQUARRY-REF-261` and `accepted_tons_value_not_exact_integer`; it never becomes
+zero or causes fallback to another column. Sum overflow also refuses. Missing, empty and
+typed suppressed cells contribute nothing, with suppression counts retained separately.
+This is a native-column total, with no inferred units, suppression reconstruction or
+duplicate adjudication.
+
+Residual contact-PII checks cover retained text, rendered integers and raw absence tokens
+before a worker summary is formed. A dropped telephone number copied into numeric `TONS`
+therefore refuses with `FQUARRY-REF-265` instead of escaping through the aggregate. Existing
+malformed-record redaction and residual checks remain in force. Changed numeric spellings
+are also retained within ingest until the full dropped-token set is known, so integer
+normalization cannot hide a copied telephone's leading zeros from the check.
+
+The worker-process tests cover plain/ZIP report parity, content and registry mismatches,
+argument refusal, privacy-safe nonzero responses, exact integer boundaries, invalid selected
+values and sum overflow. Their inputs are synthetic. Local-file parsing and a supervision
+witness establish neither external source authenticity nor independent corpus admission,
+and these controls do not issue a gate `Pass`.

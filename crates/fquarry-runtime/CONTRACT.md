@@ -230,6 +230,21 @@ old, refused and alias receipts to retain their original disposition alongside c
 
 ## Subprocess supervision, worker budgets, and LabRuntime protocol (BD-011 / INT-AS-001)
 
+`quarantine::run_quarantine_worker` connects the registered `data.quarantine` route to
+the isolated ingest executable using the same `WorkerRegion` and owned runtime. It
+permits only the selected input path, clears ambient environment, limits stdout to
+16 KiB and stderr to 4 KiB, and enforces the caller's 0..30000 ms deadline with a 150 ms
+kill grace. CPU and file-size limits derive from its fixed logical budget. These are
+process limits; the witness continues to disclose the existing advisory filesystem
+confinement posture rather than claiming a kernel filesystem sandbox.
+
+After verified process-group reaping, both a zero exit and a normal nonzero domain
+refusal can supply a complete `fquarry.quarantine-worker.v1` reply. The observed exit
+must match the typed reply and the request's input, registry, source, dialect and PII
+identities must match. Cancellation, signals, deadline or output-budget interruptions
+return REF-532/5 without accepting a partial report. A missing optional worker returns
+REF-531/4. This read-only bridge creates no ledger mutation or source admission receipt.
+
 `supervise` owns bounded OS worker execution using only the pinned `asupersync::process::Command`:
 - `WorkerBudget` binds host deadline, kill grace, bounded stdout/stderr ceilings, environment key allowlist,
   permitted file paths, optional-worker flag, and pure logical `ComputeBudget` from the verb row (§34.4, §35.4).

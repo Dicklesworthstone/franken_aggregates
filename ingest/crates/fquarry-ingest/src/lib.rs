@@ -12,6 +12,7 @@ pub mod corpus;
 pub mod dialect;
 pub mod lineage;
 pub mod quarantine;
+pub mod worker;
 
 use std::fmt;
 
