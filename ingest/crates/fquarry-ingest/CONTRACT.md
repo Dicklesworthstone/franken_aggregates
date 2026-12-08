@@ -27,3 +27,34 @@ including embedded newlines. The shared synthetic fixture and standalone integra
 tests compare all report fields and canonical digests with the main CLI, including the
 one-record/25-ton quoted-newline case. They test parser behavior and do not substitute
 for a CAS-pinned real workbook or independent real-source gate verification.
+
+Residual privacy scanning includes typed integers and raw absence tokens, together
+with original numeric spellings changed by conversion on PII-bearing dialects. The
+complete dropped-token set is checked after all rows are read, so a copied phone
+number cannot evade quarantine by becoming an integer or losing a leading zero.
+
+## ZIP tabular containers
+
+For registered `zip_or_text` dialects, quarantine decodes stored or deflated ZIP
+members before charset and logical-record parsing. An archive must contain exactly
+one regular `.txt`, `.csv`, or `.tsv` file. Directory entries and safe non-tabular
+metadata are allowed; multiple tabular files refuse without choosing the first file
+or guessing a source member name from its download URL. Plain text remains supported.
+
+A bounded central-directory preflight precedes the ZIP reader, including duplicate
+names that the pinned ZIP library would otherwise collapse. Limits are 64 MiB of
+archive bytes, 128 MiB per uncompressed member, and 1,024 directory entries; Latin-1
+expansion therefore remains within the existing 256 MiB delimited-input budget.
+Unsafe paths, symlinks and special files, encryption, unsupported compression,
+inconsistent local/central declarations, ZIP64, split volumes, executable prefixes,
+and trailing payloads refuse `FQUARRY-REF-261` (exit 8). No archive member is written
+to the filesystem. The selected member is read through EOF to validate its CRC32,
+and both declared and actual output sizes are bounded and compared.
+
+`QuarantineOutcome.zip_member` records the original archive SHA-256, the extracted
+member SHA-256 before charset conversion, member name, byte counts, and directory
+entry count. These extraction details do not replace the original CAS object or
+alter the durable `QuarantineReportWire` schema and row-report digest. Member names
+are untrusted metadata. ZIP input under a workbook dialect refuses explicitly until
+a real worksheet decoder is available; it cannot succeed by treating XLSX bytes as
+delimited text. ZIP tests build synthetic archives and make no real-source gate claim.

@@ -487,3 +487,31 @@ pin = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f"
 [records.fallback]
 row_class = "Optional"
 fallback = "Owned min-cost flow"
+
+# Bounded tabular ZIP quarantine (BD-019.03, plan §35.4 / §38.3).
+# source_digest is the zip 2.6.1 registry archive SHA-256 from ingest/Cargo.lock.
+# licence_digest is BLAKE3 of the exact 1,217-byte upstream MIT LICENSE at
+# 1d42731efcad72e9f653a5ca46ed8306f4a3ca72 (Git blob 4a45976f88cc008b20b44184f621379403bc1fe3).
+# Upstream Cargo.toml excludes tests/**, whose fixture licenses are noted in LICENSE;
+# this use consumes the library and generates its own synthetic fixtures.
+# No runner-produced target graph or admission witness is claimed by this record.
+[[records]]
+consumer = "fquarry-ingest"
+posture = "Consume"
+closure = "ingest"
+source_digest = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+licence_digest = "57847694d40b096ce03087f5cf0b3a485d3625658cbdbe8b5a6110cd6cce0681"
+use_scope = "zip =2.6.1 with default-features=false and features=[deflate]; bounded stored/deflated tabular member decoding and CRC32 verification in isolated ingest (BD-019.03)"
+call_site = "ingest/crates/fquarry-ingest/src/quarantine/zip_container.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#zip"
+commit_or_version = "=2.6.1"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "1d42731efcad72e9f653a5ca46ed8306f4a3ca72"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Refuse ZIP containers and retain registered plain-text quarantine until an audited replacement decoder is admitted"

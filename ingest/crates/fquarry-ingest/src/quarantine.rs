@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::dialect::DialectRow;
 use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 
+mod zip_container;
+
+pub use zip_container::{
+    MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
+};
+
 /// OLE2 / BIFF8 compound file header magic bytes (`VA DMM Production.xls`, E911–E914).
 pub const OLE2_BIFF8_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
@@ -95,6 +101,10 @@ pub struct QuarantineOutcome {
     pub duplicate_groups: Vec<DuplicateCandidateGroup>,
     pub suppressed_cells_count: u64,
     pub parsed_ole2_biff8: bool,
+    /// Digests bind ZIP-derived rows to both the original archive and the selected member.
+    /// This is extraction metadata, separate from the durable row-conservation report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_member: Option<ZipMemberProvenance>,
 }
 
 /// Options controlling quarantine parsing and planted-control checks.
@@ -116,7 +126,7 @@ pub fn quarantine_bytes(
     raw: &[u8],
     opts: &QuarantineOptions,
 ) -> Result<QuarantineOutcome, IngestError> {
-    let (text, parsed_ole2_biff8) = decode_container_and_charset(dialect, raw)?;
+    let (text, parsed_ole2_biff8, zip_member) = decode_container_and_charset(dialect, raw)?;
 
     let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
         .map_err(|e| delimited_refusal(source_id, dialect, e))?;
@@ -136,6 +146,7 @@ pub fn quarantine_bytes(
             duplicate_groups: Vec::new(),
             suppressed_cells_count: 0,
             parsed_ole2_biff8,
+            zip_member,
         });
     };
 
@@ -214,6 +225,7 @@ pub fn quarantine_bytes(
     let mut suppressed_cells_count: u64 = 0;
     let mut pii_tokens_for_scan: BTreeSet<String> = BTreeSet::new();
     let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
+    let mut numeric_raw_for_scan: Vec<String> = Vec::new();
     let mut direct_contact_pii_hits: u64 = 0;
 
     for (idx, record) in records.enumerate() {
@@ -305,6 +317,15 @@ pub fn quarantine_bytes(
                 &untrusted_cols,
                 &mut suppressed_cells_count,
             );
+            // Preserve changed numeric spellings until all dropped-column tokens are known.
+            // For example, 02025550101 must still match a dropped telephone with that spelling
+            // after its retained cell becomes integer 2025550101. Copies are bounded by input.
+            if !pii_cols.is_empty()
+                && let CellValue::Integer { value, .. } = &cell
+                && val != &value.to_string()
+            {
+                numeric_raw_for_scan.push(val.clone());
+            }
             typed_cells.insert(col.clone(), cell);
         }
 
@@ -347,19 +368,24 @@ pub fn quarantine_bytes(
             .chain(excluded_rows.iter())
         {
             for val in row.cells.values() {
-                if let CellValue::Text { value } = val {
-                    let hay = value.as_untrusted().to_ascii_lowercase();
-                    let hay_digits: String =
-                        hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-                    for tok in &pii_tokens_for_scan {
-                        if hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
-                            pii_tokens_detected += 1;
-                        }
+                // Numeric typing must not let a copied telephone number escape the residual
+                // check or subsequently appear in an aggregate emitted by the worker.
+                let hay = match val {
+                    CellValue::Text { value } => value.as_untrusted().to_ascii_lowercase(),
+                    CellValue::Integer { value, .. } => value.to_string(),
+                    CellValue::Absent { raw_token, .. } => raw_token.to_ascii_lowercase(),
+                    CellValue::Empty => continue,
+                };
+                let hay_digits: String =
+                    hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                for tok in &pii_tokens_for_scan {
+                    if hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
+                        pii_tokens_detected += 1;
                     }
                 }
             }
         }
-        for raw_hay in &malformed_pii_raw_lines {
+        for raw_hay in malformed_pii_raw_lines.iter().chain(numeric_raw_for_scan.iter()) {
             let hay_digits: String = raw_hay
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric())
@@ -413,6 +439,7 @@ pub fn quarantine_bytes(
         duplicate_groups,
         suppressed_cells_count,
         parsed_ole2_biff8,
+        zip_member,
     })
 }
 
@@ -442,7 +469,25 @@ pub fn check_no_suppression_margin_reconstruction(
 fn decode_container_and_charset(
     dialect: &DialectRow,
     raw: &[u8],
-) -> Result<(String, bool), IngestError> {
+) -> Result<(String, bool, Option<ZipMemberProvenance>), IngestError> {
+    if zip_container::looks_like_zip(raw) {
+        if dialect.container != "zip_or_text" {
+            return Err(IngestError::new(
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "unsupported_zip_container",
+                "ZIP bytes require a registered zip_or_text dialect; XLSX worksheet decoding is not yet available",
+                "fquarry data dialect list",
+            ));
+        }
+        let member = zip_container::extract_tabular_member(raw)?;
+        return Ok((
+            decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
+            false,
+            Some(member.provenance),
+        ));
+    }
     // VA DMM BIFF8 OLE2 container detection: accepts either an OLE2 binary container carrying
     // an embedded UTF-8/latin-1 tabular stream payload (after magic + BIFF8 framing) or raw TSV.
     if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
@@ -450,9 +495,10 @@ fn decode_container_and_charset(
         return Ok((
             decode_bytes_with_encoding(&dialect.encoding, &payload)?,
             true,
+            None,
         ));
     }
-    Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false))
+    Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false, None))
 }
 
 /// Extract embedded tabular records from an OLE2/BIFF8 container fixture (`E911–E914`).
