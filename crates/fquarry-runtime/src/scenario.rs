@@ -17,23 +17,30 @@ use fquarry_core::contract::authority::{
 };
 use fquarry_core::contract::obligation::{
     ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
-    ObligationAssessment, ObligationCaseId, ObligationEvidence, ObligationEvidenceFields,
-    ObligationKind, ObligationRequirement, ObligationScopeBinding, ResolvedObligations,
+    ObligationAssessment, ObligationCaseId, ObligationContext, ObligationEvidence,
+    ObligationEvidenceFields, ObligationKind, ObligationRequirement, ObligationScopeBinding,
+    ResolvedObligations,
 };
-use fquarry_core::ids::{ClaimId, EntityId, EvidenceCutId, UnitId, WitnessRef, WorldRef};
+use fquarry_core::ids::{
+    ClaimId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, UnitId,
+    WitnessRef, WorldRef,
+};
 use fquarry_core::time::{AggClock, AvailabilityBound};
 use fquarry_ledger::authorized_reservation::{
     AuthoritySnapshot, CONFIGURATION_READ, OBLIGATIONS_READ, ReservationActor,
 };
 use fquarry_ledger::cell::Cell;
+use fquarry_ledger::effect::{EffectIdentity, EffectPhase};
 use fquarry_ledger::journal::{JournalContext, JournalLimits};
-use fquarry_ledger::reservation::{ReservationConfig, ReservationScope, ResourceSpec};
+use fquarry_ledger::reservation::{
+    ReservationConfig, ReservationOperation, ReservationScope, ResourceAmounts, ResourceSpec,
+};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use serde::{Deserialize, Serialize};
 
-use crate::intake::{INPUT_BUDGET, RuntimeError};
+use crate::intake::{INPUT_BUDGET, INPUT_SCHEMA, IntakeRequest, RuntimeError};
 
 pub(crate) const SCENARIO_SCHEMA: &str = "fquarry.synthetic-scenario.v1";
 pub(crate) const PRINCIPAL: &str = "synthetic-owner";
@@ -95,6 +102,12 @@ pub struct ProvisionedScenario {
     pub configuration_digest: WireDigest,
     pub mandate: String,
     pub principal: String,
+    /// A synthetic example for the actual opening, never an operating recommendation.
+    /// The CLI renders it separately from the provisioning receipt.
+    #[serde(skip_serializing)]
+    pub next_request: Option<IntakeRequest>,
+    #[serde(skip_serializing)]
+    pub next_request_unavailable_reason: Option<&'static str>,
 }
 
 fn scenario_digest(input: &ScenarioInput) -> Result<WireDigest, RuntimeError> {
@@ -261,8 +274,9 @@ impl Scenario {
         self.input.evaluated_at
     }
 
-    fn provisioned(&self) -> ProvisionedScenario {
-        ProvisionedScenario {
+    fn provisioned(&self) -> Result<ProvisionedScenario, RuntimeError> {
+        let (next_request, next_request_unavailable_reason) = self.next_request()?;
+        Ok(ProvisionedScenario {
             schema: "fquarry.provisioned-scenario.v1".into(),
             synthetic: true,
             world: self.input.world.clone(),
@@ -271,7 +285,75 @@ impl Scenario {
             configuration_digest: self.config.digest().clone(),
             mandate: MANDATE.into(),
             principal: PRINCIPAL.into(),
+            next_request,
+            next_request_unavailable_reason,
+        })
+    }
+
+    fn next_request(&self) -> Result<(Option<IntakeRequest>, Option<&'static str>), RuntimeError> {
+        if self.input.mandate_revoked {
+            return Ok((None, Some("the provisioned modeled mandate is revoked")));
         }
+        let obligations = self.obligations.evaluate(&ObligationContext {
+            company: self.input.company.clone(),
+            world: self.input.world.clone(),
+            scope: self.authority.current.scope.clone(),
+            evidence_cut: self.input.evidence_cut.clone(),
+            at: self.input.evaluated_at,
+            interval: self.input.scope.interval,
+        })?;
+        if obligations.hold() != HoldState::Clear {
+            return Ok((
+                None,
+                Some("the provisioned modeled obligations do not admit a reservation"),
+            ));
+        }
+        // These are proposed example amounts, not clamped requests or inferred
+        // physical quantities. Preserve the published sample only for its exact
+        // named quanta; other definitions use at most one supplied quantum.
+        let amounts: ResourceAmounts = self
+            .input
+            .resources
+            .iter()
+            .map(|resource| {
+                let sample = match (
+                    resource.id.as_str(),
+                    resource.unit.as_str(),
+                    resource.quantum.as_str(),
+                ) {
+                    ("stock", "dry-short-ton", "one-dry-short-ton") => 60,
+                    ("slots", "minute", "one-loading-minute") => 45,
+                    ("headroom", "cubic-metre", "one-cubic-metre") => 8,
+                    _ => 1,
+                };
+                let available = resource.opening.value().min(resource.authority_ceiling.value());
+                (resource.id.clone(), ExactU128(available.min(sample)))
+            })
+            .collect();
+        if amounts.values().all(|value| value.value() == 0) {
+            return Ok((
+                None,
+                Some("no resource has both a positive opening and authority capacity"),
+            ));
+        }
+        Ok((
+            Some(IntakeRequest {
+                schema: INPUT_SCHEMA.into(),
+                synthetic: true,
+                world: self.input.world.clone(),
+                scenario_digest: self.digest.clone(),
+                identity: EffectIdentity {
+                    occurrence: OccurrenceId::new("reserve-1")?,
+                    effect: DomainEffectKey::new("shipment-1")?,
+                    transition: EffectTransitionKey::new("reserve-1")?,
+                    phase: EffectPhase::Reserved,
+                    predecessor: None,
+                },
+                at: self.input.evaluated_at,
+                operation: ReservationOperation::Reserve { amounts },
+            }),
+            None,
+        ))
     }
 }
 
@@ -390,6 +472,7 @@ pub fn provision_synthetic(root: &Path, bytes: &[u8]) -> Result<ProvisionedScena
     validate_root(root)?;
     let (input, _): (ScenarioInput, _) = from_strict_json(bytes, INPUT_BUDGET)?;
     let scenario = Scenario::from_input(input)?;
+    let provisioned = scenario.provisioned()?;
     let disk = ScenarioDisk {
         schema: "fquarry.synthetic-scenario-root.v1".into(),
         digest: scenario.digest.clone(),
@@ -436,5 +519,5 @@ pub fn provision_synthetic(root: &Path, bytes: &[u8]) -> Result<ProvisionedScena
             .and_then(|dir| dir.sync_all())
             .map_err(|_| RuntimeError::io("sync scenario parent"))?;
     }
-    Ok(scenario.provisioned())
+    Ok(provisioned)
 }

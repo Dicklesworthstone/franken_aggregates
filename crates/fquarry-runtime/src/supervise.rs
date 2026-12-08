@@ -2031,7 +2031,7 @@ pub fn execute_supervised_intake(
         SupervisionOutcome::Completed { witness, .. } => {
             // Worker completed cleanly; now enter the ledger publication path.
             let mut committed = if withhold_ack {
-                match intake::execute_and_deliver(root, request, |_| {
+                match intake::execute_and_deliver_with_control(root, request, control, |_| {
                     Err(std::io::Error::new(
                         std::io::ErrorKind::BrokenPipe,
                         "post-publication acknowledgement withheld",

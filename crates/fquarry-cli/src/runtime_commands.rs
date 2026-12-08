@@ -184,12 +184,10 @@ pub(crate) fn execute(
         envelope.world = scenario.world.wire_world();
         envelope.synthetic = scenario.synthetic;
         envelope.status = Status::Prepared;
-        let mut request = intake::request_example(&scenario.scenario_digest);
-        request["world"] = json!(scenario.world);
-        request["at"] = json!(scenario.evaluated_at);
         envelope.data = Some(json!({
             "schema":"fquarry.intake-setup.v1", "scenario":scenario,
-            "next_request":request,
+            "next_request":scenario.next_request,
+            "next_request_unavailable_reason":scenario.next_request_unavailable_reason,
             "independent_verification":false, "gate_status":"Pending",
         }));
         return Ok(envelope);
@@ -234,12 +232,17 @@ pub(crate) fn execute(
                 return execute_supervised(command, cell, &request, control);
             }
             let result = if command.flags.contains("withhold-ack") {
-                intake::execute_and_deliver(Path::new(cell), &request, |_| {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::BrokenPipe,
-                        "post-publication acknowledgement withheld",
-                    ))
-                })
+                intake::execute_and_deliver_with_control(
+                    Path::new(cell),
+                    &request,
+                    control,
+                    |_| {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::BrokenPipe,
+                            "post-publication acknowledgement withheld",
+                        ))
+                    },
+                )
             } else {
                 intake::execute_with_control(Path::new(cell), &request, control)
             };
@@ -402,7 +405,8 @@ pub fn input_contracts() -> Value {
             "scope":"submit and recover only; cooperative host deadline, not a modeled-time advance or an OS I/O watchdog",
             "expiry":"verified absent requests abort before publication; recorded retries retain their original receipt; unresolved recovery remains unknown"},
         "recovery":"resolve an interrupted publication under owner authorization with the original occurrence; no new effect is admitted",
-        "binding":"copy the scenario_digest from setup; setup also returns a bound next_request",
+        "binding":"setup returns next_request bound to the actual scenario, time and resource axes; it is null with next_request_unavailable_reason when the opening, authority or modeled obligations cannot admit a positive example",
+        "example_policy":"a synthetic resource example, not an operating recommendation; every axis is explicit and each proposed amount respects its opening and authority ceiling; other requests still receive ordinary admission checks",
         "authority":"grants, openings and modeled obligations are fixed by separate owner setup; requests cannot replace them",
         "scope":"synthetic Sim only; no external action or milestone admission",
     })

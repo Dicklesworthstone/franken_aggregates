@@ -35,6 +35,10 @@ impl Fixture {
         // Discover the complete setup through the shipped documentation surface.
         let docs = invoke(&["robot-docs", "schemas", "--json"]);
         let scenario = &docs.data.unwrap()["synthetic_intake"]["scenario_example"];
+        Self::from_scenario(scenario)
+    }
+
+    fn from_scenario(scenario: &Value) -> Self {
         let directory = tempdir().unwrap();
         let root = directory.path().join("company");
         let input = directory.path().join("scenario.json");
@@ -51,7 +55,10 @@ impl Fixture {
         assert_eq!(setup.status, Status::Prepared);
         assert!(setup.synthetic);
         assert!(setup.effect.is_none());
-        let request = setup.data.unwrap()["next_request"].clone();
+        let data = setup.data.unwrap();
+        assert!(data["next_request_unavailable_reason"].is_null());
+        let request = data["next_request"].clone();
+        assert!(!request.is_null());
         Self {
             directory,
             root,
@@ -290,6 +297,59 @@ fn zero_deadline_aborts_absence_but_preserves_original_retry_and_conflict() {
 }
 
 #[test]
+fn withheld_acknowledgement_honors_zero_deadline_and_retry_identity() {
+    let fixture = Fixture::new();
+    let submit = |request: &Value| {
+        let path = fixture.input(request);
+        invoke(&[
+            "intake",
+            "--cell",
+            fixture.root.to_str().unwrap(),
+            "--input",
+            path.to_str().unwrap(),
+            "--timeout-ms",
+            "0",
+            "--withhold-ack",
+            "--json",
+        ])
+    };
+    let aborted = submit(&fixture.request);
+    assert_eq!(aborted.exit.as_u8(), 5, "{aborted:?}");
+    assert_eq!(aborted.refusal.as_ref().unwrap().code, "FQUARRY-REF-532");
+    assert!(aborted.effect.is_none());
+    let absent = fixture.status("reserve-1");
+    assert_eq!(absent.data.as_ref().unwrap()["status"], "AbsentAtHead");
+    assert!(absent.data.as_ref().unwrap()["head"].is_null());
+    balance(&absent, "100", "0", "100");
+
+    let original = fixture.submit(&fixture.request);
+    assert_eq!(original.exit.as_u8(), 0, "{original:?}");
+    let lost = submit(&fixture.request);
+    assert_eq!(lost.exit.as_u8(), 9, "{lost:?}");
+    assert_eq!(lost.refusal.as_ref().unwrap().code, "FQUARRY-REF-310");
+    let resolved = fixture.status("reserve-1");
+    assert_eq!(
+        resolved.data.as_ref().unwrap()["head"],
+        original.data.as_ref().unwrap()["head"]
+    );
+    assert_eq!(
+        resolved.data.as_ref().unwrap()["receipt"],
+        original.data.as_ref().unwrap()["receipt"]
+    );
+    balance(&resolved, "100", "60", "40");
+
+    let mut changed = fixture.request.clone();
+    changed["operation"]["Reserve"]["amounts"]["stock"] = json!("61");
+    let conflict = submit(&changed);
+    assert_eq!(conflict.exit.as_u8(), 6, "{conflict:?}");
+    assert_eq!(conflict.refusal.as_ref().unwrap().code, "FQUARRY-REF-306");
+    assert_eq!(
+        fixture.status("reserve-1").data.as_ref().unwrap()["head"],
+        original.data.as_ref().unwrap()["head"]
+    );
+}
+
+#[test]
 fn changed_payload_conflicts_and_new_occurrence_cannot_repeat_the_business_effect() {
     let fixture = Fixture::new();
     let first = fixture.submit(&fixture.request);
@@ -510,6 +570,114 @@ fn invalid_or_foreign_requests_leave_the_original_head_untouched() {
         let status = fixture.status("reserve-1");
         assert_eq!(status.data.as_ref().unwrap()["status"], "AbsentAtHead");
         assert!(status.data.as_ref().unwrap()["head"].is_null());
+    }
+}
+
+#[test]
+fn custom_scenario_request_uses_actual_axes_quanta_time_and_capacity() {
+    let docs = invoke(&["robot-docs", "schemas", "--json"]);
+    let mut scenario = docs.data.unwrap()["synthetic_intake"]["scenario_example"].clone();
+    scenario["world"] = json!({"Sim":["custom-run","custom-world"]});
+    scenario["evaluated_at"] = json!("200");
+    scenario["resources"] = json!([
+        {"id":"stock","unit":"dry-short-ton","quantum":"one-dry-short-ton",
+            "opening":"5","authority_ceiling":"2"},
+        {"id":"slots","unit":"minute","quantum":"half-loading-minute",
+            "opening":"8","authority_ceiling":"3"},
+        {"id":"sand","unit":"dry-short-ton","quantum":"one-dry-short-ton",
+            "opening":"4","authority_ceiling":"2"},
+        {"id":"headroom","unit":"cubic-metre","quantum":"one-cubic-metre",
+            "opening":"3","authority_ceiling":"12"},
+        {"id":"water","unit":"litre","quantum":"one-litre",
+            "opening":"0","authority_ceiling":"0"}
+    ]);
+    let fixture = Fixture::from_scenario(&scenario);
+    assert_eq!(fixture.request["world"], scenario["world"]);
+    assert_eq!(fixture.request["at"], "200");
+    assert_eq!(
+        fixture.request["operation"]["Reserve"]["amounts"],
+        json!({"stock":"2","slots":"1","sand":"1","headroom":"3","water":"0"})
+    );
+    let absent = fixture.status("reserve-1");
+    assert_eq!(absent.exit.as_u8(), 0, "{absent:?}");
+    assert!(absent.data.as_ref().unwrap()["head"].is_null());
+
+    let result = fixture.submit(&fixture.request);
+    assert_eq!(result.exit.as_u8(), 0, "{result:?}");
+    assert_eq!(result.status, Status::CommittedSim);
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["at"], "200");
+    assert_eq!(data["world"], scenario["world"]);
+    // Hand-derived balances: each free quantity is opening minus the proposal.
+    for (axis, opening, reserved, free) in [
+        ("stock", "5", "2", "3"),
+        ("slots", "8", "1", "7"),
+        ("sand", "4", "1", "3"),
+        ("headroom", "3", "3", "0"),
+        ("water", "0", "0", "0"),
+    ] {
+        assert_eq!(data["balances"][axis]["physical"], opening);
+        assert_eq!(data["balances"][axis]["reserved"], reserved);
+        assert_eq!(data["balances"][axis]["free"], free);
+    }
+    assert_eq!(data["balances"]["slots"]["quantum"], "half-loading-minute");
+    let retry = fixture.submit(&fixture.request);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["head"], data["head"]);
+    assert_eq!(retry.data.as_ref().unwrap()["appended_frames"], "0");
+}
+
+#[test]
+fn initialization_reports_when_no_admissible_example_exists_without_an_effect() {
+    let docs = invoke(&["robot-docs", "schemas", "--json"]);
+    let example = docs.data.unwrap()["synthetic_intake"]["scenario_example"].clone();
+    let directory = tempdir().unwrap();
+    for case in ["empty", "no-authority", "held", "revoked", "unknown-coverage"] {
+        let mut scenario = example.clone();
+        match case {
+            "empty" | "no-authority" => {
+                let field = if case == "empty" {
+                    "opening"
+                } else {
+                    "authority_ceiling"
+                };
+                for resource in scenario["resources"].as_array_mut().unwrap() {
+                    resource[field] = json!("0");
+                }
+            }
+            "held" => scenario["permit_enforcement"] = json!("ActiveHold"),
+            "revoked" => scenario["mandate_revoked"] = json!(true),
+            "unknown-coverage" => scenario["permit_coverage"] = json!("Unknown"),
+            _ => unreachable!(),
+        }
+        let input = directory.path().join(format!("{case}.json"));
+        fs::write(&input, serde_json::to_vec(&scenario).unwrap()).unwrap();
+        let root = directory.path().join(case);
+        let setup = invoke(&[
+            "intake",
+            "--cell",
+            root.to_str().unwrap(),
+            "--initialize",
+            input.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(setup.exit.as_u8(), 0, "{case}: {setup:?}");
+        assert_eq!(setup.status, Status::Prepared);
+        assert!(setup.effect.is_none());
+        let data = setup.data.as_ref().unwrap();
+        assert!(data["next_request"].is_null(), "{case}: {data:?}");
+        assert!(
+            data["next_request_unavailable_reason"]
+                .as_str()
+                .is_some_and(|why| !why.is_empty())
+        );
+        assert!(data["scenario"].get("next_request").is_none());
+        let head: Value =
+            serde_json::from_slice(&fs::read(root.join("cell/HEAD")).unwrap()).unwrap();
+        assert!(
+            head["tip"].is_null(),
+            "setup must not consume an occurrence or resource"
+        );
     }
 }
 

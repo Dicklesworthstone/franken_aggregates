@@ -377,7 +377,22 @@ pub fn execute_and_deliver<F>(
 where
     F: FnOnce(&RuntimeOutput) -> io::Result<()>,
 {
-    let output = execute(root, request)?;
+    execute_and_deliver_with_control(root, request, ExecutionControl::default(), deliver)
+}
+
+/// Honor the caller's host budget before delivery. An expired or cancelled
+/// request must still resolve an existing receipt before invoking the callback;
+/// proved absence aborts without delivery or publication.
+pub fn execute_and_deliver_with_control<F>(
+    root: &Path,
+    request: &IntakeRequest,
+    control: ExecutionControl,
+    deliver: F,
+) -> Result<RuntimeOutput, RuntimeError>
+where
+    F: FnOnce(&RuntimeOutput) -> io::Result<()>,
+{
+    let output = execute_with_control(root, request, control)?;
     deliver(&output).map_err(|_| {
         RuntimeError::unknown(
             "durable result acknowledgement failed; query the original occurrence",

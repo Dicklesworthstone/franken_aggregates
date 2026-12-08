@@ -9,8 +9,8 @@ use fquarry_core::ids::OccurrenceId;
 use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{
     ExecutionControl, IntakeRequest, decode_request, execute, execute_and_deliver,
-    execute_with_control, provision_synthetic, recover, recover_with_control, request_example,
-    scenario_example, status,
+    execute_and_deliver_with_control, execute_with_control, provision_synthetic, recover,
+    recover_with_control, request_example, scenario_example, status,
 };
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -205,6 +205,44 @@ fn response_loss_recovers_original_receipt_and_retries_never_debit_twice() {
         status(&root, &alias.identity.occurrence).unwrap().data["receipt"],
         recovered.data["receipt"]
     );
+}
+
+#[test]
+fn controlled_delivery_preserves_cancellation_deadlines_and_recorded_receipts() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("scenario");
+    let request = provision(&root, scenario_example());
+    let cancelled = ExecutionControl::default();
+    cancelled.cancel();
+    for control in [ExecutionControl::new(Duration::ZERO), cancelled] {
+        let error = execute_and_deliver_with_control(&root, &request, control, |_| {
+            panic!("a proved pre-publication abort must not deliver a result")
+        })
+        .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+        let absent = status(&root, &request.identity.occurrence).unwrap();
+        assert_eq!(absent.data["status"], "AbsentAtHead");
+        assert_eq!(absent.data["head"], Value::Null);
+        balance(&absent.data, "stock", "100", "0", "100");
+    }
+
+    let committed = execute(&root, &request).unwrap();
+    let error = execute_and_deliver_with_control(
+        &root,
+        &request,
+        ExecutionControl::new(Duration::ZERO),
+        |retry| {
+            assert_eq!(retry.data["append_kind"], "ExactRetry");
+            assert_eq!(retry.data["appended_frames"], "0");
+            assert_eq!(retry.data["receipt"], committed.data["receipt"]);
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "response lost"))
+        },
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-310", 9));
+    let after = status(&root, &request.identity.occurrence).unwrap();
+    assert_eq!(after.data["head"], committed.data["head"]);
+    assert_eq!(after.data["balances"], committed.data["balances"]);
 }
 
 #[test]

@@ -33,6 +33,19 @@ The receipt exposes that digest, the resource configuration digest, full world, 
 instant, modeled mandate and modeled principal. Requests cannot submit openings, grants,
 current hold state, authority ceilings or arbitrary authority snapshots.
 
+Provisioning also derives an optional synthetic `next_request` from the actual resource definitions,
+world, digest and evaluation instant. Every axis is explicit, including zero-capacity axes. The
+documented stock, loading-minute and headroom quanta propose at most 60/45/8; other definitions
+propose at most one quantum. Each proposal is bounded by both its supplied opening and authority
+ceiling. This is a resource example, not a feasible dispatch recommendation or a measured quantity.
+The runtime does not alter submitted requests to make them fit.
+
+If every axis lacks positive capacity, the mandate is revoked, or the existing obligation evaluator
+withholds admission, `next_request` is absent with `next_request_unavailable_reason`. Initialization
+still succeeds without a business effect. The CLI renders these two fields alongside the serialized
+provisioning receipt, whose schema and fields remain unchanged. The proposal receives all ordinary
+admission and retry checks when the user submits it.
+
 **Trust boundary:** this is an isolated, owner-provisioned synthetic simulation. The owner must
 keep the root and its ancestors under trusted OS custody. Hashes bind content and detect
 mismatch; they do not authenticate a human, a tenant, a real permit, an external source or
@@ -92,6 +105,12 @@ candidate objects may remain, but the committed head is unchanged.
 A cancelled retry first resolves its original request under current receipt authority. A stored
 result wins over cancellation, changed bytes remain a conflict, and a clean abort requires verified
 absence. An unresolved publication stays unknown instead of being reported as cancelled.
+
+`execute_and_deliver_with_control` preserves that same host budget across the response boundary.
+The CLI's `--withhold-ack` path uses the selected `--timeout-ms`; it cannot replace a zero deadline
+with the default budget. Proven pre-publication failure invokes no delivery callback. A recorded
+retry remains deliverable after its deadline, and a failed delivery still returns 310/9 without
+another resource debit.
 
 Deadlines are cooperative. Synchronous filesystem reads, syncs or lock acquisition cannot be
 preempted by this candidate; a blocked OS operation may outlive the timeout. No host deadline
