@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
+use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
@@ -117,13 +118,14 @@ pub fn quarantine_bytes(
 ) -> Result<QuarantineOutcome, IngestError> {
     let (text, parsed_ole2_biff8) = decode_container_and_charset(dialect, raw)?;
 
-    let delim = dialect.delimiter.chars().next().unwrap_or(',');
-    let mut lines = text
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter(|l| !l.is_empty());
+    let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
+        .map_err(|e| delimited_refusal(source_id, dialect, e))?;
 
-    let Some(header_line) = lines.next() else {
+    let Some(header) = records
+        .next()
+        .transpose()
+        .map_err(|e| delimited_refusal(source_id, dialect, e))?
+    else {
         let report = finalize_report(source_id, &dialect.dialect_id, 0, 0, 0, 0, 0, 0, 0, 0)?;
         return Ok(QuarantineOutcome {
             report,
@@ -137,10 +139,29 @@ pub fn quarantine_bytes(
         });
     };
 
-    let raw_headers: Vec<String> = split_delimited_line(header_line, delim)
-        .into_iter()
+    let raw_headers: Vec<String> = header.fields.into_iter()
         .map(|h| h.trim().to_owned())
         .collect();
+
+    let header_reason = if raw_headers.iter().any(String::is_empty) {
+        Some("empty_delimited_header")
+    } else if raw_headers.iter().map(|h| h.to_ascii_uppercase()).collect::<BTreeSet<_>>().len()
+        != raw_headers.len()
+    {
+        Some("duplicate_delimited_header")
+    } else {
+        None
+    };
+    if let Some(reason) = header_reason {
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            reason,
+            format!("header on source line {} must contain nonempty, unique column identities", header.start_line),
+            format!("fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report", dialect.dialect_id),
+        ));
+    }
 
     // Check header divergence against companion definition file (E725: allowed on MSHA!).
     if let Some(def_headers) = &opts.definition_headers
@@ -195,10 +216,12 @@ pub fn quarantine_bytes(
     let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
     let mut direct_contact_pii_hits: u64 = 0;
 
-    for (idx, line) in lines.enumerate() {
+    for (idx, record) in records.enumerate() {
+        let record = record.map_err(|e| delimited_refusal(source_id, dialect, e))?;
         rows_in += 1;
         let row_num = (idx as u64) + 1;
-        let fields = split_delimited_line(line, delim);
+        let line = record.raw;
+        let fields = record.fields;
 
         // Wrong column count: quarantine (never drop). On PII-bearing dialects, NEVER copy
         // unstripped raw lines into `_raw_line`: emit a redacted structural digest marker and
@@ -497,27 +520,18 @@ fn decode_bytes_with_encoding(encoding: &str, raw: &[u8]) -> Result<String, Inge
     }
 }
 
-fn split_delimited_line(line: &str, delim: char) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            if in_quotes && chars.peek() == Some(&'"') {
-                current.push('"');
-                chars.next();
-            } else {
-                in_quotes = !in_quotes;
-            }
-        } else if c == delim && !in_quotes {
-            fields.push(std::mem::take(&mut current));
-        } else {
-            current.push(c);
-        }
-    }
-    fields.push(current);
-    fields
+fn delimited_refusal(source_id: &str, dialect: &DialectRow, error: DelimitedError) -> IngestError {
+    IngestError::new(
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        error.kind.reason(),
+        error.to_string(),
+        format!(
+            "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
+            dialect.dialect_id
+        ),
+    )
 }
 
 /// Structural subtotal & county-margin classifier (`ADR-DATA-05`).

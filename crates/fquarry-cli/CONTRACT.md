@@ -210,6 +210,24 @@ This distinction does not turn locally supplied trust roots into independent gat
 receipts. All forecast results retain `PublicMonitorLaneOnly` and no operating
 skill claim.
 
+## Delimited data quarantine (BD-019.03)
+
+`data quarantine` uses the bounded `fquarry-wire::corpus::delimited` syntax codec also
+used by the isolated ingest closure. Quoted delimiters, doubled quotes and embedded
+newlines belong to one logical record; CRLF/LF/CR record endings and an initial UTF-8
+BOM are recognized. Blank data records are counted and processed, and malformed quote
+framing or empty/duplicate header identities refuse FQUARRY-REF-261 (exit 8) before a
+successful report can be emitted. Header identity follows the existing trimmed,
+ASCII-case-insensitive lookup policy. Malformed-width PII checks examine the complete
+logical record. Diagnostics contain source positions, never source field contents.
+
+Source policy, column stripping, suppression, structural subtotal classification and
+report construction remain in the consumer; the shared codec performs no fetching,
+container extraction or normalization. The existing 512 KiB local input limit remains
+in force. Accepted production totals use checked integer addition and refuse
+FQUARRY-REF-261 on overflow. Synthetic parser regressions do not qualify a live source
+capture or close the real-workbook ingestion gap.
+
 ## Registry and argv
 
 `registries/verbs.toml` supplies typed command metadata. `Registry::embedded()` validates it

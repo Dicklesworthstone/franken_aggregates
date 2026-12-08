@@ -4,6 +4,8 @@
 //!
 //! Boundary: pure wire DTOs depending solely on `std`, `serde`, `serde_json`, and `blake3`.
 
+pub mod delimited;
+
 use serde::{Deserialize, Serialize};
 
 use crate::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
