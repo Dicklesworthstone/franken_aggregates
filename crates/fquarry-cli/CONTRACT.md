@@ -20,6 +20,42 @@ establish independent verification, complete opportunity coverage, real-world tr
 authority to perform an action. Reservation replay additionally checks the selected reducer's
 domain laws against its explicitly supplied opening configuration.
 
+## Cell-aware entry points (BD-024.03)
+
+**DESIGN — plan §34.7:** `triage`, `next`, `capabilities` and `doctor` accept optional
+`--cell /absolute/root`. Bare `fquarry --cell /absolute/root --json` uses the same triage path.
+Without that option, the existing build/registry orientation remains unchanged. With it, the
+routes inspect an existing owner-provisioned synthetic Sim cell under current receipt authority;
+they never initialize, admit an effect or repair storage.
+
+The reply includes the actual scoped head and cut, resource units and quanta, exact physical/free/
+reserved quantities, authority ceilings and remaining exposure, modeled obligation holds/issues,
+and recorded/open effect counts. Outstanding effects retain their original receipt identities.
+At most 32 outstanding rows are displayed in stable order, with full and omitted counts explicit.
+Aliases increase recorded-occurrence counts without creating another business effect. An empty
+verified cell has zero recorded/open counts and its real opening balances, with no invented head.
+
+`next` selects one read of an outstanding effect's original receipt, or the latest recorded receipt
+when none remain. An empty cell offers the intake contract, or obligation refusal documentation when
+modeled evidence blocks new admission. These are inspection directions, not authorization for a new
+business effect. The same action is carried in `data.action` and checked `next_actions`.
+The candidate is validated before either projection is populated. If its original opaque identity
+or cell path cannot pass the action policy, both actions are withheld with `available: false` and
+an explicit reason; identities and paths are never rewritten to manufacture a permitted command.
+
+An unresolved publication returns a degraded read (`FQUARRY-REF-238`, exit 4), with head, quantities
+and counts unavailable. When a bounded, valid-format recovery marker supplies an original occurrence,
+the sole action is `intake --cell <same-root> --recover --occurrence=<original-id> --json`; its marker
+binding is explicitly provisional and the recovery route must validate it. A missing/malformed
+original identity gives `available: false`, a reason and no executable replacement action.
+
+Current denied receipt scope returns opaque 307/7 without mandate, resource, head or recovery-identity
+disclosure. A modeled obligation hold remains inspectable and produces a degraded view with a scoped
+receipt read where available. `doctor` remains degraded while independent runtime/source/milestone
+evidence is unavailable; local journal integrity never becomes a gate pass or external freshness claim.
+Direct `cell_orientation_*` executable controls exercise discovery, original-identity recovery,
+held/revoked state, missing-path non-creation and read-only control-file invariance.
+
 ## Synthetic runtime intake (BD-010)
 
 `intake --cell /absolute/new-root --initialize scenario.json` creates an explicitly synthetic

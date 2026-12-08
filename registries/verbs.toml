@@ -53,19 +53,19 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.03"
 proof = "GATE-SURF-01"
-summary = "List admitted commands and their current handler availability."
+summary = "List command availability and optional scoped cell resources and authority."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = []
+options = [{ name = "cell", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["capabilities", "--cell", "/path/to/synthetic-cell", "--json"]]
 
 [[verbs]]
 id = "claim.absence"
@@ -347,19 +347,19 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.03"
 proof = "GATE-SURF-01"
-summary = "Inspect the embedded registry and local build metadata without changing state."
+summary = "Inspect local build metadata and an optional existing cell without changing state."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = []
+options = [{ name = "cell", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["doctor", "--cell", "/path/to/synthetic-cell", "--json"]]
 
 [[verbs]]
 id = "forecast.audit"
@@ -641,19 +641,19 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.03"
 proof = "GATE-SURF-01"
-summary = "Return a scoped next read or an explicit unavailable result."
+summary = "Return a scoped next action or an explicit unavailable result."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = []
+options = [{ name = "cell", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["next", "--cell", "/path/to/synthetic-cell", "--json"]]
 
 [[verbs]]
 id = "policy.rider-status"
@@ -791,19 +791,19 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-07/BD-024.03"
 proof = "GATE-SURF-01"
-summary = "Report the available local command surface and incomplete integrations."
+summary = "Orient an agent to the current build and optional existing cell state."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = []
+options = [{ name = "cell", value_name = "DIR", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["triage", "--cell", "/path/to/synthetic-cell", "--json"]]
 
 [[verbs]]
 id = "unit.explain"

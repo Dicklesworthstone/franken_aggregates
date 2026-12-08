@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,8 +17,10 @@ use std::time::{Duration, Instant};
 use asupersync::Cx;
 use asupersync::runtime::RuntimeBuilder;
 use asupersync::types::CancelKind;
-use fquarry_core::contract::authority::{AuthorityError, ReceiptQuery, authorize_receipt};
-use fquarry_core::contract::obligation::ObligationError;
+use fquarry_core::contract::authority::{
+    AuthorityError, HoldState, ReceiptQuery, UsageAccount, authorize_receipt,
+};
+use fquarry_core::contract::obligation::{ObligationContext, ObligationError};
 use fquarry_core::ids::{IdError, OccurrenceId, WorldRef};
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
@@ -68,6 +70,18 @@ pub struct RuntimeOutput {
     pub occurrence: OccurrenceId,
     pub committed: bool,
     pub disposition: Option<FrameDisposition>,
+}
+
+/// Scoped orientation over an existing cell, never an admission or repair.
+#[derive(Clone, Debug)]
+pub struct CellOverview {
+    pub data: Value,
+    pub world: WorldRef,
+    pub mandate: String,
+    pub principal: String,
+    pub next_occurrence: Option<OccurrenceId>,
+    pub recovery_required: bool,
+    pub obligation_hold: HoldState,
 }
 
 /// Cancellation is shared with the supervising caller. Deadlines are host time
@@ -498,6 +512,21 @@ fn check_receipt_access(
     occurrence: &OccurrenceId,
     journal: &VerifiedJournal,
 ) -> Result<(), CellError> {
+    check_receipt_scope(root, scenario, occurrence)?;
+    replay_authorized_reservations(
+        &scenario.config,
+        journal,
+        ReservationLimits::default(),
+        INPUT_BUDGET,
+    )?;
+    Ok(())
+}
+
+fn check_receipt_scope(
+    root: &Path,
+    scenario: &Scenario,
+    occurrence: &OccurrenceId,
+) -> Result<(), CellError> {
     let current = scenario::load(root).map_err(|_| AuthorityError::ScopeUnavailable)?;
     if current.digest != scenario.digest {
         return Err(AuthorityError::ScopeUnavailable.into());
@@ -521,13 +550,148 @@ fn check_receipt_access(
         &query,
         &current.authority.current,
     )?;
-    replay_authorized_reservations(
-        &scenario.config,
-        journal,
-        ReservationLimits::default(),
-        INPUT_BUDGET,
-    )?;
     Ok(())
+}
+
+/// Discover outstanding effects and their original receipts without requiring
+/// the caller to already know an occurrence. Current receipt authority is checked
+/// before cell existence or recovery controls are inspected, and again under the
+/// reader lock. The internal read subject is never stored or reported as a receipt.
+pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
+    let scenario = scenario::load(root)?;
+    let read_subject = OccurrenceId::new("synthetic-cell-overview-read")?;
+    let authorize = || -> Result<(), CellError> {
+        check_receipt_scope(root, &scenario, &read_subject)
+            .map_err(|_| AuthorityError::ScopeUnavailable.into())
+    };
+    authorize().map_err(RuntimeError::from)?;
+    let cell = Cell::open_for_recovery(
+        root.join("cell"),
+        scenario.config.context().clone(),
+        JournalLimits::default(),
+    )?;
+    let snapshot = RefCell::new(None);
+    let recovery_required = match cell.status_guarded(&read_subject, |journal| {
+        authorize()?;
+        let state = replay_authorized_reservations(
+            &scenario.config,
+            journal,
+            ReservationLimits::default(),
+            INPUT_BUDGET,
+        )?;
+        snapshot.replace(Some((journal.clone(), state)));
+        Ok(())
+    }) {
+        Ok(_) => false,
+        Err(CellError::OutcomeUnknown { .. }) => true,
+        Err(error) => return Err(error.into()),
+    };
+    // A pending publication supplies no verified head. Recheck current scope
+    // before disclosing even its provisional recovery identity.
+    authorize().map_err(RuntimeError::from)?;
+    let obligations = scenario.obligations.evaluate(&ObligationContext {
+        company: scenario.authority.current.company.clone(),
+        world: scenario.world().clone(),
+        scope: scenario.authority.current.scope.clone(),
+        evidence_cut: scenario.config.context().cut().clone(),
+        at: scenario.evaluated_at(),
+        interval: scenario.config.scope().interval,
+    })?;
+    let issues: Vec<_> = obligations.issues().iter().map(|issue| json!({
+        "case":issue.case, "reason":format!("{:?}", issue.reason),
+    })).collect();
+    let grant = scenario.authority.path[0].fields();
+    let terms = grant.terms.fields();
+    let mut data = json!({
+        "schema":"fquarry.cell-overview.v1", "synthetic":true,
+        "world":scenario.world(), "scenario_digest":scenario.digest,
+        "configuration_digest":scenario.config.digest(),
+        "cut":scenario.config.context().cut(), "at":scenario.evaluated_at(),
+        "read_state":if recovery_required {"RecoveryRequired"} else {"VerifiedAtHead"},
+        "committed_head":null, "balances":null, "pending_effects":null,
+        "recorded_occurrences":null, "recorded_effects":null,
+        "pending_effect_count":null, "omitted_pending_effects":null,
+        "authority_scope":scenario.authority.current.scope,
+        "authority_validity":terms.validity, "authority_permissions":terms.permissions,
+        "modeled_obligations":{"hold":obligations.hold(), "issues":issues,
+            "evidence_digest":scenario.obligations.digest()},
+        "source_authentication":"StipulatedSynthetic",
+        "observation_freshness":"NotAnExternalObservation",
+        "gate_status":"Pending", "independent_verification":false,
+        "recovery_occurrence":null, "recovery_identity_binding":null,
+    });
+    let mut next_occurrence = None;
+    if recovery_required {
+        next_occurrence = pending_recovery_occurrence(root);
+        data["recovery_occurrence"] = json!(next_occurrence);
+        data["recovery_identity_binding"] = json!("ControlMarkerRequiresRecoveryValidation");
+    } else {
+        let (journal, state) = snapshot.into_inner()
+            .ok_or_else(|| RuntimeError::integrity("cell overview snapshot is missing"))?;
+        let usage = state.exposure().get(&UsageAccount::Mandate(grant.id.clone()));
+        let mut balances = BTreeMap::new();
+        for (id, resource) in scenario.config.resources() {
+            let balance = state.resources().balance(id)
+                .ok_or_else(|| RuntimeError::integrity("resource projection is missing"))?;
+            let axis = fquarry_core::contract::authority::LimitId::new(id)?;
+            let ceiling = terms.limits.get(&axis)
+                .ok_or_else(|| RuntimeError::integrity("authority ceiling is missing"))?.value();
+            let used = usage.and_then(|usage| usage.get(&axis)).map_or(0, |used| used.value());
+            let remaining = ceiling.checked_sub(used)
+                .ok_or_else(|| RuntimeError::integrity("authority usage exceeds its ceiling"))?;
+            balances.insert(id, json!({
+                "unit":resource.unit(), "quantum":resource.quantum(),
+                "physical":ExactU128(balance.physical), "reserved":ExactU128(balance.reserved),
+                "free":ExactU128(balance.free), "authority_ceiling":ExactU128(ceiling),
+                "authority_used":ExactU128(used), "authority_remaining":ExactU128(remaining),
+            }));
+        }
+        let mut effects = BTreeMap::new();
+        for entry in journal.entries() {
+            if entry.result().disposition.has_effect() {
+                let identity = entry.request().identity();
+                effects.entry(&identity.effect).or_insert(&identity.occurrence);
+            }
+        }
+        // Bound the orientation reply independently of journal size. All counts
+        // cover the verified prefix; omitted rows are explicit, never hidden loss.
+        const MAX_PENDING_EFFECTS: usize = 32;
+        let mut pending = Vec::new();
+        let mut pending_count = 0usize;
+        for (effect, occurrence) in &effects {
+            let effect_state = state.resources().effect_state(effect)
+                .ok_or_else(|| RuntimeError::integrity("effect projection is missing"))?;
+            if effect_state.remaining.values().all(|amount| amount.value() == 0) {
+                continue;
+            }
+            pending_count += 1;
+            if pending.len() < MAX_PENDING_EFFECTS {
+                pending.push(json!({
+                    "effect":effect, "occurrence":occurrence,
+                    "reservation_transition":effect_state.reservation_transition,
+                    "remaining":effect_state.remaining,
+                }));
+                next_occurrence.get_or_insert_with(|| (**occurrence).clone());
+            }
+        }
+        if next_occurrence.is_none() {
+            next_occurrence = journal.entries().last()
+                .map(|entry| entry.request().identity().occurrence.clone());
+        }
+        data["committed_head"] = json!(journal.tip().map(|tip| json!({
+            "digest":tip.digest(), "sequence":ExactU128(u128::from(tip.sequence())),
+        })));
+        data["balances"] = json!(balances);
+        data["recorded_occurrences"] = json!(ExactU128(journal.entries().len() as u128));
+        data["recorded_effects"] = json!(ExactU128(effects.len() as u128));
+        data["pending_effect_count"] = json!(ExactU128(pending_count as u128));
+        data["omitted_pending_effects"] = json!(ExactU128((pending_count - pending.len()) as u128));
+        data["pending_effects"] = json!(pending);
+    }
+    Ok(CellOverview {
+        data, world: scenario.world().clone(), mandate: MANDATE.into(), principal: PRINCIPAL.into(),
+        next_occurrence, recovery_required, obligation_hold: obligations.hold(),
+    })
 }
 
 /// A scoped read of an existing root. It creates no files, claims no writer and
@@ -648,7 +812,14 @@ pub fn pending_recovery_occurrence(root: &Path) -> Option<OccurrenceId> {
     }
 
     let path = root.join("cell").join("RECOVERY");
-    let bytes = std::fs::read(path).ok()?;
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > INPUT_BUDGET.max_encoded_bytes as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?
+        .take(INPUT_BUDGET.max_encoded_bytes as u64 + 1)
+        .read_to_end(&mut bytes).ok()?;
     let (marker, _): (PendingRecoveryMarker, _) = from_strict_json(&bytes, INPUT_BUDGET).ok()?;
     if marker.schema != "fquarry.cell-recovery.v1" {
         return None;

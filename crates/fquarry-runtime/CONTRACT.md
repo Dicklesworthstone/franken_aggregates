@@ -158,6 +158,37 @@ marker and withhold ordinary reads while the selected result is known. Failure t
 barriers preserves an unknown outcome; response construction failure after successful recovery
 also returns 310/9. No host deadline changes the modeled instant or evidence cut.
 
+## Cell overview (BD-024.03 / BD-010)
+
+`intake::overview(root)` discovers the current scoped state without requiring a previously known
+occurrence. It checks the owner-provisioned scenario's current `ReadReceipt` authority before opening
+cell controls, rechecks it under the reader lock, and checks it again before returning a projection.
+A private read subject satisfies the existing receipt-query type; it creates no occurrence and is
+never represented as a recorded receipt. Revoked or unavailable receipt scope returns opaque 307/7
+before any head, pending marker, resource count or receipt identity is disclosed.
+
+For a complete verified prefix, the overview returns the actual committed head, exact physical,
+reserved and free balances, and the current mandate's ceiling, consumed exposure and remaining
+exposure on each configured unit/quantum. Fulfilment retains the originating commitment's exposure;
+releasing unused quantities credits only that remainder. It discovers distinct admitted effects,
+counts every recorded occurrence including aliases and refusals, and lists outstanding reservations
+under their original receipt identities. The list is bounded to 32 rows with explicit full and omitted
+counts, in stable effect-key order. Completed effects stay in the admitted-effect count but are absent
+from the outstanding list. If none remain, the latest recorded occurrence is the next receipt to inspect.
+
+Modeled obligation hold and issue projections use the existing obligation evaluator at the scenario's
+fixed cut and time. A hold withholds new admission while existing receipts remain readable. These
+owner-provisioned premises are synthetic and do not establish real permits, current external data or
+independent verification.
+
+A pending publication or fence recovery returns `RecoveryRequired` with no claimed head, balances or
+counts. A bounded regular-file read may identify the original pending occurrence; it is explicitly
+`ControlMarkerRequiresRecoveryValidation`, not proof of a committed effect. If that identity is absent
+or malformed, no replacement is invented. The receiving recovery route still validates the marker and
+selected journal. Overview never creates files, claims a writer, appends, resyncs, repairs or recovers.
+The focused `cell_overview_*` controls cover live reservation/alias/fulfilment/release arithmetic,
+held and revoked scope, both pending publication endpoints, and bounded discovery without denominator loss.
+
 ## Refusals
 
 | Code | Exit | Boundary |

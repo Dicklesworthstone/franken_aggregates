@@ -9,7 +9,7 @@ use fquarry_core::ids::OccurrenceId;
 use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{
     ExecutionControl, IntakeRequest, decode_request, execute, execute_and_deliver,
-    execute_and_deliver_with_control, execute_with_control, provision_synthetic, recover,
+    execute_and_deliver_with_control, execute_with_control, overview, provision_synthetic, recover,
     recover_with_control, request_example, scenario_example, status,
 };
 use serde_json::{Value, json};
@@ -504,6 +504,156 @@ fn obligations_and_revocation_are_resolved_from_owner_state() {
             .exit_code(),
         7
     );
+}
+
+#[test]
+fn cell_overview_discovers_original_receipts_and_exact_remaining_authority() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("company");
+    let request = provision(&root, scenario_example());
+    let empty = overview(&root).unwrap();
+    assert!(!empty.recovery_required);
+    assert!(empty.next_occurrence.is_none());
+    assert!(empty.data["committed_head"].is_null());
+    assert_eq!(empty.data["recorded_occurrences"], "0");
+    assert_eq!(empty.data["pending_effect_count"], "0");
+    balance(&empty.data, "stock", "100", "0", "100");
+    assert_eq!(empty.data["balances"]["stock"]["authority_used"], "0");
+    assert_eq!(empty.data["balances"]["stock"]["authority_remaining"], "100");
+
+    execute(&root, &request).unwrap();
+    let mut alias = request.clone();
+    alias.identity.occurrence = OccurrenceId::new("reserve-alias").unwrap();
+    execute(&root, &alias).unwrap();
+    let reserved = overview(&root).unwrap();
+    assert_eq!(reserved.next_occurrence, Some(request.identity.occurrence.clone()));
+    assert_eq!(reserved.data["recorded_occurrences"], "2");
+    assert_eq!(reserved.data["recorded_effects"], "1");
+    assert_eq!(reserved.data["pending_effect_count"], "1");
+    assert_eq!(reserved.data["pending_effects"][0]["occurrence"], "reserve-1");
+    assert_eq!(reserved.data["pending_effects"][0]["remaining"], amounts("60", "45", "8"));
+    balance(&reserved.data, "stock", "100", "60", "40");
+    assert_eq!(reserved.data["balances"]["stock"]["authority_used"], "60");
+    assert_eq!(reserved.data["balances"]["stock"]["authority_remaining"], "40");
+
+    let ticket = transition(&request, "ticket-1", "ticket-1", Some("reserve-1"), "Fulfilled",
+        json!({"Fulfil":{"amounts":amounts("20", "15", "3")}}));
+    execute(&root, &ticket).unwrap();
+    let partial = overview(&root).unwrap();
+    balance(&partial.data, "stock", "80", "40", "40");
+    assert_eq!(partial.data["balances"]["stock"]["authority_used"], "60");
+    assert_eq!(partial.data["pending_effects"][0]["remaining"], amounts("40", "30", "5"));
+
+    let release = transition(&request, "release-1", "release-1", Some("reserve-1"), "Released",
+        json!({"Release":{"amounts":amounts("40", "30", "5")}}));
+    let released = execute(&root, &release).unwrap();
+    let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
+        let path = root.join("cell").join(name);
+        (path.clone(), std::fs::read(path).unwrap())
+    });
+    let completed = overview(&root).unwrap();
+    assert_eq!(completed.next_occurrence, Some(release.identity.occurrence));
+    assert_eq!(completed.data["committed_head"], released.data["head"]);
+    assert_eq!(completed.data["recorded_occurrences"], "4");
+    assert_eq!(completed.data["recorded_effects"], "1");
+    assert_eq!(completed.data["pending_effect_count"], "0");
+    assert_eq!(completed.data["pending_effects"], json!([]));
+    balance(&completed.data, "stock", "80", "0", "80");
+    assert_eq!(completed.data["balances"]["stock"]["authority_used"], "20");
+    assert_eq!(completed.data["balances"]["stock"]["authority_remaining"], "80");
+    for (path, bytes) in controls {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn cell_overview_withholds_unknown_quantities_until_original_recovery() {
+    for select_old in [true, false] {
+        let directory = tempdir().unwrap();
+        let root = directory.path().join("company");
+        let request = provision(&root, scenario_example());
+        let old = std::fs::read(root.join("cell/HEAD")).unwrap();
+        execute(&root, &request).unwrap();
+        pending_publication(&root, &old, &request, select_old);
+        let controls = ["HEAD", "FENCE", "RECOVERY"].map(|name| {
+            let path = root.join("cell").join(name);
+            (path.clone(), std::fs::read(path).unwrap())
+        });
+        let unknown = overview(&root).unwrap();
+        assert!(unknown.recovery_required);
+        assert_eq!(unknown.next_occurrence, Some(request.identity.occurrence.clone()));
+        assert_eq!(unknown.data["read_state"], "RecoveryRequired");
+        assert_eq!(unknown.data["recovery_identity_binding"], "ControlMarkerRequiresRecoveryValidation");
+        for field in ["committed_head", "balances", "pending_effects", "recorded_occurrences"] {
+            assert!(unknown.data[field].is_null(), "{field}");
+        }
+        for (path, bytes) in controls {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        recover(&root, &request.identity.occurrence).unwrap();
+        let resolved = overview(&root).unwrap();
+        assert!(!resolved.recovery_required);
+        assert_eq!(resolved.data["recorded_occurrences"], if select_old {"0"} else {"1"});
+        assert_eq!(resolved.data["balances"]["stock"]["free"], if select_old {"100"} else {"40"});
+    }
+}
+
+#[test]
+fn cell_overview_holds_remain_readable_and_revocation_precedes_control_disclosure() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("company");
+    let request = provision(&root, scenario_example());
+    execute(&root, &request).unwrap();
+
+    // An independently provisioned control supplies the current modeled hold
+    // over the same resource scope. This test adds no production update route.
+    let held = directory.path().join("held-control");
+    let mut scenario = scenario_example();
+    scenario["permit_enforcement"] = json!("ActiveHold");
+    provision(&held, scenario);
+    std::fs::copy(held.join("SCENARIO.json"), root.join("SCENARIO.json")).unwrap();
+    let visible = overview(&root).unwrap();
+    assert_eq!(visible.data["modeled_obligations"]["hold"], "Held");
+    assert_eq!(visible.data["pending_effect_count"], "1");
+    assert_eq!(visible.next_occurrence, Some(request.identity.occurrence.clone()));
+
+    let revoked = directory.path().join("revoked");
+    let mut scenario = scenario_example();
+    scenario["mandate_revoked"] = json!(true);
+    provision(&revoked, scenario);
+    let clean_error = overview(&revoked).unwrap_err();
+    std::fs::write(revoked.join("cell/RECOVERY"), b"private-original-occurrence").unwrap();
+    std::fs::write(revoked.join("cell/HEAD"), b"corrupt private head").unwrap();
+    let hidden_error = overview(&revoked).unwrap_err();
+    assert_eq!((hidden_error.code(), hidden_error.exit_code()), ("FQUARRY-REF-307", 7));
+    assert_eq!(hidden_error.to_string(), clean_error.to_string());
+    assert!(!hidden_error.to_string().contains("private"));
+    assert_eq!(std::fs::read(revoked.join("cell/RECOVERY")).unwrap(), b"private-original-occurrence");
+}
+
+#[test]
+fn cell_overview_bounds_discovery_without_losing_the_denominator() {
+    let directory = tempdir().unwrap();
+    let root = directory.path().join("company");
+    let original = provision(&root, scenario_example());
+    for index in 0..33 {
+        let mut value = serde_json::to_value(&original).unwrap();
+        let identity = format!("reservation-{index:02}");
+        value["identity"]["occurrence"] = json!(identity);
+        value["identity"]["effect"] = json!(identity);
+        value["identity"]["transition"] = json!(identity);
+        value["operation"] = json!({"Reserve":{"amounts":amounts("1", "0", "0")}});
+        let request = decode_request(&serde_json::to_vec(&value).unwrap()).unwrap();
+        execute(&root, &request).unwrap();
+    }
+    let result = overview(&root).unwrap();
+    assert_eq!(result.data["recorded_occurrences"], "33");
+    assert_eq!(result.data["recorded_effects"], "33");
+    assert_eq!(result.data["pending_effect_count"], "33");
+    assert_eq!(result.data["pending_effects"].as_array().unwrap().len(), 32);
+    assert_eq!(result.data["omitted_pending_effects"], "1");
+    assert_eq!(result.next_occurrence.unwrap().as_str(), "reservation-00");
+    balance(&result.data, "stock", "100", "33", "67");
 }
 
 #[test]

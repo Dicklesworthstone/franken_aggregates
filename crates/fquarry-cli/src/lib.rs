@@ -169,6 +169,19 @@ fn unavailable() -> QueryError {
     }
 }
 
+pub(crate) fn orientation_data(registry: &Registry) -> Value {
+    json!({
+        "schema":"fquarry.orientation.v1", "milestone":registry.milestone(),
+        "registry":registry.digest(), "verbs":registry.verbs(),
+        "build_binding":"SourceAndCompilerFingerprint", "target":env!("FQUARRY_BUILD_TARGET"),
+        "gate_status":"Pending", "source_authentication":"Unavailable",
+        "committed_head":null, "observation_freshness":"Unknown",
+        "pending_effects":null, "active_mandate":null,
+        "missing_registry_rows":registry.missing_bindings(),
+        "read_contracts":"fquarry robot-docs schemas",
+    })
+}
+
 fn execute(
     registry: &Registry,
     command: &ParsedCommand,
@@ -183,17 +196,7 @@ fn execute(
     }
     match command.path.as_str() {
         "triage" | "doctor" | "capabilities" => {
-            let verbs = registry.verbs();
-            let mut result = metadata(json!({
-                "schema":"fquarry.orientation.v1", "milestone":registry.milestone(),
-                "registry":registry.digest(), "verbs":verbs,
-                "build_binding":"SourceAndCompilerFingerprint", "target":env!("FQUARRY_BUILD_TARGET"),
-                "gate_status":"Pending", "source_authentication":"Unavailable",
-                "committed_head":null, "observation_freshness":"Unknown",
-                "pending_effects":null, "active_mandate":null,
-                "missing_registry_rows":registry.missing_bindings(),
-                "read_contracts":"fquarry robot-docs schemas",
-            }));
+            let mut result = metadata(orientation_data(registry));
             if command.path == "doctor" {
                 result.warnings.push(DegradeReason {
                     code:"FQUARRY-REF-309".into(),
@@ -345,7 +348,15 @@ pub fn run(args: &[String]) -> Envelope<Value> {
         }
     };
     let mut provenance = None;
-    let executed = if matches!(command.path.as_str(), "intake" | "action status")
+    let executed = if matches!(command.path.as_str(), "triage" | "doctor" | "capabilities" | "next")
+        && command.options.contains_key("cell")
+        && !command.flags.contains("help")
+    {
+        match runtime_commands::orientation(&registry, &command, &mut provenance) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else if matches!(command.path.as_str(), "intake" | "action status")
         && !command.flags.contains("help")
     {
         match runtime_commands::execute(&command, &mut provenance) {

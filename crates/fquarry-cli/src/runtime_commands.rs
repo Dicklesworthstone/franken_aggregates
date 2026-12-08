@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use fquarry_core::contract::authority::HoldState;
 use fquarry_core::ids::OccurrenceId;
 use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{self, ExecutionControl, RuntimeError, RuntimeOutput};
 use fquarry_runtime::supervise::{self, InterruptionClass, WorkerBudget, WorkerSpec};
 use fquarry_wire::envelope::{
-    AuthenticatedEffectView, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
+    AuthenticatedEffectView, DegradeReason, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
     ScopeKind, Status,
 };
 use fquarry_wire::{WireDigest, WorldRef};
@@ -16,6 +17,8 @@ use serde_json::{Value, json};
 
 use crate::parser::ParsedCommand;
 use crate::queries::QueryError;
+use crate::registry::Registry;
+use crate::remedy::{RemedyScopeContext, validate_next_action};
 
 fn usage(message: &str) -> QueryError {
     QueryError {
@@ -78,6 +81,109 @@ fn recovery_action(cell: &str, occurrence: &str, exit: ExitCode) -> NextAction {
         ],
         requires: ScopeKind::OwnerAction,
     }
+}
+
+pub(crate) fn orientation(
+    registry: &Registry,
+    command: &ParsedCommand,
+    provenance: &mut Option<(WorldRef, bool)>,
+) -> Result<Envelope<Value>, QueryError> {
+    let cell = command.options.get("cell")
+        .ok_or_else(|| usage("missing --cell DIR"))?;
+    *provenance = Some((WorldRef::Sim, true));
+    let overview = intake::overview(Path::new(cell)).map_err(runtime_error)?;
+    let mut envelope = if overview.recovery_required {
+        crate::failure(&command.path, QueryError {
+            code: "FQUARRY-REF-238", exit: 4,
+            message: "cell recovery is required before its current resources or head can be read".into(),
+        })
+    } else {
+        crate::base(&command.path)
+    };
+    envelope.world = overview.world.wire_world();
+    envelope.synthetic = true;
+    envelope.mandate = Some(MandateView {
+        mandate_id: overview.mandate,
+        principal: overview.principal,
+        scope: "OwnerProvisionedSyntheticScenario".into(),
+    });
+    if !overview.recovery_required {
+        envelope.as_of = EvidenceCutView {
+            cut_id: overview.data["cut"].as_str().map(str::to_owned),
+            committed_head: overview.data["committed_head"]["digest"].as_str().map(str::to_owned),
+            valid_at: None, known_at: None, freshness_lag_ms: None,
+            completeness: "LocalSyntheticJournal".into(),
+        };
+    }
+    let (mut action, mut reason) = if overview.recovery_required {
+        (
+            overview.next_occurrence.as_ref().map(|occurrence| {
+                recovery_action(cell, occurrence.as_str(), ExitCode::DurableOutcomeUnknown)
+            }),
+            if overview.next_occurrence.is_some() {
+                "resolve the original pending publication before preparing another effect"
+            } else {
+                "recovery is required but no validated-format original occurrence is available; no replacement identity is suggested"
+            },
+        )
+    } else if let Some(occurrence) = &overview.next_occurrence {
+        (
+            Some(status_action(cell, occurrence.as_str())),
+            "inspect the original receipt and its current resource state before proposing a successor",
+        )
+    } else if overview.obligation_hold != HoldState::Clear {
+        (
+            Some(NextAction {
+                argv: vec!["fquarry".into(), "robot-docs".into(), "refusal".into(), "FQUARRY-REF-305".into()],
+                requires: ScopeKind::PublicRead,
+            }),
+            "modeled obligations block new effects; inspect the evidence requirements",
+        )
+    } else {
+        (
+            Some(NextAction {
+                argv: vec!["fquarry".into(), "robot-docs".into(), "verb".into(), "intake".into()],
+                requires: ScopeKind::PublicRead,
+            }),
+            "the verified cell has no recorded effect; inspect the intake contract before preparing an intent",
+        )
+    };
+    let action_scope = RemedyScopeContext::for_world(envelope.world);
+    if action.as_ref().is_some_and(|candidate| {
+        validate_next_action(registry, candidate, &action_scope).is_err()
+    }) {
+        action = None;
+        reason = "the original receipt identity or cell path cannot be represented by the admitted action policy; no substitute action is suggested";
+    }
+    let mut data = crate::orientation_data(registry);
+    let fields = data.as_object_mut().expect("orientation metadata is an object");
+    for (key, value) in overview.data.as_object().expect("cell overview is an object") {
+        let name = if key == "schema" {"cell_state_schema"} else {key.as_str()};
+        fields.insert(name.to_owned(), value.clone());
+    }
+    data["active_mandate"] = json!(envelope.mandate);
+    data["available"] = json!(action.is_some());
+    data["action"] = json!(action);
+    data["reason"] = json!(reason);
+    envelope.next_actions = action.into_iter().collect();
+    if command.path == "doctor" {
+        envelope.status = Status::Degraded;
+        envelope.exit = ExitCode::Degraded;
+        envelope.warnings.push(DegradeReason {
+            code: "FQUARRY-REF-309".into(),
+            summary: "local synthetic replay does not establish external source freshness or independent runtime and milestone admission".into(),
+        });
+    }
+    if overview.obligation_hold != HoldState::Clear {
+        envelope.status = Status::Degraded;
+        envelope.exit = ExitCode::Degraded;
+        envelope.warnings.push(DegradeReason {
+            code: "FQUARRY-REF-305".into(),
+            summary: "modeled obligation evidence withholds new admission; existing receipts remain readable".into(),
+        });
+    }
+    envelope.data = Some(data);
+    Ok(envelope)
 }
 
 pub(crate) fn attach_recovery(command: &ParsedCommand, envelope: &mut Envelope<Value>) {

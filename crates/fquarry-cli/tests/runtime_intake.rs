@@ -132,6 +132,199 @@ fn balance(output: &Envelope<Value>, physical: &str, reserved: &str, free: &str)
 }
 
 #[test]
+fn cell_orientation_discovers_resources_and_follows_original_receipts_without_writes() {
+    let fixture = Fixture::new();
+    let root = fixture.root.to_str().unwrap();
+    let empty = invoke(&["triage", "--cell", root, "--json"]);
+    assert_eq!(empty.exit.as_u8(), 0, "{empty:?}");
+    assert_eq!(empty, invoke(&["--cell", root, "--json"]));
+    assert_eq!(empty.data.as_ref().unwrap()["recorded_occurrences"], "0");
+    assert_eq!(empty.data.as_ref().unwrap()["pending_effect_count"], "0");
+    balance(&empty, "100", "0", "100");
+
+    let admitted = fixture.submit(&fixture.request);
+    assert_eq!(admitted.exit.as_u8(), 0);
+    let mut alias = fixture.request.clone();
+    alias["identity"]["occurrence"] = json!("new-transport-original-effect");
+    let aliased = fixture.submit(&alias);
+    assert_eq!(aliased.exit.as_u8(), 0);
+    let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
+        let path = fixture.root.join("cell").join(name);
+        (path.clone(), fs::read(path).unwrap())
+    });
+    for route in ["triage", "capabilities", "next", "doctor"] {
+        let result = invoke(&[route, "--cell", root, "--json"]);
+        assert_eq!(result.exit.as_u8(), if route == "doctor" {4} else {0}, "{result:?}");
+        assert!(result.synthetic);
+        assert!(result.effect.is_none());
+        assert!(result.mandate.is_some());
+        assert_ne!(result.status, Status::CommittedSim);
+        let data = result.data.as_ref().unwrap();
+        assert_eq!(data["read_state"], "VerifiedAtHead");
+        assert_eq!(data["committed_head"], aliased.data.as_ref().unwrap()["head"]);
+        assert_eq!(data["recorded_occurrences"], "2");
+        assert_eq!(data["recorded_effects"], "1");
+        assert_eq!(data["pending_effect_count"], "1");
+        assert_eq!(data["pending_effects"][0]["occurrence"], "reserve-1");
+        assert_eq!(data["balances"]["stock"]["authority_used"], "60");
+        assert_eq!(data["balances"]["stock"]["authority_remaining"], "40");
+        assert_eq!(data["gate_status"], "Pending");
+        assert_eq!(data["independent_verification"], false);
+        balance(&result, "100", "60", "40");
+        assert_eq!(result.next_actions.len(), 1);
+        assert_eq!(data["action"], serde_json::to_value(&result.next_actions[0]).unwrap());
+        let argv = &result.next_actions[0].argv;
+        assert!(argv.contains(&"--occurrence=reserve-1".to_owned()));
+        if route == "next" {
+            let receipt = invoke(&argv.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(receipt.exit.as_u8(), 0, "{receipt:?}");
+            assert_eq!(receipt.data.as_ref().unwrap()["occurrence"], "reserve-1");
+            assert_eq!(receipt.data.as_ref().unwrap()["head"], data["committed_head"]);
+        }
+    }
+    for (path, bytes) in controls {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn cell_orientation_exposes_only_original_recovery_until_the_head_is_known() {
+    let mut fixture = Fixture::new();
+    fixture.request["identity"]["occurrence"] = json!("--original-occurrence");
+    let cell = fixture.root.join("cell");
+    let old: Value = serde_json::from_slice(&fs::read(cell.join("HEAD")).unwrap()).unwrap();
+    assert_eq!(fixture.submit(&fixture.request).exit.as_u8(), 0);
+    let candidate: Value = serde_json::from_slice(&fs::read(cell.join("HEAD")).unwrap()).unwrap();
+    let fence: Value = serde_json::from_slice(&fs::read(cell.join("FENCE")).unwrap()).unwrap();
+    let marker = json!({
+        "schema":"fquarry.cell-recovery.v1", "old":old["tip"], "candidate":candidate["tip"],
+        "occurrence":"--original-occurrence", "epoch":fence["epoch"],
+    });
+    let marker_bytes = to_jcs_bytes(&marker, DecodeBudget::standard()).unwrap();
+    fs::write(cell.join("RECOVERY"), &marker_bytes).unwrap();
+    let head_before = fs::read(cell.join("HEAD")).unwrap();
+    let result = invoke(&["next", "--cell", fixture.root.to_str().unwrap(), "--json"]);
+    assert_eq!(result.exit.as_u8(), 4, "{result:?}");
+    assert_eq!(result.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
+    assert!(result.effect.is_none());
+    assert!(result.as_of.committed_head.is_none());
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["read_state"], "RecoveryRequired");
+    assert!(data["committed_head"].is_null());
+    assert!(data["balances"].is_null());
+    assert!(data["pending_effects"].is_null());
+    assert_eq!(fs::read(cell.join("RECOVERY")).unwrap(), marker_bytes);
+    assert_eq!(fs::read(cell.join("HEAD")).unwrap(), head_before);
+    assert_eq!(result.next_actions.len(), 1);
+    let argv = &result.next_actions[0].argv;
+    assert!(argv.contains(&"--recover".to_owned()));
+    assert!(argv.contains(&"--occurrence=--original-occurrence".to_owned()));
+    let recovered = invoke(&argv.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(recovered.exit.as_u8(), 0, "{recovered:?}");
+    let after = invoke(&["triage", "--cell", fixture.root.to_str().unwrap(), "--json"]);
+    assert_eq!(after.exit.as_u8(), 0, "{after:?}");
+    balance(&after, "100", "60", "40");
+    assert_eq!(after.data.as_ref().unwrap()["recorded_occurrences"], "1");
+    assert_eq!(fs::read(cell.join("HEAD")).unwrap(), head_before);
+
+    // Malformed pending identity still withholds quantities and supplies no
+    // executable replacement occurrence. Reading it performs no repair.
+    fs::write(cell.join("RECOVERY"), b"unusable recovery control").unwrap();
+    let unavailable = invoke(&["next", "--cell", fixture.root.to_str().unwrap(), "--json"]);
+    assert_eq!(unavailable.exit.as_u8(), 4, "{unavailable:?}");
+    assert_eq!(unavailable.data.as_ref().unwrap()["available"], false);
+    assert!(unavailable.data.as_ref().unwrap()["action"].is_null());
+    assert!(unavailable.next_actions.is_empty());
+    assert_eq!(fs::read(cell.join("RECOVERY")).unwrap(), b"unusable recovery control");
+}
+
+#[test]
+fn cell_orientation_retains_held_receipts_but_denies_revoked_scope_without_disclosure() {
+    let fixture = Fixture::new();
+    assert_eq!(fixture.submit(&fixture.request).exit.as_u8(), 0);
+    let mut scenario = fquarry_runtime::intake::scenario_example();
+    scenario["permit_enforcement"] = json!("ActiveHold");
+    let held = fixture.directory.path().join("held-control");
+    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap()).unwrap();
+    fs::copy(held.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    let result = invoke(&["next", "--cell", fixture.root.to_str().unwrap(), "--json"]);
+    assert_eq!(result.exit.as_u8(), 4, "{result:?}");
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["modeled_obligations"]["hold"], "Held");
+    assert_eq!(data["pending_effect_count"], "1");
+    assert!(result.next_actions[0].argv.contains(&"--occurrence=reserve-1".to_owned()));
+    let receipt = invoke(&result.next_actions[0].argv.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(receipt.exit.as_u8(), 0, "{receipt:?}");
+    assert_eq!(receipt.data.as_ref().unwrap()["occurrence"], "reserve-1");
+
+    scenario["mandate_revoked"] = json!(true);
+    let revoked = fixture.directory.path().join("revoked-control");
+    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap()).unwrap();
+    fs::copy(revoked.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fs::write(fixture.root.join("cell/RECOVERY"), b"private-occurrence").unwrap();
+    fs::write(fixture.root.join("cell/HEAD"), b"private-corrupt-head").unwrap();
+    for route in ["triage", "next", "capabilities", "doctor"] {
+        let denied = invoke(&[route, "--cell", fixture.root.to_str().unwrap(), "--json"]);
+        assert_eq!(denied.exit.as_u8(), 7, "{denied:?}");
+        assert_eq!(denied.refusal.as_ref().unwrap().code, "FQUARRY-REF-307");
+        assert!(denied.data.is_none());
+        assert!(denied.effect.is_none());
+        assert!(denied.mandate.is_none());
+        assert!(denied.as_of.committed_head.is_none());
+        assert!(!serde_json::to_string(&denied).unwrap().contains("private-"));
+    }
+}
+
+#[test]
+fn cell_orientation_never_initializes_missing_paths() {
+    let directory = tempdir().unwrap();
+    let missing = directory.path().join("missing-cell");
+    for route in ["triage", "next", "capabilities", "doctor"] {
+        let absent = invoke(&[route, "--cell", missing.to_str().unwrap(), "--json"]);
+        assert_eq!(absent.exit.as_u8(), 5, "{absent:?}");
+        assert_eq!(absent.refusal.unwrap().code, "FQUARRY-REF-235");
+        assert!(!missing.exists());
+        let relative = invoke(&[route, "--cell", "relative-cell", "--json"]);
+        assert_eq!(relative.exit.as_u8(), 2, "{relative:?}");
+    }
+}
+
+#[test]
+fn cell_orientation_withholds_both_action_projections_when_original_tokens_are_not_admitted() {
+    for unsafe_component in ["occurrence", "cell"] {
+        let mut fixture = Fixture::new();
+        if unsafe_component == "occurrence" {
+            fixture.request["identity"]["occurrence"] = json!("reserve;original");
+        } else {
+            let root = fixture.directory.path().join("company;original");
+            fs::rename(&fixture.root, &root).unwrap();
+            fixture.root = root;
+        }
+        let admitted = fixture.submit(&fixture.request);
+        assert_eq!(admitted.exit.as_u8(), 0, "{admitted:?}");
+        let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
+            let path = fixture.root.join("cell").join(name);
+            (path.clone(), fs::read(path).unwrap())
+        });
+        for route in ["triage", "next", "capabilities", "doctor"] {
+            let result = invoke(&[route, "--cell", fixture.root.to_str().unwrap(), "--json"]);
+            assert_eq!(result.exit.as_u8(), if route == "doctor" {4} else {0}, "{result:?}");
+            let data = result.data.as_ref().unwrap();
+            assert_eq!(data["available"], false, "{unsafe_component}: {result:?}");
+            assert!(data["action"].is_null());
+            assert!(result.next_actions.is_empty());
+            assert!(data["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+            assert_eq!(data["pending_effects"][0]["occurrence"], fixture.request["identity"]["occurrence"]);
+            assert_eq!(data["committed_head"], admitted.data.as_ref().unwrap()["head"]);
+            assert_eq!(data["recorded_occurrences"], "1");
+        }
+        for (path, bytes) in controls {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn ordinary_intake_and_reopened_status_preserve_exact_resources() {
     let fixture = Fixture::new();
     let first = fixture.submit(&fixture.request);
