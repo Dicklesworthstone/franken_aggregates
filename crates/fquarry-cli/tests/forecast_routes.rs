@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::forecast_registry::{
-    BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE,
+    BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, ByteManifestDigest, CODEC_VERSION,
+    COMMITMENT_SIGNING_PURPOSE,
     DIGEST_ALGORITHM,
     Day1TapeHeader, ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
     FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastTapeStore, FrozenScoringBaseline,
@@ -163,16 +164,19 @@ fn write_bd048_cli_fixture_with_rows(
         } else {
             ("2450", "2600")
         };
-        let (dist_bytes, base_bytes) = if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
-            (
+        let (dist_bytes, base_bytes) = match row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => (
                 b"{\"probability\":{\"num\":\"9\",\"den\":\"10\"}}".to_vec(),
                 b"{\"probability\":{\"num\":\"1\",\"den\":\"2\"}}".to_vec(),
-            )
-        } else {
-            (
+            ),
+            CRPS_DISCRETE_EXACT_RULE => (
+                br#"{"atoms":[{"value_scaled":"0","weight":{"num":"1","den":"2"}},{"value_scaled":"2","weight":{"num":"1","den":"2"}}]}"#.to_vec(),
+                br#"{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"1"}}]}"#.to_vec(),
+            ),
+            _ => (
                 format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes(),
                 format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes(),
-            )
+            ),
         };
         let input_bytes = b"{\"as_of\":\"2026-11-30\"}".to_vec();
         let comm = ForecastCommitment {
@@ -315,10 +319,10 @@ fn write_bd048_cli_fixture_with_rows(
         "opp.bls.cli.1",
         &bls_row.lane,
         &bls_row.outcome_vintage,
-        if bls_row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
-            0
-        } else {
-            31_200
+        match bls_row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => 0,
+            CRPS_DISCRETE_EXACT_RULE => 1,
+            _ => 31_200,
         },
     );
     let (snap_n6_path, _) = write_snap(
@@ -333,10 +337,10 @@ fn write_bd048_cli_fixture_with_rows(
         "opp.dot.cli.1",
         &dot_row.lane,
         &dot_row.outcome_vintage,
-        if dot_row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
-            0
-        } else {
-            2_400
+        match dot_row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => 0,
+            CRPS_DISCRETE_EXACT_RULE => 1,
+            _ => 2_400,
         },
     );
 
@@ -939,6 +943,102 @@ fn exact_brier_scores_survive_replay_and_never_mix_with_point_losses() {
             brier["brier_score_totals"]["mean_improvement"],
             serde_json::json!({"num":"-14","den":"25"})
         );
+    }
+}
+
+#[test]
+fn exact_crps_scores_survive_replay_and_keep_distinct_loss_units() {
+    // X assigns half its mass to each of 0 and 2, and y=1. Independently,
+    // E|X-y| - E|X-X'|/2 = 1 - 1/2 = 1/2. The point baseline at 2 loses 1.
+    for other_rule in [CRPS_DISCRETE_EXACT_RULE, "mae_exact_scaled", BRIER_EXACT_RATIO_RULE] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            rows[0].scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+            rows[1].scoring_baseline.scoring_rule = other_rule.into();
+            if other_rule == BRIER_EXACT_RATIO_RULE {
+                rows[1].publisher_unit = "binary_event_indicator".into();
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        let pending = invoke(&[
+            "forecast", "score", "--tape-dir", &tape,
+            "--witness-config", &trust, "--json",
+        ]);
+        assert_eq!(pending.exit.as_u8(), 0, "{pending:?}");
+        assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
+        assert!(pending.data.as_ref().unwrap()["crps_score_totals"].is_null());
+
+        for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let resolved = invoke(&[
+                "forecast", "resolve", "--lane", "RL-AGG-04", "--tape-dir", &tape,
+                "--snapshot-file", &snapshot, "--witness-config", &trust, "--json",
+            ]);
+            assert_eq!(resolved.exit.as_u8(), 0, "{other_rule}: {resolved:?}");
+            let receipt = &resolved.data.as_ref().unwrap()["receipt"];
+            if index == 0 || other_rule == CRPS_DISCRETE_EXACT_RULE {
+                assert_eq!(
+                    receipt["crps_score"],
+                    serde_json::json!({
+                        "actual_value_scaled": "1",
+                        "forecast_loss_scaled": {"num":"1","den":"2"},
+                        "baseline_loss_scaled": {"num":"1","den":"1"},
+                        "improvement_scaled": {"num":"1","den":"2"},
+                    })
+                );
+                assert!(receipt.get("brier_score").is_none());
+                for field in [
+                    "forecast_value_scaled", "baseline_value_scaled", "actual_value_scaled",
+                    "abs_error_forecast_scaled", "abs_error_baseline_scaled",
+                ] {
+                    assert!(receipt[field].is_null(), "CRPS must not populate {field}");
+                }
+            } else {
+                assert!(receipt.get("crps_score").is_none());
+            }
+        }
+
+        // This new invocation replays retained commitments and archived outcomes.
+        let score = invoke(&["forecast", "score", "--tape-dir", &tape, "--json"]);
+        assert_eq!(score.exit.as_u8(), 0, "{other_rule}: {score:?}");
+        let data = score.data.as_ref().unwrap();
+        assert_eq!(data["lane"], "RL-AGG-04");
+        assert_eq!(data["scored_count"], 2);
+        assert_eq!(data["coverage"]["due_roster_rows"], 2);
+        assert!(data["sum_abs_error_forecast_scaled"].is_null());
+        assert!(data["brier_score_totals"].is_null());
+        assert!(data["audited_effective_items"].is_null());
+        assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+        assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+        let cohorts = data["score_cohorts"].as_array().unwrap();
+        let crps = cohorts.iter()
+            .find(|c| c["scope"]["scoring_rule"] == CRPS_DISCRETE_EXACT_RULE)
+            .unwrap();
+        assert!(crps["sum_abs_error_forecast_scaled"].is_null());
+        assert!(crps["brier_score_totals"].is_null());
+        let totals = &crps["crps_score_totals"];
+        assert_eq!(totals["mean_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
+        assert_eq!(totals["mean_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+        assert_eq!(totals["mean_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
+        if other_rule == CRPS_DISCRETE_EXACT_RULE {
+            assert_eq!(cohorts.len(), 1);
+            assert_eq!(&data["crps_score_totals"], totals);
+            assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"2","den":"1"}));
+            assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"1"}));
+        } else {
+            assert_eq!(cohorts.len(), 2);
+            assert!(data["crps_score_totals"].is_null());
+            assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
+            let other = cohorts.iter().find(|c| c["scope"]["scoring_rule"] == other_rule).unwrap();
+            assert!(other["crps_score_totals"].is_null());
+        }
     }
 }
 

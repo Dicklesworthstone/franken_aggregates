@@ -32,7 +32,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::{ExactRatio, MAX_SAFE_JSON_INT, PosixNanos};
+use fquarry_wire::exact::{ExactI128, ExactRatio, MAX_SAFE_JSON_INT, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use fquarry_wire::{WireDigest, WireError};
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,9 @@ pub const WITNESS_SIGNATURE_ALGORITHM_ED25519: &str = "ed25519";
 pub const WITNESS_KEY_PREFIX_ED25519: &str = "ed25519:";
 pub const WITNESS_CONFIG_ENV_VAR: &str = "FQUARRY_FORECAST_WITNESS_CONFIG";
 pub const BRIER_EXACT_RATIO_RULE: &str = "brier_exact_ratio";
+pub const CRPS_DISCRETE_EXACT_RULE: &str = "crps_discrete_exact_scaled";
+/// Maximum raw atom count, before equal support values are coalesced.
+pub const MAX_CRPS_ATOMS: usize = 1024;
 
 /// Embedded canonical bytes of `registries/forecast_lanes.toml` for exact `lanes_file_digest` checks.
 pub const CANONICAL_FORECAST_LANES_TOML: &str =
@@ -468,15 +471,212 @@ pub fn score_brier_exact(
     })
 }
 
+/// One exact mass at a scaled target value, with a strictly positive reduced weight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteForecastAtom {
+    pub value_scaled: ExactI128,
+    pub weight: ExactRatio,
+}
+
+/// A finite discrete distribution in the frozen target's scaled unit.
+///
+/// Decoding and scoring require 1..=1024 raw atoms and weights summing exactly to one.
+/// Equal values are coalesced after deterministic sorting; weights are never renormalized.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteForecast {
+    pub atoms: Vec<DiscreteForecastAtom>,
+}
+
+fn crps_overflow(lane: &str) -> ForecastRegistryError {
+    ForecastRegistryError::chronology_or_roster(
+        "exact discrete CRPS weights, loss terms or improvement exceed the canonical ratio representation",
+        lane,
+    )
+}
+
+fn validate_discrete_forecast(
+    forecast: &DiscreteForecast,
+    lane: &str,
+) -> Result<DiscreteForecast, ForecastRegistryError> {
+    if forecast.atoms.is_empty() || forecast.atoms.len() > MAX_CRPS_ATOMS {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "discrete CRPS requires between 1 and 1024 raw atoms",
+            lane,
+        ));
+    }
+    for atom in &forecast.atoms {
+        if atom.weight.num() <= 0 || atom.weight.num().unsigned_abs() > atom.weight.den() {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "discrete CRPS atom weights must be exact ratios in (0,1]",
+                lane,
+            ));
+        }
+    }
+    let mut sorted = forecast.atoms.clone();
+    sorted.sort_unstable_by_key(|atom| {
+        (atom.value_scaled.0, atom.weight.num(), atom.weight.den())
+    });
+    let mut atoms: Vec<DiscreteForecastAtom> = Vec::with_capacity(sorted.len());
+    for atom in sorted {
+        if let Some(previous) = atoms.last_mut()
+            && previous.value_scaled == atom.value_scaled
+        {
+            previous.weight = CheckedRatio::from(previous.weight)
+                .checked_add(CheckedRatio::from(atom.weight))
+                .map_err(|_| crps_overflow(lane))?
+                .into_wire();
+        } else {
+            atoms.push(atom);
+        }
+    }
+    let mut total = CheckedRatio::from_integer(0);
+    for atom in &atoms {
+        total = total
+            .checked_add(CheckedRatio::from(atom.weight))
+            .map_err(|_| crps_overflow(lane))?;
+    }
+    if total != CheckedRatio::from_integer(1) {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "discrete CRPS weights must sum exactly to one; implicit normalization is forbidden",
+            lane,
+        ));
+    }
+    Ok(DiscreteForecast { atoms })
+}
+
+/// Decode and validate the frozen discrete CRPS representation from pinned raw bytes.
+///
+/// Shape: {"atoms":[{"value_scaled":"0","weight":{"num":"1","den":"1"}}]}.
+/// Returned atoms are sorted and coalesced in memory; the original committed bytes remain intact.
+pub fn decode_committed_discrete_distribution(
+    bytes: &[u8],
+    _role: StreamRole,
+    lane: &str,
+) -> Result<DiscreteForecast, ForecastRegistryError> {
+    let jcs = canonicalize_jcs(bytes, FORECAST_BUDGET)?;
+    let (forecast, _): (DiscreteForecast, _) = from_strict_json(&jcs, FORECAST_BUDGET)?;
+    if to_jcs_bytes(&forecast, FORECAST_BUDGET)? != jcs {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            "committed discrete CRPS stream must use named atom and exact-ratio objects",
+            lane,
+        ));
+    }
+    validate_discrete_forecast(&forecast, lane)
+}
+
+fn crps_gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+// Form gap * probability^2 without narrowing the unsigned gap or squaring the denominator
+// before both denominator factors have been cross-cancelled against that gap.
+fn crps_gap_term(
+    gap: u128,
+    probability: CheckedRatio,
+    lane: &str,
+) -> Result<CheckedRatio, ForecastRegistryError> {
+    if gap == 0 || probability.num() == 0 {
+        return Ok(CheckedRatio::from_integer(0));
+    }
+    let first = crps_gcd(gap, probability.den());
+    let remaining = gap / first;
+    let second = crps_gcd(remaining, probability.den());
+    let scale = i128::try_from(remaining / second).map_err(|_| crps_overflow(lane))?;
+    let left = CheckedRatio::new(probability.num(), probability.den() / first)
+        .map_err(|_| crps_overflow(lane))?;
+    let right = CheckedRatio::new(probability.num(), probability.den() / second)
+        .map_err(|_| crps_overflow(lane))?;
+    left.checked_mul(right)
+        .and_then(|squared| squared.checked_mul(CheckedRatio::from_integer(scale)))
+        .map_err(|_| crps_overflow(lane))
+}
+
+fn discrete_crps_loss(
+    forecast: &DiscreteForecast,
+    actual: i128,
+    lane: &str,
+) -> Result<CheckedRatio, ForecastRegistryError> {
+    let forecast = validate_discrete_forecast(forecast, lane)?;
+    let one = CheckedRatio::from_integer(1);
+    let mut loss = CheckedRatio::from_integer(0);
+    let first = forecast.atoms[0].value_scaled.0;
+    let last = forecast.atoms[forecast.atoms.len() - 1].value_scaled.0;
+    if actual < first {
+        loss = crps_gap_term(first.abs_diff(actual), one, lane)?;
+    } else if actual > last {
+        loss = crps_gap_term(actual.abs_diff(last), one, lane)?;
+    }
+    let mut cumulative = CheckedRatio::from_integer(0);
+    for adjacent in forecast.atoms.windows(2) {
+        let left = adjacent[0].value_scaled.0;
+        let right = adjacent[1].value_scaled.0;
+        cumulative = cumulative
+            .checked_add(CheckedRatio::from(adjacent[0].weight))
+            .map_err(|_| crps_overflow(lane))?;
+        if actual > left {
+            let below_outcome =
+                crps_gap_term(left.abs_diff(right.min(actual)), cumulative, lane)?;
+            loss = loss
+                .checked_add(below_outcome)
+                .map_err(|_| crps_overflow(lane))?;
+        }
+        if actual < right {
+            let survival = one.checked_sub(cumulative).map_err(|_| crps_overflow(lane))?;
+            let above_outcome =
+                crps_gap_term(right.abs_diff(left.max(actual)), survival, lane)?;
+            loss = loss
+                .checked_add(above_outcome)
+                .map_err(|_| crps_overflow(lane))?;
+        }
+    }
+    Ok(loss)
+}
+
+/// Exact CRPS for finite weighted discrete distributions (plan §11.4).
+///
+/// Integrates the squared CDF error over sorted support gaps, equivalent to
+/// E|X-y| - E|X-X'|/2, in O(n log n) time and O(n) space without pairwise cancellation.
+/// The actual outcome, support and losses use the same frozen scaled target unit. All weights,
+/// cumulative sums, nonnegative gap terms, loss sums and improvement must fit checked exact ratios.
+pub fn score_crps_exact(
+    forecast: &DiscreteForecast,
+    baseline: &DiscreteForecast,
+    actual: i128,
+    lane: &str,
+) -> Result<CrpsScore, ForecastRegistryError> {
+    let forecast_loss = discrete_crps_loss(forecast, actual, lane)?;
+    let baseline_loss = discrete_crps_loss(baseline, actual, lane)?;
+    let improvement = baseline_loss
+        .checked_sub(forecast_loss)
+        .map_err(|_| crps_overflow(lane))?;
+    Ok(CrpsScore {
+        actual_value_scaled: ExactI128(actual),
+        forecast_loss_scaled: forecast_loss.into_wire(),
+        baseline_loss_scaled: baseline_loss.into_wire(),
+        improvement_scaled: improvement.into_wire(),
+    })
+}
+
 fn validate_committed_prediction(
     bytes: &[u8],
     role: StreamRole,
     row: &OpportunityRow,
 ) -> Result<(), ForecastRegistryError> {
-    if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
-        decode_committed_probability(bytes, role, &row.lane)?;
-    } else {
-        decode_committed_scaled_value(bytes, role, &row.lane)?;
+    match row.scoring_baseline.scoring_rule.as_str() {
+        BRIER_EXACT_RATIO_RULE => {
+            decode_committed_probability(bytes, role, &row.lane)?;
+        }
+        CRPS_DISCRETE_EXACT_RULE => {
+            decode_committed_discrete_distribution(bytes, role, &row.lane)?;
+        }
+        _ => {
+            decode_committed_scaled_value(bytes, role, &row.lane)?;
+        }
     }
     Ok(())
 }
@@ -2107,11 +2307,53 @@ pub struct BrierScore {
     pub improvement: ExactRatio,
 }
 
+/// Exact proper-score result for the frozen finite discrete CRPS rule, in target scaled units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CrpsScore {
+    pub actual_value_scaled: ExactI128,
+    pub forecast_loss_scaled: ExactRatio,
+    pub baseline_loss_scaled: ExactRatio,
+    /// Signed baseline loss minus forecast loss; positive means a lower forecast loss.
+    pub improvement_scaled: ExactRatio,
+}
+
+impl<'de> Deserialize<'de> for CrpsScore {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            actual_value_scaled: ExactI128,
+            forecast_loss_scaled: ExactRatio,
+            baseline_loss_scaled: ExactRatio,
+            improvement_scaled: ExactRatio,
+        }
+        struct ObjectVisitor;
+        impl<'de> serde::de::Visitor<'de> for ObjectVisitor {
+            type Value = CrpsScore;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a named exact CRPS score object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                let fields = Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(CrpsScore {
+                    actual_value_scaled: fields.actual_value_scaled,
+                    forecast_loss_scaled: fields.forecast_loss_scaled,
+                    baseline_loss_scaled: fields.baseline_loss_scaled,
+                    improvement_scaled: fields.improvement_scaled,
+                })
+            }
+        }
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
 /// Verbatim §11.4 `ResolutionReceipt` retaining the actual edition and exact score metadata.
 ///
-/// Point values or Brier probabilities are decoded from the committed CAS distribution and
-/// baseline streams, never from caller-supplied snapshot fields. Brier receipts leave all five
-/// point-score fields empty. Omitting `brier_score` preserves the exact legacy MAE encoding.
+/// Predictions are decoded from the committed CAS distribution and baseline streams, never from
+/// caller-supplied snapshot fields. Brier and CRPS receipts leave all five point-score fields empty.
+/// Absent optional score objects are omitted, preserving the exact legacy MAE and Brier encodings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolutionReceipt {
@@ -2134,6 +2376,8 @@ pub struct ResolutionReceipt {
     pub abs_error_baseline_scaled: Option<u128>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brier_score: Option<BrierScore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crps_score: Option<CrpsScore>,
 }
 
 /// Recorded investigation opened when a monitor alarm fires (`ADR-FCST-04`, §11.4).
@@ -2875,7 +3119,7 @@ fn conservative_min_bound(a: Option<PosixNanos>, b: Option<PosixNanos>) -> Optio
 fn require_supported_score(row: &OpportunityRow) -> Result<(), ForecastRegistryError> {
     if !matches!(
         row.scoring_baseline.scoring_rule.as_str(),
-        "mae_exact_scaled" | BRIER_EXACT_RATIO_RULE
+        "mae_exact_scaled" | BRIER_EXACT_RATIO_RULE | CRPS_DISCRETE_EXACT_RULE
     ) {
         return Err(ForecastRegistryError::promotion_or_coverage_missing(format!(
             "scoring rule `{}` for `{}` is not supported by the exact forecast scorers; the opportunity remains unscored",
@@ -2969,6 +3213,20 @@ fn committed_brier_score(
         actual,
         &reg.lane,
     )
+}
+
+fn committed_crps_score(
+    cas: &CasStore,
+    tape: &ImportedForecastTape,
+    reg: &ForecastRegistration,
+    actual: i128,
+) -> Result<CrpsScore, ForecastRegistryError> {
+    let [forecast, baseline] = committed_prediction_bytes(cas, tape, reg)?;
+    let forecast =
+        decode_committed_discrete_distribution(&forecast, StreamRole::Distribution, &reg.lane)?;
+    let baseline =
+        decode_committed_discrete_distribution(&baseline, StreamRole::Baseline, &reg.lane)?;
+    score_crps_exact(&forecast, &baseline, actual, &reg.lane)
 }
 
 // Reopening establishes consistency with retained bytes, not a new trust-root verification.
@@ -3095,6 +3353,20 @@ fn verify_recorded_resolution(
             let expected = committed_brier_score(cas, tape, reg, actual)?;
             if receipt.scored
                 && receipt.brier_score.as_ref() == Some(&expected)
+                && receipt.crps_score.is_none()
+                && receipt.forecast_value_scaled.is_none()
+                && receipt.baseline_value_scaled.is_none()
+                && receipt.actual_value_scaled.is_none()
+                && receipt.abs_error_forecast_scaled.is_none()
+                && receipt.abs_error_baseline_scaled.is_none()
+            {
+                return Ok(());
+            }
+        } else if row.scoring_baseline.scoring_rule == CRPS_DISCRETE_EXACT_RULE {
+            let expected = committed_crps_score(cas, tape, reg, actual)?;
+            if receipt.scored
+                && receipt.crps_score.as_ref() == Some(&expected)
+                && receipt.brier_score.is_none()
                 && receipt.forecast_value_scaled.is_none()
                 && receipt.baseline_value_scaled.is_none()
                 && receipt.actual_value_scaled.is_none()
@@ -3107,6 +3379,7 @@ fn verify_recorded_resolution(
             let (forecast, baseline) = committed_point_values(cas, tape, reg)?;
             if receipt.scored
                 && receipt.brier_score.is_none()
+                && receipt.crps_score.is_none()
                 && receipt.forecast_value_scaled == Some(forecast)
                 && receipt.baseline_value_scaled == Some(baseline)
                 && receipt.actual_value_scaled == Some(actual)
@@ -3126,6 +3399,7 @@ fn verify_recorded_resolution(
         && receipt.abs_error_forecast_scaled.is_none()
         && receipt.abs_error_baseline_scaled.is_none()
         && receipt.brier_score.is_none()
+        && receipt.crps_score.is_none()
     {
         return Ok(());
     }
@@ -3272,6 +3546,7 @@ pub fn resolve_against_snapshot(
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
             brier_score: None,
+            crps_score: None,
         };
         tape.dispositions.insert(
             snapshot.opportunity.clone(),
@@ -3344,6 +3619,7 @@ pub fn resolve_against_snapshot(
             abs_error_forecast_scaled: None,
             abs_error_baseline_scaled: None,
             brier_score: None,
+            crps_score: None,
         };
         tape.dispositions.insert(
             snapshot.opportunity.clone(),
@@ -3383,9 +3659,12 @@ pub fn resolve_against_snapshot(
         abs_error_forecast_scaled: None,
         abs_error_baseline_scaled: None,
         brier_score: None,
+        crps_score: None,
     };
     if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
         receipt.brier_score = Some(committed_brier_score(cas, tape, &reg, archived_actual)?);
+    } else if row.scoring_baseline.scoring_rule == CRPS_DISCRETE_EXACT_RULE {
+        receipt.crps_score = Some(committed_crps_score(cas, tape, &reg, archived_actual)?);
     } else {
         let (forecast, baseline) = committed_point_values(cas, tape, &reg)?;
         receipt.forecast_value_scaled = Some(forecast);
@@ -3394,7 +3673,7 @@ pub fn resolve_against_snapshot(
         receipt.abs_error_forecast_scaled = Some(forecast.abs_diff(archived_actual));
         receipt.abs_error_baseline_scaled = Some(baseline.abs_diff(archived_actual));
     }
-    // Invalid probabilities, outcomes and arithmetic cannot leave an archived resolution behind.
+    // Invalid predictions, outcomes and arithmetic cannot leave an archived resolution behind.
     let snap_cas_ref = archive_snapshot_bytes()?;
     tape.dispositions.insert(
         snapshot.opportunity.clone(),

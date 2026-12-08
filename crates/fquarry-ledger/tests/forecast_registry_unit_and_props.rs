@@ -13,27 +13,28 @@ use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::cas::{CasStore, StoreLimits};
 use fquarry_ledger::forecast_registry::{
     AlarmEventSpec, BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION,
-    COMMITMENT_SIGNING_PURPOSE,
+    COMMITMENT_SIGNING_PURPOSE, CRPS_DISCRETE_EXACT_RULE,
     CalibrationEligibility, CalibrationRecord, CalibrationRegistry, ClaimFamilyId,
-    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, EProcessSpec,
-    ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
+    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, DiscreteForecast,
+    DiscreteForecastAtom, EProcessSpec, ExternalAvailabilityBound, FORECAST_BUDGET,
+    FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
     FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastTapeStore,
-    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass,
+    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass, MAX_CRPS_ATOMS,
     MirrorSnapshotOutcome, NullFamilySpec, NullScope, OpportunityDisposition, OpportunityRoster,
     OpportunityRow, PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, RawDay1Tape,
     RawTapeEntry, RowDispositionRecord, SelectionCalibrationSupport, SpendEntry, StreamRole,
     TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
-    decode_committed_probability,
+    decode_committed_discrete_distribution, decode_committed_probability,
     dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
-    resolve_against_snapshot, score_brier_exact,
+    resolve_against_snapshot, score_brier_exact, score_crps_exact,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::{ExactRatio, PosixNanos};
+use fquarry_wire::exact::{ExactI128, ExactRatio, PosixNanos};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -306,6 +307,56 @@ fn build_signed_brier_tape(
         signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
     });
     entry.witness_raw_bytes = to_jcs_bytes(&witness, budget).unwrap();
+    tape
+}
+
+fn discrete_forecast(atoms: &[(i128, i128, u128)]) -> DiscreteForecast {
+    DiscreteForecast {
+        atoms: atoms
+            .iter()
+            .map(|&(value, num, den)| DiscreteForecastAtom {
+                value_scaled: ExactI128(value),
+                weight: ExactRatio::reduced(num, den).unwrap(),
+            })
+            .collect(),
+    }
+}
+
+fn build_signed_crps_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    forecast: Value,
+    baseline: Value,
+    edition: &str,
+) -> RawDay1Tape {
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    roster.rows[0].scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+    roster.rows[0].scoring_baseline.description = "Frozen discrete index distribution".into();
+    roster.rows[0].outcome_vintage = edition.into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+
+    let entry = &mut tape.entries[0];
+    entry.distribution_bytes = to_jcs_bytes(&forecast, FORECAST_BUDGET).unwrap();
+    entry.baseline_bytes = to_jcs_bytes(&baseline, FORECAST_BUDGET).unwrap();
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    commitment.target_vintage = edition.into();
+    commitment.distribution_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Distribution, &entry.distribution_bytes);
+    commitment.baseline_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Baseline, &entry.baseline_bytes);
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    entry.commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
     tape
 }
 
@@ -1088,6 +1139,8 @@ fn brier_exact_scores_registered_binary_events_and_preserves_vintages() {
         assert!(receipt.actual_value_scaled.is_none());
         assert!(receipt.abs_error_forecast_scaled.is_none());
         assert!(receipt.abs_error_baseline_scaled.is_none());
+        assert!(receipt.crps_score.is_none());
+        assert!(serde_json::to_value(&receipt).unwrap().get("crps_score").is_none());
         let reopened = ForecastTapeStore::open_existing(&root).unwrap();
         assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
         let verified =
@@ -1282,6 +1335,12 @@ fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
         ("improvement", json!({"num":"14","den":"25"})),
         ("missing_score", Value::Null),
         ("mixed_mae_score", json!("81")),
+        ("mixed_crps_score", json!({
+            "actual_value_scaled":"0",
+            "forecast_loss_scaled":{"num":"0","den":"1"},
+            "baseline_loss_scaled":{"num":"0","den":"1"},
+            "improvement_scaled":{"num":"0","den":"1"}
+        })),
     ] {
         let dir = tempdir().unwrap();
         let root = dir.path().join("store");
@@ -1298,6 +1357,7 @@ fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
                     receipt.as_object_mut().unwrap().remove("brier_score");
                 }
                 "mixed_mae_score" => receipt["abs_error_forecast_scaled"] = forged,
+                "mixed_crps_score" => receipt["crps_score"] = forged,
                 _ => receipt["brier_score"][field] = forged,
             }
         });
@@ -1307,6 +1367,452 @@ fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
             ("FQUARRY-REF-222", 8),
             "{field}"
         );
+    }
+}
+
+#[test]
+fn crps_import_refuses_invalid_weights_shapes_and_support_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.invalid-distribution").unwrap();
+    let valid = json!(discrete_forecast(&[(0, 1, 1)]));
+    let valid_atom = valid["atoms"][0].clone();
+    let mut invalid = vec![
+        json!({"atoms":[]}),
+        json!({"atoms":[valid_atom.clone()], "unit":"index_points"}),
+        json!({"atoms":[{"value_scaled":"0","weight":{"num":"1","den":"1"},"median_scaled":"0"}]}),
+        json!([[valid_atom]]),
+        json!({"atoms":[["0",{"num":"1","den":"1"}]]}),
+        json!({"atoms":[{"value_scaled":"0","weight":["1","1"]}]}),
+    ];
+    for weight in [
+        json!({"num":"0","den":"1"}),
+        json!({"num":"-1","den":"1"}),
+        json!({"num":"2","den":"1"}),
+        json!({"num":"1","den":"2"}),
+        json!({"num":"1","den":"0"}),
+        json!({"num":"2","den":"4"}),
+        json!({"num":1,"den":"1"}),
+        json!({"num":"1","den":"1","extra":true}),
+        json!(0.5),
+    ] {
+        invalid.push(json!({"atoms":[{"value_scaled":"0","weight":weight}]}));
+    }
+    for value in [json!("-0"), json!("01"), json!(0), json!(0.5)] {
+        invalid.push(json!({"atoms":[{"value_scaled":value,"weight":{"num":"1","den":"1"}}]}));
+    }
+    let over_limit = MAX_CRPS_ATOMS + 1;
+    let many_atoms = vec![
+        json!({"value_scaled":"0","weight":{"num":"1","den":over_limit.to_string()}});
+        over_limit
+    ];
+    invalid.push(json!({"atoms":many_atoms}));
+    for invalid_distribution in invalid {
+        for invalid_baseline in [false, true] {
+            let (forecast, baseline) = if invalid_baseline {
+                (valid.clone(), invalid_distribution.clone())
+            } else {
+                (invalid_distribution.clone(), valid.clone())
+            };
+            let tape = build_signed_crps_tape(
+                &sk, &trust, forecast, baseline, "preliminary_first_print",
+            );
+            let dir = tempdir().unwrap();
+            let root = dir.path().join("store");
+            let error =
+                ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                    .unwrap_err();
+            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert_eq!(error.exit_code(), 8);
+            assert!(!root.exists(), "invalid distribution must fail before creating the store");
+        }
+    }
+    let duplicate_key = br#"{"atoms":[{"value_scaled":"0","value_scaled":"1","weight":{"num":"1","den":"1"}}]}"#;
+    assert!(
+        decode_committed_discrete_distribution(
+            duplicate_key, StreamRole::Distribution, "RL-AGG-03",
+        ).is_err()
+    );
+    // Public typed construction cannot bypass the same weight/count checks.
+    for forecast in [
+        discrete_forecast(&[]),
+        discrete_forecast(&[(0, 0, 1), (1, 1, 1)]),
+        discrete_forecast(&[(0, -1, 1), (1, 2, 1)]),
+        discrete_forecast(&[(0, 1, 2)]),
+        discrete_forecast(&vec![(0, 1, over_limit as u128); over_limit]),
+    ] {
+        assert!(
+            score_crps_exact(&forecast, &discrete_forecast(&[(0, 1, 1)]), 0, "RL-AGG-03")
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.resolve").unwrap();
+    for edition in ["preliminary_first_print", "revised_print"] {
+        let tape = build_signed_crps_tape(
+            &sk,
+            &trust,
+            json!(discrete_forecast(&[(0, 1, 2), (2, 1, 2)])),
+            json!(discrete_forecast(&[(2, 1, 1)])),
+            edition,
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: 1,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(receipt.scored);
+        assert_eq!(receipt.closure, OpportunityDisposition::Resolved);
+        assert_eq!(receipt.edition, edition);
+        assert_eq!(store.state().registrations[&snapshot.opportunity].unit, "index_points");
+        let score = receipt.crps_score.as_ref().unwrap();
+        assert_eq!(score.actual_value_scaled, ExactI128(1));
+        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(score.baseline_loss_scaled, ExactRatio::new_canonical(1, 1).unwrap());
+        assert_eq!(score.improvement_scaled, ExactRatio::new_canonical(1, 2).unwrap());
+        assert!(receipt.brier_score.is_none());
+        let wire = serde_json::to_value(&receipt).unwrap();
+        assert!(wire.get("brier_score").is_none());
+        assert_eq!(wire["crps_score"]["actual_value_scaled"], json!("1"));
+        for field in [
+            "forecast_value_scaled", "baseline_value_scaled", "actual_value_scaled",
+            "abs_error_forecast_scaled", "abs_error_baseline_scaled",
+        ] {
+            assert_eq!(wire[field], Value::Null);
+        }
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+        let verified =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert_eq!(verified.head(), store.head());
+    }
+}
+
+#[test]
+fn crps_rejects_wrong_vintage_actual_mismatch_and_overflow_before_publication() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.atomic-refusals").unwrap();
+    let half = discrete_forecast(&[(0, 1, 2), (2, 1, 2)]);
+    let tiny_den = 1u128 << 64;
+    for (forecast, actual, edition, declared_actual) in [
+        (half.clone(), 1, "revised_print", None),
+        (half.clone(), 1, "preliminary_first_print", Some(2)),
+        (discrete_forecast(&[(i128::MIN, 1, 1)]), i128::MAX, "preliminary_first_print", None),
+        (
+            discrete_forecast(&[(0, 1, tiny_den), (1, (tiny_den - 1) as i128, tiny_den)]),
+            1,
+            "preliminary_first_print",
+            None,
+        ),
+    ] {
+        let tape = build_signed_crps_tape(
+            &sk,
+            &trust,
+            json!(forecast),
+            json!(discrete_forecast(&[(2, 1, 1)])),
+            "preliminary_first_print",
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let before_head = store.head().clone();
+        let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+        let object_count = fs::read_dir(root.join("cas/objects")).unwrap().count();
+        let exchange_count = fs::read_dir(root.join("cas/exchanges")).unwrap().count();
+        let (mut snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: actual,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        if let Some(declared) = declared_actual {
+            snapshot.actual_value_scaled = Some(declared);
+        }
+        let error = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(store.head(), &before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), object_count);
+        assert_eq!(fs::read_dir(root.join("cas/exchanges")).unwrap().count(), exchange_count);
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert!(reopened.state().receipts.is_empty());
+        assert_eq!(
+            reopened.state().dispositions[&snapshot.opportunity],
+            OpportunityDisposition::Pending
+        );
+    }
+
+    let tape = build_signed_crps_tape(
+        &sk, &trust, json!(half), json!(discrete_forecast(&[(2, 1, 1)])),
+        "preliminary_first_print",
+    );
+    let dir = tempdir().unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let error = import_day1_tape_into_cas(
+        &cas, &tape, &trust, &cut,
+        Some(("opp.bls.wpu1321.2026-12", "different_discrete_baseline")),
+        false, None,
+    ).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(fs::read_dir(dir.path().join("cas/objects")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(dir.path().join("cas/exchanges")).unwrap().count(), 0);
+}
+
+#[test]
+fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_crps_tape(
+        &sk, &trust,
+        json!(discrete_forecast(&[(0, 1, 2), (2, 1, 2)])),
+        json!(discrete_forecast(&[(2, 1, 1)])),
+        "preliminary_first_print",
+    );
+    let cut = EvidenceCutId::new("cut.crps.replay").unwrap();
+    let (snapshot, artifact) = make_snapshot_and_artifact(
+        &sk, &trust,
+        SnapshotSpec { actual_scaled: 1, ..SnapshotSpec::bls_first_print() },
+    );
+    let half = ExactRatio::new_canonical(1, 2).unwrap();
+    let brier = json!(score_brier_exact(half, half, 1, "RL-AGG-03").unwrap());
+    for (field, forged) in [
+        ("actual_value_scaled", json!("2")),
+        ("forecast_loss_scaled", json!({"num":"0","den":"1"})),
+        ("baseline_loss_scaled", json!({"num":"2","den":"1"})),
+        ("improvement_scaled", json!({"num":"-1","den":"2"})),
+        ("missing_score", Value::Null),
+        ("positional_score", json!([
+            "1", {"num":"1","den":"2"}, {"num":"1","den":"1"},
+            {"num":"1","den":"2"}
+        ])),
+        ("mixed_mae_score", json!("1")),
+        ("mixed_brier_score", brier),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let receipt = &mut frames[1]["event"]["receipt"];
+            match field {
+                "missing_score" => {
+                    receipt.as_object_mut().unwrap().remove("crps_score");
+                }
+                "mixed_mae_score" => receipt["actual_value_scaled"] = forged,
+                "positional_score" => receipt["crps_score"] = forged,
+                "mixed_brier_score" => receipt["brier_score"] = forged,
+                _ => receipt["crps_score"][field] = forged,
+            }
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}"
+        );
+    }
+}
+
+#[test]
+fn crps_known_answers_and_point_masses_keep_the_frozen_scaled_unit() {
+    // Pairwise hand answers, independent of the CDF-gap implementation:
+    // E|X-y| - sum_{i<j} w_i w_j |x_i-x_j|.
+    for (atoms, actual, baseline, loss, improvement) in [
+        (vec![(0, 1, 2), (2, 1, 2)], 1, 2, (1, 2), (1, 2)),
+        (vec![(0, 1, 4), (4, 3, 4)], 1, 2, (7, 4), (-3, 4)),
+        (vec![(0, 1, 3), (3, 2, 3)], 2, 1, (2, 3), (1, 3)),
+        (vec![(0, 1, 2), (2, 1, 2)], 5, 5, (7, 2), (-7, 2)),
+        (vec![(0, 1, 2), (2, 1, 2)], -1, -1, (3, 2), (-3, 2)),
+    ] {
+        let score = score_crps_exact(
+            &discrete_forecast(&atoms),
+            &discrete_forecast(&[(baseline, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(score.actual_value_scaled, ExactI128(actual));
+        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(loss.0, loss.1).unwrap());
+        assert_eq!(
+            score.baseline_loss_scaled,
+            ExactRatio::new_canonical((baseline - actual).abs(), 1).unwrap()
+        );
+        assert_eq!(
+            score.improvement_scaled,
+            ExactRatio::new_canonical(improvement.0, improvement.1).unwrap()
+        );
+    }
+    for (point, actual) in [(7, -5), (-8, 2), (0, 0), (i128::MIN + 7, i128::MIN)] {
+        let score = score_crps_exact(
+            &discrete_forecast(&[(point, 1, 1)]),
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(
+            score.forecast_loss_scaled,
+            ExactRatio::new_canonical(i128::try_from(point.abs_diff(actual)).unwrap(), 1).unwrap()
+        );
+    }
+
+    let raw = br#"{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"4"}},{"value_scaled":"0","weight":{"num":"1","den":"2"}},{"value_scaled":"2","weight":{"num":"1","den":"4"}}]}"#;
+    let decoded =
+        decode_committed_discrete_distribution(raw, StreamRole::Distribution, "RL-AGG-03")
+            .unwrap();
+    assert_eq!(decoded, discrete_forecast(&[(0, 1, 2), (2, 1, 2)]));
+}
+
+#[test]
+fn crps_cross_cancels_unsigned_gaps_and_enforces_exact_representation_limits() {
+    let wide_den = 1u128 << 100;
+    let wide_value = i128::try_from(wide_den).unwrap();
+    for (forecast, actual, expected) in [
+        (
+            discrete_forecast(&[(0, 1, wide_den), (wide_value, wide_value - 1, wide_den)]),
+            wide_value,
+            ExactRatio::new_canonical(1, wide_den).unwrap(),
+        ),
+        (
+            discrete_forecast(&[(i128::MIN, 1, 2), (0, 1, 2)]),
+            0,
+            ExactRatio::new_canonical(1i128 << 125, 1).unwrap(),
+        ),
+        (
+            discrete_forecast(&[(i128::MIN, 1, 3), (i128::MAX, 2, 3)]),
+            i128::MAX,
+            ExactRatio::new_canonical(i128::try_from(u128::MAX / 3).unwrap(), 3).unwrap(),
+        ),
+    ] {
+        let score = score_crps_exact(
+            &forecast,
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(score.forecast_loss_scaled, expected);
+    }
+
+    let tiny_den = 1u128 << 64;
+    for (forecast, actual) in [
+        (
+            discrete_forecast(&[(i128::MIN, 1, 2), (i128::MAX, 1, 2)]),
+            i128::MAX,
+        ),
+        (
+            discrete_forecast(&[(0, 1, tiny_den), (1, (tiny_den - 1) as i128, tiny_den)]),
+            1,
+        ),
+        (discrete_forecast(&[(i128::MIN, 1, 1)]), i128::MAX),
+    ] {
+        let error = score_crps_exact(
+            &forecast,
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+    }
+    // Both losses fit, but the exact improvement denominator does not.
+    let d1 = (1u128 << 63) - 1;
+    let d2 = (1u128 << 63) + 1;
+    let error = score_crps_exact(
+        &discrete_forecast(&[(0, 1, d1), (1, (d1 - 1) as i128, d1)]),
+        &discrete_forecast(&[(0, 1, d2), (1, (d2 - 1) as i128, d2)]),
+        1,
+        "RL-AGG-03",
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+
+    let count = MAX_CRPS_ATOMS as i128;
+    let atoms: Vec<_> = (0..count).map(|value| (value, 1, count as u128)).collect();
+    let score = score_crps_exact(
+        &discrete_forecast(&atoms),
+        &discrete_forecast(&[(0, 1, 1)]),
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap();
+    // Uniform masses at 0..n-1 have E[X]=(n-1)/2 and pair penalty=(n²-1)/(6n).
+    assert_eq!(
+        score.forecast_loss_scaled,
+        ExactRatio::reduced(2 * count * count - 3 * count + 1, (6 * count) as u128).unwrap()
+    );
+}
+
+proptest! {
+    #[test]
+    fn crps_matches_independent_pairwise_mass_formula_and_unit_transformations(
+        points in prop::collection::vec((-100i128..=100, 1i128..=20), 1..9),
+        actual in -100i128..=100,
+        baseline in -100i128..=100,
+        translation in -100i128..=100,
+        scale in 1i128..=10,
+    ) {
+        let mass: i128 = points.iter().map(|(_, weight)| *weight).sum();
+        let atoms: Vec<_> = points.iter().map(|&(value, weight)| (value, weight, mass as u128)).collect();
+        let forecast = discrete_forecast(&atoms);
+        let base = discrete_forecast(&[(baseline, 1, 1)]);
+        let score = score_crps_exact(&forecast, &base, actual, "RL-AGG-03").unwrap();
+        let absolute: i128 = points.iter().map(|&(value, weight)| weight * (value - actual).abs()).sum();
+        let mut pairs = 0i128;
+        for (i, &(left, left_mass)) in points.iter().enumerate() {
+            for &(right, right_mass) in &points[i + 1..] {
+                pairs += left_mass * right_mass * (left - right).abs();
+            }
+        }
+        let numerator = mass * absolute - pairs;
+        let denominator = (mass * mass) as u128;
+        let baseline_numerator = (baseline - actual).abs() * mass * mass;
+        prop_assert_eq!(score.forecast_loss_scaled, ExactRatio::reduced(numerator, denominator).unwrap());
+        prop_assert_eq!(score.baseline_loss_scaled, ExactRatio::reduced(baseline_numerator, denominator).unwrap());
+        prop_assert_eq!(score.improvement_scaled, ExactRatio::reduced(baseline_numerator - numerator, denominator).unwrap());
+
+        let mut reversed = forecast.clone();
+        reversed.atoms.reverse();
+        prop_assert_eq!(&score, &score_crps_exact(&reversed, &base, actual, "RL-AGG-03").unwrap());
+        let shifted: Vec<_> = atoms.iter().map(|&(value, num, den)| (value + translation, num, den)).collect();
+        let translated = score_crps_exact(
+            &discrete_forecast(&shifted),
+            &discrete_forecast(&[(baseline + translation, 1, 1)]),
+            actual + translation,
+            "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(translated.forecast_loss_scaled, score.forecast_loss_scaled);
+        prop_assert_eq!(translated.baseline_loss_scaled, score.baseline_loss_scaled);
+        prop_assert_eq!(translated.improvement_scaled, score.improvement_scaled);
+        let scaled: Vec<_> = atoms.iter().map(|&(value, num, den)| (value * scale, num, den)).collect();
+        let rescaled = score_crps_exact(
+            &discrete_forecast(&scaled),
+            &discrete_forecast(&[(baseline * scale, 1, 1)]),
+            actual * scale,
+            "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(rescaled.forecast_loss_scaled, ExactRatio::reduced(numerator * scale, denominator).unwrap());
+        prop_assert_eq!(rescaled.baseline_loss_scaled, ExactRatio::reduced(baseline_numerator * scale, denominator).unwrap());
+        prop_assert_eq!(rescaled.improvement_scaled, ExactRatio::reduced((baseline_numerator - numerator) * scale, denominator).unwrap());
     }
 }
 

@@ -156,8 +156,9 @@ omitting `--lane` never pools other lanes under the DOT label.
 `score_cohorts` separates author, publisher, series, support, publisher unit, target
 vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
 Every cohort retains its periods and opportunities in deterministic order. Its exact
-loss totals are available for resolved scores under `mae_exact_scaled` or
-`brier_exact_ratio`. An unsupported frozen rule never receives a substitute score. No explicit
+loss totals are available for resolved scores under `mae_exact_scaled`,
+`brier_exact_ratio` or `crps_discrete_exact_scaled`. An unsupported frozen rule
+never receives a substitute score. No explicit
 scale conversion, cross-support pooling, normalizer or inference is implied.
 
 The top-level loss fields are populated only when exactly one cohort exists and
@@ -187,6 +188,31 @@ calibration claims. MAE fields are null for Brier cohorts, and Brier totals are 
 for MAE cohorts. Heterogeneous or empty cohorts provide no top-level total of either
 kind. Exact ratio overflow refuses with FQUARRY-REF-222 before returning a report.
 Replay recomputes Brier losses from the retained commitment and outcome bytes.
+
+For `crps_discrete_exact_scaled`, both committed streams carry a finite distribution:
+`{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"1"}}]}`.
+Each stream has 1–1,024 atoms with exact scaled integer locations and strictly positive,
+canonical ratio weights summing to exactly one. No weights are normalized or silently
+dropped. Atom order and splitting mass at an identical location do not affect the score;
+the original committed bytes remain the evidence. The registered resolver supplies the
+archived scaled outcome under the original publisher unit and target vintage.
+
+The immutable `crps_score` receipt contains `actual_value_scaled`,
+`forecast_loss_scaled`, `baseline_loss_scaled` and `improvement_scaled`.
+Losses use exact finite-distribution CRPS, `E|X-y| - E|X-X'|/2`, in the target's
+scaled units. Its five legacy point fields are null and `brier_score` is absent.
+Existing MAE and Brier receipts omit `crps_score`, preserving their canonical bytes.
+Replay recomputes the score from the retained streams and archived outcome.
+
+`crps_score_totals` reports `sum_forecast_loss_scaled`, `sum_baseline_loss_scaled`,
+`net_improvement_scaled`, `mean_forecast_loss_scaled`, `mean_baseline_loss_scaled`
+and `mean_improvement_scaled` as canonical exact ratios. Means divide available-case
+sums by the cohort's raw `scored_count`. MAE and Brier totals remain separate; different
+rules, units or any other cohort dimensions never share a total. Invalid distribution
+semantics or unrepresentable exact arithmetic refuse FQUARRY-REF-222 (exit 8); malformed
+wire encodings retain FQUARRY-REF-491 (exit 8). This finite support
+format does not approximate an arbitrary density or admit calibration, dependence,
+promotion or operating-skill claims.
 
 The response labels scores `AvailableCaseDescriptiveOnly`. Its `coverage` is
 an audit of the **entire selected lane roster**, including unsubmitted, pending

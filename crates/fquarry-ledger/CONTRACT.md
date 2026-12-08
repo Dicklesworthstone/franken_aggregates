@@ -651,9 +651,10 @@ recomputes both exact losses and checks the recorded values, target vintage and 
 Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
 registration metadata or loss fields consistent with their retained source bytes.
 
-DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled` and
-`brier_exact_ratio`. The former reads `{"median_scaled":"<i128>"}` and records absolute errors.
-The latter requires strict committed distribution and baseline objects of the form
+DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled`,
+`brier_exact_ratio` and `crps_discrete_exact_scaled`. MAE reads
+`{"median_scaled":"<i128>"}` and records absolute errors. Brier requires strict committed
+distribution and baseline objects of the form
 `{"probability":{"num":"9","den":"10"}}`, with canonical reduced exact ratios in `[0,1]`.
 An archived Brier outcome must explicitly encode `{"actual_value_scaled":"0"}` or `"1"` for
 the frozen binary event. The scorer never invents a threshold over a continuous publisher value,
@@ -668,10 +669,41 @@ legacy point-score fields null. On MAE and unscored receipts this new field is o
 preserving their existing canonical wire bytes and hash chains. Replay rejects mixed score fields,
 altered probabilities, outcome or losses even when the journal has been rehashed.
 
+The discrete CRPS rule requires both pinned streams to contain exactly an `atoms` array,
+whose entries have `value_scaled` (a canonical i128 decimal string) and `weight` (a canonical
+reduced exact ratio). There must be 1–1024 raw atoms, every weight must lie in `(0,1]`, and
+the exact sum must be one. The decoder and public scorer enforce these constraints without
+renormalizing. Sorting by support value and then canonical weight deterministically coalesces
+equal support values in memory; original distribution and baseline bytes remain pinned unchanged.
+Unknown fields, positional-array object forms, numeric rather than string values, noncanonical
+ratios and invalid total mass are refused before import writes. The Day-1 writer already retains
+and verifies both streams as opaque bytes, so this representation follows the existing capture path.
+
+`score_crps_exact` computes `E|X-y| - E|X-X'|/2` by integrating nonnegative squared CDF errors
+over sorted support gaps. This takes O(n log n) time and O(n) space, including validation and
+sorting. Unsigned i128 endpoint distances are cross-cancelled against both probability-denominator
+factors before narrowing, avoiding needless overflow from a denominator square or a wide support
+gap. Cumulative weights, gap terms, partial loss sums and the final improvement must still fit
+the existing i128/u128 exact-ratio representation; otherwise scoring refuses without writing an
+outcome artifact or receipt. The method does not round, approximate or silently switch rules.
+
+`CrpsScore` records the exact archived scalar outcome, forecast and baseline losses, and signed
+baseline-minus-forecast improvement, all in the frozen scaled target unit. A one-atom distribution
+has the MAE loss when that loss fits the ratio representation. This capability represents finite
+weighted discrete distributions; other continuous densities, parametric models, quantile grids or
+unit normalizers require their own explicitly frozen representation. No parameters or weights are
+estimated from the realized outcome.
+
+CRPS results appear only in optional `ResolutionReceipt.crps_score`; all five legacy point fields
+are null and `brier_score` is absent. MAE, Brier and unscored receipts omit `crps_score`, retaining
+their previous canonical bytes. Replay recomputes CRPS from both retained streams and the archived
+outcome, under the original unit, baseline, evidence cut and vintage bindings. Missing, forged or
+mixed score-family fields are refused even after journal hashes have been recomputed.
+
 Other rule names can still be captured and imported under the existing point-stream representation;
 an eligible resolution with an unsupported rule is withheld with FQUARRY-REF-223 (exit 4) before
-appending a receipt. No score is substituted for CRPS, an unspecified `brier` rule or another declared
-rule. Scored historical receipts under unsupported rules are also withheld on replay. Brier support
+appending a receipt. No score is substituted for an unspecified `crps` or `brier` rule or another
+declared rule. Scored historical receipts under unsupported rules are also withheld on replay. Scoring support
 does not admit a calibration, inferential promotion or operating-skill claim.
 
 These are structural and arithmetic checks. A local hash chain does not authenticate an external
@@ -683,4 +715,8 @@ mutations, unsupported-rule withholding, legacy MAE byte preservation, probabili
 refusals, and independent Brier known answers: `.90` versus `.50` yields `−.56` at outcome `0` and
 `+.24` at outcome `1`; `.60` versus the frozen `.80` yields `−.12` at outcome `1`. Property cases
 compare hundredth-grid probabilities with independently calculated integer-squared losses. These
-controls do not issue a milestone gate `Pass`.
+controls also cover discrete CRPS hand answers, point masses, unsigned endpoint extremes and
+denominator cancellation, the raw support bound, invalid mass/shape refusals, frozen baseline and
+vintage checks, pre-publication arithmetic refusal and rehashed receipt mutations. CRPS property
+cases use an independent integer-mass pairwise formula and check translation, positive unit scaling
+and permutation invariance. These controls do not issue a milestone gate `Pass`.

@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio;
 use fquarry_ledger::forecast_registry::{
-    BRIER_EXACT_RATIO_RULE, EXPECTED_LANE_IDS, ForecastRegistration, ForecastRegistryError,
-    ForecastTapeStore, LeadClass, MirrorSnapshotOutcome, OpportunityDisposition, OpportunityRoster,
+    BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, EXPECTED_LANE_IDS, ForecastRegistration,
+    ForecastRegistryError, ForecastTapeStore, LeadClass, MirrorSnapshotOutcome,
+    OpportunityDisposition, OpportunityRoster,
     ResolutionReceipt, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
     audit_roster_coverage, canonical_forecast_lanes_digest, load_external_witness_trust_config,
     read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
@@ -680,43 +681,65 @@ struct ScoreTotals {
     scored_count: usize,
     forecast: u128,
     baseline: u128,
-    brier: Option<BrierTotals>,
+    brier: Option<RationalLossTotals>,
+    crps: Option<RationalLossTotals>,
     periods: BTreeSet<String>,
     opportunities: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
-struct BrierTotals {
+struct RationalLossTotals {
     forecast: ExactRatio,
     baseline: ExactRatio,
 }
 
-fn brier_arithmetic_error(lane: &str) -> ForecastRegistryError {
+fn ratio_arithmetic_error(lane: &str) -> ForecastRegistryError {
     ForecastRegistryError::chronology_or_roster(
-        "scoped Brier losses exceed the exact ratio representation",
+        "scoped proper-score losses exceed the exact ratio representation",
         lane,
     )
 }
 
-impl BrierTotals {
-    fn render(self, count: usize, lane: &str) -> Result<Value, ForecastRegistryError> {
+#[derive(Clone, Copy)]
+enum RatioScoreKind {
+    Brier,
+    Crps,
+}
+
+impl RationalLossTotals {
+    fn render(
+        self,
+        count: usize,
+        lane: &str,
+        kind: RatioScoreKind,
+    ) -> Result<Value, ForecastRegistryError> {
         let per_item =
-            ExactRatio::new(1, count as u128).map_err(|_| brier_arithmetic_error(lane))?;
+            ExactRatio::new(1, count as u128).map_err(|_| ratio_arithmetic_error(lane))?;
         let improvement = self
             .baseline
             .checked_sub(self.forecast)
-            .map_err(|_| brier_arithmetic_error(lane))?;
+            .map_err(|_| ratio_arithmetic_error(lane))?;
         let mean_forecast = self
             .forecast
             .checked_mul(per_item)
-            .map_err(|_| brier_arithmetic_error(lane))?;
+            .map_err(|_| ratio_arithmetic_error(lane))?;
         let mean_baseline = self
             .baseline
             .checked_mul(per_item)
-            .map_err(|_| brier_arithmetic_error(lane))?;
+            .map_err(|_| ratio_arithmetic_error(lane))?;
         let mean_improvement = improvement
             .checked_mul(per_item)
-            .map_err(|_| brier_arithmetic_error(lane))?;
+            .map_err(|_| ratio_arithmetic_error(lane))?;
+        if matches!(kind, RatioScoreKind::Crps) {
+            return Ok(json!({
+                "sum_forecast_loss_scaled": self.forecast,
+                "sum_baseline_loss_scaled": self.baseline,
+                "net_improvement_scaled": improvement,
+                "mean_forecast_loss_scaled": mean_forecast,
+                "mean_baseline_loss_scaled": mean_baseline,
+                "mean_improvement_scaled": mean_improvement,
+            }));
+        }
         Ok(json!({
             "sum_forecast_loss": self.forecast,
             "sum_baseline_loss": self.baseline,
@@ -735,9 +758,9 @@ impl ScoreTotals {
         baseline: u128,
         lane: &str,
     ) -> Result<(), ForecastRegistryError> {
-        if self.brier.is_some() {
+        if self.brier.is_some() || self.crps.is_some() {
             return Err(ForecastRegistryError::chronology_or_roster(
-                "point and probability losses cannot share a score cohort",
+                "point and proper-score losses cannot share a score cohort",
                 lane,
             ));
         }
@@ -755,33 +778,38 @@ impl ScoreTotals {
         Ok(())
     }
 
-    fn add_brier_loss(
+    fn add_ratio_loss(
         &mut self,
         forecast: WireRatio,
         baseline: WireRatio,
         lane: &str,
+        kind: RatioScoreKind,
     ) -> Result<(), ForecastRegistryError> {
-        if self.scored_count != 0 && self.brier.is_none() {
+        let slot = match kind {
+            RatioScoreKind::Brier => &mut self.brier,
+            RatioScoreKind::Crps => &mut self.crps,
+        };
+        if self.scored_count != 0 && slot.is_none() {
             return Err(ForecastRegistryError::chronology_or_roster(
-                "probability and point losses cannot share a score cohort",
+                "different scoring rules cannot share a score cohort",
                 lane,
             ));
         }
         let forecast = ExactRatio::from(forecast);
         let baseline = ExactRatio::from(baseline);
-        let totals = self.brier.unwrap_or(BrierTotals {
+        let totals = (*slot).unwrap_or(RationalLossTotals {
             forecast: ExactRatio::from_integer(0),
             baseline: ExactRatio::from_integer(0),
         });
         let forecast = totals
             .forecast
             .checked_add(forecast)
-            .map_err(|_| brier_arithmetic_error(lane))?;
+            .map_err(|_| ratio_arithmetic_error(lane))?;
         let baseline = totals
             .baseline
             .checked_add(baseline)
-            .map_err(|_| brier_arithmetic_error(lane))?;
-        self.brier = Some(BrierTotals { forecast, baseline });
+            .map_err(|_| ratio_arithmetic_error(lane))?;
+        *slot = Some(RationalLossTotals { forecast, baseline });
         self.scored_count += 1;
         Ok(())
     }
@@ -791,7 +819,11 @@ impl ScoreTotals {
         let has_mae_scores = has_scores && scope.scoring_rule == "mae_exact_scaled";
         let brier = self
             .brier
-            .map(|totals| totals.render(self.scored_count, &scope.lane))
+            .map(|totals| totals.render(self.scored_count, &scope.lane, RatioScoreKind::Brier))
+            .transpose()?;
+        let crps = self
+            .crps
+            .map(|totals| totals.render(self.scored_count, &scope.lane, RatioScoreKind::Crps))
             .transpose()?;
         Ok(json!({
             "scope": scope,
@@ -804,6 +836,7 @@ impl ScoreTotals {
             "sum_abs_error_baseline_scaled": has_mae_scores.then(|| self.baseline.to_string()),
             "net_mae_improvement_scaled": has_mae_scores.then(|| signed_loss_difference(self.baseline, self.forecast)),
             "brier_score_totals": brier,
+            "crps_score_totals": crps,
         }))
     }
 }
@@ -877,7 +910,26 @@ fn score_cohorts(
                             &reg.lane,
                         )
                     })?;
-                    totals.add_brier_loss(score.forecast_loss, score.baseline_loss, &reg.lane)?;
+                    totals.add_ratio_loss(
+                        score.forecast_loss,
+                        score.baseline_loss,
+                        &reg.lane,
+                        RatioScoreKind::Brier,
+                    )?;
+                }
+                CRPS_DISCRETE_EXACT_RULE => {
+                    let score = receipt.crps_score.as_ref().ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "scored CRPS resolution is missing its exact paired losses",
+                            &reg.lane,
+                        )
+                    })?;
+                    totals.add_ratio_loss(
+                        score.forecast_loss_scaled,
+                        score.baseline_loss_scaled,
+                        &reg.lane,
+                        RatioScoreKind::Crps,
+                    )?;
                 }
                 _ => {
                     return Err(ForecastRegistryError::promotion_or_coverage_missing(
@@ -1085,6 +1137,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             "sum_abs_error_baseline_scaled": aggregate("sum_abs_error_baseline_scaled"),
             "net_mae_improvement_scaled": aggregate("net_mae_improvement_scaled"),
             "brier_score_totals": aggregate("brier_score_totals"),
+            "crps_score_totals": aggregate("crps_score_totals"),
             "score_cohorts": cohorts,
             "claim_ceiling": "PublicMonitorLaneOnly",
             "operating_skill_claim": false,
@@ -1142,6 +1195,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         "sum_abs_error_baseline_scaled": null,
         "net_mae_improvement_scaled": null,
         "brier_score_totals": null,
+        "crps_score_totals": null,
         "claim_ceiling": "PublicMonitorLaneOnly",
         "operating_skill_claim": false,
         "dot_monitor": dot_monitor,
@@ -1151,7 +1205,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
 
 #[cfg(test)]
 mod score_tests {
-    use super::{ScoreTotals, signed_loss_difference};
+    use super::{RatioScoreKind, ScoreTotals, signed_loss_difference};
     use fquarry_wire::exact::ExactRatio as WireRatio;
 
     #[test]
@@ -1191,7 +1245,7 @@ mod score_tests {
     }
 
     #[test]
-    fn brier_ratio_overflow_leaves_both_totals_and_count_unchanged() {
+    fn proper_score_ratio_overflow_leaves_both_totals_and_count_unchanged() {
         // Both inputs are possible squared probability errors. Their sum's
         // denominator exceeds u128 even though each individual loss is in [0,1].
         let probability_denominator = u128::from(u64::MAX) - 1;
@@ -1202,22 +1256,34 @@ mod score_tests {
         .unwrap();
         let quarter = WireRatio::new_canonical(1, 4).unwrap();
         let ninth = WireRatio::new_canonical(1, 9).unwrap();
-        for baseline_overflows in [false, true] {
-            let mut totals = ScoreTotals::default();
-            let (forecast, baseline) = if baseline_overflows {
-                (quarter, tiny_loss)
-            } else {
-                (tiny_loss, quarter)
-            };
-            totals.add_brier_loss(forecast, baseline, "RL-AGG-04").unwrap();
-            let before = totals.brier.unwrap();
-            let error = totals.add_brier_loss(ninth, ninth, "RL-AGG-04").unwrap_err();
-            assert_eq!(error.code(), "FQUARRY-REF-222");
-            assert_eq!(error.exit_code(), 8);
-            let after = totals.brier.unwrap();
-            assert_eq!(after.forecast, before.forecast);
-            assert_eq!(after.baseline, before.baseline);
-            assert_eq!(totals.scored_count, 1);
+        for kind in [RatioScoreKind::Brier, RatioScoreKind::Crps] {
+            for baseline_overflows in [false, true] {
+                let mut totals = ScoreTotals::default();
+                let (forecast, baseline) = if baseline_overflows {
+                    (quarter, tiny_loss)
+                } else {
+                    (tiny_loss, quarter)
+                };
+                totals
+                    .add_ratio_loss(forecast, baseline, "RL-AGG-04", kind)
+                    .unwrap();
+                let before = match kind {
+                    RatioScoreKind::Brier => totals.brier.unwrap(),
+                    RatioScoreKind::Crps => totals.crps.unwrap(),
+                };
+                let error = totals
+                    .add_ratio_loss(ninth, ninth, "RL-AGG-04", kind)
+                    .unwrap_err();
+                assert_eq!(error.code(), "FQUARRY-REF-222");
+                assert_eq!(error.exit_code(), 8);
+                let after = match kind {
+                    RatioScoreKind::Brier => totals.brier.unwrap(),
+                    RatioScoreKind::Crps => totals.crps.unwrap(),
+                };
+                assert_eq!(after.forecast, before.forecast);
+                assert_eq!(after.baseline, before.baseline);
+                assert_eq!(totals.scored_count, 1);
+            }
         }
     }
 }
