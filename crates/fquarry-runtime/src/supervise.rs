@@ -1039,7 +1039,8 @@ fn is_file_flag(flag: &str) -> bool {
 
 fn is_scalar_value_flag(flag: &str) -> bool {
     matches!(flag, "--mode" | "--sleep-ms" | "--bytes"
-        | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256")
+        | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256"
+        | "--workbook-table-json")
 }
 
 fn looks_like_filesystem_path(token: &str) -> bool {

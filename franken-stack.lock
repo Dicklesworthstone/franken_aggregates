@@ -501,7 +501,7 @@ posture = "Consume"
 closure = "ingest"
 source_digest = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
 licence_digest = "57847694d40b096ce03087f5cf0b3a485d3625658cbdbe8b5a6110cd6cce0681"
-use_scope = "zip =2.6.1 with default-features=false and features=[deflate]; bounded stored/deflated tabular member decoding and CRC32 verification in isolated ingest (BD-019.03)"
+use_scope = "zip =2.6.1 with default-features=false and features=[deflate]; bounded stored/deflated tabular and explicitly selected XLSX member decoding with CRC32 verification in isolated ingest (BD-019.03)"
 call_site = "ingest/crates/fquarry-ingest/src/quarantine/zip_container.rs"
 targets = []
 
@@ -515,3 +515,30 @@ pin = "1d42731efcad72e9f653a5ca46ed8306f4a3ca72"
 [records.fallback]
 row_class = "Required"
 fallback = "Refuse ZIP containers and retain registered plain-text quarantine until an audited replacement decoder is admitted"
+
+# Bounded SpreadsheetML XML parsing (BD-019.03, ADR-DATA-05).
+# Registry checksum/deps=[] verified in crates.io-index ro/xm/roxmltree for 0.20.0.
+# MIT option selected from MIT OR Apache-2.0. Exact LICENSE-MIT is 1,083 bytes,
+# Git blob 916c703e1b3ffdcd35ac70629bc107a572c3a5a5 at the immutable source commit.
+# Its SHA-256 is fffe218c1e349e1d482a05677f2ce850502f88298174d77f6ac7c04821db7899.
+# This candidate use has no runner-produced target graph or admission witness.
+[[records]]
+consumer = "fquarry-ingest"
+posture = "Consume"
+closure = "ingest"
+source_digest = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+licence_digest = "cc7e7a3a2909bcb4c255d45cd222657802bc9b0abff1bbd89ef62fa80caf35d3"
+use_scope = "roxmltree =0.20.0 with default-features=false and features=[std]; bounded UTF-8 SpreadsheetML parsing, DTD forbidden, explicit node and depth limits; isolated ingest only (BD-019.03)"
+call_site = "ingest/crates/fquarry-ingest/src/quarantine/xlsx.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#roxmltree"
+commit_or_version = "=0.20.0"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "6dffb22cb4113a168928ca9a2eec3c2961820a98"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Refuse XLSX tables and retain registered delimited/ZIP quarantine until a replacement XML parser is qualified"

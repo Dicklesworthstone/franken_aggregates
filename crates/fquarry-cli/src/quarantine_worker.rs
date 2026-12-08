@@ -10,6 +10,7 @@ use fquarry_runtime::supervise::ProcessWitness;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_INPUT_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerReply,
     QuarantineWorkerRequest,
+    MAX_WORKBOOK_SELECTION_BYTES, WorkbookSelection, decode_workbook_selection,
 };
 use fquarry_wire::corpus::sha256_wire_digest;
 use crate::corpus_commands::DIALECTS_TOML;
@@ -31,6 +32,8 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
             .ok_or_else(|| usage("--timeout-ms must be an integer from 0 through 30000"))?,
         None => 30_000,
     };
+    let workbook = command.options.get("workbook-table")
+        .map(|file| read_workbook_selection(Path::new(file))).transpose()?;
     let io_error = |_| QueryError {
         code: "FQUARRY-REF-235", exit: 5, message: "quarantine input could not be read".into(),
     };
@@ -60,6 +63,7 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
         dialect_id: option("dialect")?.clone(), content_sha256: sha256_wire_digest(&raw),
         dialect_registry_sha256: sha256_wire_digest(DIALECTS_TOML.as_bytes()),
         check_pii: command.flags.contains("check-pii"),
+        workbook,
     };
     drop(raw);
     run_quarantine_worker(program, &path, &request,
@@ -67,6 +71,25 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
         .map_err(|error| QueryError {
             code: error.code(), exit: error.exit_code(), message: error.to_string(),
         })
+}
+
+fn read_workbook_selection(path: &Path) -> Result<WorkbookSelection, QueryError> {
+    let io_error = |_| QueryError {
+        code: "FQUARRY-REF-235", exit: 5,
+        message: "workbook table selection could not be read as a regular local file".into(),
+    };
+    if !std::fs::metadata(path).map_err(io_error)?.is_file() {
+        return Err(io_error(std::io::Error::other("not a regular file")));
+    }
+    let file = File::open(path).map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.len() > MAX_WORKBOOK_SELECTION_BYTES as u64 {
+        return Err(usage("--workbook-table must be a regular JSON file within 8 KiB"));
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_WORKBOOK_SELECTION_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
+    decode_workbook_selection(&bytes)
+        .map_err(|_| usage("--workbook-table must declare an exact worksheet, header, row range and ordered column mapping within its budgets"))
 }
 
 /// Recognition only routes/refuses container bytes; it never decompresses them.

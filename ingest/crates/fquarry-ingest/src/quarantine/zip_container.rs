@@ -1,6 +1,6 @@
 //! Bounded ZIP decoding for registered tabular dialects; never extracts to the filesystem.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
 use fquarry_wire::WireDigest;
@@ -55,6 +55,38 @@ pub(super) fn extract_tabular_member(raw: &[u8]) -> Result<DecodedZipMember, Ing
 }
 
 fn extract_with_budget(raw: &[u8], budget: ZipBudget) -> Result<DecodedZipMember, IngestError> {
+    let mut archive = BoundedZipArchive::with_budget(raw, budget)?;
+    let mut selected = None;
+    for (name, index) in &archive.names {
+        let lower = name.to_ascii_lowercase();
+        if [".txt", ".csv", ".tsv"].iter().any(|ext| lower.ends_with(ext))
+            && selected.replace(*index).is_some()
+        {
+            return Err(refusal("ambiguous_zip_members", "ZIP must contain exactly one tabular member; no first-file selection is performed"));
+        }
+    }
+    let index = selected.ok_or_else(|| refusal(
+        "missing_zip_tabular_member", "ZIP contains no .txt, .csv, or .tsv file",
+    ))?;
+    archive.read_index(index, budget.member_bytes)
+}
+
+/// One preflight and metadata validation for every entry, followed by bounded reads
+/// of explicitly selected members. XLSX uses this same archive boundary as tabular ZIP.
+pub(super) struct BoundedZipArchive<'a> {
+    archive: ZipArchive<Cursor<&'a [u8]>>,
+    names: BTreeMap<String, usize>,
+    archive_sha256: WireDigest,
+    archive_bytes: u64,
+    entries: usize,
+}
+
+impl<'a> BoundedZipArchive<'a> {
+    pub(super) fn open(raw: &'a [u8]) -> Result<Self, IngestError> {
+        Self::with_budget(raw, ZIP_BUDGET)
+    }
+
+    fn with_budget(raw: &'a [u8], budget: ZipBudget) -> Result<Self, IngestError> {
     let (expected_entries, directory_start) = preflight_directory(raw, budget)?;
     let mut archive = ZipArchive::new(Cursor::new(raw))
         .map_err(|_| refusal("invalid_zip_archive", "ZIP structure could not be decoded"))?;
@@ -67,14 +99,13 @@ fn extract_with_budget(raw: &[u8], budget: ZipBudget) -> Result<DecodedZipMember
         return Err(refusal("duplicate_zip_member_name", "ZIP member names must be unique"));
     }
 
-    let mut names = BTreeSet::new();
-    let mut selected = None;
+    let mut names = BTreeMap::new();
     for index in 0..archive.len() {
         // Metadata inspection must not start decompression or require a password.
         let entry = archive.by_index_raw(index)
             .map_err(|_| refusal("invalid_zip_member", "ZIP member header could not be decoded"))?;
         validate_name(entry.name().as_bytes())?;
-        if !names.insert(entry.name().to_owned()) {
+        if names.insert(entry.name().to_owned(), index).is_some() {
             return Err(refusal("duplicate_zip_member_name", "ZIP member names must be unique"));
         }
         if entry.is_symlink()
@@ -99,43 +130,52 @@ fn extract_with_budget(raw: &[u8], budget: ZipBudget) -> Result<DecodedZipMember
         if entry.size() > budget.member_bytes as u64 {
             return Err(refusal("zip_member_budget_exceeded", "ZIP member exceeds the uncompressed byte budget"));
         }
-        if entry.is_dir() {
-            continue;
-        }
-        let lower = entry.name().to_ascii_lowercase();
-        if [".txt", ".csv", ".tsv"].iter().any(|ext| lower.ends_with(ext))
-            && selected.replace(index).is_some()
-        {
-            return Err(refusal("ambiguous_zip_members", "ZIP must contain exactly one tabular member; no first-file selection is performed"));
-        }
     }
-    let index = selected.ok_or_else(|| refusal(
-        "missing_zip_tabular_member", "ZIP contains no .txt, .csv, or .tsv file",
-    ))?;
-    let mut entry = archive.by_index(index)
+    Ok(Self {
+        archive, names, archive_sha256: sha256_wire_digest(raw),
+        archive_bytes: raw.len() as u64, entries: expected_entries,
+    })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.entries
+    }
+
+    pub(super) fn read_member(&mut self, name: &str, limit: usize) -> Result<Vec<u8>, IngestError> {
+        let index = self.names.get(name).copied()
+            .ok_or_else(|| refusal("missing_zip_member", "An explicitly referenced ZIP member is missing"))?;
+        Ok(self.read_index(index, limit)?.bytes)
+    }
+
+    fn read_index(&mut self, index: usize, limit: usize) -> Result<DecodedZipMember, IngestError> {
+    let mut entry = self.archive.by_index(index)
         .map_err(|_| refusal("invalid_zip_member", "Selected ZIP member could not be opened"))?;
+    if entry.is_dir() || entry.size() > limit as u64 {
+        return Err(refusal("zip_member_budget_exceeded", "Selected ZIP member is not a bounded regular file"));
+    }
     let declared_size = entry.size();
     let member_name = entry.name().to_owned();
     let mut bytes = Vec::new();
     // The extra byte distinguishes reaching our budget from reaching the actual EOF.
     // Reading through EOF is necessary for zip's CRC32 validation, including empty files.
-    entry.by_ref().take(budget.member_bytes as u64 + 1).read_to_end(&mut bytes)
+    entry.by_ref().take(limit as u64 + 1).read_to_end(&mut bytes)
         .map_err(|_| refusal("zip_member_integrity_failed", "Selected ZIP member failed decompression or CRC32 verification"))?;
-    if bytes.len() > budget.member_bytes {
+    if bytes.len() > limit {
         return Err(refusal("zip_member_budget_exceeded", "ZIP member exceeds the uncompressed byte budget"));
     }
     if bytes.len() as u64 != declared_size {
         return Err(refusal("zip_member_size_mismatch", "ZIP member length differs from its declared uncompressed size"));
     }
     let provenance = ZipMemberProvenance {
-        archive_sha256: sha256_wire_digest(raw),
+        archive_sha256: self.archive_sha256.clone(),
         member_sha256: sha256_wire_digest(&bytes),
         member_name,
-        archive_bytes: raw.len() as u64,
+        archive_bytes: self.archive_bytes,
         member_bytes: bytes.len() as u64,
-        archive_entries: expected_entries as u64,
+        archive_entries: self.entries as u64,
     };
     Ok(DecodedZipMember { bytes, provenance })
+    }
 }
 
 /// Locate only an end record whose comment ends at EOF. Trailing payloads and prefixes

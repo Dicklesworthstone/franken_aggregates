@@ -558,3 +558,41 @@ registration and creates no new frame, including after resolution. Existing fore
 dispositions cannot be replaced and new opportunities cannot be invented. The new registration
 is reachable through ordinary show, resolve, score and audit routes; all existing
 `PublicMonitorLaneOnly` limits remain.
+
+## Explicit XLSX table selection
+
+DESIGN (BD-019.03 / ADR-DATA-05): `data quarantine --file FILE --worker-bin ABSOLUTE
+--workbook-table TABLE.json --dialect ID --source ID` sends actual XLSX bytes to the
+isolated ingest worker. `TABLE.json` is a strict JSON object of at most 8 KiB:
+
+~~~json
+{
+  "sheet": "2025",
+  "header_row": 4,
+  "first_data_row": 5,
+  "last_data_row": 6,
+  "columns": [
+    {"column": "A", "expected_header": "Permit", "output_header": "PERMIT_ID"},
+    {"column": "B", "expected_header": "Total Tons Production", "output_header": "PRODUCTION_TONS"}
+  ]
+}
+~~~
+
+These coordinates are illustrative, not a declaration of any publisher's layout. The
+caller declares the exact sheet, header, data interval and ordered column mapping; the
+decoder verifies them against the workbook. It never chooses a year, sheet or header by
+guessing. Hidden and sparse rows within the selected interval participate in row accounting.
+The returned row count and total cover that declared interval only. The envelope retains
+`workbook_selection` and workbook/worksheet digests beside the verified process witness.
+
+The selection participates in request/reply identity and is preserved in refusal remedies.
+Supplying it without a worker is a usage error, and supplying it for non-XLSX input refuses.
+Main reads the selection as bounded data and sends canonical JSON as one scalar worker
+argument; the worker receives filesystem permission only for the selected input workbook.
+Selected formulas are refused even when a cached value exists; no formula engine runs.
+Headers cannot rename registered PII out of its drop policy, and original numeric spellings
+remain covered by residual checks before exact number conversion can hide copied values.
+
+This route supplies a scoped local-file parse. It grants no source authenticity, complete
+workbook coverage, unit conversion, corpus admission or independent gate receipt. Binary
+OLE2/BIFF8 `.xls` workbooks still require a separate native decoder.

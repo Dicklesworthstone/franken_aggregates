@@ -6,6 +6,7 @@ use fquarry_core::ids::OccurrenceId;
 use fquarry_core::kernelctl::ComputeBudget;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QuarantineWorkerReply, QuarantineWorkerRequest, decode_worker_reply,
+    WORKBOOK_SELECTION_BUDGET,
 };
 use crate::intake::{ExecutionControl, RuntimeError};
 use crate::supervise::{
@@ -38,6 +39,12 @@ pub fn run_quarantine_worker(
     ];
     if request.check_pii {
         argv.push("--check-pii".into());
+    }
+    if let Some(selection) = &request.workbook {
+        let bytes = fquarry_wire::canonical::to_jcs_bytes(selection, WORKBOOK_SELECTION_BUDGET)?;
+        let json = String::from_utf8(bytes)
+            .map_err(|_| RuntimeError::usage("workbook selection must be valid UTF-8"))?;
+        argv.extend(["--workbook-table-json".into(), json]);
     }
     let spec = WorkerSpec {
         program: program.to_path_buf(), argv, env: BTreeMap::new(), working_dir: None, budget,

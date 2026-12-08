@@ -305,7 +305,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-08/BD-019.03"
 proof = "GATE-SURF-01"
-summary = "Validate a registered input; use --worker-bin for isolated ZIP/container quarantine (64 MiB input, 30 s maximum)."
+summary = "Validate a registered input; use --worker-bin for ZIP/XLSX and --workbook-table for an exact worksheet selection (64 MiB input, 30 s maximum)."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
@@ -313,11 +313,11 @@ effects = ["local-input-read", "subprocess", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--emit-report", "--check-pii", "--help"]
-options = [{ name = "file", value_name = "FILE", required = false }, { name = "dialect", value_name = "ID", required = false }, { name = "source", value_name = "ID", required = false }, { name = "worker-bin", value_name = "FILE", required = false }, { name = "timeout-ms", value_name = "MILLISECONDS", required = false }]
+options = [{ name = "file", value_name = "FILE", required = false }, { name = "dialect", value_name = "ID", required = false }, { name = "source", value_name = "ID", required = false }, { name = "worker-bin", value_name = "FILE", required = false }, { name = "timeout-ms", value_name = "MILLISECONDS", required = false }, { name = "workbook-table", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = [["data", "quarantine", "--file", "sample.csv", "--dialect", "pa_dep_im_xlsx_v1", "--source", "pa.dep_im", "--emit-report", "--check-pii", "--json"]]
+examples = [["data", "quarantine", "--file", "sample.csv", "--dialect", "pa_dep_im_xlsx_v1", "--source", "pa.dep_im", "--emit-report", "--check-pii", "--json"], ["data", "quarantine", "--file", "production.xlsx", "--workbook-table", "table.json", "--worker-bin", "/path/to/fquarry-ingest", "--dialect", "pa_dep_im_xlsx_v1", "--source", "pa.dep_im", "--emit-report", "--check-pii", "--json"]]
 
 [[verbs]]
 id = "data.verify"

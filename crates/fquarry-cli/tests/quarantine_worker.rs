@@ -56,54 +56,65 @@ fn assert_refusal(envelope: &Envelope<Value>, code: &str, exit: u8) {
     assert!(envelope.data.is_none());
 }
 
-// One standard single-member Stored ZIP, built without linking a parser or
-// compressor into main. Local/central records share the exact CRC32 and sizes.
+// Standard Stored ZIP members, built without linking a parser or compressor
+// into main. Local/central records share the exact CRC32, sizes and offsets.
 fn stored_zip(name: &str, bytes: &[u8]) -> Vec<u8> {
+    stored_zip_members(&[(name, bytes)])
+}
+
+fn stored_zip_members(members: &[(&str, &[u8])]) -> Vec<u8> {
     fn u16le(output: &mut Vec<u8>, value: u16) {
         output.extend_from_slice(&value.to_le_bytes());
     }
     fn u32le(output: &mut Vec<u8>, value: u32) {
         output.extend_from_slice(&value.to_le_bytes());
     }
-    let mut crc = !0_u32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 0 { crc >> 1 } else { (crc >> 1) ^ 0xedb8_8320 };
-        }
-    }
-    crc = !crc;
-    let size = u32::try_from(bytes.len()).unwrap();
-    let name_len = u16::try_from(name.len()).unwrap();
     let mut zip = Vec::new();
-    u32le(&mut zip, 0x0403_4b50);
-    for field in [20, 0, 0, 0, 33] {
-        u16le(&mut zip, field);
+    let mut directory = Vec::new();
+    for (name, bytes) in members {
+        let offset = u32::try_from(zip.len()).unwrap();
+        let mut crc = !0_u32;
+        for byte in *bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 0 { crc >> 1 } else { (crc >> 1) ^ 0xedb8_8320 };
+            }
+        }
+        crc = !crc;
+        let size = u32::try_from(bytes.len()).unwrap();
+        let name_len = u16::try_from(name.len()).unwrap();
+        u32le(&mut zip, 0x0403_4b50);
+        for field in [20, 0, 0, 0, 33] {
+            u16le(&mut zip, field);
+        }
+        u32le(&mut zip, crc);
+        u32le(&mut zip, size);
+        u32le(&mut zip, size);
+        u16le(&mut zip, name_len);
+        u16le(&mut zip, 0);
+        zip.extend_from_slice(name.as_bytes());
+        zip.extend_from_slice(bytes);
+
+        u32le(&mut directory, 0x0201_4b50);
+        for field in [20, 20, 0, 0, 0, 33] {
+            u16le(&mut directory, field);
+        }
+        u32le(&mut directory, crc);
+        u32le(&mut directory, size);
+        u32le(&mut directory, size);
+        for field in [name_len, 0, 0, 0, 0] {
+            u16le(&mut directory, field);
+        }
+        u32le(&mut directory, 0);
+        u32le(&mut directory, offset);
+        directory.extend_from_slice(name.as_bytes());
     }
-    u32le(&mut zip, crc);
-    u32le(&mut zip, size);
-    u32le(&mut zip, size);
-    u16le(&mut zip, name_len);
-    u16le(&mut zip, 0);
-    zip.extend_from_slice(name.as_bytes());
-    zip.extend_from_slice(bytes);
     let directory_at = u32::try_from(zip.len()).unwrap();
-    u32le(&mut zip, 0x0201_4b50);
-    for field in [20, 20, 0, 0, 0, 33] {
-        u16le(&mut zip, field);
-    }
-    u32le(&mut zip, crc);
-    u32le(&mut zip, size);
-    u32le(&mut zip, size);
-    for field in [name_len, 0, 0, 0, 0] {
-        u16le(&mut zip, field);
-    }
-    u32le(&mut zip, 0);
-    u32le(&mut zip, 0);
-    zip.extend_from_slice(name.as_bytes());
-    let directory_size = u32::try_from(zip.len()).unwrap() - directory_at;
+    let directory_size = u32::try_from(directory.len()).unwrap();
+    zip.extend_from_slice(&directory);
     u32le(&mut zip, 0x0605_4b50);
-    for field in [0, 0, 1, 1] {
+    let count = u16::try_from(members.len()).unwrap();
+    for field in [0, 0, count, count] {
         u16le(&mut zip, field);
     }
     u32le(&mut zip, directory_size);
@@ -149,6 +160,52 @@ fn worker_options_refuse_relative_binaries_stdin_and_invalid_deadlines() {
     for case in cases {
         let (_, envelope) = invoke(&case, temp.path());
         assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+    }
+}
+
+#[test]
+fn workbook_table_requires_worker_and_validates_selection_before_spawning() {
+    let temp = tempdir().unwrap();
+    let input = temp.path().join("table.xlsx");
+    fs::write(&input, b"synthetic input never parsed by an absent worker").unwrap();
+    let table = temp.path().join("table.json");
+    let missing_worker = temp.path().join("not-built-ingest-worker");
+    let valid = serde_json::json!({
+        "sheet": "2025", "header_row": 1, "first_data_row": 2, "last_data_row": 3,
+        "columns": [
+            {"column": "A", "expected_header": "Permit", "output_header": "PERMIT_ID"},
+            {"column": "B", "expected_header": "Total Tons Production", "output_header": "PRODUCTION_TONS"}
+        ]
+    });
+    fs::write(&table, serde_json::to_vec(&valid).unwrap()).unwrap();
+    let with_table = |worker: Option<&Path>| {
+        let mut command = args(&input, "pa_dep_im_xlsx_v1", "pa.dep_im", worker);
+        command.extend(["--workbook-table".into(), table.to_str().unwrap().into()]);
+        command
+    };
+    let (_, envelope) = invoke(&with_table(None), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+    let (_, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-531", 4);
+
+    for mutation in ["range", "header", "duplicate", "unknown", "json", "budget"] {
+        let mut value = valid.clone();
+        match mutation {
+            "range" => value["last_data_row"] = 1.into(),
+            "header" => value["columns"][0]["expected_header"] = "".into(),
+            "duplicate" => value["columns"][1]["column"] = "A".into(),
+            "unknown" => value["infer_year"] = true.into(),
+            _ => {}
+        }
+        let bytes = match mutation {
+            "json" => b"{private-invalid-selection".to_vec(),
+            "budget" => vec![b' '; 8193],
+            _ => serde_json::to_vec(&value).unwrap(),
+        };
+        fs::write(&table, bytes).unwrap();
+        let (rendered, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+        assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+        assert!(!String::from_utf8(rendered).unwrap().contains("private-invalid-selection"));
     }
 }
 
@@ -281,6 +338,7 @@ fn supervised_ingest_cross_closure_round_trip() {
             content_sha256: sha256_wire_digest(bytes),
             dialect_registry_sha256: sha256_wire_digest(DIALECTS.as_bytes()),
             check_pii: true,
+            workbook: None,
         };
         let (reply, witness) = run_quarantine_worker(
             &worker, &fs::canonicalize(&file).unwrap(), &request,
@@ -313,3 +371,91 @@ fn supervised_ingest_cross_closure_round_trip() {
     }
     assert_selected_tons_contract(temp.path(), Some(&worker));
 }
+
+#[test]
+#[ignore = "requires separately built real ingest executable in FQUARRY_INGEST_TEST_BIN"]
+fn supervised_xlsx_cross_closure_round_trip() {
+    let worker = configured_worker();
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("input.xlsx");
+    let table = temp.path().join("selection.json");
+    let content_types = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+ <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+ <Default Extension="xml" ContentType="application/xml"/>
+ <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+ <Override PartName="/xl/worksheets/private-sheet-marker.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="office" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+    let workbook = br#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+ <sheets><sheet name="2025" sheetId="1" r:id="selected"/></sheets>
+</workbook>"#;
+    let workbook_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="selected" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/private-sheet-marker.xml"/>
+</Relationships>"#;
+    let worksheet = br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+ <row r="1"><c r="A1" t="inlineStr"><is><t>private-unselected-title</t></is></c></row>
+ <row r="2"><c r="A2" t="inlineStr"><is><t>Permit</t></is></c><c r="B2" t="inlineStr"><is><t>Total Tons Production</t></is></c></row>
+ <row r="3"><c r="A3" t="inlineStr"><is><t>private-xlsx-row-1</t></is></c><c r="B3" t="n"><v>25</v></c></row>
+ <row r="4"><c r="A4" t="inlineStr"><is><t>private-xlsx-row-2</t></is></c><c r="B4"><v>7</v></c></row>
+ <row r="5"><c r="A5" t="inlineStr"><is><t>private-unselected-permit</t></is></c><c r="B5"><v>900</v></c></row>
+</sheetData></worksheet>"#;
+    let members: [(&str, &[u8]); 5] = [
+        ("[Content_Types].xml", content_types),
+        ("_rels/.rels", root_rels),
+        ("xl/workbook.xml", workbook),
+        ("xl/_rels/workbook.xml.rels", workbook_rels),
+        ("xl/worksheets/private-sheet-marker.xml", worksheet),
+    ];
+    let raw = stored_zip_members(&members);
+    fs::write(&file, &raw).unwrap();
+    let mut selection = serde_json::json!({
+        "sheet":"2025", "header_row":2, "first_data_row":3, "last_data_row":4,
+        "columns":[
+            {"column":"A", "expected_header":"Permit", "output_header":"PERMIT_ID"},
+            {"column":"B", "expected_header":"Total Tons Production", "output_header":"PRODUCTION_TONS"}
+        ],
+    });
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let mut command = args(&file, "pa_dep_im_xlsx_v1", "pa.dep_im", Some(&worker));
+    command.extend(["--workbook-table".into(), table.to_str().unwrap().into()]);
+    let (rendered, envelope) = invoke(&command, temp.path());
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.as_ref().unwrap();
+    // Only explicit rows 3..4 contribute: 25 + 7 = 32; the later 900 is outside
+    // the selected table. The title never substitutes for the selected header.
+    assert_eq!(data["accepted_tons_sum"], "32");
+    assert_eq!(data["report"]["rows_in"], 2);
+    assert_eq!(data["report"]["rows_accepted"], 2);
+    assert_eq!(data["report"]["rows_quarantined"], 0);
+    assert_eq!(data["report"]["rows_excluded"], 0);
+    assert_eq!(data["report"]["rows_dropped"], 0);
+    assert_eq!(data["content_digest"], sha256_wire_digest(&raw).as_str());
+    let ingest = &data["ingest_worker"];
+    assert_eq!(ingest["workbook_selection"], selection);
+    assert_eq!(ingest["workbook"]["archive_sha256"], sha256_wire_digest(&raw).as_str());
+    assert_eq!(ingest["workbook"]["worksheet_sha256"], sha256_wire_digest(worksheet).as_str());
+    assert_eq!(ingest["workbook"]["archive_entries"], 5);
+    assert_eq!(ingest["workbook"]["expanded_xml_bytes"], members.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>());
+    assert!(ingest["workbook"]["shared_strings_sha256"].is_null());
+    assert!(ingest["zip_member"].is_null());
+    assert_eq!(ingest["parsed_ole2_biff8"], false);
+    assert_eq!(ingest["independently_admitted"], false);
+    let witness: ProcessWitness = serde_json::from_value(ingest["process_witness"].clone()).unwrap();
+    assert_reaped(&witness, 0);
+    assert!(!String::from_utf8(rendered).unwrap().contains("private-"));
+
+    selection["columns"][1]["expected_header"] = "wrong-private-header-marker".into();
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let (rendered, refused) = invoke(&command, temp.path());
+    assert_refusal(&refused, "FQUARRY-REF-261", 8);
+    assert_eq!(refused.refusal.as_ref().unwrap().reason, "xlsx_header_identity_mismatch");
+    assert!(!String::from_utf8(rendered).unwrap().contains("private-"));
+}
+

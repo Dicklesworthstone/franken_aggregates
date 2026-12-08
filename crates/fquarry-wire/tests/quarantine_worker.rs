@@ -7,6 +7,7 @@ use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal,
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
     QuarantineWorkerSummary, QuarantineZipWitness, decode_worker_reply,
+    WorkbookColumn, WorkbookProvenance, WorkbookSelection, decode_workbook_selection,
 };
 
 fn example() -> QuarantineWorkerReply {
@@ -17,6 +18,7 @@ fn example() -> QuarantineWorkerReply {
         content_sha256: sha256_wire_digest(b"synthetic archive"),
         dialect_registry_sha256: sha256_wire_digest(b"synthetic registry"),
         check_pii: true,
+        workbook: None,
     };
     let mut report = QuarantineReportWire {
         source_id: request.source_id.clone(),
@@ -44,6 +46,7 @@ fn example() -> QuarantineWorkerReply {
             member_bytes: 20,
             archive_entries: 1,
         }),
+        workbook: None,
     };
     QuarantineWorkerReply { request, result: QuarantineWorkerResult::Accepted { summary } }
 }
@@ -130,4 +133,122 @@ fn duplicate_unknown_truncated_and_oversized_replies_refuse() {
     assert!(decode_worker_reply(&serde_json::to_vec(&value).unwrap(), &reply.request, 0).is_err());
     let oversized = vec![b' '; MAX_WORKER_REPLY_BYTES + 1];
     assert!(decode_worker_reply(&oversized, &reply.request, 0).is_err());
+}
+
+fn workbook_selection() -> WorkbookSelection {
+    WorkbookSelection {
+        sheet: "2025".into(), header_row: 4, first_data_row: 5, last_data_row: 5,
+        columns: vec![
+            WorkbookColumn { column: "A".into(), expected_header: "Permit".into(), output_header: "PERMIT".into() },
+            WorkbookColumn { column: "B".into(), expected_header: "Total Tons Production".into(), output_header: "PRODUCTION_TONS".into() },
+        ],
+    }
+}
+
+fn workbook_reply() -> QuarantineWorkerReply {
+    let mut reply = example();
+    reply.request.workbook = Some(workbook_selection());
+    let archive_sha256 = reply.request.content_sha256.clone();
+    let candidate = summary(&mut reply);
+    candidate.zip_member = None;
+    candidate.workbook = Some(WorkbookProvenance {
+        archive_sha256,
+        worksheet_sha256: sha256_wire_digest(b"worksheet XML"),
+        shared_strings_sha256: Some(sha256_wire_digest(b"shared strings XML")),
+        expanded_xml_bytes: 2000,
+        archive_entries: 6,
+    });
+    reply
+}
+
+#[test]
+fn workbook_table_coordinates_are_explicit_ordered_and_bounded() {
+    let selection = workbook_selection();
+    assert_eq!(decode_workbook_selection(&serde_json::to_vec(&selection).unwrap()).unwrap(), selection);
+    for coordinate in ["", "a", "A1", "$A", "AAAA", "XFE", "ZZZ"] {
+        let mut invalid = selection.clone();
+        invalid.columns[0].column = coordinate.into();
+        assert!(invalid.validate().is_err(), "{coordinate}");
+    }
+    let mut last_column = selection.clone();
+    last_column.columns[1].column = "XFD".into();
+    assert_eq!(last_column.columns[1].column_index(), Some(16384));
+    assert!(last_column.validate().is_ok());
+    for mutation in ["reverse", "duplicate", "field", "empty", "header", "range", "past_sheet", "rows", "cells", "name", "encoding"] {
+        let mut invalid = selection.clone();
+        match mutation {
+            "reverse" => invalid.columns.reverse(),
+            "duplicate" => invalid.columns[1].column = "A".into(),
+            "field" => invalid.columns[1].output_header = "permit".into(),
+            "empty" => invalid.columns.clear(),
+            "header" => invalid.header_row = invalid.first_data_row,
+            "range" => invalid.first_data_row += 1,
+            "past_sheet" => invalid.last_data_row = 1_048_577,
+            "rows" => invalid.last_data_row = invalid.first_data_row + 250_000,
+            "cells" => {
+                invalid.last_data_row = invalid.first_data_row + 249_999;
+                invalid.columns = ('A'..='I').map(|column| WorkbookColumn {
+                    column: column.to_string(), expected_header: column.to_string(), output_header: column.to_string(),
+                }).collect();
+            }
+            "name" => invalid.sheet = "year/2025".into(),
+            _ => {
+                invalid.columns = ('A'..='T').map(|column| WorkbookColumn {
+                    column: column.to_string(), expected_header: "x".repeat(512), output_header: column.to_string(),
+                }).collect();
+            }
+        }
+        assert!(invalid.validate().is_err(), "{mutation}");
+    }
+}
+
+#[test]
+fn workbook_selection_json_rejects_unknown_and_duplicate_keys() {
+    let bytes = serde_json::to_vec(&workbook_selection()).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    let duplicate = text.replacen("\"sheet\":", "\"sheet\":\"2024\",\"sheet\":", 1);
+    assert!(decode_workbook_selection(duplicate.as_bytes()).is_err());
+    let mut value = serde_json::to_value(workbook_selection()).unwrap();
+    value["guess_headers"] = true.into();
+    assert!(decode_workbook_selection(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+
+#[test]
+fn workbook_reply_binds_the_sheet_range_mapping_and_extraction() {
+    let reply = workbook_reply();
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert_eq!(decode_worker_reply(&bytes, &reply.request, 0).unwrap(), reply);
+    for change in ["sheet", "range", "header", "mapping"] {
+        let mut expected = reply.request.clone();
+        let selection = expected.workbook.as_mut().unwrap();
+        match change {
+            "sheet" => selection.sheet = "2024".into(),
+            "range" => selection.last_data_row += 1,
+            "header" => selection.header_row -= 1,
+            _ => selection.columns[1].output_header = "HOURS".into(),
+        }
+        assert!(decode_worker_reply(&bytes, &expected, 0).is_err(), "{change}");
+    }
+    for change in ["missing", "archive", "worksheet", "strings", "bytes", "entries", "ole2", "rows"] {
+        let mut invalid = reply.clone();
+        let candidate = summary(&mut invalid);
+        match change {
+            "missing" => candidate.workbook = None,
+            "archive" => candidate.workbook.as_mut().unwrap().archive_sha256 = sha256_wire_digest(b"other archive"),
+            "worksheet" => candidate.workbook.as_mut().unwrap().worksheet_sha256 = WireDigest::parse_hex(&"0".repeat(64)).unwrap(),
+            "strings" => candidate.workbook.as_mut().unwrap().shared_strings_sha256 = Some(WireDigest::parse_hex(&"0".repeat(64)).unwrap()),
+            "bytes" => candidate.workbook.as_mut().unwrap().expanded_xml_bytes = 128 * 1024 * 1024 + 1,
+            "entries" => candidate.workbook.as_mut().unwrap().archive_entries = 1025,
+            "ole2" => candidate.parsed_ole2_biff8 = true,
+            _ => {
+                candidate.report.rows_in = 2;
+                candidate.report.rows_accepted = 2;
+                candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+            }
+        }
+        assert!(decode_worker_reply(&serde_json::to_vec(&invalid).unwrap(), &reply.request, 0).is_err(), "{change}");
+    }
+    let mut unexpected = reply.clone();
+    unexpected.request.workbook = None;
+    assert!(decode_worker_reply(&serde_json::to_vec(&unexpected).unwrap(), &unexpected.request, 0).is_err());
 }

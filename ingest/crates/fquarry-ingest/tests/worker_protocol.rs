@@ -38,6 +38,7 @@ fn request(raw: &[u8], source: &str, dialect: &str) -> QuarantineWorkerRequest {
         content_sha256: sha256_wire_digest(raw),
         dialect_registry_sha256: sha256_wire_digest(DIALECTS.as_bytes()),
         check_pii: true,
+        workbook: None,
     }
 }
 
@@ -51,6 +52,9 @@ fn argv(path: &Path, request: &QuarantineWorkerRequest) -> Vec<String> {
     ];
     if request.check_pii {
         args.push("--check-pii".into());
+    }
+    if let Some(selection) = &request.workbook {
+        args.extend(["--workbook-table-json".into(), serde_json::to_string(selection).unwrap()]);
     }
     args
 }

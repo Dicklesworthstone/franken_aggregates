@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::quarantine_worker::{WorkbookProvenance, WorkbookSelection};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
 use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 
 mod zip_container;
+mod xlsx;
 
 pub use zip_container::{
     MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
@@ -105,11 +107,16 @@ pub struct QuarantineOutcome {
     /// This is extraction metadata, separate from the durable row-conservation report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zip_member: Option<ZipMemberProvenance>,
+    /// Original workbook and consumed XML identities, scoped by the caller's table selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbook: Option<WorkbookProvenance>,
 }
 
 /// Options controlling quarantine parsing and planted-control checks.
 #[derive(Clone, Debug, Default)]
 pub struct QuarantineOptions {
+    /// Required for XLSX: explicit sheet, row range and checked native-to-output column identities.
+    pub workbook: Option<WorkbookSelection>,
     /// Expected header columns from a companion definition file (MSHA E725 allows divergence
     /// when `dialect.header_divergence_allowed == true`).
     pub definition_headers: Option<Vec<String>>,
@@ -126,7 +133,11 @@ pub fn quarantine_bytes(
     raw: &[u8],
     opts: &QuarantineOptions,
 ) -> Result<QuarantineOutcome, IngestError> {
-    let (text, parsed_ole2_biff8, zip_member) = decode_container_and_charset(dialect, raw)?;
+    let DecodedContainer {
+        text, parsed_ole2_biff8, zip_member, workbook,
+        numeric_raw_for_scan, normalized_pii_values,
+    } =
+        decode_container_and_charset(dialect, raw, opts.workbook.as_ref())?;
 
     let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
         .map_err(|e| delimited_refusal(source_id, dialect, e))?;
@@ -147,6 +158,7 @@ pub fn quarantine_bytes(
             suppressed_cells_count: 0,
             parsed_ole2_biff8,
             zip_member,
+            workbook,
         });
     };
 
@@ -224,8 +236,11 @@ pub fn quarantine_bytes(
     let mut structural_subtotals_tagged: u64 = 0;
     let mut suppressed_cells_count: u64 = 0;
     let mut pii_tokens_for_scan: BTreeSet<String> = BTreeSet::new();
+    for value in &normalized_pii_values {
+        extract_pii_tokens(value, &mut pii_tokens_for_scan);
+    }
     let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
-    let mut numeric_raw_for_scan: Vec<String> = Vec::new();
+    let mut numeric_raw_for_scan = numeric_raw_for_scan;
     let mut direct_contact_pii_hits: u64 = 0;
 
     for (idx, record) in records.enumerate() {
@@ -440,6 +455,7 @@ pub fn quarantine_bytes(
         suppressed_cells_count,
         parsed_ole2_biff8,
         zip_member,
+        workbook,
     })
 }
 
@@ -466,39 +482,76 @@ pub fn check_no_suppression_margin_reconstruction(
     Ok(())
 }
 
+struct DecodedContainer {
+    text: String,
+    parsed_ole2_biff8: bool,
+    zip_member: Option<ZipMemberProvenance>,
+    workbook: Option<WorkbookProvenance>,
+    numeric_raw_for_scan: Vec<String>,
+    normalized_pii_values: Vec<String>,
+}
+
 fn decode_container_and_charset(
     dialect: &DialectRow,
     raw: &[u8],
-) -> Result<(String, bool, Option<ZipMemberProvenance>), IngestError> {
+    workbook: Option<&WorkbookSelection>,
+) -> Result<DecodedContainer, IngestError> {
+    if let Some(selection) = workbook {
+        if dialect.container != "xlsx_or_csv" || !zip_container::looks_like_zip(raw) {
+            return Err(IngestError::new(
+                FQUARRY_REF_261, 8, "G-DATA-QUAR", "workbook_selection_requires_xlsx",
+                "An explicit workbook table selection requires XLSX bytes and a registered xlsx_or_csv dialect",
+                "fquarry data dialect list",
+            ));
+        }
+        let decoded = xlsx::decode_table(raw, selection, dialect)?;
+        return Ok(DecodedContainer {
+            text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
+            workbook: Some(decoded.provenance),
+            numeric_raw_for_scan: decoded.numeric_raw_for_scan,
+            normalized_pii_values: decoded.normalized_pii_values,
+        });
+    }
     if zip_container::looks_like_zip(raw) {
+        if dialect.container == "xlsx_or_csv" {
+            return Err(IngestError::new(
+                FQUARRY_REF_261, 8, "G-DATA-QUAR", "missing_workbook_table_selection",
+                "XLSX input requires an explicit worksheet, header, row range and column mapping",
+                "fquarry data quarantine --file <p> --workbook-table <selection.json> --worker-bin <absolute-ingest-binary> --dialect <id> --source <id>",
+            ));
+        }
         if dialect.container != "zip_or_text" {
             return Err(IngestError::new(
                 FQUARRY_REF_261,
                 8,
                 "G-DATA-QUAR",
                 "unsupported_zip_container",
-                "ZIP bytes require a registered zip_or_text dialect; XLSX worksheet decoding is not yet available",
+                "ZIP bytes require a registered zip_or_text dialect or an explicit XLSX table selection",
                 "fquarry data dialect list",
             ));
         }
         let member = zip_container::extract_tabular_member(raw)?;
-        return Ok((
-            decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
-            false,
-            Some(member.provenance),
-        ));
+        return Ok(DecodedContainer {
+            text: decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
+            parsed_ole2_biff8: false, zip_member: Some(member.provenance), workbook: None,
+            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+        });
     }
     // VA DMM BIFF8 OLE2 container detection: accepts either an OLE2 binary container carrying
     // an embedded UTF-8/latin-1 tabular stream payload (after magic + BIFF8 framing) or raw TSV.
     if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
         let payload = extract_biff8_tabular_stream(raw)?;
-        return Ok((
-            decode_bytes_with_encoding(&dialect.encoding, &payload)?,
-            true,
-            None,
-        ));
+        return Ok(DecodedContainer {
+            text: decode_bytes_with_encoding(&dialect.encoding, &payload)?,
+            parsed_ole2_biff8: true, zip_member: None, workbook: None,
+            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+        });
     }
-    Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false, None))
+    Ok(DecodedContainer {
+        text: decode_bytes_with_encoding(&dialect.encoding, raw)?,
+        parsed_ole2_biff8: false, zip_member: None, workbook: None,
+        numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+    })
 }
 
 /// Extract embedded tabular records from an OLE2/BIFF8 container fixture (`E911–E914`).

@@ -250,7 +250,7 @@ fn xlsx_is_not_misreported_as_a_single_delimited_header() {
     let dialect = registry.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
     let raw = archive(&[("xl/worksheets/sheet1.xml", b"<worksheet/>")], CompressionMethod::Deflated);
     let error = quarantine_bytes("pa.dep_im", dialect, &raw, &QuarantineOptions::default()).unwrap_err();
-    assert_eq!(error.reason, "unsupported_zip_container");
+    assert_eq!(error.reason, "missing_workbook_table_selection");
 }
 
 #[test]

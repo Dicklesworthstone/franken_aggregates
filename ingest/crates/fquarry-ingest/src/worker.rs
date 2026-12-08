@@ -11,6 +11,7 @@ use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_INPUT_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal,
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
     QuarantineWorkerSummary, QuarantineZipWitness,
+    decode_workbook_selection,
 };
 
 use crate::dialect::DialectRegistryFile;
@@ -34,7 +35,7 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
             i += 1;
             continue;
         }
-        if !matches!(flag, "--file" | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256") {
+        if !matches!(flag, "--file" | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256" | "--workbook-table-json") {
             return Err("unknown worker option");
         }
         let value = args.get(i + 1).filter(|s| !s.is_empty())
@@ -58,6 +59,9 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
         dialect_registry_sha256: WireDigest::parse_hex(get("--registry-sha256")?)
             .map_err(|_| "invalid registry digest")?,
         check_pii,
+        workbook: values.get("--workbook-table-json")
+            .map(|value| decode_workbook_selection(value.as_bytes()))
+            .transpose().map_err(|_| "invalid workbook table selection")?,
     };
     request.validate().map_err(|_| "invalid worker request identity")?;
     Ok((path, request))
@@ -105,6 +109,7 @@ fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<Quarantine
     }
     let outcome = quarantine_bytes(&request.source_id, dialect, &raw, &QuarantineOptions {
         enforce_pii_residual_scan: request.check_pii,
+        workbook: request.workbook.clone(),
         ..QuarantineOptions::default()
     })?;
     if outcome.report.pii_tokens_detected != 0 {
@@ -142,6 +147,7 @@ fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<Quarantine
             member_bytes: zip.member_bytes,
             archive_entries: zip.archive_entries,
         }),
+        workbook: outcome.workbook,
     })
 }
 

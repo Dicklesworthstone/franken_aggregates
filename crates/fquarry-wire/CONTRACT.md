@@ -45,6 +45,15 @@ original archive and member digests with 64 MiB/128 MiB/1024-entry bounds. Refus
 only fixed code/exit/guard tuples and bounded reason identifiers. No raw row, member
 name, error message, executable authentication or independent admission is conveyed.
 
+The optional `workbook` request carries an exact worksheet/table selection: sheet name,
+one-based header/data row bounds, and ordered Excel column identities with exact native
+headers and output field names. Strict decoding rejects unknown/duplicate fields; selection
+limits are 8 KiB, 256 columns, 250,000 rows and 2,000,000 selected cells. The complete
+selection is included in request equality. An accepted workbook response must carry matching
+archive identity, nonzero worksheet/string digests, bounded XML byte and entry counts, and
+exactly the declared number of data rows. ZIP-member and OLE2 flags cannot also be present.
+These scope and shape checks do not parse worksheets or certify whole-source completeness.
+
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
 - Typed DTOs (`Envelope<T>`, `FaIntentEnvelope`, `PostSlotKey`, `SignedJsonPayload<T>`, `ExactI128`,

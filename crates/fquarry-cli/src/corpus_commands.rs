@@ -316,6 +316,8 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                         "protocol": reply.request.schema,
                         "dialect_registry_sha256": reply.request.dialect_registry_sha256,
                         "zip_member": summary.zip_member,
+                        "workbook": summary.workbook,
+                        "workbook_selection": reply.request.workbook,
                         "parsed_ole2_biff8": summary.parsed_ole2_biff8,
                         "process_witness": witness,
                         "input_assurance": "CallerSuppliedLocalBytes",
@@ -326,7 +328,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
             QuarantineWorkerResult::Refused { refusal } => {
                 let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
-                for option in ["worker-bin", "timeout-ms"] {
+                for option in ["worker-bin", "timeout-ms", "workbook-table"] {
                     if let Some(value) = command.options.get(option) {
                         remedy.argv.extend([format!("--{option}"), value.clone()]);
                     }
@@ -345,10 +347,10 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
         };
     }
-    if command.options.contains_key("timeout-ms") {
+    if command.options.contains_key("timeout-ms") || command.options.contains_key("workbook-table") {
         return Err(QueryError {
             code: "FQUARRY-REF-492", exit: 2,
-            message: "--timeout-ms requires --worker-bin FILE for data quarantine".into(),
+            message: "--timeout-ms and --workbook-table require --worker-bin FILE for data quarantine".into(),
         });
     }
     let raw = read_local_bytes(file_path)?;

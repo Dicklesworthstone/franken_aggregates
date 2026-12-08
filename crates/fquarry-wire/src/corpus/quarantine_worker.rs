@@ -1,6 +1,7 @@
 //! Bounded, content-bound summaries from the isolated ingest worker (BD-019.03 / BD-011).
 //! No row values, raw input, filesystem authority, or source-admission claims cross this DTO.
 
+use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use crate::canonical::{DecodeBudget, from_strict_json};
 use crate::{WireDigest, WireError, WireErrorKind};
@@ -10,7 +11,105 @@ pub const QUARANTINE_WORKER_SCHEMA: &str = "fquarry.quarantine-worker.v1";
 pub const MAX_WORKER_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WORKER_REPLY_BYTES: usize = 16 * 1024;
 pub const WORKER_REPLY_BUDGET: DecodeBudget =
-    DecodeBudget::new(MAX_WORKER_REPLY_BYTES, 32 * 1024, 12, 128);
+    DecodeBudget::new(MAX_WORKER_REPLY_BYTES, 32 * 1024, 12, 1024);
+pub const MAX_WORKBOOK_SELECTION_BYTES: usize = 8 * 1024;
+pub const WORKBOOK_SELECTION_BUDGET: DecodeBudget =
+    DecodeBudget::new(MAX_WORKBOOK_SELECTION_BYTES, 16 * 1024, 6, 800);
+
+/// Caller-declared table scope. No sheet, year, header or column identity is guessed.
+/// Row/column coordinates are the one-based positions in the original worksheet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbookSelection {
+    pub sheet: String,
+    pub header_row: u32,
+    pub first_data_row: u32,
+    pub last_data_row: u32,
+    pub columns: Vec<WorkbookColumn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbookColumn {
+    pub column: String,
+    pub expected_header: String,
+    pub output_header: String,
+}
+
+impl WorkbookColumn {
+    /// Canonical Excel column identity (A through XFD); no numeric/fuzzy aliases.
+    pub fn column_index(&self) -> Option<u32> {
+        if self.column.is_empty() || self.column.len() > 3 {
+            return None;
+        }
+        let mut index = 0u32;
+        for byte in self.column.bytes() {
+            if !byte.is_ascii_uppercase() {
+                return None;
+            }
+            index = index * 26 + u32::from(byte - b'A' + 1);
+        }
+        (index <= 16_384).then_some(index)
+    }
+}
+
+impl WorkbookSelection {
+    pub fn validate(&self) -> Result<(), WireError> {
+        if self.sheet.is_empty() || self.sheet.chars().count() > 31
+            || self.sheet.chars().any(|c| c.is_control() || "[]:*?/\\".contains(c))
+            || self.header_row == 0 || self.header_row >= self.first_data_row
+            || self.first_data_row > self.last_data_row || self.last_data_row > 1_048_576
+            || self.columns.is_empty() || self.columns.len() > 256
+        {
+            return Err(invalid("invalid workbook table selection"));
+        }
+        let rows = self.last_data_row - self.first_data_row + 1;
+        if rows > 250_000 || u64::from(rows) * self.columns.len() as u64 > 2_000_000 {
+            return Err(invalid("workbook table selection exceeds cell budget"));
+        }
+        let mut previous = 0;
+        let mut outputs = BTreeSet::new();
+        for column in &self.columns {
+            let index = column.column_index()
+                .ok_or_else(|| invalid("invalid workbook column coordinate"))?;
+            if index <= previous
+                || column.expected_header.is_empty() || column.expected_header.len() > 512
+                || column.expected_header.contains('\0')
+                || column.output_header.is_empty() || column.output_header.len() > 128
+                || column.output_header.trim() != column.output_header
+                || column.output_header.chars().any(char::is_control)
+                || !outputs.insert(column.output_header.to_ascii_uppercase())
+            {
+                return Err(invalid("workbook columns must have ordered coordinates and unique field identities"));
+            }
+            previous = index;
+        }
+        let encoded = crate::canonical::to_jcs_bytes(self, WORKBOOK_SELECTION_BUDGET)?;
+        if encoded.len() > MAX_WORKBOOK_SELECTION_BYTES {
+            return Err(invalid("workbook table selection exceeds encoding budget"));
+        }
+        Ok(())
+    }
+}
+
+pub fn decode_workbook_selection(bytes: &[u8]) -> Result<WorkbookSelection, WireError> {
+    let (selection, _): (WorkbookSelection, _) = from_strict_json(bytes, WORKBOOK_SELECTION_BUDGET)?;
+    selection.validate()?;
+    Ok(selection)
+}
+
+/// Digests of the original archive and consumed worksheet/string parts. Scope is
+/// the exact request selection, not an assertion of whole-workbook coverage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbookProvenance {
+    pub archive_sha256: WireDigest,
+    pub worksheet_sha256: WireDigest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_strings_sha256: Option<WireDigest>,
+    pub expanded_xml_bytes: u64,
+    pub archive_entries: u64,
+}
 
 /// Identity supplied before dispatch. The registry digest is SHA-256 of the exact
 /// embedded TOML bytes, separate from either closure's semantic registry hash.
@@ -23,6 +122,8 @@ pub struct QuarantineWorkerRequest {
     pub content_sha256: WireDigest,
     pub dialect_registry_sha256: WireDigest,
     pub check_pii: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbook: Option<WorkbookSelection>,
 }
 
 impl QuarantineWorkerRequest {
@@ -34,6 +135,9 @@ impl QuarantineWorkerRequest {
             || is_zero_digest(&self.dialect_registry_sha256)
         {
             return Err(invalid("invalid quarantine worker request identity"));
+        }
+        if let Some(selection) = &self.workbook {
+            selection.validate()?;
         }
         Ok(())
     }
@@ -60,6 +164,8 @@ pub struct QuarantineWorkerSummary {
     pub parsed_ole2_biff8: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zip_member: Option<QuarantineZipWitness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbook: Option<WorkbookProvenance>,
 }
 
 /// Only fixed refusal identities cross the worker boundary. Source-bearing error
@@ -151,6 +257,23 @@ pub fn decode_worker_reply(
                 {
                     return Err(invalid("quarantine worker ZIP provenance is invalid"));
                 }
+            }
+            match (&expected.workbook, &summary.workbook) {
+                (Some(selection), Some(workbook)) => {
+                    if workbook.archive_sha256 != expected.content_sha256
+                        || is_zero_digest(&workbook.worksheet_sha256)
+                        || workbook.shared_strings_sha256.as_ref().is_some_and(is_zero_digest)
+                        || workbook.expanded_xml_bytes == 0
+                        || workbook.expanded_xml_bytes > 128 * 1024 * 1024
+                        || !(1..=1024).contains(&workbook.archive_entries)
+                        || summary.zip_member.is_some() || summary.parsed_ole2_biff8
+                        || report.rows_in != u64::from(selection.last_data_row - selection.first_data_row + 1)
+                    {
+                        return Err(invalid("quarantine worker workbook provenance or selected row count is invalid"));
+                    }
+                }
+                (None, None) => {}
+                _ => return Err(invalid("quarantine worker workbook selection was not honored")),
             }
         }
         QuarantineWorkerResult::Refused { refusal } => {

@@ -245,6 +245,13 @@ identities must match. Cancellation, signals, deadline or output-budget interrup
 return REF-532/5 without accepting a partial report. A missing optional worker returns
 REF-531/4. This read-only bridge creates no ledger mutation or source admission receipt.
 
+An optional explicit workbook selection is encoded as bounded canonical JSON in one
+`--workbook-table-json` scalar argument, without granting another file path. The complete
+selection participates in dispatch/reply identity, alongside input and registry digests.
+The returned workbook witness and selected row count are checked by the leaf wire decoder
+only after process reaping. Sheet parsing, number interpretation and privacy checks remain
+inside ingest; main gains no XML, workbook or ingest dependency.
+
 `supervise` owns bounded OS worker execution using only the pinned `asupersync::process::Command`:
 - `WorkerBudget` binds host deadline, kill grace, bounded stdout/stderr ceilings, environment key allowlist,
   permitted file paths, optional-worker flag, and pure logical `ComputeBudget` from the verb row (§34.4, §35.4).

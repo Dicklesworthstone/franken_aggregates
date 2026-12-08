@@ -55,9 +55,68 @@ and both declared and actual output sizes are bounded and compared.
 member SHA-256 before charset conversion, member name, byte counts, and directory
 entry count. These extraction details do not replace the original CAS object or
 alter the durable `QuarantineReportWire` schema and row-report digest. Member names
-are untrusted metadata. ZIP input under a workbook dialect refuses explicitly until
-a real worksheet decoder is available; it cannot succeed by treating XLSX bytes as
-delimited text. ZIP tests build synthetic archives and make no real-source gate claim.
+are untrusted metadata. ZIP input under a workbook dialect requires the explicit
+XLSX table selection below; it cannot succeed by treating XML/archive bytes as a
+delimited header. ZIP tests build synthetic archives and make no real-source gate claim.
+
+## Explicit XLSX tables
+
+DESIGN (BD-019.03, ADR-DATA-05): registered `xlsx_or_csv` dialects accept actual XLSX
+archives through `QuarantineOptions.workbook`. The leaf-wire `WorkbookSelection` names
+one exact worksheet, its header row, an inclusive data-row range, and ordered Excel
+column coordinates with exact native header text and explicit output identities.
+Worksheet name, year, header position, column identity and scope are never guessed.
+The parser checks native header values before handing the generated logical records
+to the existing suppression, structural subtotal, duplicate and privacy policies.
+
+Every selected row position counts, including absent XML rows, sparse empty cells and
+hidden rows. The row-conservation report covers only that declared table range.
+`QuarantinedRow.row_number` remains its one-based logical data-row ordinal; the original
+worksheet coordinate is `first_data_row + row_number - 1`. Populated cells in selected
+rows or the header outside the column mapping refuse, rather than silently disappearing.
+Selections cannot be ignored on CSV, tabular ZIP or unsupported workbook containers.
+
+The decoder resolves the selected sheet through OPC workbook relationships and content
+types, using the existing ZIP preflight, path, compression, CRC and byte-limit checks.
+It accepts Transitional SpreadsheetML with UTF-8 XML, inline/shared/rich strings,
+SpreadsheetML UTF-16 text escapes, and native numeric cells. It does not evaluate formulas
+or trust cached formula results. Selected formulas, error/boolean/date/cached-string cells,
+intersecting merges or conditional formats, unsupported numeric date/percentage/currency/
+custom formats, duplicate coordinates, malformed XML, DTDs and external relationships
+refuse FQUARRY-REF-261 (exit 8). Known plain numeric formats do not change native units.
+
+Decimal and exponent integer values are expanded exactly without binary floating point.
+Nonintegral or out-of-i128 values remain lexical text, so the existing worker total refuses
+them when they occupy a selected production-tons field. Suppression strings remain typed
+absences. Free text is quoted losslessly through the shared logical-record decoder, including
+embedded delimiters, quotation marks and newlines.
+
+XML parts are limited to 32 MiB each and 64 MiB combined, with one million nodes per part
+and depth 64. Decoded strings are bounded, and each selected value reserves its conservative
+CSV expansion before a shared string is cloned into a row. The table limit is 128 MiB;
+repeated shared-string references cannot amplify a small archive into unbounded row storage.
+The request additionally limits selected rows, columns and cells.
+
+Native personal-contact columns cannot be mapped into retained output identities to evade
+`pii_drop_columns` (FQUARRY-REF-265). Original numeric spellings are retained privately until
+the complete dropped-token set is known; normalized spellings of dropped numeric values
+also join that set. Later contact tokens therefore still detect earlier copied integers,
+leading-zero/scientific representations and excluded structural rows. These private lexical
+values never enter `QuarantineOutcome`, worker summaries or the main closure.
+
+`QuarantineOutcome.workbook` carries the original archive digest, selected worksheet digest,
+optional shared-string digest, consumed XML byte count and archive entry count. The full
+archive digest binds workbook relationships and styles as well. The worker request binds the
+exact selection separately, and no extracted member is written to disk.
+
+FACT (source pin): `roxmltree =0.20.0` has no transitive dependencies in its registry entry;
+its immutable source and MIT license bytes are recorded in `franken-stack.lock`. This is
+a candidate parser use, with no native target graph or independent admission witness claimed.
+Synthetic XLSX and subprocess controls exercise selected-sheet parsing, native headers,
+row conservation, exact totals, suppression, privacy, styles, formula refusal and budgets.
+Actual BIFF8 decoding, source-specific layout admission and CAS-pinned PA/VA/USGS known-answer
+qualification remain separate unfinished work. These tests never substitute for real source
+captures or independent GATE-DATA-01/03 verification.
 
 ## Supervised quarantine worker
 
