@@ -23,10 +23,11 @@ use std::path::{Path, PathBuf};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio;
 use fquarry_ledger::forecast_registry::{
-    BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, EXPECTED_LANE_IDS, ForecastRegistration,
+    BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, DISCRETE_CALIBRATION_SCHEMA,
+    DiscreteIntervalDiagnostic, EXPECTED_LANE_IDS, ForecastRegistration,
     ForecastRegistryError, ForecastTapeStore, LeadClass, MirrorSnapshotOutcome,
-    OpportunityDisposition, OpportunityRoster,
-    ResolutionReceipt, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
+    OpportunityDisposition, OpportunityRoster, PairedDiscreteCalibration,
+    WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
     audit_roster_coverage, canonical_forecast_lanes_digest, decode_commitment_strict,
     load_external_witness_trust_config, read_bd048_tape_dir, read_witnessed_entry_dir,
     register_gate_fcst_03_dot_monitor,
@@ -739,6 +740,7 @@ struct ScoreTotals {
     baseline: u128,
     brier: Option<RationalLossTotals>,
     crps: Option<RationalLossTotals>,
+    calibration: Vec<PairedDiscreteCalibration>,
     periods: BTreeSet<String>,
     opportunities: BTreeSet<String>,
 }
@@ -747,6 +749,83 @@ struct ScoreTotals {
 struct RationalLossTotals {
     forecast: ExactRatio,
     baseline: ExactRatio,
+}
+
+#[derive(Default)]
+struct IntervalTotals {
+    covered: usize,
+    width: u128,
+    score: u128,
+}
+
+impl IntervalTotals {
+    fn add(
+        &mut self,
+        interval: &DiscreteIntervalDiagnostic,
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
+        let overflow = || {
+            ForecastRegistryError::chronology_or_roster(
+                "scoped interval width or score total exceeds the exact u128 range",
+                lane,
+            )
+        };
+        let width = self.width.checked_add(interval.width_scaled.0).ok_or_else(overflow)?;
+        let score = self.score.checked_add(interval.interval_score_scaled.0).ok_or_else(overflow)?;
+        self.width = width;
+        self.score = score;
+        self.covered += usize::from(interval.covered);
+        Ok(())
+    }
+
+    fn render(&self, denominator: usize, lane: &str) -> Result<Value, ForecastRegistryError> {
+        let coverage = ExactRatio::new(self.covered as i128, denominator as u128)
+            .map_err(|_| ratio_arithmetic_error(lane))?;
+        Ok(json!({
+            "covered_count": self.covered,
+            "coverage": coverage,
+            "sum_width_scaled": self.width.to_string(),
+            "sum_interval_score_scaled": self.score.to_string(),
+        }))
+    }
+}
+
+fn render_interval_calibration(
+    observations: &[PairedDiscreteCalibration],
+    registered_count: usize,
+    lane: &str,
+) -> Result<Option<Value>, ForecastRegistryError> {
+    let Some(first) = observations.first() else {
+        return Ok(None);
+    };
+    let denominator = observations.len();
+    let mut levels = Vec::with_capacity(3);
+    for index in 0..3 {
+        let mut forecast = IntervalTotals::default();
+        let mut baseline = IntervalTotals::default();
+        for observation in observations {
+            forecast.add(&observation.forecast.intervals[index], lane)?;
+            baseline.add(&observation.baseline.intervals[index], lane)?;
+        }
+        levels.push(json!({
+            "nominal_coverage": first.forecast.intervals[index].nominal_coverage,
+            "denominator": denominator,
+            "forecast": forecast.render(denominator, lane)?,
+            "baseline": baseline.render(denominator, lane)?,
+            "net_interval_score_improvement_scaled": signed_loss_difference(baseline.score, forecast.score),
+        }));
+    }
+    Ok(Some(json!({
+        "schema": DISCRETE_CALIBRATION_SCHEMA,
+        "quantile_rule": "InverseCdfEqualTailed",
+        "coverage_rule": "InclusiveEndpoints",
+        "pit_rule": "BoundsF(yMinus),F(y)",
+        "score_status": "AvailableCaseDescriptiveOnly",
+        "denominator": denominator,
+        "unscored_registered_count": registered_count - denominator,
+        "levels": levels,
+        "observations": observations,
+    })))
 }
 
 fn ratio_arithmetic_error(lane: &str) -> ForecastRegistryError {
@@ -881,6 +960,11 @@ impl ScoreTotals {
             .crps
             .map(|totals| totals.render(self.scored_count, &scope.lane, RatioScoreKind::Crps))
             .transpose()?;
+        let calibration = render_interval_calibration(
+            &self.calibration,
+            self.registered_count,
+            &scope.lane,
+        )?;
         Ok(json!({
             "scope": scope,
             "registered_count": self.registered_count,
@@ -893,6 +977,7 @@ impl ScoreTotals {
             "net_mae_improvement_scaled": has_mae_scores.then(|| signed_loss_difference(self.baseline, self.forecast)),
             "brier_score_totals": brier,
             "crps_score_totals": crps,
+            "interval_calibration": calibration,
         }))
     }
 }
@@ -906,11 +991,11 @@ fn signed_loss_difference(baseline: u128, forecast: u128) -> String {
 }
 
 fn score_cohorts(
-    roster: &OpportunityRoster,
+    store: &ForecastTapeStore,
     registrations: &[&ForecastRegistration],
-    receipts: &BTreeMap<String, ResolutionReceipt>,
 ) -> Result<Vec<Value>, ForecastRegistryError> {
-    let rows: BTreeMap<_, _> = roster
+    let state = store.state();
+    let rows: BTreeMap<_, _> = state.roster
         .rows
         .iter()
         .map(|row| (row.opportunity.as_str(), row))
@@ -942,7 +1027,7 @@ fn score_cohorts(
         totals.registered_count += 1;
         totals.periods.insert(row.period.clone());
         totals.opportunities.insert(reg.opportunity.clone());
-        if let Some(receipt) = receipts.get(&reg.opportunity)
+        if let Some(receipt) = state.receipts.get(&reg.opportunity)
             && receipt.scored
             && receipt.closure == OpportunityDisposition::Resolved
         {
@@ -986,6 +1071,13 @@ fn score_cohorts(
                         &reg.lane,
                         RatioScoreKind::Crps,
                     )?;
+                    let calibration = store.discrete_calibration(&reg.opportunity)?.ok_or_else(|| {
+                        ForecastRegistryError::chronology_or_roster(
+                            "scored CRPS resolution is missing its matched interval diagnostics",
+                            &reg.lane,
+                        )
+                    })?;
+                    totals.calibration.push(calibration);
                 }
                 _ => {
                     return Err(ForecastRegistryError::promotion_or_coverage_missing(
@@ -1083,7 +1175,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             })
             .count();
 
-        let cohorts = match score_cohorts(&state.roster, &matching_regs, &state.receipts) {
+        let cohorts = match score_cohorts(&store, &matching_regs) {
             Ok(cohorts) => cohorts,
             Err(err) => {
                 return Ok(render_registry_error(
@@ -1194,6 +1286,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             "net_mae_improvement_scaled": aggregate("net_mae_improvement_scaled"),
             "brier_score_totals": aggregate("brier_score_totals"),
             "crps_score_totals": aggregate("crps_score_totals"),
+            "interval_calibration": aggregate("interval_calibration"),
             "score_cohorts": cohorts,
             "claim_ceiling": "PublicMonitorLaneOnly",
             "operating_skill_claim": false,
@@ -1252,6 +1345,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         "net_mae_improvement_scaled": null,
         "brier_score_totals": null,
         "crps_score_totals": null,
+        "interval_calibration": null,
         "claim_ceiling": "PublicMonitorLaneOnly",
         "operating_skill_claim": false,
         "dot_monitor": dot_monitor,

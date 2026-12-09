@@ -730,6 +730,21 @@ their previous canonical bytes. Replay recomputes CRPS from both retained stream
 outcome, under the original unit, baseline, evidence cut and vintage bindings. Missing, forged or
 mixed score-family fields are refused even after journal hashes have been recomputed.
 
+`ForecastTapeStore::discrete_calibration` reconstructs paired descriptive calibration for
+resolved finite-discrete CRPS registrations from pinned CAS distributions and replay-verified
+outcome receipts. It writes no frame and changes no durable receipt encoding. Schema
+`fquarry.discrete_calibration.v1` fixes central levels 50%, 80% and 95%: `Q(p) = min{x: F(x) >= p}`
+chooses endpoints at `(1-level)/2` and `(1+level)/2`, and coverage includes both endpoints.
+Duplicate atoms coalesce and all cumulative probability comparisons remain exact.
+
+The interval score is width plus `2/(1-level)` times distance outside the interval, giving
+exact integer penalties 4, 10 and 40. Widths and scores use unsigned 128-bit values, preserving
+the entire signed-128 support span; checked arithmetic overflow refuses with REF-222/8.
+The discrete PIT diagnostic reports `[F(y-), F(y)]`, without randomization or an assertion
+of continuous uniformity. Pending, unresolved and non-CRPS representations have no interval
+diagnostic. Descriptive calibration confers no effective-information, qualification or
+operating-skill claim.
+
 Other rule names can still be captured and imported under the existing point-stream representation;
 an eligible resolution with an unsupported rule is withheld with FQUARRY-REF-223 (exit 4) before
 appending a receipt. No score is substituted for an unspecified `crps` or `brier` rule or another

@@ -35,7 +35,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::{ExactI128, ExactRatio, MAX_SAFE_JSON_INT, PosixNanos};
+use fquarry_wire::exact::{ExactI128, ExactRatio, ExactU128, MAX_SAFE_JSON_INT, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use fquarry_wire::{WireDigest, WireError};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,7 @@ pub const WITNESS_KEY_PREFIX_ED25519: &str = "ed25519:";
 pub const WITNESS_CONFIG_ENV_VAR: &str = "FQUARRY_FORECAST_WITNESS_CONFIG";
 pub const BRIER_EXACT_RATIO_RULE: &str = "brier_exact_ratio";
 pub const CRPS_DISCRETE_EXACT_RULE: &str = "crps_discrete_exact_scaled";
+pub const DISCRETE_CALIBRATION_SCHEMA: &str = "fquarry.discrete_calibration.v1";
 /// Maximum raw atom count, before equal support values are coalesced.
 pub const MAX_CRPS_ATOMS: usize = 1024;
 
@@ -662,6 +663,137 @@ pub fn score_crps_exact(
         forecast_loss_scaled: forecast_loss.into_wire(),
         baseline_loss_scaled: baseline_loss.into_wire(),
         improvement_scaled: improvement.into_wire(),
+    })
+}
+
+/// One of the fixed 50%, 80% and 95% equal-tailed central intervals (plan §11.4).
+/// Endpoints use Q(p) = min{x: F(x) >= p}; coverage includes both endpoints. Width
+/// and interval score stay unsigned so even the full i128 support span is representable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteIntervalDiagnostic {
+    pub nominal_coverage: ExactRatio,
+    pub lower_scaled: ExactI128,
+    pub upper_scaled: ExactI128,
+    pub covered: bool,
+    pub width_scaled: ExactU128,
+    pub interval_score_scaled: ExactU128,
+}
+
+/// Exact descriptive calibration for a finite discrete distribution. The PIT is
+/// the interval [F(y-), F(y)]; no randomization or continuous-uniformity claim is made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteCalibrationDiagnostic {
+    pub intervals: [DiscreteIntervalDiagnostic; 3],
+    pub pit_lower: ExactRatio,
+    pub pit_upper: ExactRatio,
+}
+
+/// Candidate and frozen baseline diagnostics for the same archived outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedDiscreteCalibration {
+    pub opportunity: String,
+    pub actual_value_scaled: ExactI128,
+    pub forecast: DiscreteCalibrationDiagnostic,
+    pub baseline: DiscreteCalibrationDiagnostic,
+}
+
+fn interval_arithmetic_error(lane: &str) -> ForecastRegistryError {
+    ForecastRegistryError::chronology_or_roster(
+        "discrete interval diagnostics exceed the checked exact ratio or u128 score range",
+        lane,
+    )
+}
+
+fn discrete_quantile(
+    forecast: &DiscreteForecast,
+    probability: CheckedRatio,
+    lane: &str,
+) -> Result<i128, ForecastRegistryError> {
+    let mut cumulative = CheckedRatio::from_integer(0);
+    for atom in &forecast.atoms {
+        cumulative = cumulative
+            .checked_add(CheckedRatio::from(atom.weight))
+            .map_err(|_| interval_arithmetic_error(lane))?;
+        if cumulative >= probability {
+            return Ok(atom.value_scaled.0);
+        }
+    }
+    Err(ForecastRegistryError::chronology_or_roster(
+        "validated distribution did not reach the requested quantile",
+        lane,
+    ))
+}
+
+fn central_interval_diagnostic(
+    forecast: &DiscreteForecast,
+    actual: i128,
+    nominal_percent: i128,
+    lane: &str,
+) -> Result<DiscreteIntervalDiagnostic, ForecastRegistryError> {
+    let ratio = |num, den| {
+        CheckedRatio::new(num, den).map_err(|_| interval_arithmetic_error(lane))
+    };
+    let lower = discrete_quantile(forecast, ratio(100 - nominal_percent, 200)?, lane)?;
+    let upper = discrete_quantile(forecast, ratio(100 + nominal_percent, 200)?, lane)?;
+    let width = upper.abs_diff(lower);
+    let outside_distance = if actual < lower {
+        lower.abs_diff(actual)
+    } else if actual > upper {
+        actual.abs_diff(upper)
+    } else {
+        0
+    };
+    // S_alpha(l,u;y) = (u-l) + 2/alpha * distance outside [l,u]. The fixed
+    // nominal levels give exact integer multipliers 4, 10 and 40.
+    let multiplier = 200 / (100 - nominal_percent) as u128;
+    let score = outside_distance
+        .checked_mul(multiplier)
+        .and_then(|penalty| width.checked_add(penalty))
+        .ok_or_else(|| interval_arithmetic_error(lane))?;
+    Ok(DiscreteIntervalDiagnostic {
+        nominal_coverage: ratio(nominal_percent, 100)?.into_wire(),
+        lower_scaled: ExactI128(lower),
+        upper_scaled: ExactI128(upper),
+        covered: lower <= actual && actual <= upper,
+        width_scaled: ExactU128(width),
+        interval_score_scaled: ExactU128(score),
+    })
+}
+
+/// Reconstruct fixed, versioned descriptive diagnostics from a committed distribution.
+/// Duplicate support values coalesce, quantile ties choose the first CDF value at or
+/// above the threshold, and all comparisons and arithmetic remain exact.
+pub fn diagnose_discrete_forecast(
+    forecast: &DiscreteForecast,
+    actual: i128,
+    lane: &str,
+) -> Result<DiscreteCalibrationDiagnostic, ForecastRegistryError> {
+    let forecast = validate_discrete_forecast(forecast, lane)?;
+    let mut pit_lower = CheckedRatio::from_integer(0);
+    let mut pit_upper = CheckedRatio::from_integer(0);
+    for atom in &forecast.atoms {
+        if atom.value_scaled.0 < actual {
+            pit_lower = pit_lower
+                .checked_add(CheckedRatio::from(atom.weight))
+                .map_err(|_| interval_arithmetic_error(lane))?;
+        }
+        if atom.value_scaled.0 <= actual {
+            pit_upper = pit_upper
+                .checked_add(CheckedRatio::from(atom.weight))
+                .map_err(|_| interval_arithmetic_error(lane))?;
+        }
+    }
+    Ok(DiscreteCalibrationDiagnostic {
+        intervals: [
+            central_interval_diagnostic(&forecast, actual, 50, lane)?,
+            central_interval_diagnostic(&forecast, actual, 80, lane)?,
+            central_interval_diagnostic(&forecast, actual, 95, lane)?,
+        ],
+        pit_lower: pit_lower.into_wire(),
+        pit_upper: pit_upper.into_wire(),
     })
 }
 
@@ -3874,6 +4006,68 @@ impl ForecastTapeStore {
 
     pub fn head(&self) -> &ForecastTapeHead {
         &self.head
+    }
+
+    /// Read fixed discrete calibration diagnostics at this verified store snapshot.
+    /// Pending/unresolved rows and other scoring representations have no diagnostic.
+    /// The actual comes from the replay-verified receipt; both distributions are read
+    /// again from their pinned CAS streams. Reading appends no frame and spends no look.
+    pub fn discrete_calibration(
+        &self,
+        opportunity: &str,
+    ) -> Result<Option<PairedDiscreteCalibration>, ForecastRegistryError> {
+        let row = self.state.roster.row_by_id(opportunity).ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "calibration opportunity is absent from the frozen roster",
+                "RL-AGG-01",
+            )
+        })?;
+        if row.scoring_baseline.scoring_rule != CRPS_DISCRETE_EXACT_RULE {
+            return Ok(None);
+        }
+        let Some(receipt) = self.state.receipts.get(opportunity) else {
+            return Ok(None);
+        };
+        if !receipt.scored || receipt.closure != OpportunityDisposition::Resolved {
+            return Ok(None);
+        }
+        let registration = self.state.registrations.get(opportunity).ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "calibration resolution is missing its committed registration",
+                &row.lane,
+            )
+        })?;
+        let score = receipt.crps_score.as_ref().ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "calibration resolution is missing its exact CRPS score",
+                &row.lane,
+            )
+        })?;
+        let [forecast, baseline] =
+            committed_prediction_bytes(&self.cas, &self.state, registration)?;
+        let forecast = decode_committed_discrete_distribution(
+            &forecast,
+            StreamRole::Distribution,
+            &row.lane,
+        )?;
+        let baseline = decode_committed_discrete_distribution(
+            &baseline,
+            StreamRole::Baseline,
+            &row.lane,
+        )?;
+        let actual = score.actual_value_scaled.0;
+        if score_crps_exact(&forecast, &baseline, actual, &row.lane)? != *score {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                "calibration inputs disagree with the verified CRPS resolution",
+                &row.lane,
+            ));
+        }
+        Ok(Some(PairedDiscreteCalibration {
+            opportunity: opportunity.to_owned(),
+            actual_value_scaled: score.actual_value_scaled,
+            forecast: diagnose_discrete_forecast(&forecast, actual, &row.lane)?,
+            baseline: diagnose_discrete_forecast(&baseline, actual, &row.lane)?,
+        }))
     }
 
     /// Open and cryptographically verify an already-initialized append-only forecast tape store.

@@ -28,7 +28,8 @@ use fquarry_ledger::forecast_registry::{
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
     decode_committed_discrete_distribution, decode_committed_probability,
-    dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
+    diagnose_discrete_forecast, dot_effective_observations, dot_min_monthly_items,
+    dual_chronology_eligible,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
     resolve_against_snapshot, score_brier_exact, score_crps_exact,
@@ -1985,6 +1986,7 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
                 ..SnapshotSpec::bls_first_print()
             },
         );
+        assert!(store.discrete_calibration(&snapshot.opportunity).unwrap().is_none());
         let receipt = store
             .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
             .unwrap();
@@ -2009,10 +2011,106 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
         }
         let reopened = ForecastTapeStore::open_existing(&root).unwrap();
         assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+        let head_before_read = reopened.head().clone();
+        let calibration = reopened.discrete_calibration(&snapshot.opportunity).unwrap().unwrap();
+        assert_eq!(calibration.actual_value_scaled, ExactI128(1));
+        assert_eq!(calibration.forecast.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(calibration.forecast.pit_upper, ExactRatio::new_canonical(1, 2).unwrap());
+        for (interval, baseline_score) in calibration.forecast.intervals.iter().zip([4, 10, 40]) {
+            assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 2));
+            assert!(interval.covered);
+            assert_eq!(interval.width_scaled.0, 2);
+            assert_eq!(interval.interval_score_scaled.0, 2);
+            let baseline = calibration.baseline.intervals.iter()
+                .find(|other| other.nominal_coverage == interval.nominal_coverage).unwrap();
+            assert!(!baseline.covered);
+            assert_eq!(baseline.width_scaled.0, 0);
+            assert_eq!(baseline.interval_score_scaled.0, baseline_score);
+        }
+        assert_eq!(reopened.head(), &head_before_read);
+        assert_eq!(store.discrete_calibration(&snapshot.opportunity).unwrap(), Some(calibration));
         let verified =
             ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
         assert_eq!(verified.head(), store.head());
     }
+}
+
+#[test]
+fn discrete_calibration_has_exact_quantile_ties_coverage_and_pit_bounds() {
+    // Equal mass at 10, 20, 30 and 40, supplied out of order with split mass at 10.
+    // Q(.25)=10 and Q(.75)=30 exactly. At y=35 the 50% interval score is 20+4*5=40.
+    let forecast = discrete_forecast(&[
+        (40, 1, 4), (10, 1, 8), (30, 1, 4), (20, 1, 4), (10, 1, 8),
+    ]);
+    let diagnostic = diagnose_discrete_forecast(&forecast, 35, "RL-AGG-03").unwrap();
+    let expected = [(1, 2, 10, 30, 20, 40, false), (4, 5, 10, 40, 30, 30, true), (19, 20, 10, 40, 30, 30, true)];
+    for (interval, (num, den, lower, upper, width, score, covered)) in diagnostic.intervals.iter().zip(expected) {
+        assert_eq!(interval.nominal_coverage, ExactRatio::new_canonical(num, den).unwrap());
+        assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (lower, upper));
+        assert_eq!(interval.width_scaled.0, width);
+        assert_eq!(interval.interval_score_scaled.0, score);
+        assert_eq!(interval.covered, covered);
+    }
+    assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(3, 4).unwrap());
+    assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+
+    let at_endpoint = diagnose_discrete_forecast(&forecast, 30, "RL-AGG-03").unwrap();
+    assert!(at_endpoint.intervals[0].covered);
+    assert_eq!(at_endpoint.intervals[0].interval_score_scaled.0, 20);
+    assert_eq!(at_endpoint.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
+    assert_eq!(at_endpoint.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+    let coalesced = discrete_forecast(&[(10, 1, 4), (20, 1, 4), (30, 1, 4), (40, 1, 4)]);
+    assert_eq!(diagnostic, diagnose_discrete_forecast(&coalesced, 35, "RL-AGG-03").unwrap());
+}
+
+#[test]
+fn discrete_calibration_keeps_atom_pit_intervals_and_two_sided_penalties() {
+    let forecast = discrete_forecast(&[(0, 1, 1)]);
+    for (actual, pit_lower, pit_upper) in [(-1, 0, 0), (0, 0, 1), (1, 1, 1)] {
+        let diagnostic = diagnose_discrete_forecast(&forecast, actual, "RL-AGG-03").unwrap();
+        assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(pit_lower, 1).unwrap());
+        assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(pit_upper, 1).unwrap());
+        for (interval, multiplier) in diagnostic.intervals.iter().zip([4, 10, 40]) {
+            assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 0));
+            assert_eq!(interval.width_scaled.0, 0);
+            assert_eq!(interval.covered, actual == 0);
+            assert_eq!(interval.interval_score_scaled.0, if actual == 0 { 0 } else { multiplier });
+        }
+    }
+}
+
+#[test]
+fn discrete_calibration_quantiles_do_not_round_weights_to_floating_point() {
+    // This first CDF step is strictly below .25, but f64 would round it to .25.
+    let den = 1u128 << 100;
+    let left = (den / 4 - 1) as i128;
+    let right = (3 * den / 4 + 1) as i128;
+    let forecast = discrete_forecast(&[(0, left, den), (10, right, den)]);
+    let diagnostic = diagnose_discrete_forecast(&forecast, 0, "RL-AGG-03").unwrap();
+    assert_eq!(diagnostic.intervals[0].lower_scaled.0, 10);
+    assert_eq!(diagnostic.intervals[0].upper_scaled.0, 10);
+    assert_eq!(diagnostic.intervals[0].interval_score_scaled.0, 40);
+    assert!(!diagnostic.intervals[0].covered);
+    assert_eq!(diagnostic.intervals[1].lower_scaled.0, 0);
+    assert_eq!(diagnostic.intervals[1].upper_scaled.0, 10);
+    assert_eq!(diagnostic.pit_upper, ExactRatio::reduced(left, den).unwrap());
+}
+
+#[test]
+fn discrete_calibration_preserves_full_i128_width_and_refuses_score_overflow() {
+    let spanning = discrete_forecast(&[(i128::MIN, 1, 2), (i128::MAX, 1, 2)]);
+    let diagnostic = diagnose_discrete_forecast(&spanning, 0, "RL-AGG-03").unwrap();
+    for interval in diagnostic.intervals {
+        assert_eq!(interval.lower_scaled.0, i128::MIN);
+        assert_eq!(interval.upper_scaled.0, i128::MAX);
+        assert_eq!(interval.width_scaled.0, u128::MAX);
+        assert_eq!(interval.interval_score_scaled.0, u128::MAX);
+        assert!(interval.covered);
+    }
+    let point = discrete_forecast(&[(i128::MIN, 1, 1)]);
+    let err = diagnose_discrete_forecast(&point, i128::MAX, "RL-AGG-03").unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert!(err.message().contains("u128 score range"));
 }
 
 #[test]
@@ -2276,6 +2374,52 @@ fn crps_cross_cancels_unsigned_gaps_and_enforces_exact_representation_limits() {
 }
 
 proptest! {
+    #[test]
+    fn discrete_calibration_matches_expanded_empirical_ranks_and_affine_units(
+        points in prop::collection::vec((-100i128..=100, 1i128..=20), 1..9),
+        actual in -100i128..=100,
+        translation in -100i128..=100,
+        scale in 1i128..=10,
+    ) {
+        let mass: i128 = points.iter().map(|(_, weight)| *weight).sum();
+        let atoms: Vec<_> = points.iter()
+            .map(|&(value, weight)| (value, weight, mass as u128)).collect();
+        let diagnostic = diagnose_discrete_forecast(
+            &discrete_forecast(&atoms), actual, "RL-AGG-03",
+        ).unwrap();
+        // Independent oracle: expand integer multiplicities into an ordinary sorted sample.
+        let mut sample: Vec<_> = points.iter()
+            .flat_map(|&(value, weight)| std::iter::repeat_n(value, weight as usize)).collect();
+        sample.sort_unstable();
+        let quantile = |num: u128| {
+            let rank = (sample.len() as u128 * num).div_ceil(200);
+            sample[rank as usize - 1]
+        };
+        for (interval, level) in diagnostic.intervals.iter().zip([50, 80, 95]) {
+            prop_assert_eq!(interval.lower_scaled.0, quantile(100 - level));
+            prop_assert_eq!(interval.upper_scaled.0, quantile(100 + level));
+        }
+        let below = sample.iter().filter(|&&value| value < actual).count() as i128;
+        let at_or_below = sample.iter().filter(|&&value| value <= actual).count() as i128;
+        prop_assert_eq!(diagnostic.pit_lower, ExactRatio::reduced(below, mass as u128).unwrap());
+        prop_assert_eq!(diagnostic.pit_upper, ExactRatio::reduced(at_or_below, mass as u128).unwrap());
+
+        let transformed: Vec<_> = atoms.iter()
+            .map(|&(value, num, den)| (value * scale + translation, num, den)).collect();
+        let affine = diagnose_discrete_forecast(
+            &discrete_forecast(&transformed), actual * scale + translation, "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(affine.pit_lower, diagnostic.pit_lower);
+        prop_assert_eq!(affine.pit_upper, diagnostic.pit_upper);
+        for (original, changed) in diagnostic.intervals.iter().zip(&affine.intervals) {
+            prop_assert_eq!(changed.lower_scaled.0, original.lower_scaled.0 * scale + translation);
+            prop_assert_eq!(changed.upper_scaled.0, original.upper_scaled.0 * scale + translation);
+            prop_assert_eq!(changed.covered, original.covered);
+            prop_assert_eq!(changed.width_scaled.0, original.width_scaled.0 * scale as u128);
+            prop_assert_eq!(changed.interval_score_scaled.0, original.interval_score_scaled.0 * scale as u128);
+        }
+    }
+
     #[test]
     fn crps_matches_independent_pairwise_mass_formula_and_unit_transformations(
         points in prop::collection::vec((-100i128..=100, 1i128..=20), 1..9),

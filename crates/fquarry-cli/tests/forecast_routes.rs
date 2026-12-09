@@ -1061,6 +1061,7 @@ fn exact_crps_scores_survive_replay_and_keep_distinct_loss_units() {
         assert_eq!(pending.exit.as_u8(), 0, "{pending:?}");
         assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
         assert!(pending.data.as_ref().unwrap()["crps_score_totals"].is_null());
+        assert!(pending.data.as_ref().unwrap()["interval_calibration"].is_null());
 
         for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
             let snapshot = snapshot.to_string_lossy().into_owned();
@@ -1114,22 +1115,87 @@ fn exact_crps_scores_survive_replay_and_keep_distinct_loss_units() {
         assert_eq!(totals["mean_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
         assert_eq!(totals["mean_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
         assert_eq!(totals["mean_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
+        let calibration = &crps["interval_calibration"];
+        let count = if other_rule == CRPS_DISCRETE_EXACT_RULE { 2u64 } else { 1 };
+        assert_eq!(calibration["schema"], "fquarry.discrete_calibration.v1");
+        assert_eq!(calibration["denominator"], count);
+        assert_eq!(calibration["unscored_registered_count"], 0);
+        assert_eq!(calibration["score_status"], "AvailableCaseDescriptiveOnly");
+        assert_eq!(calibration["quantile_rule"], "InverseCdfEqualTailed");
+        assert_eq!(calibration["coverage_rule"], "InclusiveEndpoints");
+        for (level, penalty) in calibration["levels"].as_array().unwrap().iter().zip([4, 10, 40]) {
+            assert_eq!(level["denominator"], count);
+            assert_eq!(level["forecast"]["coverage"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(level["baseline"]["coverage"], serde_json::json!({"num":"0","den":"1"}));
+            assert_eq!(level["forecast"]["sum_width_scaled"], (2 * count).to_string());
+            assert_eq!(level["baseline"]["sum_width_scaled"], "0");
+            assert_eq!(level["forecast"]["sum_interval_score_scaled"], (2 * count).to_string());
+            assert_eq!(level["baseline"]["sum_interval_score_scaled"], (penalty * count).to_string());
+            assert_eq!(level["net_interval_score_improvement_scaled"], ((penalty - 2) * count).to_string());
+        }
+        for observation in calibration["observations"].as_array().unwrap() {
+            assert_eq!(observation["actual_value_scaled"], "1");
+            assert_eq!(observation["forecast"]["pit_lower"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(observation["forecast"]["pit_upper"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(observation["baseline"]["pit_lower"], serde_json::json!({"num":"0","den":"1"}));
+            assert_eq!(observation["baseline"]["pit_upper"], serde_json::json!({"num":"0","den":"1"}));
+        }
         if other_rule == CRPS_DISCRETE_EXACT_RULE {
             assert_eq!(cohorts.len(), 1);
             assert_eq!(&data["crps_score_totals"], totals);
+            assert_eq!(&data["interval_calibration"], calibration);
             assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
             assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"2","den":"1"}));
             assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"1"}));
         } else {
             assert_eq!(cohorts.len(), 2);
             assert!(data["crps_score_totals"].is_null());
+            assert!(data["interval_calibration"].is_null());
             assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
             assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
             assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
             let other = cohorts.iter().find(|c| c["scope"]["scoring_rule"] == other_rule).unwrap();
             assert!(other["crps_score_totals"].is_null());
+            assert!(other["interval_calibration"].is_null());
         }
     }
+}
+
+#[test]
+fn interval_calibration_keeps_pending_coverage_and_repeated_reads_at_the_same_head() {
+    let tmp = tempdir().unwrap();
+    let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+        let opportunity = rows[0].opportunity.clone();
+        rows[0] = rows[1].clone();
+        rows[0].opportunity = opportunity;
+        for row in rows {
+            row.scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+        }
+    });
+    let tape = fx.tape_dir.to_string_lossy().into_owned();
+    let trust = fx.external_trust_path.to_string_lossy().into_owned();
+    let snapshot = fx.snap_p1_path.to_string_lossy().into_owned();
+    let resolved = invoke(&[
+        "forecast", "resolve", "--lane", "RL-AGG-04", "--tape-dir", &tape,
+        "--snapshot-file", &snapshot, "--witness-config", &trust, "--json",
+    ]);
+    assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+    let resolved_head = &resolved.data.as_ref().unwrap()["journal_head"];
+    let args = ["forecast", "score", "--tape-dir", &tape, "--json"];
+    let first = invoke(&args);
+    assert_eq!(first.exit.as_u8(), 0, "{first:?}");
+    let data = first.data.as_ref().unwrap();
+    assert_eq!(data["registered_count"], 2);
+    assert_eq!(data["scored_count"], 1);
+    assert_eq!(data["pending_count"], 1);
+    assert_eq!(data["coverage"]["due_roster_rows"], 2);
+    assert_eq!(data["interval_calibration"]["denominator"], 1);
+    assert_eq!(data["interval_calibration"]["unscored_registered_count"], 1);
+    assert_eq!(data["interval_calibration"]["observations"].as_array().unwrap().len(), 1);
+    assert_eq!(&data["journal_head"], resolved_head);
+    assert_eq!(invoke(&args).data, first.data);
+    assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+    assert!(data["audited_effective_items"].is_null());
 }
 
 #[test]

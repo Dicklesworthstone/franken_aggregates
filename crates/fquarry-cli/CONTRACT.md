@@ -575,6 +575,23 @@ dispositions cannot be replaced and new opportunities cannot be invented. The ne
 is reachable through ordinary show, resolve, score and audit routes; all existing
 `PublicMonitorLaneOnly` limits remain.
 
+### Exact interval calibration
+
+`forecast score` exposes `interval_calibration` within each finite-discrete CRPS cohort.
+It reports matched candidate/baseline coverage fractions, covered counts, exact width and
+interval-score totals, baseline-minus-candidate interval-score improvement, and each
+observation's endpoints and discrete PIT bounds. Every level carries its scored denominator;
+`unscored_registered_count` retains missing outcomes within that cohort, and the existing
+complete lane coverage audit remains visible. Mean width or interval score is the exact
+total divided by that denominator. Top-level calibration appears only for one compatible
+cohort; incompatible scopes are never pooled.
+
+Schema `fquarry.discrete_calibration.v1` fixes 50%, 80% and 95% equal-tailed inverse-CDF
+intervals, inclusive coverage and PIT bounds `[F(y-), F(y)]`. The response states these
+conventions. Repeated reads preserve the journal head and existing witness assurance.
+Diagnostics remain available-case descriptive; observed counts do not become effective
+information, calibration qualification or operating-skill claims.
+
 ## Explicit XLSX table selection
 
 DESIGN (BD-019.03 / ADR-DATA-05): `data quarantine --file FILE --worker-bin ABSOLUTE
