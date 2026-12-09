@@ -293,7 +293,7 @@ fn execute(
                 "max_worker_input_bytes":fquarry_wire::corpus::quarantine_worker::MAX_WORKER_INPUT_BYTES,
                 "max_timeout_ms":30000,
                 "input":"regular local --file; source and dialect registered together",
-                "workbook_table":"--workbook-table FILE selects an explicit XLSX sheet, header row, data row range and columns",
+                "workbook_table":"--workbook-table FILE selects an explicit XLSX or BIFF8 sheet, header row, data row range and columns",
                 "workbook_selection_fields":["sheet","header_row","first_data_row","last_data_row","columns"],
                 "workbook_column_fields":["column","expected_header","output_header"],
                 "workbook_scope":"verified coordinates and headers; caller-selected range; no guessed years, formula evaluation or independent admission",

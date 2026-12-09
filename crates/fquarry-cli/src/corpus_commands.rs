@@ -317,6 +317,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                         "dialect_registry_sha256": reply.request.dialect_registry_sha256,
                         "zip_member": summary.zip_member,
                         "workbook": summary.workbook,
+                        "biff8_workbook": summary.biff8_workbook,
                         "workbook_selection": reply.request.workbook,
                         "parsed_ole2_biff8": summary.parsed_ole2_biff8,
                         "process_witness": witness,
@@ -360,6 +361,12 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             message: "ZIP quarantine requires --worker-bin /absolute/path/to/fquarry-ingest from the isolated ingest build".into(),
         });
     }
+    if raw.starts_with(&OLE2_BIFF8_MAGIC) && raw.get(8..16) != Some(b"BIFF8TBL".as_slice()) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "binary XLS quarantine requires --worker-bin /absolute/path/to/fquarry-ingest and --workbook-table FILE for an explicit worksheet table".into(),
+        });
+    }
     let content_digest = sha256_wire_digest(&raw);
     let check_pii = command.flags.contains("check-pii");
     let emit_report = command.flags.contains("emit-report");
@@ -397,7 +404,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                 8,
                 "G-DATA-QUAR",
                 "unsupported_raw_ole2_biff8",
-                "raw OLE2 BIFF8 workbook lacks BIFF8TBL framing; refusing instead of silently emitting 0 rows".into(),
+                "malformed legacy BIFF8TBL fixture framing".into(),
                 quarantine_remedy(file_path, dialect_id, source_id),
             ));
         }

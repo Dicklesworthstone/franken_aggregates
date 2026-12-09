@@ -148,6 +148,7 @@ fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<Quarantine
             archive_entries: zip.archive_entries,
         }),
         workbook: outcome.workbook,
+        biff8_workbook: outcome.biff8_workbook,
     })
 }
 

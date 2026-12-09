@@ -49,9 +49,14 @@ The optional `workbook` request carries an exact worksheet/table selection: shee
 one-based header/data row bounds, and ordered Excel column identities with exact native
 headers and output field names. Strict decoding rejects unknown/duplicate fields; selection
 limits are 8 KiB, 256 columns, 250,000 rows and 2,000,000 selected cells. The complete
-selection is included in request equality. An accepted workbook response must carry matching
-archive identity, nonzero worksheet/string digests, bounded XML byte and entry counts, and
-exactly the declared number of data rows. ZIP-member and OLE2 flags cannot also be present.
+selection is included in request equality. An accepted workbook response carries exactly one
+format-specific witness and exactly the declared number of data rows. XLSX `workbook` evidence
+binds archive identity, nonzero worksheet/string digests and bounded XML byte/entry counts.
+Native `biff8_workbook` evidence binds the container, Workbook stream and selected worksheet
+digests, a stream of at most 32 MiB, physical 512-byte sector count and bounded record count.
+BIFF8 selections also respect its 65,536-row/256-column coordinate limits. Workbook witnesses
+cannot coexist with ZIP-member evidence, and `parsed_ole2_biff8` is true exactly when native
+BIFF8 evidence is present. Legacy synthetic BIFF8TBL fixtures do not claim native parsing.
 These scope and shape checks do not parse worksheets or certify whole-source completeness.
 
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`

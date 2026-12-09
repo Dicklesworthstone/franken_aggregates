@@ -592,10 +592,10 @@ conventions. Repeated reads preserve the journal head and existing witness assur
 Diagnostics remain available-case descriptive; observed counts do not become effective
 information, calibration qualification or operating-skill claims.
 
-## Explicit XLSX table selection
+## Explicit XLSX and BIFF8 table selection
 
 DESIGN (BD-019.03 / ADR-DATA-05): `data quarantine --file FILE --worker-bin ABSOLUTE
---workbook-table TABLE.json --dialect ID --source ID` sends actual XLSX bytes to the
+--workbook-table TABLE.json --dialect ID --source ID` sends actual XLSX or binary BIFF8 bytes to the
 isolated ingest worker. `TABLE.json` is a strict JSON object of at most 8 KiB:
 
 ~~~json
@@ -619,13 +619,28 @@ The returned row count and total cover that declared interval only. The envelope
 `workbook_selection` and workbook/worksheet digests beside the verified process witness.
 
 The selection participates in request/reply identity and is preserved in refusal remedies.
-Supplying it without a worker is a usage error, and supplying it for non-XLSX input refuses.
+Supplying it without a worker is a usage error; input must match the declared workbook dialect.
 Main reads the selection as bounded data and sends canonical JSON as one scalar worker
 argument; the worker receives filesystem permission only for the selected input workbook.
 Selected formulas are refused even when a cached value exists; no formula engine runs.
 Headers cannot rename registered PII out of its drop policy, and original numeric spellings
 remain covered by residual checks before exact number conversion can hide copied values.
 
-This route supplies a scoped local-file parse. It grants no source authenticity, complete
-workbook coverage, unit conversion, corpus admission or independent gate receipt. Binary
-OLE2/BIFF8 `.xls` workbooks still require a separate native decoder.
+For `va_dmm_xls_biff8_v1`, the native path reads CFB v3 containers with 512-byte sectors,
+including ordinary FAT and mini-stream Workbook storage. It verifies the named BIFF8 sheet
+and native headers, supports shared/continued Unicode strings and exact integral NUMBER,
+RK and MULRK values, and preserves empty, hidden, suppressed and subtotal rows. Binary
+floating-point cells must represent exact `i128` integers; fractional, nonfinite and
+out-of-range numeric values refuse. Selected formulas, date/custom numeric styles, error
+cells, intersecting merges and populated unmapped columns also refuse. This finite contract
+does not evaluate formulas or infer displayed formatting. Selection is limited to 65,536
+rows and 256 columns, with the shared selection budgets still enforced.
+
+The BIFF8 response includes `biff8_workbook` container, Workbook-stream and selected-worksheet
+hashes, stream bytes, physical sector count and scanned-record count. Only this native path
+sets `parsed_ole2_biff8 = true`; the old BIFF8TBL synthetic fixture framing remains a fixture
+and carries no native evidence. Main never parses binary workbook records. Real OLE2 input
+without an explicit worker returns REF-531/4; the worker requires an explicit table selection.
+
+These routes supply scoped local-file parses. They grant no source authenticity, complete
+workbook coverage, unit conversion, corpus admission or independent gate receipt.

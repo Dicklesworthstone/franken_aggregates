@@ -83,7 +83,7 @@ fn stage_real_mvc0_inputs(
     fs::create_dir_all(&raw_dir).unwrap();
     fs::create_dir_all(&quar_dir).unwrap();
 
-    // 1. VA DMM BIFF8-framed fixture (real OLE2 + BIFF8TBL framing)
+    // 1. Legacy synthetic BIFF8TBL framing; this is not a native OLE2 workbook.
     let va_tsv = "PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\nVA-0001\tPiedmont Stone\tCrushed Stone\t500000\r\n";
     let mut va_bytes = Vec::new();
     va_bytes.extend_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
@@ -365,7 +365,7 @@ fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negati
     let wire_report: QuarantineReportWire = serde_json::from_value(r.clone()).unwrap();
     wire_report.verify_digest().unwrap();
 
-    // Defect 7(a) planted negative: raw 512-byte OLE2 `.xls` without `BIFF8TBL` refuses REF-261 (exit 8)!
+    // Native OLE2 decoding belongs to the isolated worker and needs an explicit table.
     let raw_ole2_path = dir.join("va_raw_ole2.xls");
     let mut raw_ole2 = vec![0u8; 512];
     raw_ole2[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
@@ -381,8 +381,8 @@ fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negati
         "va.dmm",
         "--json",
     ]));
-    assert_eq!(ole2_ref.exit, ExitCode::VerificationFailure);
-    assert_eq!(ole2_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-261");
+    assert_eq!(ole2_ref.exit.as_u8(), 4);
+    assert_eq!(ole2_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-531");
 
     // Defect 7(d) planted negative: FMCSA PII leak refuses FQUARRY-REF-265 EVEN WITHOUT `--check-pii`!
     let pii_path = dir.join("fmcsa_leak.csv");

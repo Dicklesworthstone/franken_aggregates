@@ -111,6 +111,20 @@ pub struct WorkbookProvenance {
     pub archive_entries: u64,
 }
 
+/// Native CFB v3 / BIFF8 extraction evidence for the exact requested worksheet.
+/// Stream and worksheet hashes cover original bytes, before cell decoding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Biff8WorkbookProvenance {
+    pub container_sha256: WireDigest,
+    pub workbook_stream_sha256: WireDigest,
+    pub worksheet_sha256: WireDigest,
+    pub workbook_stream_bytes: u64,
+    /// Physical 512-byte CFB sectors, excluding the 512-byte container header.
+    pub container_sectors: u64,
+    pub records_scanned: u64,
+}
+
 /// Identity supplied before dispatch. The registry digest is SHA-256 of the exact
 /// embedded TOML bytes, separate from either closure's semantic registry hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +180,8 @@ pub struct QuarantineWorkerSummary {
     pub zip_member: Option<QuarantineZipWitness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbook: Option<WorkbookProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biff8_workbook: Option<Biff8WorkbookProvenance>,
 }
 
 /// Only fixed refusal identities cross the worker boundary. Source-bearing error
@@ -258,8 +274,11 @@ pub fn decode_worker_reply(
                     return Err(invalid("quarantine worker ZIP provenance is invalid"));
                 }
             }
-            match (&expected.workbook, &summary.workbook) {
-                (Some(selection), Some(workbook)) => {
+            if summary.parsed_ole2_biff8 != summary.biff8_workbook.is_some() {
+                return Err(invalid("native BIFF8 parsing requires bound workbook provenance"));
+            }
+            match (&expected.workbook, &summary.workbook, &summary.biff8_workbook) {
+                (Some(selection), Some(workbook), None) => {
                     if workbook.archive_sha256 != expected.content_sha256
                         || is_zero_digest(&workbook.worksheet_sha256)
                         || workbook.shared_strings_sha256.as_ref().is_some_and(is_zero_digest)
@@ -272,7 +291,24 @@ pub fn decode_worker_reply(
                         return Err(invalid("quarantine worker workbook provenance or selected row count is invalid"));
                     }
                 }
-                (None, None) => {}
+                (Some(selection), None, Some(workbook)) => {
+                    if workbook.container_sha256 != expected.content_sha256
+                        || is_zero_digest(&workbook.workbook_stream_sha256)
+                        || is_zero_digest(&workbook.worksheet_sha256)
+                        || !(1..=32 * 1024 * 1024).contains(&workbook.workbook_stream_bytes)
+                        || !(1..=MAX_WORKER_INPUT_BYTES as u64 / 512 - 1).contains(&workbook.container_sectors)
+                        || workbook.workbook_stream_bytes > workbook.container_sectors * 512
+                        || !(1..=1_000_000).contains(&workbook.records_scanned)
+                        || workbook.records_scanned > workbook.workbook_stream_bytes / 4
+                        || selection.last_data_row > 65_536
+                        || selection.columns.iter().any(|column| column.column_index().is_none_or(|index| index > 256))
+                        || summary.zip_member.is_some()
+                        || report.rows_in != u64::from(selection.last_data_row - selection.first_data_row + 1)
+                    {
+                        return Err(invalid("quarantine worker BIFF8 provenance or selected row count is invalid"));
+                    }
+                }
+                (None, None, None) => {}
                 _ => return Err(invalid("quarantine worker workbook selection was not honored")),
             }
         }

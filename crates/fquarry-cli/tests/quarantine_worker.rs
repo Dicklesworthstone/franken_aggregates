@@ -20,6 +20,9 @@ use fquarry_wire::noclaim::NoClaimFlags;
 use serde_json::Value;
 use tempfile::tempdir;
 
+#[path = "../../../tests/fixtures/biff8_workbook.rs"]
+mod biff8_fixture;
+
 const DIALECTS: &str = include_str!("../../../registries/dialects.toml");
 const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001|\"San Jos\xe9\r\nprivate-row-marker\"|25|50\r\n";
 
@@ -136,6 +139,37 @@ fn zip_requires_an_available_explicit_isolated_worker() {
     let (_, missing_binary) = invoke(
         &args(&file, "msha_pipe_zip_v1", "msha.mines", Some(&absent)), temp.path(),
     );
+    assert_refusal(&missing_binary, "FQUARRY-REF-531", 4);
+}
+
+fn biff8_selection() -> Value {
+    serde_json::json!({
+        "sheet":"2025", "header_row":3, "first_data_row":4, "last_data_row":8,
+        "columns":[
+            {"column":"A", "expected_header":"Permit", "output_header":"PERMIT_ID"},
+            {"column":"B", "expected_header":"Native Tons", "output_header":"SOURCE_TONS"},
+            {"column":"C", "expected_header":"Company", "output_header":"COMPANY"},
+            {"column":"D", "expected_header":"Kind", "output_header":"ROW_KIND"},
+            {"column":"E", "expected_header":"Hours", "output_header":"HOURS"}
+        ],
+    })
+}
+
+#[test]
+fn native_biff8_requires_an_available_explicit_isolated_worker() {
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("input.xls");
+    fs::write(&file, biff8_fixture::selected_workbook().container).unwrap();
+    let (_, missing_option) = invoke(
+        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", None), temp.path(),
+    );
+    assert_refusal(&missing_option, "FQUARRY-REF-531", 4);
+    let absent = temp.path().join("not-built-ingest-worker");
+    let table = temp.path().join("selection.json");
+    fs::write(&table, serde_json::to_vec(&biff8_selection()).unwrap()).unwrap();
+    let mut command = args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&absent));
+    command.extend(["--workbook-table".into(), table.to_str().unwrap().into()]);
+    let (_, missing_binary) = invoke(&command, temp.path());
     assert_refusal(&missing_binary, "FQUARRY-REF-531", 4);
 }
 
@@ -457,5 +491,65 @@ fn supervised_xlsx_cross_closure_round_trip() {
     assert_refusal(&refused, "FQUARRY-REF-261", 8);
     assert_eq!(refused.refusal.as_ref().unwrap().reason, "xlsx_header_identity_mismatch");
     assert!(!String::from_utf8(rendered).unwrap().contains("private-"));
+}
+
+#[test]
+#[ignore = "requires separately built real ingest executable in FQUARRY_INGEST_TEST_BIN"]
+fn supervised_biff8_cross_closure_round_trip() {
+    let worker = configured_worker();
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("input.xls");
+    let table = temp.path().join("selection.json");
+    let workbook = biff8_fixture::selected_workbook();
+    fs::write(&file, &workbook.container).unwrap();
+    let mut selection = biff8_selection();
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let mut command = args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&worker));
+    command.extend(["--workbook-table".into(), table.to_str().unwrap().into()]);
+    let (rendered, envelope) = invoke(&command, temp.path());
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.as_ref().unwrap();
+    // Exact stored NUMBER 25 + RK 125 = 150. The other year's 999 and the
+    // structural subtotal do not contribute. Sparse row 6 and W suppression remain.
+    assert_eq!(data["accepted_tons_sum"], "150");
+    assert_eq!(data["suppressed_cells_count"], 1);
+    assert_eq!(data["report"]["rows_in"], 5);
+    assert_eq!(data["report"]["rows_accepted"], 4);
+    assert_eq!(data["report"]["rows_quarantined"], 0);
+    assert_eq!(data["report"]["rows_excluded"], 1);
+    assert_eq!(data["report"]["rows_dropped"], 0);
+    assert_eq!(data["report"]["structural_subtotals_tagged"], 1);
+    assert_eq!(data["content_digest"], sha256_wire_digest(&workbook.container).as_str());
+    let ingest = &data["ingest_worker"];
+    assert_eq!(ingest["workbook_selection"], selection);
+    assert!(ingest["workbook"].is_null());
+    assert!(ingest["zip_member"].is_null());
+    assert_eq!(ingest["parsed_ole2_biff8"], true);
+    assert_eq!(ingest["independently_admitted"], false);
+    let provenance = &ingest["biff8_workbook"];
+    assert_eq!(provenance["container_sha256"], sha256_wire_digest(&workbook.container).as_str());
+    assert_eq!(provenance["workbook_stream_sha256"], sha256_wire_digest(&workbook.workbook_stream).as_str());
+    assert_eq!(provenance["worksheet_sha256"], sha256_wire_digest(&workbook.worksheet).as_str());
+    assert_eq!(provenance["workbook_stream_bytes"], 4096);
+    assert_eq!(provenance["container_sectors"], 10);
+    assert_eq!(provenance["records_scanned"], 30);
+    let witness: ProcessWitness = serde_json::from_value(ingest["process_witness"].clone()).unwrap();
+    assert_reaped(&witness, 0);
+    let rendered = String::from_utf8(rendered).unwrap();
+    for private in ["Total Recycling Corp", "North &", "WRONG_YEAR_HEADER"] {
+        assert!(!rendered.contains(private));
+    }
+
+    selection["columns"][1]["expected_header"] = "private-wrong-native-header".into();
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let (rendered, refused) = invoke(&command, temp.path());
+    assert_refusal(&refused, "FQUARRY-REF-261", 8);
+    assert_eq!(refused.refusal.as_ref().unwrap().reason, "biff8_header_identity_mismatch");
+    assert!(!String::from_utf8(rendered).unwrap().contains("private-wrong-native-header"));
+
+    let (_, missing_selection) = invoke(
+        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&worker)), temp.path(),
+    );
+    assert_refusal(&missing_selection, "FQUARRY-REF-261", 8);
 }
 

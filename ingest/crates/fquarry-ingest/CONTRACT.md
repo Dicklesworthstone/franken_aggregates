@@ -114,9 +114,74 @@ its immutable source and MIT license bytes are recorded in `franken-stack.lock`.
 a candidate parser use, with no native target graph or independent admission witness claimed.
 Synthetic XLSX and subprocess controls exercise selected-sheet parsing, native headers,
 row conservation, exact totals, suppression, privacy, styles, formula refusal and budgets.
-Actual BIFF8 decoding, source-specific layout admission and CAS-pinned PA/VA/USGS known-answer
-qualification remain separate unfinished work. These tests never substitute for real source
+Source-specific layout admission and CAS-pinned PA/VA/USGS known-answer qualification remain
+separate unfinished work. These tests never substitute for real source
 captures or independent GATE-DATA-01/03 verification.
+
+## Explicit native CFB/BIFF8 tables
+
+DESIGN (BD-019.03, ADR-DATA-05): registered `ole2_biff8_or_tsv` dialects also accept
+native Excel 97–2003 `.xls` containers through the same explicit `WorkbookSelection`.
+The implemented subset is CFB v3 with 512-byte sectors and BIFF8 worksheet substreams.
+It follows the selected root `Workbook` or `Book` stream and exact BOUNDSHEET identity;
+it never searches for delimited text inside binary bytes or guesses a worksheet/year.
+CFB and BIFF8 field layouts follow the Microsoft [MS-CFB specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)
+and [MS-XLS specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/).
+No third-party parser dependency, workspace crate or lockfile change is introduced.
+
+The read-only container reader bounds FAT/DIFAT/miniFAT and directory traversal by
+physical input size, detects cycles and overlaps among consumed allocation chains,
+checks exact stream-chain lengths, and supports ordinary and mini-stream storage.
+Directory names never become filesystem paths. Limits are 64 MiB of container bytes,
+32 MiB for the Workbook stream, 4,096 directory entries and directory depth 32. The
+FAT must cover every physical sector; overallocated tables are allowed only when all
+nonphysical tail entries are FREE, and only physical entries enter memory. Unsupported
+CFB versions, ambiguous root workbook streams and invalid
+allocations refuse before any successful row report.
+
+BIFF8 records are traversed sparsely: declared DIMENSIONS never drive allocation.
+The reader accepts Unicode LABEL and shared/rich strings (SST plus CONTINUE with
+character-width transitions), NUMBER, RK, MULRK, BLANK and MULBLANK records. Bounds
+are 8,224 bytes per record, one million consumed records, 250,000 shared strings and
+32 MiB of decoded shared text. Selected table serialization remains limited to
+128 MiB, with a conservative byte reservation before cloning a shared value. BIFF8
+selection coordinates additionally stop at 65,536 rows and 256 columns.
+
+NUMBER and RK values are decoded directly from their binary significand, exponent,
+sign and optional decimal scaling. Only mathematically integral, finite i128 values
+are accepted. There is no binary-float arithmetic, rounding, formula evaluation or
+cached-value fallback. Fractional, nonfinite and out-of-range numeric cells refuse
+`FQUARRY-REF-261` even in ancillary selected columns; supporting exact fractional
+measurements requires a later explicit value contract. Date, percent, currency,
+custom numeric formats and unsafe style inheritance also refuse. The native source
+ton basis remains unverified and is never silently converted to short or metric tons.
+
+Every selected row remains in the report, including absent records and hidden rows.
+Exact native headers and populated unmapped-column checks precede the shared existing
+suppression, structural subtotal, duplicate and privacy policies. Selected formulas,
+shared/array/table formula ranges, errors/booleans/unsupported cell types, intersecting
+merges, conditional-format records and encryption refuse. Legacy value-bearing BIFF
+records cannot silently become empty cells under a BIFF8 version declaration. Header
+mapping cannot rename a registered personal-contact column into a retained column;
+cross-row residual scanning includes the exact normalized binary numeric values.
+
+`QuarantineOutcome.biff8_workbook` records the original container SHA-256, entire
+Workbook-stream SHA-256, selected worksheet's BOF-through-EOF SHA-256, stream byte
+count, physical sector count excluding the header, and consumed record count. The
+dispatch request independently binds the exact selection. The isolated worker emits
+these bounded identities and the conservation/total summary, without strings or rows.
+`parsed_ole2_biff8` is true exactly when this native provenance is present. Legacy
+`BIFF8TBL` test framing remains readable as synthetic tabular input without that flag
+or native provenance, and an explicit native selection never accepts that framing.
+
+The shared `tests/fixtures/biff8_workbook.rs` constructs deterministic, synthetic native
+CFB and BIFF8 structures with independently specified expected values. Ingest controls
+cover normal/mini streams, Unicode continuation, exact integers/RK scaling, explicit
+scope and headers, hidden/sparse rows, suppression, structural subtotals, privacy,
+invalid allocation/record budgets, formula/style refusal and the real ingest executable.
+These controls do not establish that the complete VA publisher workbook layout is
+admitted. Mirror-obtained CAS-pinned source captures, the 68,927,119/422 VA known answer,
+unit-basis evidence and independent verifier admission remain pending.
 
 ## Supervised quarantine worker
 

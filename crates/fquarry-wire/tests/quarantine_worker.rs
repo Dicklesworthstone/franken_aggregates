@@ -7,7 +7,8 @@ use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal,
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
     QuarantineWorkerSummary, QuarantineZipWitness, decode_worker_reply,
-    WorkbookColumn, WorkbookProvenance, WorkbookSelection, decode_workbook_selection,
+    Biff8WorkbookProvenance, WorkbookColumn, WorkbookProvenance, WorkbookSelection,
+    decode_workbook_selection,
 };
 
 fn example() -> QuarantineWorkerReply {
@@ -47,6 +48,7 @@ fn example() -> QuarantineWorkerReply {
             archive_entries: 1,
         }),
         workbook: None,
+        biff8_workbook: None,
     };
     QuarantineWorkerReply { request, result: QuarantineWorkerResult::Accepted { summary } }
 }
@@ -251,4 +253,81 @@ fn workbook_reply_binds_the_sheet_range_mapping_and_extraction() {
     let mut unexpected = reply.clone();
     unexpected.request.workbook = None;
     assert!(decode_worker_reply(&serde_json::to_vec(&unexpected).unwrap(), &unexpected.request, 0).is_err());
+}
+
+fn biff8_reply() -> QuarantineWorkerReply {
+    let mut reply = example();
+    reply.request.workbook = Some(workbook_selection());
+    let container_sha256 = reply.request.content_sha256.clone();
+    let candidate = summary(&mut reply);
+    candidate.zip_member = None;
+    candidate.parsed_ole2_biff8 = true;
+    candidate.biff8_workbook = Some(Biff8WorkbookProvenance {
+        container_sha256,
+        workbook_stream_sha256: sha256_wire_digest(b"native Workbook stream"),
+        worksheet_sha256: sha256_wire_digest(b"selected BIFF8 worksheet"),
+        workbook_stream_bytes: 4096,
+        container_sectors: 12,
+        records_scanned: 8,
+    });
+    reply
+}
+
+#[test]
+fn native_biff8_reply_requires_exclusive_bound_stream_evidence() {
+    let reply = biff8_reply();
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert_eq!(decode_worker_reply(&bytes, &reply.request, 0).unwrap(), reply);
+    for change in ["missing", "container", "stream", "worksheet", "empty_stream", "large_stream", "physical_size", "no_sectors", "sectors", "no_records", "records", "impossible_records", "flag", "xlsx", "zip", "rows"] {
+        let mut invalid = reply.clone();
+        let candidate = summary(&mut invalid);
+        let native = candidate.biff8_workbook.as_mut().unwrap();
+        match change {
+            "missing" => candidate.biff8_workbook = None,
+            "container" => native.container_sha256 = sha256_wire_digest(b"swapped container"),
+            "stream" => native.workbook_stream_sha256 = WireDigest::parse_hex(&"0".repeat(64)).unwrap(),
+            "worksheet" => native.worksheet_sha256 = WireDigest::parse_hex(&"0".repeat(64)).unwrap(),
+            "empty_stream" => native.workbook_stream_bytes = 0,
+            "large_stream" => native.workbook_stream_bytes = 32 * 1024 * 1024 + 1,
+            "physical_size" => native.container_sectors = 1,
+            "no_sectors" => native.container_sectors = 0,
+            "sectors" => native.container_sectors = 64 * 1024 * 1024 / 512,
+            "no_records" => native.records_scanned = 0,
+            "records" => native.records_scanned = 1_000_001,
+            "impossible_records" => native.records_scanned = 1025,
+            "flag" => candidate.parsed_ole2_biff8 = false,
+            "xlsx" => candidate.workbook = summary(&mut workbook_reply()).workbook.clone(),
+            "zip" => candidate.zip_member = summary(&mut example()).zip_member.clone(),
+            _ => {
+                candidate.report.rows_in = 2;
+                candidate.report.rows_accepted = 2;
+                candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+            }
+        }
+        assert!(decode_worker_reply(&serde_json::to_vec(&invalid).unwrap(), &reply.request, 0).is_err(), "{change}");
+    }
+}
+
+#[test]
+fn biff8_selection_cannot_exceed_native_coordinates_or_omit_scope() {
+    for change in ["row", "column", "selection"] {
+        let mut reply = biff8_reply();
+        match change {
+            "row" => {
+                let selection = reply.request.workbook.as_mut().unwrap();
+                selection.header_row = 65_536;
+                selection.first_data_row = 65_537;
+                selection.last_data_row = 65_537;
+            }
+            "column" => reply.request.workbook.as_mut().unwrap().columns[1].column = "IW".into(),
+            _ => reply.request.workbook = None,
+        }
+        assert!(decode_worker_reply(&serde_json::to_vec(&reply).unwrap(), &reply.request, 0).is_err(), "{change}");
+    }
+    let mut fixture = example();
+    summary(&mut fixture).zip_member = None;
+    let bytes = serde_json::to_vec(&fixture).unwrap();
+    assert!(decode_worker_reply(&bytes, &fixture.request, 0).is_ok());
+    summary(&mut fixture).parsed_ole2_biff8 = true;
+    assert!(decode_worker_reply(&serde_json::to_vec(&fixture).unwrap(), &fixture.request, 0).is_err());
 }
