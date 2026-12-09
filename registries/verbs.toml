@@ -544,11 +544,11 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--historical", "--require-current", "--explain", "--help"]
-options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }]
+options = [{ name = "cell", value_name = "DIR", required = false }, { name = "input", value_name = "FILE", required = false }, { name = "head", value_name = "HEAD", required = false }, { name = "receipt", value_name = "ID", required = false }, { name = "export-binding", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
-mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"]]
-examples = [["ledger", "replay", "--cell", "/path/to/synthetic-cell", "--receipt", "load-001", "--json"], ["ledger", "replay", "--input", "ledger.json", "--json"]]
+mutually_exclusive = [["historical", "require-current"], ["cell", "input"], ["head", "receipt"], ["input", "export-binding"]]
+examples = [["ledger", "replay", "--cell", "/path/to/synthetic-cell", "--receipt", "load-001", "--json"], ["ledger", "replay", "--input", "ledger.json", "--json"], ["ledger", "replay", "--cell", "/path/to/synthetic-cell", "--export-binding", "replay-binding.json", "--json"]]
 
 [[verbs]]
 id = "ledger.show"

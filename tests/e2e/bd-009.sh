@@ -333,12 +333,22 @@ elif cmd == "make_ledger_query":
         },
     }
     write_jcs(out_path, query)
+elif cmd == "compare_exports":
+    local = json.load(open(sys.argv[2]))["data"]
+    stored = json.load(open(sys.argv[3]))["data"]
+    for key in ("replay_bundle", "replay_bundle_digest", "resource_configuration",
+                "resource_configuration_digest", "reservation_projection"):
+        assert local[key] == stored[key], f"stored export differs in {key}"
+    assert stored["current_receipt_authority_checked"] is True, stored
+    assert stored["input_resolution"] == "OwnerProvisionedSyntheticScenario", stored
+    assert stored["appended_frames"] == "0", stored
 elif cmd == "prepare_verify_inputs":
-    # args: export_envelope_json out_dir expected_occurrences_csv [requested_class]
+    # args: export_envelope_json out_dir expected_occurrences_csv original_cfg_digest [requested_class]
     env = json.load(open(sys.argv[2]))
     out_dir = sys.argv[3]
     expected_occs = [s for s in sys.argv[4].split(",") if s]
-    req_class = sys.argv[5] if len(sys.argv) > 5 else "Exact"
+    original_cfg_pin = sys.argv[5]
+    req_class = sys.argv[6] if len(sys.argv) > 6 else "Exact"
     data = env["data"]
     bundle = data["replay_bundle"]
     cfg = data["resource_configuration"]
@@ -347,6 +357,7 @@ elif cmd == "prepare_verify_inputs":
     cfg_bytes = write_jcs(os.path.join(out_dir, "resources.json"), cfg)
     cfg_pin = blake3_hex(b"fquarry.reservation-config.v1\x00" + cfg_bytes)
     assert cfg_pin == data["resource_configuration_digest"], "resource config digest mismatch"
+    assert cfg_pin == original_cfg_pin, "export substituted the original opening configuration"
     occs = decode_bundle_occurrences(bundle)
     assert [o["occurrence"] for o in occs] == expected_occs, (
         f"occurrence mismatch: got {[o['occurrence'] for o in occs]}, expected {expected_occs}"
@@ -563,8 +574,11 @@ python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["data"]["
 t0="$(python3 -I "$HELPER" now_ms)"
 mkdir -p "$OUT_DIR/genesis"
 python3 -I "$HELPER" make_ledger_query "$OUT_DIR/scenario.json" "$CELL_STORE" "null" "$CFG_DIGEST" "$OUT_DIR/genesis/query.json"
-"$FQUARRY_BIN" ledger replay --input "$OUT_DIR/genesis/query.json" --json >"$OUT_DIR/genesis/export.json"
-GEN_PINS="$(python3 -I "$HELPER" prepare_verify_inputs "$OUT_DIR/genesis/export.json" "$OUT_DIR/genesis" "")"
+"$FQUARRY_BIN" ledger replay --input "$OUT_DIR/genesis/query.json" --json >"$OUT_DIR/genesis/local_export.json"
+python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["export"], open(sys.argv[2], "w"), sort_keys=True, separators=(",",":"))' "$OUT_DIR/genesis/query.json" "$OUT_DIR/binding.json"
+"$FQUARRY_BIN" ledger replay --cell "$CELL_PARENT" --head genesis --export-binding "$OUT_DIR/binding.json" --json >"$OUT_DIR/genesis/export.json"
+python3 -I "$HELPER" compare_exports "$OUT_DIR/genesis/local_export.json" "$OUT_DIR/genesis/export.json"
+GEN_PINS="$(python3 -I "$HELPER" prepare_verify_inputs "$OUT_DIR/genesis/export.json" "$OUT_DIR/genesis" "" "$CFG_DIGEST")"
 IFS='|' read -r GEN_EXP_PIN GEN_CFG_PIN GEN_BUNDLE_DIG _ <<< "$GEN_PINS"
 "$VERIFY_BIN" journal --trust "$TRUST_PATH" --expect "$OUT_DIR/genesis/expect.json" --expect-digest "$GEN_EXP_PIN" \
   --checkpoint "$OUT_DIR/genesis/checkpoint.json" --resources "$OUT_DIR/genesis/resources.json" \
@@ -639,13 +653,15 @@ record_step "commit-real-journal" "Sim" "fquarry intake (7-frame reserve/alias/r
 t0="$(python3 -I "$HELPER" now_ms)"
 mkdir -p "$OUT_DIR/full"
 python3 -I "$HELPER" make_ledger_query "$OUT_DIR/scenario.json" "$CELL_STORE" "$FINAL_TIP_JSON" "$CFG_DIGEST" "$OUT_DIR/full/query.json"
-"$FQUARRY_BIN" ledger replay --input "$OUT_DIR/full/query.json" --json >"$OUT_DIR/full/export.json"
+"$FQUARRY_BIN" ledger replay --input "$OUT_DIR/full/query.json" --json >"$OUT_DIR/full/local_export.json"
+"$FQUARRY_BIN" ledger replay --cell "$CELL_PARENT" --export-binding "$OUT_DIR/binding.json" --json >"$OUT_DIR/full/export.json"
+python3 -I "$HELPER" compare_exports "$OUT_DIR/full/local_export.json" "$OUT_DIR/full/export.json"
 EXPECTED_OCCS="reserve-1,reserve-alias,reserve-overbook,ticket-1,ticket-2,ticket-2-r2,release-1"
-FULL_PINS="$(python3 -I "$HELPER" prepare_verify_inputs "$OUT_DIR/full/export.json" "$OUT_DIR/full" "$EXPECTED_OCCS")"
+FULL_PINS="$(python3 -I "$HELPER" prepare_verify_inputs "$OUT_DIR/full/export.json" "$OUT_DIR/full" "$EXPECTED_OCCS" "$CFG_DIGEST")"
 IFS='|' read -r FULL_EXP_PIN FULL_CFG_PIN FULL_BUNDLE_DIG _ <<< "$FULL_PINS"
 t1="$(python3 -I "$HELPER" now_ms)"
 dur=$((t1 - t0)); (( dur < 1 )) && dur=1
-record_step "export-real-bundle" "Sim" "fquarry ledger replay --input full/query.json --json" 0 "" "$dur" "$OUT_DIR/full/export.json" "$FULL_BUNDLE_DIG" "Exported7Frames"
+record_step "export-real-bundle" "Sim" "fquarry ledger replay --cell company --export-binding binding.json --json" 0 "" "$dur" "$OUT_DIR/full/export.json" "$FULL_BUNDLE_DIG" "Exported7Frames"
 
 # Step 5: verify-unwitnessed (LocalHistorical / UnwitnessedTime)
 t0="$(python3 -I "$HELPER" now_ms)"
@@ -687,6 +703,28 @@ for acct in a["accounts"]:
     assert acct["balances"]["stock"]["used"] == "55", acct
 assert a["current_authority_checked"] is False and a["grant_authenticity_checked"] is False, a
 ' "$OUT_DIR/full/verify_full.json"
+
+# A retry alias selects its original receipt cut, not the final or alias head.
+mkdir -p "$OUT_DIR/historical"
+"$FQUARRY_BIN" ledger replay --cell "$CELL_PARENT" --receipt reserve-alias --export-binding "$OUT_DIR/binding.json" --json >"$OUT_DIR/historical/export.json"
+HIST_PINS="$(python3 -I "$HELPER" prepare_verify_inputs "$OUT_DIR/historical/export.json" "$OUT_DIR/historical" "reserve-1" "$CFG_DIGEST")"
+IFS='|' read -r HIST_EXP_PIN HIST_CFG_PIN _ _ <<< "$HIST_PINS"
+"$VERIFY_BIN" journal --trust "$TRUST_PATH" --expect "$OUT_DIR/historical/expect.json" --expect-digest "$HIST_EXP_PIN" \
+  --resources "$OUT_DIR/historical/resources.json" --resources-digest "$HIST_CFG_PIN" \
+  --authority-history --json "$OUT_DIR/historical/bundle.json" >"$OUT_DIR/historical/verify.json"
+python3 -I "$HELPER" check_envelope "$OUT_DIR/historical/verify.json" 0 false
+python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))["data"]
+first = json.load(open(sys.argv[2]))["data"]["head"]
+assert d["replay"]["disposition"] == "LocalHistorical", d
+assert d["replay"]["occurrences"] == "1" and d["replay"]["aliases"] == "0", d
+assert d["replay"]["terminal"]["head"] == first["digest"], d
+b = d["resources"]["balances"]["stock"]
+assert (b["physical"], b["reserved"], b["free"]) == ("100", "60", "40"), b
+assert d["resources"]["open_reservations"] == "1", d
+assert d["gate_status"] == "Pending", d
+' "$OUT_DIR/historical/verify.json" "$OUT_DIR/work/o1.json"
 SNAP_AFTER="$(python3 -I "$HELPER" snapshot "$CELL_STORE")"
 [[ "$SNAP_BEFORE" == "$SNAP_AFTER" ]] || { echo "INV-LEDGER-4 breach: cell store mutated during replay!" >&2; exit 8; }
 t1="$(python3 -I "$HELPER" now_ms)"
@@ -763,6 +801,10 @@ record_step "neg-tampered-checkpoint-digest" "Sim" "fquarry-verify journal --che
 
 # Step 12: neg-omission-tamper-and-determinism (truncated prefix, bit-flipped frame, altered opening, over-strong class)
 t0="$(python3 -I "$HELPER" now_ms)"
+run_neg "$OUT_DIR/historical/wrong_terminal.json" 8 FQUARRY-REF-233 \
+  journal --trust "$TRUST_PATH" --expect "$OUT_DIR/full/expect.json" --expect-digest "$FULL_EXP_PIN" \
+  --resources "$OUT_DIR/historical/resources.json" --resources-digest "$HIST_CFG_PIN" \
+  --json "$OUT_DIR/historical/bundle.json"
 run_neg "$NEG_DIR/out_trunc.json" 8 FQUARRY-REF-233 \
   journal --trust "$TRUST_PATH" --expect "$OUT_DIR/full/expect.json" --expect-digest "$FULL_EXP_PIN" \
   --checkpoint "$NEG_DIR/cp_truncated.json" --json "$NEG_DIR/bundle_truncated.json"

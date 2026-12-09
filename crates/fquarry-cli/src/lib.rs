@@ -306,6 +306,9 @@ fn execute(
                 "configuration":"loaded from the installed scenario and checked by replay; no caller-supplied opening required",
                 "authority":"current receipt access required for all cuts, including historical ones",
                 "effects":"read only; no publication, writer claim, initialization or recovery",
+                "export":"ledger replay --cell DIR --export-binding FILE emits replay_bundle and original resource_configuration at the selected cut",
+                "export_binding_fields":["build","interpretation","class","target","synthetic"],
+                "export_binding_assurance":"caller-supplied metadata; verifier expectations, trust and witness are independently provisioned",
             },
             "exact_numbers":"canonical decimal strings; ratios use reduced num/den strings",
             "unavailable_cut":{"cut_id":null,"committed_head":null,"valid_at":null,
@@ -367,20 +370,35 @@ fn execute(
                 }
             };
             *provenance = Some((WorldRef::Sim, true));
+            let export = command.options.get("export-binding").map(|path| {
+                let bytes = read_local_bytes(path)?;
+                let (binding, _): (fquarry_ledger::witness::ReplayBinding, _) =
+                    fquarry_wire::canonical::from_strict_json(&bytes, queries::QUERY_BUDGET)?;
+                Ok::<_, QueryError>(binding)
+            }).transpose()?;
             queries::query_stored_ledger(
                 path,
                 std::path::Path::new(command.options.get("cell").expect("cell option checked")),
                 &selector,
                 command.flags.contains("require-current"),
                 command.flags.contains("historical"),
+                export.as_ref(),
             )
         }
-        path if path.starts_with("ledger ") => queries::query_ledger(
-            path,
-            &local_input(command, provenance)?,
-            command.flags.contains("require-current"),
-            command.flags.contains("historical"),
-        ),
+        path if path.starts_with("ledger ") => {
+            if command.options.contains_key("export-binding") {
+                return Err(QueryError {
+                    code: "FQUARRY-REF-492", exit: 2,
+                    message: "--export-binding requires --cell; local queries carry their export binding in --input".into(),
+                });
+            }
+            queries::query_ledger(
+                path,
+                &local_input(command, provenance)?,
+                command.flags.contains("require-current"),
+                command.flags.contains("historical"),
+            )
+        }
         _ => Err(unavailable()),
     }
 }

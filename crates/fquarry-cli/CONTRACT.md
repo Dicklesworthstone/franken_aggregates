@@ -544,6 +544,22 @@ and exposes exact physical, reserved and free balances, without reauthorizing ol
 business effects. These routes never initialize, recover, claim a writer or append.
 Pending storage recovery returns REF-238/4 with no invented cut or transaction.
 
+`ledger replay --cell DIR --export-binding FILE` also emits the portable replay bundle
+and exact original resource configuration for that selected cut. The binding file uses
+the existing `build`, `interpretation`, `class`, `target` and `synthetic` fields and strict
+bounded JSON decoding. It requires `--cell`, excludes `--input`, and retains the isolated
+owner-provisioned synthetic Sim scope; `synthetic` must remain true. Current receipt
+authority and installed-configuration replay run before disclosure. Active, named-head,
+genesis and original-receipt exports all preserve their selected terminal; an alias exports
+the original receipt prefix. Current balances never replace original resource openings.
+
+The output carries `replay_bundle`, its canonical digest, `resource_configuration` and
+its domain-separated digest for the separate verifier. The supplied binding remains caller
+metadata requiring independently provisioned verifier expectations, trust and any witness;
+it grants no build or gate admission. Export appends no frames and claims no writer.
+As with other stored reads, a current-freshness refusal can retain the scoped historical
+export. The separate-verifier integration seam is `tests/e2e/bd-009.sh`.
+
 ### Continuing witnessed registrations
 
 DESIGN (BD-020, ADR-FCST-01/02): `forecast register --opportunity ID --tape-dir DIR

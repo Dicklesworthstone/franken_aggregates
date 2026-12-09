@@ -742,11 +742,13 @@ pub fn query_stored_ledger(
     selector: &LedgerReadSelector,
     require_current: bool,
     historical: bool,
+    export: Option<&ReplayBinding>,
 ) -> Result<QueryOutput, QueryError> {
     if !matches!(
         route,
         "ledger show" | "ledger trace" | "ledger verify" | "ledger replay"
     ) || (require_current && historical)
+        || (export.is_some() && route != "ledger replay")
     {
         return Err(QueryError::new("FQUARRY-REF-492", 2, "invalid ledger read request"));
     }
@@ -774,7 +776,7 @@ pub fn query_stored_ledger(
         read.snapshot.journal().tip(),
         require_current,
         Some((&read.configuration, true)),
-        None,
+        export,
     )?;
     output.data["input_resolution"] = json!("OwnerProvisionedSyntheticScenario");
     output.data["scenario_digest"] = json!(read.scenario_digest);
