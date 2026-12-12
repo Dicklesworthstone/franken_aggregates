@@ -396,6 +396,17 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                     quarantine_remedy(file_path, dialect_id, source_id),
                 ));
             }
+            if raw.len() != 20 + len {
+                return Ok(ingest_refusal(
+                    "data quarantine",
+                    "FQUARRY-REF-261",
+                    8,
+                    "G-DATA-QUAR",
+                    "trailing_biff8_stream_data",
+                    "OLE2 BIFF8 stream has bytes beyond its declared payload".into(),
+                    quarantine_remedy(file_path, dialect_id, source_id),
+                ));
+            }
             raw[20..20 + len].iter().map(|&b| b as char).collect()
         } else {
             return Ok(ingest_refusal(

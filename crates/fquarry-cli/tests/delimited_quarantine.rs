@@ -140,3 +140,39 @@ fn accepted_tons_totals_refuse_overflow_and_preserve_exact_boundaries() {
         );
     }
 }
+
+#[test]
+fn synthetic_biff8_framing_refuses_undeclared_trailing_bytes() {
+    // A nominally valid table prefix must not silently discard appended bytes.
+    // Every byte of the declared local source belongs to the quarantine decision.
+    let temp = TempDir::new().unwrap();
+    let input = temp.path().join("table.xls");
+    let payload = b"PERMIT_ID,TONS,NOTES\nP1,25,\n";
+    let mut framed = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    framed.extend_from_slice(b"BIFF8TBL");
+    framed.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    framed.extend_from_slice(payload);
+
+    let run_file = || run(&[
+        "data".into(), "quarantine".into(), "--file".into(),
+        input.to_str().unwrap().into(), "--dialect".into(),
+        "pa_dep_im_xlsx_v1".into(), "--source".into(),
+        "pa.dep_im".into(), "--json".into(),
+    ]);
+
+    fs::write(&input, &framed).unwrap();
+    let valid = run_file();
+    assert_eq!(valid.exit, ExitCode::Ok);
+    assert_eq!(valid.data.as_ref().unwrap()["accepted_tons_sum"], "25");
+
+    framed.extend_from_slice(b"\nP2,999999,\n");
+    fs::write(&input, &framed).unwrap();
+    let refused = run_file();
+    assert_eq!(refused.exit, ExitCode::VerificationFailure);
+    assert_eq!(refused.refusal.as_ref().unwrap().code, "FQUARRY-REF-261");
+    assert_eq!(
+        refused.refusal.as_ref().unwrap().reason,
+        "trailing_biff8_stream_data"
+    );
+    assert!(refused.data.is_none());
+}
