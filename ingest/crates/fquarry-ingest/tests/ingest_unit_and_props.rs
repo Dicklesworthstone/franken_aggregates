@@ -245,7 +245,8 @@ STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n";
         &QuarantineOptions::default(),
     )
     .unwrap();
-    assert!(va_out.parsed_ole2_biff8);
+    assert!(!va_out.parsed_ole2_biff8, "BIFF8TBL is a tabular fixture, not a native workbook");
+    assert!(va_out.biff8_workbook.is_none());
     assert_eq!(va_out.report.rows_in, 422);
     assert_eq!(va_out.report.rows_accepted, 422);
     assert_eq!(va_out.report.rows_dropped, 0);

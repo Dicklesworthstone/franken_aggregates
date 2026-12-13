@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,9 +17,12 @@ use std::time::{Duration, Instant};
 use asupersync::Cx;
 use asupersync::runtime::RuntimeBuilder;
 use asupersync::types::CancelKind;
-use fquarry_core::contract::authority::{AuthorityError, ReceiptQuery, authorize_receipt};
-use fquarry_core::contract::obligation::ObligationError;
+use fquarry_core::contract::authority::{
+    AuthorityError, HoldState, ReceiptQuery, UsageAccount, authorize_receipt,
+};
+use fquarry_core::contract::obligation::{ObligationContext, ObligationError};
 use fquarry_core::ids::{IdError, OccurrenceId, WorldRef};
+use fquarry_core::time::AvailabilityBound;
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
     ObligationAuthoritySnapshot, authorized_reservation_status,
@@ -30,8 +33,11 @@ use fquarry_ledger::cell::{Cell, CellError, RecoverySelection};
 use fquarry_ledger::effect::{
     EffectError, EffectIdentity, EffectRequest, FrameDisposition, StoredDisposition,
 };
-use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, VerifiedJournal};
-use fquarry_ledger::reservation::{ReservationError, ReservationLimits, ReservationOperation};
+use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, JournalTip, VerifiedJournal};
+use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose, ReadSnapshot};
+use fquarry_ledger::reservation::{
+    ReservationConfig, ReservationError, ReservationLimits, ReservationOperation,
+};
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use fquarry_wire::{WireDigest, WireError};
@@ -68,6 +74,39 @@ pub struct RuntimeOutput {
     pub occurrence: OccurrenceId,
     pub committed: bool,
     pub disposition: Option<FrameDisposition>,
+}
+
+/// Scoped orientation over an existing cell, never an admission or repair.
+#[derive(Clone, Debug)]
+pub struct CellOverview {
+    pub data: Value,
+    pub world: WorldRef,
+    pub mandate: String,
+    pub principal: String,
+    pub next_occurrence: Option<OccurrenceId>,
+    pub recovery_required: bool,
+    pub obligation_hold: HoldState,
+}
+
+/// Selection within an owner-provisioned synthetic cell. A receipt resolves to
+/// its original durable disposition, including when requested by a retry alias.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerReadSelector {
+    Active,
+    Genesis,
+    Head(WireDigest),
+    Receipt(OccurrenceId),
+}
+
+/// Current receipt access and the selected journal are checked before this
+/// internal view is returned. Its opening remains a stipulated synthetic input;
+/// a successful local read supplies no independent observation or gate witness.
+#[derive(Debug)]
+pub struct StoredLedgerRead {
+    pub snapshot: ReadSnapshot,
+    pub configuration: ReservationConfig,
+    pub scenario_digest: WireDigest,
+    pub receipt: Option<StoredDisposition>,
 }
 
 /// Cancellation is shared with the supervising caller. Deadlines are host time
@@ -377,7 +416,22 @@ pub fn execute_and_deliver<F>(
 where
     F: FnOnce(&RuntimeOutput) -> io::Result<()>,
 {
-    let output = execute(root, request)?;
+    execute_and_deliver_with_control(root, request, ExecutionControl::default(), deliver)
+}
+
+/// Honor the caller's host budget before delivery. An expired or cancelled
+/// request must still resolve an existing receipt before invoking the callback;
+/// proved absence aborts without delivery or publication.
+pub fn execute_and_deliver_with_control<F>(
+    root: &Path,
+    request: &IntakeRequest,
+    control: ExecutionControl,
+    deliver: F,
+) -> Result<RuntimeOutput, RuntimeError>
+where
+    F: FnOnce(&RuntimeOutput) -> io::Result<()>,
+{
+    let output = execute_with_control(root, request, control)?;
     deliver(&output).map_err(|_| {
         RuntimeError::unknown(
             "durable result acknowledgement failed; query the original occurrence",
@@ -483,6 +537,21 @@ fn check_receipt_access(
     occurrence: &OccurrenceId,
     journal: &VerifiedJournal,
 ) -> Result<(), CellError> {
+    check_receipt_scope(root, scenario, occurrence)?;
+    replay_authorized_reservations(
+        &scenario.config,
+        journal,
+        ReservationLimits::default(),
+        INPUT_BUDGET,
+    )?;
+    Ok(())
+}
+
+fn check_receipt_scope(
+    root: &Path,
+    scenario: &Scenario,
+    occurrence: &OccurrenceId,
+) -> Result<(), CellError> {
     let current = scenario::load(root).map_err(|_| AuthorityError::ScopeUnavailable)?;
     if current.digest != scenario.digest {
         return Err(AuthorityError::ScopeUnavailable.into());
@@ -506,13 +575,242 @@ fn check_receipt_access(
         &query,
         &current.authority.current,
     )?;
+    Ok(())
+}
+
+/// Discover outstanding effects and their original receipts without requiring
+/// the caller to already know an occurrence. Current receipt authority is checked
+/// before cell existence or recovery controls are inspected, and again under the
+/// reader lock. The internal read subject is never stored or reported as a receipt.
+pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
+    let scenario = scenario::load(root)?;
+    let read_subject = OccurrenceId::new("synthetic-cell-overview-read")?;
+    let authorize = || -> Result<(), CellError> {
+        check_receipt_scope(root, &scenario, &read_subject)
+            .map_err(|_| AuthorityError::ScopeUnavailable.into())
+    };
+    authorize().map_err(RuntimeError::from)?;
+    let cell = Cell::open_for_recovery(
+        root.join("cell"),
+        scenario.config.context().clone(),
+        JournalLimits::default(),
+    )?;
+    let snapshot = RefCell::new(None);
+    let recovery_required = match cell.status_guarded(&read_subject, |journal| {
+        authorize()?;
+        let state = replay_authorized_reservations(
+            &scenario.config,
+            journal,
+            ReservationLimits::default(),
+            INPUT_BUDGET,
+        )?;
+        snapshot.replace(Some((journal.clone(), state)));
+        Ok(())
+    }) {
+        Ok(_) => false,
+        Err(CellError::OutcomeUnknown { .. }) => true,
+        Err(error) => return Err(error.into()),
+    };
+    // A pending publication supplies no verified head. Recheck current scope
+    // before disclosing even its provisional recovery identity.
+    authorize().map_err(RuntimeError::from)?;
+    let obligations = scenario.obligations.evaluate(&ObligationContext {
+        company: scenario.authority.current.company.clone(),
+        world: scenario.world().clone(),
+        scope: scenario.authority.current.scope.clone(),
+        evidence_cut: scenario.config.context().cut().clone(),
+        at: scenario.evaluated_at(),
+        interval: scenario.config.scope().interval,
+    })?;
+    let issues: Vec<_> = obligations.issues().iter().map(|issue| json!({
+        "case":issue.case, "reason":format!("{:?}", issue.reason),
+    })).collect();
+    let grant = scenario.authority.path[0].fields();
+    let terms = grant.terms.fields();
+    let mut data = json!({
+        "schema":"fquarry.cell-overview.v1", "synthetic":true,
+        "world":scenario.world(), "scenario_digest":scenario.digest,
+        "configuration_digest":scenario.config.digest(),
+        "cut":scenario.config.context().cut(), "at":scenario.evaluated_at(),
+        "read_state":if recovery_required {"RecoveryRequired"} else {"VerifiedAtHead"},
+        "committed_head":null, "balances":null, "pending_effects":null,
+        "recorded_occurrences":null, "recorded_effects":null,
+        "pending_effect_count":null, "omitted_pending_effects":null,
+        "authority_scope":scenario.authority.current.scope,
+        "authority_validity":terms.validity, "authority_permissions":terms.permissions,
+        "modeled_obligations":{"hold":obligations.hold(), "issues":issues,
+            "evidence_digest":scenario.obligations.digest()},
+        "source_authentication":"StipulatedSynthetic",
+        "observation_freshness":"NotAnExternalObservation",
+        "gate_status":"Pending", "independent_verification":false,
+        "recovery_occurrence":null, "recovery_identity_binding":null,
+    });
+    let mut next_occurrence = None;
+    if recovery_required {
+        next_occurrence = pending_recovery_occurrence(root);
+        data["recovery_occurrence"] = json!(next_occurrence);
+        data["recovery_identity_binding"] = json!("ControlMarkerRequiresRecoveryValidation");
+    } else {
+        let (journal, state) = snapshot.into_inner()
+            .ok_or_else(|| RuntimeError::integrity("cell overview snapshot is missing"))?;
+        let usage = state.exposure().get(&UsageAccount::Mandate(grant.id.clone()));
+        let mut balances = BTreeMap::new();
+        for (id, resource) in scenario.config.resources() {
+            let balance = state.resources().balance(id)
+                .ok_or_else(|| RuntimeError::integrity("resource projection is missing"))?;
+            let axis = fquarry_core::contract::authority::LimitId::new(id)?;
+            let ceiling = terms.limits.get(&axis)
+                .ok_or_else(|| RuntimeError::integrity("authority ceiling is missing"))?.value();
+            let used = usage.and_then(|usage| usage.get(&axis)).map_or(0, |used| used.value());
+            let remaining = ceiling.checked_sub(used)
+                .ok_or_else(|| RuntimeError::integrity("authority usage exceeds its ceiling"))?;
+            balances.insert(id, json!({
+                "unit":resource.unit(), "quantum":resource.quantum(),
+                "physical":ExactU128(balance.physical), "reserved":ExactU128(balance.reserved),
+                "free":ExactU128(balance.free), "authority_ceiling":ExactU128(ceiling),
+                "authority_used":ExactU128(used), "authority_remaining":ExactU128(remaining),
+            }));
+        }
+        let mut effects = BTreeMap::new();
+        for entry in journal.entries() {
+            if entry.result().disposition.has_effect() {
+                let identity = entry.request().identity();
+                effects.entry(&identity.effect).or_insert(&identity.occurrence);
+            }
+        }
+        // Bound the orientation reply independently of journal size. All counts
+        // cover the verified prefix; omitted rows are explicit, never hidden loss.
+        const MAX_PENDING_EFFECTS: usize = 32;
+        let mut pending = Vec::new();
+        let mut pending_count = 0usize;
+        for (effect, occurrence) in &effects {
+            let effect_state = state.resources().effect_state(effect)
+                .ok_or_else(|| RuntimeError::integrity("effect projection is missing"))?;
+            if effect_state.remaining.values().all(|amount| amount.value() == 0) {
+                continue;
+            }
+            pending_count += 1;
+            if pending.len() < MAX_PENDING_EFFECTS {
+                pending.push(json!({
+                    "effect":effect, "occurrence":occurrence,
+                    "reservation_transition":effect_state.reservation_transition,
+                    "remaining":effect_state.remaining,
+                }));
+                next_occurrence.get_or_insert_with(|| (**occurrence).clone());
+            }
+        }
+        if next_occurrence.is_none() {
+            next_occurrence = journal.entries().last()
+                .map(|entry| entry.request().identity().occurrence.clone());
+        }
+        data["committed_head"] = json!(journal.tip().map(|tip| json!({
+            "digest":tip.digest(), "sequence":ExactU128(u128::from(tip.sequence())),
+        })));
+        data["balances"] = json!(balances);
+        data["recorded_occurrences"] = json!(ExactU128(journal.entries().len() as u128));
+        data["recorded_effects"] = json!(ExactU128(effects.len() as u128));
+        data["pending_effect_count"] = json!(ExactU128(pending_count as u128));
+        data["omitted_pending_effects"] = json!(ExactU128((pending_count - pending.len()) as u128));
+        data["pending_effects"] = json!(pending);
+    }
+    Ok(CellOverview {
+        data, world: scenario.world().clone(), mandate: MANDATE.into(), principal: PRINCIPAL.into(),
+        next_occurrence, recovery_required, obligation_hold: obligations.hold(),
+    })
+}
+
+/// Read a named committed cut using the installed scenario's exact resource
+/// configuration. Current receipt authority is required even for old cuts and
+/// is checked before opening storage, while selecting under the reader lock,
+/// and before returning. This path never recovers, claims a writer or appends.
+pub fn read_ledger(
+    root: &Path,
+    selector: &LedgerReadSelector,
+    purpose: ReadPurpose,
+) -> Result<StoredLedgerRead, RuntimeError> {
+    let scenario = scenario::load(root)?;
+    let read_subject = match selector {
+        LedgerReadSelector::Receipt(occurrence) => occurrence.clone(),
+        _ => OccurrenceId::new("synthetic-ledger-read")?,
+    };
+    let authorize = || -> Result<(), CellError> {
+        check_receipt_scope(root, &scenario, &read_subject)
+            .map_err(|_| AuthorityError::ScopeUnavailable.into())
+    };
+    authorize()?;
+    let read_error = |error: CellError| match error {
+        CellError::OutcomeUnknown { .. } => RuntimeError::new(
+            "FQUARRY-REF-238",
+            4,
+            "cell recovery is required before a committed read cut is available",
+        ),
+        other => other.into(),
+    };
+    let cell = Cell::open_existing(
+        root.join("cell"),
+        scenario.config.context().clone(),
+        JournalLimits::default(),
+    )
+    .map_err(read_error)?;
+    let mut receipt = None;
+    let snapshot = cell
+        .read_cut_guarded(None, |journal| {
+            authorize()?;
+            let selector = match selector {
+                LedgerReadSelector::Active => CutSelector::Active,
+                LedgerReadSelector::Genesis => CutSelector::At(None),
+                LedgerReadSelector::Head(digest) => {
+                    let record = journal
+                        .entries()
+                        .iter()
+                        .map(|entry| entry.recorded_at())
+                        .find(|record| &record.frame == digest)
+                        .ok_or(CasError::ContextMismatch(
+                            "requested head is outside the committed prefix",
+                        ))?;
+                    CutSelector::At(Some(JournalTip::new(
+                        record.frame.clone(),
+                        record.sequence,
+                    )))
+                }
+                LedgerReadSelector::Receipt(occurrence) => {
+                    let original = journal
+                        .effect_index()
+                        .lookup(occurrence)
+                        .ok_or(CasError::ContextMismatch(
+                            "requested receipt is absent from the committed prefix",
+                        ))?;
+                    receipt = Some(original.clone());
+                    CutSelector::At(Some(JournalTip::new(
+                        original.frame.clone(),
+                        original.sequence,
+                    )))
+                }
+            };
+            Ok(ReadCutRequest {
+                selector,
+                purpose,
+                required: BTreeMap::new(),
+                evaluated_at: AvailabilityBound::Unknown,
+            })
+        })
+        .map_err(read_error)?;
+    // Historical reconstruction checks the recorded admission math. Current
+    // authority authorizes the read, never reauthorizes old effects or turns a
+    // modeled obligation hold into a reason to erase their historical receipt.
     replay_authorized_reservations(
         &scenario.config,
-        journal,
+        snapshot.journal(),
         ReservationLimits::default(),
         INPUT_BUDGET,
     )?;
-    Ok(())
+    authorize()?;
+    Ok(StoredLedgerRead {
+        snapshot,
+        configuration: scenario.config,
+        scenario_digest: scenario.digest,
+        receipt,
+    })
 }
 
 /// A scoped read of an existing root. It creates no files, claims no writer and
@@ -633,7 +931,14 @@ pub fn pending_recovery_occurrence(root: &Path) -> Option<OccurrenceId> {
     }
 
     let path = root.join("cell").join("RECOVERY");
-    let bytes = std::fs::read(path).ok()?;
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > INPUT_BUDGET.max_encoded_bytes as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?
+        .take(INPUT_BUDGET.max_encoded_bytes as u64 + 1)
+        .read_to_end(&mut bytes).ok()?;
     let (marker, _): (PendingRecoveryMarker, _) = from_strict_json(&bytes, INPUT_BUDGET).ok()?;
     if marker.schema != "fquarry.cell-recovery.v1" {
         return None;

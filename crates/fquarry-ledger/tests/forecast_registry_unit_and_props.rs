@@ -7,31 +7,38 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::Barrier;
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::cas::{CasStore, StoreLimits};
 use fquarry_ledger::forecast_registry::{
-    AlarmEventSpec, ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE,
+    AlarmEventSpec, BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION,
+    COMMITMENT_SIGNING_PURPOSE, CRPS_DISCRETE_EXACT_RULE,
     CalibrationEligibility, CalibrationRecord, CalibrationRegistry, ClaimFamilyId,
-    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, EProcessSpec,
-    ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
+    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, DiscreteForecast,
+    DiscreteForecastAtom, EProcessSpec, ExternalAvailabilityBound, FORECAST_BUDGET,
+    FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
     FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastTapeStore,
-    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass,
+    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass, MAX_CRPS_ATOMS,
     MirrorSnapshotOutcome, NullFamilySpec, NullScope, OpportunityDisposition, OpportunityRoster,
     OpportunityRow, PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, RawDay1Tape,
     RawTapeEntry, RowDispositionRecord, SelectionCalibrationSupport, SpendEntry, StreamRole,
     TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
-    dot_effective_observations, dot_min_monthly_items, dual_chronology_eligible,
-    exact_binomial_cutoff, import_day1_tape_into_cas, load_external_witness_trust_config,
-    read_bd048_tape_dir, register_gate_fcst_03_dot_monitor, resolve_against_snapshot,
+    decode_committed_discrete_distribution, decode_committed_probability,
+    diagnose_discrete_forecast, dot_effective_observations, dot_min_monthly_items,
+    dual_chronology_eligible,
+    exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
+    load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
+    resolve_against_snapshot, score_brier_exact, score_crps_exact,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::{ExactRatio, PosixNanos};
+use fquarry_wire::exact::{ExactI128, ExactRatio, PosixNanos};
 use proptest::prelude::*;
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn digest_of(bytes: &[u8]) -> WireDigest {
@@ -256,6 +263,335 @@ fn build_signed_tape(
         is_original_capture: true,
     };
     (tape, roster_digest, commitment_digest)
+}
+
+fn build_signed_two_opportunity_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+) -> RawDay1Tape {
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    let mut second = roster.rows[0].clone();
+    second.opportunity = "opp.bls.wpu1321.2027-01".into();
+    second.period = "2027-01".into();
+    roster.rows.push(second);
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+    tape.entries.push(tape.entries[0].clone());
+    for (index, (entry, row)) in tape.entries.iter_mut().zip(&roster.rows).enumerate() {
+        let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+        commitment.roster_digest = roster_digest.clone();
+        commitment.opportunity = row.opportunity.clone();
+        let (bytes, digest) = commitment.canonical_bytes_and_digest().unwrap();
+        entry.commitment_raw_bytes = bytes;
+        let mut witness: IntakeWitnessRecord =
+            serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+        witness.witness_id = format!("wit.day1.{index}");
+        witness.commitment_digest = digest;
+        witness.signature = Some(WitnessSignature {
+            algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+            signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+        });
+        entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+    }
+    tape
+}
+
+#[test]
+fn witnessed_registration_appends_replays_scores_and_preserves_day1_genesis() {
+    let (sk, trust) = fixture_keypair();
+    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let mut day1 = complete.clone();
+    let pending = day1.entries.pop().unwrap();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.day1").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let original_head = store.head().head_digest.clone();
+    let (registration, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(was_new);
+    assert_eq!(store.head().seq, 1);
+    assert_eq!(store.state().registrations.len(), 2);
+    assert_eq!(registration.inputs.as_str(), format!("cut.bd020.registration.{original_head}"));
+    assert_eq!(store.state().evidence_cut, cut);
+    let admitted_head = store.head().clone();
+
+    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(!was_new);
+    assert_eq!(retry, registration);
+    assert_eq!(store.head(), &admitted_head);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(reopened.state().registrations[&registration.opportunity], registration);
+
+    // The immutable source tape still reimports after registrations have grown; moving the new
+    // registration into genesis would rewrite the original Day-1 history and must refuse.
+    let reimported =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    assert_eq!(reimported.head(), &admitted_head);
+    let error =
+        ForecastTapeStore::import_or_verify(&root, &complete, &trust, &cut, false, None).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+
+    let (snapshot, artifact) = make_snapshot_and_artifact(&sk, &trust, SnapshotSpec {
+        opp: "opp.bls.wpu1321.2027-01",
+        ..SnapshotSpec::bls_first_print()
+    });
+    let receipt = store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+    // Independent known answer: |31,250 - 31,200| = 50; |31,000 - 31,200| = 200.
+    assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
+    assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
+    let resolved_head = store.head().clone();
+    assert_eq!(ForecastTapeStore::open_existing(&root).unwrap().state().receipts[&registration.opportunity], receipt);
+    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert!(!was_new);
+    assert_eq!(retry, registration);
+    assert_eq!(store.head(), &resolved_head);
+}
+
+#[test]
+fn witnessed_registration_rejects_late_unwitnessed_and_substituted_bytes_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.negatives").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let before_head = fs::read(root.join("head.json")).unwrap();
+    let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let before_objects = fs::read_dir(root.join("cas/objects")).unwrap().count();
+    for case in 0..4 {
+        let mut entry = complete.entries[0].clone();
+        if case == 0 {
+            entry.distribution_bytes.push(b' ');
+        } else if case == 1 {
+            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            witness.signature = None;
+            entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+        } else if case == 2 {
+            let (late, _, _) = build_signed_tape(&sk, &trust, 200, 200, Some(300), Some(90));
+            entry = late.entries[0].clone();
+        } else {
+            let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+            commitment.opportunity = "opp.not.in.frozen.roster".into();
+            let (raw, digest) = commitment.canonical_bytes_and_digest().unwrap();
+            entry.commitment_raw_bytes = raw;
+            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            witness.commitment_digest = digest;
+            witness.signature = Some(WitnessSignature {
+                algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+                signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+            });
+            entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+        }
+        let error = store.register_witnessed_entry(&entry, &trust, false).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), (if case == 3 { "FQUARRY-REF-222" } else { "FQUARRY-REF-308" }, 8));
+        assert_eq!(fs::read(root.join("head.json")).unwrap(), before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), before_objects);
+        assert!(store.state().registrations.is_empty());
+    }
+    assert!(store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+}
+
+#[test]
+fn witnessed_registration_cannot_rewrite_a_closed_disposition_or_committed_witness() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let dir = tempdir().unwrap();
+    let cut = EvidenceCutId::new("cut.registration.closed").unwrap();
+    let mut closed = complete.clone();
+    closed.entries.clear();
+    let opportunity = "opp.bls.wpu1321.2026-12";
+    closed.explicit_dispositions.insert(opportunity.into(), RowDispositionRecord {
+        opportunity: opportunity.into(),
+        kind: OpportunityDisposition::Declined,
+        evidence_summary: "Synthetic test: author declined before capture".into(),
+        evidence_digest: Some(digest_of(b"synthetic-decline-evidence")),
+        refusal_code: None,
+    });
+    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("closed"), &closed, &trust, &cut, false, None).unwrap();
+    let error = store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(store.head().seq, 0);
+
+    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("committed"), &complete, &trust, &cut, false, None).unwrap();
+    assert!(!store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+    let (different_witness, _, _) = build_signed_tape(&sk, &trust, 101, 200, Some(300), Some(90));
+    let error = store.register_witnessed_entry(&different_witness.entries[0], &trust, false).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(store.head().seq, 0);
+}
+
+#[test]
+fn concurrent_witnessed_registrations_preserve_both_admissions() {
+    let (sk, trust) = fixture_keypair();
+    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.concurrent").unwrap();
+    ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let mut first = ForecastTapeStore::open_existing(&root).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let barrier = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            first.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap()
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            second.register_witnessed_entry(&complete.entries[1], &trust, false).unwrap()
+        });
+        assert!(a.join().unwrap().1);
+        assert!(b.join().unwrap().1);
+    });
+    let store = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(store.head().seq, 2);
+    assert_eq!(store.state().registrations.len(), 2);
+    assert_ne!(store.state().registrations.values().next().unwrap().inputs,
+        store.state().registrations.values().next_back().unwrap().inputs);
+    assert_eq!(ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap().head(), store.head());
+}
+
+#[test]
+fn appended_registration_replay_refuses_rehashed_input_cut_and_metadata_changes() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let cut = EvidenceCutId::new("cut.registration.rehash").unwrap();
+    for field in ["author", "inputs", "witness", "unit"] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+        store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+        rewrite_forecast_journal(&root, |frames| {
+            frames[1]["event"]["registration"][field] = json!("forged-field");
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}");
+    }
+}
+
+#[test]
+fn live_reimport_reverifies_witnesses_of_later_registrations() {
+    let (sk, trust) = fixture_keypair();
+    let (complete, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut day1 = complete.clone();
+    day1.entries.clear();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.registration.trust").unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+    let mut wrong_trust = trust.clone();
+    wrong_trust.verification_endpoint_or_key = format!("{WITNESS_KEY_PREFIX_ED25519}{}",
+        hex_encode(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()));
+    let error = ForecastTapeStore::import_or_verify(&root, &day1, &wrong_trust, &cut, false, None).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
+}
+
+fn build_signed_brier_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    forecast_probability: Value,
+    baseline_probability: Value,
+    edition: &str,
+) -> RawDay1Tape {
+    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    let row = &mut roster.rows[0];
+    row.scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+    row.scoring_baseline.description = "Probability that the registered print exceeds 100".into();
+    row.series = "WPU1321_above_100".into();
+    row.publisher_unit = "binary_event".into();
+    row.outcome_vintage = edition.into();
+    row.resolver = "resolver.bls.wpu1321.binary.v1".into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+
+    let entry = &mut tape.entries[0];
+    entry.distribution_bytes =
+        to_jcs_bytes(&json!({"probability": forecast_probability}), budget).unwrap();
+    entry.baseline_bytes =
+        to_jcs_bytes(&json!({"probability": baseline_probability}), budget).unwrap();
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    commitment.unit = "binary_event".into();
+    commitment.target_vintage = edition.into();
+    commitment.resolver = "resolver.bls.wpu1321.binary.v1".into();
+    commitment.distribution_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Distribution, &entry.distribution_bytes);
+    commitment.baseline_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Baseline, &entry.baseline_bytes);
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    entry.commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    entry.witness_raw_bytes = to_jcs_bytes(&witness, budget).unwrap();
+    tape
+}
+
+fn discrete_forecast(atoms: &[(i128, i128, u128)]) -> DiscreteForecast {
+    DiscreteForecast {
+        atoms: atoms
+            .iter()
+            .map(|&(value, num, den)| DiscreteForecastAtom {
+                value_scaled: ExactI128(value),
+                weight: ExactRatio::reduced(num, den).unwrap(),
+            })
+            .collect(),
+    }
+}
+
+fn build_signed_crps_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    forecast: Value,
+    baseline: Value,
+    edition: &str,
+) -> RawDay1Tape {
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    roster.rows[0].scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+    roster.rows[0].scoring_baseline.description = "Frozen discrete index distribution".into();
+    roster.rows[0].outcome_vintage = edition.into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+
+    let entry = &mut tape.entries[0];
+    entry.distribution_bytes = to_jcs_bytes(&forecast, FORECAST_BUDGET).unwrap();
+    entry.baseline_bytes = to_jcs_bytes(&baseline, FORECAST_BUDGET).unwrap();
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    commitment.target_vintage = edition.into();
+    commitment.distribution_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Distribution, &entry.distribution_bytes);
+    commitment.baseline_manifest =
+        ByteManifestDigest::from_bytes(StreamRole::Baseline, &entry.baseline_bytes);
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    entry.commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+    tape
 }
 
 fn write_bd048_tape_on_disk(
@@ -782,6 +1118,1434 @@ fn planted_negative_defect3_append_only_store_atomic_prevalidation_and_immutabil
         (err_tamper.code(), err_tamper.exit_code()),
         ("FQUARRY-REF-222", 8)
     );
+}
+
+#[test]
+fn forecast_stale_and_concurrent_handles_preserve_both_resolutions() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_two_opportunity_tape(&sk, &trust);
+    let cut = EvidenceCutId::new("cut.forecast.concurrent").unwrap();
+    for concurrent in [false, true] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut first =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(first.head(), second.head());
+        let (snapshot_a, artifact_a) =
+            make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+        let (mut snapshot_b, artifact_b) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                opp: "opp.bls.wpu1321.2027-01",
+                actual_scaled: 31_250,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        snapshot_b.cell = "WPU1321:2027-01".into();
+        if concurrent {
+            let barrier = Barrier::new(2);
+            std::thread::scope(|scope| {
+                let a = scope.spawn(|| {
+                    barrier.wait();
+                    first.resolve_against_snapshot(&snapshot_a, &artifact_a, &trust, false)
+                });
+                let b = scope.spawn(|| {
+                    barrier.wait();
+                    second.resolve_against_snapshot(&snapshot_b, &artifact_b, &trust, false)
+                });
+                a.join().unwrap().unwrap();
+                b.join().unwrap().unwrap();
+            });
+        } else {
+            first
+                .resolve_against_snapshot(&snapshot_a, &artifact_a, &trust, false)
+                .unwrap();
+            second
+                .resolve_against_snapshot(&snapshot_b, &artifact_b, &trust, false)
+                .unwrap();
+        }
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!((reopened.head().seq, reopened.head().frame_count), (2, 3));
+        assert_eq!(reopened.state().receipts.len(), 2);
+        let receipt_a = &reopened.state().receipts["opp.bls.wpu1321.2026-12"];
+        let receipt_b = &reopened.state().receipts["opp.bls.wpu1321.2027-01"];
+        assert_eq!(
+            (receipt_a.abs_error_forecast_scaled, receipt_a.abs_error_baseline_scaled),
+            (Some(50), Some(200))
+        );
+        assert_eq!(
+            (receipt_b.abs_error_forecast_scaled, receipt_b.abs_error_baseline_scaled),
+            (Some(0), Some(250))
+        );
+    }
+}
+
+#[test]
+fn forecast_concurrent_imports_commit_only_one_genesis() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.import-race").unwrap();
+    let barrier = Barrier::new(2);
+    let (first, second) = std::thread::scope(|scope| {
+        let import = || {
+            barrier.wait();
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap()
+        };
+        let a = scope.spawn(import);
+        let b = scope.spawn(import);
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_eq!(first.head(), second.head());
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!((reopened.head().seq, reopened.head().frame_count), (0, 1));
+    assert_eq!(reopened.state().registrations.len(), 1);
+
+    // Reproduce a pre-lock-format store without discarding any fixture bytes. Opening it adds
+    // only the permanent lock; committed encodings and their digest remain exactly unchanged.
+    let head_before = fs::read(root.join("head.json")).unwrap();
+    let journal_before = fs::read(root.join("journal.jsonl")).unwrap();
+    fs::rename(root.join("LOCK"), dir.path().join("retained-fixture-lock")).unwrap();
+    let legacy = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(legacy.head(), reopened.head());
+    assert_eq!(fs::read(root.join("head.json")).unwrap(), head_before);
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), journal_before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let lock = root.join("LOCK");
+        let writable = fs::metadata(&lock).unwrap().permissions();
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o400)).unwrap();
+        let read_only = ForecastTapeStore::open_existing(&root);
+        fs::set_permissions(&lock, writable).unwrap();
+        assert_eq!(read_only.unwrap().head(), reopened.head());
+    }
+}
+
+#[test]
+fn forecast_stale_duplicate_and_changed_committed_history_refuse_without_append() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.stale").unwrap();
+    let mut first =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let genesis_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let genesis_head = fs::read(root.join("head.json")).unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    first
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    let committed = fs::read(root.join("journal.jsonl")).unwrap();
+    let err = second
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(second.head(), first.head(), "refusal retains the refreshed snapshot");
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), committed);
+
+    // The stale handle must recheck disk integrity even for an unrelated mutation.
+    let family = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    let mut broken = committed.clone();
+    broken.extend_from_slice(b"{incomplete-tail");
+    fs::write(root.join("journal.jsonl"), &broken).unwrap();
+    assert!(second.register_claim_family(family.clone()).is_err());
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), broken);
+
+    // A valid but rolled-back prefix also cannot replace a head this handle already observed.
+    fs::write(root.join("journal.jsonl"), &genesis_journal).unwrap();
+    fs::write(root.join("head.json"), &genesis_head).unwrap();
+    assert!(ForecastTapeStore::open_existing(&root).is_ok());
+    let err = first.register_claim_family(family).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), genesis_journal);
+    assert_eq!(fs::read(root.join("head.json")).unwrap(), genesis_head);
+}
+
+#[test]
+fn forecast_writer_refuses_rehashed_replacement_of_its_observed_head() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.replaced-history").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut family = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    store.register_claim_family(family.clone()).unwrap();
+    family.definition = "A different but structurally valid family definition".into();
+    let (_, changed_digest) = family.to_canonical_jcs().unwrap();
+    rewrite_forecast_journal(&root, |frames| {
+        frames[1]["event"]["spec"] = serde_json::to_value(&family).unwrap();
+        frames[1]["event"]["spec_digest"] = serde_json::to_value(changed_digest).unwrap();
+    });
+    assert!(ForecastTapeStore::open_existing(&root).is_ok());
+    let replaced = fs::read(root.join("journal.jsonl")).unwrap();
+    family.id = ClaimFamilyId::new("cf.new-after-replacement").unwrap();
+    let err = store.register_claim_family(family).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), replaced);
+}
+
+#[test]
+fn forecast_stale_handles_preserve_claim_families_and_cumulative_spending() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.shared-spend").unwrap();
+    let mut first =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let mut second = ForecastTapeStore::open_existing(&root).unwrap();
+    let family_a = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+    let mut family_b = family_a.clone();
+    family_b.id = ClaimFamilyId::new("cf.independent.second").unwrap();
+    first.register_claim_family(family_a.clone()).unwrap();
+    second.register_claim_family(family_b.clone()).unwrap();
+    let spend = |index, request: &str| {
+        let index = NonZeroU64::new(index).unwrap();
+        SpendEntry {
+            family: family_a.id.clone(),
+            index,
+            request: request.into(),
+            canonical_request: digest_of(request.as_bytes()),
+            alpha: alpha_for_index(index).unwrap(),
+            disposition: InferentialDisposition::Admitted,
+        }
+    };
+    let first_spend = spend(1, "request-one");
+    assert!(first.record_spend(first_spend.clone()).unwrap().1);
+    let err = second.record_spend(spend(1, "request-two")).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert!(second.record_spend(spend(2, "request-two")).unwrap().1);
+    let before_retry = fs::read(root.join("journal.jsonl")).unwrap();
+    assert_eq!(first.record_spend(first_spend.clone()).unwrap(), (first_spend, false));
+    let err = first.register_claim_family(family_a.clone()).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-221", 6));
+    let mut conflicting = spend(1, "request-one");
+    conflicting.canonical_request = digest_of(b"changed request");
+    let err = second.record_spend(conflicting).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_retry);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!((reopened.head().seq, reopened.head().frame_count), (4, 5));
+    assert_eq!(reopened.state().claim_families.family(&family_a.id), Some(&family_a));
+    assert_eq!(reopened.state().claim_families.family(&family_b.id), Some(&family_b));
+    assert_eq!(reopened.state().claim_families.spends_for(&family_a.id).len(), 2);
+    assert_eq!(first.head(), reopened.head());
+    assert_eq!(second.head(), reopened.head());
+}
+
+#[test]
+fn forecast_import_preserves_invalid_and_partial_initializations() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.forecast.partial").unwrap();
+    let absent = dir.path().join("invalid");
+    let mut invalid = tape.clone();
+    invalid.entries[0].distribution_bytes = b"wrong committed bytes".to_vec();
+    assert!(
+        ForecastTapeStore::import_or_verify(&absent, &invalid, &trust, &cut, false, None).is_err()
+    );
+    assert!(!absent.exists(), "invalid first import must not create even a lock file");
+
+    for artifact in ["cas", "journal.jsonl", "head.json", ".head.tmp.abandoned", "LOCK"] {
+        let root = dir.path().join(artifact);
+        fs::create_dir(&root).unwrap();
+        let retained = root.join(artifact);
+        if matches!(artifact, "cas" | "LOCK") {
+            fs::create_dir(&retained).unwrap();
+            fs::write(retained.join("original-bytes"), b"retain me").unwrap();
+        } else {
+            fs::write(&retained, b"retain me").unwrap();
+        }
+        assert!(
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).is_err()
+        );
+        let retained_file = if matches!(artifact, "cas" | "LOCK") {
+            retained.join("original-bytes")
+        } else {
+            retained
+        };
+        assert_eq!(fs::read(retained_file).unwrap(), b"retain me");
+        if artifact != "journal.jsonl" {
+            assert!(!root.join("journal.jsonl").exists());
+        }
+        if artifact != "head.json" {
+            assert!(!root.join("head.json").exists());
+        }
+    }
+    #[cfg(unix)]
+    {
+        let root = dir.path().join("symlink-lock");
+        fs::create_dir(&root).unwrap();
+        let target = dir.path().join("retained-lock-target");
+        fs::write(&target, b"retain target").unwrap();
+        std::os::unix::fs::symlink(&target, root.join("LOCK")).unwrap();
+        let err =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                .unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(fs::read(target).unwrap(), b"retain target");
+        assert!(!root.join("journal.jsonl").exists());
+        assert!(!root.join("head.json").exists());
+    }
+}
+
+// Mutate semantic content while retaining a valid canonical hash chain and matching head.
+// These controls must fail on source binding or arithmetic, not on a stale digest.
+fn rewrite_forecast_journal(root: &Path, change: impl FnOnce(&mut [Value])) {
+    let budget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
+    let mut frames: Vec<Value> = fs::read_to_string(root.join("journal.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    change(&mut frames);
+    let mut previous = forecast_tape_genesis_prev();
+    let mut journal = Vec::new();
+    for frame in &mut frames {
+        frame["prev"] = json!(previous.as_str());
+        let bytes = to_jcs_bytes(frame, budget).unwrap();
+        previous = digest_of(&bytes);
+        journal.extend_from_slice(&bytes);
+        journal.push(b'\n');
+    }
+    let mut head: Value =
+        serde_json::from_slice(&fs::read(root.join("head.json")).unwrap()).unwrap();
+    head["head_digest"] = json!(previous.as_str());
+    fs::write(root.join("journal.jsonl"), journal).unwrap();
+    fs::write(root.join("head.json"), to_jcs_bytes(&head, budget).unwrap()).unwrap();
+}
+
+#[test]
+fn forecast_replay_rechecks_registration_metadata_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.replay.registration").unwrap();
+    for (field, forged) in [
+        ("author", json!("different-author")),
+        ("model", json!(digest_of(b"different-model").as_str())),
+        ("unit", json!("different-unit")),
+        ("witness_upper_bound_ns", json!("99")),
+        ("commitment", json!(digest_of(b"different-commitment").as_str())),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            frames[0]["event"]["registrations"][0][field] = forged;
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn forecast_replay_rejects_duplicate_and_foreign_roster_members() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.replay.membership").unwrap();
+    for case in 0..4 {
+        let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+        let collection = if case < 2 {
+            "registrations"
+        } else {
+            tape.entries.clear();
+            let record = RowDispositionRecord {
+                opportunity: "opp.bls.wpu1321.2026-12".into(),
+                kind: OpportunityDisposition::Missing,
+                evidence_summary: "Recorded missing forecast in test roster".into(),
+                evidence_digest: Some(digest_of(b"missing-forecast-record")),
+                refusal_code: None,
+            };
+            tape.explicit_dispositions
+                .insert(record.opportunity.clone(), record);
+            "dispositions"
+        };
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let entries = frames[0]["event"][collection].as_array_mut().unwrap();
+            let mut extra = entries[0].clone();
+            if case % 2 == 1 {
+                extra["opportunity"] = json!("opp.outside.frozen.roster");
+            }
+            entries.push(extra);
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
+fn forecast_replay_recomputes_resolution_scores_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.replay.resolution").unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    for (field, forged) in [
+        ("abs_error_forecast_scaled", json!("0")),
+        ("abs_error_baseline_scaled", Value::Null),
+        ("forecast_value_scaled", json!("31251")),
+        ("actual_value_scaled", json!("31201")),
+        ("edition", json!("revised_4m")),
+        ("opportunity", json!("opp.outside.frozen.roster")),
+        ("scored", json!(false)),
+        ("closure", json!("pending")),
+        ("closure", json!("unresolved")),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        // Independent arithmetic: |31250 - 31200| = 50; |31000 - 31200| = 200.
+        assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
+        assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&receipt.opportunity], receipt);
+        rewrite_forecast_journal(&root, |frames| {
+            frames[1]["event"]["receipt"][field] = forged;
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn forecast_resolution_withholds_unsupported_frozen_rule_without_append() {
+    let (sk, trust) = fixture_keypair();
+    let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    roster.rows[0].scoring_baseline.scoring_rule = "brier".into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+    let (mut commitment, _, _) =
+        decode_commitment_strict(&tape.entries[0].commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    tape.entries[0].commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&tape.entries[0].witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    tape.entries[0].witness_raw_bytes =
+        to_jcs_bytes(&witness, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let cut = EvidenceCutId::new("cut.replay.unsupported-rule").unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+    let before_head = store.head().clone();
+    let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let error = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-223", 4));
+    assert_eq!(store.head(), &before_head);
+    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert!(reopened.state().receipts.is_empty());
+    assert_eq!(
+        reopened.state().dispositions[&snapshot.opportunity],
+        OpportunityDisposition::Pending
+    );
+}
+
+#[test]
+fn brier_exact_scores_registered_binary_events_and_preserves_vintages() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.known-answers").unwrap();
+    // Independent hand answers (plan §11.4, BD-050):
+    // .90/.50, y=0: .81/.25 => -.56; y=1: .01/.25 => +.24.
+    // .60/.80, y=1: .16/.04 => -.12. Revision is a separately frozen target.
+    for (forecast, baseline, actual, edition, loss_f, loss_b, improvement) in [
+        (
+            (9, 10),
+            (1, 2),
+            0,
+            "preliminary_first_print",
+            (81, 100),
+            (1, 4),
+            (-14, 25),
+        ),
+        ((9, 10), (1, 2), 1, "revised_print", (1, 100), (1, 4), (6, 25)),
+        (
+            (3, 5),
+            (4, 5),
+            1,
+            "preliminary_first_print",
+            (4, 25),
+            (1, 25),
+            (-3, 25),
+        ),
+    ] {
+        let forecast = ExactRatio::new_canonical(forecast.0, forecast.1).unwrap();
+        let baseline = ExactRatio::new_canonical(baseline.0, baseline.1).unwrap();
+        let tape = build_signed_brier_tape(&sk, &trust, json!(forecast), json!(baseline), edition);
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                edition,
+                actual_scaled: actual,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(receipt.scored);
+        assert_eq!(receipt.closure, OpportunityDisposition::Resolved);
+        let score = receipt.brier_score.as_ref().unwrap();
+        assert_eq!(score.forecast_probability, forecast);
+        assert_eq!(score.baseline_probability, baseline);
+        assert_eq!(score.actual_outcome, actual == 1);
+        assert_eq!(
+            score.forecast_loss,
+            ExactRatio::new_canonical(loss_f.0, loss_f.1).unwrap()
+        );
+        assert_eq!(
+            score.baseline_loss,
+            ExactRatio::new_canonical(loss_b.0, loss_b.1).unwrap()
+        );
+        assert_eq!(
+            score.improvement,
+            ExactRatio::new_canonical(improvement.0, improvement.1).unwrap()
+        );
+        assert!(receipt.forecast_value_scaled.is_none());
+        assert!(receipt.baseline_value_scaled.is_none());
+        assert!(receipt.actual_value_scaled.is_none());
+        assert!(receipt.abs_error_forecast_scaled.is_none());
+        assert!(receipt.abs_error_baseline_scaled.is_none());
+        assert!(receipt.crps_score.is_none());
+        assert!(serde_json::to_value(&receipt).unwrap().get("crps_score").is_none());
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+        let verified =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert_eq!(verified.head(), store.head());
+    }
+}
+
+#[test]
+fn brier_probability_import_rejects_malformed_or_out_of_range_values_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.invalid-probability").unwrap();
+    for invalid in [
+        json!({"num":"-1", "den":"10"}),
+        json!({"num":"11", "den":"10"}),
+        json!({"num":"1", "den":"0"}),
+        json!({"num":"2", "den":"4"}),
+        json!({"num":"0", "den":"10"}),
+        json!({"num":1, "den":"2"}),
+        json!(0.5),
+        Value::Null,
+    ] {
+        for invalid_baseline in [false, true] {
+            let valid = json!({"num":"1", "den":"2"});
+            let (forecast, baseline) = if invalid_baseline {
+                (valid, invalid.clone())
+            } else {
+                (invalid.clone(), valid)
+            };
+            let tape = build_signed_brier_tape(
+                &sk,
+                &trust,
+                forecast,
+                baseline,
+                "preliminary_first_print",
+            );
+            let dir = tempdir().unwrap();
+            let root = dir.path().join("store");
+            let error =
+                ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                    .unwrap_err();
+            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert_eq!(error.exit_code(), 8);
+            assert!(
+                !root.exists(),
+                "invalid probability must fail before creating the store"
+            );
+        }
+    }
+    for bytes in [
+        br#"{"median_scaled":"1"}"#.as_slice(),
+        br#"{"probability":{"num":"1","den":"2"},"threshold":"100"}"#.as_slice(),
+    ] {
+        assert!(
+            decode_committed_probability(bytes, StreamRole::Distribution, "RL-AGG-03").is_err()
+        );
+    }
+}
+
+#[test]
+fn brier_rejects_wrong_vintage_nonbinary_outcomes_and_overflow_before_append() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.brier.refusals").unwrap();
+    let half = ExactRatio::new_canonical(1, 2).unwrap();
+    let tiny = ExactRatio::new_canonical(1, 1u128 << 64).unwrap();
+    for (forecast, actual, edition) in [
+        (half, 1, "revised_print"),
+        (half, -1, "preliminary_first_print"),
+        (half, 2, "preliminary_first_print"),
+        (tiny, 0, "preliminary_first_print"),
+    ] {
+        let tape = build_signed_brier_tape(
+            &sk,
+            &trust,
+            json!(forecast),
+            json!(half),
+            "preliminary_first_print",
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let before_head = store.head().clone();
+        let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+        let object_count = fs::read_dir(root.join("cas/objects")).unwrap().count();
+        let exchange_count = fs::read_dir(root.join("cas/exchanges")).unwrap().count();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: actual,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        let error = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(store.head(), &before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(
+            fs::read_dir(root.join("cas/objects")).unwrap().count(),
+            object_count
+        );
+        assert_eq!(
+            fs::read_dir(root.join("cas/exchanges")).unwrap().count(),
+            exchange_count
+        );
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert!(reopened.state().receipts.is_empty());
+        assert_eq!(
+            reopened.state().dispositions[&snapshot.opportunity],
+            OpportunityDisposition::Pending
+        );
+    }
+
+    let tape = build_signed_brier_tape(
+        &sk,
+        &trust,
+        json!({"num":"3","den":"5"}),
+        json!({"num":"4","den":"5"}),
+        "preliminary_first_print",
+    );
+    let dir = tempdir().unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let error = import_day1_tape_into_cas(
+        &cas,
+        &tape,
+        &trust,
+        &cut,
+        Some(("opp.bls.wpu1321.2026-12", "alternate_probability_30")),
+        false,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+
+    // 1/2^63 squared fits exactly; 1/2^64 squared cannot fit a u128 denominator.
+    let zero = ExactRatio::new_canonical(0, 1).unwrap();
+    let representable = score_brier_exact(
+        ExactRatio::new_canonical(1, 1u128 << 63).unwrap(),
+        zero,
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap();
+    assert_eq!(
+        representable.forecast_loss,
+        ExactRatio::new_canonical(1, 1u128 << 126).unwrap()
+    );
+    assert_eq!(
+        representable.improvement,
+        ExactRatio::new_canonical(-1, 1u128 << 126).unwrap()
+    );
+    // Each loss fits, but their reduced difference requires a denominator wider than u128.
+    let error = score_brier_exact(
+        ExactRatio::new_canonical(1, (1u128 << 63) - 1).unwrap(),
+        ExactRatio::new_canonical(1, (1u128 << 63) + 1).unwrap(),
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+}
+
+#[test]
+fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_brier_tape(
+        &sk,
+        &trust,
+        json!({"num":"9","den":"10"}),
+        json!({"num":"1","den":"2"}),
+        "preliminary_first_print",
+    );
+    let cut = EvidenceCutId::new("cut.brier.replay").unwrap();
+    let (snapshot, artifact) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            actual_scaled: 0,
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    for (field, forged) in [
+        ("forecast_probability", json!({"num":"1","den":"2"})),
+        ("baseline_probability", json!({"num":"3","den":"5"})),
+        ("actual_outcome", json!(true)),
+        ("forecast_loss", json!({"num":"0","den":"1"})),
+        ("baseline_loss", json!({"num":"1","den":"1"})),
+        ("improvement", json!({"num":"14","den":"25"})),
+        ("missing_score", Value::Null),
+        ("mixed_mae_score", json!("81")),
+        ("mixed_crps_score", json!({
+            "actual_value_scaled":"0",
+            "forecast_loss_scaled":{"num":"0","den":"1"},
+            "baseline_loss_scaled":{"num":"0","den":"1"},
+            "improvement_scaled":{"num":"0","den":"1"}
+        })),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let receipt = &mut frames[1]["event"]["receipt"];
+            match field {
+                "missing_score" => {
+                    receipt.as_object_mut().unwrap().remove("brier_score");
+                }
+                "mixed_mae_score" => receipt["abs_error_forecast_scaled"] = forged,
+                "mixed_crps_score" => receipt["crps_score"] = forged,
+                _ => receipt["brier_score"][field] = forged,
+            }
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn crps_import_refuses_invalid_weights_shapes_and_support_without_writes() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.invalid-distribution").unwrap();
+    let valid = json!(discrete_forecast(&[(0, 1, 1)]));
+    let valid_atom = valid["atoms"][0].clone();
+    let mut invalid = vec![
+        json!({"atoms":[]}),
+        json!({"atoms":[valid_atom.clone()], "unit":"index_points"}),
+        json!({"atoms":[{"value_scaled":"0","weight":{"num":"1","den":"1"},"median_scaled":"0"}]}),
+        json!([[valid_atom]]),
+        json!({"atoms":[["0",{"num":"1","den":"1"}]]}),
+        json!({"atoms":[{"value_scaled":"0","weight":["1","1"]}]}),
+    ];
+    for weight in [
+        json!({"num":"0","den":"1"}),
+        json!({"num":"-1","den":"1"}),
+        json!({"num":"2","den":"1"}),
+        json!({"num":"1","den":"2"}),
+        json!({"num":"1","den":"0"}),
+        json!({"num":"2","den":"4"}),
+        json!({"num":1,"den":"1"}),
+        json!({"num":"1","den":"1","extra":true}),
+        json!(0.5),
+    ] {
+        invalid.push(json!({"atoms":[{"value_scaled":"0","weight":weight}]}));
+    }
+    for value in [json!("-0"), json!("01"), json!(0), json!(0.5)] {
+        invalid.push(json!({"atoms":[{"value_scaled":value,"weight":{"num":"1","den":"1"}}]}));
+    }
+    let over_limit = MAX_CRPS_ATOMS + 1;
+    let many_atoms = vec![
+        json!({"value_scaled":"0","weight":{"num":"1","den":over_limit.to_string()}});
+        over_limit
+    ];
+    invalid.push(json!({"atoms":many_atoms}));
+    for invalid_distribution in invalid {
+        for invalid_baseline in [false, true] {
+            let (forecast, baseline) = if invalid_baseline {
+                (valid.clone(), invalid_distribution.clone())
+            } else {
+                (invalid_distribution.clone(), valid.clone())
+            };
+            let tape = build_signed_crps_tape(
+                &sk, &trust, forecast, baseline, "preliminary_first_print",
+            );
+            let dir = tempdir().unwrap();
+            let root = dir.path().join("store");
+            let error =
+                ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+                    .unwrap_err();
+            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert_eq!(error.exit_code(), 8);
+            assert!(!root.exists(), "invalid distribution must fail before creating the store");
+        }
+    }
+    let duplicate_key = br#"{"atoms":[{"value_scaled":"0","value_scaled":"1","weight":{"num":"1","den":"1"}}]}"#;
+    assert!(
+        decode_committed_discrete_distribution(
+            duplicate_key, StreamRole::Distribution, "RL-AGG-03",
+        ).is_err()
+    );
+    // Public typed construction cannot bypass the same weight/count checks.
+    for forecast in [
+        discrete_forecast(&[]),
+        discrete_forecast(&[(0, 0, 1), (1, 1, 1)]),
+        discrete_forecast(&[(0, -1, 1), (1, 2, 1)]),
+        discrete_forecast(&[(0, 1, 2)]),
+        discrete_forecast(&vec![(0, 1, over_limit as u128); over_limit]),
+    ] {
+        assert!(
+            score_crps_exact(&forecast, &discrete_forecast(&[(0, 1, 1)]), 0, "RL-AGG-03")
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.resolve").unwrap();
+    for edition in ["preliminary_first_print", "revised_print"] {
+        let tape = build_signed_crps_tape(
+            &sk,
+            &trust,
+            json!(discrete_forecast(&[(0, 1, 2), (2, 1, 2)])),
+            json!(discrete_forecast(&[(2, 1, 1)])),
+            edition,
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let (snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: 1,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        assert!(store.discrete_calibration(&snapshot.opportunity).unwrap().is_none());
+        let receipt = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
+        assert!(receipt.scored);
+        assert_eq!(receipt.closure, OpportunityDisposition::Resolved);
+        assert_eq!(receipt.edition, edition);
+        assert_eq!(store.state().registrations[&snapshot.opportunity].unit, "index_points");
+        let score = receipt.crps_score.as_ref().unwrap();
+        assert_eq!(score.actual_value_scaled, ExactI128(1));
+        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(score.baseline_loss_scaled, ExactRatio::new_canonical(1, 1).unwrap());
+        assert_eq!(score.improvement_scaled, ExactRatio::new_canonical(1, 2).unwrap());
+        assert!(receipt.brier_score.is_none());
+        let wire = serde_json::to_value(&receipt).unwrap();
+        assert!(wire.get("brier_score").is_none());
+        assert_eq!(wire["crps_score"]["actual_value_scaled"], json!("1"));
+        for field in [
+            "forecast_value_scaled", "baseline_value_scaled", "actual_value_scaled",
+            "abs_error_forecast_scaled", "abs_error_baseline_scaled",
+        ] {
+            assert_eq!(wire[field], Value::Null);
+        }
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+        let head_before_read = reopened.head().clone();
+        let calibration = reopened.discrete_calibration(&snapshot.opportunity).unwrap().unwrap();
+        assert_eq!(calibration.actual_value_scaled, ExactI128(1));
+        assert_eq!(calibration.forecast.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(calibration.forecast.pit_upper, ExactRatio::new_canonical(1, 2).unwrap());
+        for (interval, baseline_score) in calibration.forecast.intervals.iter().zip([4, 10, 40]) {
+            assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 2));
+            assert!(interval.covered);
+            assert_eq!(interval.width_scaled.0, 2);
+            assert_eq!(interval.interval_score_scaled.0, 2);
+            let baseline = calibration.baseline.intervals.iter()
+                .find(|other| other.nominal_coverage == interval.nominal_coverage).unwrap();
+            assert!(!baseline.covered);
+            assert_eq!(baseline.width_scaled.0, 0);
+            assert_eq!(baseline.interval_score_scaled.0, baseline_score);
+        }
+        assert_eq!(reopened.head(), &head_before_read);
+        assert_eq!(store.discrete_calibration(&snapshot.opportunity).unwrap(), Some(calibration));
+        let verified =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        assert_eq!(verified.head(), store.head());
+    }
+}
+
+#[test]
+fn discrete_calibration_has_exact_quantile_ties_coverage_and_pit_bounds() {
+    // Equal mass at 10, 20, 30 and 40, supplied out of order with split mass at 10.
+    // Q(.25)=10 and Q(.75)=30 exactly. At y=35 the 50% interval score is 20+4*5=40.
+    let forecast = discrete_forecast(&[
+        (40, 1, 4), (10, 1, 8), (30, 1, 4), (20, 1, 4), (10, 1, 8),
+    ]);
+    let diagnostic = diagnose_discrete_forecast(&forecast, 35, "RL-AGG-03").unwrap();
+    let expected = [(1, 2, 10, 30, 20, 40, false), (4, 5, 10, 40, 30, 30, true), (19, 20, 10, 40, 30, 30, true)];
+    for (interval, (num, den, lower, upper, width, score, covered)) in diagnostic.intervals.iter().zip(expected) {
+        assert_eq!(interval.nominal_coverage, ExactRatio::new_canonical(num, den).unwrap());
+        assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (lower, upper));
+        assert_eq!(interval.width_scaled.0, width);
+        assert_eq!(interval.interval_score_scaled.0, score);
+        assert_eq!(interval.covered, covered);
+    }
+    assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(3, 4).unwrap());
+    assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+
+    let at_endpoint = diagnose_discrete_forecast(&forecast, 30, "RL-AGG-03").unwrap();
+    assert!(at_endpoint.intervals[0].covered);
+    assert_eq!(at_endpoint.intervals[0].interval_score_scaled.0, 20);
+    assert_eq!(at_endpoint.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
+    assert_eq!(at_endpoint.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+    let coalesced = discrete_forecast(&[(10, 1, 4), (20, 1, 4), (30, 1, 4), (40, 1, 4)]);
+    assert_eq!(diagnostic, diagnose_discrete_forecast(&coalesced, 35, "RL-AGG-03").unwrap());
+}
+
+#[test]
+fn discrete_calibration_keeps_atom_pit_intervals_and_two_sided_penalties() {
+    let forecast = discrete_forecast(&[(0, 1, 1)]);
+    for (actual, pit_lower, pit_upper) in [(-1, 0, 0), (0, 0, 1), (1, 1, 1)] {
+        let diagnostic = diagnose_discrete_forecast(&forecast, actual, "RL-AGG-03").unwrap();
+        assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(pit_lower, 1).unwrap());
+        assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(pit_upper, 1).unwrap());
+        for (interval, multiplier) in diagnostic.intervals.iter().zip([4, 10, 40]) {
+            assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 0));
+            assert_eq!(interval.width_scaled.0, 0);
+            assert_eq!(interval.covered, actual == 0);
+            assert_eq!(interval.interval_score_scaled.0, if actual == 0 { 0 } else { multiplier });
+        }
+    }
+}
+
+#[test]
+fn discrete_calibration_quantiles_do_not_round_weights_to_floating_point() {
+    // This first CDF step is strictly below .25, but f64 would round it to .25.
+    let den = 1u128 << 100;
+    let left = (den / 4 - 1) as i128;
+    let right = (3 * den / 4 + 1) as i128;
+    let forecast = discrete_forecast(&[(0, left, den), (10, right, den)]);
+    let diagnostic = diagnose_discrete_forecast(&forecast, 0, "RL-AGG-03").unwrap();
+    assert_eq!(diagnostic.intervals[0].lower_scaled.0, 10);
+    assert_eq!(diagnostic.intervals[0].upper_scaled.0, 10);
+    assert_eq!(diagnostic.intervals[0].interval_score_scaled.0, 40);
+    assert!(!diagnostic.intervals[0].covered);
+    assert_eq!(diagnostic.intervals[1].lower_scaled.0, 0);
+    assert_eq!(diagnostic.intervals[1].upper_scaled.0, 10);
+    assert_eq!(diagnostic.pit_upper, ExactRatio::reduced(left, den).unwrap());
+}
+
+#[test]
+fn discrete_calibration_preserves_full_i128_width_and_refuses_score_overflow() {
+    let spanning = discrete_forecast(&[(i128::MIN, 1, 2), (i128::MAX, 1, 2)]);
+    let diagnostic = diagnose_discrete_forecast(&spanning, 0, "RL-AGG-03").unwrap();
+    for interval in diagnostic.intervals {
+        assert_eq!(interval.lower_scaled.0, i128::MIN);
+        assert_eq!(interval.upper_scaled.0, i128::MAX);
+        assert_eq!(interval.width_scaled.0, u128::MAX);
+        assert_eq!(interval.interval_score_scaled.0, u128::MAX);
+        assert!(interval.covered);
+    }
+    let point = discrete_forecast(&[(i128::MIN, 1, 1)]);
+    let err = diagnose_discrete_forecast(&point, i128::MAX, "RL-AGG-03").unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
+    assert!(err.message().contains("u128 score range"));
+}
+
+#[test]
+fn crps_rejects_wrong_vintage_actual_mismatch_and_overflow_before_publication() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.crps.atomic-refusals").unwrap();
+    let half = discrete_forecast(&[(0, 1, 2), (2, 1, 2)]);
+    let tiny_den = 1u128 << 64;
+    for (forecast, actual, edition, declared_actual) in [
+        (half.clone(), 1, "revised_print", None),
+        (half.clone(), 1, "preliminary_first_print", Some(2)),
+        (discrete_forecast(&[(i128::MIN, 1, 1)]), i128::MAX, "preliminary_first_print", None),
+        (
+            discrete_forecast(&[(0, 1, tiny_den), (1, (tiny_den - 1) as i128, tiny_den)]),
+            1,
+            "preliminary_first_print",
+            None,
+        ),
+    ] {
+        let tape = build_signed_crps_tape(
+            &sk,
+            &trust,
+            json!(forecast),
+            json!(discrete_forecast(&[(2, 1, 1)])),
+            "preliminary_first_print",
+        );
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        let before_head = store.head().clone();
+        let before_journal = fs::read(root.join("journal.jsonl")).unwrap();
+        let object_count = fs::read_dir(root.join("cas/objects")).unwrap().count();
+        let exchange_count = fs::read_dir(root.join("cas/exchanges")).unwrap().count();
+        let (mut snapshot, artifact) = make_snapshot_and_artifact(
+            &sk,
+            &trust,
+            SnapshotSpec {
+                actual_scaled: actual,
+                edition,
+                ..SnapshotSpec::bls_first_print()
+            },
+        );
+        if let Some(declared) = declared_actual {
+            snapshot.actual_value_scaled = Some(declared);
+        }
+        let error = store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+        assert_eq!(store.head(), &before_head);
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), object_count);
+        assert_eq!(fs::read_dir(root.join("cas/exchanges")).unwrap().count(), exchange_count);
+        let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+        assert!(reopened.state().receipts.is_empty());
+        assert_eq!(
+            reopened.state().dispositions[&snapshot.opportunity],
+            OpportunityDisposition::Pending
+        );
+    }
+
+    let tape = build_signed_crps_tape(
+        &sk, &trust, json!(half), json!(discrete_forecast(&[(2, 1, 1)])),
+        "preliminary_first_print",
+    );
+    let dir = tempdir().unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let error = import_day1_tape_into_cas(
+        &cas, &tape, &trust, &cut,
+        Some(("opp.bls.wpu1321.2026-12", "different_discrete_baseline")),
+        false, None,
+    ).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+    assert_eq!(fs::read_dir(dir.path().join("cas/objects")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(dir.path().join("cas/exchanges")).unwrap().count(), 0);
+}
+
+#[test]
+fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_crps_tape(
+        &sk, &trust,
+        json!(discrete_forecast(&[(0, 1, 2), (2, 1, 2)])),
+        json!(discrete_forecast(&[(2, 1, 1)])),
+        "preliminary_first_print",
+    );
+    let cut = EvidenceCutId::new("cut.crps.replay").unwrap();
+    let (snapshot, artifact) = make_snapshot_and_artifact(
+        &sk, &trust,
+        SnapshotSpec { actual_scaled: 1, ..SnapshotSpec::bls_first_print() },
+    );
+    let half = ExactRatio::new_canonical(1, 2).unwrap();
+    let brier = json!(score_brier_exact(half, half, 1, "RL-AGG-03").unwrap());
+    for (field, forged) in [
+        ("actual_value_scaled", json!("2")),
+        ("forecast_loss_scaled", json!({"num":"0","den":"1"})),
+        ("baseline_loss_scaled", json!({"num":"2","den":"1"})),
+        ("improvement_scaled", json!({"num":"-1","den":"2"})),
+        ("missing_score", Value::Null),
+        ("positional_score", json!([
+            "1", {"num":"1","den":"2"}, {"num":"1","den":"1"},
+            {"num":"1","den":"2"}
+        ])),
+        ("mixed_mae_score", json!("1")),
+        ("mixed_brier_score", brier),
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
+        store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+        assert!(ForecastTapeStore::open_existing(&root).is_ok());
+        rewrite_forecast_journal(&root, |frames| {
+            let receipt = &mut frames[1]["event"]["receipt"];
+            match field {
+                "missing_score" => {
+                    receipt.as_object_mut().unwrap().remove("crps_score");
+                }
+                "mixed_mae_score" => receipt["actual_value_scaled"] = forged,
+                "positional_score" => receipt["crps_score"] = forged,
+                "mixed_brier_score" => receipt["brier_score"] = forged,
+                _ => receipt["crps_score"][field] = forged,
+            }
+        });
+        let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}"
+        );
+    }
+}
+
+#[test]
+fn crps_known_answers_and_point_masses_keep_the_frozen_scaled_unit() {
+    // Pairwise hand answers, independent of the CDF-gap implementation:
+    // E|X-y| - sum_{i<j} w_i w_j |x_i-x_j|.
+    for (atoms, actual, baseline, loss, improvement) in [
+        (vec![(0, 1, 2), (2, 1, 2)], 1, 2, (1, 2), (1, 2)),
+        (vec![(0, 1, 4), (4, 3, 4)], 1, 2, (7, 4), (-3, 4)),
+        (vec![(0, 1, 3), (3, 2, 3)], 2, 1, (2, 3), (1, 3)),
+        (vec![(0, 1, 2), (2, 1, 2)], 5, 5, (7, 2), (-7, 2)),
+        (vec![(0, 1, 2), (2, 1, 2)], -1, -1, (3, 2), (-3, 2)),
+    ] {
+        let score = score_crps_exact(
+            &discrete_forecast(&atoms),
+            &discrete_forecast(&[(baseline, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(score.actual_value_scaled, ExactI128(actual));
+        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(loss.0, loss.1).unwrap());
+        assert_eq!(
+            score.baseline_loss_scaled,
+            ExactRatio::new_canonical((baseline - actual).abs(), 1).unwrap()
+        );
+        assert_eq!(
+            score.improvement_scaled,
+            ExactRatio::new_canonical(improvement.0, improvement.1).unwrap()
+        );
+    }
+    for (point, actual) in [(7, -5), (-8, 2), (0, 0), (i128::MIN + 7, i128::MIN)] {
+        let score = score_crps_exact(
+            &discrete_forecast(&[(point, 1, 1)]),
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(
+            score.forecast_loss_scaled,
+            ExactRatio::new_canonical(i128::try_from(point.abs_diff(actual)).unwrap(), 1).unwrap()
+        );
+    }
+
+    let raw = br#"{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"4"}},{"value_scaled":"0","weight":{"num":"1","den":"2"}},{"value_scaled":"2","weight":{"num":"1","den":"4"}}]}"#;
+    let decoded =
+        decode_committed_discrete_distribution(raw, StreamRole::Distribution, "RL-AGG-03")
+            .unwrap();
+    assert_eq!(decoded, discrete_forecast(&[(0, 1, 2), (2, 1, 2)]));
+}
+
+#[test]
+fn crps_cross_cancels_unsigned_gaps_and_enforces_exact_representation_limits() {
+    let wide_den = 1u128 << 100;
+    let wide_value = i128::try_from(wide_den).unwrap();
+    for (forecast, actual, expected) in [
+        (
+            discrete_forecast(&[(0, 1, wide_den), (wide_value, wide_value - 1, wide_den)]),
+            wide_value,
+            ExactRatio::new_canonical(1, wide_den).unwrap(),
+        ),
+        (
+            discrete_forecast(&[(i128::MIN, 1, 2), (0, 1, 2)]),
+            0,
+            ExactRatio::new_canonical(1i128 << 125, 1).unwrap(),
+        ),
+        (
+            discrete_forecast(&[(i128::MIN, 1, 3), (i128::MAX, 2, 3)]),
+            i128::MAX,
+            ExactRatio::new_canonical(i128::try_from(u128::MAX / 3).unwrap(), 3).unwrap(),
+        ),
+    ] {
+        let score = score_crps_exact(
+            &forecast,
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        assert_eq!(score.forecast_loss_scaled, expected);
+    }
+
+    let tiny_den = 1u128 << 64;
+    for (forecast, actual) in [
+        (
+            discrete_forecast(&[(i128::MIN, 1, 2), (i128::MAX, 1, 2)]),
+            i128::MAX,
+        ),
+        (
+            discrete_forecast(&[(0, 1, tiny_den), (1, (tiny_den - 1) as i128, tiny_den)]),
+            1,
+        ),
+        (discrete_forecast(&[(i128::MIN, 1, 1)]), i128::MAX),
+    ] {
+        let error = score_crps_exact(
+            &forecast,
+            &discrete_forecast(&[(actual, 1, 1)]),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+    }
+    // Both losses fit, but the exact improvement denominator does not.
+    let d1 = (1u128 << 63) - 1;
+    let d2 = (1u128 << 63) + 1;
+    let error = score_crps_exact(
+        &discrete_forecast(&[(0, 1, d1), (1, (d1 - 1) as i128, d1)]),
+        &discrete_forecast(&[(0, 1, d2), (1, (d2 - 1) as i128, d2)]),
+        1,
+        "RL-AGG-03",
+    )
+    .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+
+    let count = MAX_CRPS_ATOMS as i128;
+    let atoms: Vec<_> = (0..count).map(|value| (value, 1, count as u128)).collect();
+    let score = score_crps_exact(
+        &discrete_forecast(&atoms),
+        &discrete_forecast(&[(0, 1, 1)]),
+        0,
+        "RL-AGG-03",
+    )
+    .unwrap();
+    // Uniform masses at 0..n-1 have E[X]=(n-1)/2 and pair penalty=(n²-1)/(6n).
+    assert_eq!(
+        score.forecast_loss_scaled,
+        ExactRatio::reduced(2 * count * count - 3 * count + 1, (6 * count) as u128).unwrap()
+    );
+}
+
+proptest! {
+    #[test]
+    fn discrete_calibration_matches_expanded_empirical_ranks_and_affine_units(
+        points in prop::collection::vec((-100i128..=100, 1i128..=20), 1..9),
+        actual in -100i128..=100,
+        translation in -100i128..=100,
+        scale in 1i128..=10,
+    ) {
+        let mass: i128 = points.iter().map(|(_, weight)| *weight).sum();
+        let atoms: Vec<_> = points.iter()
+            .map(|&(value, weight)| (value, weight, mass as u128)).collect();
+        let diagnostic = diagnose_discrete_forecast(
+            &discrete_forecast(&atoms), actual, "RL-AGG-03",
+        ).unwrap();
+        // Independent oracle: expand integer multiplicities into an ordinary sorted sample.
+        let mut sample: Vec<_> = points.iter()
+            .flat_map(|&(value, weight)| std::iter::repeat_n(value, weight as usize)).collect();
+        sample.sort_unstable();
+        let quantile = |num: u128| {
+            let rank = (sample.len() as u128 * num).div_ceil(200);
+            sample[rank as usize - 1]
+        };
+        for (interval, level) in diagnostic.intervals.iter().zip([50, 80, 95]) {
+            prop_assert_eq!(interval.lower_scaled.0, quantile(100 - level));
+            prop_assert_eq!(interval.upper_scaled.0, quantile(100 + level));
+        }
+        let below = sample.iter().filter(|&&value| value < actual).count() as i128;
+        let at_or_below = sample.iter().filter(|&&value| value <= actual).count() as i128;
+        prop_assert_eq!(diagnostic.pit_lower, ExactRatio::reduced(below, mass as u128).unwrap());
+        prop_assert_eq!(diagnostic.pit_upper, ExactRatio::reduced(at_or_below, mass as u128).unwrap());
+
+        let transformed: Vec<_> = atoms.iter()
+            .map(|&(value, num, den)| (value * scale + translation, num, den)).collect();
+        let affine = diagnose_discrete_forecast(
+            &discrete_forecast(&transformed), actual * scale + translation, "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(affine.pit_lower, diagnostic.pit_lower);
+        prop_assert_eq!(affine.pit_upper, diagnostic.pit_upper);
+        for (original, changed) in diagnostic.intervals.iter().zip(&affine.intervals) {
+            prop_assert_eq!(changed.lower_scaled.0, original.lower_scaled.0 * scale + translation);
+            prop_assert_eq!(changed.upper_scaled.0, original.upper_scaled.0 * scale + translation);
+            prop_assert_eq!(changed.covered, original.covered);
+            prop_assert_eq!(changed.width_scaled.0, original.width_scaled.0 * scale as u128);
+            prop_assert_eq!(changed.interval_score_scaled.0, original.interval_score_scaled.0 * scale as u128);
+        }
+    }
+
+    #[test]
+    fn crps_matches_independent_pairwise_mass_formula_and_unit_transformations(
+        points in prop::collection::vec((-100i128..=100, 1i128..=20), 1..9),
+        actual in -100i128..=100,
+        baseline in -100i128..=100,
+        translation in -100i128..=100,
+        scale in 1i128..=10,
+    ) {
+        let mass: i128 = points.iter().map(|(_, weight)| *weight).sum();
+        let atoms: Vec<_> = points.iter().map(|&(value, weight)| (value, weight, mass as u128)).collect();
+        let forecast = discrete_forecast(&atoms);
+        let base = discrete_forecast(&[(baseline, 1, 1)]);
+        let score = score_crps_exact(&forecast, &base, actual, "RL-AGG-03").unwrap();
+        let absolute: i128 = points.iter().map(|&(value, weight)| weight * (value - actual).abs()).sum();
+        let mut pairs = 0i128;
+        for (i, &(left, left_mass)) in points.iter().enumerate() {
+            for &(right, right_mass) in &points[i + 1..] {
+                pairs += left_mass * right_mass * (left - right).abs();
+            }
+        }
+        let numerator = mass * absolute - pairs;
+        let denominator = (mass * mass) as u128;
+        let baseline_numerator = (baseline - actual).abs() * mass * mass;
+        prop_assert_eq!(score.forecast_loss_scaled, ExactRatio::reduced(numerator, denominator).unwrap());
+        prop_assert_eq!(score.baseline_loss_scaled, ExactRatio::reduced(baseline_numerator, denominator).unwrap());
+        prop_assert_eq!(score.improvement_scaled, ExactRatio::reduced(baseline_numerator - numerator, denominator).unwrap());
+
+        let mut reversed = forecast.clone();
+        reversed.atoms.reverse();
+        prop_assert_eq!(&score, &score_crps_exact(&reversed, &base, actual, "RL-AGG-03").unwrap());
+        let shifted: Vec<_> = atoms.iter().map(|&(value, num, den)| (value + translation, num, den)).collect();
+        let translated = score_crps_exact(
+            &discrete_forecast(&shifted),
+            &discrete_forecast(&[(baseline + translation, 1, 1)]),
+            actual + translation,
+            "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(translated.forecast_loss_scaled, score.forecast_loss_scaled);
+        prop_assert_eq!(translated.baseline_loss_scaled, score.baseline_loss_scaled);
+        prop_assert_eq!(translated.improvement_scaled, score.improvement_scaled);
+        let scaled: Vec<_> = atoms.iter().map(|&(value, num, den)| (value * scale, num, den)).collect();
+        let rescaled = score_crps_exact(
+            &discrete_forecast(&scaled),
+            &discrete_forecast(&[(baseline * scale, 1, 1)]),
+            actual * scale,
+            "RL-AGG-03",
+        ).unwrap();
+        prop_assert_eq!(rescaled.forecast_loss_scaled, ExactRatio::reduced(numerator * scale, denominator).unwrap());
+        prop_assert_eq!(rescaled.baseline_loss_scaled, ExactRatio::reduced(baseline_numerator * scale, denominator).unwrap());
+        prop_assert_eq!(rescaled.improvement_scaled, ExactRatio::reduced((baseline_numerator - numerator) * scale, denominator).unwrap());
+    }
+}
+
+#[test]
+fn mae_resolution_retains_legacy_canonical_receipt_bytes() {
+    let (sk, trust) = fixture_keypair();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let cut = EvidenceCutId::new("cut.mae.legacy-wire").unwrap();
+    let dir = tempdir().unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(
+        dir.path().join("store"),
+        &tape,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    let (snapshot, artifact) =
+        make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let receipt = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    let legacy = json!({
+        "opportunity":"opp.bls.wpu1321.2026-12",
+        "edition":"preliminary_first_print",
+        "artifact":digest_of(&artifact),
+        "cell":"WPU1321:2026-12",
+        "publication":"pub.bls.2026-12.first",
+        "closure":"resolved",
+        "scored":true,
+        "forecast_value_scaled":"31250",
+        "baseline_value_scaled":"31000",
+        "actual_value_scaled":"31200",
+        "abs_error_forecast_scaled":"50",
+        "abs_error_baseline_scaled":"200"
+    });
+    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    assert_eq!(
+        to_jcs_bytes(&receipt, budget).unwrap(),
+        to_jcs_bytes(&legacy, budget).unwrap()
+    );
+}
+
+proptest! {
+    #[test]
+    fn brier_hundredth_probabilities_match_independent_integer_answers(
+        forecast in 0i128..=100,
+        baseline in 0i128..=100,
+        outcome in any::<bool>(),
+    ) {
+        let actual = if outcome { 1 } else { 0 };
+        let score = score_brier_exact(
+            ExactRatio::reduced(forecast, 100).unwrap(),
+            ExactRatio::reduced(baseline, 100).unwrap(),
+            actual,
+            "RL-AGG-03",
+        )
+        .unwrap();
+        let forecast_error = forecast - actual * 100;
+        let baseline_error = baseline - actual * 100;
+        let forecast_squared = forecast_error * forecast_error;
+        let baseline_squared = baseline_error * baseline_error;
+        prop_assert_eq!(
+            score.forecast_loss,
+            ExactRatio::reduced(forecast_squared, 10_000).unwrap()
+        );
+        prop_assert_eq!(
+            score.baseline_loss,
+            ExactRatio::reduced(baseline_squared, 10_000).unwrap()
+        );
+        prop_assert_eq!(
+            score.improvement,
+            ExactRatio::reduced(baseline_squared - forecast_squared, 10_000).unwrap()
+        );
+    }
 }
 
 /// Planted negative for Defect #4, #5, #6, #8: bare `Resolved` disposition rejected,

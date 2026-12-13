@@ -6,10 +6,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
+use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::quarantine_worker::{Biff8WorkbookProvenance, WorkbookProvenance, WorkbookSelection};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
 use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
+
+mod zip_container;
+mod xlsx;
+mod biff8;
+mod ole2;
+
+pub use zip_container::{
+    MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
+};
 
 /// OLE2 / BIFF8 compound file header magic bytes (`VA DMM Production.xls`, E911–E914).
 pub const OLE2_BIFF8_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -94,11 +105,23 @@ pub struct QuarantineOutcome {
     pub duplicate_groups: Vec<DuplicateCandidateGroup>,
     pub suppressed_cells_count: u64,
     pub parsed_ole2_biff8: bool,
+    /// Digests bind ZIP-derived rows to both the original archive and the selected member.
+    /// This is extraction metadata, separate from the durable row-conservation report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_member: Option<ZipMemberProvenance>,
+    /// Original workbook and consumed XML identities, scoped by the caller's table selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbook: Option<WorkbookProvenance>,
+    /// Native CFB/BIFF8 identities; never supplied by synthetic BIFF8TBL framing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biff8_workbook: Option<Biff8WorkbookProvenance>,
 }
 
 /// Options controlling quarantine parsing and planted-control checks.
 #[derive(Clone, Debug, Default)]
 pub struct QuarantineOptions {
+    /// Required for native XLS/XLSX: explicit sheet, rows and checked column identities.
+    pub workbook: Option<WorkbookSelection>,
     /// Expected header columns from a companion definition file (MSHA E725 allows divergence
     /// when `dialect.header_divergence_allowed == true`).
     pub definition_headers: Option<Vec<String>>,
@@ -115,15 +138,20 @@ pub fn quarantine_bytes(
     raw: &[u8],
     opts: &QuarantineOptions,
 ) -> Result<QuarantineOutcome, IngestError> {
-    let (text, parsed_ole2_biff8) = decode_container_and_charset(dialect, raw)?;
+    let DecodedContainer {
+        text, parsed_ole2_biff8, zip_member, workbook, biff8_workbook,
+        numeric_raw_for_scan, normalized_pii_values,
+    } =
+        decode_container_and_charset(dialect, raw, opts.workbook.as_ref())?;
 
-    let delim = dialect.delimiter.chars().next().unwrap_or(',');
-    let mut lines = text
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter(|l| !l.is_empty());
+    let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
+        .map_err(|e| delimited_refusal(source_id, dialect, e))?;
 
-    let Some(header_line) = lines.next() else {
+    let Some(header) = records
+        .next()
+        .transpose()
+        .map_err(|e| delimited_refusal(source_id, dialect, e))?
+    else {
         let report = finalize_report(source_id, &dialect.dialect_id, 0, 0, 0, 0, 0, 0, 0, 0)?;
         return Ok(QuarantineOutcome {
             report,
@@ -134,13 +162,35 @@ pub fn quarantine_bytes(
             duplicate_groups: Vec::new(),
             suppressed_cells_count: 0,
             parsed_ole2_biff8,
+            zip_member,
+            workbook,
+            biff8_workbook,
         });
     };
 
-    let raw_headers: Vec<String> = split_delimited_line(header_line, delim)
-        .into_iter()
+    let raw_headers: Vec<String> = header.fields.into_iter()
         .map(|h| h.trim().to_owned())
         .collect();
+
+    let header_reason = if raw_headers.iter().any(String::is_empty) {
+        Some("empty_delimited_header")
+    } else if raw_headers.iter().map(|h| h.to_ascii_uppercase()).collect::<BTreeSet<_>>().len()
+        != raw_headers.len()
+    {
+        Some("duplicate_delimited_header")
+    } else {
+        None
+    };
+    if let Some(reason) = header_reason {
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            reason,
+            format!("header on source line {} must contain nonempty, unique column identities", header.start_line),
+            format!("fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report", dialect.dialect_id),
+        ));
+    }
 
     // Check header divergence against companion definition file (E725: allowed on MSHA!).
     if let Some(def_headers) = &opts.definition_headers
@@ -192,13 +242,19 @@ pub fn quarantine_bytes(
     let mut structural_subtotals_tagged: u64 = 0;
     let mut suppressed_cells_count: u64 = 0;
     let mut pii_tokens_for_scan: BTreeSet<String> = BTreeSet::new();
+    for value in &normalized_pii_values {
+        extract_pii_tokens(value, &mut pii_tokens_for_scan);
+    }
     let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
+    let mut numeric_raw_for_scan = numeric_raw_for_scan;
     let mut direct_contact_pii_hits: u64 = 0;
 
-    for (idx, line) in lines.enumerate() {
+    for (idx, record) in records.enumerate() {
+        let record = record.map_err(|e| delimited_refusal(source_id, dialect, e))?;
         rows_in += 1;
         let row_num = (idx as u64) + 1;
-        let fields = split_delimited_line(line, delim);
+        let line = record.raw;
+        let fields = record.fields;
 
         // Wrong column count: quarantine (never drop). On PII-bearing dialects, NEVER copy
         // unstripped raw lines into `_raw_line`: emit a redacted structural digest marker and
@@ -282,6 +338,15 @@ pub fn quarantine_bytes(
                 &untrusted_cols,
                 &mut suppressed_cells_count,
             );
+            // Preserve changed numeric spellings until all dropped-column tokens are known.
+            // For example, 02025550101 must still match a dropped telephone with that spelling
+            // after its retained cell becomes integer 2025550101. Copies are bounded by input.
+            if !pii_cols.is_empty()
+                && let CellValue::Integer { value, .. } = &cell
+                && val != &value.to_string()
+            {
+                numeric_raw_for_scan.push(val.clone());
+            }
             typed_cells.insert(col.clone(), cell);
         }
 
@@ -324,19 +389,24 @@ pub fn quarantine_bytes(
             .chain(excluded_rows.iter())
         {
             for val in row.cells.values() {
-                if let CellValue::Text { value } = val {
-                    let hay = value.as_untrusted().to_ascii_lowercase();
-                    let hay_digits: String =
-                        hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-                    for tok in &pii_tokens_for_scan {
-                        if hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
-                            pii_tokens_detected += 1;
-                        }
+                // Numeric typing must not let a copied telephone number escape the residual
+                // check or subsequently appear in an aggregate emitted by the worker.
+                let hay = match val {
+                    CellValue::Text { value } => value.as_untrusted().to_ascii_lowercase(),
+                    CellValue::Integer { value, .. } => value.to_string(),
+                    CellValue::Absent { raw_token, .. } => raw_token.to_ascii_lowercase(),
+                    CellValue::Empty => continue,
+                };
+                let hay_digits: String =
+                    hay.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                for tok in &pii_tokens_for_scan {
+                    if hay.contains(tok.as_str()) || hay_digits.contains(tok.as_str()) {
+                        pii_tokens_detected += 1;
                     }
                 }
             }
         }
-        for raw_hay in &malformed_pii_raw_lines {
+        for raw_hay in malformed_pii_raw_lines.iter().chain(numeric_raw_for_scan.iter()) {
             let hay_digits: String = raw_hay
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric())
@@ -390,6 +460,9 @@ pub fn quarantine_bytes(
         duplicate_groups,
         suppressed_cells_count,
         parsed_ole2_biff8,
+        zip_member,
+        workbook,
+        biff8_workbook,
     })
 }
 
@@ -416,27 +489,94 @@ pub fn check_no_suppression_margin_reconstruction(
     Ok(())
 }
 
+struct DecodedContainer {
+    text: String,
+    parsed_ole2_biff8: bool,
+    zip_member: Option<ZipMemberProvenance>,
+    workbook: Option<WorkbookProvenance>,
+    biff8_workbook: Option<Biff8WorkbookProvenance>,
+    numeric_raw_for_scan: Vec<String>,
+    normalized_pii_values: Vec<String>,
+}
+
 fn decode_container_and_charset(
     dialect: &DialectRow,
     raw: &[u8],
-) -> Result<(String, bool), IngestError> {
-    // VA DMM BIFF8 OLE2 container detection: accepts either an OLE2 binary container carrying
-    // an embedded UTF-8/latin-1 tabular stream payload (after magic + BIFF8 framing) or raw TSV.
+    workbook: Option<&WorkbookSelection>,
+) -> Result<DecodedContainer, IngestError> {
+    if let Some(selection) = workbook {
+        if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
+            let decoded = biff8::decode_table(raw, selection, dialect)?;
+            return Ok(DecodedContainer {
+                text: decoded.text, parsed_ole2_biff8: true, zip_member: None,
+                workbook: None, biff8_workbook: Some(decoded.provenance),
+                numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+            });
+        }
+        if dialect.container != "xlsx_or_csv" || !zip_container::looks_like_zip(raw) {
+            return Err(IngestError::new(
+                FQUARRY_REF_261, 8, "G-DATA-QUAR", "workbook_selection_requires_xlsx",
+                "A workbook table selection requires native XLS/XLSX bytes and its registered workbook dialect",
+                "fquarry data dialect list",
+            ));
+        }
+        let decoded = xlsx::decode_table(raw, selection, dialect)?;
+        return Ok(DecodedContainer {
+            text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
+            workbook: Some(decoded.provenance),
+            biff8_workbook: None,
+            numeric_raw_for_scan: decoded.numeric_raw_for_scan,
+            normalized_pii_values: decoded.normalized_pii_values,
+        });
+    }
+    if zip_container::looks_like_zip(raw) {
+        if dialect.container == "xlsx_or_csv" {
+            return Err(IngestError::new(
+                FQUARRY_REF_261, 8, "G-DATA-QUAR", "missing_workbook_table_selection",
+                "XLSX input requires an explicit worksheet, header, row range and column mapping",
+                "fquarry data quarantine --file <p> --workbook-table <selection.json> --worker-bin <absolute-ingest-binary> --dialect <id> --source <id>",
+            ));
+        }
+        if dialect.container != "zip_or_text" {
+            return Err(IngestError::new(
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "unsupported_zip_container",
+                "ZIP bytes require a registered zip_or_text dialect or an explicit XLSX table selection",
+                "fquarry data dialect list",
+            ));
+        }
+        let member = zip_container::extract_tabular_member(raw)?;
+        return Ok(DecodedContainer {
+            text: decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
+            parsed_ole2_biff8: false, zip_member: Some(member.provenance), workbook: None,
+            biff8_workbook: None,
+            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+        });
+    }
+    // Legacy synthetic BIFF8TBL framing remains a tabular fixture only. Native
+    // workbooks require explicit selection and the real CFB/BIFF8 path above.
     if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
         let payload = extract_biff8_tabular_stream(raw)?;
-        return Ok((
-            decode_bytes_with_encoding(&dialect.encoding, &payload)?,
-            true,
-        ));
+        return Ok(DecodedContainer {
+            text: decode_bytes_with_encoding(&dialect.encoding, &payload)?,
+            parsed_ole2_biff8: false, zip_member: None, workbook: None, biff8_workbook: None,
+            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+        });
     }
-    Ok((decode_bytes_with_encoding(&dialect.encoding, raw)?, false))
+    Ok(DecodedContainer {
+        text: decode_bytes_with_encoding(&dialect.encoding, raw)?,
+        parsed_ole2_biff8: false, zip_member: None, workbook: None,
+        biff8_workbook: None,
+        numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+    })
 }
 
 /// Extract embedded tabular records from an OLE2/BIFF8 container fixture (`E911–E914`).
 ///
 /// Requires explicit `OLE2_BIFF8_MAGIC` + `"BIFF8TBL"` framing with non-zero payload length;
-/// raw unframed OLE2 `.xls` workbooks refuse `FQUARRY-REF-261` (exit 8) instead of silently
-/// succeeding with 0 rows until a native BIFF8 worksheet parser is wired.
+/// Native OLE2 `.xls` workbooks instead require an explicit `WorkbookSelection`.
 fn extract_biff8_tabular_stream(raw: &[u8]) -> Result<Vec<u8>, IngestError> {
     const TAG: &[u8; 8] = b"BIFF8TBL";
     if raw.len() >= 20 && &raw[8..16] == TAG {
@@ -467,9 +607,9 @@ fn extract_biff8_tabular_stream(raw: &[u8]) -> Result<Vec<u8>, IngestError> {
         FQUARRY_REF_261,
         8,
         "G-DATA-QUAR",
-        "unsupported_raw_ole2_biff8",
-        "raw OLE2 BIFF8 workbook lacks BIFF8TBL framing (native BIFF8 worksheet parser not yet wired); refusing instead of silently emitting 0 rows",
-        "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report",
+        "missing_workbook_table_selection",
+        "native OLE2 BIFF8 input requires an explicit worksheet, header, row range and column mapping",
+        "fquarry data quarantine --file <p> --dialect va_dmm_xls_biff8_v1 --source va.dmm --workbook-table <selection.json> --worker-bin <absolute-ingest-binary> --emit-report",
     ))
 }
 
@@ -497,27 +637,18 @@ fn decode_bytes_with_encoding(encoding: &str, raw: &[u8]) -> Result<String, Inge
     }
 }
 
-fn split_delimited_line(line: &str, delim: char) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            if in_quotes && chars.peek() == Some(&'"') {
-                current.push('"');
-                chars.next();
-            } else {
-                in_quotes = !in_quotes;
-            }
-        } else if c == delim && !in_quotes {
-            fields.push(std::mem::take(&mut current));
-        } else {
-            current.push(c);
-        }
-    }
-    fields.push(current);
-    fields
+fn delimited_refusal(source_id: &str, dialect: &DialectRow, error: DelimitedError) -> IngestError {
+    IngestError::new(
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        error.kind.reason(),
+        error.to_string(),
+        format!(
+            "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
+            dialect.dialect_id
+        ),
+    )
 }
 
 /// Structural subtotal & county-margin classifier (`ADR-DATA-05`).

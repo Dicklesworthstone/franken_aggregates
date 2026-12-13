@@ -637,3 +637,174 @@ Reality evidence, independent gate Pass or claim of resource-arithmetic verifica
 Local controls in `tests/witnessed_replay.rs` cover original-byte preservation, real CAS reopen,
 alias identity without another effect, explicit genesis, synthetic provenance and signature-preimage
 bindings. They leave BD-009's full witness/first-vintage battery and two-principal gate open.
+
+## Forecast tape replay and exact scoring (BD-020)
+
+DESIGN (INV-FCST-4, ADR-LEDGER-01): a permanent per-store `LOCK` file serializes initial
+import, resolution, claim-family registration and inferential spending using the operating system's
+exclusive file lock. The lock inode is never replaced during publication. Opening a store holds a
+shared lock across head, journal and CAS verification, so readers observe one completed publication.
+Existing stores establish this additive lock file without changing their canonical head, journal or
+CAS encoding; this first open requires permission to create the lock file in the store directory.
+
+Every mutation replays and verifies the latest committed head while holding the exclusive lock,
+then validates the request against that state. Independently opened or cloned handles can therefore
+resolve different opportunities and retain cumulative claim-family spend. A handle also requires
+the latest journal to contain its previously verified head as an unchanged prefix; rollback or a
+replaced history is refused with FQUARRY-REF-222 (exit 8). The `state()` and `head()` accessors expose
+the handle's last verified snapshot, refreshed by its next mutation or by reopening the store.
+
+An already closed opportunity refuses with 222; duplicate family registration and a changed
+payload under a committed spend request refuse with 221 (exit 6). An exact spend retry returns the
+committed admission without another frame; a new request must use the next committed index.
+Initial import rechecks for an existing genesis under the same lock, so simultaneous identical
+imports verify one committed genesis. Invalid new tapes create no store files. A CAS, staged head
+or other partial initialization without a committed journal/head pair is retained and refused,
+as is a damaged or inconsistent journal on mutation. This path never truncates, repairs or silently
+reimports such state. These local serialization controls do not qualify a storage durability
+profile or provide interrupted-publication recovery.
+
+The forecast tests exercise stale and simultaneous independent handles, competing initial imports,
+duplicate resolution, cumulative family registration and spend, retry/conflict behavior, corrupt
+tails, rolled-back and rehashed replacement histories, and retained partial initialization. Legacy
+store reopening preserves committed bytes; Unix controls also cover read-only existing lock files
+and refusal of symlink locks. These controls are not a durability qualification or gate `Pass`.
+
+DESIGN (ADR-FCST-01/02/03, INV-FCST-1): reopening a forecast tape checks recorded registrations
+against their retained commitment, distribution, baseline, input and witness bytes. Registration
+identity, target, model, segment, units, baseline and time bounds must reproduce those bytes and
+the frozen roster. Duplicate or foreign registrations/dispositions and synthetic records claiming
+original capture are refused. Historical replay retains the roster's pinned lane-registry digest.
+
+For each resolved receipt, replay reloads the committed predictions and archived actual outcome,
+recomputes both exact losses and checks the recorded values, target vintage and closure.
+Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
+registration metadata or loss fields consistent with their retained source bytes.
+
+DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled`,
+`brier_exact_ratio` and `crps_discrete_exact_scaled`. MAE reads
+`{"median_scaled":"<i128>"}` and records absolute errors. Brier requires strict committed
+distribution and baseline objects of the form
+`{"probability":{"num":"9","den":"10"}}`, with canonical reduced exact ratios in `[0,1]`.
+An archived Brier outcome must explicitly encode `{"actual_value_scaled":"0"}` or `"1"` for
+the frozen binary event. The scorer never invents a threshold over a continuous publisher value,
+changes the registered resolver or substitutes a later publication vintage.
+
+`BrierScore` retains both probabilities, the binary outcome, both exact squared losses and signed
+baseline-minus-forecast improvement. It reuses checked core ratio subtraction and multiplication,
+including reduction before narrowing intermediate results. Invalid probabilities, nonbinary outcomes
+and unrepresentable exact arithmetic refuse before a resolution artifact or receipt is written.
+The result appears only in optional `ResolutionReceipt.brier_score`; Brier receipts leave all five
+legacy point-score fields null. On MAE and unscored receipts this new field is omitted entirely,
+preserving their existing canonical wire bytes and hash chains. Replay rejects mixed score fields,
+altered probabilities, outcome or losses even when the journal has been rehashed.
+
+The discrete CRPS rule requires both pinned streams to contain exactly an `atoms` array,
+whose entries have `value_scaled` (a canonical i128 decimal string) and `weight` (a canonical
+reduced exact ratio). There must be 1–1024 raw atoms, every weight must lie in `(0,1]`, and
+the exact sum must be one. The decoder and public scorer enforce these constraints without
+renormalizing. Sorting by support value and then canonical weight deterministically coalesces
+equal support values in memory; original distribution and baseline bytes remain pinned unchanged.
+Unknown fields, positional-array object forms, numeric rather than string values, noncanonical
+ratios and invalid total mass are refused before import writes. The Day-1 writer already retains
+and verifies both streams as opaque bytes, so this representation follows the existing capture path.
+
+`score_crps_exact` computes `E|X-y| - E|X-X'|/2` by integrating nonnegative squared CDF errors
+over sorted support gaps. This takes O(n log n) time and O(n) space, including validation and
+sorting. Unsigned i128 endpoint distances are cross-cancelled against both probability-denominator
+factors before narrowing, avoiding needless overflow from a denominator square or a wide support
+gap. Cumulative weights, gap terms, partial loss sums and the final improvement must still fit
+the existing i128/u128 exact-ratio representation; otherwise scoring refuses without writing an
+outcome artifact or receipt. The method does not round, approximate or silently switch rules.
+
+`CrpsScore` records the exact archived scalar outcome, forecast and baseline losses, and signed
+baseline-minus-forecast improvement, all in the frozen scaled target unit. A one-atom distribution
+has the MAE loss when that loss fits the ratio representation. This capability represents finite
+weighted discrete distributions; other continuous densities, parametric models, quantile grids or
+unit normalizers require their own explicitly frozen representation. No parameters or weights are
+estimated from the realized outcome.
+
+CRPS results appear only in optional `ResolutionReceipt.crps_score`; all five legacy point fields
+are null and `brier_score` is absent. MAE, Brier and unscored receipts omit `crps_score`, retaining
+their previous canonical bytes. Replay recomputes CRPS from both retained streams and the archived
+outcome, under the original unit, baseline, evidence cut and vintage bindings. Missing, forged or
+mixed score-family fields are refused even after journal hashes have been recomputed.
+
+`ForecastTapeStore::discrete_calibration` reconstructs paired descriptive calibration for
+resolved finite-discrete CRPS registrations from pinned CAS distributions and replay-verified
+outcome receipts. It writes no frame and changes no durable receipt encoding. Schema
+`fquarry.discrete_calibration.v1` fixes central levels 50%, 80% and 95%: `Q(p) = min{x: F(x) >= p}`
+chooses endpoints at `(1-level)/2` and `(1+level)/2`, and coverage includes both endpoints.
+Duplicate atoms coalesce and all cumulative probability comparisons remain exact.
+
+The interval score is width plus `2/(1-level)` times distance outside the interval, giving
+exact integer penalties 4, 10 and 40. Widths and scores use unsigned 128-bit values, preserving
+the entire signed-128 support span; checked arithmetic overflow refuses with REF-222/8.
+The discrete PIT diagnostic reports `[F(y-), F(y)]`, without randomization or an assertion
+of continuous uniformity. Pending, unresolved and non-CRPS representations have no interval
+diagnostic. Descriptive calibration confers no effective-information, qualification or
+operating-skill claim.
+
+Other rule names can still be captured and imported under the existing point-stream representation;
+an eligible resolution with an unsupported rule is withheld with FQUARRY-REF-223 (exit 4) before
+appending a receipt. No score is substituted for an unspecified `crps` or `brier` rule or another
+declared rule. Scored historical receipts under unsupported rules are also withheld on replay. Scoring support
+does not admit a calibration, inferential promotion or operating-skill claim.
+
+These are structural and arithmetic checks. A local hash chain does not authenticate an external
+witness trust root, independently establish chronology or prove complete opportunity capture. Fresh
+intake-witness verification still requires the original tape and independently provisioned trust;
+publication-witness reauthentication requires evidence beyond the stored receipt and artifact alone.
+The focused controls in `tests/forecast_registry_unit_and_props.rs` include rehashed semantic
+mutations, unsupported-rule withholding, legacy MAE byte preservation, probability and arithmetic
+refusals, and independent Brier known answers: `.90` versus `.50` yields `−.56` at outcome `0` and
+`+.24` at outcome `1`; `.60` versus the frozen `.80` yields `−.12` at outcome `1`. Property cases
+compare hundredth-grid probabilities with independently calculated integer-squared losses. These
+controls also cover discrete CRPS hand answers, point masses, unsigned endpoint extremes and
+denominator cancellation, the raw support bound, invalid mass/shape refusals, frozen baseline and
+vintage checks, pre-publication arithmetic refusal and rehashed receipt mutations. CRPS property
+cases use an independent integer-mass pairwise formula and check translation, positive unit scaling
+and permutation invariance. These controls do not issue a milestone gate `Pass`.
+
+### Continuing witnessed forecast registration
+
+DESIGN (BD-020, ADR-FCST-01/02, INV-FCST-1/2): `register_witnessed_entry` admits a
+complete, independently witnessed commitment for an unfilled opportunity in the already
+frozen roster. It reuses the original import checks for all pinned streams, the external
+witness signature, author/roster separation, frozen lane/unit/vintage/resolver/baseline,
+input availability and both intake cutoffs before writing any candidate object. Existing
+forecasts and evidenced dispositions cannot be replaced; roster expansion is not provided.
+
+The new `ForecastRegistered` event retains the five original streams in CAS and binds
+`registration.inputs` to `cut.bd020.registration.<previous-journal-head>`. Replay checks
+that cut against the preceding frame and verifies the retained commitment, witness and
+stream bindings before exposing the registration. Scoring uses each registration's own
+CAS input cut, so later admissions remain resolvable after reopening. The permanent store
+lock serializes these admissions with resolutions and inferential spending.
+
+An exact retry verifies the supplied signature and compares all five byte streams with
+the retained originals. It returns the existing registration without a new frame, including
+after resolution. Different commitments or witness bytes for an occupied opportunity
+refuse FQUARRY-REF-221 (exit 6). Unwitnessed, substituted or late streams refuse 308/8;
+off-roster or inconsistent recorded admissions refuse 222/8.
+
+Reimport still compares the original Day-1 tape against its immutable genesis commitment
+set. It also re-verifies all retained intake witnesses, including later admissions, against
+the supplied external trust root. New registrations never rewrite the original source tape,
+erase omissions or supply a missing original capture. The bundle reader accepts fixed files
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
+each a regular non-symlink file bounded to 2 MiB; trust configuration is supplied separately.
+
+Focused synthetic controls cover append/reopen/score with independently calculated 50/200
+absolute losses, concurrent admissions, unchanged Day-1 reimport, exact retry after resolution,
+late/unsigned/substituted inputs, closed dispositions, rehashed metadata and altered external
+verification keys. These controls do not establish live-source chronology or gate admission.
+
+## Guarded stored-cut resolution
+
+DESIGN (BD-009 / BD-024.02): `Cell::read_cut_guarded` runs a caller-owned read access
+check and resolves its requested cut from the verified active journal under the same
+shared lock. The lock remains held through historical-prefix verification and read-evidence
+assessment. A selected head must belong to that committed chain; prepared forks cannot
+become history. The callback is read-only and cannot reenter the cell. This API creates
+no writer epoch, publication, recovery or source witness.

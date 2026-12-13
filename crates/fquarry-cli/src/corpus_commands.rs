@@ -25,6 +25,8 @@ use fquarry_wire::corpus::{
     ValidationCorpusManifest, compute_independent_lineage_proof_sha256,
     contains_direct_contact_pii, decode_corpus_manifest_strict, is_zero_digest, sha256_wire_digest,
 };
+use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::quarantine_worker::QuarantineWorkerResult;
 use fquarry_wire::envelope::{
     Envelope, ExitCode, LicenceTierWire, NextAction, ReceiptView, RefusalKind, RefusalView,
     RetryClass, ScopeKind,
@@ -297,7 +299,74 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         ));
     };
 
+    if command.options.contains_key("worker-bin") {
+        let (reply, witness) = crate::quarantine_worker::execute(command)?;
+        return match reply.result {
+            QuarantineWorkerResult::Accepted { summary } => {
+                let total = summary.accepted_tons_sum.parse::<i128>().map_err(|_| QueryError {
+                    code: "FQUARRY-REF-491", exit: 8, message: "invalid verified worker total".into(),
+                })?;
+                let mut env = quarantine_ok_envelope(
+                    source_id, dialect, reply.request.content_sha256,
+                    command.flags.contains("emit-report"), summary.report,
+                    summary.suppressed_cells_count, total,
+                );
+                if let Some(data) = env.data.as_mut() {
+                    data["ingest_worker"] = json!({
+                        "protocol": reply.request.schema,
+                        "dialect_registry_sha256": reply.request.dialect_registry_sha256,
+                        "zip_member": summary.zip_member,
+                        "workbook": summary.workbook,
+                        "biff8_workbook": summary.biff8_workbook,
+                        "workbook_selection": reply.request.workbook,
+                        "parsed_ole2_biff8": summary.parsed_ole2_biff8,
+                        "process_witness": witness,
+                        "input_assurance": "CallerSuppliedLocalBytes",
+                        "independently_admitted": false,
+                    });
+                }
+                Ok(env)
+            }
+            QuarantineWorkerResult::Refused { refusal } => {
+                let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
+                for option in ["worker-bin", "timeout-ms", "workbook-table"] {
+                    if let Some(value) = command.options.get(option) {
+                        remedy.argv.extend([format!("--{option}"), value.clone()]);
+                    }
+                }
+                if command.flags.contains("check-pii") {
+                    remedy.argv.push("--check-pii".into());
+                }
+                Ok(ingest_refusal(
+                    "data quarantine",
+                    refusal.canonical_code().ok_or_else(|| QueryError {
+                        code: "FQUARRY-REF-491", exit: 8, message: "invalid worker refusal".into(),
+                    })?,
+                    refusal.exit_code, &refusal.guard, &refusal.reason,
+                    format!("ingest quarantine refused: {}", refusal.reason), remedy,
+                ))
+            }
+        };
+    }
+    if command.options.contains_key("timeout-ms") || command.options.contains_key("workbook-table") {
+        return Err(QueryError {
+            code: "FQUARRY-REF-492", exit: 2,
+            message: "--timeout-ms and --workbook-table require --worker-bin FILE for data quarantine".into(),
+        });
+    }
     let raw = read_local_bytes(file_path)?;
+    if crate::quarantine_worker::looks_like_zip(&raw) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "ZIP quarantine requires --worker-bin /absolute/path/to/fquarry-ingest from the isolated ingest build".into(),
+        });
+    }
+    if raw.starts_with(&OLE2_BIFF8_MAGIC) && raw.get(8..16) != Some(b"BIFF8TBL".as_slice()) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "binary XLS quarantine requires --worker-bin /absolute/path/to/fquarry-ingest and --workbook-table FILE for an explicit worksheet table".into(),
+        });
+    }
     let content_digest = sha256_wire_digest(&raw);
     let check_pii = command.flags.contains("check-pii");
     let emit_report = command.flags.contains("emit-report");
@@ -327,6 +396,17 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                     quarantine_remedy(file_path, dialect_id, source_id),
                 ));
             }
+            if raw.len() != 20 + len {
+                return Ok(ingest_refusal(
+                    "data quarantine",
+                    "FQUARRY-REF-261",
+                    8,
+                    "G-DATA-QUAR",
+                    "trailing_biff8_stream_data",
+                    "OLE2 BIFF8 stream has bytes beyond its declared payload".into(),
+                    quarantine_remedy(file_path, dialect_id, source_id),
+                ));
+            }
             raw[20..20 + len].iter().map(|&b| b as char).collect()
         } else {
             return Ok(ingest_refusal(
@@ -335,7 +415,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                 8,
                 "G-DATA-QUAR",
                 "unsupported_raw_ole2_biff8",
-                "raw OLE2 BIFF8 workbook lacks BIFF8TBL framing; refusing instead of silently emitting 0 rows".into(),
+                "malformed legacy BIFF8TBL fixture framing".into(),
                 quarantine_remedy(file_path, dialect_id, source_id),
             ));
         }
@@ -358,13 +438,27 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         }
     };
 
-    let delim = dialect.delimiter.chars().next().unwrap_or(',');
-    let mut lines = text
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter(|l| !l.is_empty());
-
-    let Some(header_line) = lines.next() else {
+    let mut records = match DelimitedRecords::new(
+        &text,
+        &dialect.delimiter,
+        DelimitedBudget::default(),
+    ) {
+        Ok(records) => records,
+        Err(error) => {
+            return Ok(delimited_quarantine_refusal(
+                file_path, dialect_id, source_id, error,
+            ));
+        }
+    };
+    let header = match records.next().transpose() {
+        Ok(header) => header,
+        Err(error) => {
+            return Ok(delimited_quarantine_refusal(
+                file_path, dialect_id, source_id, error,
+            ));
+        }
+    };
+    let Some(header) = header else {
         let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
         let mut empty_report = QuarantineReportWire {
             source_id: source_id.clone(),
@@ -398,10 +492,38 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         ));
     };
 
-    let headers: Vec<String> = split_line(header_line, delim)
+    let headers: Vec<String> = header
+        .fields
         .into_iter()
         .map(|h| h.trim().to_owned())
         .collect();
+    let header_reason = if headers.iter().any(String::is_empty) {
+        Some("empty_delimited_header")
+    } else if headers
+        .iter()
+        .map(|h| h.to_ascii_uppercase())
+        .collect::<BTreeSet<_>>()
+        .len()
+        != headers.len()
+    {
+        Some("duplicate_delimited_header")
+    } else {
+        None
+    };
+    if let Some(reason) = header_reason {
+        return Ok(ingest_refusal(
+            "data quarantine",
+            "FQUARRY-REF-261",
+            8,
+            "G-DATA-QUAR",
+            reason,
+            format!(
+                "header on source line {} must contain nonempty, unique column identities",
+                header.start_line,
+            ),
+            quarantine_remedy(file_path, dialect_id, source_id),
+        ));
+    }
     let pii_cols: BTreeSet<String> = dialect
         .pii_drop_columns
         .iter()
@@ -426,9 +548,18 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
     let mut malformed_pii_raw_lines: Vec<String> = Vec::new();
     let mut direct_contact_pii_hits: u64 = 0;
 
-    for line in lines {
+    for record in records {
+        let record = match record {
+            Ok(record) => record,
+            Err(error) => {
+                return Ok(delimited_quarantine_refusal(
+                    file_path, dialect_id, source_id, error,
+                ));
+            }
+        };
         rows_in += 1;
-        let fields = split_line(line, delim);
+        let line = record.raw;
+        let fields = record.fields;
         if fields.len() != headers.len() {
             rows_quarantined += 1;
             if !pii_cols.is_empty() {
@@ -541,12 +672,39 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
         } else {
             rows_accepted += 1;
-            let tons = get_ci(&map, "PRODUCTION_TONS")
+            let ton_cell = get_ci(&map, "PRODUCTION_TONS")
                 .or_else(|| get_ci(&map, "SOURCE_TONS"))
-                .or_else(|| get_ci(&map, "TONS"))
-                .and_then(|s| s.replace(',', "").parse::<i128>().ok());
+                .or_else(|| get_ci(&map, "TONS"));
+            let tons = match ton_cell {
+                Some(value) if !value.is_empty() && !supp_tokens.contains(value) => {
+                    match value.replace(',', "").parse::<i128>() {
+                        Ok(value) => Some(value),
+                        Err(_) => return Ok(ingest_refusal(
+                            "data quarantine", "FQUARRY-REF-261", 8, "G-DATA-QUAR",
+                            "accepted_tons_value_not_exact_integer",
+                            "an accepted production cell is not a representable exact integer".into(),
+                            quarantine_remedy(file_path, dialect_id, source_id),
+                        )),
+                    }
+                }
+                _ => None,
+            };
             if let Some(t) = tons {
-                accepted_tons_sum += t;
+                let Some(sum) = accepted_tons_sum.checked_add(t) else {
+                    return Ok(ingest_refusal(
+                        "data quarantine",
+                        "FQUARRY-REF-261",
+                        8,
+                        "G-DATA-QUAR",
+                        "accepted_tons_sum_overflow",
+                        format!(
+                            "accepted production total exceeds the exact integer range at data record {rows_in}, source line {}",
+                            record.start_line,
+                        ),
+                        quarantine_remedy(file_path, dialect_id, source_id),
+                    ));
+                };
+                accepted_tons_sum = sum;
                 if let Some(h) =
                     get_ci(&map, "HOURS").and_then(|s| s.replace(',', "").parse::<i128>().ok())
                     && t > 0
@@ -2379,27 +2537,21 @@ fn is_exact_zero_decimal(raw: &str) -> bool {
     saw_digit
 }
 
-fn split_line(line: &str, delim: char) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            if in_q && chars.peek() == Some(&'"') {
-                cur.push('"');
-                chars.next();
-            } else {
-                in_q = !in_q;
-            }
-        } else if c == delim && !in_q {
-            fields.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
-        }
-    }
-    fields.push(cur);
-    fields
+fn delimited_quarantine_refusal(
+    file_path: &str,
+    dialect_id: &str,
+    source_id: &str,
+    error: DelimitedError,
+) -> Envelope<Value> {
+    ingest_refusal(
+        "data quarantine",
+        "FQUARRY-REF-261",
+        8,
+        "G-DATA-QUAR",
+        error.kind.reason(),
+        error.to_string(),
+        quarantine_remedy(file_path, dialect_id, source_id),
+    )
 }
 
 fn get_ci<'a>(map: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {

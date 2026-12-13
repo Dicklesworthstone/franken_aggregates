@@ -30,20 +30,49 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 | `fa_intent` | `FMT-FAINTENT-1` v1 (§39.4) | `FaIntentEnvelope` and `PostSlotKey` wire DTOs with `world`/`site` wire projections and decimal-string exact counters (`generation`) |
 | `steplog` | §40.3, ADR-VERIFY-05/06 (BD-017) | Hash-linked JSONL `StepRecord` (10 BD-001.01 snake_case fields + `seq` + `prev`), `StepRoster`, `StepLogWriter`, offline `check_log` + `LogDefect` (exit 8 on defect), and bootstrap field-name parity check |
 | `exchange` | `FMT-EXCHANGE-1` (`fquarry.exchange.v1`, BD-008) | Context-bound `ExchangeManifest`, explicit `ExpectedParent`, `BodyEncoding`, and strict canonical manifest decoder |
+| `corpus::delimited` | `FMT-DIALECT-1` delimited-record syntax | Bounded logical record/field framing, complete raw record slices, source positions, and content-free typed syntax errors; no source policy or I/O |
+| `corpus::quarantine_worker` | `fquarry.quarantine-worker.v1` | Input/registry-bound summary protocol and strict reply validation between isolated ingest and main; no raw rows or filesystem authority |
 
 ## Inputs
+
+The quarantine worker protocol binds SHA-256 of the complete input and of the exact
+embedded registry bytes, source/dialect identifiers and requested PII checking. Replies
+are limited to 16 KiB and use the existing strict JSON codec (including duplicate-key
+and unknown-field refusal). Accepted summaries require matching identities and process
+exit, exact row conservation without overflow or dropped rows, zero residual PII,
+verified report digest and a canonical `i128` decimal total. ZIP witnesses bind the
+original archive and member digests with 64 MiB/128 MiB/1024-entry bounds. Refusals use
+only fixed code/exit/guard tuples and bounded reason identifiers. No raw row, member
+name, error message, executable authentication or independent admission is conveyed.
+
+The optional `workbook` request carries an exact worksheet/table selection: sheet name,
+one-based header/data row bounds, and ordered Excel column identities with exact native
+headers and output field names. Strict decoding rejects unknown/duplicate fields; selection
+limits are 8 KiB, 256 columns, 250,000 rows and 2,000,000 selected cells. The complete
+selection is included in request equality. An accepted workbook response carries exactly one
+format-specific witness and exactly the declared number of data rows. XLSX `workbook` evidence
+binds archive identity, nonzero worksheet/string digests and bounded XML byte/entry counts.
+Native `biff8_workbook` evidence binds the container, Workbook stream and selected worksheet
+digests, a stream of at most 32 MiB, physical 512-byte sector count and bounded record count.
+BIFF8 selections also respect its 65,536-row/256-column coordinate limits. Workbook witnesses
+cannot coexist with ZIP-member evidence, and `parsed_ole2_biff8` is true exactly when native
+BIFF8 evidence is present. Legacy synthetic BIFF8TBL fixtures do not claim native parsing.
+These scope and shape checks do not parse worksheets or certify whole-source completeness.
 
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
 - Typed DTOs (`Envelope<T>`, `FaIntentEnvelope`, `PostSlotKey`, `SignedJsonPayload<T>`, `ExactI128`,
   `ExactU128`, `ExactRatio`, `PosixNanos`, `NoClaimFlags`) constructed by producers.
+- Already decoded UTF-8 delimited text with an explicit separator and `DelimitedBudget`.
 
 ## Outputs
 
 - Strict validated DTOs and compact canonical RFC 8785 JCS UTF-8 byte vectors.
 - Domain-separated signing preimage bytes (`be_u64(tag.len()) || tag || jcs_bytes`) for external
   signers/verifiers.
-- Typed `WireError` values carrying `FQUARRY-REF-491` (exit `8`) on every wire validation failure.
+- Typed `WireError` values carrying `FQUARRY-REF-491` (exit `8`) on JSON/DTO wire validation failure.
+- Logical delimited records or `DelimitedError` syntax/budget failures; quarantine consumers
+  map these errors to their existing `FQUARRY-REF-261` refusal.
 
 ## Invariants and Guards Enforced
 
@@ -103,6 +132,23 @@ canonical reserialization. Positional arrays and alternate unit-variant payloads
 multiple content addresses. Storage consumers separately verify the body's hash/length and compare every
 context field against an independently supplied expectation. The local CAS and its filesystem controls
 live in `fquarry-ledger`; this codec supplies neither access authorization nor a durability receipt.
+
+## Delimited Record Syntax (BD-019.03, FMT-DIALECT-1)
+
+`corpus::delimited` decodes quoted separators, doubled quotes, embedded newlines,
+LF/CRLF/CR record endings and an initial UTF-8 BOM in one pass. It emits blank logical
+records, preserves trailing empty fields, and does not create an extra record from the
+last terminator. Each result borrows its complete raw record and carries a logical
+ordinal, physical start line and byte range. Invalid quote placement or an unterminated
+quoted field terminates the iterator with a content-free error.
+
+The caller supplies byte, field and record limits. Defaults permit 256 MiB decoded
+input/record bytes, 1,048,576 fields per record and 16,777,216 records; all exceed the
+existing CLI local-input capacity. The iterator retains only its current decoded record.
+The codec performs no file access, archive/workbook extraction, character-set conversion,
+header normalization, PII filtering, source qualification or subtotal classification.
+Those operations remain in the existing consumers. The shared synthetic fixtures bind
+both quarantine consumers to identical known-answer reports and canonical digests.
 
 ## What `fquarry-wire` Does Not Claim (§12.6)
 

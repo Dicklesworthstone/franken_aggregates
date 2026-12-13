@@ -20,13 +20,52 @@ establish independent verification, complete opportunity coverage, real-world tr
 authority to perform an action. Reservation replay additionally checks the selected reducer's
 domain laws against its explicitly supplied opening configuration.
 
+## Cell-aware entry points (BD-024.03)
+
+**DESIGN — plan §34.7:** `triage`, `next`, `capabilities` and `doctor` accept optional
+`--cell /absolute/root`. Bare `fquarry --cell /absolute/root --json` uses the same triage path.
+Without that option, the existing build/registry orientation remains unchanged. With it, the
+routes inspect an existing owner-provisioned synthetic Sim cell under current receipt authority;
+they never initialize, admit an effect or repair storage.
+
+The reply includes the actual scoped head and cut, resource units and quanta, exact physical/free/
+reserved quantities, authority ceilings and remaining exposure, modeled obligation holds/issues,
+and recorded/open effect counts. Outstanding effects retain their original receipt identities.
+At most 32 outstanding rows are displayed in stable order, with full and omitted counts explicit.
+Aliases increase recorded-occurrence counts without creating another business effect. An empty
+verified cell has zero recorded/open counts and its real opening balances, with no invented head.
+
+`next` selects one read of an outstanding effect's original receipt, or the latest recorded receipt
+when none remain. An empty cell offers the intake contract, or obligation refusal documentation when
+modeled evidence blocks new admission. These are inspection directions, not authorization for a new
+business effect. The same action is carried in `data.action` and checked `next_actions`.
+The candidate is validated before either projection is populated. If its original opaque identity
+or cell path cannot pass the action policy, both actions are withheld with `available: false` and
+an explicit reason; identities and paths are never rewritten to manufacture a permitted command.
+
+An unresolved publication returns a degraded read (`FQUARRY-REF-238`, exit 4), with head, quantities
+and counts unavailable. When a bounded, valid-format recovery marker supplies an original occurrence,
+the sole action is `intake --cell <same-root> --recover --occurrence=<original-id> --json`; its marker
+binding is explicitly provisional and the recovery route must validate it. A missing/malformed
+original identity gives `available: false`, a reason and no executable replacement action.
+
+Current denied receipt scope returns opaque 307/7 without mandate, resource, head or recovery-identity
+disclosure. A modeled obligation hold remains inspectable and produces a degraded view with a scoped
+receipt read where available. `doctor` remains degraded while independent runtime/source/milestone
+evidence is unavailable; local journal integrity never becomes a gate pass or external freshness claim.
+Direct `cell_orientation_*` executable controls exercise discovery, original-identity recovery,
+held/revoked state, missing-path non-creation and read-only control-file invariance.
+
 ## Synthetic runtime intake (BD-010)
 
 `intake --cell /absolute/new-root --initialize scenario.json` creates an explicitly synthetic
 Sim scenario in a new directory. It never replaces an existing root. Setup fixes the world,
 company, physical resource definitions, exact openings, authority ceilings, scope, modeled
 permit evidence and evaluation instant. Its response is `Prepared`, with the scenario digest
-and a bound example request. `robot-docs schemas` publishes the complete setup and request shapes.
+and an example request bound to the actual world, time, resources and usable capacity. The request
+is null, with `next_request_unavailable_reason`, when no positive admission is available because
+of capacity, permit coverage, enforcement or revocation. `robot-docs schemas` publishes the
+complete setup and request shapes.
 
 `intake --cell /absolute/root --input request.json` proposes a reservation, fulfilment, linked
 correction or release through `fquarry-runtime` and the existing fenced authority/obligation
@@ -107,6 +146,149 @@ digest, trust root and optional signed checkpoint. The producer export never cre
 external roster or witness, and supplied build metadata does not establish build admission.
 Without an authenticated checkpoint the verifier can report only local historical replay.
 Neither route issues a milestone gate `Pass` for this slice.
+
+## Forecast scoring (BD-020)
+
+**DESIGN — plan §11.4–11.5, INV-FCST-2/3:** `forecast score` reports descriptive
+paired losses from persisted, checked resolutions. Its default lane is `RL-AGG-04`;
+omitting `--lane` never pools other lanes under the DOT label.
+
+`score_cohorts` separates author, publisher, series, support, publisher unit, target
+vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
+Every cohort retains its periods and opportunities in deterministic order. Its exact
+loss totals are available for resolved scores under `mae_exact_scaled`,
+`brier_exact_ratio` or `crps_discrete_exact_scaled`. An unsupported frozen rule
+never receives a substitute score. No explicit
+scale conversion, cross-support pooling, normalizer or inference is implied.
+
+The top-level loss fields are populated only when exactly one cohort exists and
+has scored outcomes; otherwise they are null and the cohort array supplies the
+scoped results. Empty or pending outcomes are not zero-loss observations.
+`net_mae_improvement_scaled` retains its existing field name: it is the baseline
+**total** absolute loss minus the forecast total, not a mean. The accompanying
+`scored_count` is the raw denominator. Totals use checked unsigned arithmetic,
+and their signed difference is an exact decimal string, including differences
+whose magnitude exceeds signed 128-bit range. Overflow of either unsigned total
+refuses with FQUARRY-REF-222 (exit 8), never wraparound.
+
+For `brier_exact_ratio`, the committed forecast and frozen baseline contain
+`{"probability":{"num":"9","den":"10"}}`-shaped exact, reduced probabilities
+in `[0,1]`. The registered binary resolver supplies an archived outcome of exactly
+`0` or `1`; neither intake nor scoring invents a threshold over a continuous target.
+The immutable receipt carries `brier_score` with both probabilities, the binary
+outcome, exact squared losses, and baseline-minus-forecast improvement. Its five
+legacy point-score fields are null. Existing MAE receipts omit `brier_score` and
+retain their prior canonical encoding.
+
+The report's `brier_score_totals` contains `sum_forecast_loss`, `sum_baseline_loss`,
+`net_improvement`, `mean_forecast_loss`, `mean_baseline_loss`, and `mean_improvement`
+as canonical exact ratios. Means divide the unweighted available-case sums by
+`scored_count`. These are descriptive binary scores, without independence or
+calibration claims. MAE fields are null for Brier cohorts, and Brier totals are null
+for MAE cohorts. Heterogeneous or empty cohorts provide no top-level total of either
+kind. Exact ratio overflow refuses with FQUARRY-REF-222 before returning a report.
+Replay recomputes Brier losses from the retained commitment and outcome bytes.
+
+For `crps_discrete_exact_scaled`, both committed streams carry a finite distribution:
+`{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"1"}}]}`.
+Each stream has 1–1,024 atoms with exact scaled integer locations and strictly positive,
+canonical ratio weights summing to exactly one. No weights are normalized or silently
+dropped. Atom order and splitting mass at an identical location do not affect the score;
+the original committed bytes remain the evidence. The registered resolver supplies the
+archived scaled outcome under the original publisher unit and target vintage.
+
+The immutable `crps_score` receipt contains `actual_value_scaled`,
+`forecast_loss_scaled`, `baseline_loss_scaled` and `improvement_scaled`.
+Losses use exact finite-distribution CRPS, `E|X-y| - E|X-X'|/2`, in the target's
+scaled units. Its five legacy point fields are null and `brier_score` is absent.
+Existing MAE and Brier receipts omit `crps_score`, preserving their canonical bytes.
+Replay recomputes the score from the retained streams and archived outcome.
+
+`crps_score_totals` reports `sum_forecast_loss_scaled`, `sum_baseline_loss_scaled`,
+`net_improvement_scaled`, `mean_forecast_loss_scaled`, `mean_baseline_loss_scaled`
+and `mean_improvement_scaled` as canonical exact ratios. Means divide available-case
+sums by the cohort's raw `scored_count`. MAE and Brier totals remain separate; different
+rules, units or any other cohort dimensions never share a total. Invalid distribution
+semantics or unrepresentable exact arithmetic refuse FQUARRY-REF-222 (exit 8); malformed
+wire encodings retain FQUARRY-REF-491 (exit 8). This finite support
+format does not approximate an arbitrary density or admit calibration, dependence,
+promotion or operating-skill claims.
+
+The response labels scores `AvailableCaseDescriptiveOnly`. Its `coverage` is
+an audit of the **entire selected lane roster**, including unsubmitted, pending
+and evidenced closed dispositions, even when `--author` narrows the score rows.
+It is not a certified author-selection, horizon, regime or causal calibration.
+
+`raw_scored_items` counts observations. `audited_effective_items` is null and
+`effective_information_status` remains `PendingDependenceAudit`; the DOT
+monitor receives zero admitted effective information. A raw panel of 341 or more
+rows therefore cannot unlock promotion. Independent dependence, calibration and
+power admission are still required. `--require-promoted` returns FQUARRY-REF-223
+(exit 4) with verified witnesses while that admission is absent.
+
+Reading an existing tape without an external witness configuration checks stored
+integrity and reports `RecordedAtImportNotReverified`, with
+`witness_verified = false`. Explicit `--witness-config` (or the existing
+witness-config environment setting) revalidates the original tape against that
+trust root before reporting `VerifiedAgainstExternalTrust`. Missing independent
+witness verification withholds prospective promotion with FQUARRY-REF-308 (exit 8).
+This distinction does not turn locally supplied trust roots into independent gate
+receipts. All forecast results retain `PublicMonitorLaneOnly` and no operating
+skill claim.
+
+## Delimited data quarantine (BD-019.03)
+
+`data quarantine` uses the bounded `fquarry-wire::corpus::delimited` syntax codec also
+used by the isolated ingest closure. Quoted delimiters, doubled quotes and embedded
+newlines belong to one logical record; CRLF/LF/CR record endings and an initial UTF-8
+BOM are recognized. Blank data records are counted and processed, and malformed quote
+framing or empty/duplicate header identities refuse FQUARRY-REF-261 (exit 8) before a
+successful report can be emitted. Header identity follows the existing trimmed,
+ASCII-case-insensitive lookup policy. Malformed-width PII checks examine the complete
+logical record. Diagnostics contain source positions, never source field contents.
+
+Source policy, column stripping, suppression, structural subtotal classification and
+report construction remain in the consumer; the shared codec performs no fetching,
+container extraction or normalization. The inline plain-text path retains its 512 KiB
+local input limit. Accepted production totals use checked integer addition and refuse
+FQUARRY-REF-261 on overflow. Synthetic parser regressions do not qualify a live source
+capture or close the real-workbook ingestion gap.
+
+### Isolated container worker (BD-019.03 / BD-011)
+
+`data quarantine --worker-bin /absolute/path/to/fquarry-ingest` dispatches a regular
+local `--file` through `fquarry-runtime::quarantine`. Build the worker from the separate
+`ingest/Cargo.toml` workspace; main has no Cargo edge into ingest or its ZIP parser.
+The registered `--timeout-ms` option accepts 0 through 30000 (default 30000) and requires
+`--worker-bin`. Worker input is bounded to 64 MiB. Stdin remains available only on the
+existing inline path. ZIP signatures on that path require the worker with REF-531/4;
+an unavailable optional executable also returns REF-531/4 before dispatch.
+
+For example, a locally mirrored MSHA archive can be quarantined with:
+
+```sh
+fquarry data quarantine --file /data/Mines.zip --source msha.mines \
+  --dialect msha_pipe_zip_v1 --worker-bin /opt/fquarry/fquarry-ingest \
+  --timeout-ms 30000 --check-pii --emit-report --json
+```
+
+The request binds the raw input SHA-256 and exact embedded dialect-registry TOML
+SHA-256. The worker verifies both before parsing; main validates a bounded strict
+reply, source/dialect identity, process exit, checked row conservation, zero residual
+PII, report digest, canonical exact total and ZIP provenance. Only summary counters
+and digests cross the boundary; raw rows, member names and source-bearing errors do
+not. Valid nonzero domain refusals retain their original code and retry argv, including
+worker and timeout options. Timeouts, cancellation, output overflow and signals never
+produce an accepted partial report. Both paths refuse a nonempty, nonsuppressed selected
+production cell that cannot be represented as an exact integer, rather than silently
+omitting its contribution to the reported total.
+
+Successful output retains `fquarry.quarantine-result.v1` and adds `ingest_worker`
+with extraction digests and the verified process witness. `CallerSuppliedLocalBytes`
+and `independently_admitted = false` describe its assurance: this does not authenticate
+capture provenance, rights, the caller-selected executable, or a real-source gate.
+The explicit ignored cross-closure test requires `FQUARRY_INGEST_TEST_BIN` to identify
+a separately built worker on the executor; invoking it without that binary fails.
 
 ## Registry and argv
 
@@ -225,10 +407,22 @@ Top-level fields are:
 | `cut` | Validated core `EvidenceCut`, serialized as `id` and `fields` |
 | `claims` | Between 1 and 128 `ClaimInput` objects |
 | `recipe` | Optional core `SumRecipe`; required for more than one claim |
+| `decision` | Optional finite threshold model; absent or null preserves the ordinary claim read |
 
 Each `ClaimInput` has `scope`, `evidence` and `value`. `scope` is a core `ClaimScope`;
 the cut and every claim scope must identify Sim. `evidence` is `SourceEvidence`
 (`record`, evidence `class`, and `restrictions`). No caller-supplied grant is accepted.
+
+A `decision` contains `root` (`fquarry.finite-uncertainty.v1`), `expected_root`,
+`requirements`, `sources` (additional `ClaimInput` objects), and an exact `threshold`
+`Qty`. Target claims and decision sources together are limited to 128. The target is
+the existing single claim or explicit sum recipe. Requirements independently declare
+`scope`, `material_bindings`, `variants`, `probability_law`, `evidence` and
+`zero_sensitivity_proofs`; the handler never derives them from the candidate root.
+Cut, target, model, requirement and source scopes must all be Sim. Core resolution
+validates the expected root, complete material/latent/variant roster, source identities
+and target anchor before projection at the supplied evidence cut. Supplied requirements
+and proof references remain caller declarations, not authenticated evidence.
 
 `value` is tagged by `kind`:
 
@@ -245,7 +439,19 @@ synthetic input with the core constructors.
 
 Restricted or suppressed output is only `{"state":"Redacted"}` and carries no disclosed cut.
 Other output remains labeled `CallerSuppliedSyntheticInput` with
-`independent_verification = false`. Flip analysis remains explicitly unavailable.
+`independent_verification = false`. Restricted model or requirement evidence and
+restricted or suppressed components, including cancelled inputs, also produce only
+Redacted before witness or numerical diagnostics can disclose details.
+
+A supplied model changes the ordinary projection to Estimated or Indeterminate.
+`claim explain --show-flip` and `claim why --show-flip` return exact finite
+threshold-difference bounds, extremizing world witnesses, direction and permitted
+probabilities in `flip_analysis.visible_decision_boundary`. Held assumptions include
+the explicit affine graph, joint worlds, component projections and consumer declarations.
+Coverage stays `ConditionalOnDeclaredWorlds`; no independence, continuous coverage or
+operational feasibility is inferred. `derived_flip_margin` is null because no named
+scalar slice is admitted. Unquantified residuals withhold probabilities. Without
+`--show-flip`, an admitted model reports NotRequested; absent models retain Unavailable.
 
 ### Ledger input: fquarry.ledger-query.v1
 
@@ -314,3 +520,127 @@ remain public-release monitors with pending qualification and no operating-skill
 
 Tests under `tests/` and the repository's RCH checks provide the validation seams. Their
 presence alone is not a passing run or an independent gate receipt.
+
+## Stored cell ledger reads
+
+DESIGN (BD-024.02 / BD-009): `ledger show|trace|verify|replay --cell DIR` resolves
+the installed owner-provisioned synthetic scenario and its exact resource configuration.
+The default selects the active committed head; `--head active`, `--head genesis`,
+`--head DIGEST` and `--receipt OCCURRENCE` are explicit alternatives. A receipt alias
+resolves to the original durable disposition and its original prefix. Unknown heads
+and absent receipts refuse instead of falling back to the active head. `--cell` and
+`--input` are exclusive, as are `--head` and `--receipt`.
+
+Named cuts and replay default to a historical read. `--require-current` evaluates
+the selected cut as a current-purpose read; missing source watermarks and freshness
+limits yield REF-238/4 with the usable scoped projection retained. `--historical`
+is exclusive with `--require-current`. Local integrity, recorded admission arithmetic
+and current receipt access never certify external observations or independent coverage.
+
+The runtime checks current receipt authority before storage access, during selection
+under the shared cell lock, and before returning. A historical receipt does not revive
+a revoked read scope. Replay folds the selected prefix against the installed opening
+and exposes exact physical, reserved and free balances, without reauthorizing old
+business effects. These routes never initialize, recover, claim a writer or append.
+Pending storage recovery returns REF-238/4 with no invented cut or transaction.
+
+`ledger replay --cell DIR --export-binding FILE` also emits the portable replay bundle
+and exact original resource configuration for that selected cut. The binding file uses
+the existing `build`, `interpretation`, `class`, `target` and `synthetic` fields and strict
+bounded JSON decoding. It requires `--cell`, excludes `--input`, and retains the isolated
+owner-provisioned synthetic Sim scope; `synthetic` must remain true. Current receipt
+authority and installed-configuration replay run before disclosure. Active, named-head,
+genesis and original-receipt exports all preserve their selected terminal; an alias exports
+the original receipt prefix. Current balances never replace original resource openings.
+
+The output carries `replay_bundle`, its canonical digest, `resource_configuration` and
+its domain-separated digest for the separate verifier. The supplied binding remains caller
+metadata requiring independently provisioned verifier expectations, trust and any witness;
+it grants no build or gate admission. Export appends no frames and claims no writer.
+As with other stored reads, a current-freshness refusal can retain the scoped historical
+export. The separate-verifier integration seam is `tests/e2e/bd-009.sh`.
+
+### Continuing witnessed registrations
+
+DESIGN (BD-020, ADR-FCST-01/02): `forecast register --opportunity ID --tape-dir DIR
+--entry-dir DIR --witness-config FILE` admits a complete independently witnessed bundle
+for an unfilled opportunity in the original frozen roster. The entry directory supplies
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
+each bounded to 2 MiB. Trust remains separately supplied; the CLI never mints a witness or
+edits the Day-1 source tape. Optional `--baseline` and `--dist` assertions are checked before
+append. The response identifies `Appended`, `ExactRetry` or the existing
+`ImportedRegistration` path in `registration_action`. Exact retry preserves the existing
+registration and creates no new frame, including after resolution. Existing forecasts and
+dispositions cannot be replaced and new opportunities cannot be invented. The new registration
+is reachable through ordinary show, resolve, score and audit routes; all existing
+`PublicMonitorLaneOnly` limits remain.
+
+### Exact interval calibration
+
+`forecast score` exposes `interval_calibration` within each finite-discrete CRPS cohort.
+It reports matched candidate/baseline coverage fractions, covered counts, exact width and
+interval-score totals, baseline-minus-candidate interval-score improvement, and each
+observation's endpoints and discrete PIT bounds. Every level carries its scored denominator;
+`unscored_registered_count` retains missing outcomes within that cohort, and the existing
+complete lane coverage audit remains visible. Mean width or interval score is the exact
+total divided by that denominator. Top-level calibration appears only for one compatible
+cohort; incompatible scopes are never pooled.
+
+Schema `fquarry.discrete_calibration.v1` fixes 50%, 80% and 95% equal-tailed inverse-CDF
+intervals, inclusive coverage and PIT bounds `[F(y-), F(y)]`. The response states these
+conventions. Repeated reads preserve the journal head and existing witness assurance.
+Diagnostics remain available-case descriptive; observed counts do not become effective
+information, calibration qualification or operating-skill claims.
+
+## Explicit XLSX and BIFF8 table selection
+
+DESIGN (BD-019.03 / ADR-DATA-05): `data quarantine --file FILE --worker-bin ABSOLUTE
+--workbook-table TABLE.json --dialect ID --source ID` sends actual XLSX or binary BIFF8 bytes to the
+isolated ingest worker. `TABLE.json` is a strict JSON object of at most 8 KiB:
+
+~~~json
+{
+  "sheet": "2025",
+  "header_row": 4,
+  "first_data_row": 5,
+  "last_data_row": 6,
+  "columns": [
+    {"column": "A", "expected_header": "Permit", "output_header": "PERMIT_ID"},
+    {"column": "B", "expected_header": "Total Tons Production", "output_header": "PRODUCTION_TONS"}
+  ]
+}
+~~~
+
+These coordinates are illustrative, not a declaration of any publisher's layout. The
+caller declares the exact sheet, header, data interval and ordered column mapping; the
+decoder verifies them against the workbook. It never chooses a year, sheet or header by
+guessing. Hidden and sparse rows within the selected interval participate in row accounting.
+The returned row count and total cover that declared interval only. The envelope retains
+`workbook_selection` and workbook/worksheet digests beside the verified process witness.
+
+The selection participates in request/reply identity and is preserved in refusal remedies.
+Supplying it without a worker is a usage error; input must match the declared workbook dialect.
+Main reads the selection as bounded data and sends canonical JSON as one scalar worker
+argument; the worker receives filesystem permission only for the selected input workbook.
+Selected formulas are refused even when a cached value exists; no formula engine runs.
+Headers cannot rename registered PII out of its drop policy, and original numeric spellings
+remain covered by residual checks before exact number conversion can hide copied values.
+
+For `va_dmm_xls_biff8_v1`, the native path reads CFB v3 containers with 512-byte sectors,
+including ordinary FAT and mini-stream Workbook storage. It verifies the named BIFF8 sheet
+and native headers, supports shared/continued Unicode strings and exact integral NUMBER,
+RK and MULRK values, and preserves empty, hidden, suppressed and subtotal rows. Binary
+floating-point cells must represent exact `i128` integers; fractional, nonfinite and
+out-of-range numeric values refuse. Selected formulas, date/custom numeric styles, error
+cells, intersecting merges and populated unmapped columns also refuse. This finite contract
+does not evaluate formulas or infer displayed formatting. Selection is limited to 65,536
+rows and 256 columns, with the shared selection budgets still enforced.
+
+The BIFF8 response includes `biff8_workbook` container, Workbook-stream and selected-worksheet
+hashes, stream bytes, physical sector count and scanned-record count. Only this native path
+sets `parsed_ole2_biff8 = true`; the old BIFF8TBL synthetic fixture framing remains a fixture
+and carries no native evidence. Main never parses binary workbook records. Real OLE2 input
+without an explicit worker returns REF-531/4; the worker requires an explicit table selection.
+
+These routes supply scoped local-file parses. They grant no source authenticity, complete
+workbook coverage, unit conversion, corpus admission or independent gate receipt.

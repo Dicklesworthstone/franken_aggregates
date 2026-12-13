@@ -8,15 +8,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
+use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::forecast_registry::{
-    ByteManifestDigest, CODEC_VERSION, COMMITMENT_SIGNING_PURPOSE, DIGEST_ALGORITHM,
+    BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, ByteManifestDigest, CODEC_VERSION,
+    COMMITMENT_SIGNING_PURPOSE,
+    DIGEST_ALGORITHM,
     Day1TapeHeader, ExternalAvailabilityBound, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
-    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, FrozenScoringBaseline, IntakeWitnessRecord,
-    LeadClass, MirrorSnapshotOutcome, OpportunityRoster, OpportunityRow,
+    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastTapeStore, FrozenScoringBaseline,
+    IntakeWitnessRecord, LeadClass, MirrorSnapshotOutcome, OpportunityRoster, OpportunityRow,
     PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, StreamRole, TapeEntryIndex,
     TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig,
-    canonical_forecast_lanes_digest,
+    canonical_forecast_lanes_digest, read_bd048_tape_dir,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
@@ -55,8 +58,105 @@ struct CliFixture {
     snap_rl04_path: PathBuf,
 }
 
+fn pending_registration_fixture(root: &Path) -> (CliFixture, PathBuf) {
+    let fixture = write_bd048_cli_fixture(root);
+    let entry_dir = root.join("witnessed_registration");
+    fs::create_dir(&entry_dir).unwrap();
+    let original = fixture.tape_dir.join("commitments/opp.bls.cli.1");
+    for name in ["commitment.json", "distribution.bin", "baseline.bin", "as_of_inputs.bin"] {
+        fs::copy(original.join(name), entry_dir.join(name)).unwrap();
+    }
+    fs::copy(fixture.tape_dir.join("witnesses/opp.bls.cli.1.json"), entry_dir.join("witness.json")).unwrap();
+    let header_path = fixture.tape_dir.join("tape_header.json");
+    let mut header: Day1TapeHeader = serde_json::from_slice(&fs::read(&header_path).unwrap()).unwrap();
+    header.entries.retain(|entry| entry.opportunity != "opp.bls.cli.1");
+    header.committed_rows = 1;
+    header.open_rows = 1;
+    fs::write(header_path, to_jcs_bytes(&header, DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384)).unwrap()).unwrap();
+    (fixture, entry_dir)
+}
+
+#[test]
+fn forecast_register_appends_new_witnessed_entry_then_scores_it_after_restart() {
+    let dir = tempdir().unwrap();
+    let (fixture, entry_dir) = pending_registration_fixture(dir.path());
+    let tape = fixture.tape_dir.to_str().unwrap();
+    let trust = fixture.external_trust_path.to_str().unwrap();
+    let entry = entry_dir.to_str().unwrap();
+    let original_header = fs::read(fixture.tape_dir.join("tape_header.json")).unwrap();
+    let args = ["forecast", "register", "--opportunity", "opp.bls.cli.1",
+        "--entry-dir", entry, "--baseline", "seasonal_persistence_v1", "--dist",
+        fixture.dist_bls_path.to_str().unwrap(), "--tape-dir", tape,
+        "--witness-config", trust, "--json"];
+    let result = invoke(&args);
+    assert_eq!(result.exit.as_u8(), 0, "{result:?}");
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["registration_action"], "Appended");
+    assert_eq!(data["journal_seq"], 1);
+    assert_eq!(data["frozen_commitment_digest"], fixture.commit_bls_hex);
+    assert!(data["evidence_cut"].as_str().unwrap().starts_with("cut.bd020.registration."));
+    let admitted_head = data["journal_head"].clone();
+    let retry = invoke(&args);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["registration_action"], "ExactRetry");
+    assert_eq!(retry.data.as_ref().unwrap()["journal_head"], admitted_head);
+    assert_eq!(fs::read(fixture.tape_dir.join("tape_header.json")).unwrap(), original_header);
+
+    let resolved = invoke(&["forecast", "resolve", "--lane", "RL-AGG-03", "--snapshot",
+        &fixture.snap_p1_artifact_hex, "--snapshot-file", fixture.snap_p1_path.to_str().unwrap(),
+        "--tape-dir", tape, "--witness-config", trust, "--json"]);
+    assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+    let shown = invoke(&["forecast", "show", "--opportunity", "opp.bls.cli.1", "--tape-dir", tape, "--json"]);
+    assert_eq!(shown.exit.as_u8(), 0, "{shown:?}");
+    let receipt = &shown.data.as_ref().unwrap()["receipt"];
+    assert_eq!(receipt["abs_error_forecast_scaled"], "50");
+    assert_eq!(receipt["abs_error_baseline_scaled"], "200");
+    assert_eq!(receipt["closure"], "resolved");
+    let scored = invoke(&["forecast", "score", "--lane", "RL-AGG-03", "--author", "cli-author",
+        "--tape-dir", tape, "--witness-config", trust, "--json"]);
+    assert_eq!(scored.exit.as_u8(), 0, "{scored:?}");
+    assert_eq!(scored.data.as_ref().unwrap()["sum_abs_error_forecast_scaled"], "50");
+    assert_eq!(scored.data.as_ref().unwrap()["sum_abs_error_baseline_scaled"], "200");
+    let retry = invoke(&args);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["registration_action"], "ExactRetry");
+    assert_eq!(retry.data.as_ref().unwrap()["journal_seq"], 2);
+}
+
+#[test]
+fn forecast_register_checks_asserted_opportunity_baseline_and_distribution_before_append() {
+    let dir = tempdir().unwrap();
+    let (fixture, entry_dir) = pending_registration_fixture(dir.path());
+    let tape = fixture.tape_dir.to_str().unwrap();
+    let trust = fixture.external_trust_path.to_str().unwrap();
+    let entry = entry_dir.to_str().unwrap();
+    let other_dist = dir.path().join("different_distribution.json");
+    fs::write(&other_dist, br#"{"median_scaled":"1"}"#).unwrap();
+    for (opportunity, baseline, distribution, code, exit) in [
+        ("opp.dot.cli.1", "seasonal_persistence_v1", fixture.dist_bls_path.as_path(), "FQUARRY-REF-221", 6),
+        ("opp.bls.cli.1", "different_baseline", fixture.dist_bls_path.as_path(), "FQUARRY-REF-221", 6),
+        ("opp.bls.cli.1", "seasonal_persistence_v1", other_dist.as_path(), "FQUARRY-REF-308", 8),
+    ] {
+        let result = invoke(&["forecast", "register", "--opportunity", opportunity, "--entry-dir", entry,
+            "--baseline", baseline, "--dist", distribution.to_str().unwrap(), "--tape-dir", tape,
+            "--witness-config", trust, "--json"]);
+        assert_eq!(result.exit.as_u8(), exit, "{result:?}");
+        assert_eq!(result.refusal.as_ref().unwrap().code, code);
+        let store = ForecastTapeStore::open_existing(ForecastTapeStore::store_dir_for_tape(&fixture.tape_dir)).unwrap();
+        assert_eq!(store.head().seq, 0);
+        assert!(!store.state().registrations.contains_key("opp.bls.cli.1"));
+    }
+}
+
 fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
-    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
+    write_bd048_cli_fixture_with_rows(root, |_| {})
+}
+
+fn write_bd048_cli_fixture_with_rows(
+    root: &Path,
+    customize: impl FnOnce(&mut Vec<OpportunityRow>),
+) -> CliFixture {
+    let budget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
     let tape_dir = root.join("bd048_tape");
     let snaps_dir = root.join("snapshots");
     fs::create_dir_all(&tape_dir).unwrap();
@@ -125,13 +225,15 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     };
 
     let lanes_digest = canonical_forecast_lanes_digest();
+    let mut rows = vec![row_bls, row_dot];
+    customize(&mut rows);
     let roster = OpportunityRoster {
         schema: FORECAST_ROSTER_SCHEMA.into(),
         roster_id: "roster.cli.v1".into(),
         roster_principal: "cli-roster-fixer".into(),
         lanes_file_digest: lanes_digest.clone(),
         synthetic: false,
-        rows: vec![row_bls, row_dot],
+        rows,
     };
     let (roster_bytes, roster_digest) = roster
         .canonical_bytes_and_digest(Some(&lanes_digest))
@@ -145,49 +247,44 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     let mut commit_bls_hex = String::new();
     let mut dist_bls_path = PathBuf::new();
 
-    for (opp, lane, unit, vintage, base_id, lead, dist_val, base_val, resolver) in [
-        (
-            "opp.bls.cli.1",
-            "RL-AGG-03",
-            "index_points",
-            "preliminary_first_print",
-            "seasonal_persistence_v1",
-            LeadClass::RegisteredNowcast,
-            "31250",
-            "31000",
-            "resolver.bls.v1",
-        ),
-        (
-            "opp.dot.cli.1",
-            "RL-AGG-04",
-            "USD/short_ton",
-            "first_bid_tab",
-            "dot_seasonal_baseline_v1",
-            LeadClass::StrictForesight,
-            "2450",
-            "2600",
-            "resolver.dot.v1",
-        ),
-    ] {
-        let dist_bytes = format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes();
-        let base_bytes = format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes();
+    for row in &roster.rows {
+        let opp = row.opportunity.as_str();
+        let (dist_val, base_val) = if opp == "opp.bls.cli.1" {
+            ("31250", "31000")
+        } else {
+            ("2450", "2600")
+        };
+        let (dist_bytes, base_bytes) = match row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => (
+                b"{\"probability\":{\"num\":\"9\",\"den\":\"10\"}}".to_vec(),
+                b"{\"probability\":{\"num\":\"1\",\"den\":\"2\"}}".to_vec(),
+            ),
+            CRPS_DISCRETE_EXACT_RULE => (
+                br#"{"atoms":[{"value_scaled":"0","weight":{"num":"1","den":"2"}},{"value_scaled":"2","weight":{"num":"1","den":"2"}}]}"#.to_vec(),
+                br#"{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"1"}}]}"#.to_vec(),
+            ),
+            _ => (
+                format!("{{\"median_scaled\":\"{dist_val}\"}}").into_bytes(),
+                format!("{{\"median_scaled\":\"{base_val}\"}}").into_bytes(),
+            ),
+        };
         let input_bytes = b"{\"as_of\":\"2026-11-30\"}".to_vec();
         let comm = ForecastCommitment {
             schema: FORECAST_COMMITMENT_SCHEMA.into(),
             roster_digest: roster_digest.clone(),
             opportunity: opp.into(),
             author: "cli-author".into(),
-            lane: lane.into(),
+            lane: row.lane.clone(),
             segment: "seg.cli.1".into(),
-            lead_class: lead,
-            unit: unit.into(),
-            target_vintage: vintage.into(),
+            lead_class: row.lead_class,
+            unit: row.publisher_unit.clone(),
+            target_vintage: row.outcome_vintage.clone(),
             model: digest_of(b"model-cli"),
             distribution_manifest: ByteManifestDigest::from_bytes(
                 StreamRole::Distribution,
                 &dist_bytes,
             ),
-            baseline: base_id.into(),
+            baseline: row.scoring_baseline.baseline_id.clone(),
             baseline_manifest: ByteManifestDigest::from_bytes(StreamRole::Baseline, &base_bytes),
             input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
             valid_at: PosixNanos(250),
@@ -195,7 +292,7 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
                 lower_bound_ns: Some(PosixNanos(50)),
                 upper_bound_ns: Some(PosixNanos(90)),
             },
-            resolver: resolver.into(),
+            resolver: row.resolver.clone(),
         };
         let (comm_bytes, comm_dig) = comm.canonical_bytes_and_digest().unwrap();
         let mut wit = IntakeWitnessRecord {
@@ -250,8 +347,8 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
         roster_digest,
         synthetic: false,
         trust_status: TapeTrustStatus::OwnerWitnessProvisioned,
-        due_rows: 2,
-        committed_rows: 2,
+        due_rows: u64::try_from(roster.rows.len()).unwrap(),
+        committed_rows: u64::try_from(roster.rows.len()).unwrap(),
         disposition_rows: 0,
         open_rows: 0,
         entries: header_entries,
@@ -305,12 +402,18 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
         (path, art_dig.as_str().to_owned())
     };
 
+    let bls_row = roster.row_by_id("opp.bls.cli.1").unwrap();
+    let dot_row = roster.row_by_id("opp.dot.cli.1").unwrap();
     let (snap_p1_path, snap_p1_artifact_hex) = write_snap(
         "snap_p1",
         "opp.bls.cli.1",
-        "RL-AGG-03",
-        "preliminary_first_print",
-        31_200,
+        &bls_row.lane,
+        &bls_row.outcome_vintage,
+        match bls_row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => 0,
+            CRPS_DISCRETE_EXACT_RULE => 1,
+            _ => 31_200,
+        },
     );
     let (snap_n6_path, _) = write_snap(
         "snap_n6",
@@ -322,9 +425,13 @@ fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     let (snap_rl04_path, _) = write_snap(
         "snap_rl04",
         "opp.dot.cli.1",
-        "RL-AGG-04",
-        "first_bid_tab",
-        2_400,
+        &dot_row.lane,
+        &dot_row.outcome_vintage,
+        match dot_row.scoring_baseline.scoring_rule.as_str() {
+            BRIER_EXACT_RATIO_RULE => 0,
+            CRPS_DISCRETE_EXACT_RULE => 1,
+            _ => 2_400,
+        },
     );
 
     CliFixture {
@@ -436,6 +543,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         reg.data.as_ref().unwrap()["frozen_commitment_digest"],
         fx.commit_bls_hex
     );
+
+    let pending_score = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-03",
+        "--tape-dir",
+        &tape,
+        "--json",
+    ]);
+    assert_eq!(pending_score.exit.as_u8(), 0, "{pending_score:?}");
+    let pending_data = pending_score.data.as_ref().unwrap();
+    assert_eq!(pending_data["pending_count"], 1);
+    assert_eq!(pending_data["score_cohort_count"], 1);
+    assert!(pending_data["net_mae_improvement_scaled"].is_null());
 
     // 4. REF-221 (exit 6) on alternate --baseline -> remedy `forecast show`
     let ref221 = invoke(&[
@@ -580,7 +702,8 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     // 7. Planted negatives & positives for `forecast score` (Defect #7a):
     //    - nonexistent --tape-dir -> exit 5
     //    - RL-AGG-03 computes real persisted score (net_mae_improvement = 150) & dot_monitor = null
-    //    - RL-AGG-04 computes real audited_effective_items = 1, witness_verified = true
+    //    - the default scopes to DOT only, and raw rows never certify effective information
+    //    - explicit external trust is required for fresh witness verification
     //    - RL-AGG-04 --require-promoted WITH verified tape (<341 items) -> REF-223 (exit 4) -> lanes --show-power
     //    - RL-AGG-04 --require-promoted WITHOUT tape/witness -> REF-308 (exit 8) -> due
     let score_missing_dir = invoke(&[
@@ -593,6 +716,20 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "--json",
     ]);
     assert_eq!(score_missing_dir.exit.as_u8(), 5);
+
+    let default_score = invoke(&["forecast", "score", "--tape-dir", &tape, "--json"]);
+    assert_eq!(default_score.exit.as_u8(), 0, "{default_score:?}");
+    let default_data = default_score.data.as_ref().unwrap();
+    assert_eq!(default_data["lane"], "RL-AGG-04");
+    assert_eq!(default_data["registered_count"], 1);
+    assert_eq!(default_data["scored_count"], 1);
+    assert_eq!(default_data["net_mae_improvement_scaled"], "150");
+    assert_eq!(default_data["coverage"]["due_roster_rows"], 1);
+    assert_eq!(default_data["witness_verified"], false);
+    assert_eq!(
+        default_data["witness_assurance"],
+        "RecordedAtImportNotReverified"
+    );
 
     let score_bls = invoke(&[
         "forecast",
@@ -622,13 +759,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "cli-author",
         "--tape-dir",
         &tape,
+        "--witness-config",
+        &trust_s,
         "--json",
     ]);
     assert_eq!(score_dot.exit.as_u8(), 0, "{score_dot:?}");
     assert_eq!(score_dot.data.as_ref().unwrap()["witness_verified"], true);
+    assert_eq!(score_dot.data.as_ref().unwrap()["raw_scored_items"], 1);
     assert_eq!(
         score_dot.data.as_ref().unwrap()["dot_monitor"]["audited_effective_items"],
-        1
+        0
+    );
+    assert!(score_dot.data.as_ref().unwrap()["audited_effective_items"].is_null());
+    assert_eq!(
+        score_dot.data.as_ref().unwrap()["dot_monitor"]["skill_claim_status"],
+        "Pending"
     );
 
     let ref223 = invoke(&[
@@ -638,6 +783,8 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "RL-AGG-04",
         "--tape-dir",
         &tape,
+        "--witness-config",
+        &trust_s,
         "--require-promoted",
         "--json",
     ]);
@@ -661,4 +808,477 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(ref308.exit.as_u8(), 8);
     assert_eq!(ref308.refusal.as_ref().unwrap().code, "FQUARRY-REF-308");
     assert_eq!(ref308.next_actions[0].argv[1..3], ["forecast", "due"]);
+}
+
+#[test]
+fn scores_pool_only_matching_target_units_supports_and_baselines() {
+    // Both rows have forecast loss 50 and baseline loss 200. The combined improvement
+    // is 300 only when their declared scoring scopes match.
+    for difference in ["none", "unit", "support", "baseline", "series"] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            match difference {
+                "none" => {}
+                "unit" => rows[0].publisher_unit = "USD/cubic_yard".into(),
+                "support" => rows[0].support = "TX:other-project".into(),
+                "baseline" => rows[0].scoring_baseline.baseline_id = "other-frozen-baseline".into(),
+                "series" => rows[0].series = "ITEM-340".into(),
+                _ => unreachable!(),
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        for snapshot in [&fx.snap_p1_path, &fx.snap_rl04_path] {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let result = invoke(&[
+                "forecast",
+                "resolve",
+                "--lane",
+                "RL-AGG-04",
+                "--tape-dir",
+                &tape,
+                "--snapshot-file",
+                &snapshot,
+                "--witness-config",
+                &trust,
+                "--json",
+            ]);
+            assert_eq!(result.exit.as_u8(), 0, "{difference}: {result:?}");
+        }
+        let args = [
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--json",
+        ];
+        let result = invoke(&args);
+        assert_eq!(result.exit.as_u8(), 0, "{difference}: {result:?}");
+        let data = result.data.as_ref().unwrap();
+        assert_eq!(data["scored_count"], 2);
+        assert_eq!(data["coverage"]["due_roster_rows"], 2);
+        if difference == "none" {
+            assert_eq!(data["score_cohort_count"], 1);
+            assert_eq!(data["sum_abs_error_forecast_scaled"], "100");
+            assert_eq!(data["sum_abs_error_baseline_scaled"], "400");
+            assert_eq!(data["net_mae_improvement_scaled"], "300");
+        } else {
+            assert_eq!(data["score_cohort_count"], 2);
+            assert!(data["sum_abs_error_forecast_scaled"].is_null());
+            assert!(data["sum_abs_error_baseline_scaled"].is_null());
+            assert!(data["net_mae_improvement_scaled"].is_null());
+            for cohort in data["score_cohorts"].as_array().unwrap() {
+                assert_eq!(cohort["scored_count"], 1);
+                assert_eq!(cohort["net_mae_improvement_scaled"], "150");
+            }
+        }
+        let repeated = invoke(&args);
+        assert_eq!(
+            repeated.data.as_ref().unwrap()["score_cohorts"],
+            data["score_cohorts"]
+        );
+    }
+}
+
+#[test]
+fn exact_brier_scores_survive_replay_and_never_mix_with_point_losses() {
+    // For an event that did not occur: .9^2 = .81, .5^2 = .25, d = -.56.
+    // Two matching rows therefore sum to 1.62 and .50, with mean d = -.56.
+    for mixed_rules in [false, true] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            rows[0].publisher_unit = "binary_event_indicator".into();
+            rows[0].scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+            if !mixed_rules {
+                rows[1].publisher_unit = "binary_event_indicator".into();
+                rows[1].scoring_baseline.scoring_rule = BRIER_EXACT_RATIO_RULE.into();
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        let pending = invoke(&[
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--witness-config",
+            &trust,
+            "--json",
+        ]);
+        assert_eq!(pending.exit.as_u8(), 0, "{pending:?}");
+        assert!(pending.data.as_ref().unwrap()["brier_score_totals"].is_null());
+        assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
+
+        let conflict = invoke(&[
+            "forecast",
+            "register",
+            "--opportunity",
+            "opp.bls.cli.1",
+            "--baseline",
+            "alternate-probability-baseline",
+            "--tape-dir",
+            &tape,
+            "--witness-config",
+            &trust,
+            "--json",
+        ]);
+        assert_eq!(conflict.exit.as_u8(), 6, "{conflict:?}");
+        assert_eq!(conflict.refusal.as_ref().unwrap().code, "FQUARRY-REF-221");
+
+        for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let resolved = invoke(&[
+                "forecast",
+                "resolve",
+                "--lane",
+                "RL-AGG-04",
+                "--tape-dir",
+                &tape,
+                "--snapshot-file",
+                &snapshot,
+                "--witness-config",
+                &trust,
+                "--json",
+            ]);
+            assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+            let receipt = &resolved.data.as_ref().unwrap()["receipt"];
+            if index == 0 || !mixed_rules {
+                assert_eq!(receipt["brier_score"]["actual_outcome"], false);
+                assert_eq!(
+                    receipt["brier_score"]["improvement"],
+                    serde_json::json!({"num":"-14","den":"25"})
+                );
+                for field in [
+                    "forecast_value_scaled",
+                    "baseline_value_scaled",
+                    "actual_value_scaled",
+                    "abs_error_forecast_scaled",
+                    "abs_error_baseline_scaled",
+                ] {
+                    assert!(receipt[field].is_null(), "Brier must not populate {field}");
+                }
+            } else {
+                assert!(receipt.get("brier_score").is_none());
+            }
+        }
+
+        // No trust argument: reopen and replay the retained commitments and outcomes.
+        let score = invoke(&[
+            "forecast",
+            "score",
+            "--lane",
+            "RL-AGG-04",
+            "--tape-dir",
+            &tape,
+            "--json",
+        ]);
+        assert_eq!(score.exit.as_u8(), 0, "{score:?}");
+        let data = score.data.as_ref().unwrap();
+        assert_eq!(data["scored_count"], 2);
+        assert!(data["sum_abs_error_forecast_scaled"].is_null());
+        assert!(data["sum_abs_error_baseline_scaled"].is_null());
+        assert!(data["net_mae_improvement_scaled"].is_null());
+        assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+        assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+        assert!(data["audited_effective_items"].is_null());
+        let cohorts = data["score_cohorts"].as_array().unwrap();
+        if mixed_rules {
+            assert_eq!(cohorts.len(), 2);
+            assert!(data["brier_score_totals"].is_null());
+            let point = cohorts
+                .iter()
+                .find(|c| c["scope"]["scoring_rule"] == "mae_exact_scaled")
+                .unwrap();
+            assert_eq!(point["net_mae_improvement_scaled"], "150");
+            assert!(point["brier_score_totals"].is_null());
+        } else {
+            assert_eq!(cohorts.len(), 1);
+            assert_eq!(
+                data["brier_score_totals"]["sum_forecast_loss"],
+                serde_json::json!({"num":"81","den":"50"})
+            );
+            assert_eq!(
+                data["brier_score_totals"]["sum_baseline_loss"],
+                serde_json::json!({"num":"1","den":"2"})
+            );
+            assert_eq!(
+                data["brier_score_totals"]["net_improvement"],
+                serde_json::json!({"num":"-28","den":"25"})
+            );
+        }
+        let brier = cohorts
+            .iter()
+            .find(|c| c["scope"]["scoring_rule"] == BRIER_EXACT_RATIO_RULE)
+            .unwrap();
+        assert!(brier["sum_abs_error_forecast_scaled"].is_null());
+        assert_eq!(
+            brier["brier_score_totals"]["mean_forecast_loss"],
+            serde_json::json!({"num":"81","den":"100"})
+        );
+        assert_eq!(
+            brier["brier_score_totals"]["mean_baseline_loss"],
+            serde_json::json!({"num":"1","den":"4"})
+        );
+        assert_eq!(
+            brier["brier_score_totals"]["mean_improvement"],
+            serde_json::json!({"num":"-14","den":"25"})
+        );
+    }
+}
+
+#[test]
+fn exact_crps_scores_survive_replay_and_keep_distinct_loss_units() {
+    // X assigns half its mass to each of 0 and 2, and y=1. Independently,
+    // E|X-y| - E|X-X'|/2 = 1 - 1/2 = 1/2. The point baseline at 2 loses 1.
+    for other_rule in [CRPS_DISCRETE_EXACT_RULE, "mae_exact_scaled", BRIER_EXACT_RATIO_RULE] {
+        let tmp = tempdir().unwrap();
+        let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+            let opportunity = rows[0].opportunity.clone();
+            rows[0] = rows[1].clone();
+            rows[0].opportunity = opportunity;
+            rows[0].scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+            rows[1].scoring_baseline.scoring_rule = other_rule.into();
+            if other_rule == BRIER_EXACT_RATIO_RULE {
+                rows[1].publisher_unit = "binary_event_indicator".into();
+            }
+        });
+        let tape = fx.tape_dir.to_string_lossy().into_owned();
+        let trust = fx.external_trust_path.to_string_lossy().into_owned();
+        let pending = invoke(&[
+            "forecast", "score", "--tape-dir", &tape,
+            "--witness-config", &trust, "--json",
+        ]);
+        assert_eq!(pending.exit.as_u8(), 0, "{pending:?}");
+        assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
+        assert!(pending.data.as_ref().unwrap()["crps_score_totals"].is_null());
+        assert!(pending.data.as_ref().unwrap()["interval_calibration"].is_null());
+
+        for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
+            let snapshot = snapshot.to_string_lossy().into_owned();
+            let resolved = invoke(&[
+                "forecast", "resolve", "--lane", "RL-AGG-04", "--tape-dir", &tape,
+                "--snapshot-file", &snapshot, "--witness-config", &trust, "--json",
+            ]);
+            assert_eq!(resolved.exit.as_u8(), 0, "{other_rule}: {resolved:?}");
+            let receipt = &resolved.data.as_ref().unwrap()["receipt"];
+            if index == 0 || other_rule == CRPS_DISCRETE_EXACT_RULE {
+                assert_eq!(
+                    receipt["crps_score"],
+                    serde_json::json!({
+                        "actual_value_scaled": "1",
+                        "forecast_loss_scaled": {"num":"1","den":"2"},
+                        "baseline_loss_scaled": {"num":"1","den":"1"},
+                        "improvement_scaled": {"num":"1","den":"2"},
+                    })
+                );
+                assert!(receipt.get("brier_score").is_none());
+                for field in [
+                    "forecast_value_scaled", "baseline_value_scaled", "actual_value_scaled",
+                    "abs_error_forecast_scaled", "abs_error_baseline_scaled",
+                ] {
+                    assert!(receipt[field].is_null(), "CRPS must not populate {field}");
+                }
+            } else {
+                assert!(receipt.get("crps_score").is_none());
+            }
+        }
+
+        // This new invocation replays retained commitments and archived outcomes.
+        let score = invoke(&["forecast", "score", "--tape-dir", &tape, "--json"]);
+        assert_eq!(score.exit.as_u8(), 0, "{other_rule}: {score:?}");
+        let data = score.data.as_ref().unwrap();
+        assert_eq!(data["lane"], "RL-AGG-04");
+        assert_eq!(data["scored_count"], 2);
+        assert_eq!(data["coverage"]["due_roster_rows"], 2);
+        assert!(data["sum_abs_error_forecast_scaled"].is_null());
+        assert!(data["brier_score_totals"].is_null());
+        assert!(data["audited_effective_items"].is_null());
+        assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+        assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+        let cohorts = data["score_cohorts"].as_array().unwrap();
+        let crps = cohorts.iter()
+            .find(|c| c["scope"]["scoring_rule"] == CRPS_DISCRETE_EXACT_RULE)
+            .unwrap();
+        assert!(crps["sum_abs_error_forecast_scaled"].is_null());
+        assert!(crps["brier_score_totals"].is_null());
+        let totals = &crps["crps_score_totals"];
+        assert_eq!(totals["mean_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
+        assert_eq!(totals["mean_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+        assert_eq!(totals["mean_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
+        let calibration = &crps["interval_calibration"];
+        let count = if other_rule == CRPS_DISCRETE_EXACT_RULE { 2u64 } else { 1 };
+        assert_eq!(calibration["schema"], "fquarry.discrete_calibration.v1");
+        assert_eq!(calibration["denominator"], count);
+        assert_eq!(calibration["unscored_registered_count"], 0);
+        assert_eq!(calibration["score_status"], "AvailableCaseDescriptiveOnly");
+        assert_eq!(calibration["quantile_rule"], "InverseCdfEqualTailed");
+        assert_eq!(calibration["coverage_rule"], "InclusiveEndpoints");
+        for (level, penalty) in calibration["levels"].as_array().unwrap().iter().zip([4, 10, 40]) {
+            assert_eq!(level["denominator"], count);
+            assert_eq!(level["forecast"]["coverage"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(level["baseline"]["coverage"], serde_json::json!({"num":"0","den":"1"}));
+            assert_eq!(level["forecast"]["sum_width_scaled"], (2 * count).to_string());
+            assert_eq!(level["baseline"]["sum_width_scaled"], "0");
+            assert_eq!(level["forecast"]["sum_interval_score_scaled"], (2 * count).to_string());
+            assert_eq!(level["baseline"]["sum_interval_score_scaled"], (penalty * count).to_string());
+            assert_eq!(level["net_interval_score_improvement_scaled"], ((penalty - 2) * count).to_string());
+        }
+        for observation in calibration["observations"].as_array().unwrap() {
+            assert_eq!(observation["actual_value_scaled"], "1");
+            assert_eq!(observation["forecast"]["pit_lower"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(observation["forecast"]["pit_upper"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(observation["baseline"]["pit_lower"], serde_json::json!({"num":"0","den":"1"}));
+            assert_eq!(observation["baseline"]["pit_upper"], serde_json::json!({"num":"0","den":"1"}));
+        }
+        if other_rule == CRPS_DISCRETE_EXACT_RULE {
+            assert_eq!(cohorts.len(), 1);
+            assert_eq!(&data["crps_score_totals"], totals);
+            assert_eq!(&data["interval_calibration"], calibration);
+            assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"2","den":"1"}));
+            assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"1"}));
+        } else {
+            assert_eq!(cohorts.len(), 2);
+            assert!(data["crps_score_totals"].is_null());
+            assert!(data["interval_calibration"].is_null());
+            assert_eq!(totals["sum_forecast_loss_scaled"], serde_json::json!({"num":"1","den":"2"}));
+            assert_eq!(totals["sum_baseline_loss_scaled"], serde_json::json!({"num":"1","den":"1"}));
+            assert_eq!(totals["net_improvement_scaled"], serde_json::json!({"num":"1","den":"2"}));
+            let other = cohorts.iter().find(|c| c["scope"]["scoring_rule"] == other_rule).unwrap();
+            assert!(other["crps_score_totals"].is_null());
+            assert!(other["interval_calibration"].is_null());
+        }
+    }
+}
+
+#[test]
+fn interval_calibration_keeps_pending_coverage_and_repeated_reads_at_the_same_head() {
+    let tmp = tempdir().unwrap();
+    let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+        let opportunity = rows[0].opportunity.clone();
+        rows[0] = rows[1].clone();
+        rows[0].opportunity = opportunity;
+        for row in rows {
+            row.scoring_baseline.scoring_rule = CRPS_DISCRETE_EXACT_RULE.into();
+        }
+    });
+    let tape = fx.tape_dir.to_string_lossy().into_owned();
+    let trust = fx.external_trust_path.to_string_lossy().into_owned();
+    let snapshot = fx.snap_p1_path.to_string_lossy().into_owned();
+    let resolved = invoke(&[
+        "forecast", "resolve", "--lane", "RL-AGG-04", "--tape-dir", &tape,
+        "--snapshot-file", &snapshot, "--witness-config", &trust, "--json",
+    ]);
+    assert_eq!(resolved.exit.as_u8(), 0, "{resolved:?}");
+    let resolved_head = &resolved.data.as_ref().unwrap()["journal_head"];
+    let args = ["forecast", "score", "--tape-dir", &tape, "--json"];
+    let first = invoke(&args);
+    assert_eq!(first.exit.as_u8(), 0, "{first:?}");
+    let data = first.data.as_ref().unwrap();
+    assert_eq!(data["registered_count"], 2);
+    assert_eq!(data["scored_count"], 1);
+    assert_eq!(data["pending_count"], 1);
+    assert_eq!(data["coverage"]["due_roster_rows"], 2);
+    assert_eq!(data["interval_calibration"]["denominator"], 1);
+    assert_eq!(data["interval_calibration"]["unscored_registered_count"], 1);
+    assert_eq!(data["interval_calibration"]["observations"].as_array().unwrap().len(), 1);
+    assert_eq!(&data["journal_head"], resolved_head);
+    assert_eq!(invoke(&args).data, first.data);
+    assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+    assert!(data["audited_effective_items"].is_null());
+}
+
+#[test]
+fn raw_dot_panel_at_information_target_stays_descriptive() {
+    let tmp = tempdir().unwrap();
+    let fx = write_bd048_cli_fixture_with_rows(tmp.path(), |rows| {
+        let template = rows[1].clone();
+        for index in 1..341 {
+            let mut row = template.clone();
+            row.opportunity = format!("opp.dot.cli.extra.{index}");
+            rows.push(row);
+        }
+    });
+    let trust: WitnessTrustConfig =
+        serde_json::from_slice(&fs::read(&fx.external_trust_path).unwrap()).unwrap();
+    let tape = read_bd048_tape_dir(&fx.tape_dir, &trust, false, None).unwrap();
+    let cut = EvidenceCutId::new("cut.bd020.day1-import").unwrap();
+    let mut store = ForecastTapeStore::import_or_verify(
+        ForecastTapeStore::store_dir_for_tape(&fx.tape_dir),
+        &tape,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    let snapshot: MirrorSnapshotOutcome =
+        serde_json::from_slice(&fs::read(&fx.snap_rl04_path).unwrap()).unwrap();
+    let artifact = fs::read(
+        fx.snap_rl04_path
+            .parent()
+            .unwrap()
+            .join(format!("{}.json", snapshot.artifact_digest.as_str())),
+    )
+    .unwrap();
+    let opportunities: Vec<_> = store
+        .state()
+        .registrations
+        .values()
+        .filter(|registration| registration.lane == "RL-AGG-04")
+        .map(|registration| registration.opportunity.clone())
+        .collect();
+    assert_eq!(opportunities.len(), 341);
+    for opportunity in opportunities {
+        let mut outcome = snapshot.clone();
+        outcome.cell = format!("{opportunity}:2026-12");
+        outcome.opportunity = opportunity;
+        store
+            .resolve_against_snapshot(&outcome, &artifact, &trust, false)
+            .unwrap();
+    }
+    let tape_dir = fx.tape_dir.to_string_lossy().into_owned();
+    let trust_path = fx.external_trust_path.to_string_lossy().into_owned();
+    let result = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-04",
+        "--tape-dir",
+        &tape_dir,
+        "--witness-config",
+        &trust_path,
+        "--json",
+    ]);
+    assert_eq!(result.exit.as_u8(), 0, "{result:?}");
+    let data = result.data.as_ref().unwrap();
+    assert_eq!(data["raw_scored_items"], 341);
+    assert_eq!(data["witness_verified"], true);
+    assert_eq!(data["dot_monitor"]["audited_effective_items"], 0);
+    assert_eq!(data["dot_monitor"]["skill_claim_status"], "Pending");
+    assert!(data["audited_effective_items"].is_null());
+    let promotion = invoke(&[
+        "forecast",
+        "score",
+        "--lane",
+        "RL-AGG-04",
+        "--tape-dir",
+        &tape_dir,
+        "--witness-config",
+        &trust_path,
+        "--require-promoted",
+        "--json",
+    ]);
+    assert_eq!(promotion.exit.as_u8(), 4, "{promotion:?}");
+    assert_eq!(promotion.refusal.as_ref().unwrap().code, "FQUARRY-REF-223");
 }

@@ -33,6 +33,19 @@ The receipt exposes that digest, the resource configuration digest, full world, 
 instant, modeled mandate and modeled principal. Requests cannot submit openings, grants,
 current hold state, authority ceilings or arbitrary authority snapshots.
 
+Provisioning also derives an optional synthetic `next_request` from the actual resource definitions,
+world, digest and evaluation instant. Every axis is explicit, including zero-capacity axes. The
+documented stock, loading-minute and headroom quanta propose at most 60/45/8; other definitions
+propose at most one quantum. Each proposal is bounded by both its supplied opening and authority
+ceiling. This is a resource example, not a feasible dispatch recommendation or a measured quantity.
+The runtime does not alter submitted requests to make them fit.
+
+If every axis lacks positive capacity, the mandate is revoked, or the existing obligation evaluator
+withholds admission, `next_request` is absent with `next_request_unavailable_reason`. Initialization
+still succeeds without a business effect. The CLI renders these two fields alongside the serialized
+provisioning receipt, whose schema and fields remain unchanged. The proposal receives all ordinary
+admission and retry checks when the user submits it.
+
 **Trust boundary:** this is an isolated, owner-provisioned synthetic simulation. The owner must
 keep the root and its ancestors under trusted OS custody. Hashes bind content and detect
 mismatch; they do not authenticate a human, a tenant, a real permit, an external source or
@@ -93,6 +106,12 @@ A cancelled retry first resolves its original request under current receipt auth
 result wins over cancellation, changed bytes remain a conflict, and a clean abort requires verified
 absence. An unresolved publication stays unknown instead of being reported as cancelled.
 
+`execute_and_deliver_with_control` preserves that same host budget across the response boundary.
+The CLI's `--withhold-ack` path uses the selected `--timeout-ms`; it cannot replace a zero deadline
+with the default budget. Proven pre-publication failure invokes no delivery callback. A recorded
+retry remains deliverable after its deadline, and a failed delivery still returns 310/9 without
+another resource debit.
+
 Deadlines are cooperative. Synchronous filesystem reads, syncs or lock acquisition cannot be
 preempted by this candidate; a blocked OS operation may outlive the timeout. No host deadline
 advances modeled time or moves observations to an earlier evidence cut.
@@ -139,6 +158,37 @@ marker and withhold ordinary reads while the selected result is known. Failure t
 barriers preserves an unknown outcome; response construction failure after successful recovery
 also returns 310/9. No host deadline changes the modeled instant or evidence cut.
 
+## Cell overview (BD-024.03 / BD-010)
+
+`intake::overview(root)` discovers the current scoped state without requiring a previously known
+occurrence. It checks the owner-provisioned scenario's current `ReadReceipt` authority before opening
+cell controls, rechecks it under the reader lock, and checks it again before returning a projection.
+A private read subject satisfies the existing receipt-query type; it creates no occurrence and is
+never represented as a recorded receipt. Revoked or unavailable receipt scope returns opaque 307/7
+before any head, pending marker, resource count or receipt identity is disclosed.
+
+For a complete verified prefix, the overview returns the actual committed head, exact physical,
+reserved and free balances, and the current mandate's ceiling, consumed exposure and remaining
+exposure on each configured unit/quantum. Fulfilment retains the originating commitment's exposure;
+releasing unused quantities credits only that remainder. It discovers distinct admitted effects,
+counts every recorded occurrence including aliases and refusals, and lists outstanding reservations
+under their original receipt identities. The list is bounded to 32 rows with explicit full and omitted
+counts, in stable effect-key order. Completed effects stay in the admitted-effect count but are absent
+from the outstanding list. If none remain, the latest recorded occurrence is the next receipt to inspect.
+
+Modeled obligation hold and issue projections use the existing obligation evaluator at the scenario's
+fixed cut and time. A hold withholds new admission while existing receipts remain readable. These
+owner-provisioned premises are synthetic and do not establish real permits, current external data or
+independent verification.
+
+A pending publication or fence recovery returns `RecoveryRequired` with no claimed head, balances or
+counts. A bounded regular-file read may identify the original pending occurrence; it is explicitly
+`ControlMarkerRequiresRecoveryValidation`, not proof of a committed effect. If that identity is absent
+or malformed, no replacement is invented. The receiving recovery route still validates the marker and
+selected journal. Overview never creates files, claims a writer, appends, resyncs, repairs or recovers.
+The focused `cell_overview_*` controls cover live reservation/alias/fulfilment/release arithmetic,
+held and revoked scope, both pending publication endpoints, and bounded discovery without denominator loss.
+
 ## Refusals
 
 | Code | Exit | Boundary |
@@ -180,6 +230,28 @@ old, refused and alias receipts to retain their original disposition alongside c
 
 ## Subprocess supervision, worker budgets, and LabRuntime protocol (BD-011 / INT-AS-001)
 
+`quarantine::run_quarantine_worker` connects the registered `data.quarantine` route to
+the isolated ingest executable using the same `WorkerRegion` and owned runtime. It
+permits only the selected input path, clears ambient environment, limits stdout to
+16 KiB and stderr to 4 KiB, and enforces the caller's 0..30000 ms deadline with a 150 ms
+kill grace. CPU and file-size limits derive from its fixed logical budget. These are
+process limits; the witness continues to disclose the existing advisory filesystem
+confinement posture rather than claiming a kernel filesystem sandbox.
+
+After verified process-group reaping, both a zero exit and a normal nonzero domain
+refusal can supply a complete `fquarry.quarantine-worker.v1` reply. The observed exit
+must match the typed reply and the request's input, registry, source, dialect and PII
+identities must match. Cancellation, signals, deadline or output-budget interruptions
+return REF-532/5 without accepting a partial report. A missing optional worker returns
+REF-531/4. This read-only bridge creates no ledger mutation or source admission receipt.
+
+An optional explicit workbook selection is encoded as bounded canonical JSON in one
+`--workbook-table-json` scalar argument, without granting another file path. The complete
+selection participates in dispatch/reply identity, alongside input and registry digests.
+The returned workbook witness and selected row count are checked by the leaf wire decoder
+only after process reaping. Sheet parsing, number interpretation and privacy checks remain
+inside ingest; main gains no XML, workbook or ingest dependency.
+
 `supervise` owns bounded OS worker execution using only the pinned `asupersync::process::Command`:
 - `WorkerBudget` binds host deadline, kill grace, bounded stdout/stderr ceilings, environment key allowlist,
   permitted file paths, optional-worker flag, and pure logical `ComputeBudget` from the verb row (§34.4, §35.4).
@@ -217,3 +289,22 @@ old, refused and alias receipts to retain their original disposition alongside c
 Independent native verification receipts on both targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`)
 from a separate verifier principal remain Pending until BD-013 / BD-068 issues them (`PassSelfVerified` only).
 No output grants real-world execution, legal, reserve, geotechnical or source-qualification authority.
+
+## Stored ledger reads from a synthetic scenario
+
+DESIGN (BD-024.02 / BD-009): `intake::read_ledger` resolves active, genesis, committed-head
+and original-occurrence selectors in an existing owner-provisioned synthetic cell. A transport
+alias selects its original durable receipt and prefix. Current receipt authority is required
+before opening the cell, while selecting the cut under its shared lock, and before returning.
+Revoked scope yields the same opaque denial for present and absent receipts; historical
+selection does not revive old read rights. A modeled obligation hold does not erase an
+already recorded effect.
+
+The installed scenario supplies the exact resource configuration. Replaying the selected
+authorized-reservation prefix checks the original admission arithmetic and configuration
+digest, rejecting a substituted opening. It does not reauthorize old effects against today's
+resources. Unknown heads and absent receipts refuse rather than selecting another cut.
+Pending recovery returns REF-238/4 with no invented transaction or head; the read never
+initializes, claims a writer, appends or repairs. The returned snapshot preserves its historical
+or current-purpose evidence. External source freshness, complete opportunity coverage and
+independent admission are not established by this local synthetic read.

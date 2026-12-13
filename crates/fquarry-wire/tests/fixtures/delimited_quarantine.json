@@ -1,0 +1,100 @@
+{
+  "synthetic": true,
+  "description": "Shared parser and quarantine known answers; not captured source data or source qualification evidence.",
+  "cases": [
+    {
+      "id": "multiline_phantom_row",
+      "source_id": "pa.dep_im",
+      "dialect_id": "pa_dep_im_xlsx_v1",
+      "text": "PERMIT_ID,TONS,NOTES\nP1,25,\"first\nP2,900,second\"\n",
+      "accepted_tons_sum": "25",
+      "report": {
+        "source_id": "pa.dep_im",
+        "dialect_id": "pa_dep_im_xlsx_v1",
+        "rows_in": 1,
+        "rows_accepted": 1,
+        "rows_quarantined": 0,
+        "rows_excluded": 0,
+        "rows_dropped": 0,
+        "structural_subtotals_tagged": 0,
+        "duplicate_candidates_flagged": 0,
+        "pii_tokens_detected": 0
+      }
+    },
+    {
+      "id": "bom_crlf_quotes_blank_and_trailing_empty",
+      "source_id": "pa.dep_im",
+      "dialect_id": "pa_dep_im_xlsx_v1",
+      "text": "\ufeffPERMIT_ID,TONS,NOTES,OPTIONAL\r\nP1,25,\"quote \"\"and, delimiter\"\"\",\r\n\r\nP2,7,plain,\r\n",
+      "accepted_tons_sum": "32",
+      "report": {
+        "source_id": "pa.dep_im",
+        "dialect_id": "pa_dep_im_xlsx_v1",
+        "rows_in": 3,
+        "rows_accepted": 2,
+        "rows_quarantined": 1,
+        "rows_excluded": 0,
+        "rows_dropped": 0,
+        "structural_subtotals_tagged": 0,
+        "duplicate_candidates_flagged": 0,
+        "pii_tokens_detected": 0
+      }
+    },
+    {
+      "id": "msha_pipe_multiline",
+      "source_id": "msha.mines",
+      "dialect_id": "msha_pipe_zip_v1",
+      "text": "MINE_ID|HOURS|CURRENT_MINE_NAME\r\n4100001|12|\"North\r\nPlant\"\r\n",
+      "accepted_tons_sum": "0",
+      "report": {
+        "source_id": "msha.mines",
+        "dialect_id": "msha_pipe_zip_v1",
+        "rows_in": 1,
+        "rows_accepted": 1,
+        "rows_quarantined": 0,
+        "rows_excluded": 0,
+        "rows_dropped": 0,
+        "structural_subtotals_tagged": 0,
+        "duplicate_candidates_flagged": 0,
+        "pii_tokens_detected": 0
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "id": "unterminated_quote",
+      "text": "PERMIT_ID,TONS,NOTES\nP1,25,\"sensitive-token\n",
+      "reason": "unterminated_quoted_field"
+    },
+    {
+      "id": "quote_in_unquoted_field",
+      "text": "PERMIT_ID,TONS,NOTES\nP1,25,sensitive\"token\n",
+      "reason": "quote_in_unquoted_field"
+    },
+    {
+      "id": "text_after_closing_quote",
+      "text": "PERMIT_ID,TONS,NOTES\nP1,25,\"sensitive\"token\n",
+      "reason": "characters_after_closing_quote"
+    },
+    {
+      "id": "duplicate_header",
+      "text": "PERMIT_ID,TONS,TONS\nP1,25,900\n",
+      "reason": "duplicate_delimited_header"
+    },
+    {
+      "id": "trim_and_case_header_collision",
+      "text": "PERMIT_ID,TONS, tons \nP1,25,900\n",
+      "reason": "duplicate_delimited_header"
+    },
+    {
+      "id": "empty_header",
+      "text": "PERMIT_ID,\" \",NOTES\nP1,25,sensitive-token\n",
+      "reason": "empty_delimited_header"
+    }
+  ],
+  "pii": {
+    "clean_malformed": "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n101,\"safe\nname\",extra,missing\n",
+    "clean_raw_record": "101,\"safe\nname\",extra,missing",
+    "leak": "DOT_NUMBER,LEGAL_NAME,TELEPHONE\n100,Safe,5558675309\n101,\"opaque 555-\n867-5309\",extra,missing\n"
+  }
+}

@@ -8,6 +8,7 @@
 pub mod fa_bridge;
 pub mod intake;
 pub mod lab_harness;
+pub mod quarantine;
 mod scenario;
 pub mod supervise;
 

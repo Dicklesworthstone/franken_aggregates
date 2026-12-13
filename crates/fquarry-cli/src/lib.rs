@@ -9,6 +9,7 @@ pub mod envelope;
 pub mod forecast_commands;
 pub mod parser;
 pub mod queries;
+mod quarantine_worker;
 pub mod registry;
 pub mod remedy;
 pub mod rider_status;
@@ -169,6 +170,19 @@ fn unavailable() -> QueryError {
     }
 }
 
+pub(crate) fn orientation_data(registry: &Registry) -> Value {
+    json!({
+        "schema":"fquarry.orientation.v1", "milestone":registry.milestone(),
+        "registry":registry.digest(), "verbs":registry.verbs(),
+        "build_binding":"SourceAndCompilerFingerprint", "target":env!("FQUARRY_BUILD_TARGET"),
+        "gate_status":"Pending", "source_authentication":"Unavailable",
+        "committed_head":null, "observation_freshness":"Unknown",
+        "pending_effects":null, "active_mandate":null,
+        "missing_registry_rows":registry.missing_bindings(),
+        "read_contracts":"fquarry robot-docs schemas",
+    })
+}
+
 fn execute(
     registry: &Registry,
     command: &ParsedCommand,
@@ -183,17 +197,7 @@ fn execute(
     }
     match command.path.as_str() {
         "triage" | "doctor" | "capabilities" => {
-            let verbs = registry.verbs();
-            let mut result = metadata(json!({
-                "schema":"fquarry.orientation.v1", "milestone":registry.milestone(),
-                "registry":registry.digest(), "verbs":verbs,
-                "build_binding":"SourceAndCompilerFingerprint", "target":env!("FQUARRY_BUILD_TARGET"),
-                "gate_status":"Pending", "source_authentication":"Unavailable",
-                "committed_head":null, "observation_freshness":"Unknown",
-                "pending_effects":null, "active_mandate":null,
-                "missing_registry_rows":registry.missing_bindings(),
-                "read_contracts":"fquarry robot-docs schemas",
-            }));
+            let mut result = metadata(orientation_data(registry));
             if command.path == "doctor" {
                 result.warnings.push(DegradeReason {
                     code:"FQUARRY-REF-309".into(),
@@ -276,6 +280,36 @@ fn execute(
                 "fquarry.claim-query.v1","fquarry.ledger-query.v1","fquarry.intake.v1"],
             "unit_example":catalog::unit_example(),
             "synthetic_intake":runtime_commands::input_contracts(),
+            "claim_decision":{
+                "optional_field":"decision",
+                "fields":["root","expected_root","requirements","sources","threshold"],
+                "requirements":["scope","material_bindings","variants","probability_law","evidence","zero_sensitivity_proofs"],
+                "view":["claim","explain","--show-flip"],
+                "scope":"caller-supplied synthetic Sim, explicit finite joint worlds",
+            },
+            "data_quarantine":{
+                "container_worker":"--worker-bin /absolute/path/to/fquarry-ingest (separate ingest build)",
+                "worker_protocol":"fquarry.quarantine-worker.v1",
+                "max_worker_input_bytes":fquarry_wire::corpus::quarantine_worker::MAX_WORKER_INPUT_BYTES,
+                "max_timeout_ms":30000,
+                "input":"regular local --file; source and dialect registered together",
+                "workbook_table":"--workbook-table FILE selects an explicit XLSX or BIFF8 sheet, header row, data row range and columns",
+                "workbook_selection_fields":["sheet","header_row","first_data_row","last_data_row","columns"],
+                "workbook_column_fields":["column","expected_header","output_header"],
+                "workbook_scope":"verified coordinates and headers; caller-selected range; no guessed years, formula evaluation or independent admission",
+                "assurance":"caller-supplied local bytes; no independent source or worker admission",
+            },
+            "stored_ledger":{
+                "cell":"--cell /absolute/path/to/owner-provisioned-synthetic-cell",
+                "selectors":["--head active","--head genesis","--head DIGEST","--receipt ORIGINAL_OCCURRENCE_OR_ALIAS"],
+                "default":"active committed head; replay and named cuts are historical unless --require-current is requested",
+                "configuration":"loaded from the installed scenario and checked by replay; no caller-supplied opening required",
+                "authority":"current receipt access required for all cuts, including historical ones",
+                "effects":"read only; no publication, writer claim, initialization or recovery",
+                "export":"ledger replay --cell DIR --export-binding FILE emits replay_bundle and original resource_configuration at the selected cut",
+                "export_binding_fields":["build","interpretation","class","target","synthetic"],
+                "export_binding_assurance":"caller-supplied metadata; verifier expectations, trust and witness are independently provisioned",
+            },
             "exact_numbers":"canonical decimal strings; ratios use reduced num/den strings",
             "unavailable_cut":{"cut_id":null,"committed_head":null,"valid_at":null,
                 "known_at":null,"freshness_lag_ms":null,"completeness":"Unavailable"},
@@ -310,12 +344,61 @@ fn execute(
             &local_input(command, provenance)?,
             command.flags.contains("show-flip"),
         ),
-        path if path.starts_with("ledger ") => queries::query_ledger(
-            path,
-            &local_input(command, provenance)?,
-            command.flags.contains("require-current"),
-            command.flags.contains("historical"),
-        ),
+        path if path.starts_with("ledger ") && command.options.contains_key("cell") => {
+            use fquarry_runtime::intake::LedgerReadSelector;
+            let invalid = |message: &str| QueryError {
+                code: "FQUARRY-REF-492", exit: 2, message: message.into(),
+            };
+            if command.options.contains_key("input")
+                || (command.options.contains_key("head") && command.options.contains_key("receipt"))
+            {
+                return Err(invalid("a stored ledger read requires one selector and no --input"));
+            }
+            let selector = if let Some(receipt) = command.options.get("receipt") {
+                LedgerReadSelector::Receipt(
+                    fquarry_core::ids::OccurrenceId::new(receipt)
+                        .map_err(|_| invalid("--receipt must be a valid original occurrence or retry alias"))?,
+                )
+            } else {
+                match command.options.get("head").map(String::as_str) {
+                    None | Some("active") => LedgerReadSelector::Active,
+                    Some("genesis") => LedgerReadSelector::Genesis,
+                    Some(digest) => LedgerReadSelector::Head(
+                        fquarry_wire::WireDigest::parse_hex(digest)
+                            .map_err(|_| invalid("--head must be active, genesis or a canonical digest"))?,
+                    ),
+                }
+            };
+            *provenance = Some((WorldRef::Sim, true));
+            let export = command.options.get("export-binding").map(|path| {
+                let bytes = read_local_bytes(path)?;
+                let (binding, _): (fquarry_ledger::witness::ReplayBinding, _) =
+                    fquarry_wire::canonical::from_strict_json(&bytes, queries::QUERY_BUDGET)?;
+                Ok::<_, QueryError>(binding)
+            }).transpose()?;
+            queries::query_stored_ledger(
+                path,
+                std::path::Path::new(command.options.get("cell").expect("cell option checked")),
+                &selector,
+                command.flags.contains("require-current"),
+                command.flags.contains("historical"),
+                export.as_ref(),
+            )
+        }
+        path if path.starts_with("ledger ") => {
+            if command.options.contains_key("export-binding") {
+                return Err(QueryError {
+                    code: "FQUARRY-REF-492", exit: 2,
+                    message: "--export-binding requires --cell; local queries carry their export binding in --input".into(),
+                });
+            }
+            queries::query_ledger(
+                path,
+                &local_input(command, provenance)?,
+                command.flags.contains("require-current"),
+                command.flags.contains("historical"),
+            )
+        }
         _ => Err(unavailable()),
     }
 }
@@ -345,7 +428,15 @@ pub fn run(args: &[String]) -> Envelope<Value> {
         }
     };
     let mut provenance = None;
-    let executed = if matches!(command.path.as_str(), "intake" | "action status")
+    let executed = if matches!(command.path.as_str(), "triage" | "doctor" | "capabilities" | "next")
+        && command.options.contains_key("cell")
+        && !command.flags.contains("help")
+    {
+        match runtime_commands::orientation(&registry, &command, &mut provenance) {
+            Ok(envelope) => return checked_next_actions(&registry, envelope),
+            Err(error) => Err(error),
+        }
+    } else if matches!(command.path.as_str(), "intake" | "action status")
         && !command.flags.contains("help")
     {
         match runtime_commands::execute(&command, &mut provenance) {
