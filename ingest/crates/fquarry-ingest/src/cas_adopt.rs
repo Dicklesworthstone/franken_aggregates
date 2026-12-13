@@ -123,7 +123,10 @@ impl AdoptedCasStore {
                 8,
                 "G-DATA-MIRROR",
                 "missing_admitted_snapshot",
-                format!("mirror receipt for `{}` lacks admitted snapshot", receipt.source_id),
+                format!(
+                    "mirror receipt for `{}` lacks admitted snapshot",
+                    receipt.source_id
+                ),
                 format!("fquarry data verify --corpus {}", receipt.source_id),
             ));
         };
@@ -138,7 +141,10 @@ impl AdoptedCasStore {
                     8,
                     "G-DATA-MIRROR",
                     "mirror_payload_read_failed",
-                    format!("mirror CAS readback failed for `{}`: {e}", receipt.source_id),
+                    format!(
+                        "mirror CAS readback failed for `{}`: {e}",
+                        receipt.source_id
+                    ),
                     format!("fquarry data verify --corpus {}", receipt.source_id),
                 )
             })?;
@@ -151,7 +157,10 @@ impl AdoptedCasStore {
                     8,
                     "G-DATA-MIRROR",
                     "mirror_terms_read_failed",
-                    format!("mirror terms CAS readback failed for `{}`: {e}", receipt.source_id),
+                    format!(
+                        "mirror terms CAS readback failed for `{}`: {e}",
+                        receipt.source_id
+                    ),
                     format!("fquarry data verify --corpus {}", receipt.source_id),
                 )
             })?;
@@ -373,8 +382,8 @@ impl AdoptedCasStore {
                 format!("fquarry data verify --corpus {source_id}"),
             )
         })?;
-        let (rec, _): (AdoptedBlobRecord, _) =
-            from_strict_json(&bytes, CORPUS_WIRE_BUDGET).map_err(|e| {
+        let (rec, _): (AdoptedBlobRecord, _) = from_strict_json(&bytes, CORPUS_WIRE_BUDGET)
+            .map_err(|e| {
                 IngestError::new(
                     FQUARRY_REF_267,
                     8,

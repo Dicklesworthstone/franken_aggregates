@@ -682,6 +682,16 @@ impl JournalStore {
         fault: Option<&BoundaryFaultHook>,
     ) -> Result<PreparedAppend, JournalError> {
         let mut verified = self.verify(context, base)?;
+        // The writer epoch is checked before any retry is answered: an epoch of 0, or one
+        // below the newest frame's, is inconsistent history even when the request repeats.
+        if epoch == 0
+            || verified
+                .entries
+                .last()
+                .is_some_and(|entry| u128::from(epoch) < entry.frame.epoch.value())
+        {
+            return Err(CasError::ContextMismatch("journal writer epoch").into());
+        }
         let (kind, original) = match verified.index.preflight(request)? {
             EffectPreflight::ExactRetry(result) => {
                 let tip = base.cloned().ok_or(CasError::Integrity(
@@ -700,13 +710,11 @@ impl JournalStore {
         if verified.entries.len() >= self.limits.max_frames {
             return Err(CasError::BudgetExceeded("journal frame budget exhausted").into());
         }
-        if epoch == 0
-            || verified
-                .entries
-                .last()
-                .is_some_and(|entry| u128::from(epoch) < entry.frame.epoch.value())
-        {
-            return Err(CasError::ContextMismatch("journal writer epoch").into());
+        // A missing or self predecessor is a predecessor refusal for a new request. Check it
+        // before the frame is encoded: frame validation treats the same shape as corruption,
+        // which is right only for a stored frame.
+        if original.is_none() && disposition.has_effect() {
+            verified.index.check_predecessor(request.identity())?;
         }
         // Recheck requests constructed under a more generous caller budget.
         let bounded_request = EffectRequest::new(

@@ -1,0 +1,1 @@
+{"body":"04a8f4e15bef19d827b31b4fd4dd812a74b7c8fb50e6d00c7d559bea2da42aab","body_encoding":"canonical_json","bytes":"3765","cut":"cut.m0.gate_geo_04.v1","parent":{"kind":"genesis"},"producer":"fquarry-oracles::geo_m0_compiler@0.1.0","purpose":"stockpile_survey.volume_only.v1","schema":"fquarry.exchange.v1","source_access":"synthetic.m0.bounded"}

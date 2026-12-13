@@ -325,7 +325,7 @@ impl EffectIndex {
         Ok(())
     }
 
-    fn check_predecessor(&self, identity: &EffectIdentity) -> Result<(), EffectError> {
+    pub(crate) fn check_predecessor(&self, identity: &EffectIdentity) -> Result<(), EffectError> {
         if identity.phase == EffectPhase::Corrected && identity.predecessor.is_none() {
             return Err(EffectError::Predecessor(
                 "correction requires a predecessor",

@@ -1,142 +1,266 @@
 #!/usr/bin/env bash
-# BD-004 — GATE-CORE-01 standalone JSONL smoke runner (fquarry-core::{units,time,ids,kernelctl}).
+# BD-004 GATE-CORE-01 standalone logged e2e smoke script (ADR-VERIFY-05, plan §40.3, §47).
 #
-# Per BD-004 AC: writes a preregistered standalone JSONL smoke log with the §40.3 fields
-# (without linking the BD-017 library because BD-004 precedes BD-013/BD-017).
-# Producer self-check only (PassSelfVerified). Never mints GateVerdict::Pass.
-set -euo pipefail
+# Writes one JSONL record per step with its own standalone writer (BD-004 precedes the BD-017
+# library and the BD-013 verifier). Every step EXECUTES a command and records what it observed:
+# the exit code, the refusal code the command printed, a BLAKE3 digest of its stdout, and on
+# steps 6-10 the EvidenceCutIds the implementation selected. Nothing in a record is copied from
+# this script's own arguments except the expectations, which sit in `detail.expected_*`.
+#
+# Steps (preregistered order; expectations from crates/fquarry-core/tests/fixtures/gate_core_01.json,
+# written by hand before the implementation runs, ADR-VERIFY-04):
+#    1 moisture                 25 st at 4 % wet-basis water = 24 st dry + 1 st water, exit 0
+#    2 metric                   24 st = 136077711/6250000 t exactly, exit 0
+#    3 asp                      C111: ASP $17 -> $22/st, matched change -$1/st, contribution -$280000, exit 0
+#    4 moisture-missing-basis   FQUARRY-REF-102, exit 3
+#    5 asp-missing-basis        FQUARRY-REF-102, exit 3
+#    6 cut-dst-first            fall-back first fold maps to the hand-derived UTC instant, exit 0
+#    7 cut-dst-second           second fold, exit 0
+#    8 cut-late-recovery        prospective excluded, retrospective included, exit 0
+#    9 cut-superseded-approval  predecessor stays queryable at valid time 49, exit 0
+#   10 cut-replay               steps 6-9 rerun; every selected cut id must equal the first replay
+#   11 property-suite           `cargo test --locked -p fquarry-core --lib --test units --test asp_cohort`
+#
+# Record fields (§40.3): run_id, seq, step, world, command, argv_digest (BLAKE3 of the compact JSON
+# argv array), exit_code, refusal_code, duration_ms, output_digests, plus detail.inputs_digest
+# (BLAKE3 of the fixture), detail.expected_digest (BLAKE3 of the step's compact sorted-key fixture
+# section), detail.selected_cut_ids, detail.expected_exit/expected_refusal and detail.passed.
+#
+# Run at an exact commit (the example must be built first; the property suite needs cargo):
+#   rch exec --clean-overlay --base <sha> --no-overlay -- env CARGO_TARGET_DIR=<dir> \
+#     cargo run -p xtask -- e2e-log script --package fquarry-core --example gate_core_01_case -- tests/e2e/bd-004.sh
+# The log (steps.jsonl) and summary.json are kept under $BD004_OUT_DIR (default under $TMPDIR).
+# Exit 0 only when all 11 steps pass; 8 otherwise; 5 when the example binary is missing.
+# A producer run earns PassSelfVerified at most; BD-068 checks the log at M0 receipt collection.
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$ROOT_DIR"
+set -uo pipefail
 
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fquarry-bd004.XXXXXX")"
-trap 'rm -rf "$RUN_DIR"' EXIT
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO_ROOT" || exit 5
 
-LOG_FILE="$RUN_DIR/bd-004.smoke.jsonl"
-RUN_ID="run-bd-004-m0-smoke-v1"
-UTIL="$RUN_DIR/util.py"
+FIXTURE="crates/fquarry-core/tests/fixtures/gate_core_01.json"
+TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
+CASE_BIN="${BD004_CASE_BIN:-$TARGET_DIR/debug/examples/gate_core_01_case}"
+CARGO_CMD="${CARGO:-cargo}"
+RUN_ID="${BD004_RUN_ID:-bd-004-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+OUT_DIR="${BD004_OUT_DIR:-${TMPDIR:-/tmp}/fquarry_bd004_e2e_$$}"
+LOG="$OUT_DIR/steps.jsonl"
+SUMMARY="$OUT_DIR/summary.json"
 
-cat > "$UTIL" <<'PY'
-import hashlib, json, pathlib, sys, time
+if [[ ! -x "$CASE_BIN" ]]; then
+  echo "bd-004.sh: missing executable $CASE_BIN (build it: cargo build -p fquarry-core --example gate_core_01_case)" >&2
+  exit 5
+fi
+mkdir -p "$OUT_DIR" || exit 5
+: >"$LOG"
 
-cmd = sys.argv[1]
-if cmd == "now_ms":
-    print(int(time.monotonic() * 1000))
-elif cmd == "sha256":
-    h = hashlib.sha256()
-    for p in sys.argv[2:]:
-        h.update(pathlib.Path(p).read_bytes())
-    print(h.hexdigest())
-elif cmd == "append":
-    log_path = pathlib.Path(sys.argv[2])
-    payload = json.loads(sys.argv[3])
-    prev = "0" * 64
-    seq = 1
-    if log_path.exists():
-        lines = [ln for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        if lines:
-            prev = hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
-            seq = len(lines) + 1
-    argv_digest = hashlib.sha256(payload["command"].encode("utf-8")).hexdigest()
-    rec = {
-        "schema": "fquarry.e2e_step.v1",
-        "run_id": payload["run_id"],
-        "seq": seq,
-        "prev_record_sha256": prev,
-        "step": payload["step"],
-        "world": payload["world"],
-        "command": payload["command"],
-        "argv_digest": argv_digest,
-        "exit_code": payload["exit_code"],
-        "refusal_code": payload["refusal_code"],
-        "duration_ms": payload["duration_ms"],
-        "output_digests": [payload["output_digest"]],
-        "inputs_digest": payload["inputs_digest"],
-        "expected_value_digest": payload["expected_value_digest"],
-        "selected_cut_ids": payload.get("selected_cut_ids", []),
-    }
-    line = json.dumps(rec, sort_keys=True, separators=(",", ":"))
-    with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
-elif cmd == "verify":
-    log_path = pathlib.Path(sys.argv[2])
-    expected_steps = sys.argv[3:]
-    lines = [ln for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    assert len(lines) == len(expected_steps), f"expected {len(expected_steps)} steps, got {len(lines)}"
-    prev = "0" * 64
-    for i, (ln, exp) in enumerate(zip(lines, expected_steps), start=1):
-        rec = json.loads(ln)
-        assert rec["seq"] == i
-        assert rec["prev_record_sha256"] == prev
-        assert rec["step"] == exp
-        prev = hashlib.sha256(ln.encode("utf-8")).hexdigest()
-    print(f"verified {len(lines)} chained smoke records")
+if command -v b3sum >/dev/null 2>&1; then
+  B3SUM=(b3sum)
+else
+  B3SUM=(python3 -I "$REPO_ROOT/tests/e2e/lib/b3sum.py")
+fi
+b3_file() { "${B3SUM[@]}" --no-names "$1"; }
+now_ms() { python3 -I -c 'import time; print(time.time_ns() // 1_000_000)'; }
+
+INPUTS_DIGEST="$(b3_file "$FIXTURE")"
+SEQ=0
+FAILED_STEPS=()
+
+# append_record STEP COMMAND ARGV_JSON EXIT DURATION_MS STDOUT_FILE EXPECT_EXIT EXPECT_REFUSAL
+#               SECTION EXTRA_PASS(true|false) CUT_IDS_JSON|""
+append_record() {
+  local section_digest
+  section_digest="$(python3 -I -c '
+import json, sys
+fx = json.load(open(sys.argv[1]))
+node = fx
+for part in sys.argv[2].split("."):
+    node = node.get(part, {}) if part else node
+sys.stdout.write(json.dumps(node, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+' "$FIXTURE" "$9" | "${B3SUM[@]}" --no-names)"
+  local out_digest
+  out_digest="$(b3_file "$6")"
+  local argv_digest
+  argv_digest="$(printf '%s' "$3" | "${B3SUM[@]}" --no-names)"
+  python3 -I - "$LOG" "$RUN_ID" "$1" "$2" "$3" "$argv_digest" "$4" "$5" "$6" "$out_digest" \
+    "$7" "$8" "$INPUTS_DIGEST" "$section_digest" "${10}" "${11}" <<'PY'
+import json, sys
+(log, run_id, step, command, argv_json, argv_digest, exit_s, dur_s, out_path, out_digest,
+ expect_exit, expect_refusal, inputs_digest, expected_digest, extra_pass, cut_ids_json) = sys.argv[1:]
+# seq comes from the log itself (this helper runs in a subshell, so no shell counter survives).
+seq = sum(1 for line in open(log, encoding="utf-8") if line.strip()) + 1
+exit_code = int(exit_s)
+stdout = open(out_path, encoding="utf-8", errors="replace").read().strip().splitlines()
+payload = {}
+if stdout:
+    try:
+        payload = json.loads(stdout[-1])
+    except json.JSONDecodeError:
+        payload = {}
+refusal = payload.get("refusal") if isinstance(payload, dict) else None
+if cut_ids_json:
+    # A replay step passes its ids explicitly; its stdout holds several cases, so no single
+    # `observed` block describes it (each replayed case is checked by its own exit code).
+    cut_ids = json.loads(cut_ids_json)
+    payload = {}
+else:
+    cut_ids = payload.get("selected_cut_ids", []) if isinstance(payload, dict) else []
+expected_refusal = expect_refusal or None
+passed = (
+    exit_code == int(expect_exit)
+    and refusal == expected_refusal
+    and extra_pass == "true"
+    and (expected_refusal is not None or payload.get("matches_fixture", True) is True)
+)
+record = {
+    "run_id": run_id,
+    "seq": seq,
+    "step": step,
+    "world": "Sim",
+    "command": command,
+    "argv_digest": argv_digest,
+    "exit_code": exit_code,
+    "refusal_code": refusal,
+    "duration_ms": max(int(dur_s), 0),
+    "output_digests": {"stdout": out_digest},
+    "detail": {
+        "inputs_digest": inputs_digest,
+        "expected_digest": expected_digest,
+        "expected_exit": int(expect_exit),
+        "expected_refusal": expected_refusal,
+        "selected_cut_ids": cut_ids,
+        "observed": payload.get("observed") if isinstance(payload, dict) else None,
+        "mismatches": payload.get("mismatches") if isinstance(payload, dict) else None,
+        "passed": passed,
+    },
+}
+with open(log, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
+print("PASS" if passed else "FAIL")
 PY
-
-# Precompile fquarry-core test binaries once (keep stderr visible on failure).
-cargo test -j 1 -p fquarry-core --lib --test units --test asp_cohort --no-run >/dev/null
-
-INPUTS_DIGEST="$(python3 "$UTIL" sha256 crates/fquarry-core/src/units.rs crates/fquarry-core/src/time.rs crates/fquarry-core/src/ids.rs crates/fquarry-core/src/kernelctl.rs)"
-EXPECTED_DIGEST="$(python3 "$UTIL" sha256 crates/fquarry-core/tests/units.rs crates/fquarry-core/tests/asp_cohort.rs)"
-
-run_and_log() {
-  local step="$1" world="$2" target_flag="$3" target_name="$4" filter="$5" refusal="$6" cuts_json="$7"
-  local out_file="$RUN_DIR/out_${step}.txt"
-  local cmd="cargo test -j 1 -p fquarry-core ${target_flag} ${target_name} -- ${filter}"
-  local t0 t1 dur od
-  t0="$(python3 "$UTIL" now_ms)"
-  local rc=0
-  if [[ -n "$target_name" ]]; then
-    cargo test -j 1 -p fquarry-core "$target_flag" "$target_name" -- "$filter" --nocapture > "$out_file" 2>&1 || rc=$?
-  else
-    cargo test -j 1 -p fquarry-core "$target_flag" -- "$filter" --nocapture > "$out_file" 2>&1 || rc=$?
-  fi
-  if [[ "$rc" -ne 0 ]]; then
-    echo "BD-004 step ${step} failed (exit ${rc}):" >&2
-    cat "$out_file" >&2
-    exit "$rc"
-  fi
-  # Guard against zero-run green (filter matching 0 tests still exits 0 in cargo test).
-  grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' "$out_file" || {
-    echo "BD-004 step ${step} ran 0 matching tests (zero-run green refused)" >&2
-    cat "$out_file" >&2
-    exit 8
-  }
-  t1="$(python3 "$UTIL" now_ms)"
-  dur=$((t1 - t0)); (( dur < 1 )) && dur=1
-  od="$(python3 "$UTIL" sha256 "$out_file")"
-  local ref_val="null"
-  if [[ -n "$refusal" ]]; then
-    ref_val="\"$refusal\""
-  fi
-  python3 "$UTIL" append "$LOG_FILE" "{\"run_id\":\"$RUN_ID\",\"step\":\"$step\",\"world\":\"$world\",\"command\":\"$cmd\",\"exit_code\":0,\"refusal_code\":$ref_val,\"duration_ms\":$dur,\"output_digest\":\"$od\",\"inputs_digest\":\"$INPUTS_DIGEST\",\"expected_value_digest\":\"$EXPECTED_DIGEST\",\"selected_cut_ids\":$cuts_json}"
 }
 
-# Steps 1-11 per BD-004 AC:
-run_and_log "moisture" "Sim" "--test" "units" "gate_core_01_moisture_and_metric_known_answers" "" "[]"
-run_and_log "metric" "Sim" "--test" "units" "dry_basis_uses_water_over_dry_and_produces_the_same_pair" "" "[]"
-run_and_log "asp" "Sim" "--test" "asp_cohort" "c111_asp_and_contribution_known_answers" "" "[]"
-run_and_log "moisture-missing-basis" "Sim" "--test" "units" "missing_mass_axes_and_moisture_basis_refuse_102" "FQUARRY-REF-102" "[]"
-run_and_log "asp-missing-basis" "Sim" "--test" "asp_cohort" "money_basis_conflicts_keep_money_refusal_and_empty_basis_is_not_invented" "FQUARRY-REF-102" "[]"
-run_and_log "time-cut-dst-first" "Sim" "--lib" "" "time::tests::two_dst_occurrences_have_independently_specified_cuts_on_replay" "" "[\"synthetic-fall-back-2026:first\"]"
-run_and_log "time-cut-dst-second" "Sim" "--lib" "" "time::tests::two_dst_occurrences_have_independently_specified_cuts_on_replay" "" "[\"synthetic-fall-back-2026:second\"]"
-run_and_log "time-cut-late-recovery" "Sim" "--lib" "" "time::tests::late_recovery_needs_both_a_later_knowledge_cut_and_recorded_membership" "" "[\"late-recovery:prospective\",\"late-recovery:retrospective\"]"
-run_and_log "time-cut-superseded-approval" "Sim" "--lib" "" "time::tests::superseded_approval_keeps_its_predecessor_queryable" "" "[\"superseded:before\",\"superseded:after\"]"
-run_and_log "time-cut-second-replay" "Sim" "--lib" "" "time::tests::two_dst_occurrences_have_independently_specified_cuts_on_replay" "" "[\"synthetic-fall-back-2026:first\",\"synthetic-fall-back-2026:second\"]"
-run_and_log "property-suite" "Sim" "--test" "units" "" "" "[]"
+# run_case STEP EXPECT_EXIT EXPECT_REFUSAL SECTION -> runs the example once, records it.
+run_case() {
+  local step="$1" expect_exit="$2" expect_refusal="$3" section="$4"
+  local out="$OUT_DIR/$step.stdout" err="$OUT_DIR/$step.stderr"
+  local argv_json="[\"gate_core_01_case\",\"$FIXTURE\",\"$step\"]"
+  local t0 t1 rc verdict
+  t0="$(now_ms)"
+  "$CASE_BIN" "$FIXTURE" "$step" >"$out" 2>"$err"
+  rc=$?
+  t1="$(now_ms)"
+  verdict="$(append_record "$step" "gate_core_01_case $FIXTURE $step" "$argv_json" "$rc" \
+    "$((t1 - t0))" "$out" "$expect_exit" "$expect_refusal" "$section" true "")"
+  SEQ=$((SEQ + 1))
+  echo "bd-004 step $SEQ $step: exit $rc -> $verdict"
+  [[ "$verdict" == "PASS" ]] || FAILED_STEPS+=("$step")
+}
 
-# Also run complete asp_cohort suite + core lib tests (including kernelctl + time regressions).
-cargo test -j 1 -p fquarry-core --test asp_cohort >/dev/null
-cargo test -j 1 -p fquarry-core --lib time::tests >/dev/null
-cargo test -j 1 -p fquarry-core --lib kernelctl::tests >/dev/null
+run_case moisture 0 "" moisture
+run_case metric 0 "" metric
+run_case asp 0 "" asp
+run_case moisture-missing-basis 3 FQUARRY-REF-102 missing_basis.moisture
+run_case asp-missing-basis 3 FQUARRY-REF-102 missing_basis.asp
+CUT_STEPS=(cut-dst-first cut-dst-second cut-late-recovery cut-superseded-approval)
+for step in "${CUT_STEPS[@]}"; do
+  run_case "$step" 0 "" time_cuts
+done
 
-# Verify single definition of WorldRef in fquarry-core and shared ids/keys across workspace.
-WORLD_DEF_COUNT="$(grep -rn 'pub enum WorldRef' crates/fquarry-core/src/ | wc -l | tr -d ' ')"
-[[ "$WORLD_DEF_COUNT" -eq 1 ]] || { echo "expected exactly 1 WorldRef enum in fquarry-core, found $WORLD_DEF_COUNT" >&2; exit 8; }
+# Step 10: rerun the four cut cases; every selected id must equal the first replay's.
+REPLAY_OUT="$OUT_DIR/cut-replay.stdout"
+: >"$REPLAY_OUT"
+t0="$(now_ms)"
+replay_rc=0
+for step in "${CUT_STEPS[@]}"; do
+  "$CASE_BIN" "$FIXTURE" "$step" >>"$REPLAY_OUT" 2>>"$OUT_DIR/cut-replay.stderr"
+  rc=$?
+  ((rc > replay_rc)) && replay_rc=$rc
+done
+t1="$(now_ms)"
+COMPARE="$(python3 -I - "$LOG" "$REPLAY_OUT" "${CUT_STEPS[@]}" <<'PY'
+import json, sys
+log, replay_path, *steps = sys.argv[1:]
+first = {}
+for line in open(log, encoding="utf-8"):
+    rec = json.loads(line)
+    if rec["step"] in steps:
+        first[rec["step"]] = rec["detail"]["selected_cut_ids"]
+second = {}
+for line in open(replay_path, encoding="utf-8"):
+    line = line.strip()
+    if line:
+        rec = json.loads(line)
+        second[rec["step"]] = rec.get("selected_cut_ids", [])
+ids = [i for s in steps for i in second.get(s, [])]
+same = all(first.get(s) and first.get(s) == second.get(s) for s in steps)
+print(("true" if same else "false") + "|" + json.dumps(ids, separators=(",", ":")))
+PY
+)"
+REPLAY_SAME="${COMPARE%%|*}"
+REPLAY_IDS="${COMPARE#*|}"
+REPLAY_CMD=""
+for step in "${CUT_STEPS[@]}"; do
+  REPLAY_CMD+="${REPLAY_CMD:+ && }gate_core_01_case $FIXTURE $step"
+done
+verdict="$(append_record cut-replay "$REPLAY_CMD" \
+  "[\"replay\",\"cut-dst-first\",\"cut-dst-second\",\"cut-late-recovery\",\"cut-superseded-approval\"]" \
+  "$replay_rc" "$((t1 - t0))" "$REPLAY_OUT" 0 "" time_cuts "$REPLAY_SAME" "$REPLAY_IDS")"
+SEQ=$((SEQ + 1))
+echo "bd-004 step $SEQ cut-replay: exit $replay_rc, ids identical=$REPLAY_SAME -> $verdict"
+[[ "$verdict" == "PASS" ]] || FAILED_STEPS+=(cut-replay)
 
-python3 "$UTIL" verify "$LOG_FILE" \
-  moisture metric asp moisture-missing-basis asp-missing-basis \
-  time-cut-dst-first time-cut-dst-second time-cut-late-recovery \
-  time-cut-superseded-approval time-cut-second-replay property-suite >/dev/null
+# Step 11: the property suite (proptest generators in tests/units.rs, tests/asp_cohort.rs and
+# the time/kernelctl lib tests). Zero-run green is refused: at least one test must pass.
+PROP_OUT="$OUT_DIR/property-suite.stdout"
+t0="$(now_ms)"
+"$CARGO_CMD" test --locked -p fquarry-core --lib --test units --test asp_cohort >"$PROP_OUT" 2>&1
+prop_rc=$?
+t1="$(now_ms)"
+PROP_OK="$(python3 -I - "$PROP_OUT" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+results = re.findall(r"test result: (\w+)\. (\d+) passed; (\d+) failed", text)
+passed = sum(int(p) for _, p, _ in results)
+failed = sum(int(f) for _, _, f in results)
+ok = len(results) >= 3 and passed > 0 and failed == 0 and all(s == "ok" for s, _, _ in results)
+print("true" if ok else "false")
+PY
+)"
+verdict="$(append_record property-suite \
+  "cargo test --locked -p fquarry-core --lib --test units --test asp_cohort" \
+  "[\"cargo\",\"test\",\"--locked\",\"-p\",\"fquarry-core\",\"--lib\",\"--test\",\"units\",\"--test\",\"asp_cohort\"]" \
+  "$prop_rc" "$((t1 - t0))" "$PROP_OUT" 0 "" "" "$PROP_OK" "")"
+SEQ=$((SEQ + 1))
+echo "bd-004 step $SEQ property-suite: exit $prop_rc, $(grep -c 'test result: ok' "$PROP_OUT") ok result lines -> $verdict"
+grep -E '^test result:' "$PROP_OUT" | sed 's/^/  /'
+[[ "$verdict" == "PASS" ]] || FAILED_STEPS+=(property-suite)
 
-printf '{"status":"PassSelfVerified","bead":"BD-004","gate":"GATE-CORE-01","steps_logged":11,"single_world_ref_verified":true}\n'
+python3 -I - "$LOG" "$SUMMARY" "$RUN_ID" ${FAILED_STEPS[@]+"${FAILED_STEPS[@]}"} <<'PY'
+import json, sys
+log, summary, run_id, *failed = sys.argv[1:]
+expected = ["moisture", "metric", "asp", "moisture-missing-basis", "asp-missing-basis",
+            "cut-dst-first", "cut-dst-second", "cut-late-recovery", "cut-superseded-approval",
+            "cut-replay", "property-suite"]
+records = [json.loads(l) for l in open(log, encoding="utf-8")]
+steps = [r["step"] for r in records]
+order_ok = steps == expected and [r["seq"] for r in records] == list(range(1, 12))
+json.dump({
+    "run_id": run_id,
+    "bead": "BD-004",
+    "gate": "GATE-CORE-01",
+    "verdict_class": "PassSelfVerified" if (order_ok and not failed) else "Fail",
+    "steps_logged": len(records),
+    "steps_passed": sum(1 for r in records if r["detail"]["passed"]),
+    "preregistered_order": order_ok,
+    "failed_steps": failed,
+}, open(summary, "w"), sort_keys=True, indent=2)
+PY
+echo "bd-004 log: $LOG ($(wc -c <"$LOG" | tr -d ' ') bytes, blake3 $(b3_file "$LOG"))"
+cat "$SUMMARY"
+echo
+if ((${#FAILED_STEPS[@]} > 0)); then
+  echo "bd-004: FAIL (${FAILED_STEPS[*]})" >&2
+  exit 8
+fi
+echo "bd-004: all 11 steps passed (PassSelfVerified)"

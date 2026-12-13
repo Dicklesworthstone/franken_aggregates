@@ -1,0 +1,66 @@
+{
+  "schema": "fquarry.step_roster.v1",
+  "roster_id": "bd-024.02.e2e.v2",
+  "steps": [
+    {
+      "step": "claim-forms",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "claim-dup-ref",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "claim-hidden",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "unit-explain",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "time-cut",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "ledger-show",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "ledger-verify-corrupt",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "ledger-stale",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "forecast-lanes",
+      "world": "Reality",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "lanes", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "forecast-lanes-power",
+      "world": "Reality",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "lanes", "observed_exit", "observed_refusal", "role"]
+    },
+    {
+      "step": "remedy-reachability",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "remedies_checked", "role"]
+    },
+    {
+      "step": "verify-bundle",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "committed_head", "expected_exit", "expected_refusal", "freshness", "grant", "inputs_digest", "observed_exit", "observed_refusal", "role", "verifier_receipt_id"]
+    }
+  ]
+}

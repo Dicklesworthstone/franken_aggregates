@@ -323,6 +323,77 @@ fn exact_retry_does_not_append_and_fresh_retry_persists_an_alias_to_the_original
     }
 }
 
+/// Review defect (BD-008 #2): an exact retry used to be answered before the writer-epoch check,
+/// so epoch 0 or an epoch below the newest frame's got an ACK. Both must refuse 231 (exit 6),
+/// and the same retry at the newest frame's epoch stays an exact retry with nothing appended.
+#[test]
+fn exact_retry_with_zero_or_stale_writer_epoch_is_refused_before_the_retry_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ledger");
+    let store = open(&root);
+    let first = store
+        .prepare(
+            &context(),
+            None,
+            3,
+            &reservation("reserve:1", 60),
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    for stale_epoch in [0, 2] {
+        let error = store
+            .prepare(
+                &context(),
+                Some(&first.tip),
+                stale_epoch,
+                &reservation("reserve:1", 60),
+                FrameDisposition::Committed,
+            )
+            .unwrap_err();
+        assert_error(error, "FQUARRY-REF-231", 6);
+    }
+    let retry = store
+        .prepare(
+            &context(),
+            Some(&first.tip),
+            3,
+            &reservation("reserve:1", 60),
+            FrameDisposition::Committed,
+        )
+        .unwrap();
+    assert_eq!(retry.kind, AppendKind::ExactRetry);
+    assert_eq!(retry.tip, first.tip);
+    assert_eq!(retry.result, first.result);
+    let replay = store.verify(&context(), Some(&first.tip)).unwrap();
+    assert_eq!(replay.entries().len(), 1);
+}
+
+/// Review defect (BD-008 #1): a missing or self predecessor is a predecessor refusal
+/// (FQUARRY-REF-231, exit 6), not an integrity failure (232, exit 8), and nothing is published.
+#[test]
+fn missing_or_self_predecessor_is_refused_231_and_publishes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ledger");
+    let store = open(&root);
+    let missing = fulfilment("fulfil:1", 20);
+    let own = effect(
+        "fulfil:2",
+        "shipment:1",
+        "ticket:2@1",
+        EffectPhase::Fulfilled,
+        Some("ticket:2@1"),
+        20,
+    );
+    for request in [&missing, &own] {
+        let error = store
+            .prepare(&context(), None, 1, request, FrameDisposition::Committed)
+            .unwrap_err();
+        assert_error(error, "FQUARRY-REF-231", 6);
+    }
+    let replay = store.verify(&context(), None).unwrap();
+    assert!(replay.entries().is_empty());
+}
+
 #[test]
 fn duplicate_twenty_ton_ticket_with_fresh_occurrence_leaves_eighty_tons() {
     let dir = tempfile::tempdir().unwrap();

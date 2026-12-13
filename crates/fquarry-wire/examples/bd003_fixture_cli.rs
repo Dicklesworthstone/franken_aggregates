@@ -453,18 +453,33 @@ fn run_signed_bytes(root: &Value) -> Result<Value, (u8, String)> {
             }
             other => return Err((8, format!("unknown parity kind {other}"))),
         };
-        jcs_digests.insert(
-            name.to_string(),
-            Value::String(blake3::hash(&jcs_bytes).to_hex().to_string()),
-        );
-        preimage_digests.insert(
-            name.to_string(),
-            Value::String(blake3::hash(&preimage).to_hex().to_string()),
-        );
+        let jcs_hex = blake3::hash(&jcs_bytes).to_hex().to_string();
+        let preimage_hex = blake3::hash(&preimage).to_hex().to_string();
+        // Fail closed against the digests pinned in the fixture, which were derived outside
+        // fquarry-wire with external `b3sum` (tests/fixtures/README.md, ADR-VERIFY-04).
+        for (field, observed) in [
+            ("expected_jcs_blake3", &jcs_hex),
+            ("expected_preimage_blake3", &preimage_hex),
+        ] {
+            let pinned = item[field]
+                .as_str()
+                .ok_or((8, format!("{name}: fixture has no pinned `{field}`")))?;
+            if pinned != observed {
+                return Err((
+                    8,
+                    format!(
+                        "{FQUARRY_REF_491}: {name}: {field} mismatch: candidate {observed}, pinned {pinned}"
+                    ),
+                ));
+            }
+        }
+        jcs_digests.insert(name.to_string(), Value::String(jcs_hex));
+        preimage_digests.insert(name.to_string(), Value::String(preimage_hex));
     }
     Ok(json!({
         "step": "signed-bytes",
         "parity_count": jcs_digests.len(),
+        "pinned_matches": jcs_digests.len() + preimage_digests.len(),
         "jcs_blake3_digests": Value::Object(jcs_digests),
         "preimage_blake3_digests": Value::Object(preimage_digests)
     }))

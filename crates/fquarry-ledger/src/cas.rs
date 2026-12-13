@@ -219,9 +219,19 @@ impl CasStore {
                 "declared body size exceeds the read budget",
             ));
         }
-        let body = self
-            .backend
-            .read_body(&manifest.body, self.limits.body.max_encoded_bytes)?;
+        // The manifest's declared length, already within the budget, bounds the read. A
+        // stored object longer than that is corrupt: an integrity refusal (232), whatever
+        // body budget this reader runs under, never a budget refusal (236).
+        let declared = usize::try_from(manifest.bytes.value())
+            .map_err(|_| CasError::BudgetExceeded("declared body size exceeds the read budget"))?;
+        let body = match self.backend.read_body(&manifest.body, declared) {
+            Err(CasError::BudgetExceeded(_)) => {
+                return Err(CasError::Integrity(
+                    "stored body is longer than its manifest declares",
+                ));
+            }
+            read => read?,
+        };
         self.check_body(&body, &manifest)?;
         Ok(LoadedExchange { manifest, body })
     }

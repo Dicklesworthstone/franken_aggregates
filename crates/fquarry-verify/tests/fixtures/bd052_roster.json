@@ -1,0 +1,66 @@
+{
+  "roster_id": "bd-052.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["artifact_digest", "compile_mode", "inputs_digest", "producer_pin"],
+      "step": "compile-case",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "lane_states", "producer_pin"],
+      "step": "read-p1",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "read-n1-wrong-datum",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "remedy-ref-130",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "read-n2-reversed-direction",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "remedy-ref-207",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "read-n3-wrong-purpose",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "lane_states", "next_actions", "producer_pin"],
+      "step": "read-n4-stale-restriction",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "remedy-ref-206",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "next_actions", "producer_pin"],
+      "step": "check-m0-geo-explain-ref-492",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "bundle_id", "inputs_digest", "producer_pin", "receipt_id"],
+      "step": "verify-positive-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": ["artifact_digest", "inputs_digest", "mutated_count", "producer_pin"],
+      "step": "verify-mutated-bundles",
+      "world": "Replay"
+    }
+  ]
+}

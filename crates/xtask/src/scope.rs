@@ -2471,7 +2471,10 @@ fn check_routes_and_remedies(
         match fs::read_to_string(&verbs_path) {
             Ok(text) => match toml::from_str::<VerbsRegistryFixture>(&text) {
                 Ok(reg) => {
-                    if reg.schema.as_deref().is_some_and(|s| s != "fquarry.verbs.v1")
+                    if reg
+                        .schema
+                        .as_deref()
+                        .is_some_and(|s| s != "fquarry.verbs.v1")
                         || (reg.schema.is_some()
                             && reg.edition.as_deref().is_none_or(|s| s.trim().is_empty()))
                     {
@@ -2536,7 +2539,10 @@ fn check_routes_and_remedies(
                         }
                         let valid_target = verbs_by_id.get(&alias.target_verb).is_some_and(|tv| {
                             tv.active
-                                && tv.binary.as_deref().is_none_or(|binary| binary == "fquarry")
+                                && tv
+                                    .binary
+                                    .as_deref()
+                                    .is_none_or(|binary| binary == "fquarry")
                                 && tv.unlock_milestone <= active_milestone
                                 && allowed_verbs.contains(tv.id.as_str())
                         });
@@ -2773,8 +2779,15 @@ pub fn parse_and_validate_remedy(
         ));
     };
 
-    let allowed_flags: BTreeSet<String> = verb.flags.iter().cloned()
-        .chain(verb.options.iter().map(|option| format!("--{}", option.name)))
+    let allowed_flags: BTreeSet<String> = verb
+        .flags
+        .iter()
+        .cloned()
+        .chain(
+            verb.options
+                .iter()
+                .map(|option| format!("--{}", option.name)),
+        )
         .collect();
     for tok in &tokens[1 + consumed..] {
         if tok.starts_with('-') {

@@ -1,0 +1,167 @@
+{
+  "schema": "fquarry.bd005.smoke_fixture.v1",
+  "note": "BD-005 smoke expectations derived with python3 -I fractions (scratch derive.py), independent of fquarry-core (ADR-VERIFY-04). Read by tests/e2e/bd-005.sh and examples/exact_settlement.rs `boundary`.",
+  "kat_agg_04_exact": {
+    "derivation": "survey 49560 st - book 50500 st = -940 st; 22000/1653 USD/st x -940 st = -20680000/1653 USD = -12510.5868...; rounded once at the posting boundary, half-even to the cent: -1251059 minor units; residual = exact - posted = 527/165300 USD",
+    "argv": [
+      "22000",
+      "1653",
+      "-940",
+      "1"
+    ],
+    "posted_minor_units": "-1251059",
+    "exact_usd": {
+      "num": "-20680000",
+      "den": "1653"
+    },
+    "residual_usd": {
+      "num": "527",
+      "den": "165300"
+    }
+  },
+  "kat_agg_04_literal": {
+    "derivation": "literal 13.309 USD/st x -940 st = -12510.46 USD exactly = -1251046 minor units, residual 0; the $0.13 gap to the exact chain is early rounding and never substitutes for it",
+    "argv": [
+      "13309",
+      "1000",
+      "-940",
+      "1"
+    ],
+    "posted_minor_units": "-1251046",
+    "exact_usd": {
+      "num": "-625523",
+      "den": "50"
+    },
+    "residual_usd": {
+      "num": "0",
+      "den": "1"
+    }
+  },
+  "exact_ratio_boundaries": {
+    "derivation": "Fraction(num, den) reduces by gcd(|num|, den) and keeps the sign on the numerator; expected_jcs is the BD-003 decimal-string wire form with sorted keys",
+    "cases": [
+      {
+        "name": "i128_min_over_1",
+        "input_num": "-170141183460469231731687303715884105728",
+        "input_den": "1",
+        "expected": {
+          "num": "-170141183460469231731687303715884105728",
+          "den": "1"
+        },
+        "expected_jcs": "{\"den\":\"1\",\"num\":\"-170141183460469231731687303715884105728\"}"
+      },
+      {
+        "name": "i128_min_over_2",
+        "input_num": "-170141183460469231731687303715884105728",
+        "input_den": "2",
+        "expected": {
+          "num": "-85070591730234615865843651857942052864",
+          "den": "1"
+        },
+        "expected_jcs": "{\"den\":\"1\",\"num\":\"-85070591730234615865843651857942052864\"}"
+      },
+      {
+        "name": "i128_min_over_6",
+        "input_num": "-170141183460469231731687303715884105728",
+        "input_den": "6",
+        "expected": {
+          "num": "-85070591730234615865843651857942052864",
+          "den": "3"
+        },
+        "expected_jcs": "{\"den\":\"3\",\"num\":\"-85070591730234615865843651857942052864\"}"
+      },
+      {
+        "name": "i128_min_over_u128_max",
+        "input_num": "-170141183460469231731687303715884105728",
+        "input_den": "340282366920938463463374607431768211455",
+        "expected": {
+          "num": "-170141183460469231731687303715884105728",
+          "den": "340282366920938463463374607431768211455"
+        },
+        "expected_jcs": "{\"den\":\"340282366920938463463374607431768211455\",\"num\":\"-170141183460469231731687303715884105728\"}"
+      },
+      {
+        "name": "i128_max_over_1",
+        "input_num": "170141183460469231731687303715884105727",
+        "input_den": "1",
+        "expected": {
+          "num": "170141183460469231731687303715884105727",
+          "den": "1"
+        },
+        "expected_jcs": "{\"den\":\"1\",\"num\":\"170141183460469231731687303715884105727\"}"
+      },
+      {
+        "name": "one_over_u128_max",
+        "input_num": "1",
+        "input_den": "340282366920938463463374607431768211455",
+        "expected": {
+          "num": "1",
+          "den": "340282366920938463463374607431768211455"
+        },
+        "expected_jcs": "{\"den\":\"340282366920938463463374607431768211455\",\"num\":\"1\"}"
+      },
+      {
+        "name": "zero_over_u128_max",
+        "input_num": "0",
+        "input_den": "340282366920938463463374607431768211455",
+        "expected": {
+          "num": "0",
+          "den": "1"
+        },
+        "expected_jcs": "{\"den\":\"1\",\"num\":\"0\"}"
+      },
+      {
+        "name": "zero_over_42",
+        "input_num": "0",
+        "input_den": "42",
+        "expected": {
+          "num": "0",
+          "den": "1"
+        },
+        "expected_jcs": "{\"den\":\"1\",\"num\":\"0\"}"
+      },
+      {
+        "name": "minus_6_over_4",
+        "input_num": "-6",
+        "input_den": "4",
+        "expected": {
+          "num": "-3",
+          "den": "2"
+        },
+        "expected_jcs": "{\"den\":\"2\",\"num\":\"-3\"}"
+      }
+    ]
+  },
+  "zero_denominator": {
+    "derivation": "rate 1/0 has a zero denominator",
+    "argv": [
+      "1",
+      "0",
+      "1",
+      "1"
+    ],
+    "refusal": "FQUARRY-REF-104",
+    "exit": 3
+  },
+  "overflow": {
+    "derivation": "i128::MAX x 2 = 340282366920938463463374607431768211454 exceeds i128::MAX",
+    "argv": [
+      "170141183460469231731687303715884105727",
+      "1",
+      "2",
+      "1"
+    ],
+    "refusal": "FQUARRY-REF-104",
+    "exit": 3
+  },
+  "mixed_currency": {
+    "derivation": "1.00 USD + 1.00 CAD on otherwise identical bases has no dated rate or price-level claim; so does a sum across FA units or price periods (G-MONEY-1)",
+    "refusal": "FQUARRY-REF-104",
+    "exit": 3,
+    "cases": [
+      "currency",
+      "fa_unit",
+      "price_period"
+    ]
+  }
+}

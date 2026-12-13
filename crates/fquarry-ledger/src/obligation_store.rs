@@ -382,6 +382,7 @@ pub fn commit_upsert_case(
     occurrence: &str,
     case: ObligationCase,
 ) -> Result<CommittedAppend, ObligationStoreError> {
+    case.validate()?;
     let eff = format!("obl-case:{}", case.case_id.as_str());
     let trans = format!("upsert:{occurrence}");
     let req = encode_request(
@@ -563,6 +564,10 @@ pub fn commit_obligation_release(
                                 }
                                 Some("FQUARRY-REF-454") => {
                                     Err(PackError::LegalConstraintPricedAway(msg))
+                                }
+                                Some("FQUARRY-REF-491") => Err(PackError::InvalidPack(msg)),
+                                Some("FQUARRY-REF-104") => {
+                                    Err(PackError::Overflow("obligation arithmetic overflow"))
                                 }
                                 _ => Err(PackError::ObligationEvidenceRequired {
                                     case: None,

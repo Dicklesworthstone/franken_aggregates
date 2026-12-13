@@ -1,19 +1,24 @@
-//! `BD-052` (`GATE-GEO-04`, `FMT-GEO-1`, `INV-GEO-1..3`) unit and property tests for
-//! `fquarry_wire::exchange::geo`.
+//! `BD-052` (`GATE-GEO-04`, `FMT-GEO-1`, `INV-GEO-1..3`) unit, property, and planted-negative
+//! tests for `fquarry_wire::exchange::geo`.
 
+use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::DecodeBudget;
 use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
 use fquarry_wire::exchange::geo::{
     CertificateState, CompiledGeoArtifact, CrsRef, DirectedLane, FQUARRY_REF_130, FQUARRY_REF_206,
     FQUARRY_REF_207, GEO_ARTIFACT_SCHEMA_V1, GeoErrorBudgetRef, GeoNode, GeoProducerRef,
     GeoQueryContext, HalfOpenIntervalWire, LaneCertificateScopeRef, LaneQuantityRefs,
-    ScopedLaneCertificate, SupportMapping, SupportMappingEntry, VerticalDatumRef, blake3_bytes,
-    evaluate_lane_firm_supply, geo_explain, geo_show, geo_verify,
+    ScopedLaneCertificate, SupportMapping, SupportMappingEntry, VerticalDatumRef, VolumeEnclosure,
+    blake3_bytes, compute_geo_manifest_context_digest, evaluate_lane_firm_supply, geo_explain,
+    geo_show, geo_verify,
 };
 use fquarry_wire::exchange::{BodyEncoding, EXCHANGE_SCHEMA_V1, ExchangeManifest, ExpectedParent};
 use proptest::prelude::*;
 
 const PURPOSE: &str = "firm_supply.yard_to_truck_gate.v1";
+const CUT_ID: &str = "cut.m0.geo.v1";
+const PRODUCER_ID: &str = "fquarry-oracles::geo_m0_compiler@0.1.0";
+const SOURCE_ACCESS: &str = "synthetic.m0.bounded";
 const START_NS: i128 = 1_767_225_600_000_000_000;
 const CUT_NS: i128 = 1_780_000_000_000_000_000;
 const END_NS: i128 = 1_798_761_600_000_000_000;
@@ -48,19 +53,51 @@ fn scope(
 fn reqs_for(lane: &DirectedLane) -> Vec<(LaneCertificateScopeRef, bool)> {
     vec![
         (
-            scope("legal", &lane.id, &lane.from, &lane.to, "class8_80k", "item247", "bridge_80k"),
+            scope(
+                "legal",
+                &lane.id,
+                &lane.from,
+                &lane.to,
+                "class8_80k",
+                "item247",
+                "bridge_80k",
+            ),
             true,
         ),
         (
-            scope("eligible", &lane.id, &lane.from, &lane.to, "class8_80k", "item247", "dot_src"),
+            scope(
+                "eligible",
+                &lane.id,
+                &lane.from,
+                &lane.to,
+                "class8_80k",
+                "item247",
+                "dot_src",
+            ),
             true,
         ),
         (
-            scope("operable", &lane.id, &lane.from, &lane.to, "class8_80k", "item247", "scale_hrs"),
+            scope(
+                "operable",
+                &lane.id,
+                &lane.from,
+                &lane.to,
+                "class8_80k",
+                "item247",
+                "scale_hrs",
+            ),
             true,
         ),
         (
-            scope("legal", &lane.id, &lane.from, &lane.to, "class8_80k", "item247", "rail_xing"),
+            scope(
+                "legal",
+                &lane.id,
+                &lane.from,
+                &lane.to,
+                "class8_80k",
+                "item247",
+                "rail_xing",
+            ),
             false,
         ),
     ]
@@ -77,7 +114,15 @@ fn qualified_lane(id: &str, from: &str, to: &str, legal_win: HalfOpenIntervalWir
             elevation_delta_mm: ExactI128(1_000),
         },
         physical: ScopedLaneCertificate {
-            scope: scope("physical", id, from, to, "class8_80k", "item247", "road_phys"),
+            scope: scope(
+                "physical",
+                id,
+                from,
+                to,
+                "class8_80k",
+                "item247",
+                "road_phys",
+            ),
             state: CertificateState::VerifiedTrue {
                 witness: "wit:phys:1".into(),
                 valid: w,
@@ -108,7 +153,15 @@ fn qualified_lane(id: &str, from: &str, to: &str, legal_win: HalfOpenIntervalWir
             },
         }],
         operable: vec![ScopedLaneCertificate {
-            scope: scope("operable", id, from, to, "class8_80k", "item247", "scale_hrs"),
+            scope: scope(
+                "operable",
+                id,
+                from,
+                to,
+                "class8_80k",
+                "item247",
+                "scale_hrs",
+            ),
             state: CertificateState::VerifiedTrue {
                 witness: "wit:oper:1".into(),
                 valid: w,
@@ -117,18 +170,30 @@ fn qualified_lane(id: &str, from: &str, to: &str, legal_win: HalfOpenIntervalWir
     }
 }
 
+fn manifest_ctx_for(purpose: &str, producer: &str) -> WireDigest {
+    compute_geo_manifest_context_digest(
+        purpose,
+        CUT_ID,
+        &ExpectedParent::Genesis,
+        producer,
+        SOURCE_ACCESS,
+        BodyEncoding::CanonicalJson,
+    )
+    .expect("manifest context digest")
+}
+
 fn base_artifact(lanes: Vec<DirectedLane>) -> CompiledGeoArtifact {
     CompiledGeoArtifact {
         schema: GEO_ARTIFACT_SCHEMA_V1.into(),
-        manifest: blake3_bytes(b"manifest-self"),
+        manifest: manifest_ctx_for(PURPOSE, PRODUCER_ID),
         support_map: "supmap:m0:1".into(),
         producer: GeoProducerRef {
-            producer_id: "fquarry-oracles::geo_m0".into(),
-            software_version: "0.1.0".into(),
-            tool_digest: blake3_bytes(b"tool"),
-            transform_options: "nad83".into(),
+            producer_id: PRODUCER_ID.into(),
+            software_version: "fquarry-oracles=0.1.0;kernel=epsg2276-ftus-lcc-exact-v1".into(),
+            tool_digest: blake3_bytes(b"tool-params-v1"),
+            transform_options: "nad83_tx_nc_ftus_to_meters_exact_mm".into(),
             region_of_applicability: "US-TX-DFW".into(),
-            raw_source_lineage: vec![blake3_bytes(b"raw")],
+            raw_source_lineage: vec![blake3_bytes(b"raw-survey-table-v1")],
             acquired_at_ns: PosixNanos(START_NS),
             synthetic: true,
         },
@@ -140,13 +205,13 @@ fn base_artifact(lanes: Vec<DirectedLane>) -> CompiledGeoArtifact {
             code: "NAVD88".into(),
             realization: "GEOID18".into(),
         }),
-        geoid_grid: Some(blake3_bytes(b"geoid18")),
-        transform_digest: blake3_bytes(b"xform"),
+        geoid_grid: Some(blake3_bytes(b"synthetic-dfw-geoid18-grid-v1")),
+        transform_digest: blake3_bytes(b"xform-epsg2276-navd88-v1"),
         valid: window(START_NS, END_NS),
         error_budget: GeoErrorBudgetRef {
-            horizontal_tol_mm: ExactU128(500),
-            vertical_tol_mm: ExactU128(150),
-            basis: "m0".into(),
+            horizontal_tol_mm: ExactU128(587),
+            vertical_tol_mm: ExactU128(204),
+            basis: "rss_2sigma_endpoint_plus_lcc_scale_and_geoid_v1".into(),
         },
         nodes: vec![
             GeoNode {
@@ -165,7 +230,20 @@ fn base_artifact(lanes: Vec<DirectedLane>) -> CompiledGeoArtifact {
     }
 }
 
+/// Pack a `CompiledGeoArtifact` with a matching `ExchangeManifest` (`artifact.producer.producer_id`
+/// equals `manifest.producer` and `artifact.manifest` equals the manifest context digest).
 fn pack(art: &CompiledGeoArtifact, purpose: &str) -> (ExchangeManifest, Vec<u8>) {
+    let mut bound = art.clone();
+    bound.manifest = manifest_ctx_for(purpose, &bound.producer.producer_id);
+    pack_raw(&bound, purpose, &bound.producer.producer_id)
+}
+
+/// Pack without rewriting `artifact.manifest` or `manifest.producer` (for planted negative tests).
+fn pack_raw(
+    art: &CompiledGeoArtifact,
+    purpose: &str,
+    manifest_producer: &str,
+) -> (ExchangeManifest, Vec<u8>) {
     let body = art
         .to_canonical_jcs_bytes(DecodeBudget::standard())
         .expect("canonical JCS");
@@ -174,10 +252,10 @@ fn pack(art: &CompiledGeoArtifact, purpose: &str) -> (ExchangeManifest, Vec<u8>)
         bytes: ExactU128(body.len() as u128),
         body: blake3_bytes(&body),
         purpose: purpose.into(),
-        cut: "cut.m0.geo.v1".into(),
+        cut: CUT_ID.into(),
         parent: ExpectedParent::Genesis,
-        producer: "fquarry-oracles".into(),
-        source_access: "synthetic".into(),
+        producer: manifest_producer.into(),
+        source_access: SOURCE_ACCESS.into(),
         body_encoding: BodyEncoding::CanonicalJson,
     };
     (manifest, body)
@@ -215,14 +293,21 @@ fn fmt_geo_1_round_trip_crs_binding_cut_validity_conflicts_and_not_applicable_ch
         cut_ns: PosixNanos(CUT_NS),
         budget: DecodeBudget::standard(),
     };
-    let good = base_artifact(vec![qualified_lane("l1", "yard-1", "gate-1", window(START_NS, END_NS))]);
+    let good = base_artifact(vec![qualified_lane(
+        "l1",
+        "yard-1",
+        "gate-1",
+        window(START_NS, END_NS),
+    )]);
     let (m, raw) = pack(&good, PURPOSE);
-    let decoded = CompiledGeoArtifact::decode_strict(&raw, DecodeBudget::standard()).expect("round trip");
+    let decoded =
+        CompiledGeoArtifact::decode_strict(&raw, DecodeBudget::standard()).expect("round trip");
     assert_eq!(decoded, good);
 
     // show / explain / verify succeed on P1.
     let s = geo_show(&m, &raw, &ctx, reqs_for).expect("show");
     assert_eq!(s.lane_states.len(), 1);
+    assert!(s.lane_states[0].firm_supply_admitted);
     let ex = geo_explain(&m, &raw, &ctx, reqs_for).expect("explain");
     assert_eq!(ex.qualified_lanes, vec!["l1".to_owned()]);
     let vr = geo_verify(&m, &raw, &supmap(), &ctx, reqs_for).expect("verify");
@@ -235,7 +320,10 @@ fn fmt_geo_1_round_trip_crs_binding_cut_validity_conflicts_and_not_applicable_ch
     let err = geo_verify(&mc, &rc, &supmap(), &ctx, reqs_for).expect_err("bad CRS");
     assert_eq!(err.refusal_code, FQUARRY_REF_130);
     assert_eq!(err.exit_code, 3);
-    assert_eq!(err.next_actions, vec!["fquarry robot-docs refusal FQUARRY-REF-130"]);
+    assert_eq!(
+        err.next_actions,
+        vec!["fquarry robot-docs refusal FQUARRY-REF-130"]
+    );
 
     // Wrong vertical datum -> REF-130 exit 3.
     let mut bad_v = good.clone();
@@ -284,7 +372,15 @@ fn fmt_geo_1_round_trip_crs_binding_cut_validity_conflicts_and_not_applicable_ch
     // Two conflicting active certificates for one scope -> REF-207 exit 8.
     let mut conflict = good.clone();
     conflict.lanes[0].legal.push(ScopedLaneCertificate {
-        scope: scope("legal", "l1", "yard-1", "gate-1", "class8_80k", "item247", "bridge_80k"),
+        scope: scope(
+            "legal",
+            "l1",
+            "yard-1",
+            "gate-1",
+            "class8_80k",
+            "item247",
+            "bridge_80k",
+        ),
         state: CertificateState::VerifiedFalse {
             witness: "wit:conflict".into(),
             rule: "RULE-CONFLICT".into(),
@@ -505,4 +601,323 @@ fn pass1_audit_regressions_reject_support_mapping_mismatch_wrong_route_id_and_du
     let (m4, raw4) = pack(&base_artifact(vec![l1.clone(), l1]), PURPOSE);
     let e4 = geo_verify(&m4, &raw4, &supmap(), &ctx, reqs_for).expect_err("duplicate lane.id");
     assert_eq!(e4.refusal_code, FQUARRY_REF_207);
+}
+
+#[test]
+fn planted_negatives_for_bd052_defect10_all_validator_and_support_mapping_bypasses() {
+    let ctx = GeoQueryContext {
+        expected_purpose: PURPOSE,
+        expected_from: "yard-1",
+        expected_to: "gate-1",
+        cut_ns: PosixNanos(CUT_NS),
+        budget: DecodeBudget::standard(),
+    };
+    let good = base_artifact(vec![qualified_lane(
+        "l1",
+        "yard-1",
+        "gate-1",
+        window(START_NS, END_NS),
+    )]);
+    let zero_digest = WireDigest::parse_hex(&"0".repeat(64)).expect("zero digest");
+
+    // 1. Producer mismatch between artifact.producer.producer_id and manifest.producer -> REF-207.
+    let (m_prod, raw_prod) = pack_raw(&good, PURPOSE, "different-producer");
+    assert_eq!(
+        geo_verify(&m_prod, &raw_prod, &supmap(), &ctx, reqs_for)
+            .expect_err("producer mismatch")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    // 2. Unbound / placeholder artifact.manifest digest -> REF-207.
+    let mut bad_manifest_ref = good.clone();
+    bad_manifest_ref.manifest = blake3_bytes(b"manifest-self-ref-placeholder");
+    let (m_mr, raw_mr) = pack_raw(&bad_manifest_ref, PURPOSE, PRODUCER_ID);
+    assert_eq!(
+        geo_verify(&m_mr, &raw_mr, &supmap(), &ctx, reqs_for)
+            .expect_err("placeholder artifact.manifest")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+    let mut zero_manifest_ref = good.clone();
+    zero_manifest_ref.manifest = zero_digest.clone();
+    let (m_zm, raw_zm) = pack_raw(&zero_manifest_ref, PURPOSE, PRODUCER_ID);
+    assert_eq!(
+        geo_verify(&m_zm, &raw_zm, &supmap(), &ctx, reqs_for)
+            .expect_err("all-zero artifact.manifest")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    // 3. All-zero tool_digest & raw_source_lineage -> REF-207.
+    let mut zero_tool = good.clone();
+    zero_tool.producer.tool_digest = zero_digest.clone();
+    let (m_zt, raw_zt) = pack(&zero_tool, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_zt, &raw_zt, &supmap(), &ctx, reqs_for)
+            .expect_err("all-zero tool_digest")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+    let mut zero_lin = good.clone();
+    zero_lin.producer.raw_source_lineage = vec![zero_digest.clone()];
+    let (m_zl, raw_zl) = pack(&zero_lin, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_zl, &raw_zl, &supmap(), &ctx, reqs_for)
+            .expect_err("all-zero lineage")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    // 4. All-zero geoid_grid -> REF-130.
+    let mut zero_geoid = good.clone();
+    zero_geoid.geoid_grid = Some(zero_digest);
+    let (m_zg, raw_zg) = pack(&zero_geoid, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_zg, &raw_zg, &supmap(), &ctx, reqs_for)
+            .expect_err("all-zero geoid_grid")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 5. Forged NAD83 prefix datum `"NAD83_FAKE"` -> REF-130!
+    let mut fake_datum = good.clone();
+    fake_datum.crs_horizontal.datum = "NAD83_FAKE".into();
+    let (m_fd, raw_fd) = pack(&fake_datum, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_fd, &raw_fd, &supmap(), &ctx, reqs_for)
+            .expect_err("NAD83_FAKE datum")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 6. EPSG:6584 requires exact NAD83(2011) -> plain "NAD83" refused REF-130.
+    let mut mismatch_2011 = good.clone();
+    mismatch_2011.crs_horizontal.code = "EPSG:6584".into();
+    mismatch_2011.crs_horizontal.datum = "NAD83".into();
+    let (m_2011, raw_2011) = pack(&mismatch_2011, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_2011, &raw_2011, &supmap(), &ctx, reqs_for)
+            .expect_err("EPSG:6584 without NAD83(2011)")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 7. Missing crs_vertical when lane has non-zero elevation_delta_mm -> REF-130!
+    let mut no_vert = good.clone();
+    no_vert.crs_vertical = None;
+    no_vert.geoid_grid = None;
+    let (m_nv, raw_nv) = pack(&no_vert, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_nv, &raw_nv, &supmap(), &ctx, reqs_for)
+            .expect_err("non-zero elevation_delta_mm without vertical datum")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 8. Empty vertical realization -> REF-130!
+    let mut empty_real = good.clone();
+    empty_real.crs_vertical = Some(VerticalDatumRef {
+        code: "NAVD88".into(),
+        realization: "   ".into(),
+    });
+    let (m_er, raw_er) = pack(&empty_real, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_er, &raw_er, &supmap(), &ctx, reqs_for)
+            .expect_err("empty vertical realization")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 9. Survey with empty footprint_id or invalid acquired interval -> REF-207 / REF-130.
+    let mut bad_survey = good.clone();
+    bad_survey.surveys.push(VolumeEnclosure {
+        id: "surv:1".into(),
+        footprint_id: "".into(),
+        acquired: window(START_NS, END_NS),
+        volume_cubic_meters_milli: ExactU128(50_000),
+    });
+    let (m_bs, raw_bs) = pack(&bad_survey, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_bs, &raw_bs, &supmap(), &ctx, reqs_for)
+            .expect_err("survey empty footprint_id")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+    let mut bad_survey_iv = good.clone();
+    bad_survey_iv.surveys.push(VolumeEnclosure {
+        id: "surv:1".into(),
+        footprint_id: "fp:stockpile-1".into(),
+        acquired: window(END_NS, START_NS),
+        volume_cubic_meters_milli: ExactU128(50_000),
+    });
+    let (m_bsi, raw_bsi) = pack(&bad_survey_iv, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_bsi, &raw_bsi, &supmap(), &ctx, reqs_for)
+            .expect_err("survey inverted acquired interval")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 10. Self-loop lane (from == to) -> REF-207; zero-length lane -> REF-130.
+    let self_loop = qualified_lane("l-loop", "yard-1", "yard-1", window(START_NS, END_NS));
+    let mut loop_art = good.clone();
+    loop_art.lanes.push(self_loop);
+    let (m_lp, raw_lp) = pack(&loop_art, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_lp, &raw_lp, &supmap(), &ctx, reqs_for)
+            .expect_err("self-loop lane")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+    let mut zero_len = good.clone();
+    zero_len.lanes[0].metrics.distance_m = ExactU128(0);
+    let (m_zlen, raw_zlen) = pack(&zero_len, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_zlen, &raw_zlen, &supmap(), &ctx, reqs_for)
+            .expect_err("zero distance_m")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 11. Empty error_budget.basis -> REF-130.
+    let mut empty_basis = good.clone();
+    empty_basis.error_budget.basis = " ".into();
+    let (m_eb, raw_eb) = pack(&empty_basis, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_eb, &raw_eb, &supmap(), &ctx, reqs_for)
+            .expect_err("empty error_budget basis")
+            .refusal_code,
+        FQUARRY_REF_130
+    );
+
+    // 12. Conflicting same-scope certificates: VerifiedTrue + UnknownUnchecked AND VerifiedTrue + Expired -> REF-207!
+    let mut conflict_unk = good.clone();
+    conflict_unk.lanes[0].legal.push(ScopedLaneCertificate {
+        scope: scope(
+            "legal",
+            "l1",
+            "yard-1",
+            "gate-1",
+            "class8_80k",
+            "item247",
+            "bridge_80k",
+        ),
+        state: CertificateState::UnknownUnchecked {
+            missing: vec!["unverified_bridge_update".into()],
+        },
+    });
+    assert_eq!(
+        evaluate_lane_firm_supply(
+            &conflict_unk.lanes[0],
+            &reqs_for(&conflict_unk.lanes[0]),
+            PosixNanos(CUT_NS)
+        )
+        .expect_err("direct evaluate_lane_firm_supply VerifiedTrue+UnknownUnchecked")
+        .refusal_code,
+        FQUARRY_REF_207
+    );
+    let (m_cu, raw_cu) = pack(&conflict_unk, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_cu, &raw_cu, &supmap(), &ctx, reqs_for)
+            .expect_err("geo_verify VerifiedTrue+UnknownUnchecked")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    let mut conflict_exp = good.clone();
+    conflict_exp.lanes[0].legal.push(ScopedLaneCertificate {
+        scope: scope(
+            "legal",
+            "l1",
+            "yard-1",
+            "gate-1",
+            "class8_80k",
+            "item247",
+            "bridge_80k",
+        ),
+        state: CertificateState::Expired {
+            expired_at: PosixNanos(CUT_NS - 10),
+            prior_witness: "wit:expired-bridge".into(),
+        },
+    });
+    assert_eq!(
+        evaluate_lane_firm_supply(
+            &conflict_exp.lanes[0],
+            &reqs_for(&conflict_exp.lanes[0]),
+            PosixNanos(CUT_NS)
+        )
+        .expect_err("direct evaluate_lane_firm_supply VerifiedTrue+Expired")
+        .refusal_code,
+        FQUARRY_REF_207
+    );
+    let (m_ce, raw_ce) = pack(&conflict_exp, PURPOSE);
+    assert_eq!(
+        geo_verify(&m_ce, &raw_ce, &supmap(), &ctx, reqs_for)
+            .expect_err("geo_verify VerifiedTrue+Expired")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    // 13. Expired artifact on geo_show AND geo_explain NEVER reports firm_supply_admitted=true or qualified_lanes!
+    let mut expired_art = good.clone();
+    expired_art.valid = window(START_NS, CUT_NS - 1);
+    let (m_ex, raw_ex) = pack(&expired_art, PURPOSE);
+    let show_ex = geo_show(&m_ex, &raw_ex, &ctx, reqs_for).expect("show expired");
+    assert!(
+        show_ex.lane_states.iter().all(|l| !l.firm_supply_admitted),
+        "expired artifact must never claim firm_supply_admitted=true in geo_show"
+    );
+    let expl_ex = geo_explain(&m_ex, &raw_ex, &ctx, reqs_for).expect("explain expired");
+    assert!(
+        expl_ex.qualified_lanes.is_empty(),
+        "expired artifact must admit 0 qualified_lanes in geo_explain"
+    );
+    assert_eq!(expl_ex.excluded_lanes.len(), 1);
+    assert!(!expl_ex.gaps.is_empty());
+
+    // 14. SupportMapping bypasses: role mismatch, mixed geo_artifact_id, aliased geo_node_id, unmapped target endpoint -> REF-207!
+    let (m_good, raw_good) = pack(&good, PURPOSE);
+    let mut bad_role = supmap();
+    bad_role.entries[0].role = "Destination".into(); // node yard-1 is Origin!
+    assert_eq!(
+        geo_verify(&m_good, &raw_good, &bad_role, &ctx, reqs_for)
+            .expect_err("SupportMapping role mismatch")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    let mut mixed_art_id = supmap();
+    mixed_art_id.entries[1].geo_artifact_id = "geo:other-artifact".into();
+    assert_eq!(
+        geo_verify(&m_good, &raw_good, &mixed_art_id, &ctx, reqs_for)
+            .expect_err("SupportMapping mixed geo_artifact_id")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    let mut aliased_node = supmap();
+    aliased_node.entries.push(SupportMappingEntry {
+        support_id: "sup:yard-1-alias".into(),
+        role: "Origin".into(),
+        geo_node_id: "yard-1".into(),
+        geo_artifact_id: "geo:1".into(),
+    });
+    assert_eq!(
+        geo_verify(&m_good, &raw_good, &aliased_node, &ctx, reqs_for)
+            .expect_err("SupportMapping aliased geo_node_id under disjointness")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
+
+    let mut unmapped_target = supmap();
+    unmapped_target
+        .entries
+        .retain(|e| e.geo_node_id != "gate-1");
+    assert_eq!(
+        geo_verify(&m_good, &raw_good, &unmapped_target, &ctx, reqs_for)
+            .expect_err("SupportMapping missing target endpoint gate-1")
+            .refusal_code,
+        FQUARRY_REF_207
+    );
 }

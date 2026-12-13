@@ -1,0 +1,106 @@
+{
+  "schema": "fquarry.step_roster.v1",
+  "roster_id": "bd-024.03.e2e.v2",
+  "steps": [
+    {
+      "step": "triage",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "next",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "capabilities",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "doctor",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "registry_digest_after", "registry_digest_before", "role"]
+    },
+    {
+      "step": "robot-docs-tour",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "robot-docs-verb",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "robot-docs-refusal",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "robot-docs-schemas",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "forecast-lanes-parity",
+      "world": "Reality",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "simulate-absent",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "gym-status-absent",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "ref202-remedy",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "ref202-hidden",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "reduced-privilege",
+      "world": "Reality",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "disabled-route",
+      "world": "Reality",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "remedy-join",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "remedies_checked", "role"]
+    },
+    {
+      "step": "planted-remedy",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "ref492-parity",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "completion",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role"]
+    },
+    {
+      "step": "verify-bundle",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "grant", "inputs_digest", "observed_exit", "observed_refusal", "registry_digest", "role", "verifier_receipt_id"]
+    }
+  ]
+}

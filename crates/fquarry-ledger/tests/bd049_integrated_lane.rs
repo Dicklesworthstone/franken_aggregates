@@ -198,7 +198,7 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     assert_eq!(rec_ov_fail.selected_lane, AllocationLane::Disjoint);
 
     // 8. Blank stratum key in gate_auth_02 is refused with InvalidInput (exit 8).
-    let mut blank_key = inp_pass;
+    let mut blank_key = inp_pass.clone();
     blank_key
         .gate_auth_02
         .as_mut()
@@ -208,6 +208,25 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     let err_blank = select_admitted_lane(&blank_key).unwrap_err();
     assert!(matches!(err_blank, LaneSelectionError::InvalidInput(_)));
     assert_eq!(err_blank.exit_code(), 8);
+
+    // 9. Failed/Pending mandatory child gate (BD-049.01 or BD-049.03) MUST refuse (exit 8)!
+    let mut g1_fail = inp_pass.clone();
+    g1_fail.gate_auth_01.verdict = RecordedStratumVerdict::Fail;
+    assert_eq!(select_admitted_lane(&g1_fail).unwrap_err().exit_code(), 8);
+
+    let mut g3_pend = inp_pass.clone();
+    g3_pend.gate_auth_03.verdict = RecordedStratumVerdict::Pending;
+    assert_eq!(select_admitted_lane(&g3_pend).unwrap_err().exit_code(), 8);
+
+    // 10. Failed fallback integration verdict when pooled is withheld MUST refuse (exit 8)!
+    let mut fb_fail = base_lane_input();
+    fb_fail.fallback.integration_verdict = RecordedStratumVerdict::Fail;
+    assert_eq!(select_admitted_lane(&fb_fail).unwrap_err().exit_code(), 8);
+
+    // 11. Tampered AdmittedLaneRecord fails strict validate() (exit 8)!
+    let mut tampered = rec_pass;
+    tampered.pooled_admitted = false;
+    assert_eq!(tampered.validate().unwrap_err().exit_code(), 8);
 }
 
 proptest! {

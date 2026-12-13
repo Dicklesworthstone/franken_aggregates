@@ -804,4 +804,41 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
         .evidence_gaps
         .iter()
         .any(|g| g == "lifecycle_Pending"));
+
+    // 10. Blank water method/unit and ActiveHold on measurement fail closed!
+    let adv3_meas = adv3.unaffected_control_request.water_measurement.as_ref().unwrap();
+    let mut blank_meas = adv3_meas.0.clone();
+    blank_meas.method_id = "  ".into();
+    assert!(matches!(
+        check_water_measurement(&blank_meas.key, "  ", &adv3_meas.2, &blank_meas),
+        WaterCheckOutcome::IncompatibleBasisHold(_)
+    ));
+    let mut active_hold_meas = adv3_meas.0.clone();
+    active_hold_meas.enforcement = EnforcementState::ActiveHold;
+    assert_eq!(
+        check_water_measurement(&active_hold_meas.key, &adv3_meas.1, &adv3_meas.2, &active_hold_meas),
+        WaterCheckOutcome::ExceededLimitHold
+    );
+
+    // 11. collect_case_gaps surfaces disputed/UnknownUnqualified/activity-mismatch identically in list & explain.
+    let mut disputed_case = fx.cases[1].clone();
+    disputed_case.jurisdiction.disputed = true;
+    let disp_list = project_obligation_list(std::slice::from_ref(&disputed_case), PosixNanos(12_000_000_000));
+    assert!(disp_list[0].held_scope);
+    assert!(project_obligation_explain(&disputed_case)
+        .evidence_gaps
+        .iter()
+        .any(|g| g == "disputed_jurisdiction_boundary"));
+
+    let mut bad_act_case = fx.cases[1].clone();
+    bad_act_case.jurisdiction.activity = ActivityKind::MarineBargeLoadout;
+    assert!(project_obligation_explain(&bad_act_case)
+        .evidence_gaps
+        .iter()
+        .any(|g| g == "jurisdiction_activity_mismatch"));
+
+    // 12. ObligationCase::validate rejects mismatched case_id vs assessment.case.
+    let mut mismatched_id = fx.cases[1].clone();
+    mismatched_id.case_id = ObligationCaseRef::new("obl:different-id").unwrap();
+    assert!(matches!(mismatched_id.validate(), Err(PackError::InvalidPack(_))));
 }

@@ -18,7 +18,9 @@ use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
 use fquarry_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Deserializer, Serialize};
 
-// Preserve 100% compatibility with BD-049.01's contract::obligation surface.
+// Preserve 100% compatibility with BD-049.01's contract::obligation surface and
+// re-export the single canonical §25.4 EconomicEventRef without redefining it.
+pub use crate::contract::economic::EconomicEventRef;
 pub use crate::contract::obligation::{
     ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
     ObligationAssessment as ContractObligationAssessment, ObligationCaseId, ObligationContext,
@@ -128,8 +130,6 @@ obligation_ref_ids! {
     ContractorQualificationRef,
     /// Duty-clock evidence record reference (§23.4).
     DutyClockEvidenceRef,
-    /// Linked economic event reference (§25.4).
-    EconomicEventRef,
     /// Accountable human role reference (§14.4 / §23.4).
     PrincipalRoleRef,
     /// Obligation case reference (§14.4 / §23.4).
@@ -500,6 +500,20 @@ pub struct ObligationCase {
 }
 
 impl ObligationCase {
+    /// Validate structural invariants before persisting an `ObligationCase` to the journal.
+    pub fn validate(&self) -> Result<(), PackError> {
+        if self.case_id != self.assessment.case {
+            return Err(PackError::InvalidPack(format!(
+                "case_id `{}` != assessment.case `{}`",
+                self.case_id, self.assessment.case
+            )));
+        }
+        for entry in &self.history {
+            entry.validate()?;
+        }
+        Ok(())
+    }
+
     pub fn transition_lifecycle(
         &mut self,
         next: ObligationLifecycleState,
@@ -703,10 +717,25 @@ pub fn check_water_measurement(
             "outfall/location/limit_type/statistic/period/water_scope key mismatch".into(),
         );
     }
+    if expected_method.trim().is_empty()
+        || expected_unit.trim().is_empty()
+        || measurement.method_id.trim().is_empty()
+        || measurement.unit_id.trim().is_empty()
+    {
+        return WaterCheckOutcome::IncompatibleBasisHold(
+            "monitoring method or unit basis must be non-empty".into(),
+        );
+    }
     if measurement.method_id != expected_method || measurement.unit_id != expected_unit {
         return WaterCheckOutcome::IncompatibleBasisHold(
             "monitoring method or unit basis mismatch".into(),
         );
+    }
+    if matches!(
+        measurement.enforcement,
+        EnforcementState::ActiveHold | EnforcementState::Disputed
+    ) {
+        return WaterCheckOutcome::ExceededLimitHold;
     }
     let Some(val) = measurement.value_scaled else {
         return WaterCheckOutcome::UnknownBlankDmrHoldWetMove;
@@ -1565,8 +1594,15 @@ fn collect_case_gaps(case: &ObligationCase, as_of_known_at: Option<ObservationTi
     if case.required_bond_cents.value() > case.surety_bond_cents.value() {
         gaps.push("financial_assurance_shortfall".into());
     }
-    if case.jurisdiction.boundary_evidence.is_empty() {
-        gaps.push("missing_jurisdiction_boundary_evidence".into());
+    let jres = resolve_jurisdiction(&case.jurisdiction, &case.assessment.scope.site, None);
+    if jres.hold_state != HoldState::Clear {
+        gaps.push(
+            jres.reason
+                .unwrap_or_else(|| "jurisdiction_unresolved".into()),
+        );
+    }
+    if case.jurisdiction.activity != case.assessment.scope.activity {
+        gaps.push("jurisdiction_activity_mismatch".into());
     }
     if matches!(
         case.assessment.enforcement,

@@ -401,6 +401,10 @@ fn live_os_rlimits_enforce_compute_budget_cpu_and_fsize() {
 #[test]
 fn live_cancel_and_sigterm_ignoring_grandchild_reap_whole_process_group() {
     // 1. Live `ExecutionControl::cancel()` from another thread terminates and reaps cleanly.
+    //    The cancel waits for the child's pid file: a fixed delay raced the spawn on a loaded
+    //    host and hit the pre-spawn refusal (REF-532) instead of the live path under test.
+    let live_dir = tempdir().unwrap();
+    let live_pid_file = live_dir.path().join("live_cancel.pid");
     let cancel_region = WorkerRegion::new(WorkerSpec {
         program: fixture_worker_bin(),
         argv: vec![
@@ -408,17 +412,24 @@ fn live_cancel_and_sigterm_ignoring_grandchild_reap_whole_process_group() {
             "sleep".into(),
             "--sleep-ms".into(),
             "5000".into(),
+            "--pid-file".into(),
+            live_pid_file.to_string_lossy().into_owned(),
         ],
         env: BTreeMap::new(),
         working_dir: None,
-        budget: WorkerBudget::for_intake(10_000, vec![], false).unwrap(),
+        budget: WorkerBudget::for_intake(10_000, vec![live_dir.path().to_path_buf()], false)
+            .unwrap(),
         occurrence: OccurrenceId::new("occ-live-cancel").unwrap(),
     })
     .unwrap();
     let control = ExecutionControl::new(Duration::from_secs(10));
     let cancel_handle = control.clone();
+    let trigger_pid_file = live_pid_file.clone();
     let trigger_thread = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(80));
+        let waited = Instant::now();
+        while !trigger_pid_file.exists() && waited.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         cancel_handle.cancel();
     });
     let started = Instant::now();

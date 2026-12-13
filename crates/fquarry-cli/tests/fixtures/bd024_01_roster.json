@@ -1,0 +1,66 @@
+{
+  "schema": "fquarry.step_roster.v1",
+  "roster_id": "bd-024.01.e2e.v2",
+  "steps": [
+    {
+      "step": "exit-classes",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "classes", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal"]
+    },
+    {
+      "step": "flag-mutations",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejected"]
+    },
+    {
+      "step": "malformed",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejected"]
+    },
+    {
+      "step": "round-trips",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "round_trips"]
+    },
+    {
+      "step": "decoder-negatives",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejected"]
+    },
+    {
+      "step": "strict-json",
+      "world": "Replay",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejected"]
+    },
+    {
+      "step": "parity-rust",
+      "world": "Replay",
+      "required_detail_fields": ["canonical_bytes_digest", "checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal"]
+    },
+    {
+      "step": "parity-js",
+      "world": "Replay",
+      "required_detail_fields": ["canonical_bytes_digest", "checks", "expected_exit", "expected_refusal", "inputs_digest", "node_version", "observed_exit", "observed_refusal"]
+    },
+    {
+      "step": "parity-verifier",
+      "world": "Replay",
+      "required_detail_fields": ["canonical_bytes_digest", "checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "verifier_receipt_id"]
+    },
+    {
+      "step": "exit9-recovery",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "original_occurrence"]
+    },
+    {
+      "step": "wrong-route",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejection_kind"]
+    },
+    {
+      "step": "substituted-identity",
+      "world": "Sim",
+      "required_detail_fields": ["checks", "expected_exit", "expected_refusal", "inputs_digest", "observed_exit", "observed_refusal", "rejection_kind"]
+    }
+  ]
+}

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use crate::exact::{ExactI128, ExactU128, PosixNanos};
-use crate::exchange::{BodyEncoding, ExchangeManifest};
+use crate::exchange::{BodyEncoding, EXCHANGE_SCHEMA_V1, ExchangeManifest, ExpectedParent};
 use crate::{WireDigest, WireError, WireErrorKind};
 
 /// Canonical schema identifier for `FMT-GEO-1` (`CompiledGeoArtifact`).
@@ -25,12 +25,19 @@ pub const FQUARRY_REF_207: &str = "FQUARRY-REF-207"; // exit 8: compiled bytes o
 
 /// Admitted horizontal CRS codes for U.S. aggregates compiled geography (`INV-GEO-2`).
 pub const ADMITTED_HORIZONTAL_CRS: &[&str] = &[
-    "EPSG:4269",  // NAD83 geographic
-    "EPSG:6318",  // NAD83(2011) geographic
-    "EPSG:2276",  // NAD83 / Texas North Central (ftUS) — DFW metro
-    "EPSG:6584",  // NAD83(2011) / Texas North Central (ftUS)
-    "EPSG:5070",  // NAD83 / Conus Albers
+    "EPSG:4269", // NAD83 geographic
+    "EPSG:6318", // NAD83(2011) geographic
+    "EPSG:2276", // NAD83 / Texas North Central (ftUS) — DFW metro
+    "EPSG:6584", // NAD83(2011) / Texas North Central (ftUS)
+    "EPSG:5070", // NAD83 / Conus Albers
 ];
+
+/// Exact admitted horizontal datum labels for U.S. aggregates compiled geography (`INV-GEO-2`).
+///
+/// Prefix matching (e.g. `starts_with("NAD83")`) is forbidden so forged labels such as
+/// `"NAD83_FAKE"` are always refused with `FQUARRY-REF-130`.
+pub const ADMITTED_HORIZONTAL_DATUMS: &[&str] =
+    &["NAD83", "NAD83(2011)", "NAD83(NSRS2007)", "NAD83(HARN)"];
 
 /// Admitted vertical datums for U.S. aggregates compiled geography (`INV-GEO-2`).
 pub const ADMITTED_VERTICAL_DATUMS: &[&str] = &[
@@ -275,9 +282,14 @@ pub struct SupportMapping {
 }
 
 impl SupportMapping {
-    /// Enforce `INV-GEO-1`: non-empty purpose/version, non-empty coverage, no duplicate support IDs
-    /// when disjointness is required, and every mapped `geo_node_id` exists in `artifact.nodes`.
-    pub fn validate_against_artifact(&self, artifact: &CompiledGeoArtifact) -> Result<(), GeoRefusal> {
+    /// Enforce `INV-GEO-1`: non-empty purpose/version, non-empty coverage, consistent
+    /// `geo_artifact_id`, exact `entry.role == node.role` match, unique `support_id` and
+    /// `geo_node_id` when disjointness is required, and every mapped `geo_node_id` exists in
+    /// `artifact.nodes`.
+    pub fn validate_against_artifact(
+        &self,
+        artifact: &CompiledGeoArtifact,
+    ) -> Result<(), GeoRefusal> {
         if self.mapping_id.trim().is_empty()
             || self.purpose.trim().is_empty()
             || self.version.trim().is_empty()
@@ -291,8 +303,11 @@ impl SupportMapping {
                 "SupportMapping coverage cannot be empty (INV-GEO-1)",
             ));
         }
-        let node_ids: BTreeSet<&str> = artifact.nodes.iter().map(|n| n.id.as_str()).collect();
+        let nodes_by_id: BTreeMap<&str, &GeoNode> =
+            artifact.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut seen_supports = BTreeSet::new();
+        let mut seen_nodes = BTreeSet::new();
+        let mut expected_artifact_id: Option<&str> = None;
         for entry in &self.entries {
             if entry.support_id.trim().is_empty()
                 || entry.role.trim().is_empty()
@@ -302,16 +317,38 @@ impl SupportMapping {
                     "SupportMappingEntry contains empty support_id, role, or geo_artifact_id",
                 ));
             }
+            match expected_artifact_id {
+                None => expected_artifact_id = Some(entry.geo_artifact_id.as_str()),
+                Some(prev) if prev != entry.geo_artifact_id => {
+                    return Err(GeoRefusal::ref_207(format!(
+                        "SupportMapping mixes conflicting geo_artifact_id values (`{prev}` vs `{}`)",
+                        entry.geo_artifact_id
+                    )));
+                }
+                Some(_) => {}
+            }
             if self.require_disjoint_supports && !seen_supports.insert(entry.support_id.as_str()) {
                 return Err(GeoRefusal::ref_207(format!(
                     "SupportMapping violates disjointness on duplicate support_id `{}` (INV-GEO-1)",
                     entry.support_id
                 )));
             }
-            if !node_ids.contains(entry.geo_node_id.as_str()) {
+            if self.require_disjoint_supports && !seen_nodes.insert(entry.geo_node_id.as_str()) {
+                return Err(GeoRefusal::ref_207(format!(
+                    "SupportMapping violates disjointness by aliasing multiple supports to geo_node_id `{}` (INV-GEO-1)",
+                    entry.geo_node_id
+                )));
+            }
+            let Some(node) = nodes_by_id.get(entry.geo_node_id.as_str()) else {
                 return Err(GeoRefusal::ref_207(format!(
                     "SupportMapping references missing geo node `{}`",
                     entry.geo_node_id
+                )));
+            };
+            if entry.role != node.role {
+                return Err(GeoRefusal::ref_207(format!(
+                    "SupportMapping entry `{}` declares role `{}` != node `{}` role `{}`",
+                    entry.support_id, entry.role, node.id, node.role
                 )));
             }
         }
@@ -427,6 +464,77 @@ pub struct GeoVerifyReport {
 pub fn blake3_bytes(bytes: &[u8]) -> WireDigest {
     let hash = blake3::hash(bytes);
     WireDigest::parse_hex(hash.to_hex().as_str()).expect("blake3 hex is always 64 lowercase hex")
+}
+
+/// Canonical non-circular manifest-context preimage bound inside `CompiledGeoArtifact.manifest`.
+///
+/// Binds every envelope header field (`schema`, `purpose`, `cut`, `parent`, `producer`,
+/// `source_access`, `body_encoding`) except `bytes` and `body`, preventing cross-cut,
+/// cross-purpose, or cross-producer replay of a valid `CompiledGeoArtifact` body without
+/// introducing a hash cycle.
+#[derive(Serialize)]
+struct GeoManifestContext<'a> {
+    schema: &'a str,
+    purpose: &'a str,
+    cut: &'a str,
+    parent: &'a ExpectedParent,
+    producer: &'a str,
+    source_access: &'a str,
+    body_encoding: BodyEncoding,
+}
+
+/// Compute the deterministic non-circular `CompiledGeoArtifact.manifest` binding digest from
+/// the enclosing `ExchangeManifest` header fields.
+pub fn compute_geo_manifest_context_digest(
+    purpose: &str,
+    cut: &str,
+    parent: &ExpectedParent,
+    producer: &str,
+    source_access: &str,
+    body_encoding: BodyEncoding,
+) -> Result<WireDigest, WireError> {
+    let ctx = GeoManifestContext {
+        schema: EXCHANGE_SCHEMA_V1,
+        purpose,
+        cut,
+        parent,
+        producer,
+        source_access,
+        body_encoding,
+    };
+    let bytes = to_jcs_bytes(&ctx, DecodeBudget::standard())?;
+    Ok(blake3_bytes(&bytes))
+}
+
+/// Compute the expected `CompiledGeoArtifact.manifest` context digest for an `ExchangeManifest`.
+pub fn geo_manifest_context_digest_for(
+    manifest: &ExchangeManifest,
+) -> Result<WireDigest, WireError> {
+    compute_geo_manifest_context_digest(
+        &manifest.purpose,
+        &manifest.cut,
+        &manifest.parent,
+        &manifest.producer,
+        &manifest.source_access,
+        manifest.body_encoding,
+    )
+}
+
+fn is_all_zero_digest(d: &WireDigest) -> bool {
+    d.as_str().bytes().all(|b| b == b'0')
+}
+
+/// Returns true iff `state` asserts a live claim (positive, negative, inapplicable, unchecked,
+/// or already-expired) at `cut_ns`, so pairing it with any distinct state on the identical
+/// `LaneCertificateScopeRef` is an explicit conflict (`FQUARRY-REF-207`, exit 8).
+fn cert_state_present_at_cut(state: &CertificateState, cut_ns: PosixNanos) -> bool {
+    match state {
+        CertificateState::VerifiedTrue { valid, .. }
+        | CertificateState::VerifiedFalse { valid, .. }
+        | CertificateState::NotApplicable { valid, .. } => valid.contains(cut_ns),
+        CertificateState::UnknownUnchecked { .. } => true,
+        CertificateState::Expired { expired_at, .. } => expired_at.as_nanos() <= cut_ns.as_nanos(),
+    }
 }
 
 /// Validate one certificate witness structure (`NotApplicable` is validated identically to positive/negative witnesses).
@@ -580,7 +688,12 @@ pub fn validate_geo_envelope_and_structure(
         )));
     }
 
-    // Validate protected external producer provenance (ADR-GEO-02).
+    // Validate protected external producer provenance & non-circular manifest binding (ADR-GEO-02).
+    if artifact.support_map.trim().is_empty() {
+        return Err(GeoRefusal::ref_207(
+            "CompiledGeoArtifact.support_map must be non-empty",
+        ));
+    }
     if artifact.producer.producer_id.trim().is_empty()
         || artifact.producer.software_version.trim().is_empty()
         || artifact.producer.transform_options.trim().is_empty()
@@ -591,34 +704,106 @@ pub fn validate_geo_envelope_and_structure(
             "CompiledGeoArtifact producer provenance is incomplete (ADR-GEO-02)",
         ));
     }
+    if artifact.producer.producer_id != manifest.producer {
+        return Err(GeoRefusal::ref_207(format!(
+            "artifact producer_id `{}` != ExchangeManifest.producer `{}`",
+            artifact.producer.producer_id, manifest.producer
+        )));
+    }
+    if is_all_zero_digest(&artifact.manifest) {
+        return Err(GeoRefusal::ref_207(
+            "all-zero placeholder CompiledGeoArtifact.manifest digest is forbidden",
+        ));
+    }
+    let expected_manifest_ctx = geo_manifest_context_digest_for(manifest)
+        .map_err(|e| GeoRefusal::ref_207(format!("manifest context digest failed: {e}")))?;
+    if artifact.manifest != expected_manifest_ctx {
+        return Err(GeoRefusal::ref_207(format!(
+            "artifact.manifest ({}) != ExchangeManifest context digest ({expected_manifest_ctx})",
+            artifact.manifest
+        )));
+    }
+    if is_all_zero_digest(&artifact.producer.tool_digest) {
+        return Err(GeoRefusal::ref_207(
+            "all-zero placeholder producer tool_digest is forbidden",
+        ));
+    }
+    if artifact
+        .producer
+        .raw_source_lineage
+        .iter()
+        .any(is_all_zero_digest)
+    {
+        return Err(GeoRefusal::ref_207(
+            "all-zero placeholder digest in producer raw_source_lineage is forbidden",
+        ));
+    }
 
-    // N1: CRS, vertical datum, and transform validation -> FQUARRY-REF-130 (exit 3)!
+    // N1: CRS, vertical datum, geoid grid, error budget, and transform validation -> FQUARRY-REF-130 (exit 3)!
     if !ADMITTED_HORIZONTAL_CRS.contains(&artifact.crs_horizontal.code.as_str()) {
         return Err(GeoRefusal::ref_130(format!(
             "unsuitable horizontal CRS `{}` (admitted: {:?})",
             artifact.crs_horizontal.code, ADMITTED_HORIZONTAL_CRS
         )));
     }
-    if !artifact.crs_horizontal.datum.starts_with("NAD83") {
+    if !ADMITTED_HORIZONTAL_DATUMS.contains(&artifact.crs_horizontal.datum.as_str()) {
         return Err(GeoRefusal::ref_130(format!(
-            "unsuitable horizontal datum `{}` for admitted NAD83 CRS `{}`",
-            artifact.crs_horizontal.datum, artifact.crs_horizontal.code
+            "unsuitable horizontal datum `{}` for admitted NAD83 CRS `{}` (admitted: {:?})",
+            artifact.crs_horizontal.datum, artifact.crs_horizontal.code, ADMITTED_HORIZONTAL_DATUMS
         )));
     }
-    if let Some(ref vert) = artifact.crs_vertical {
-        if !ADMITTED_VERTICAL_DATUMS.contains(&vert.code.as_str()) {
-            return Err(GeoRefusal::ref_130(format!(
-                "unsuitable vertical datum `{}` (admitted: {:?})",
-                vert.code, ADMITTED_VERTICAL_DATUMS
-            )));
+    if matches!(
+        artifact.crs_horizontal.code.as_str(),
+        "EPSG:6318" | "EPSG:6584"
+    ) && artifact.crs_horizontal.datum != "NAD83(2011)"
+    {
+        return Err(GeoRefusal::ref_130(format!(
+            "CRS `{}` requires exact datum `NAD83(2011)`, got `{}`",
+            artifact.crs_horizontal.code, artifact.crs_horizontal.datum
+        )));
+    }
+    let requires_vertical = artifact
+        .lanes
+        .iter()
+        .any(|l| l.metrics.elevation_delta_mm.value() != 0)
+        || !artifact.surveys.is_empty();
+    match (&artifact.crs_vertical, &artifact.geoid_grid) {
+        (Some(vert), Some(geoid)) => {
+            if !ADMITTED_VERTICAL_DATUMS.contains(&vert.code.as_str()) {
+                return Err(GeoRefusal::ref_130(format!(
+                    "unsuitable vertical datum `{}` (admitted: {:?})",
+                    vert.code, ADMITTED_VERTICAL_DATUMS
+                )));
+            }
+            if vert.realization.trim().is_empty() {
+                return Err(GeoRefusal::ref_130(
+                    "vertical datum declaration requires non-empty realization",
+                ));
+            }
+            if is_all_zero_digest(geoid) {
+                return Err(GeoRefusal::ref_130(
+                    "all-zero placeholder geoid_grid digest is unsuitable",
+                ));
+            }
         }
-        if artifact.geoid_grid.is_none() {
+        (Some(_), None) => {
             return Err(GeoRefusal::ref_130(
                 "vertical datum declared without required pinned geoid_grid digest",
             ));
         }
+        (None, Some(_)) => {
+            return Err(GeoRefusal::ref_130(
+                "geoid_grid provided without required vertical datum declaration",
+            ));
+        }
+        (None, None) if requires_vertical => {
+            return Err(GeoRefusal::ref_130(
+                "non-zero lane elevation_delta_mm or survey enclosures require explicit crs_vertical and geoid_grid",
+            ));
+        }
+        (None, None) => {}
     }
-    if artifact.transform_digest.as_str().bytes().all(|b| b == b'0') {
+    if is_all_zero_digest(&artifact.transform_digest) {
         return Err(GeoRefusal::ref_130(
             "all-zero placeholder transform_digest is unsuitable",
         ));
@@ -628,13 +813,64 @@ pub fn validate_geo_envelope_and_structure(
             "CompiledGeoArtifact.valid is not a valid half-open interval",
         ));
     }
-
-    // Topology integrity & conflicting active certificate check.
-    let node_ids: BTreeSet<&str> = artifact.nodes.iter().map(|n| n.id.as_str()).collect();
-    if node_ids.len() != artifact.nodes.len() || artifact.nodes.is_empty() {
-        return Err(GeoRefusal::ref_207(
-            "CompiledGeoArtifact nodes must be non-empty and unique",
+    if artifact.error_budget.basis.trim().is_empty() {
+        return Err(GeoRefusal::ref_130(
+            "GeoErrorBudgetRef.basis must be non-empty",
         ));
+    }
+    if !artifact.lanes.is_empty() && artifact.error_budget.horizontal_tol_mm.value() == 0 {
+        return Err(GeoRefusal::ref_130(
+            "GeoErrorBudgetRef.horizontal_tol_mm must be positive when lanes are present",
+        ));
+    }
+    if requires_vertical && artifact.error_budget.vertical_tol_mm.value() == 0 {
+        return Err(GeoRefusal::ref_130(
+            "GeoErrorBudgetRef.vertical_tol_mm must be positive when vertical metrics or surveys are present",
+        ));
+    }
+
+    // Topology integrity, survey checks, & conflicting certificate check.
+    let mut node_ids = BTreeSet::new();
+    for node in &artifact.nodes {
+        if node.id.trim().is_empty() || node.role.trim().is_empty() || node.label.trim().is_empty()
+        {
+            return Err(GeoRefusal::ref_207(format!(
+                "GeoNode `{}` contains empty id, role, or label",
+                node.id
+            )));
+        }
+        if !node_ids.insert(node.id.as_str()) {
+            return Err(GeoRefusal::ref_207(format!(
+                "CompiledGeoArtifact contains duplicate node id `{}`",
+                node.id
+            )));
+        }
+    }
+    if node_ids.is_empty() {
+        return Err(GeoRefusal::ref_207(
+            "CompiledGeoArtifact nodes must be non-empty",
+        ));
+    }
+
+    let mut seen_survey_ids = BTreeSet::new();
+    for survey in &artifact.surveys {
+        if survey.id.trim().is_empty() || survey.footprint_id.trim().is_empty() {
+            return Err(GeoRefusal::ref_207(
+                "VolumeEnclosure requires non-empty id and footprint_id",
+            ));
+        }
+        if !seen_survey_ids.insert(survey.id.as_str()) {
+            return Err(GeoRefusal::ref_207(format!(
+                "CompiledGeoArtifact contains duplicate survey id `{}`",
+                survey.id
+            )));
+        }
+        if !survey.acquired.is_valid() {
+            return Err(GeoRefusal::ref_130(format!(
+                "VolumeEnclosure `{}` has invalid half-open acquired interval",
+                survey.id
+            )));
+        }
     }
 
     let mut has_expected_forward = false;
@@ -645,6 +881,18 @@ pub fn validate_geo_envelope_and_structure(
         if lane.id.trim().is_empty() || !seen_lane_ids.insert(lane.id.as_str()) {
             return Err(GeoRefusal::ref_207(format!(
                 "CompiledGeoArtifact contains empty or duplicate lane id `{}`",
+                lane.id
+            )));
+        }
+        if lane.from == lane.to {
+            return Err(GeoRefusal::ref_207(format!(
+                "lane `{}` cannot be a self-loop (`{}` -> `{}`)",
+                lane.id, lane.from, lane.to
+            )));
+        }
+        if lane.metrics.distance_m.value() == 0 {
+            return Err(GeoRefusal::ref_130(format!(
+                "lane `{}` has non-positive distance_m = 0",
                 lane.id
             )));
         }
@@ -666,25 +914,22 @@ pub fn validate_geo_envelope_and_structure(
             ("eligible", &lane.eligible),
             ("operable", &lane.operable),
         ] {
-            // Reject two conflicting active certificates for the same scope at `cut_ns`!
-            let mut active_by_scope: BTreeMap<&LaneCertificateScopeRef, &CertificateState> =
+            // Reject ANY two conflicting certificates present at `cut_ns` for the identical
+            // scope — including VerifiedTrue paired with UnknownUnchecked or Expired!
+            let mut present_by_scope: BTreeMap<&LaneCertificateScopeRef, &CertificateState> =
                 BTreeMap::new();
             for cert in list {
                 validate_certificate_structure(cert, lane, kind)?;
-                let is_active_at_cut = match &cert.state {
-                    CertificateState::VerifiedTrue { valid, .. }
-                    | CertificateState::VerifiedFalse { valid, .. }
-                    | CertificateState::NotApplicable { valid, .. } => valid.contains(cut_ns),
-                    CertificateState::UnknownUnchecked { .. }
-                    | CertificateState::Expired { .. } => false,
-                };
-                if is_active_at_cut
-                    && let Some(prev) = active_by_scope.insert(&cert.scope, &cert.state)
+                if cert_state_present_at_cut(&cert.state, cut_ns)
+                    && let Some(prev) = present_by_scope.insert(&cert.scope, &cert.state)
                     && prev != &cert.state
                 {
                     return Err(GeoRefusal::ref_207(format!(
-                        "lane `{}` has conflicting active `{kind}` certificates for identical scope `{}`",
-                        lane.id, cert.scope.service_predicate
+                        "lane `{}` has conflicting `{kind}` certificates at cut for identical scope `{}` (`{}` vs `{}`)",
+                        lane.id,
+                        cert.scope.service_predicate,
+                        prev.label(),
+                        cert.state.label()
                     )));
                 }
             }
@@ -707,6 +952,8 @@ pub fn validate_geo_envelope_and_structure(
 /// - Inapplicable predicate MUST have a scope-matched `NotApplicable` valid at `cut_ns` (with valid witness & rule).
 /// - An absent scope yields `UnknownUnchecked` -> `FQUARRY-REF-206` (exit 4).
 /// - Expired / stale / not-yet-valid / `VerifiedFalse` -> `FQUARRY-REF-206` (exit 4).
+/// - Any conflicting pair of states present at `cut_ns` (including `VerifiedTrue` +
+///   `UnknownUnchecked` or `VerifiedTrue` + `Expired`) -> `FQUARRY-REF-207` (exit 8).
 pub fn evaluate_lane_firm_supply(
     lane: &DirectedLane,
     required_predicates: &[(LaneCertificateScopeRef, bool)],
@@ -755,10 +1002,15 @@ pub fn evaluate_lane_firm_supply(
             )));
         }
 
-        // Check active certificate validity at cut_ns (also catches stale / not-yet-valid).
+        // First detect any conflicting certificates present at `cut_ns` on this scope, including
+        // `VerifiedTrue` paired with `UnknownUnchecked` or `Expired` -> `FQUARRY-REF-207` (exit 8)!
+        let mut present: Vec<&ScopedLaneCertificate> = Vec::new();
         let mut active: Vec<&ScopedLaneCertificate> = Vec::new();
         let mut stale_or_expired_reason: Option<String> = None;
         for cert in &matching {
+            if cert_state_present_at_cut(&cert.state, cut_ns) {
+                present.push(cert);
+            }
             match &cert.state {
                 CertificateState::VerifiedTrue { valid, .. }
                 | CertificateState::VerifiedFalse { valid, .. }
@@ -795,6 +1047,15 @@ pub fn evaluate_lane_firm_supply(
             }
         }
 
+        if let Some(first_present) = present.first()
+            && present.iter().any(|c| c.state != first_present.state)
+        {
+            return Err(GeoRefusal::ref_207(format!(
+                "lane `{}` conflicting certificates present at cut for `{}:{}`",
+                lane.id, req_scope.predicate_kind, req_scope.service_predicate
+            )));
+        }
+
         if active.is_empty() {
             return Err(GeoRefusal::ref_206(stale_or_expired_reason.unwrap_or_else(
                 || {
@@ -806,15 +1067,7 @@ pub fn evaluate_lane_firm_supply(
             )));
         }
 
-        // Check conflicting active certificates for the same scope.
         let first_state = &active[0].state;
-        if active.iter().any(|c| &c.state != first_state) {
-            return Err(GeoRefusal::ref_207(format!(
-                "lane `{}` conflicting active certificates for `{}:{}`",
-                lane.id, req_scope.predicate_kind, req_scope.service_predicate
-            )));
-        }
-
         if *is_applicable {
             if !matches!(first_state, CertificateState::VerifiedTrue { .. }) {
                 return Err(GeoRefusal::ref_206(format!(
@@ -844,12 +1097,14 @@ fn summarize_lane_states(
     required_predicates_for_lane: impl Fn(&DirectedLane) -> Vec<(LaneCertificateScopeRef, bool)>,
     cut_ns: PosixNanos,
 ) -> Vec<LaneCertificateLog> {
+    let artifact_valid_at_cut = artifact.valid.contains(cut_ns);
     artifact
         .lanes
         .iter()
         .map(|lane| {
             let reqs = required_predicates_for_lane(lane);
-            let admitted = evaluate_lane_firm_supply(lane, &reqs, cut_ns).is_ok();
+            let admitted =
+                artifact_valid_at_cut && evaluate_lane_firm_supply(lane, &reqs, cut_ns).is_ok();
             LaneCertificateLog {
                 lane_id: lane.id.clone(),
                 from: lane.from.clone(),
@@ -878,6 +1133,9 @@ fn summarize_lane_states(
 }
 
 /// Independent reader `show` library operation (`§10.6`, `BD-052`).
+///
+/// Always checks `artifact.valid.contains(ctx.cut_ns)` when computing `firm_supply_admitted`
+/// so an expired artifact never reports `firm_supply_admitted: true`.
 pub fn geo_show(
     manifest: &ExchangeManifest,
     raw_body: &[u8],
@@ -902,6 +1160,9 @@ pub fn geo_show(
 }
 
 /// Independent reader `explain` library operation (`§10.6`, `BD-052`).
+///
+/// Enforces `artifact.valid.contains(ctx.cut_ns)`: an expired or not-yet-valid artifact
+/// admits zero `qualified_lanes` and explains the artifact validity gap for every lane.
 pub fn geo_explain(
     manifest: &ExchangeManifest,
     raw_body: &[u8],
@@ -913,13 +1174,26 @@ pub fn geo_explain(
     let mut excluded_lanes = Vec::new();
     let mut gaps = Vec::new();
 
-    for lane in &artifact.lanes {
-        let reqs = required_predicates_for_lane(lane);
-        match evaluate_lane_firm_supply(lane, &reqs, ctx.cut_ns) {
-            Ok(()) => qualified_lanes.push(lane.id.clone()),
-            Err(refusal) => {
-                excluded_lanes.push((lane.id.clone(), refusal.detail.clone()));
-                gaps.push(format!("{}: {}", lane.id, refusal.detail));
+    if !artifact.valid.contains(ctx.cut_ns) {
+        let reason = format!(
+            "CompiledGeoArtifact validity [{}, {}) does not cover cut {}",
+            artifact.valid.start_ns.as_nanos(),
+            artifact.valid.end_ns.as_nanos(),
+            ctx.cut_ns.as_nanos()
+        );
+        gaps.push(reason.clone());
+        for lane in &artifact.lanes {
+            excluded_lanes.push((lane.id.clone(), reason.clone()));
+        }
+    } else {
+        for lane in &artifact.lanes {
+            let reqs = required_predicates_for_lane(lane);
+            match evaluate_lane_firm_supply(lane, &reqs, ctx.cut_ns) {
+                Ok(()) => qualified_lanes.push(lane.id.clone()),
+                Err(refusal) => {
+                    excluded_lanes.push((lane.id.clone(), refusal.detail.clone()));
+                    gaps.push(format!("{}: {}", lane.id, refusal.detail));
+                }
             }
         }
     }
@@ -936,8 +1210,9 @@ pub fn geo_explain(
 /// Independent reader `verify` library operation (`§10.6`, `BD-052`).
 ///
 /// Requires the primary target directed lane (`expected_from -> expected_to`) to pass `INV-GEO-3`
-/// at `cut_ns`; if the target lane fails (e.g., N4 stale restriction), returns `Err(GeoRefusal)`
-/// with `FQUARRY-REF-206` (exit 4) and `fquarry robot-docs refusal FQUARRY-REF-206`!
+/// at `cut_ns` and both target endpoints to be mapped in `support_mapping`; if the target lane
+/// fails (e.g., N4 stale restriction), returns `Err(GeoRefusal)` with `FQUARRY-REF-206` (exit 4)
+/// and `fquarry robot-docs refusal FQUARRY-REF-206`!
 pub fn geo_verify(
     manifest: &ExchangeManifest,
     raw_body: &[u8],
@@ -957,6 +1232,17 @@ pub fn geo_verify(
         return Err(GeoRefusal::ref_207(format!(
             "SupportMapping purpose `{}` != manifest.purpose `{}`",
             support_mapping.purpose, manifest.purpose
+        )));
+    }
+    let mapped_nodes: BTreeSet<&str> = support_mapping
+        .entries
+        .iter()
+        .map(|e| e.geo_node_id.as_str())
+        .collect();
+    if !mapped_nodes.contains(ctx.expected_from) || !mapped_nodes.contains(ctx.expected_to) {
+        return Err(GeoRefusal::ref_207(format!(
+            "SupportMapping does not cover requested endpoints (`{}` -> `{}`)",
+            ctx.expected_from, ctx.expected_to
         )));
     }
 

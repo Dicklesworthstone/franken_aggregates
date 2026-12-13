@@ -38,12 +38,19 @@ TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry_bd003"
 
 mkdir -p "${OUT_ROOT}"
 
+# BLAKE3-256 via the b3sum CLI, or the pure-Python reference where a runner lacks it.
+if command -v b3sum >/dev/null 2>&1; then
+    B3SUM=(b3sum)
+else
+    B3SUM=(python3 -I "${REPO_ROOT}/tests/e2e/lib/b3sum.py")
+fi
+
 b3_bytes_hex() {
-    b3sum --no-names
+    "${B3SUM[@]}" --no-names
 }
 
 b3_file_hex() {
-    b3sum --no-names "$1"
+    "${B3SUM[@]}" --no-names "$1"
 }
 
 now_ms() {
@@ -53,6 +60,12 @@ now_ms() {
 # Resolve CLI invocation: caller may provide prebuilt BD003_CLI_BIN; otherwise
 # delegates to rch (never raw local cargo). Always passes repo-relative paths
 # so local and remote rch workers resolve identical fixture paths.
+# BD003_TARGET_BIN=1 means the caller just built the example into the cargo target dir
+# (e.g. `xtask e2e-log script --package fquarry-wire --example bd003_fixture_cli -- tests/e2e/bd-003.sh`
+# at an exact commit on an rch worker, where no `rch` exists to delegate to).
+if [[ -z "${BD003_CLI_BIN:-}" && "${BD003_TARGET_BIN:-}" == "1" ]]; then
+    BD003_CLI_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/examples/bd003_fixture_cli"
+fi
 run_fixture_cli() {
     if [[ -n "${BD003_CLI_BIN:-}" ]]; then
         "${BD003_CLI_BIN}" "$@"
@@ -163,7 +176,8 @@ run_logged_step() {
 
     if [[ "${step_name}" == "exit-classes" && "${rc}" -eq 0 ]]; then
         local envs_jsonl="${OUT_ROOT}/envelopes.jsonl"
-        jq -r '.emitted_jcs_lines[]' "${out_file}" > "${envs_jsonl}"
+        python3 -I -c 'import json, sys; [print(l) for l in json.load(open(sys.argv[1]))["emitted_jcs_lines"]]' \
+            "${out_file}" > "${envs_jsonl}"
         local envs_digest
         envs_digest="$(b3_file_hex "${envs_jsonl}")"
         outputs_json="{\"envelopes_jsonl\":\"${envs_digest}\",\"stdout\":\"${out_digest}\"}"
@@ -237,3 +251,6 @@ run_logged_step "strict-json"       "FQUARRY-REF-491" 8
 run_logged_step "signed-bytes"      ""                9
 
 echo "BD-003 smoke log written to ${SMOKE_LOG} (9 steps, inputs_digest=${INPUTS_DIGEST})"
+# Echo the log itself so a remote run (rch worker, temp dir) still returns the evidence.
+echo "BD-003 smoke log $(wc -c < "${SMOKE_LOG}" | tr -d ' ') bytes, blake3 $(b3_file_hex "${SMOKE_LOG}"):"
+cat "${SMOKE_LOG}"

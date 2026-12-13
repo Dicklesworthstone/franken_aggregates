@@ -267,4 +267,37 @@ fn real_cell_known_at_correction_preserves_prior_view_and_kill_auth_3_freezes_an
         .kill_state
         .is_family_frozen(PackFamily::ExtractionAndSiting));
     assert_eq!(final_state.kill_state.pack_revision, 2);
+
+    // Malformed ObligationCase (case_id != assessment.case) is rejected BEFORE writing to Cell.
+    let mut bad_case = fx.cases[1].clone();
+    bad_case.case_id = ObligationCaseRef::new("obl:mismatched-case-id").unwrap();
+    let tip6 = cell.read().unwrap().tip().cloned();
+    let bad_up = commit_upsert_case(&mut writer, tip6.as_ref(), "occ:bad-upsert", bad_case);
+    assert!(bad_up.is_err());
+
+    // Exact retry of PackError::InvalidPack (FQUARRY-REF-491, exit 8) preserves exact code & exit!
+    let mut out_of_interval = fx.unaffected_control_request.clone();
+    out_of_interval.at = PosixNanos(999_999_999_999);
+    let tip7 = cell.read().unwrap().tip().cloned();
+    let inv1 = commit_obligation_release(
+        &mut writer,
+        tip7.as_ref(),
+        "occ:inv-pack",
+        "eff:inv-pack",
+        out_of_interval.clone(),
+    )
+    .unwrap();
+    let err1 = inv1.outcome.as_ref().unwrap_err();
+    assert_eq!(err1.code(), "FQUARRY-REF-491");
+    assert_eq!(err1.exit_code(), 8);
+
+    let inv_retry = commit_obligation_release(
+        &mut writer,
+        tip7.as_ref(),
+        "occ:inv-pack",
+        "eff:inv-pack",
+        out_of_interval,
+    )
+    .unwrap();
+    assert_eq!(inv_retry.outcome, inv1.outcome);
 }

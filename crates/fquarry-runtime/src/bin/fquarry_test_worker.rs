@@ -132,6 +132,14 @@ fn main() -> ExitCode {
         "sleep" => {
             let start = Instant::now();
             let total = Duration::from_millis(sleep_ms.max(100));
+            // An optional pid file tells a test the child is running, so a live cancel can
+            // wait for the spawn instead of guessing how long it takes.
+            if let Some(path) = &pid_file
+                && let Err(err) = fs::write(path, format!("{}\n", std::process::id()))
+            {
+                eprintln!("failed writing pid file: {err}");
+                return ExitCode::from(66);
+            }
             while start.elapsed() < total {
                 thread::sleep(Duration::from_millis(20));
             }

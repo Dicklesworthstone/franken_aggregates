@@ -35,6 +35,18 @@ Derivations for every exact fixture value in `bd003_fixtures.json` (plan §12.4,
      `i128::MAX = 170141183460469231731687303715884105727`,
      `u128::MAX = 340282366920938463463374607431768211455`,
      and synthetic timestamp `9007199254740993` POSIX ns.
+   - Pinned expectations were derived **outside `fquarry-wire`** (ADR-VERIFY-04): RFC 8785 JCS via
+     Python `json.dumps(v, sort_keys=True, separators=(",", ":"))` (every key is ASCII and every exact
+     value is a JSON string, so this is exact JCS here), BLAKE3-256 via the external `b3sum` CLI.
+     - `expected_jcs`: the value's JCS bytes, e.g. `"9007199254740991"` including the quotes.
+     - `expected_jcs_blake3`: `b3sum` of `expected_jcs`.
+     - `expected_preimage_blake3`: `b3sum` of `be_u64(27) || "fquarry.wire.signed-json.v1" || JCS`
+       of `{"body":<value>,"codec":"rfc8785-jcs-v1","purpose":<name>,"schema":"fquarry.parity.v1"}`.
+   - `signed_parity_payload` pins the same three facts for the single `gate_surf_02_parity` payload
+     whose `body` holds all six values (preimage 410 bytes). Reproduce:
+     `jq -j '.signed_parity_payload.expected_jcs' bd003_fixtures.json | b3sum --no-names -`
+   - `wire_conformance.rs` and the `signed-bytes` step of `bd003_fixture_cli` (exit 8 on any
+     mismatch) compare the candidate against these values.
 
 5. **Sample `FaIntentEnvelope` v1 (`sample_fa_intent`, §39.4)**:
    - Local sample shaped like BD-054's `INT-SLICE-002` outbox intent with `schema = "fquarry.fa_intent.v1"`,

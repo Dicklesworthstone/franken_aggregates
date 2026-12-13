@@ -24,7 +24,7 @@ use fquarry_wire::fa_intent::{
     decode_fa_intent_strict,
 };
 use fquarry_wire::noclaim::{NoClaimFlags, check_l14_flag_literals};
-use fquarry_wire::{FQUARRY_REF_491, FQUARRY_REF_491_EXIT, WireDigest, WireErrorKind, WorldRef};
+use fquarry_wire::{FQUARRY_REF_491, FQUARRY_REF_491_EXIT, WireErrorKind, WorldRef};
 use serde_json::Value;
 
 fn crate_root() -> PathBuf {
@@ -608,34 +608,95 @@ fn signed_json_payload_preimage_format_tamper_checks_and_six_parity_values() {
         preimage
     );
 
-    // Compute deterministic BLAKE3-256 JCS digests for each of the 6 parity values (dev-dep blake3)
+    // The candidate's JCS bytes and preimage must equal values derived OUTSIDE fquarry-wire
+    // (Python compact sorted-key JSON + external `b3sum`; derivation in tests/fixtures/README.md,
+    // ADR-VERIFY-04). Building the expectation from the candidate's own output proves nothing.
     let root = load_fixture_root();
+    let pinned = &root["signed_parity_payload"];
+    assert_eq!(pinned["schema"].as_str().unwrap(), payload.schema);
+    assert_eq!(pinned["purpose"].as_str().unwrap(), payload.purpose);
+    assert_eq!(
+        String::from_utf8(jcs.clone()).unwrap(),
+        pinned["expected_jcs"].as_str().unwrap()
+    );
+    assert_eq!(
+        blake3::hash(&jcs).to_hex().to_string(),
+        pinned["expected_jcs_blake3"].as_str().unwrap()
+    );
+    assert_eq!(
+        preimage.len() as u64,
+        pinned["expected_preimage_len"].as_u64().unwrap()
+    );
+    assert_eq!(
+        blake3::hash(&preimage).to_hex().to_string(),
+        pinned["expected_preimage_blake3"].as_str().unwrap()
+    );
+
+    // Each of the 6 parity values: JCS bytes, their BLAKE3-256, and the BLAKE3-256 of the
+    // per-value signing preimage (schema `fquarry.parity.v1`, purpose = value name), all pinned.
     let parity = root["signed_parity_values_6"].as_array().unwrap();
     assert_eq!(parity.len(), 6);
     for item in parity {
+        let name = item["name"].as_str().unwrap();
         let kind = item["kind"].as_str().unwrap();
         let val_raw = serde_json::to_vec(&item["value"]).unwrap();
-        let jcs_bytes = match kind {
+        let (jcs_bytes, item_preimage) = match kind {
             "exact_i128" => {
                 let (v, b): (ExactI128, _) = from_strict_json(&val_raw, budget()).unwrap();
                 assert_eq!(to_jcs_bytes(&v, budget()).unwrap(), b);
-                b
+                let p = SignedJsonPayload::new("fquarry.parity.v1", name, v).unwrap();
+                (
+                    b,
+                    p.signing_preimage(DEFAULT_PROTOCOL_DOMAIN_TAG, budget())
+                        .unwrap(),
+                )
             }
             "exact_u128" => {
                 let (v, b): (ExactU128, _) = from_strict_json(&val_raw, budget()).unwrap();
                 assert_eq!(to_jcs_bytes(&v, budget()).unwrap(), b);
-                b
+                let p = SignedJsonPayload::new("fquarry.parity.v1", name, v).unwrap();
+                (
+                    b,
+                    p.signing_preimage(DEFAULT_PROTOCOL_DOMAIN_TAG, budget())
+                        .unwrap(),
+                )
             }
             "posix_nanos" => {
                 let (v, b): (PosixNanos, _) = from_strict_json(&val_raw, budget()).unwrap();
                 assert_eq!(to_jcs_bytes(&v, budget()).unwrap(), b);
-                b
+                let p = SignedJsonPayload::new("fquarry.parity.v1", name, v).unwrap();
+                (
+                    b,
+                    p.signing_preimage(DEFAULT_PROTOCOL_DOMAIN_TAG, budget())
+                        .unwrap(),
+                )
             }
             other => panic!("unexpected parity kind {other}"),
         };
-        let hex = blake3::hash(&jcs_bytes).to_hex().to_string();
-        assert!(WireDigest::parse_hex(&hex).is_ok());
+        assert_eq!(
+            String::from_utf8(jcs_bytes.clone()).unwrap(),
+            item["expected_jcs"].as_str().unwrap(),
+            "{name}: JCS bytes"
+        );
+        assert_eq!(
+            blake3::hash(&jcs_bytes).to_hex().to_string(),
+            item["expected_jcs_blake3"].as_str().unwrap(),
+            "{name}: JCS BLAKE3-256"
+        );
+        assert_eq!(
+            blake3::hash(&item_preimage).to_hex().to_string(),
+            item["expected_preimage_blake3"].as_str().unwrap(),
+            "{name}: preimage BLAKE3-256"
+        );
     }
+
+    // Planted negative: a one-unit change to a parity value must change its pinned digest.
+    let bumped = ExactI128(((1i128 << 53) - 1) + 1);
+    let bumped_jcs = to_jcs_bytes(&bumped, budget()).unwrap();
+    assert_ne!(
+        blake3::hash(&bumped_jcs).to_hex().to_string(),
+        parity[0]["expected_jcs_blake3"].as_str().unwrap()
+    );
 }
 
 // ---------------------------------------------------------------------------

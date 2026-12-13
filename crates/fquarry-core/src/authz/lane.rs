@@ -23,7 +23,9 @@ use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Serialize};
 
-use crate::authz::arbiter::{AllocationLane, FallbackLane, MissedDenominator};
+use crate::authz::arbiter::{
+    AllocationLane, FallbackLane, MissedDenominator, StratumDisposition,
+};
 use crate::ids::EvidenceCutId;
 
 pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
@@ -43,6 +45,10 @@ pub enum RecordedStratumVerdict {
 impl RecordedStratumVerdict {
     pub const fn is_independent_pass(self) -> bool {
         matches!(self, Self::Pass)
+    }
+
+    pub const fn is_passing_stage_or_self_check(self) -> bool {
+        matches!(self, Self::Pass | Self::PassSelfVerified)
     }
 }
 
@@ -153,6 +159,75 @@ pub struct AdmittedLaneRecord {
 impl AdmittedLaneRecord {
     pub const SCHEMA_V1: &'static str = "fquarry.bd049.admitted_lane.v1";
 
+    /// Validate structural and doctrine invariants after deserialization or construction.
+    pub fn validate(&self) -> Result<(), LaneSelectionError> {
+        if self.schema != Self::SCHEMA_V1 {
+            return Err(LaneSelectionError::InvalidInput(
+                "AdmittedLaneRecord schema mismatch",
+            ));
+        }
+        if !self.synthetic {
+            return Err(LaneSelectionError::InvalidInput(
+                "BD-049 M1 admitted lane record must carry synthetic = true",
+            ));
+        }
+        if self.gate_auth_01_bead != "BD-049.01"
+            || self.gate_auth_03_bead != "BD-049.03"
+            || self.gate_auth_02_bead != "BD-049.02"
+            || self.gate_auth_01_receipt_id.trim().is_empty()
+            || self.gate_auth_03_receipt_id.trim().is_empty()
+            || self.lane_receipt_id.trim().is_empty()
+        {
+            return Err(LaneSelectionError::InvalidInput(
+                "AdmittedLaneRecord carries invalid bead or receipt identifiers",
+            ));
+        }
+        if !self.gate_auth_01_verdict.is_passing_stage_or_self_check()
+            || !self.gate_auth_03_verdict.is_passing_stage_or_self_check()
+        {
+            return Err(LaneSelectionError::InvalidInput(
+                "mandatory child gates BD-049.01 and BD-049.03 must be Pass or PassSelfVerified",
+            ));
+        }
+        let lane_consistent = match self.selected_lane {
+            AllocationLane::Pooled => {
+                self.pooled_admitted
+                    && !self.kill_auth_2_active
+                    && self.fallback_lane.is_none()
+                    && self.lane_receipt_is_stage_receipt
+                    && self.lane_receipt_verdict.is_independent_pass()
+                    && self.missed_denominators.is_empty()
+                    && self.gate_auth_02_receipt_id.is_some()
+                    && !self.gate_auth_02_dispositions.is_empty()
+                    && self
+                        .gate_auth_02_dispositions
+                        .values()
+                        .copied()
+                        .all(RecordedStratumVerdict::is_independent_pass)
+            }
+            AllocationLane::Disjoint => {
+                !self.pooled_admitted
+                    && self.kill_auth_2_active
+                    && self.fallback_lane == Some(FallbackLane::DisjointPreallocation)
+                    && !self.lane_receipt_is_stage_receipt
+                    && self.lane_receipt_verdict.is_passing_stage_or_self_check()
+            }
+            AllocationLane::ParentFifo => {
+                !self.pooled_admitted
+                    && self.kill_auth_2_active
+                    && self.fallback_lane == Some(FallbackLane::ParentOperatedBaseline)
+                    && !self.lane_receipt_is_stage_receipt
+                    && self.lane_receipt_verdict.is_passing_stage_or_self_check()
+            }
+        };
+        if !lane_consistent {
+            return Err(LaneSelectionError::InvalidInput(
+                "AdmittedLaneRecord violates pooled/fallback/KILL-AUTH-2 invariants",
+            ));
+        }
+        Ok(())
+    }
+
     /// Domain-separated BLAKE3-256 digest over canonical JCS JSON bytes.
     pub fn digest(&self) -> Result<WireDigest, LaneSelectionError> {
         let bytes = to_jcs_bytes(self, DecodeBudget::standard())
@@ -201,6 +276,16 @@ pub fn select_admitted_lane(
             "gate_auth_03 must identify BD-049.03 / GATE-AUTH-03 with non-empty receipt_id",
         ));
     }
+    if !input.gate_auth_01.verdict.is_passing_stage_or_self_check() {
+        return Err(LaneSelectionError::InvalidInput(
+            "mandatory stage gate BD-049.01 (GATE-AUTH-01) must be Pass or PassSelfVerified",
+        ));
+    }
+    if !input.gate_auth_03.verdict.is_passing_stage_or_self_check() {
+        return Err(LaneSelectionError::InvalidInput(
+            "mandatory stage gate BD-049.03 (GATE-AUTH-03) must be Pass or PassSelfVerified",
+        ));
+    }
     if input.fallback.integration_receipt_id.trim().is_empty() {
         return Err(LaneSelectionError::InvalidInput(
             "fallback integration_receipt_id must be non-empty",
@@ -215,6 +300,15 @@ pub fn select_admitted_lane(
         if g2.stratum_verdicts.keys().any(|k| k.trim().is_empty()) {
             return Err(LaneSelectionError::InvalidInput(
                 "gate_auth_02 stratum_verdicts keys must be non-empty",
+            ));
+        }
+        if g2.missed_denominators.iter().any(|m| {
+            m.trace_id.trim().is_empty()
+                || m.scope.trim().is_empty()
+                || m.disposition == StratumDisposition::Pass
+        }) {
+            return Err(LaneSelectionError::InvalidInput(
+                "gate_auth_02 missed_denominators entries must have non-blank trace_id/scope and non-Pass disposition",
             ));
         }
     }
@@ -295,29 +389,40 @@ pub fn select_admitted_lane(
             true,
             RecordedStratumVerdict::Pass,
         )
-    } else if input.fallback.disjoint_verified {
-        (
-            AllocationLane::Disjoint,
-            Some(FallbackLane::DisjointPreallocation),
-            false,
-            true,
-            input.fallback.integration_receipt_id.clone(),
-            false,
-            input.fallback.integration_verdict,
-        )
     } else {
-        (
-            AllocationLane::ParentFifo,
-            Some(FallbackLane::ParentOperatedBaseline),
-            false,
-            true,
-            input.fallback.integration_receipt_id.clone(),
-            false,
-            input.fallback.integration_verdict,
-        )
+        if !input
+            .fallback
+            .integration_verdict
+            .is_passing_stage_or_self_check()
+        {
+            return Err(LaneSelectionError::InvalidInput(
+                "fallback integration_verdict must be Pass or PassSelfVerified when pooled is withheld",
+            ));
+        }
+        if input.fallback.disjoint_verified {
+            (
+                AllocationLane::Disjoint,
+                Some(FallbackLane::DisjointPreallocation),
+                false,
+                true,
+                input.fallback.integration_receipt_id.clone(),
+                false,
+                input.fallback.integration_verdict,
+            )
+        } else {
+            (
+                AllocationLane::ParentFifo,
+                Some(FallbackLane::ParentOperatedBaseline),
+                false,
+                true,
+                input.fallback.integration_receipt_id.clone(),
+                false,
+                input.fallback.integration_verdict,
+            )
+        }
     };
 
-    Ok(AdmittedLaneRecord {
+    let record = AdmittedLaneRecord {
         schema: AdmittedLaneRecord::SCHEMA_V1.into(),
         synthetic: true,
         no_claim_flags: NoClaimFlags::FALSE,
@@ -341,5 +446,7 @@ pub fn select_admitted_lane(
         missed_denominators,
         pinned_build_digest: input.gate_auth_01.build_digest.clone(),
         pinned_evidence_cut: input.gate_auth_01.evidence_cut.clone(),
-    })
+    };
+    record.validate()?;
+    Ok(record)
 }

@@ -1,0 +1,56 @@
+{
+  "schema": "fquarry.gate_core_01.fixture.v1",
+  "note": "GATE-CORE-01 expected values written by hand from the plan text (§9.4, §9.7, App. D.1) before the implementation runs (ADR-VERIFY-04). Read by examples/gate_core_01_case.rs and tests/e2e/bd-004.sh.",
+  "moisture": {
+    "derivation": "25 st as weighed at 4 % water by wet mass: water = 25 x 4/100 = 1 st, dry = 25 - 1 = 24 st; dry-basis fraction = water/dry = 1/24, and 25/(1 + 1/24) = 24 st",
+    "wet_st": { "num": "25", "den": "1" },
+    "dry_st": { "num": "24", "den": "1" },
+    "water_st": { "num": "1", "den": "1" },
+    "wet_basis_fraction": { "num": "1", "den": "25" },
+    "dry_basis_fraction": { "num": "1", "den": "24" }
+  },
+  "metric": {
+    "derivation": "1 st = 0.90718474 t = 45359237/50000000 t; dry 24 x 45359237/50000000 = 136077711/6250000 t (21.77243376 t); water 45359237/50000000 t; wet 25 x 45359237/50000000 = 45359237/2000000 t",
+    "dry_t": { "num": "136077711", "den": "6250000" },
+    "water_t": { "num": "45359237", "den": "50000000" },
+    "wet_t": { "num": "45359237", "den": "2000000" }
+  },
+  "asp": {
+    "derivation": "C111 synthetic cohort, product positions fixed. Original: stone 80000 st @ $15 (variable cost $10), sand 20000 st @ $25 ($23). Current: stone 20000 st @ $14 ($10), sand 80000 st @ $24 ($23). ASP (80000x15 + 20000x25)/100000 = $17/st -> (20000x14 + 80000x24)/100000 = $22/st. Matched-price change at original weights 0.8x(-1) + 0.2x(-1) = -$1/st. Contribution 80000x5 + 20000x2 = $440000 -> 20000x4 + 80000x1 = $160000, change -$280000.",
+    "original_lines": [["stone", 80000, 15, 10], ["sand", 20000, 25, 23]],
+    "current_lines": [["stone", 20000, 14, 10], ["sand", 80000, 24, 23]],
+    "original_asp": { "num": "17", "den": "1" },
+    "current_asp": { "num": "22", "den": "1" },
+    "quantity_st": { "num": "100000", "den": "1" },
+    "original_revenue": { "num": "1700000", "den": "1" },
+    "current_revenue": { "num": "2200000", "den": "1" },
+    "matched_price_change": { "num": "-1", "den": "1" },
+    "original_contribution": { "num": "440000", "den": "1" },
+    "current_contribution": { "num": "160000", "den": "1" },
+    "contribution_change": { "num": "-280000", "den": "1" }
+  },
+  "missing_basis": {
+    "moisture": { "refusal": "FQUARRY-REF-102", "exit": 3, "case": "the 4 % moisture fraction with no fraction basis (neither wet nor dry)" },
+    "asp": { "refusal": "FQUARRY-REF-102", "exit": 3, "case": "the C111 stone line quantity with no counted-flow ton denominator" }
+  },
+  "time_cuts": {
+    "derivation": "Synthetic 2026 fall-back calendar: offset -04:00 on UTC [1793404800, 1793512800) s, -05:00 on [1793512800, 1793577600) s (06:00Z on 2026-11-01). Local wall time 1793496600 s occurs twice: first fold at -04:00 -> UTC 1793496600 + 14400 = 1793511000 s (< 1793512800, first period); second fold at -05:00 -> 1793496600 + 18000 = 1793514600 s (>= 1793512800, second period). Without a fold the mapping is ambiguous and refuses.",
+    "dst_local_ns": "1793496600000000000",
+    "dst_first_utc_ns": "1793511000000000000",
+    "dst_second_utc_ns": "1793514600000000000",
+    "dst_unfolded_refusal": "FQUARRY-REF-205",
+    "late_recovery": {
+      "derivation": "Valid at 50, observed at 5, first available at 20 (witnessed), recorded at journal position 2 in frame b. Prospective cut known at 10 excludes it as not yet available; the retrospective cut known at 20 at head b includes it; a cut known at 20 but at the older head a excludes it as not recorded at that head.",
+      "prospective": "Excluded(NotYetAvailable)",
+      "retrospective": "Included",
+      "retrospective_old_head": "Excluded(NotRecordedAtHead)"
+    },
+    "superseded_approval": {
+      "derivation": "Predecessor approval valid [0, 50), successor [50, 100) (half-open). The cut at valid time 50 includes only the successor; the cut at 49 includes only the predecessor, which stays queryable.",
+      "at_50_predecessor": "Excluded(OutsideValidInterval)",
+      "at_50_successor": "Included",
+      "at_49_predecessor": "Included",
+      "at_49_successor": "Excluded(OutsideValidInterval)"
+    }
+  }
+}

@@ -543,10 +543,37 @@ fn byte_budgets_bound_writes_declared_lengths_and_actual_persisted_reads() {
         b"far too many bytes",
     )
     .unwrap();
+    // A stored object longer than its manifest declares is corrupt: the same integrity
+    // refusal (232) whether or not the overrun also exceeds the reader's body budget
+    // (review #26(3): this was 236 under the small budget and 232 under the default one).
     assert_refusal(
         bounded.get_exchange(&small_ref, &expected),
-        "FQUARRY-REF-236",
+        "FQUARRY-REF-232",
         8,
+    );
+    assert_refusal(
+        store.get_exchange(&small_ref, &expected),
+        "FQUARRY-REF-232",
+        8,
+    );
+    // One byte over the declared length, well inside both budgets, is the same defect.
+    fs::write(object_path(directory.path(), &small_body_manifest), b"abcd").unwrap();
+    for reader in [&bounded, &store] {
+        assert_refusal(
+            reader.get_exchange(&small_ref, &expected),
+            "FQUARRY-REF-232",
+            8,
+        );
+    }
+    // Control: the intact body still loads under the small budget.
+    fs::write(
+        object_path(directory.path(), &small_body_manifest),
+        small_body,
+    )
+    .unwrap();
+    assert_eq!(
+        bounded.get_exchange(&small_ref, &expected).unwrap().body,
+        small_body
     );
 }
 

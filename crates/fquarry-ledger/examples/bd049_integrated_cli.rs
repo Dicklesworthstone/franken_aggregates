@@ -248,6 +248,10 @@ fn main() -> ExitCode {
                         return ExitCode::from(8);
                     }
                 };
+            if let Err(e) = lane_record.validate() {
+                eprintln!("{e}");
+                return ExitCode::from(e.exit_code());
+            }
             let lane_digest = lane_record.digest().unwrap();
 
             // 1. Run held control + clear release + exact idempotent retry through a real

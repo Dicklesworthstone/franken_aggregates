@@ -9,12 +9,19 @@
 
 pub mod authority;
 pub mod decision_card;
+pub mod economic;
 pub mod obligation;
 pub mod support;
 pub mod uncertainty;
 
 pub use crate::ids::{ClusterId, GeoArtifactId, WorldRef};
 pub use decision_card::*;
+pub use economic::{
+    AccountCode, CarrierRelationship, ControlTransferPoint, CustodyTransferEventRef,
+    EconomicEvent, EconomicEventError, EconomicEventLeg, EconomicEventRef, EconomicLegAmount,
+    EconomicLegKind, FreightLegClass, FreightRole, LotRef, PolicyRef, PostingMode, PostingSide,
+    SourceEventRef, TransferTitleCutoff,
+};
 pub use support::*;
 
 use std::collections::{BTreeMap, BTreeSet};
