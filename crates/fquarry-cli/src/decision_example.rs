@@ -11,13 +11,13 @@ use fquarry_core::contract::uncertainty::{
     UncertaintyComponent, UncertaintySpec,
 };
 use fquarry_core::contract::{
-    ClaimScope, CountedActivityId, CountedMember, EvidenceClass, EvidenceValueCriterion,
-    MeasurandFamily, MeasurandId, PopulationGrain, PopulationManifest, QuantityClaim,
-    SourceEvidence, SourceRecordId, ValueState,
+    ClaimScope, ComparisonSpecId, CountedActivityId, CountedMember, EvidenceClass,
+    EvidenceValueCriterion, MeasurandFamily, MeasurandId, PopulationGrain, PopulationManifest,
+    QuantityClaim, SourceEvidence, SourceRecordId, ValueState,
 };
 use fquarry_core::ids::{
-    ComparisonSpecId, CountedFlowId, MethodEditionId, RevisionId, SimRunId, SimWorldId,
-    SiteCalendarId, SupportId, WitnessRef, WorldRef,
+    CountedFlowId, MethodEditionId, RevisionId, SimRunId, SimWorldId, SiteCalendarId, SupportId,
+    WitnessRef, WorldRef,
 };
 use fquarry_core::money::{
     Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
