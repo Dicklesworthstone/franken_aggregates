@@ -432,6 +432,50 @@ opening reinterpretation; and planted infeasible committed history.
 real fenced cell publication and emits explicitly synthetic JSON. These are
 producer checks, not independent authority or durability qualification.
 
+## Economic recognition on the resource journal
+
+DESIGN (BD-049.01, BD-042.01, §25.3 and §33.5): an optional `EconomicDraft` list travels
+inside the existing authorized resource request. The same fenced journal publication therefore
+commits the resource disposition and its classified economic inputs. No independent outbox file or
+second publication can acknowledge money without its physical transition. Legacy resource-only
+requests retain their canonical encoding and authority payload.
+
+Drafts name recognition purpose, policy, exact classified legs and optional custody/control/title
+references. They supply no occurrence, event identity, company, source transition, evidence cut or
+supersession pointer. Preparation canonicalizes purpose and leg order. Both request fingerprint and
+authorization payload bind the full drafts. The consumer authenticates the policy and classification
+premises; this adapter never infers a price, tax, conversion, invoice or cash receipt from stock units.
+
+`AuthorizedReservationState::economic_events` reconstructs canonical `EconomicEvent` records only
+from applied original frames. Exact retries, occurrence aliases and refused requests add no events.
+Book-effect identity is domain-separated over the Sim world, company, authoritative source transition
+and recognition purpose. Distinct partial tickets of one physical business effect remain distinct
+recognitions; occurrence, transport order and period are not additional recognition identities.
+
+Only fulfilment and correction accept drafts. A correction retains the complete purpose roster and
+policy of its original ticket's current revision. Its new records automatically supersede those current
+records, which remain in the journal and event projection. An empty correction cannot erase earlier
+economics, and an unknown or stale predecessor cannot redirect another ticket's recognition. The
+existing resource correction rules, including the hold after discharge, continue to apply.
+
+Each transition admits at most 32 drafts with at most 128 legs each. A reconstructed outbox retains at
+most 4096 events, 32,768 legs and 16 MiB of canonical event bytes, including superseded predecessors.
+Existing request and journal bounds also apply. Exceeding those limits refuses with 236/8; malformed
+events or inconsistent recognition lineage refuse with 232/8. Imbalance is not a new generic admission
+policy: the downstream Sim fold reports its own `balanced` result and `NotBookedInFA` status.
+
+`commit_obligation_checked_reservation_with_economic_check` invokes a caller-supplied check on the
+complete prospective event set under the actual cell fence, after new resource/authority admission
+and before publication. A runtime can execute its real fold and bounded projection there, so aggregate
+basis, arithmetic or serialization failure cannot leave an unprojectable committed state. The callback
+is skipped for retries, aliases and refused admission; its failure leaves the committed head unchanged.
+It performs no external book posting and supplies no independent verification receipt.
+
+`tests/authorized_reservations.rs` exercises partial tickets, original-occurrence replay, correction
+supersession, changed-economics conflicts, omitted purposes, changed policies, budget refusals and a
+prospective projection failure through the real filesystem cell. These synthetic producer controls do
+not qualify external classification policy or close either bead.
+
 ## Scoped current and historical reads
 
 `Cell::read_cut` (BD-009, §13.4) selects a verified journal and its active head

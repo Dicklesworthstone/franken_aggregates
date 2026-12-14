@@ -11,6 +11,7 @@ pub mod authorized_reservation;
 pub mod cas;
 pub mod cell;
 pub mod effect;
+pub mod economic_outbox;
 pub mod fault;
 pub mod forecast_registry;
 pub mod frame;

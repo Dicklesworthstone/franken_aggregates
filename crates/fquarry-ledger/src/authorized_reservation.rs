@@ -17,6 +17,7 @@ use fquarry_core::contract::authority::{
     authorize_receipt, validate_recorded,
 };
 use fquarry_core::contract::obligation::{ObligationContext, ResolvedObligations};
+use fquarry_core::contract::economic::EconomicEvent;
 use fquarry_core::ids::{DomainEffectKey, EntityId};
 use fquarry_core::time::AggClock;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::CasError;
 use crate::cell::{Cell, CellError, CellWriter, CommittedAppend};
 use crate::effect::{EffectRequest, FrameDisposition, StoredDisposition};
+use crate::economic_outbox::{EconomicDraft, EconomicOutbox, authority_payload, normalize_drafts, validate_drafts};
 use crate::fault::BoundaryFaultHook;
 use crate::journal::VerifiedJournal;
 use crate::reservation::{
@@ -75,6 +77,8 @@ struct AuthorizedCommand {
     charter: Charter,
     path: Vec<Mandate>,
     actor: ReservationActor,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    economics: Vec<EconomicDraft>,
 }
 
 struct DecodedRequest {
@@ -94,6 +98,22 @@ pub fn prepare_authorized_reservation(
     actor: ReservationActor,
     budget: DecodeBudget,
 ) -> Result<EffectRequest, CellError> {
+    prepare_authorized_reservation_with_economics(
+        config, resource, charter, path, actor, budget, &[],
+    )
+}
+
+/// Bind classified synthetic recognition to the same durable request as its
+/// physical transition. No event is emitted by preparation or a refused request.
+pub fn prepare_authorized_reservation_with_economics(
+    config: &ReservationConfig,
+    resource: &EffectRequest,
+    charter: &Charter,
+    path: &[Mandate],
+    actor: ReservationActor,
+    budget: DecodeBudget,
+    drafts: &[EconomicDraft],
+) -> Result<EffectRequest, CellError> {
     if path.is_empty() || path.len() > 32 {
         return Err(AuthorityError::MandateUnavailable("invalid authority path length").into());
     }
@@ -105,8 +125,10 @@ pub fn prepare_authorized_reservation(
         charter: charter.clone(),
         path: path.to_vec(),
         actor,
+        economics: normalize_drafts(drafts, budget)?,
     };
-    derive_intent(config, resource, &command)?;
+    validate_drafts(config, resource, &command.resource, &command.economics, budget)?;
+    derive_intent(config, resource, &command, budget)?;
     let bytes = to_jcs_bytes(&command, budget)?;
     Ok(EffectRequest::new(
         resource.identity().clone(),
@@ -137,7 +159,8 @@ fn decode_request(
     config
         .validate_request(&resource, budget)
         .map_err(resource_error)?;
-    let intent = derive_intent(config, &resource, &command)?;
+    validate_drafts(config, &resource, &command.resource, &command.economics, budget)?;
+    let intent = derive_intent(config, &resource, &command, budget)?;
     Ok(DecodedRequest {
         command,
         resource,
@@ -164,6 +187,7 @@ fn derive_intent(
     config: &ReservationConfig,
     resource: &EffectRequest,
     command: &AuthorizedCommand,
+    budget: DecodeBudget,
 ) -> Result<ActionIntent, CellError> {
     let leaf = command
         .path
@@ -225,7 +249,7 @@ fn derive_intent(
         clock: command.actor.clock,
         at: command.resource.at(),
         basis: command.actor.basis.clone(),
-        payload: resource.fingerprint().clone(),
+        payload: authority_payload(resource, &command.economics, budget)?,
         debits,
     })?)
 }
@@ -249,6 +273,7 @@ pub struct AuthorizedReservationState {
     resources: ReservationState,
     exposure: AuthorityUsage,
     lineages: BTreeMap<DomainEffectKey, Vec<UsageAccount>>,
+    economics: EconomicOutbox,
 }
 
 impl AuthorizedReservationState {
@@ -257,6 +282,12 @@ impl AuthorizedReservationState {
     }
     pub fn exposure(&self) -> &AuthorityUsage {
         &self.exposure
+    }
+
+    /// Recognition records from applied original frames at this exact journal cut.
+    /// Superseded predecessors remain available to the downstream Sim fold.
+    pub fn economic_events(&self) -> &[EconomicEvent] {
+        self.economics.events()
     }
 
     fn usage_for(
@@ -345,6 +376,7 @@ pub fn replay_authorized_reservations(
         resources: ReservationState::new(config, limits),
         exposure: BTreeMap::new(),
         lineages: BTreeMap::new(),
+        economics: EconomicOutbox::default(),
     };
     for entry in journal.entries() {
         let decoded = decode_request(config, entry.request(), budget)?;
@@ -378,6 +410,10 @@ pub fn replay_authorized_reservations(
             CasError::Integrity("committed authority violates its grant or exposure limits")
         })?;
         state.exposure.extend(projected);
+        state.economics.apply_new(
+            config, &decoded.resource, &decoded.command.resource,
+            &decoded.command.economics, budget,
+        )?;
         if matches!(
             decoded.command.resource.operation(),
             ReservationOperation::Reserve { .. }
@@ -468,6 +504,7 @@ where
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
         (before_publish, None),
+        |_| Ok(()),
     )
 }
 
@@ -496,6 +533,7 @@ where
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
         (|| Ok(()), Some(fault)),
+        |_| Ok(()),
     )
 }
 
@@ -545,6 +583,29 @@ where
     R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
     P: FnOnce() -> Result<(), CellError>,
 {
+    commit_obligation_checked_reservation_with_economic_check(
+        writer, config, request, limits, budget, resolve, before_publish, |_| Ok(()),
+    )
+}
+
+/// Check the complete prospective economic projection while the company-cell
+/// fence is held. The callback runs only for a new successful transition; aliases,
+/// exact retries and refused resource/authority admission do not invoke it.
+pub fn commit_obligation_checked_reservation_with_economic_check<R, P, V>(
+    writer: &mut CellWriter,
+    config: &ReservationConfig,
+    request: &EffectRequest,
+    limits: ReservationLimits,
+    budget: DecodeBudget,
+    resolve: R,
+    before_publish: P,
+    check_economics: V,
+) -> Result<CommittedAppend, CellError>
+where
+    R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
+    P: FnOnce() -> Result<(), CellError>,
+    V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
+{
     commit_with_evidence(
         writer,
         config,
@@ -587,10 +648,11 @@ where
             },
         ),
         (before_publish, None),
+        check_economics,
     )
 }
 
-fn commit_with_evidence<R, E, G, P>(
+fn commit_with_evidence<R, E, G, P, V>(
     writer: &mut CellWriter,
     config: &ReservationConfig,
     request: &EffectRequest,
@@ -598,11 +660,13 @@ fn commit_with_evidence<R, E, G, P>(
     budget: DecodeBudget,
     checks: (R, G),
     publish: (P, Option<&BoundaryFaultHook>),
+    check_economics: V,
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<(AuthoritySnapshot, E), CellError>,
     G: FnOnce(&ActionIntent, &AuthoritySnapshot, E) -> Result<(), CellError>,
     P: FnOnce() -> Result<(), CellError>,
+    V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
 {
     let (resolve, guard) = checks;
     let (before_publish, fault) = publish;
@@ -628,10 +692,9 @@ where
             .into());
         }
         guard(&decoded.intent, &current, evidence)?;
-        let state = replay_authorized_reservations(config, journal, limits, budget)?;
+        let mut state = replay_authorized_reservations(config, journal, limits, budget)?;
         let mut usage = state.usage_for(config, &decoded)?;
-        let mut resources = state.resources;
-        let resource_disposition = match resources.apply_new(&decoded.resource, budget) {
+        let resource_disposition = match state.resources.apply_new(&decoded.resource, budget) {
             Ok(disposition) => Some(disposition),
             Err(error) if error.is_resource_unavailable() => None,
             Err(error) => return Err(resource_error(error)),
@@ -646,7 +709,18 @@ where
             &current.current,
             &usage,
         ) {
-            Ok(_) => Ok(resource_disposition.unwrap_or(FrameDisposition::Refused)),
+            Ok(_) => {
+                if let Some(disposition) = resource_disposition {
+                    state.economics.apply_new(
+                        config, &decoded.resource, &decoded.command.resource,
+                        &decoded.command.economics, budget,
+                    )?;
+                    check_economics(state.economic_events())?;
+                    Ok(disposition)
+                } else {
+                    Ok(FrameDisposition::Refused)
+                }
+            },
             Err(AuthorityError::SharedResourceUnavailable) => Ok(FrameDisposition::Refused),
             Err(error) => Err(error.into()),
         }
