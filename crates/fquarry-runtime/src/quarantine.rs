@@ -6,7 +6,7 @@ use fquarry_core::ids::OccurrenceId;
 use fquarry_core::kernelctl::ComputeBudget;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QuarantineWorkerReply, QuarantineWorkerRequest, decode_worker_reply,
-    WORKBOOK_SELECTION_BUDGET,
+    WORKBOOK_SELECTION_BUDGET, JSON_TABLE_SELECTION_BUDGET,
 };
 use crate::intake::{ExecutionControl, RuntimeError};
 use crate::supervise::{
@@ -45,6 +45,12 @@ pub fn run_quarantine_worker(
         let json = String::from_utf8(bytes)
             .map_err(|_| RuntimeError::usage("workbook selection must be valid UTF-8"))?;
         argv.extend(["--workbook-table-json".into(), json]);
+    }
+    if let Some(selection) = &request.json_table {
+        let bytes = fquarry_wire::canonical::to_jcs_bytes(selection, JSON_TABLE_SELECTION_BUDGET)?;
+        let json = String::from_utf8(bytes)
+            .map_err(|_| RuntimeError::usage("JSON table selection must be valid UTF-8"))?;
+        argv.extend(["--json-table-json".into(), json]);
     }
     let spec = WorkerSpec {
         program: program.to_path_buf(), argv, env: BTreeMap::new(), working_dir: None, budget,

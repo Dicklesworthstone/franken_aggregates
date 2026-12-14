@@ -297,6 +297,11 @@ fn execute(
                 "workbook_selection_fields":["sheet","header_row","first_data_row","last_data_row","columns"],
                 "workbook_column_fields":["column","expected_header","output_header"],
                 "workbook_scope":"verified coordinates and headers; caller-selected range; no guessed years, formula evaluation or independent admission",
+                "json_table":"--json-table FILE selects an exact JSON pointer and exhaustive native-to-output column mapping",
+                "json_table_selection_fields":["pointer","shape","columns"],
+                "json_table_column_fields":["field","output_header"],
+                "json_table_shapes":["record_array","arcgis_feature_set"],
+                "json_table_scope":"selected response table only; exact integers and explicit null absence; no geometry interpretation, whole-service coverage or source authentication",
                 "assurance":"caller-supplied local bytes; no independent source or worker admission",
             },
             "stored_ledger":{

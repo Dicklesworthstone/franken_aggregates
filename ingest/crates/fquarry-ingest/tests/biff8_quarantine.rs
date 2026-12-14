@@ -246,20 +246,36 @@ fn native_contact_headers_and_cross_row_numeric_tokens_keep_privacy_policy() {
     selected.columns[0].expected_header = "CONTACT_PHONE".into();
     selected.columns[0].output_header = "CONTACT_PHONE".into();
     selected.last_data_row = 5;
-    let mut sheet = fixture::bof(0x0010);
-    sheet.extend(fixture::label(2, 0, "CONTACT_PHONE"));
-    sheet.extend(fixture::label(2, 1, "Native Tons"));
-    sheet.extend(fixture::number(3, 1, 0x4093_4800_0000_0000)); // 1234 retained first
-    sheet.extend(fixture::number(4, 0, 0x4093_4800_0000_0000)); // same contact later
-    sheet.extend(fixture::record(0x000A, &[]));
-    let input = fixture::workbook_with_worksheet(sheet);
+    let workbook = |retained_tons_bits| {
+        let mut sheet = fixture::bof(0x0010);
+        sheet.extend(fixture::label(2, 0, "CONTACT_PHONE"));
+        sheet.extend(fixture::label(2, 1, "Native Tons"));
+        sheet.extend(fixture::number(3, 1, retained_tons_bits));
+        sheet.extend(fixture::number(4, 0, 0x4093_4800_0000_0000)); // 1234 contact later
+        sheet.extend(fixture::record(0x000A, &[]));
+        fixture::workbook_with_worksheet(sheet)
+    };
+    let input = workbook(0x4093_4800_0000_0000); // 1234 copied into retained tons first
     let options = QuarantineOptions { workbook: Some(selected.clone()), ..Default::default() };
-    let report = quarantine_bytes("va.dmm", &private, &input.container, &options).unwrap();
-    assert!(report.report.pii_tokens_detected > 0);
+    for enforce_pii_residual_scan in [false, true] {
+        let policy = QuarantineOptions { enforce_pii_residual_scan, ..options.clone() };
+        let refusal = quarantine_bytes("va.dmm", &private, &input.container, &policy).unwrap_err();
+        assert_eq!((refusal.code.as_str(), refusal.exit_code), ("FQUARRY-REF-265", 7));
+        assert_eq!(refusal.reason, "pii_residual_token_survived_quarantine");
+    }
+    let clean = workbook(0x4039_0000_0000_0000); // 25 retained; 1234 only in dropped contact
+    let report = quarantine_bytes("va.dmm", &private, &clean.container, &options).unwrap();
+    assert_eq!(report.report.pii_tokens_detected, 0);
+    assert_eq!(report.report.rows_in, 2);
+    assert_eq!(report.accepted_rows.len(), 2);
+    assert!(report.quarantined_rows.is_empty());
+    assert!(report.excluded_rows.is_empty());
+    assert_eq!(report.accepted_rows[0].cells["SOURCE_TONS"], CellValue::Integer {
+        value: 25, unit_native: "source_ton_unverified".into(),
+    });
+    assert_eq!(report.accepted_rows[1].cells["SOURCE_TONS"], CellValue::Empty);
     assert!(!report.headers.iter().any(|header| header == "CONTACT_PHONE"));
     assert!(!serde_json::to_string(&report).unwrap().contains("CONTACT_PHONE"));
-    let strict = QuarantineOptions { enforce_pii_residual_scan: true, ..options };
-    assert_eq!(quarantine_bytes("va.dmm", &private, &input.container, &strict).unwrap_err().code, "FQUARRY-REF-265");
     selected.columns[0].output_header = "PERMIT_ID".into();
     assert_eq!(quarantine_bytes("va.dmm", &private, &input.container, &QuarantineOptions {
         workbook: Some(selected), ..Default::default()

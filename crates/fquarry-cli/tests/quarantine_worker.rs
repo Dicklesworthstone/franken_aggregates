@@ -243,6 +243,71 @@ fn workbook_table_requires_worker_and_validates_selection_before_spawning() {
     }
 }
 
+fn json_table_selection(shape: &str) -> Value {
+    serde_json::json!({
+        "pointer":"/records", "shape":shape,
+        "columns":[
+            {"field":"id", "output_header":"PERMIT_ID"},
+            {"field":"value", "output_header":"TONS"},
+            {"field":"note", "output_header":"NAME"}
+        ]
+    })
+}
+
+#[test]
+fn json_requires_isolated_worker_and_explicit_valid_selection() {
+    let temp = tempdir().unwrap();
+    let input = temp.path().join("response.json");
+    let table = temp.path().join("selection.json");
+    let missing_worker = temp.path().join("not-built-ingest-worker");
+    fs::write(&input, br#"{"records":[]}"#).unwrap();
+    let (_, envelope) = invoke(
+        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None), temp.path(),
+    );
+    assert_refusal(&envelope, "FQUARRY-REF-531", 4);
+    // A JSON-only registered dialect cannot fall back to delimited text.
+    fs::write(&input, b"VALUE\n1\n").unwrap();
+    let (_, envelope) = invoke(
+        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None), temp.path(),
+    );
+    assert_refusal(&envelope, "FQUARRY-REF-531", 4);
+    let valid = json_table_selection("record_array");
+    fs::write(&table, serde_json::to_vec(&valid).unwrap()).unwrap();
+    let with_table = |worker: Option<&Path>| {
+        let mut command = args(&input, "sec_edgar_json_v1", "sec.edgar", worker);
+        command.extend(["--json-table".into(), table.to_str().unwrap().into()]);
+        command
+    };
+    let (_, envelope) = invoke(&with_table(None), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+    let (_, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-531", 4);
+    for mutation in ["pointer", "shape", "duplicate", "unknown", "json", "budget"] {
+        let mut value = valid.clone();
+        match mutation {
+            "pointer" => value["pointer"] = "records".into(),
+            "shape" => value["shape"] = "guess".into(),
+            "duplicate" => value["columns"][1]["field"] = "id".into(),
+            "unknown" => value["infer_fields"] = true.into(),
+            _ => {}
+        }
+        let bytes = match mutation {
+            "json" => b"{private-invalid-selection".to_vec(),
+            "budget" => vec![b' '; 8193],
+            _ => serde_json::to_vec(&value).unwrap(),
+        };
+        fs::write(&table, bytes).unwrap();
+        let (rendered, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+        assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+        assert!(!String::from_utf8(rendered).unwrap().contains("private-invalid-selection"));
+    }
+    // Conflicting selectors are usage errors before either selection is read.
+    let mut conflicting = with_table(Some(&missing_worker));
+    conflicting.extend(["--workbook-table".into(), temp.path().join("absent-selection").to_str().unwrap().into()]);
+    let (_, envelope) = invoke(&conflicting, temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+}
+
 fn assert_selected_tons_contract(cwd: &Path, worker: Option<&Path>) {
     let file = cwd.join("selected-tons.csv");
     for value in [
@@ -552,5 +617,72 @@ fn supervised_biff8_cross_closure_round_trip() {
         &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&worker)), temp.path(),
     );
     assert_refusal(&missing_selection, "FQUARRY-REF-261", 8);
+}
+
+#[test]
+#[ignore = "requires separately built real ingest executable in FQUARRY_INGEST_TEST_BIN"]
+fn supervised_json_cross_closure_round_trip() {
+    let worker = configured_worker();
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("response.json");
+    let table = temp.path().join("selection.json");
+    let raw = br#"{"records":[
+        {"id":"A","value":9007199254740993,"note":"private-json-marker"},
+        {"id":"B","value":2.5e1,"note":""},
+        {"id":"C","value":null,"note":""}
+    ]}"#;
+    fs::write(&file, raw).unwrap();
+    let selection = json_table_selection("record_array");
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let mut command = args(&file, "sec_edgar_json_v1", "sec.edgar", Some(&worker));
+    command.extend(["--json-table".into(), table.to_str().unwrap().into()]);
+    let (rendered, envelope) = invoke(&command, temp.path());
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.as_ref().unwrap();
+    assert_eq!(data["accepted_tons_sum"], "9007199254741018");
+    assert_eq!(data["report"]["rows_in"], 3);
+    assert_eq!(data["report"]["rows_accepted"], 3);
+    assert_eq!(data["report"]["rows_dropped"], 0);
+    let ingest = &data["ingest_worker"];
+    assert_eq!(ingest["json_table_selection"], selection);
+    assert_eq!(ingest["json_table"]["document_sha256"], sha256_wire_digest(raw).as_str());
+    assert_eq!(ingest["json_table"]["selected_rows"], 3);
+    assert_eq!(ingest["json_table"]["selected_columns"], 3);
+    assert_eq!(ingest["json_table"]["null_cells"], 1);
+    assert_eq!(ingest["input_assurance"], "CallerSuppliedLocalBytes");
+    assert_eq!(ingest["independently_admitted"], false);
+    assert!(ingest["zip_member"].is_null());
+    assert!(ingest["workbook"].is_null());
+    assert!(ingest["biff8_workbook"].is_null());
+    assert_reaped(&serde_json::from_value(ingest["process_witness"].clone()).unwrap(), 0);
+    assert!(!String::from_utf8(rendered).unwrap().contains("private-json-marker"));
+
+    let raw = br#"{"records":{"features":[
+        {"attributes":{"id":"A","value":25,"note":"private-arcgis-marker"},"geometry":{"x":1.25,"y":2.5}},
+        {"attributes":{"id":"B","value":7,"note":null}}
+    ],"exceededTransferLimit":false}}"#;
+    fs::write(&file, raw).unwrap();
+    let selection = json_table_selection("arcgis_feature_set");
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let mut command = args(&file, "ntad_arcgis_json_v1", "dot.ntad", Some(&worker));
+    command.extend(["--json-table".into(), table.to_str().unwrap().into()]);
+    let (rendered, envelope) = invoke(&command, temp.path());
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.as_ref().unwrap();
+    assert_eq!(data["accepted_tons_sum"], "32");
+    assert_eq!(data["report"]["rows_in"], 2);
+    assert_eq!(data["report"]["rows_accepted"], 2);
+    assert_eq!(data["report"]["rows_dropped"], 0);
+    let ingest = &data["ingest_worker"];
+    assert_eq!(ingest["json_table_selection"], selection);
+    assert_eq!(ingest["json_table"]["document_sha256"], sha256_wire_digest(raw).as_str());
+    assert_eq!(ingest["json_table"]["null_cells"], 1);
+    assert_reaped(&serde_json::from_value(ingest["process_witness"].clone()).unwrap(), 0);
+    assert!(!String::from_utf8(rendered).unwrap().contains("private-arcgis-marker"));
+
+    fs::write(&file, br#"{"records":{"features":[],"exceededTransferLimit":true}}"#).unwrap();
+    let (_, refused) = invoke(&command, temp.path());
+    assert_refusal(&refused, "FQUARRY-REF-261", 8);
+    assert_eq!(refused.refusal.as_ref().unwrap().reason, "arcgis_truncated_response");
 }
 

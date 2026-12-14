@@ -644,3 +644,71 @@ without an explicit worker returns REF-531/4; the worker requires an explicit ta
 
 These routes supply scoped local-file parses. They grant no source authenticity, complete
 workbook coverage, unit conversion, corpus admission or independent gate receipt.
+
+## Explicit native JSON table selection
+
+DESIGN (BD-019.03 / ADR-DATA-05): `data quarantine --file FILE --worker-bin ABSOLUTE
+--json-table TABLE.json --dialect ID --source ID` sends native JSON bytes to the isolated
+ingest worker. `--json-table` requires `--worker-bin` and is mutually exclusive with
+`--workbook-table`. The input must be a regular local file; stdin is not supported on this
+worker route. Main reads the selection as bounded data, binds it to the request and verifies
+the reply. It does not decode the source document.
+
+`TABLE.json` is a strict JSON object of at most 8 KiB, with an RFC 6901 `pointer`, a `shape`
+and an ordered `columns` mapping. For the synthetic document
+`{"records":[{"record_id":"synthetic-1","quantity":25}]}`, an illustrative selection is:
+
+~~~json
+{
+  "pointer": "/records",
+  "shape": "record_array",
+  "columns": [
+    {"field": "record_id", "output_header": "ID"},
+    {"field": "quantity", "output_header": "SOURCE_TONS"}
+  ]
+}
+~~~
+
+With `--source sec.edgar --dialect sec_edgar_json_v1`, this fixture has one selected row
+and `accepted_tons_sum = "25"`; the registered native unit is `st`. This caller-supplied
+mapping does not establish a publisher schema or validate the fixture's units, and no unit
+conversion occurs.
+
+`record_array` selects an array of record objects. `arcgis_feature_set` selects an object
+containing `features`, then reads each feature's `attributes` object. An empty pointer selects
+the document root; pointer escapes are limited to RFC 6901 `~0` and `~1`. Native field names
+are exact and unique, and output headers must be unique without regard to ASCII case. Every
+selected record must have exactly the mapped fields: missing fields, additional fields,
+nonobject rows and nested cell arrays or objects refuse. All selected rows participate in
+row conservation. Native JSON is accepted only under the registered `json`, `json_or_html`,
+`csv_or_json` and `arcgis_json_or_csv` containers; the last requires `arcgis_feature_set`.
+JSON-looking input without a selection refuses, and a JSON-only dialect cannot fall back to
+delimited text.
+
+The decoder preserves number lexemes without binary floating-point conversion. Mathematically
+integral decimal and exponent values become exact checked `i128` integers; out-of-range
+integers refuse. Nonintegral numbers remain lexical text. The worker's accepted-tons total
+uses the first available `PRODUCTION_TONS`, `SOURCE_TONS` or `TONS` column and refuses a
+noninteger value in that column. Native JSON `null` produces `NotObservable` with raw token
+`null`; it differs from empty strings, text `"null"`, numeric zero and agency suppressions,
+and does not increase the suppression count. Surrounding whitespace in text is preserved;
+suppression and zero-coercion policy checks still recognize padded tokens.
+
+Duplicate decoded object keys refuse throughout the document, including unselected metadata
+and equivalent escaped keys. Registered native PII columns cannot be aliased into retained
+columns; residual checks cover original numeric spellings as well as normalized values.
+Selected ArcGIS errors, enclosing error objects, `exceededTransferLimit: true` and malformed
+transfer-limit flags refuse. An absent or false transfer-limit flag permits inspection of
+the selected response; it does not prove service-wide completeness. No pagination or geometry
+interpretation occurs.
+
+The worker enforces a 64 MiB input budget, depth and decoded-data limits, and selection limits
+of 250,000 rows, 256 columns and 2,000,000 cells. Selection bytes and source bytes participate
+in request/reply identity. `data.ingest_worker.json_table_selection` preserves the selection;
+`data.ingest_worker.json_table` reports the document SHA-256 and selected row, column and null
+counts beside the verified process witness. Refusal remedies preserve the selected route.
+Raw rows do not cross the worker's summary boundary.
+
+These results describe caller-supplied local bytes and the selected response only. They grant
+no source authenticity, whole-document or whole-service coverage, publisher schema admission,
+licence admission, unit conversion, corpus admission or independent gate receipt.

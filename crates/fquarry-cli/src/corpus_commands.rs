@@ -319,6 +319,8 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                         "workbook": summary.workbook,
                         "biff8_workbook": summary.biff8_workbook,
                         "workbook_selection": reply.request.workbook,
+                        "json_table": summary.json_table,
+                        "json_table_selection": reply.request.json_table,
                         "parsed_ole2_biff8": summary.parsed_ole2_biff8,
                         "process_witness": witness,
                         "input_assurance": "CallerSuppliedLocalBytes",
@@ -329,7 +331,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
             QuarantineWorkerResult::Refused { refusal } => {
                 let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
-                for option in ["worker-bin", "timeout-ms", "workbook-table"] {
+                for option in ["worker-bin", "timeout-ms", "workbook-table", "json-table"] {
                     if let Some(value) = command.options.get(option) {
                         remedy.argv.extend([format!("--{option}"), value.clone()]);
                     }
@@ -348,13 +350,21 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
         };
     }
-    if command.options.contains_key("timeout-ms") || command.options.contains_key("workbook-table") {
+    if command.options.contains_key("timeout-ms") || command.options.contains_key("workbook-table")
+        || command.options.contains_key("json-table")
+    {
         return Err(QueryError {
             code: "FQUARRY-REF-492", exit: 2,
-            message: "--timeout-ms and --workbook-table require --worker-bin FILE for data quarantine".into(),
+            message: "--timeout-ms, --workbook-table and --json-table require --worker-bin FILE for data quarantine".into(),
         });
     }
     let raw = read_local_bytes(file_path)?;
+    if dialect.container == "json" || crate::quarantine_worker::looks_like_json(&raw) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "JSON quarantine requires --worker-bin /absolute/path/to/fquarry-ingest and --json-table FILE for an explicit table selection".into(),
+        });
+    }
     if crate::quarantine_worker::looks_like_zip(&raw) {
         return Err(QueryError {
             code: "FQUARRY-REF-531", exit: 4,

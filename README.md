@@ -146,6 +146,60 @@ reservation. It includes the original reservation transition, remaining and rele
 amounts, and each fulfilment ticket's current revision and quantities. This projection belongs
 to `data.head`; an older occurrence's receipt retains its original disposition.
 
+### Quarantine an explicitly selected JSON table
+
+Native JSON is decoded by the separately built ingest worker. Supply a local file and an exact
+table selection; `--json-table` requires `--worker-bin` and cannot be combined with
+`--workbook-table`. This example uses **synthetic data and an illustrative mapping**, not an
+assertion about an SEC publisher's JSON schema:
+
+~~~bash
+cat > synthetic-records.json <<'JSON'
+{"records":[{"record_id":"synthetic-1","quantity":25}]}
+JSON
+
+cat > json-table.json <<'JSON'
+{
+  "pointer": "/records",
+  "shape": "record_array",
+  "columns": [
+    {"field": "record_id", "output_header": "ID"},
+    {"field": "quantity", "output_header": "SOURCE_TONS"}
+  ]
+}
+JSON
+
+fquarry data quarantine --file synthetic-records.json \
+  --json-table json-table.json --worker-bin /absolute/path/to/fquarry-ingest \
+  --source sec.edgar --dialect sec_edgar_json_v1 --emit-report --check-pii --json
+~~~
+
+The expected selected row count is 1 and `accepted_tons_sum` is the exact string `"25"`.
+`unit_native` is `"st"` from the registered dialect. The command does not infer the input's
+units or perform a conversion; the example explicitly supplies that interpretation.
+
+The `pointer` uses RFC 6901 JSON Pointer syntax; an empty pointer selects the document root.
+`record_array` selects an array of objects. `arcgis_feature_set` selects an ArcGIS response
+object and reads its `features[].attributes`; use this shape for native JSON under a registered
+`arcgis_json_or_csv` dialect. Every selected record must contain exactly the mapped native
+fields. Missing or unmapped fields and nested cell values refuse, so columns cannot disappear
+silently. Field names are exact, including case, and no schema is inferred.
+
+JSON `null` becomes a typed `NotObservable` absence, distinct from an empty string, numeric zero
+and an agency suppression token. Integral decimal and exponent numbers are converted exactly
+within `i128`; nonintegral numbers retain their original lexical text. A nonintegral value in
+the selected tons column refuses instead of entering an integer total. Duplicate object keys,
+out-of-range integers and bounded-input violations also refuse. Native PII fields cannot be
+renamed around their registered drop policy, and residual checks retain original numeric
+spellings. Declared ArcGIS errors or truncated responses refuse; the worker does not fetch the
+next page.
+
+The response binds the document digest, selection, selected row and column counts, and explicit
+null count to the worker result. Counts cover the selected response only. Parsing grants no
+source authenticity, complete dataset coverage, unit conversion, corpus admission or independent
+gate receipt. The [CLI contract](crates/fquarry-cli/CONTRACT.md) gives the exact selection and
+refusal boundaries.
+
 ## Why aggregates
 
 Crushed stone and construction sand and gravel are the largest mined commodities in the U.S. by tonnage. They are
