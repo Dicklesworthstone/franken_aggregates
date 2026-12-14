@@ -453,6 +453,61 @@ operational feasibility is inferred. `derived_flip_margin` is null because no na
 scalar slice is admitted. Unquantified residuals withhold probabilities. Without
 `--show-flip`, an admitted model reports NotRequested; absent models retain Unavailable.
 
+### Computing finite evidence value (BD-040)
+
+**DESIGN — plan §27.4 / KA-AGG-26:** the optional `decision.evidence_study` contains
+`expected_root`, `evidence` (`SourceEvidence`) and a `study` with schema
+`fquarry.finite-evidence-study.v1`. It binds the same resolved uncertainty digest,
+the exact complete joint-world roster, and the cut's `valid_at` decision instant.
+Restricted study evidence returns the same opaque Redacted result before semantic
+study errors can disclose its values. A source reference does not authenticate a
+diagnostic, payoff, legal permission or sampling support.
+
+The study declares actions, a safe fallback, no-study availability, each world's
+complete common-basis `ExactMoney` payoff table and lawful actions, and each observable
+outcome's arrival instant, available actions and complete `P(outcome | world)` row.
+`no_study_actions` fixes the common offered opportunity set. Outcomes may narrow that
+set; this slice does not add new opportunities after a study. Statewise benchmarks
+exclude actions outside it, even if such actions have supplied payoff rows.
+Each world's outcome probabilities must sum exactly to one. The core enumerates the
+bounded `DeterministicObservable` policy class: one action per result, shared across
+every world that can produce that result. `MinimaxExpectedRegret` takes expectation
+over test noise before the worst state; `WorstRealization` also maximizes over the
+possible result. Neither criterion supplies a prior or EVSI. Diagnostic noise may
+randomize the resulting action despite the deterministic observation map; this is
+conditional policy regret reduction, not an information-only value or a randomized
+minimax optimum.
+
+Lawfulness must hold in every compatible state. Results after the explicitly
+inclusive `exercise_deadline` permit only the fallback, retaining the same original
+opportunity benchmark. The unconditional nonnegative study/holding cost is added
+once, and all expected regrets remain exact major-currency ratios with the complete
+money basis. The supplied payoff table already expresses the common cash dates and
+horizon; the evaluator does not invent discounting or branch-dependent delay losses.
+An expensive or late test can have negative net reduction. A tie retains NoStudy.
+
+Claim reads return `data.evidence_value` with the no-study action, observable policy,
+state regrets, binding worlds, compatible states after each outcome, cost, net regret
+reduction and the preferred alternative **within the declared model**. `--show-flip`
+also exposes the supplied study for inspection. The projection always withholds
+operational recommendation and action authority. An Indeterminate uncertainty root
+keeps the evidence result Indeterminate even when its finite conditional arithmetic
+is available. No evidence purchase, plan mutation or external action occurs.
+
+`robot-docs schemas` supplies a complete executable synthetic input, with computed
+population and uncertainty digests, at `data.claim_decision.evidence_example`:
+
+~~~sh
+fquarry robot-docs schemas --json | jq '.data.claim_decision.evidence_example' > evidence.json
+fquarry claim explain --input evidence.json --show-flip --json
+~~~
+
+Its KA-AGG-26 premises are +$200/−$1,200 versus a $0 fallback, a symmetric 95% test and
+$50 cost. The exact deterministic answer is $200 no-study regret, $10/$60 conditional
+state regrets, $110 worst regret after cost and $90 net reduction. Both worlds remain
+possible after either outcome. These are synthetic producer controls, not the held
+ten-card BD-040 pilot, independent gate admission or proof of real-world usefulness.
+
 ### Ledger input: fquarry.ledger-query.v1
 
 A minimal genesis request, usable only for an already initialized matching cell, is:

@@ -442,3 +442,171 @@ fn decision_root_binds_an_aggregated_target_and_preserves_all_parent_ancestry() 
         assert!(data["ancestry"].as_array().unwrap().contains(&json!(component.claim)));
     }
 }
+
+fn evidence_fixture() -> Value {
+    fquarry_cli::catalog::evidence_decision_example()
+}
+
+fn exact(amount: i128) -> Value {
+    json!({"num": amount.to_string(), "den": "1"})
+}
+
+#[test]
+fn documented_evidence_example_computes_ka26_through_the_real_command() {
+    let output = Command::new(env!("CARGO_BIN_EXE_fquarry"))
+        .args(["robot-docs", "schemas", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let (docs, _) = decode_rendered_line(&output.stdout).unwrap();
+    let payload = &docs.data.as_ref().unwrap()["claim_decision"]["evidence_example"];
+    assert_eq!(payload, &evidence_fixture());
+    let envelope = explain(payload);
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.as_ref().unwrap();
+    let evidence = &data["evidence_value"];
+    assert_eq!(evidence["status"], "ConditionalOnDeclaredWorlds");
+    assert_eq!(evidence["recommendation_withheld"], true);
+    assert_eq!(evidence["uncertainty_root"], payload["decision"]["expected_root"]);
+    assert_eq!(
+        evidence["held_assumptions"],
+        payload["decision"]["evidence_study"]["study"]
+    );
+    let evaluation = &evidence["evaluation"];
+    assert_eq!(evaluation["policy_class"], "DeterministicObservable");
+    assert_eq!(evaluation["selected"], "Study");
+    assert_eq!(evaluation["no_study"]["action"], "fallback");
+    assert_eq!(evaluation["no_study"]["worst_regret"]["amount"], exact(200));
+    assert_eq!(
+        evaluation["with_study"]["outcome_actions"],
+        json!({"positive":"act", "negative":"fallback"})
+    );
+    assert_eq!(
+        evaluation["with_study"]["state_regrets"]["H"]["amount"],
+        exact(10)
+    );
+    assert_eq!(
+        evaluation["with_study"]["state_regrets"]["L"]["amount"],
+        exact(60)
+    );
+    assert_eq!(
+        evaluation["with_study"]["worst_regret_after_cost"]["amount"],
+        exact(110)
+    );
+    assert_eq!(evaluation["net_regret_reduction"]["amount"], exact(90));
+    assert_eq!(evaluation["confers_side_effect_authority"], false);
+    for branch in evaluation["branches"].as_array().unwrap() {
+        assert_eq!(branch["compatible_worlds"], json!(["H", "L"]));
+    }
+    assert_eq!(data["input_assurance"], "CallerSuppliedSyntheticInput");
+    assert_eq!(data["independent_verification"], false);
+    assert!(data["source_records"].as_array().unwrap().contains(
+        &payload["decision"]["evidence_study"]["evidence"]["record"]
+    ));
+}
+
+#[test]
+fn evidence_model_cannot_change_the_decision_cut_world_roster_or_money_basis() {
+    let mut wrong_root = evidence_fixture();
+    wrong_root["decision"]["evidence_study"]["expected_root"] = json!("0".repeat(64));
+    let mut omitted_world = evidence_fixture();
+    omitted_world["decision"]["evidence_study"]["study"]["states"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let mut duplicate_world = evidence_fixture();
+    duplicate_world["decision"]["evidence_study"]["study"]["states"][1]["world"] = json!("H");
+    let mut wrong_instant = evidence_fixture();
+    wrong_instant["decision"]["evidence_study"]["study"]["decision_at"] = json!("11");
+    let mut wrong_basis = evidence_fixture();
+    wrong_basis["decision"]["evidence_study"]["study"]["cost"]["basis"]["price_date"] = json!("9");
+    let mut missing_likelihood = evidence_fixture();
+    missing_likelihood["decision"]["evidence_study"]["study"]["outcomes"][0]["likelihoods"]
+        .as_object_mut()
+        .unwrap()
+        .remove("L");
+    let mut insufficient_budget = evidence_fixture();
+    insufficient_budget["decision"]["evidence_study"]["study"]["max_policies"] = json!(1);
+    let mut invented_prior = evidence_fixture();
+    invented_prior["decision"]["evidence_study"]["study"]["criterion"] = json!("BayesExpected");
+    for (payload, code, exit) in [
+        (wrong_root, "FQUARRY-REF-234", 8),
+        (omitted_world, "FQUARRY-REF-202", 3),
+        (duplicate_world, "FQUARRY-REF-202", 3),
+        (wrong_instant, "FQUARRY-REF-202", 3),
+        (wrong_basis, "FQUARRY-REF-104", 3),
+        (missing_likelihood, "FQUARRY-REF-202", 3),
+        (insufficient_budget, "FQUARRY-REF-202", 3),
+        (invented_prior, "FQUARRY-REF-202", 3),
+    ] {
+        let envelope = explain(&payload);
+        assert_eq!(envelope.exit.as_u8(), exit, "{code}: {:?}", envelope.refusal);
+        assert_eq!(envelope.refusal.unwrap().code, code);
+    }
+}
+
+#[test]
+fn restricted_evidence_study_hides_diagnostics_and_all_policy_details() {
+    let mut hidden = evidence_fixture();
+    hidden["decision"]["evidence_study"]["evidence"]["restrictions"] =
+        json!(["private-study"]);
+    hidden["decision"]["evidence_study"]["expected_root"] = json!("0".repeat(64));
+    hidden["decision"]["evidence_study"]["study"]["max_policies"] = json!(0);
+    let (first_bytes, envelope) = invoke(&["claim", "explain", "--show-flip"], &hidden);
+    assert_eq!(envelope.exit.as_u8(), 0);
+    assert_eq!(envelope.data, Some(json!({"state":"Redacted"})));
+    assert!(envelope.as_of.cut_id.is_none());
+    hidden["decision"]["evidence_study"]["study"]["cost"]["amount"] = exact(-500);
+    let (second_bytes, _) = invoke(&["claim", "explain", "--show-flip"], &hidden);
+    assert_eq!(first_bytes, second_bytes);
+}
+
+#[test]
+fn residual_uncertainty_keeps_evidence_result_indeterminate_and_non_authorizing() {
+    let mut payload = evidence_fixture();
+    let mut spec = root(&payload);
+    spec.residual = ResidualTerm::Unquantified {
+        gaps: GapSetRef::new("unresolved-payoff-support").unwrap(),
+    };
+    replace_root(&mut payload, &spec);
+    payload["decision"]["evidence_study"]["expected_root"] = json!(spec.digest().unwrap());
+    let envelope = explain(&payload);
+    assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
+    let data = envelope.data.unwrap();
+    assert_eq!(data["projection"]["state"], "Indeterminate");
+    assert_eq!(data["evidence_value"]["status"], "Indeterminate");
+    assert_eq!(data["evidence_value"]["recommendation_withheld"], true);
+    assert_eq!(data["evidence_value"]["selection_admission"], "DescriptiveOnly");
+    assert_eq!(
+        data["evidence_value"]["evaluation"]["coverage"],
+        "ConditionalOnDeclaredWorlds"
+    );
+}
+
+#[test]
+fn evidence_read_aliases_order_and_optional_legacy_input_remain_stable() {
+    let payload = evidence_fixture();
+    let (explain_bytes, _) = invoke(&["claim", "explain", "--show-flip"], &payload);
+    let (why_bytes, _) = invoke(&["claim", "why", "--show-flip"], &payload);
+    assert_eq!(explain_bytes, why_bytes);
+    let (_, plain) = invoke(&["claim", "explain"], &payload);
+    let original = &plain.data.as_ref().unwrap()["evidence_value"];
+    assert!(original["held_assumptions"].is_null());
+    let mut reordered = payload.clone();
+    for key in ["states", "actions", "outcomes"] {
+        reordered["decision"]["evidence_study"]["study"][key]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+    }
+    let (_, permuted) = invoke(&["claim", "show"], &reordered);
+    assert_eq!(&permuted.data.as_ref().unwrap()["evidence_value"], original);
+    let mut without_study = payload;
+    without_study["decision"]
+        .as_object_mut()
+        .unwrap()
+        .remove("evidence_study");
+    let (_, legacy) = invoke(&["claim", "explain"], &without_study);
+    assert_eq!(legacy.exit.as_u8(), 0);
+    assert!(legacy.data.as_ref().unwrap().get("evidence_value").is_none());
+}

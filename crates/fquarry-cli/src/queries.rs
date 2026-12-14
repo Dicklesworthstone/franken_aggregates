@@ -8,14 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use fquarry_core::contract::evidence_value::{
+    EvidenceValueError, FiniteEvidenceStudy, evaluate_finite_evidence,
+};
+use fquarry_core::contract::uncertainty::{
+    DecisionClaim, JointWorldId, LatentId, StructuralVariantId, UncertaintyError,
+    UncertaintyRequirements, UncertaintySpec,
+};
 use fquarry_core::contract::{
     AbsenceClass, AbsenceRecord, ClaimError, ClaimScope, KnowledgeState, MissingValue,
     PopulationManifest, QuantityClaim, SearchRecord, SourceEvidence, SourceRecordId, SumRecipe,
     ValueState, aggregate_quantities,
-};
-use fquarry_core::contract::uncertainty::{
-    DecisionClaim, LatentId, StructuralVariantId, UncertaintyError, UncertaintyRequirements,
-    UncertaintySpec,
 };
 use fquarry_core::ids::{ClaimId, EvidenceCutId, SimRunId, SimWorldId, UnitId};
 use fquarry_core::time::{AvailabilityBound, CutCompleteness, EvidenceCut};
@@ -92,7 +95,14 @@ macro_rules! query_error_from {
         }
     )+ };
 }
-query_error_from!(ClaimError, UncertaintyError, CasError, JournalError, ReservationError);
+query_error_from!(
+    ClaimError,
+    UncertaintyError,
+    EvidenceValueError,
+    CasError,
+    JournalError,
+    ReservationError
+);
 
 impl From<CellError> for QueryError {
     fn from(error: CellError) -> Self {
@@ -129,6 +139,17 @@ struct DecisionInput {
     requirements: DecisionRequirementsInput,
     sources: Vec<ClaimInput>,
     threshold: Qty,
+    evidence_study: Option<EvidenceStudyInput>,
+}
+
+/// The declared study is tied to the same finite uncertainty root and cut. Its
+/// diagnostic, monetary and legal premises remain caller-supplied synthetic data.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvidenceStudyInput {
+    expected_root: WireDigest,
+    evidence: SourceEvidence,
+    study: FiniteEvidenceStudy,
 }
 
 /// Consumer declarations are supplied separately from the proposed root. Local
@@ -345,6 +366,10 @@ pub fn query_claim_with_options(
             !decision.root.evidence.restrictions.is_empty()
                 || !decision.requirements.evidence.restrictions.is_empty()
                 || decision.sources.iter().any(ClaimInput::is_hidden)
+                || decision
+                    .evidence_study
+                    .as_ref()
+                    .is_some_and(|study| !study.evidence.restrictions.is_empty())
         })
     {
         return Ok(redacted_claim_query());
@@ -408,6 +433,7 @@ pub fn query_claim_with_options(
     };
     let mut projection = combined.project_at_cut(combined.scope(), &query.cut, &grants)?;
     let mut parents: Vec<_> = claims.iter().map(|claim| claim.id().clone()).collect();
+    let mut evidence_view = None;
     let decision_view = if let Some(input) = query.decision {
         sources.extend(input.sources.iter().map(|claim| claim.evidence.record.clone()));
         sources.push(input.requirements.evidence.record.clone());
@@ -446,6 +472,12 @@ pub fn query_claim_with_options(
         } else {
             Value::Null
         };
+        let declared_worlds: BTreeSet<JointWorldId> = input
+            .root
+            .worlds
+            .iter()
+            .map(|world| world.id.clone())
+            .collect();
         let root = input.root.resolve(
             &input.expected_root,
             &requirements,
@@ -463,6 +495,50 @@ pub fn query_claim_with_options(
         projection = decision.claim.clone().ok_or_else(|| {
             QueryError::new("FQUARRY-REF-202", 3, "decision projection has no visible target claim")
         })?;
+        if let Some(study_input) = input.evidence_study {
+            if study_input.expected_root != input.expected_root {
+                return Err(QueryError::new(
+                    "FQUARRY-REF-234",
+                    8,
+                    "evidence study uncertainty root differs",
+                ));
+            }
+            let study_worlds: BTreeSet<_> = study_input
+                .study
+                .states
+                .iter()
+                .map(|state| state.world.clone())
+                .collect();
+            if study_worlds != declared_worlds
+                || study_worlds.len() != study_input.study.states.len()
+                || study_input.study.decision_at != query.cut.fields().valid_at
+            {
+                return Err(QueryError::new(
+                    "FQUARRY-REF-202",
+                    3,
+                    "evidence study must preserve the complete decision world roster and instant",
+                ));
+            }
+            let evaluation = evaluate_finite_evidence(&study_input.study)?;
+            sources.push(study_input.evidence.record.clone());
+            evidence_view = Some(json!({
+                "status": if decision.state == KnowledgeState::Indeterminate {
+                    "Indeterminate"
+                } else {
+                    "ConditionalOnDeclaredWorlds"
+                },
+                "selection_admission": "DescriptiveOnly",
+                "recommendation_withheld": true,
+                "uncertainty_root": input.expected_root,
+                "model_evidence": study_input.evidence,
+                "evaluation": evaluation,
+                "held_assumptions": if show_flip {
+                    json!(study_input.study)
+                } else {
+                    Value::Null
+                },
+            }));
+        }
         Some((decision, held_assumptions))
     } else {
         None
@@ -475,6 +551,9 @@ pub fn query_claim_with_options(
     });
     if let Some((decision, _)) = &decision_view {
         data["uncertainty"] = json!(decision.uncertainty);
+    }
+    if let Some(evidence) = evidence_view {
+        data["evidence_value"] = evidence;
     }
     if matches!(route, "claim explain" | "claim why" | "claim trace") {
         data["source_records"] = json!(sources);

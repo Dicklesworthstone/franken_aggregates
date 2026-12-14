@@ -5,6 +5,7 @@ pub mod basis;
 pub mod catalog;
 pub mod corpus_commands;
 pub mod data_commands;
+mod decision_example;
 pub mod envelope;
 pub mod forecast_commands;
 pub mod parser;
@@ -282,10 +283,19 @@ fn execute(
             "synthetic_intake":runtime_commands::input_contracts(),
             "claim_decision":{
                 "optional_field":"decision",
-                "fields":["root","expected_root","requirements","sources","threshold"],
+                "fields":["root","expected_root","requirements","sources","threshold","evidence_study"],
                 "requirements":["scope","material_bindings","variants","probability_law","evidence","zero_sensitivity_proofs"],
                 "view":["claim","explain","--show-flip"],
                 "scope":"caller-supplied synthetic Sim, explicit finite joint worlds",
+                "evidence_study":{
+                    "optional":true,
+                    "fields":["expected_root","evidence","study"],
+                    "criteria":["MinimaxExpectedRegret","WorstRealization"],
+                    "policy_class":"DeterministicObservable",
+                    "output":"data.evidence_value; --show-flip also includes the declared study",
+                    "scope":"exact conditional regret reduction; no prior, EVSI, action authority or randomized-policy optimum",
+                },
+                "evidence_example":catalog::evidence_decision_example(),
             },
             "data_quarantine":{
                 "container_worker":"--worker-bin /absolute/path/to/fquarry-ingest (separate ingest build)",

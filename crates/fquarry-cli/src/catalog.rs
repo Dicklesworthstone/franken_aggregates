@@ -8,6 +8,12 @@ use serde_json::{Value, json};
 
 use crate::queries::QueryError;
 
+/// Complete caller-supplied synthetic KA-AGG-26 example, including real content
+/// digests for its declared populations and finite uncertainty model.
+pub fn evidence_decision_example() -> Value {
+    crate::decision_example::claim_query()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefusalDoc {
