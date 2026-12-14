@@ -712,3 +712,26 @@ Raw rows do not cross the worker's summary boundary.
 These results describe caller-supplied local bytes and the selected response only. They grant
 no source authenticity, whole-document or whole-service coverage, publisher schema admission,
 licence admission, unit conversion, corpus admission or independent gate receipt.
+
+## Classified economics through existing synthetic routes
+
+**DESIGN — BD-049.01 / BD-042.01, plan §§25.4 and 33.5:** `intake --initialize`
+accepts an explicit scenario `economic_scope`; subsequent fulfilment and correction inputs
+carry `economics` drafts. No additional verb or external-accounting permission is introduced.
+The runtime contract defines the exact scope, bounds, correction lineage and atomic refusal.
+
+`robot-docs schemas` includes `synthetic_intake.economic_scenario_example` and
+`synthetic_intake.economic_fulfilment_example` with complete serialized money and draft types.
+Initialize the scenario, submit its returned `next_request` reservation, then replace the
+fulfilment template's placeholder digest with `data.scenario.scenario_digest` from setup.
+The example stipulates a balanced $25 recognition for a 20-unit physical fulfilment; the amount
+is an explicit synthetic premise, not a calculated sales price.
+
+The command responses expose `data.economic_projection`: a bounded exact-cent projection
+with full money basis, scope, event counts, leg-family totals, source/fold digests and
+`NotBookedInFA` close status. `action status`, `intake --recover`, the cell-aware entry
+points and `ledger --cell` reads use their own selected verified head. A historical
+`--receipt` read preserves the original economic cut, including when the selector is an alias.
+A resource-only scenario returns null rather than an invented monetary zero. Configured
+fulfilments without drafts and requests with foreign policy or money basis refuse before
+publication. Existing opaque receipt authorization and unknown-outcome rules still apply.

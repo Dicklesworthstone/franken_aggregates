@@ -308,3 +308,54 @@ Pending recovery returns REF-238/4 with no invented transaction or head; the rea
 initializes, claims a writer, appends or repairs. The returned snapshot preserves its historical
 or current-purpose evidence. External source freshness, complete opportunity coverage and
 independent admission are not established by this local synthetic read.
+
+## Economic outbox and exact synthetic projection (BD-049.01 / BD-042.01)
+
+**DESIGN — plan §§25.3–25.4, 33.5 and ADR-ACCT-21:** an optional `economic_scope`
+in the owner-provisioned scenario enables classified economics for that same resource cell.
+It contains `coordinate` (`entity`, `book_basis`, `period_id`), a complete `money_basis`,
+`policy` and `policy_digest`. The entity must equal the scenario company. This bounded
+cents projection requires two decimal places and one complete money basis, including
+unit/version, currency, price date, period, price axes and rounding policy. The scenario
+digest binds these premises. The supplied policy digest is stipulated synthetic input;
+it does not authenticate or independently qualify a classification policy.
+
+A configured fulfilment or correction supplies a nonempty `economics` list. Each draft
+names a unique `purpose`, the provisioned `policy`, and explicit classified economic
+`legs`; optional custody, control-transfer and title-cutoff references remain visible.
+Each leg uses the existing exact amount or unit-rate contract and must match the complete
+provisioned money basis. Amounts are never inferred from resource quantities. Reserve and
+release requests carry no drafts. A resource-only scenario keeps its existing format and
+returns `economic_projection: null`; it cannot accept economic drafts without separate
+owner provisioning.
+
+The ledger normalizes drafts into the authorized request body and binds them to both the
+request fingerprint and the authority payload. The same fenced publication carries resource
+changes, disposition, receipt and the durable economic outbox. Book effect and event identities
+derive from world, company, source transition and recognition purpose; replay supplies the
+original applied occurrence, effective time and evidence cut. A partial fulfilment has its own
+recognition identity. Exact retries and occurrence aliases reuse the original events, while
+refused requests create none. Corrections must replace the complete current ticket-purpose
+roster under the same policy; the ledger derives supersession links. An omitted economic
+correction cannot leave the previous amount silently active.
+
+Before publication, the runtime folds the complete prospective outbox under the actual cell
+fence and validates the bounded response projection. Per-leg posting overflow, aggregate
+overflow, incompatible bases and fold-encoding limits therefore fail before any resource,
+occurrence or head is committed. The final cancellation checkpoint still precedes publication.
+A lost acknowledgement remains 310/9 and resolves through the original occurrence.
+
+Intake, status, recovery, cell overview and stored-ledger reads return `economic_projection`
+at the same verified prefix as their resource balances. The bounded response includes the
+explicit scope and money basis, exact gross debits/credits and net cents, all six leg-family
+summaries, recorded/active/superseded event counts, source root, fold digest and close cell.
+Historical receipt reads retain the old fold; querying an old receipt through status shows
+the current cut without changing that receipt's original disposition. Recovery-required
+overview does not expose a purported economic projection.
+
+All output retains `NotBookedInFA`, `NotClosedSimFold`, `OwnerProvidedSyntheticPremise`,
+`CommittedJournalPrefixOnly` and pending independent qualification. Balanced arithmetic is
+reported, not promoted to accounting-policy correctness. No external book is opened or written,
+and no complete external source population, empirical classification or native FA parity is
+established. The direct ledger, native runtime and CLI controls exercise partials, correction,
+retry, lost acknowledgement, historical reads and atomic refusal on aggregate overflow.

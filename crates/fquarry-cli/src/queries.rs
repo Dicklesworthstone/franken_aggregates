@@ -789,6 +789,7 @@ pub fn query_stored_ledger(
         _ => None,
     });
     output.data["original_receipt"] = json!(read.receipt);
+    output.data["economic_projection"] = json!(read.economic_projection);
     Ok(output)
 }
 

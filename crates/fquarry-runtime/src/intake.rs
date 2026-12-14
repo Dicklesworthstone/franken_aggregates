@@ -26,10 +26,12 @@ use fquarry_core::time::AvailabilityBound;
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
     ObligationAuthoritySnapshot, authorized_reservation_status,
-    commit_obligation_checked_reservation_with_checkpoint, prepare_authorized_reservation,
+    commit_obligation_checked_reservation_with_economic_check,
+    prepare_authorized_reservation_with_economics,
     replay_authorized_reservations,
 };
 use fquarry_ledger::cell::{Cell, CellError, RecoverySelection};
+use fquarry_ledger::economic_outbox::EconomicDraft;
 use fquarry_ledger::effect::{
     EffectError, EffectIdentity, EffectRequest, FrameDisposition, StoredDisposition,
 };
@@ -62,6 +64,8 @@ pub struct IntakeRequest {
     pub identity: EffectIdentity,
     pub at: PosixNanos,
     pub operation: ReservationOperation,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub economics: Vec<EconomicDraft>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +111,7 @@ pub struct StoredLedgerRead {
     pub configuration: ReservationConfig,
     pub scenario_digest: WireDigest,
     pub receipt: Option<StoredDisposition>,
+    pub economic_projection: Option<Value>,
 }
 
 /// Cancellation is shared with the supervising caller. Deadlines are host time
@@ -231,7 +236,9 @@ domain_error!(
     JournalError,
     ReservationError,
     AuthorityError,
-    ObligationError
+    ObligationError,
+    fquarry_core::money::MoneyError,
+    crate::fa_bridge::fold::FoldError
 );
 
 impl From<WireError> for RuntimeError {
@@ -272,6 +279,9 @@ fn bind_request(scenario: &Scenario, request: &IntakeRequest) -> Result<(), Runt
         )
         .into());
     }
+    crate::economics::validate_drafts(
+        scenario.economic_scope(), &request.operation, &request.economics,
+    )?;
     Ok(())
 }
 
@@ -313,9 +323,10 @@ where
             let resource = scenario.config.request(
                 request.identity.clone(), request.at, request.operation.clone(), INPUT_BUDGET,
             )?;
-            let prepared = prepare_authorized_reservation(
+            let prepared = prepare_authorized_reservation_with_economics(
                 &scenario.config, &resource, &scenario.authority.charter,
                 &scenario.authority.path, scenario.actor.clone(), INPUT_BUDGET,
+                &request.economics,
             )?;
             let cell = Cell::open_existing(root.join("cell"), scenario.config.context().clone(),
                 JournalLimits::default())?;
@@ -323,7 +334,8 @@ where
                 return resolve_cancelled_request(&root, &scenario, &cell, &prepared, aborted);
             }
             let mut writer = cell.claim_writer()?;
-            let committed = commit_obligation_checked_reservation_with_checkpoint(
+            let economic_refusal = RefCell::new(None);
+            let result = commit_obligation_checked_reservation_with_economic_check(
                 &mut writer, &scenario.config, &prepared, ReservationLimits::default(), INPUT_BUDGET,
                 |_| {
                     // Resolve immutable owner state again at the actual publication fence.
@@ -336,7 +348,18 @@ where
                     })
                 },
                 || { before_publish(); control.checkpoint(&child, started) },
-            )?;
+                |events| {
+                    crate::economics::project(
+                        scenario.economic_scope(), scenario.config.context().cut(), events,
+                    ).map(|_| ()).map_err(|error| {
+                        economic_refusal.replace(Some(error));
+                        CasError::Integrity("prospective economic fold refused").into()
+                    })
+                },
+            );
+            let committed = result.map_err(|error| {
+                economic_refusal.into_inner().unwrap_or_else(|| error.into())
+            })?;
             // No cancellation after possible publication. Recover the original identity
             // if any later response construction fails; never report a clean abort.
             let journal = cell.read().map_err(|_| RuntimeError::unknown(
@@ -634,6 +657,7 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         "cut":scenario.config.context().cut(), "at":scenario.evaluated_at(),
         "read_state":if recovery_required {"RecoveryRequired"} else {"VerifiedAtHead"},
         "committed_head":null, "balances":null, "pending_effects":null,
+        "economic_projection":null,
         "recorded_occurrences":null, "recorded_effects":null,
         "pending_effect_count":null, "omitted_pending_effects":null,
         "authority_scope":scenario.authority.current.scope,
@@ -707,6 +731,9 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
             "digest":tip.digest(), "sequence":ExactU128(u128::from(tip.sequence())),
         })));
         data["balances"] = json!(balances);
+        data["economic_projection"] = json!(crate::economics::project(
+            scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
+        )?);
         data["recorded_occurrences"] = json!(ExactU128(journal.entries().len() as u128));
         data["recorded_effects"] = json!(ExactU128(effects.len() as u128));
         data["pending_effect_count"] = json!(ExactU128(pending_count as u128));
@@ -798,11 +825,14 @@ pub fn read_ledger(
     // Historical reconstruction checks the recorded admission math. Current
     // authority authorizes the read, never reauthorizes old effects or turns a
     // modeled obligation hold into a reason to erase their historical receipt.
-    replay_authorized_reservations(
+    let state = replay_authorized_reservations(
         &scenario.config,
         snapshot.journal(),
         ReservationLimits::default(),
         INPUT_BUDGET,
+    )?;
+    let economic_projection = crate::economics::project(
+        scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
     )?;
     authorize()?;
     Ok(StoredLedgerRead {
@@ -810,6 +840,7 @@ pub fn read_ledger(
         configuration: scenario.config,
         scenario_digest: scenario.digest,
         receipt,
+        economic_projection,
     })
 }
 
@@ -882,6 +913,9 @@ fn output(
     let effect_state = identity
         .filter(|_| receipt.is_some())
         .and_then(|identity| state.resources().effect_state(&identity.effect));
+    let economic_projection = crate::economics::project(
+        scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
+    )?;
     Ok(RuntimeOutput {
         world: scenario.world().clone(),
         synthetic: true,
@@ -902,7 +936,7 @@ fn output(
             "status":if receipt.is_some() { "Recorded" } else { "AbsentAtHead" },
             "head":journal.tip().map(|tip| json!({"digest":tip.digest(),
                 "sequence":ExactU128(u128::from(tip.sequence()))})),
-            "balances":balances,
+            "balances":balances, "economic_projection":economic_projection,
             "authority_basis":"OwnerProvisionedSyntheticScenario",
             "source_authentication":"StipulatedSynthetic",
             "runtime":{"engine":"asupersync","version":crate::ASUPERSYNC_PIN_VERSION,

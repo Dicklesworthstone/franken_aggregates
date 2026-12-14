@@ -5,6 +5,7 @@
 //! authority/resource ledger. Independent INT-AS-001 witnesses, subprocess
 //! supervision (BD-011) and live stack admission (BD-066) remain Pending (§35.7).
 
+pub mod economics;
 pub mod fa_bridge;
 pub mod intake;
 pub mod lab_harness;

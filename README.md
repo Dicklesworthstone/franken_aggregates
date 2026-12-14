@@ -146,6 +146,29 @@ reservation. It includes the original reservation transition, remaining and rele
 amounts, and each fulfilment ticket's current revision and quantities. This projection belongs
 to `data.head`; an older occurrence's receipt retains its original disposition.
 
+### Economic results for synthetic fulfilments
+
+An owner-provisioned scenario can now bind an explicit book coordinate, complete monetary
+basis and classified policy premise. Fulfilments and corrections carry economic drafts in
+the same durable journal record as their resource effects. Exact retries and occurrence
+aliases reuse the original economic effect; a correction replaces the current ticket's
+recognized amounts through linked supersession.
+
+`fquarry robot-docs schemas --json` supplies complete
+`data.synthetic_intake.economic_scenario_example` and
+`data.synthetic_intake.economic_fulfilment_example` inputs. Initialize the economic
+scenario, submit the returned reservation `next_request`, and bind the fulfilment template
+to the setup response's `data.scenario.scenario_digest`. The example explicitly supplies
+a $25 recognition for its physical fulfilment; no price is inferred from tonnage.
+
+Responses include `economic_projection` with exact gross debits and credits, net cents,
+full money basis, active and superseded event counts, and source/fold digests. Status and
+overview show the current committed cut; receipt-selected historical ledger reads retain
+the earlier physical and economic state. Arithmetic or fold-budget failures are checked
+before publication. Every result remains **synthetic and NotBookedInFA**, with accounting
+classification and independent qualification still pending. Resource-only scenarios keep
+`economic_projection: null`.
+
 ### Quarantine an explicitly selected JSON table
 
 Native JSON is decoded by the separately built ingest worker. Supply a local file and an exact

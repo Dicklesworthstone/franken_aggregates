@@ -5,13 +5,25 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use fquarry_core::ids::OccurrenceId;
+use fquarry_core::contract::economic::{
+    AccountCode, EconomicEventLeg, EconomicLegAmount, EconomicLegKind, PolicyRef, PostingSide,
+};
+use fquarry_core::ids::{EntityId, OccurrenceId};
+use fquarry_core::money::{
+    Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
+    MixConvention, MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis,
+};
+use fquarry_ledger::economic_outbox::EconomicDraft;
 use fquarry_ledger::effect::FrameDisposition;
+use fquarry_runtime::economics::EconomicScope;
+use fquarry_runtime::fa_bridge::fold::BookCoordinate;
 use fquarry_runtime::intake::{
     ExecutionControl, IntakeRequest, decode_request, execute, execute_and_deliver,
     execute_and_deliver_with_control, execute_with_control, overview, provision_synthetic, recover,
     recover_with_control, request_example, scenario_example, status,
 };
+use fquarry_wire::WireDigest;
+use fquarry_wire::exact::PosixNanos;
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
@@ -46,6 +58,134 @@ fn balance(value: &Value, axis: &str, physical: &str, reserved: &str, free: &str
     assert_eq!(value["balances"][axis]["physical"], physical);
     assert_eq!(value["balances"][axis]["reserved"], reserved);
     assert_eq!(value["balances"][axis]["free"], free);
+}
+
+fn economic_scope() -> EconomicScope {
+    EconomicScope {
+        coordinate: BookCoordinate::new(
+            EntityId::new("synthetic-company").unwrap(), "Management", "synthetic-period",
+        ).unwrap(),
+        money_basis: MoneyBasis::new(
+            FaUnitRef::new("USD", "synthetic-v1").unwrap(),
+            Currency::new("USD").unwrap(), 2, PosixNanos(100), "synthetic-period",
+            PriceBasis {
+                freight: FreightResponsibility::FobPlant,
+                freight_adjustment: FreightAdjustment::Unadjusted,
+                perimeter: PricePerimeter::Reported,
+                mix: MixConvention::Observed,
+                rebates: RebateBasis::Net,
+                tax: TaxBasis::Exclusive,
+            },
+        ).unwrap(),
+        policy: PolicyRef::new("synthetic-recognition-v1").unwrap(),
+        policy_digest: WireDigest::parse_hex(&"6".repeat(64)).unwrap(),
+    }
+}
+
+fn classified_amount(scope: &EconomicScope, cents: i128) -> Vec<EconomicDraft> {
+    let amount = EconomicLegAmount::Exact(ExactMoney::new(
+        scope.money_basis.clone(), ExactRatio::new(cents, 100).unwrap(),
+    ));
+    vec![EconomicDraft {
+        purpose: "product-sale".into(),
+        policy: scope.policy.clone(),
+        legs: [("receivable", PostingSide::Debit), ("revenue", PostingSide::Credit)]
+            .into_iter().map(|(id, side)| EconomicEventLeg {
+                leg_id: id.into(), kind: EconomicLegKind::Product, side,
+                account: AccountCode::new(id).unwrap(), amount: amount.clone(),
+                freight_role: None, carrier: None, freight_leg_class: None, lot: None,
+            }).collect(),
+        custody: None, control_transfer_point: None, transfer_title_cutoff: None,
+    }]
+}
+
+#[test]
+fn economic_aggregate_overflow_leaves_head_resources_and_occurrence_unchanged() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("scenario");
+    let scope = economic_scope();
+    let mut scenario = scenario_example();
+    scenario["economic_scope"] = json!(scope);
+    let reserve = provision(&root, scenario);
+    execute(&root, &reserve).unwrap();
+    let mut first = transition(
+        &reserve, "max-ship", "max-ticket", Some("reserve-1"), "Fulfilled",
+        json!({"Fulfil":{"amounts":amounts("20","15","3")}}),
+    );
+    // Each exact major-unit amount is MAX / 100, so each posting is exactly
+    // i128::MAX cents. The two sides balance without summing them together.
+    first.economics = classified_amount(&scope, i128::MAX);
+    let accepted = execute(&root, &first).unwrap();
+    let projection = &accepted.data["economic_projection"];
+    assert_eq!(projection["gross_debits_cents"], i128::MAX.to_string());
+    assert_eq!(projection["gross_credits_cents"], i128::MAX.to_string());
+    assert_eq!(projection["net_cents"], "0");
+    assert_eq!(projection["balanced"], true);
+    assert_eq!(projection["recorded_event_count"], "1");
+    assert_eq!(projection["book_status"], "NotBookedInFA");
+    balance(&accepted.data, "stock", "80", "40", "40");
+    let head = std::fs::read(root.join("cell/HEAD")).unwrap();
+
+    let mut excess = transition(
+        &reserve, "overflow-ship", "overflow-ticket", Some("reserve-1"), "Fulfilled",
+        json!({"Fulfil":{"amounts":amounts("1","0","0")}}),
+    );
+    excess.economics = classified_amount(&scope, 1);
+    let refusal = execute(&root, &excess).unwrap_err();
+    assert_eq!((refusal.code(), refusal.exit_code()), ("FQUARRY-REF-104", 3));
+    assert_eq!(std::fs::read(root.join("cell/HEAD")).unwrap(), head);
+    let absent = status(&root, &excess.identity.occurrence).unwrap();
+    assert_eq!(absent.data["status"], "AbsentAtHead");
+    assert_eq!(absent.data["head"], accepted.data["head"]);
+    assert_eq!(absent.data["balances"], accepted.data["balances"]);
+    assert_eq!(absent.data["economic_projection"], *projection);
+
+    // Proved absence permits corrected preparation on this same occurrence;
+    // a zero-valued balanced recognition still records the positive movement.
+    excess.economics = classified_amount(&scope, 0);
+    let repaired = execute(&root, &excess).unwrap();
+    assert_eq!(repaired.data["append_kind"], "Original");
+    assert_eq!(repaired.data["new_effect"], true);
+    balance(&repaired.data, "stock", "79", "39", "40");
+    assert_eq!(repaired.data["economic_projection"]["recorded_event_count"], "2");
+    assert_eq!(repaired.data["economic_projection"]["gross_debits_cents"], i128::MAX.to_string());
+    assert_eq!(repaired.data["economic_projection"]["gross_credits_cents"], i128::MAX.to_string());
+}
+
+#[test]
+fn lost_acknowledgement_and_alias_preserve_one_committed_economic_projection() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("scenario");
+    let scope = economic_scope();
+    let mut scenario = scenario_example();
+    scenario["economic_scope"] = json!(scope);
+    let reserve = provision(&root, scenario);
+    execute(&root, &reserve).unwrap();
+    let mut ticket = transition(
+        &reserve, "economic-ticket", "economic-ticket", Some("reserve-1"), "Fulfilled",
+        json!({"Fulfil":{"amounts":amounts("20","15","3")}}),
+    );
+    ticket.economics = classified_amount(&scope, 2500);
+    let unknown = execute_and_deliver(&root, &ticket, |_| {
+        Err(io::Error::new(io::ErrorKind::BrokenPipe, "response channel closed"))
+    }).unwrap_err();
+    assert_eq!((unknown.code(), unknown.exit_code()), ("FQUARRY-REF-310", 9));
+    let recovered = status(&root, &ticket.identity.occurrence).unwrap();
+    assert_eq!(recovered.data["economic_projection"]["recorded_event_count"], "1");
+    assert_eq!(recovered.data["economic_projection"]["gross_debits_cents"], "2500");
+    balance(&recovered.data, "stock", "80", "40", "40");
+    let retry = execute(&root, &ticket).unwrap();
+    assert_eq!(retry.data["append_kind"], "ExactRetry");
+    assert_eq!(retry.data["head"], recovered.data["head"]);
+    assert_eq!(retry.data["economic_projection"], recovered.data["economic_projection"]);
+    let mut alias = ticket.clone();
+    alias.identity.occurrence = OccurrenceId::new("economic-ticket-alias").unwrap();
+    let aliased = execute(&root, &alias).unwrap();
+    assert_eq!(aliased.data["append_kind"], "Alias");
+    assert_eq!(aliased.data["new_effect"], false);
+    assert_eq!(aliased.data["receipt"], recovered.data["receipt"]);
+    assert_eq!(aliased.data["balances"], recovered.data["balances"]);
+    assert_eq!(aliased.data["economic_projection"], recovered.data["economic_projection"]);
 }
 
 /// Reconstitute the two recorded publication endpoints from an actual admitted

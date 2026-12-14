@@ -693,6 +693,7 @@ fn ordinary_intake_and_reopened_status_preserve_exact_resources() {
     assert_eq!(data["appended_frames"], "1");
     assert_eq!(data["balances"]["slots"]["free"], "35");
     assert_eq!(data["balances"]["headroom"]["free"], "4");
+    assert!(data["economic_projection"].is_null());
 
     let status = fixture.status("reserve-1");
     assert_eq!(status.exit.as_u8(), 0);
@@ -708,6 +709,203 @@ fn ordinary_intake_and_reopened_status_preserve_exact_resources() {
     assert_eq!(retry.data.as_ref().unwrap()["appended_frames"], "0");
     assert_eq!(retry.data.as_ref().unwrap()["head"], data["head"]);
     balance(&retry, "100", "60", "40");
+}
+
+#[test]
+fn classified_economics_follow_exact_ticket_retries_corrections_and_historical_cuts() {
+    use fquarry_core::money::{
+        Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
+        MixConvention, MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis,
+    };
+    use fquarry_wire::exact::PosixNanos;
+
+    let money_basis = MoneyBasis::new(
+        FaUnitRef::new("synthetic/USD", "v1").unwrap(),
+        Currency::new("USD").unwrap(),
+        2,
+        PosixNanos(0),
+        "synthetic-period",
+        PriceBasis {
+            freight: FreightResponsibility::FobPlant,
+            freight_adjustment: FreightAdjustment::FreightSeparated,
+            perimeter: PricePerimeter::Reported,
+            mix: MixConvention::Observed,
+            rebates: RebateBasis::Net,
+            tax: TaxBasis::Exclusive,
+        },
+    )
+    .unwrap();
+    let mut scenario = fquarry_runtime::intake::scenario_example();
+    scenario["economic_scope"] = json!({
+        "coordinate": {
+            "entity": scenario["company"],
+            "book_basis": "synthetic-book-basis",
+            "period_id": "synthetic-period",
+        },
+        "money_basis": money_basis,
+        "policy": "synthetic-policy",
+        "policy_digest": "11".repeat(32),
+    });
+    let fixture = Fixture::from_scenario(&scenario);
+    let root = fixture.root.to_str().unwrap();
+    let reserved = fixture.submit(&fixture.request);
+    assert_eq!(reserved.exit.as_u8(), 0, "{reserved:?}");
+    let empty = &reserved.data.as_ref().unwrap()["economic_projection"];
+    assert_eq!(empty["recorded_event_count"], "0");
+    assert_eq!(empty["gross_debits_cents"], "0");
+    assert_eq!(empty["gross_credits_cents"], "0");
+
+    // Amounts are explicit synthetic premises, independent of the tons consumed.
+    let economics = |major_units| {
+        let money = ExactMoney::new(money_basis.clone(), ExactRatio::from_integer(major_units));
+        let leg = |account: &str, side: &str| {
+            json!({
+                "leg_id": account, "kind": "Product", "side": side, "account": account,
+                "amount": {"Exact": money},
+                "freight_role": null, "carrier": null, "freight_leg_class": null, "lot": null,
+            })
+        };
+        json!([{
+            "purpose": "synthetic-sale", "policy": "synthetic-policy",
+            "legs": [leg("receivable", "Debit"), leg("revenue", "Credit")],
+        }])
+    };
+    let mut fulfil = fixture.request.clone();
+    fulfil["identity"]["occurrence"] = json!("economic-ticket");
+    fulfil["identity"]["transition"] = json!("economic-ticket");
+    fulfil["identity"]["phase"] = json!("Fulfilled");
+    fulfil["identity"]["predecessor"] = json!("reserve-1");
+    fulfil["operation"] = json!({"Fulfil": {
+        "amounts": {"stock": "20", "slots": "15", "headroom": "3"},
+    }});
+    let head_before = fs::read(fixture.root.join("cell/HEAD")).unwrap();
+    let missing = fixture.submit(&fulfil);
+    assert_eq!(missing.exit.as_u8(), 2, "{missing:?}");
+    assert_eq!(missing.refusal.as_ref().unwrap().code, "FQUARRY-REF-492");
+    assert_eq!(
+        fs::read(fixture.root.join("cell/HEAD")).unwrap(),
+        head_before
+    );
+    fulfil["economics"] = economics(25);
+    let mut foreign_policy = fulfil.clone();
+    foreign_policy["economics"][0]["policy"] = json!("unprovisioned-policy");
+    let rejected = fixture.submit(&foreign_policy);
+    assert_eq!(rejected.exit.as_u8(), 6, "{rejected:?}");
+    assert_eq!(rejected.refusal.as_ref().unwrap().code, "FQUARRY-REF-302");
+    assert!(rejected.effect.is_none());
+    assert_eq!(
+        fs::read(fixture.root.join("cell/HEAD")).unwrap(),
+        head_before
+    );
+
+    let delivered = fixture.submit(&fulfil);
+    assert_eq!(delivered.exit.as_u8(), 0, "{delivered:?}");
+    balance(&delivered, "80", "40", "40");
+    let delivered_data = delivered.data.as_ref().unwrap();
+    let original = &delivered_data["economic_projection"];
+    assert_eq!(original["scope"], scenario["economic_scope"]);
+    assert_eq!(original["recorded_event_count"], "1");
+    assert_eq!(original["active_event_count"], "1");
+    assert_eq!(original["superseded_event_count"], "0");
+    assert_eq!(original["gross_debits_cents"], "2500");
+    assert_eq!(original["gross_credits_cents"], "2500");
+    assert_eq!(original["net_cents"], "0");
+    assert_eq!(original["balanced"], true);
+    assert_eq!(original["book_status"], "NotBookedInFA");
+    assert_eq!(original["classification"], "OwnerProvidedSyntheticPremise");
+    assert_eq!(original["coverage"], "CommittedJournalPrefixOnly");
+    assert_eq!(original["independent_qualification"], "Pending");
+    assert!(
+        original["fold_digest"]
+            .as_str()
+            .is_some_and(|digest| digest.len() == 64)
+    );
+
+    let mut alias = fulfil.clone();
+    alias["identity"]["occurrence"] = json!("economic-ticket-alias");
+    let aliased = fixture.submit(&alias);
+    assert_eq!(aliased.exit.as_u8(), 0, "{aliased:?}");
+    assert_eq!(
+        aliased.data.as_ref().unwrap()["economic_projection"],
+        *original
+    );
+    let retry = fixture.submit(&alias);
+    assert_eq!(retry.exit.as_u8(), 0, "{retry:?}");
+    assert_eq!(retry.data.as_ref().unwrap()["appended_frames"], "0");
+    assert_eq!(
+        retry.data.as_ref().unwrap()["head"],
+        aliased.data.as_ref().unwrap()["head"]
+    );
+    assert_eq!(
+        retry.data.as_ref().unwrap()["economic_projection"],
+        *original
+    );
+
+    let mut correction = fulfil.clone();
+    correction["identity"]["occurrence"] = json!("economic-ticket-r2");
+    correction["identity"]["transition"] = json!("economic-ticket-r2");
+    correction["identity"]["phase"] = json!("Corrected");
+    correction["identity"]["predecessor"] = json!("economic-ticket");
+    correction["operation"] = json!({"Correct": {
+        "ticket": "economic-ticket",
+        "amounts": {"stock": "18", "slots": "13", "headroom": "2"},
+    }});
+    correction["economics"] = economics(23);
+    let corrected = fixture.submit(&correction);
+    assert_eq!(corrected.exit.as_u8(), 0, "{corrected:?}");
+    balance(&corrected, "82", "42", "40");
+    let current = &corrected.data.as_ref().unwrap()["economic_projection"];
+    assert_eq!(current["recorded_event_count"], "2");
+    assert_eq!(current["active_event_count"], "1");
+    assert_eq!(current["superseded_event_count"], "1");
+    assert_eq!(current["gross_debits_cents"], "2300");
+    assert_eq!(current["gross_credits_cents"], "2300");
+    assert_eq!(current["net_cents"], "0");
+    assert_eq!(current["balanced"], true);
+    assert_ne!(current["fold_digest"], original["fold_digest"]);
+
+    let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
+        let path = fixture.root.join("cell").join(name);
+        (path.clone(), fs::read(path).unwrap())
+    });
+    for read in [
+        fixture.status("economic-ticket"),
+        fixture.recover("economic-ticket"),
+        invoke(&["triage", "--cell", root, "--json"]),
+        invoke(&[
+            "ledger", "replay", "--cell", root, "--head", "active", "--json",
+        ]),
+    ] {
+        assert_eq!(read.exit.as_u8(), 0, "{read:?}");
+        assert!(read.synthetic);
+        assert!(read.effect.is_none());
+        assert_eq!(read.data.as_ref().unwrap()["economic_projection"], *current);
+    }
+    for occurrence in ["economic-ticket", "economic-ticket-alias"] {
+        let historical = invoke(&[
+            "ledger",
+            "replay",
+            "--cell",
+            root,
+            "--receipt",
+            occurrence,
+            "--json",
+        ]);
+        assert_eq!(historical.exit.as_u8(), 0, "{historical:?}");
+        let data = historical.data.as_ref().unwrap();
+        assert_eq!(data["head"], delivered_data["head"]);
+        assert_eq!(data["read_evidence"]["freshness"], "Historical");
+        assert_eq!(data["economic_projection"], *original);
+        assert_eq!(
+            data["reservation_projection"]["balances"]["stock"]["physical"],
+            "80"
+        );
+        assert_eq!(data["appended_frames"], "0");
+        assert!(historical.effect.is_none());
+    }
+    for (path, bytes) in controls {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
 }
 
 #[test]

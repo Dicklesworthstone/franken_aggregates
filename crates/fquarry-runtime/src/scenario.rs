@@ -72,6 +72,8 @@ struct ScenarioInput {
     permit_coverage: CoverageState,
     permit_enforcement: EnforcementState,
     mandate_revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    economic_scope: Option<crate::economics::EconomicScope>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -135,6 +137,9 @@ impl Scenario {
         }
         if !input.scope.interval.contains(input.evaluated_at) {
             return Err(AuthorityError::StaleBasis("scenario time lies outside its scope").into());
+        }
+        if let Some(scope) = &input.economic_scope {
+            scope.validate(&input.company)?;
         }
         let context = JournalContext::new(
             input.company.as_str(),
@@ -273,6 +278,9 @@ impl Scenario {
     pub fn evaluated_at(&self) -> PosixNanos {
         self.input.evaluated_at
     }
+    pub fn economic_scope(&self) -> Option<&crate::economics::EconomicScope> {
+        self.input.economic_scope.as_ref()
+    }
 
     fn provisioned(&self) -> Result<ProvisionedScenario, RuntimeError> {
         let (next_request, next_request_unavailable_reason) = self.next_request()?;
@@ -351,6 +359,7 @@ impl Scenario {
                 },
                 at: self.input.evaluated_at,
                 operation: ReservationOperation::Reserve { amounts },
+                economics: Vec::new(),
             }),
             None,
         ))
