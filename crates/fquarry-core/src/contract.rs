@@ -10,12 +10,14 @@
 pub mod authority;
 pub mod decision_card;
 pub mod economic;
+pub mod evidence_value;
 pub mod obligation;
 pub mod support;
 pub mod uncertainty;
 
 pub use crate::ids::{ClusterId, GeoArtifactId, WorldRef};
 pub use decision_card::*;
+pub use evidence_value::*;
 pub use economic::{
     AccountCode, CarrierRelationship, ControlTransferPoint, CustodyTransferEventRef,
     EconomicEvent, EconomicEventError, EconomicEventLeg, EconomicEventRef, EconomicLegAmount,

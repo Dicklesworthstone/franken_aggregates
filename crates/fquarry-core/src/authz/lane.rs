@@ -305,10 +305,10 @@ pub fn select_admitted_lane(
         if g2.missed_denominators.iter().any(|m| {
             m.trace_id.trim().is_empty()
                 || m.scope.trim().is_empty()
-                || m.disposition == StratumDisposition::Pass
+                || m.disposition == StratumDisposition::PassSelfVerified
         }) {
             return Err(LaneSelectionError::InvalidInput(
-                "gate_auth_02 missed_denominators entries must have non-blank trace_id/scope and non-Pass disposition",
+                "gate_auth_02 missed_denominators entries must have non-blank trace_id/scope and non-PassSelfVerified disposition",
             ));
         }
     }

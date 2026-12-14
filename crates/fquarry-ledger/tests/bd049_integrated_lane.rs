@@ -172,6 +172,15 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     assert!(rec_fail.kill_auth_2_active);
     assert_eq!(rec_fail.missed_denominators, vec![missed]);
 
+    // A successful producer comparison cannot be recorded as a missed denominator.
+    let mut mislabeled_miss = inp_rare_fail.clone();
+    mislabeled_miss.gate_auth_02.as_mut().unwrap().missed_denominators[0].disposition =
+        StratumDisposition::PassSelfVerified;
+    let err_miss = select_admitted_lane(&mislabeled_miss).unwrap_err();
+    assert!(matches!(err_miss, LaneSelectionError::InvalidInput(_)));
+    assert_eq!(err_miss.code(), "FQUARRY-REF-491");
+    assert_eq!(err_miss.exit_code(), 8);
+
     // 6. BD-049.01 vs BD-049.03 build_digest or evidence_cut mismatch MUST fail with exit 8!
     let mut bad_build = base_lane_input();
     bad_build.gate_auth_03.build_digest = digest_hex('f');

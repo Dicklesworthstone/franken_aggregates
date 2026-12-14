@@ -352,3 +352,41 @@ duplicate roots, scope/basis and latent mutations, residual/probability withhold
 ancestry, exact anchor binding, cut completeness, unknown knowledge time, arithmetic overflow and
 transport-order invariance. These are synthetic producer controls; full BD-006, continuous-domain
 KA-AGG-36 qualification and independent GATE-CLAIM-01 remain open.
+
+## Finite evidence value and observable policies
+
+`contract::evidence_value::evaluate_finite_evidence` computes exact prior-free regret for a supplied
+finite action/world/diagnostic model (BD-040, §27.4). Its explicit `DeterministicObservable` policy
+class chooses one action per observable result, shared by every world that can produce it.
+`MinimaxExpectedRegret` averages diagnostic noise within each state before comparing worst states;
+`WorstRealization` also permits any positive-probability result. Neither infers a world prior or
+reports EVSI. `BayesExpected` refuses in this slice.
+
+`no_study_actions` declares the common offered opportunity universe. Result offers may narrow it;
+new opportunities created by a study require a richer model. Both policies share the statewise best
+lawful offered-action comparator, so an unavailable phantom payoff cannot change regret. An offered
+result action must be lawful in every compatible world. No noisy positive test replaces a permit.
+Every world and branch explicitly retains the safe fallback. Results after the inclusive exercise
+deadline allow only that fallback while preserving forgone opportunity regret. The consumer supplies
+common cash-date/horizon payoffs and unconditional study/holding cost; no discounting or branch-specific
+delay valuation is invented. The cost is counted once, negative net value survives, and ties retain
+no-study. Within a policy class the fallback, then action/outcome IDs, determine stable ties.
+
+All payoffs and costs match the entire `MoneyBasis`, including price axes, scale and rounding.
+Values remain `ExactRatio`/`ExactMoney`; optimization never rounds to cents. Every likelihood row
+names every world, probabilities sum exactly to one per world, and all-zero outcomes refuse.
+Bounds are 64 worlds, 8 actions, 8 outcomes, a consumer policy ceiling at most 16,384, and 1,048,576
+policy/world/result arithmetic terms. Bounds precede exhaustive search; budget exhaustion returns
+no partial recommendation.
+
+Results retain state regrets, binding worlds, compatible result worlds, eligible actions, a complete
+observation policy, exact cost and signed regret reduction. Coverage stays `ConditionalOnDeclaredWorlds`,
+with false no-claim flags and no side-effect authority. Test noise can randomize the resulting action
+even for a deterministic result map; this is not global optimization over randomized policies.
+Sources, hard predicates, diagnostic calibration and roster completeness need consumer admission.
+
+The direct synthetic controls in `tests/evidence_value.rs` derive KA-AGG-26's 200 no-study regret,
+10/60 state regrets, 110 cost-inclusive regret and 90 improvement without eliminating either world.
+They also cover the stronger adversary, permit/deadline holds, phantom opportunities, cost ties,
+fractional values, every money-basis axis, overflow, order invariance and search budgets. The held
+BD-040 pilot and its independent GATE-DEC-01/GATE-GYM-06 receipts remain open.
