@@ -373,6 +373,7 @@ fn supervised_ingest_cross_closure_round_trip() {
             dialect_registry_sha256: sha256_wire_digest(DIALECTS.as_bytes()),
             check_pii: true,
             workbook: None,
+            json_table: None,
         };
         let (reply, witness) = run_quarantine_worker(
             &worker, &fs::canonicalize(&file).unwrap(), &request,

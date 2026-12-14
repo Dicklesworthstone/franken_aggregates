@@ -183,6 +183,59 @@ These controls do not establish that the complete VA publisher workbook layout i
 admitted. Mirror-obtained CAS-pinned source captures, the 68,927,119/422 VA known answer,
 unit-basis evidence and independent verifier admission remain pending.
 
+## Explicit native JSON tables
+
+DESIGN (BD-019.03, ADR-DATA-05): `QuarantineOptions.json_table` selects a table in
+registered `json`, `json_or_html`, `csv_or_json` or `arcgis_json_or_csv` input. Its
+RFC 6901 pointer identifies either an array of records or an ArcGIS FeatureSet.
+Every selected row must have exactly the explicitly mapped native fields; fields
+are case-sensitive and no undeclared or missing attribute disappears. Mapping to
+output identities is explicit, and the request binds the choice. Native JSON
+without selection refuses instead of being mistaken for a delimited header.
+JSON-only dialects cannot accept plain text through the delimited fallback.
+
+The complete document is syntax-checked and duplicate decoded object keys are
+rejected, including escaped-equivalent keys and keys outside the selected table.
+`serde_json` RawValue retains exact scalar lexemes; numeric tokens never pass
+through binary floating point. Decimal/exponent integers expand to checked i128;
+out-of-range integers refuse. Nonintegral numbers stay lexical text, with no
+rounding or implicit unit conversion. Strings retain decoded whitespace and
+quoting, and booleans remain textual values. Nested cells require another table
+contract. Explicit JSON null becomes `Absent(NotObservable)` with raw token `null`,
+distinct from empty string and zero, and does not increment agency-suppression
+counts. Existing suppression, structural subtotal and duplicate-candidate policies
+operate on every selected record. Suppression and structural markers use trimmed
+semantic comparisons while original free-text and absence spellings stay intact.
+
+ArcGIS dialects require the FeatureSet shape. Only `features[].attributes` are
+tabulated; optional geometry is bound by the document digest but is not interpreted
+as a spatial claim. An error response, `exceededTransferLimit: true`, a nonboolean
+transfer flag, missing attributes or unexpected feature fields refuses, including
+error or truncation declarations on enclosing response objects. An absent transfer
+flag is accepted because complete ArcGIS responses may omit it. These checks cover
+the selected returned response, not pagination across a service, independent
+completeness, or whole-source coverage. Original bytes remain the authority for
+metadata outside the explicitly selected attribute table.
+
+Native PII field identities cannot be aliased into retained output columns. Dropped
+numeric fields contribute both original and normalized spellings to the private
+token set; retained numeric spellings remain available until the complete set is
+known. Numeric normalization and a later row therefore cannot conceal copied
+personal-contact values. Raw values never cross the worker summary boundary.
+
+Input and decoded text are bounded at 64 MiB, the generated table at 128 MiB,
+document depth at 64, and document nodes at four million. Strings are at most
+1 MiB, selected rows at most 250,000, columns at most 256 and cells at most two
+million. Numeric lexemes are at most 256 bytes with exponent magnitude at most
+10,000. Every structural, numeric or budget error refuses FQUARRY-REF-261 (exit 8)
+with a content-free reason; PII violations use FQUARRY-REF-265 (exit 7).
+
+`QuarantineOutcome.json_table` binds the original document SHA-256 and the selected
+row, column and null-cell counts. The tests use synthetic native JSON to check
+exact values, row conservation, pointer semantics, response scope, suppression,
+nulls, malformed records, privacy and budgets. They establish no live-source,
+licence, pagination or independent milestone admission.
+
 ## Supervised quarantine worker
 
 DESIGN (BD-019.03 / BD-011): the `fquarry-ingest` executable accepts one absolute local

@@ -15,6 +15,87 @@ pub const WORKER_REPLY_BUDGET: DecodeBudget =
 pub const MAX_WORKBOOK_SELECTION_BYTES: usize = 8 * 1024;
 pub const WORKBOOK_SELECTION_BUDGET: DecodeBudget =
     DecodeBudget::new(MAX_WORKBOOK_SELECTION_BYTES, 16 * 1024, 6, 800);
+pub const MAX_JSON_TABLE_SELECTION_BYTES: usize = 8 * 1024;
+pub const JSON_TABLE_SELECTION_BUDGET: DecodeBudget =
+    DecodeBudget::new(MAX_JSON_TABLE_SELECTION_BYTES, 16 * 1024, 6, 800);
+
+/// Explicit native JSON scope. The pointer selects one response table; it does
+/// not establish coverage of the rest of the document or of an entire service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JsonTableSelection {
+    pub pointer: String,
+    pub shape: JsonTableShape,
+    pub columns: Vec<JsonTableColumn>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JsonTableShape {
+    RecordArray,
+    ArcgisFeatureSet,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JsonTableColumn {
+    pub field: String,
+    pub output_header: String,
+}
+
+impl JsonTableSelection {
+    pub fn validate(&self) -> Result<(), WireError> {
+        if (!self.pointer.is_empty() && !self.pointer.starts_with('/'))
+            || self.pointer.len() > 1024
+            || self.pointer.chars().any(char::is_control)
+            || self.pointer.bytes().filter(|byte| *byte == b'/').count() > 64
+            || self.columns.is_empty() || self.columns.len() > 256
+        {
+            return Err(invalid("invalid JSON table selection"));
+        }
+        // RFC 6901 permits only ~0 and ~1 escapes; URI fragments are not pointers.
+        let mut pointer = self.pointer.bytes();
+        while let Some(byte) = pointer.next() {
+            if byte == b'~' && !matches!(pointer.next(), Some(b'0' | b'1')) {
+                return Err(invalid("invalid JSON table pointer escape"));
+            }
+        }
+        let mut fields = BTreeSet::new();
+        let mut outputs = BTreeSet::new();
+        for column in &self.columns {
+            if column.field.is_empty() || column.field.len() > 512
+                || column.field.trim() != column.field
+                || column.field.chars().any(char::is_control)
+                || !fields.insert(&column.field)
+                || column.output_header.is_empty() || column.output_header.len() > 128
+                || column.output_header.trim() != column.output_header
+                || column.output_header.chars().any(char::is_control)
+                || !outputs.insert(column.output_header.to_ascii_uppercase())
+            {
+                return Err(invalid("JSON table columns must have unique native and output field identities"));
+            }
+        }
+        crate::canonical::to_jcs_bytes(self, JSON_TABLE_SELECTION_BUDGET)?;
+        Ok(())
+    }
+}
+
+pub fn decode_json_table_selection(bytes: &[u8]) -> Result<JsonTableSelection, WireError> {
+    let (selection, _): (JsonTableSelection, _) = from_strict_json(bytes, JSON_TABLE_SELECTION_BUDGET)?;
+    selection.validate()?;
+    Ok(selection)
+}
+
+/// Counts describe the exact selected response table before row disposition or
+/// contact-field removal. The digest binds all original document bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JsonTableProvenance {
+    pub document_sha256: WireDigest,
+    pub selected_rows: u64,
+    pub selected_columns: u64,
+    pub null_cells: u64,
+}
 
 /// Caller-declared table scope. No sheet, year, header or column identity is guessed.
 /// Row/column coordinates are the one-based positions in the original worksheet.
@@ -138,6 +219,8 @@ pub struct QuarantineWorkerRequest {
     pub check_pii: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbook: Option<WorkbookSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_table: Option<JsonTableSelection>,
 }
 
 impl QuarantineWorkerRequest {
@@ -150,7 +233,13 @@ impl QuarantineWorkerRequest {
         {
             return Err(invalid("invalid quarantine worker request identity"));
         }
+        if self.workbook.is_some() && self.json_table.is_some() {
+            return Err(invalid("workbook and JSON table selections are mutually exclusive"));
+        }
         if let Some(selection) = &self.workbook {
+            selection.validate()?;
+        }
+        if let Some(selection) = &self.json_table {
             selection.validate()?;
         }
         Ok(())
@@ -182,6 +271,8 @@ pub struct QuarantineWorkerSummary {
     pub workbook: Option<WorkbookProvenance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biff8_workbook: Option<Biff8WorkbookProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_table: Option<JsonTableProvenance>,
 }
 
 /// Only fixed refusal identities cross the worker boundary. Source-bearing error
@@ -310,6 +401,23 @@ pub fn decode_worker_reply(
                 }
                 (None, None, None) => {}
                 _ => return Err(invalid("quarantine worker workbook selection was not honored")),
+            }
+            match (&expected.json_table, &summary.json_table) {
+                (Some(selection), Some(table)) => {
+                    let cells = table.selected_rows.checked_mul(table.selected_columns);
+                    if table.document_sha256 != expected.content_sha256
+                        || table.selected_rows != report.rows_in
+                        || table.selected_rows > 250_000
+                        || table.selected_columns != selection.columns.len() as u64
+                        || cells.is_none_or(|count| count > 2_000_000 || table.null_cells > count)
+                        || summary.zip_member.is_some() || summary.workbook.is_some()
+                        || summary.biff8_workbook.is_some() || summary.parsed_ole2_biff8
+                    {
+                        return Err(invalid("quarantine worker JSON table provenance or selected counts are invalid"));
+                    }
+                }
+                (None, None) => {}
+                _ => return Err(invalid("quarantine worker JSON table selection was not honored")),
             }
         }
         QuarantineWorkerResult::Refused { refusal } => {

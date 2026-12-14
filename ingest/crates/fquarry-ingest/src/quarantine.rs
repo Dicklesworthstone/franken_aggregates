@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
-use fquarry_wire::corpus::quarantine_worker::{Biff8WorkbookProvenance, WorkbookProvenance, WorkbookSelection};
+use fquarry_wire::corpus::quarantine_worker::{Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, WorkbookProvenance, WorkbookSelection};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
@@ -17,6 +17,7 @@ mod zip_container;
 mod xlsx;
 mod biff8;
 mod ole2;
+mod json;
 
 pub use zip_container::{
     MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
@@ -115,6 +116,9 @@ pub struct QuarantineOutcome {
     /// Native CFB/BIFF8 identities; never supplied by synthetic BIFF8TBL framing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biff8_workbook: Option<Biff8WorkbookProvenance>,
+    /// Original JSON identity and counts for the explicitly selected response table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_table: Option<JsonTableProvenance>,
 }
 
 /// Options controlling quarantine parsing and planted-control checks.
@@ -122,6 +126,8 @@ pub struct QuarantineOutcome {
 pub struct QuarantineOptions {
     /// Required for native XLS/XLSX: explicit sheet, rows and checked column identities.
     pub workbook: Option<WorkbookSelection>,
+    /// Exact JSON pointer, row shape and exhaustive native field mapping.
+    pub json_table: Option<JsonTableSelection>,
     /// Expected header columns from a companion definition file (MSHA E725 allows divergence
     /// when `dialect.header_divergence_allowed == true`).
     pub definition_headers: Option<Vec<String>>,
@@ -139,10 +145,10 @@ pub fn quarantine_bytes(
     opts: &QuarantineOptions,
 ) -> Result<QuarantineOutcome, IngestError> {
     let DecodedContainer {
-        text, parsed_ole2_biff8, zip_member, workbook, biff8_workbook,
-        numeric_raw_for_scan, normalized_pii_values,
+        text, parsed_ole2_biff8, zip_member, workbook, biff8_workbook, json_table,
+        numeric_raw_for_scan, normalized_pii_values, null_cells,
     } =
-        decode_container_and_charset(dialect, raw, opts.workbook.as_ref())?;
+        decode_container_and_charset(dialect, raw, opts.workbook.as_ref(), opts.json_table.as_ref())?;
 
     let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
         .map_err(|e| delimited_refusal(source_id, dialect, e))?;
@@ -165,6 +171,7 @@ pub fn quarantine_bytes(
             zip_member,
             workbook,
             biff8_workbook,
+            json_table,
         });
     };
 
@@ -234,6 +241,8 @@ pub fn quarantine_bytes(
         .filter(|h| !pii_cols.contains(&h.to_ascii_uppercase()))
         .cloned()
         .collect();
+    let header_indices: BTreeMap<&str, usize> = raw_headers.iter()
+        .enumerate().map(|(index, name)| (name.as_str(), index)).collect();
 
     let mut rows_in: u64 = 0;
     let mut accepted_rows = Vec::new();
@@ -302,7 +311,11 @@ pub fn quarantine_bytes(
             if pii_cols.contains(&col_upper) {
                 extract_pii_tokens(val, &mut pii_tokens_for_scan);
             } else {
-                raw_row_map.insert(col.clone(), val.trim().to_owned());
+                raw_row_map.insert(col.clone(), if json_table.is_some() {
+                    val.clone()
+                } else {
+                    val.trim().to_owned()
+                });
             }
         }
 
@@ -330,14 +343,18 @@ pub fn quarantine_bytes(
 
         let mut typed_cells = BTreeMap::new();
         for (col, val) in &raw_row_map {
-            let cell = parse_typed_cell(
-                col,
-                val,
-                &dialect.unit_native,
-                &supp_tokens,
-                &untrusted_cols,
-                &mut suppressed_cells_count,
-            );
+            let cell = if null_cells.contains(&(row_num, header_indices[col.as_str()])) {
+                CellValue::Absent { raw_token: "null".into(), reason: AbsenceReason::NotObservable }
+            } else {
+                parse_typed_cell(
+                    col,
+                    val,
+                    &dialect.unit_native,
+                    &supp_tokens,
+                    &untrusted_cols,
+                    &mut suppressed_cells_count,
+                )
+            };
             // Preserve changed numeric spellings until all dropped-column tokens are known.
             // For example, 02025550101 must still match a dropped telephone with that spelling
             // after its retained cell becomes integer 2025550101. Copies are bounded by input.
@@ -463,6 +480,7 @@ pub fn quarantine_bytes(
         zip_member,
         workbook,
         biff8_workbook,
+        json_table,
     })
 }
 
@@ -495,21 +513,41 @@ struct DecodedContainer {
     zip_member: Option<ZipMemberProvenance>,
     workbook: Option<WorkbookProvenance>,
     biff8_workbook: Option<Biff8WorkbookProvenance>,
+    json_table: Option<JsonTableProvenance>,
     numeric_raw_for_scan: Vec<String>,
     normalized_pii_values: Vec<String>,
+    null_cells: BTreeSet<(u64, usize)>,
 }
 
 fn decode_container_and_charset(
     dialect: &DialectRow,
     raw: &[u8],
     workbook: Option<&WorkbookSelection>,
+    json_table: Option<&JsonTableSelection>,
 ) -> Result<DecodedContainer, IngestError> {
+    if let Some(selection) = json_table {
+        if workbook.is_some() {
+            return Err(json::refusal("conflicting_native_table_selections"));
+        }
+        let decoded = json::decode_table(raw, selection, dialect)?;
+        return Ok(DecodedContainer {
+            text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
+            workbook: None, biff8_workbook: None, json_table: Some(decoded.provenance),
+            numeric_raw_for_scan: decoded.numeric_raw_for_scan,
+            normalized_pii_values: decoded.normalized_pii_values,
+            null_cells: decoded.null_cells,
+        });
+    }
+    if json::looks_like_json(raw) || dialect.container == "json" {
+        return Err(json::refusal("missing_json_table_selection"));
+    }
     if let Some(selection) = workbook {
         if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
             let decoded = biff8::decode_table(raw, selection, dialect)?;
             return Ok(DecodedContainer {
                 text: decoded.text, parsed_ole2_biff8: true, zip_member: None,
                 workbook: None, biff8_workbook: Some(decoded.provenance),
+                json_table: None, null_cells: BTreeSet::new(),
                 numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
             });
         }
@@ -525,6 +563,7 @@ fn decode_container_and_charset(
             text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
             workbook: Some(decoded.provenance),
             biff8_workbook: None,
+            json_table: None, null_cells: BTreeSet::new(),
             numeric_raw_for_scan: decoded.numeric_raw_for_scan,
             normalized_pii_values: decoded.normalized_pii_values,
         });
@@ -552,6 +591,7 @@ fn decode_container_and_charset(
             text: decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
             parsed_ole2_biff8: false, zip_member: Some(member.provenance), workbook: None,
             biff8_workbook: None,
+            json_table: None, null_cells: BTreeSet::new(),
             numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
         });
     }
@@ -562,6 +602,7 @@ fn decode_container_and_charset(
         return Ok(DecodedContainer {
             text: decode_bytes_with_encoding(&dialect.encoding, &payload)?,
             parsed_ole2_biff8: false, zip_member: None, workbook: None, biff8_workbook: None,
+            json_table: None, null_cells: BTreeSet::new(),
             numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
         });
     }
@@ -569,6 +610,7 @@ fn decode_container_and_charset(
         text: decode_bytes_with_encoding(&dialect.encoding, raw)?,
         parsed_ole2_biff8: false, zip_member: None, workbook: None,
         biff8_workbook: None,
+        json_table: None, null_cells: BTreeSet::new(),
         numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
     })
 }
@@ -667,11 +709,11 @@ fn classify_row_structurally(
     let row_kind = get_ci("ROW_KIND")
         .or_else(|| get_ci("RECORD_TYPE"))
         .or_else(|| get_ci("SECTION"))
-        .unwrap_or("");
+        .unwrap_or("").trim();
     let permit_id = get_ci("PERMIT_ID")
         .or_else(|| get_ci("PERMIT_NO"))
         .or_else(|| get_ci("MINE_ID"))
-        .unwrap_or("");
+        .unwrap_or("").trim();
 
     match subtotal_rule {
         "structural_blank_permit_and_summary_marker" => {
@@ -725,10 +767,11 @@ fn has_zero_coerced_suppression(
     let mut has_zero_value = false;
     for (k, v) in row {
         let ku = k.to_ascii_uppercase();
+        let semantic = v.trim();
         if (ku.contains("SUPPRESS") || ku.contains("DISCLOSURE") || ku == "STATUS_FLAG")
-            && (supp_tokens.contains(v.as_str())
-                || v.eq_ignore_ascii_case("W")
-                || v.eq_ignore_ascii_case("SUPPRESSED"))
+            && (supp_tokens.contains(semantic)
+                || semantic.eq_ignore_ascii_case("W")
+                || semantic.eq_ignore_ascii_case("SUPPRESSED"))
         {
             has_supp_flag = true;
         }
@@ -778,7 +821,7 @@ fn parse_typed_cell(
     if raw_val.is_empty() {
         return CellValue::Empty;
     }
-    if supp_tokens.contains(raw_val) {
+    if supp_tokens.contains(raw_val.trim()) {
         *suppressed_cells_count += 1;
         return CellValue::Absent {
             raw_token: raw_val.to_owned(),

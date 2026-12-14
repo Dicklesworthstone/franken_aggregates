@@ -13,6 +13,7 @@ use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerReply,
     QuarantineWorkerRequest, QuarantineWorkerResult, QuarantineWorkerSummary,
     WORKER_REPLY_BUDGET, decode_worker_reply,
+    JsonTableSelection, JsonTableShape, JsonTableColumn,
 };
 use tempfile::tempdir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -39,6 +40,7 @@ fn request(raw: &[u8], source: &str, dialect: &str) -> QuarantineWorkerRequest {
         dialect_registry_sha256: sha256_wire_digest(DIALECTS.as_bytes()),
         check_pii: true,
         workbook: None,
+        json_table: None,
     }
 }
 
@@ -55,6 +57,9 @@ fn argv(path: &Path, request: &QuarantineWorkerRequest) -> Vec<String> {
     }
     if let Some(selection) = &request.workbook {
         args.extend(["--workbook-table-json".into(), serde_json::to_string(selection).unwrap()]);
+    }
+    if let Some(selection) = &request.json_table {
+        args.extend(["--json-table-json".into(), serde_json::to_string(selection).unwrap()]);
     }
     args
 }
@@ -244,4 +249,62 @@ fn binary_preserves_exact_integer_boundaries_and_refuses_total_overflow() {
         let (_, reply) = run(&path, &request(overflow.as_bytes(), "pa.dep_im", "pa_dep_im_xlsx_v1"));
         refused(&reply, "FQUARRY-REF-261", 8, "accepted_tons_sum_overflow");
     }
+}
+
+fn json_selection() -> JsonTableSelection {
+    JsonTableSelection {
+        pointer: "/records".into(),
+        shape: JsonTableShape::RecordArray,
+        columns: [("id", "PERMIT_ID"), ("value", "TONS"), ("note", "NAME")]
+            .into_iter().map(|(field, output_header)| JsonTableColumn {
+                field: field.into(), output_header: output_header.into(),
+            }).collect(),
+    }
+}
+
+#[test]
+fn binary_json_preserves_exact_totals_and_nulls_without_disclosing_rows() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("response.json");
+    let raw = br#"{"records":[
+        {"id":"A","value":9007199254740993,"note":"private-json-row-marker"},
+        {"id":"B","value":2.5e1,"note":""},
+        {"id":"C","value":null,"note":""}
+    ]}"#;
+    fs::write(&path, raw).unwrap();
+    let mut input = request(raw, "sec.edgar", "sec_edgar_json_v1");
+    input.json_table = Some(json_selection());
+    let (output, reply) = run(&path, &input);
+    let summary = accepted(&reply);
+    assert_eq!(summary.accepted_tons_sum, "9007199254741018");
+    assert_eq!(summary.report.rows_in, 3);
+    assert_eq!(summary.report.rows_accepted, 3);
+    assert_eq!(summary.report.rows_dropped, 0);
+    assert!(summary.report.conserves_rows());
+    let table = summary.json_table.as_ref().unwrap();
+    assert_eq!(table.document_sha256, sha256_wire_digest(raw));
+    assert_eq!((table.selected_rows, table.selected_columns, table.null_cells), (3, 3, 1));
+    assert!(!String::from_utf8(output.stdout).unwrap().contains("private-json-row-marker"));
+}
+
+#[test]
+fn binary_json_refuses_fractional_totals_overflow_extra_fields_and_missing_selection() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("response.json");
+    for (raw, reason) in [
+        (r#"{"records":[{"id":"A","value":1.5,"note":""}]}"#, "accepted_tons_value_not_exact_integer"),
+        (r#"{"records":[{"id":"A","value":1e10000,"note":""}]}"#, "json_integer_out_of_range"),
+        (r#"{"records":[{"id":"A","value":1,"note":"","extra":"private-extra"}]}"#, "json_record_fields_do_not_match_selection"),
+    ] {
+        fs::write(&path, raw).unwrap();
+        let mut input = request(raw.as_bytes(), "sec.edgar", "sec_edgar_json_v1");
+        input.json_table = Some(json_selection());
+        let (output, reply) = run(&path, &input);
+        refused(&reply, "FQUARRY-REF-261", 8, reason);
+        assert!(!String::from_utf8(output.stdout).unwrap().contains("private-extra"));
+    }
+    let raw = b"[]";
+    fs::write(&path, raw).unwrap();
+    let (_, reply) = run(&path, &request(raw, "sec.edgar", "sec_edgar_json_v1"));
+    refused(&reply, "FQUARRY-REF-261", 8, "missing_json_table_selection");
 }

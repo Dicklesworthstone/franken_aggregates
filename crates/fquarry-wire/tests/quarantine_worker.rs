@@ -8,7 +8,8 @@ use fquarry_wire::corpus::quarantine_worker::{
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
     QuarantineWorkerSummary, QuarantineZipWitness, decode_worker_reply,
     Biff8WorkbookProvenance, WorkbookColumn, WorkbookProvenance, WorkbookSelection,
-    decode_workbook_selection,
+    decode_workbook_selection, JsonTableColumn, JsonTableProvenance, JsonTableSelection,
+    JsonTableShape, MAX_JSON_TABLE_SELECTION_BYTES, decode_json_table_selection,
 };
 
 fn example() -> QuarantineWorkerReply {
@@ -20,6 +21,7 @@ fn example() -> QuarantineWorkerReply {
         dialect_registry_sha256: sha256_wire_digest(b"synthetic registry"),
         check_pii: true,
         workbook: None,
+        json_table: None,
     };
     let mut report = QuarantineReportWire {
         source_id: request.source_id.clone(),
@@ -49,6 +51,7 @@ fn example() -> QuarantineWorkerReply {
         }),
         workbook: None,
         biff8_workbook: None,
+        json_table: None,
     };
     QuarantineWorkerReply { request, result: QuarantineWorkerResult::Accepted { summary } }
 }
@@ -330,4 +333,203 @@ fn biff8_selection_cannot_exceed_native_coordinates_or_omit_scope() {
     assert!(decode_worker_reply(&bytes, &fixture.request, 0).is_ok());
     summary(&mut fixture).parsed_ole2_biff8 = true;
     assert!(decode_worker_reply(&serde_json::to_vec(&fixture).unwrap(), &fixture.request, 0).is_err());
+}
+
+fn json_selection() -> JsonTableSelection {
+    JsonTableSelection {
+        pointer: "/records".into(),
+        shape: JsonTableShape::RecordArray,
+        columns: vec![
+            JsonTableColumn { field: "id".into(), output_header: "ID".into() },
+            JsonTableColumn { field: "quantity".into(), output_header: "TONS".into() },
+        ],
+    }
+}
+
+fn json_reply() -> QuarantineWorkerReply {
+    let mut reply = example();
+    reply.request.source_id = "tceq.apo".into();
+    reply.request.dialect_id = "tceq_nc_permit_json_v1".into();
+    reply.request.json_table = Some(json_selection());
+    let document_sha256 = reply.request.content_sha256.clone();
+    let source_id = reply.request.source_id.clone();
+    let dialect_id = reply.request.dialect_id.clone();
+    let candidate = summary(&mut reply);
+    candidate.report.source_id = source_id;
+    candidate.report.dialect_id = dialect_id;
+    candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+    candidate.zip_member = None;
+    candidate.json_table = Some(JsonTableProvenance {
+        document_sha256,
+        selected_rows: 1,
+        selected_columns: 2,
+        null_cells: 0,
+    });
+    reply
+}
+
+#[test]
+fn json_selection_accepts_explicit_rfc6901_scope_and_both_shapes() {
+    for pointer in ["", "/", "/records", "/a~1b/~0/0", "/tilde~01"] {
+        for shape in [JsonTableShape::RecordArray, JsonTableShape::ArcgisFeatureSet] {
+            let mut selection = json_selection();
+            selection.pointer = pointer.into();
+            selection.shape = shape;
+            let bytes = serde_json::to_vec(&selection).unwrap();
+            assert_eq!(decode_json_table_selection(&bytes).unwrap(), selection);
+        }
+    }
+    let mut selection = json_selection();
+    selection.columns[1].field = "ID".into();
+    // Native JSON keys are case-sensitive; output headers follow quarantine identity rules.
+    assert!(selection.validate().is_ok());
+}
+
+#[test]
+fn json_selection_rejects_ambiguous_identity_and_encoding_budgets() {
+    for pointer in ["records", "#/records", "/bad~", "/bad~2", "/bad~~0", "/bad\nkey"] {
+        let mut selection = json_selection();
+        selection.pointer = pointer.into();
+        assert!(selection.validate().is_err(), "{pointer:?}");
+    }
+    for change in ["pointer_bytes", "pointer_depth", "empty", "columns", "field_duplicate",
+        "field_empty", "field_space", "field_control", "field_length", "output_duplicate",
+        "output_empty", "output_space", "output_control", "output_length", "encoding"]
+    {
+        let mut selection = json_selection();
+        match change {
+            "pointer_bytes" => selection.pointer = format!("/{}", "x".repeat(1024)),
+            "pointer_depth" => selection.pointer = "/a".repeat(65),
+            "empty" => selection.columns.clear(),
+            "columns" => selection.columns = (0..257).map(|index| JsonTableColumn {
+                field: format!("f{index}"), output_header: format!("F{index}"),
+            }).collect(),
+            "field_duplicate" => selection.columns[1].field = "id".into(),
+            "field_empty" => selection.columns[0].field.clear(),
+            "field_space" => selection.columns[0].field = " id".into(),
+            "field_control" => selection.columns[0].field = "id\0".into(),
+            "field_length" => selection.columns[0].field = "x".repeat(513),
+            "output_duplicate" => selection.columns[1].output_header = "id".into(),
+            "output_empty" => selection.columns[0].output_header.clear(),
+            "output_space" => selection.columns[0].output_header = "ID ".into(),
+            "output_control" => selection.columns[0].output_header = "ID\n".into(),
+            "output_length" => selection.columns[0].output_header = "X".repeat(129),
+            _ => selection.columns = (0..20).map(|index| JsonTableColumn {
+                field: format!("{index:02}{}", "x".repeat(510)), output_header: format!("F{index}"),
+            }).collect(),
+        }
+        assert!(selection.validate().is_err(), "{change}");
+    }
+    assert!(decode_json_table_selection(&vec![b' '; MAX_JSON_TABLE_SELECTION_BYTES + 1]).is_err());
+}
+
+#[test]
+fn json_selection_rejects_duplicate_unknown_and_conflicting_fields() {
+    let selection = json_selection();
+    let text = serde_json::to_string(&selection).unwrap();
+    let duplicate = text.replacen("\"pointer\":", "\"pointer\":\"\",\"pointer\":", 1);
+    assert!(decode_json_table_selection(duplicate.as_bytes()).is_err());
+    for change in ["root_unknown", "column_unknown", "shape"] {
+        let mut value = serde_json::to_value(&selection).unwrap();
+        match change {
+            "root_unknown" => value["guess_headers"] = true.into(),
+            "column_unknown" => value["columns"][0]["guess_type"] = true.into(),
+            _ => value["shape"] = "automatic".into(),
+        }
+        assert!(decode_json_table_selection(&serde_json::to_vec(&value).unwrap()).is_err(), "{change}");
+    }
+    let mut request = json_reply().request;
+    request.workbook = Some(workbook_selection());
+    assert!(request.validate().is_err());
+}
+
+#[test]
+fn json_reply_binds_the_complete_selection_and_document_counts() {
+    let reply = json_reply();
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert_eq!(decode_worker_reply(&bytes, &reply.request, 0).unwrap(), reply);
+    for change in ["pointer", "shape", "field", "output", "order", "selection"] {
+        let mut expected = reply.request.clone();
+        let selection = expected.json_table.as_mut().unwrap();
+        match change {
+            "pointer" => selection.pointer = "/other_records".into(),
+            "shape" => selection.shape = JsonTableShape::ArcgisFeatureSet,
+            "field" => selection.columns[0].field = "permit_id".into(),
+            "output" => selection.columns[1].output_header = "HOURS".into(),
+            "order" => selection.columns.reverse(),
+            _ => expected.json_table = None,
+        }
+        assert!(decode_worker_reply(&bytes, &expected, 0).is_err(), "{change}");
+    }
+    for change in ["missing", "digest", "rows", "columns", "nulls", "large_rows", "overflow", "zip", "xlsx", "biff8", "flag"] {
+        let mut invalid = reply.clone();
+        let candidate = summary(&mut invalid);
+        let table = candidate.json_table.as_mut().unwrap();
+        match change {
+            "missing" => candidate.json_table = None,
+            "digest" => table.document_sha256 = sha256_wire_digest(b"different document"),
+            "rows" => table.selected_rows += 1,
+            "columns" => table.selected_columns += 1,
+            "nulls" => table.null_cells = 3,
+            "large_rows" => {
+                table.selected_rows = 250_001;
+                candidate.report.rows_in = 250_001;
+                candidate.report.rows_accepted = 250_001;
+            }
+            "overflow" => {
+                table.selected_rows = u64::MAX;
+                table.selected_columns = u64::MAX;
+            }
+            "zip" => candidate.zip_member = summary(&mut example()).zip_member.clone(),
+            "xlsx" => candidate.workbook = summary(&mut workbook_reply()).workbook.clone(),
+            "biff8" => {
+                candidate.biff8_workbook = summary(&mut biff8_reply()).biff8_workbook.clone();
+                candidate.parsed_ole2_biff8 = true;
+            }
+            _ => candidate.parsed_ole2_biff8 = true,
+        }
+        candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+        assert!(decode_worker_reply(&serde_json::to_vec(&invalid).unwrap(), &reply.request, 0).is_err(), "{change}");
+    }
+    let mut unexpected = reply;
+    unexpected.request.json_table = None;
+    assert!(decode_worker_reply(&serde_json::to_vec(&unexpected).unwrap(), &unexpected.request, 0).is_err());
+}
+
+#[test]
+fn json_reply_accepts_empty_tables_and_enforces_selected_cell_budget() {
+    let mut empty = json_reply();
+    let candidate = summary(&mut empty);
+    candidate.report.rows_in = 0;
+    candidate.report.rows_accepted = 0;
+    candidate.accepted_tons_sum = "0".into();
+    candidate.json_table.as_mut().unwrap().selected_rows = 0;
+    candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+    assert!(decode_worker_reply(&serde_json::to_vec(&empty).unwrap(), &empty.request, 0).is_ok());
+    summary(&mut empty).json_table.as_mut().unwrap().null_cells = 1;
+    assert!(decode_worker_reply(&serde_json::to_vec(&empty).unwrap(), &empty.request, 0).is_err());
+
+    for columns in [8, 9] {
+        let mut reply = json_reply();
+        reply.request.json_table.as_mut().unwrap().columns = (0..columns).map(|index| JsonTableColumn {
+            field: format!("f{index}"), output_header: format!("F{index}"),
+        }).collect();
+        let candidate = summary(&mut reply);
+        candidate.report.rows_in = 250_000;
+        candidate.report.rows_accepted = 250_000;
+        candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+        let table = candidate.json_table.as_mut().unwrap();
+        table.selected_rows = 250_000;
+        table.selected_columns = columns;
+        // DERIVATION: 250,000 * 8 = 2,000,000 permitted cells; 9 columns exceeds it.
+        assert_eq!(decode_worker_reply(&serde_json::to_vec(&reply).unwrap(), &reply.request, 0).is_ok(), columns == 8);
+    }
+}
+
+#[test]
+fn old_worker_replies_omit_optional_json_fields_and_still_decode() {
+    let reply = example();
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert!(!String::from_utf8(bytes.clone()).unwrap().contains("json_table"));
+    assert_eq!(decode_worker_reply(&bytes, &reply.request, 0).unwrap(), reply);
 }

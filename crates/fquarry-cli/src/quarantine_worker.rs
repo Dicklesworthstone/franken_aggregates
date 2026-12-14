@@ -64,6 +64,7 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
         dialect_registry_sha256: sha256_wire_digest(DIALECTS_TOML.as_bytes()),
         check_pii: command.flags.contains("check-pii"),
         workbook,
+        json_table: None,
     };
     drop(raw);
     run_quarantine_worker(program, &path, &request,

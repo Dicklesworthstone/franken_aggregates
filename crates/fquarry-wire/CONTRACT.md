@@ -59,6 +59,21 @@ cannot coexist with ZIP-member evidence, and `parsed_ole2_biff8` is true exactly
 BIFF8 evidence is present. Legacy synthetic BIFF8TBL fixtures do not claim native parsing.
 These scope and shape checks do not parse worksheets or certify whole-source completeness.
 
+DESIGN (BD-019.03 / ADR-DATA-05, native JSON): the optional `json_table` request declares an RFC 6901
+`pointer`, a `record_array` or `arcgis_feature_set` shape, and an ordered, exhaustive mapping
+from native `field` names to `output_header` identities. Strict decoding rejects unknown or
+duplicate keys, invalid pointer escapes, repeated native fields and output names that collide
+ignoring ASCII case. Selections are limited to 8 KiB, 256 columns and a 1,024-byte pointer with
+at most 64 segments; the empty pointer selects the document root. JSON and workbook selections
+are mutually exclusive, and the complete selection participates in dispatch identity equality.
+
+An accepted `json_table` witness binds `document_sha256` to the original input, `selected_rows`
+to the conserved report count and `selected_columns` to the declared mapping. Rows are bounded
+at 250,000, selected cells at 2,000,000, and `null_cells` cannot exceed their product. JSON
+evidence cannot coexist with ZIP, XLSX or BIFF8 extraction evidence. Requests and summaries
+that omit JSON metadata retain their existing encoding. Native decoding and row values remain
+inside ingest; these checks establish neither whole-service coverage nor source admission.
+
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
 - Typed DTOs (`Envelope<T>`, `FaIntentEnvelope`, `PostSlotKey`, `SignedJsonPayload<T>`, `ExactI128`,
