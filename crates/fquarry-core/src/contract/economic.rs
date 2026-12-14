@@ -318,10 +318,10 @@ impl EconomicEvent {
             match (&expected_currency, expected_scale) {
                 (None, None) => {
                     expected_currency = Some(basis.currency().as_str().to_owned());
-                    expected_scale = Some(basis.scale());
+                    expected_scale = Some(basis.decimal_places());
                 }
                 (Some(cur), Some(sc)) => {
-                    if cur != basis.currency().as_str() || sc != basis.scale() {
+                    if cur != basis.currency().as_str() || sc != basis.decimal_places() {
                         return Err(EconomicEventError::Money(MoneyError::IncompatibleBasis));
                     }
                 }

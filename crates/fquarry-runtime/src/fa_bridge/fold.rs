@@ -31,7 +31,7 @@ use fquarry_core::contract::economic::{
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, SimWorldId,
 };
-use fquarry_core::money::{ExactRatio, Money, MoneyError};
+use fquarry_core::money::{ExactRatio, Money, MoneyBasis, MoneyError};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::{ExactI128, ExactU128};
@@ -585,8 +585,11 @@ impl FrozenAuditSample {
             }
         }
         projections.sort_by(|a, b| {
-            (&a.world_id, &a.coordinate, &a.category)
-                .cmp(&(&b.world_id, &b.coordinate, &b.category))
+            (&a.world_id, &a.coordinate, &a.category).cmp(&(
+                &b.world_id,
+                &b.coordinate,
+                &b.category,
+            ))
         });
         for pair in projections.windows(2) {
             if pair[0].world_id == pair[1].world_id && pair[0].coordinate == pair[1].coordinate {
@@ -672,8 +675,11 @@ impl FrozenAuditSample {
 }
 
 fn jcs_blake3<T: Serialize>(domain_tag: &[u8], value: &T) -> Result<WireDigest, FoldError> {
-    let bytes = to_jcs_bytes(value, DecodeBudget::new(4 * 1024 * 1024, 4 * 1024 * 1024, 32, 8192))
-        .map_err(|e| FoldError::Wire(e.to_string()))?;
+    let bytes = to_jcs_bytes(
+        value,
+        DecodeBudget::new(4 * 1024 * 1024, 4 * 1024 * 1024, 32, 8192),
+    )
+    .map_err(|e| FoldError::Wire(e.to_string()))?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain_tag);
     hasher.update(&bytes);
@@ -687,6 +693,7 @@ fn jcs_blake3<T: Serialize>(domain_tag: &[u8], value: &T) -> Result<WireDigest, 
 /// - Refuses duplicate `DomainEffectKey` or duplicate `EconomicEventRef`.
 /// - Resolves `supersedes` chains so every superseded predecessor is replaced exactly once.
 /// - Rounds each leg ONCE at the posting boundary using `fquarry-core::money::ExactMoney::post()`.
+/// - Requires one complete money basis; no FX, price-date or policy rebasing is inferred.
 /// - Keeps all six `EconomicLegKind` families strictly separate.
 /// - Labels every output `FoldBookStatus::NotBookedInFA` and `CloseDisposition::NotClosedSimFold`.
 pub fn fold_economic_events(
@@ -803,8 +810,7 @@ pub fn fold_economic_events(
     let mut folded_legs: Vec<FoldedLeg> = Vec::new();
     let mut gross_debits: i128 = 0;
     let mut gross_credits: i128 = 0;
-    let mut fold_currency: Option<String> = None;
-    let mut fold_scale: Option<u8> = None;
+    let mut fold_basis: Option<MoneyBasis> = None;
 
     for ev in &active_events {
         effect_manifest.push(EffectManifestEntry {
@@ -824,17 +830,13 @@ pub fn fold_economic_events(
         for leg in sorted_legs {
             let posted = leg.amount.post()?;
             let basis = posted.money.basis();
-            match (&fold_currency, fold_scale) {
-                (None, None) => {
-                    fold_currency = Some(basis.currency().as_str().to_owned());
-                    fold_scale = Some(basis.scale());
-                }
-                (Some(cur), Some(sc)) => {
-                    if cur != basis.currency().as_str() || sc != basis.scale() {
+            match &fold_basis {
+                None => fold_basis = Some(basis.clone()),
+                Some(expected) => {
+                    if expected != basis {
                         return Err(FoldError::Money(MoneyError::IncompatibleBasis));
                     }
                 }
-                _ => unreachable!(),
             }
             let cents = posted.money.minor_units();
             let fam = leg_families
@@ -947,10 +949,7 @@ pub fn fold_event_batches(
     policy_digest: &WireDigest,
     batches: &[Vec<EconomicEvent>],
 ) -> Result<FoldOutput, FoldError> {
-    let flat: Vec<EconomicEvent> = batches
-        .iter()
-        .flat_map(|b| b.iter().cloned())
-        .collect();
+    let flat: Vec<EconomicEvent> = batches.iter().flat_map(|b| b.iter().cloned()).collect();
     fold_economic_events(coordinate, source_cut, policy_digest, &flat)
 }
 
@@ -998,5 +997,205 @@ pub fn project_world_for_audit(score: &WorldFoldScore, category: &str) -> AuditW
         leg_family_nets_cents,
         source_roster: score.gross_fold.effect_manifest.clone(),
         book_status: FoldBookStatus::NotBookedInFA,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fquarry_core::contract::economic::{EconomicEventLeg, EconomicLegAmount, PolicyRef};
+    use fquarry_core::ids::OccurrenceId;
+    use fquarry_core::money::{
+        Currency, ExactMoney, FaUnitRef, FreightAdjustment, FreightResponsibility, MixConvention,
+        PriceBasis, PricePerimeter, RebateBasis, TaxBasis,
+    };
+    use fquarry_wire::exact::PosixNanos;
+    use serde_json::{Value, json};
+
+    fn money_basis() -> MoneyBasis {
+        MoneyBasis::new(
+            FaUnitRef::new("synthetic/USD", "v1").unwrap(),
+            Currency::new("USD").unwrap(),
+            2,
+            PosixNanos(0),
+            "synthetic-period",
+            PriceBasis {
+                freight: FreightResponsibility::FobPlant,
+                freight_adjustment: FreightAdjustment::FreightSeparated,
+                perimeter: PricePerimeter::Reported,
+                mix: MixConvention::Observed,
+                rebates: RebateBasis::Net,
+                tax: TaxBasis::Exclusive,
+            },
+        )
+        .unwrap()
+    }
+
+    fn event(id: &str, amount: ExactRatio, basis: MoneyBasis) -> EconomicEvent {
+        let leg = |side: PostingSide, account: &str| EconomicEventLeg {
+            leg_id: account.to_owned(),
+            kind: EconomicLegKind::Product,
+            side,
+            account: AccountCode::new(account).unwrap(),
+            amount: EconomicLegAmount::Exact(ExactMoney::new(basis.clone(), amount)),
+            freight_role: None,
+            carrier: None,
+            freight_leg_class: None,
+            lot: None,
+        };
+        EconomicEvent {
+            event_id: EconomicEventRef::new(id).unwrap(),
+            effect_key: DomainEffectKey::new(&format!("effect-{id}")).unwrap(),
+            transition_key: EffectTransitionKey::new(&format!("transition-{id}")).unwrap(),
+            occurrence: OccurrenceId::new(&format!("occurrence-{id}")).unwrap(),
+            entity: EntityId::new("synthetic-company").unwrap(),
+            source: SourceEventRef::new(&format!("source-{id}")).unwrap(),
+            custody: None,
+            effective: PosixNanos(0),
+            recorded_cut: EvidenceCutId::new("synthetic-cut").unwrap(),
+            policy: PolicyRef::new("synthetic-policy").unwrap(),
+            supersedes: None,
+            posting_mode: PostingMode::Standard,
+            control_transfer_point: None,
+            transfer_title_cutoff: None,
+            legs: vec![
+                leg(PostingSide::Debit, "receivable"),
+                leg(PostingSide::Credit, "revenue"),
+            ],
+        }
+    }
+
+    fn fold(events: &[EconomicEvent]) -> Result<FoldOutput, FoldError> {
+        fold_economic_events(
+            &BookCoordinate::new(
+                EntityId::new("synthetic-company").unwrap(),
+                "synthetic-book-basis",
+                "synthetic-period",
+            )
+            .unwrap(),
+            &EvidenceCutId::new("synthetic-cut").unwrap(),
+            &WireDigest::parse_hex(&"11".repeat(32)).unwrap(),
+            events,
+        )
+    }
+
+    #[test]
+    fn same_basis_fold_replaces_corrections_once_with_exact_residuals() {
+        let first = event(
+            "first",
+            ExactRatio::new(25_005, 1000).unwrap(),
+            money_basis(),
+        );
+        let partial = event("partial", ExactRatio::from_integer(10), money_basis());
+        let mut corrected = event(
+            "corrected",
+            ExactRatio::new(24_005, 1000).unwrap(),
+            money_basis(),
+        );
+        corrected.supersedes = Some(first.event_id.clone());
+        corrected.posting_mode = PostingMode::Adjustment;
+        let events = [first, partial, corrected];
+        let out = fold(&events).unwrap();
+
+        // DERIVATION: the replacement's $24.005 rounds half-even to $24.00,
+        // leaving +$0.005 per leg; the other shipment contributes $10.00.
+        assert_eq!(out.gross_fold.active_event_count, ExactU128(2));
+        assert_eq!(out.gross_fold.gross_debits_cents, ExactI128(3400));
+        assert_eq!(out.gross_fold.gross_credits_cents, ExactI128(3400));
+        assert_eq!(out.gross_fold.net_cents, ExactI128(0));
+        assert!(out.gross_fold.balanced);
+        assert_eq!(
+            out.gross_fold.superseded_event_ids,
+            [events[0].event_id.clone()]
+        );
+        assert_eq!(out.gross_fold.effect_manifest.len(), 2);
+        assert_eq!(out.gross_fold.folded_legs.len(), 4);
+        assert_eq!(
+            out.gross_fold
+                .family(EconomicLegKind::Product)
+                .residual_major_sum,
+            ExactRatio::new(1, 100).unwrap(),
+        );
+        assert_eq!(
+            out.close_cell.disposition,
+            CloseDisposition::NotClosedSimFold
+        );
+        for leg in &out.gross_fold.folded_legs {
+            assert_eq!(leg.money.basis(), &money_basis());
+            assert_eq!(leg.book_status, FoldBookStatus::NotBookedInFA);
+        }
+        let reversed = events.iter().rev().cloned().collect::<Vec<_>>();
+        assert_eq!(out, fold(&reversed).unwrap());
+        let batches = vec![vec![events[2].clone()], events[..2].to_vec()];
+        assert_eq!(
+            out,
+            fold_event_batches(
+                &out.close_cell.coordinate,
+                &out.close_cell.source_cut,
+                &out.gross_fold.policy_digest,
+                &batches,
+            )
+            .unwrap(),
+        );
+    }
+
+    #[test]
+    fn fold_refuses_each_incompatible_money_basis_axis() {
+        let changes = [
+            (
+                vec!["unit"],
+                serde_json::to_value(FaUnitRef::new("synthetic/USD", "v2").unwrap()).unwrap(),
+            ),
+            (vec!["currency"], json!("EUR")),
+            (vec!["decimal_places"], json!(3)),
+            (vec!["price_date"], json!("1")),
+            (vec!["period_basis"], json!("another-period")),
+            (vec!["rounding"], json!("TexasHalfUp")),
+            (vec!["price", "freight"], json!("Delivered")),
+            (vec!["price", "freight_adjustment"], json!("Unadjusted")),
+            (vec!["price", "perimeter"], json!("Organic")),
+            (vec!["price", "mix"], json!("MatchedCohort")),
+            (vec!["price", "rebates"], json!("Gross")),
+            (vec!["price", "tax"], json!("Inclusive")),
+        ];
+        for (path, changed) in changes {
+            let mut encoded: Value = serde_json::to_value(money_basis()).unwrap();
+            let mut axis = &mut encoded;
+            for key in &path {
+                axis = axis.get_mut(*key).expect("existing MoneyBasis axis");
+            }
+            *axis = changed;
+            let other = serde_json::from_value(encoded).unwrap();
+            let error = fold(&[
+                event("first", ExactRatio::from_integer(1), money_basis()),
+                event("second", ExactRatio::from_integer(1), other),
+            ])
+            .unwrap_err();
+            assert!(
+                matches!(error, FoldError::Money(MoneyError::IncompatibleBasis)),
+                "money basis axis {} must not be erased by folding",
+                path.join("."),
+            );
+        }
+    }
+
+    #[test]
+    fn fold_refuses_aggregate_overflow_with_individually_valid_events() {
+        let maximum = event(
+            "maximum",
+            ExactRatio::new(i128::MAX, 100).unwrap(),
+            money_basis(),
+        );
+        let accepted = fold(std::slice::from_ref(&maximum)).unwrap();
+        assert_eq!(accepted.gross_fold.gross_debits_cents, ExactI128(i128::MAX));
+        assert_eq!(
+            accepted.gross_fold.gross_credits_cents,
+            ExactI128(i128::MAX)
+        );
+        assert!(accepted.gross_fold.balanced);
+        let one_cent = event("one-cent", ExactRatio::new(1, 100).unwrap(), money_basis());
+        let error = fold(&[maximum, one_cent]).unwrap_err();
+        assert!(matches!(error, FoldError::Money(MoneyError::Overflow)));
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-104", 3));
     }
 }
