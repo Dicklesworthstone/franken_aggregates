@@ -401,6 +401,17 @@ child that needs it, as for BD-021. The children are not rows of this table. Two
 them. BD-067 depends on BD-068.01, the collection and assembly code (§46.3). BD-033's GATE-PLANT-02 child waits on
 BD-036's sealed world.
 
+The reality check of 2026-12-22 (`planning/review/REALITY_CHECK_2026-12-22.md`, log in
+`planning/review/BEADS_R4.md`) also split BD-006, BD-008, BD-032 and BD-055, and added children to BD-001, BD-018,
+BD-019, BD-027 and BD-068. The new children either hold work that can start now and was hidden behind a parent's
+receipt (BD-006.01, BD-008.01), hold a library that a consumer needs without its verb (BD-027.03, BD-032.01), or
+come from running real files (BD-019.04 to BD-019.08). BD-055.01 is the first quarry run and issues no receipt.
+BD-035.03 holds the trip model, which BD-035, BD-037.02 and BD-041 need and which sat in the capability child BD-035.01,
+where §46.3 lets no exit bead wait for it.
+BD-012, BD-019.02 and BD-022 run BD-024.03's `robot-docs refusal` route in their scripts without waiting for its
+receipt. The route is on `main`, and BD-068 waits for all four, so the M0 exit is unchanged. *Why:* the longest
+serial chain sets the calendar, and an edge that carries no code or data only lengthens it.
+
 | Bead | Title | Depends on | Done when |
 |---|---|---|---|
 | BD-001 | Toolchain, target graph, crate and verb allowlists | — | `xtask` allowlist, `CleanBuildManifest` and `.github/workflows` tooling with standalone §36.7 GATE-SCOPE-01 control fixtures (1/1 positive, 12/12 negatives, incl. the 13th-main-crate negative at the M1 ceiling; checked by `fquarry-verify` in BD-067/BD-068); the candidate graph and build that BD-066 admits for GATE-SUB-STABLE-01 and GATE-STACK-USE-01 |
@@ -414,7 +425,7 @@ BD-036's sealed world.
 | BD-009 | Witness and replay | BD-008, BD-007 (its generated refusal constants); closes on a BD-013 receipt | GATE-AUTH-04: independent roster, terminal/time and resolver negatives; scoped replay; the §13.4 read-cut evidence and G-READ-CUT-1 guard with the 238 stale-head control |
 | BD-010 | Native intake through an ordinary `Cx` command | BD-003, BD-008, BD-017, BD-002, BD-007 | INT-AS-001 native and LabRuntime evidence: root-last, one durable event through exact retry (§35) |
 | BD-011 | Subprocess supervision, budgets and cancellation | BD-010 | INT-AS-001 native timeout and reap; proven pre-commit abort distinguished from post-commit unknown and recovery (§§12, 35) |
-| BD-012 | Sealer under its dedicated OS principal | BD-009, BD-010, BD-011, BD-024 (the robot-docs remedy route of 601 and 605, §32.7) | GATE-SEAL-01 positive replay and denied-read under the actual Linux UID and macOS daemon layouts |
+| BD-012 | Sealer under its dedicated OS principal | BD-009, BD-010, BD-011 | GATE-SEAL-01 positive replay and denied-read under the actual Linux UID and macOS daemon layouts |
 | BD-013 | `fquarry-verify` bundle format, trust root and registered rosters | BD-008 | GATE-VERIFY-01 on a toy gate as a different OS user, incl. omitted, reordered and duplicate-step negatives |
 | BD-014 | Stage designs and operating-characteristic scripts (`tools/oc/`) | BD-013; BD-021, BD-022 and BD-023 (their registered rosters, which the M0 lint checks) | GATE-VERIFY-02 M0 lint: every M0 stage has a roster or a registered design, and every later §45.3 stage key is registered with its producer and the milestone at which its design is fixed |
 | BD-015 | Pin-build conformance harness for FA, FrankenSim and suite | BD-013, BD-011 | `UNPINNED` builds marked ineligible; pinned build digests recorded (GATE-VERIFY-03) |
@@ -424,7 +435,7 @@ BD-036's sealed world.
 | BD-019 | Ingest, licence disposition, quarantine and MVC-0 | BD-008, BD-018, BD-007, BD-013; BD-024 for the envelope renderer of its §38.6 routes and the robot-docs remedy route of 701, 702 and 704 (§21.6) | GATE-LIC-01, GATE-DATA-01, GATE-DATA-03: disjoint ancestors, zero drop; captured bytes adopted into CAS; the `fquarry-core::data_contract` S0 schemas (§36.4) |
 | BD-020 | Import and verify the Day-1 forecast tape | BD-048, BD-009, BD-019; BD-024 for the `forecast lanes` remedy route | the signed source and witness manifest imported byte for byte; GATE-FCST-01 roster, chronology and disposition controls (1/1 positive, 7/7 negatives refused or withheld; a missing original tape keeps the M0 exit open); GATE-FCST-03 monitor live |
 | BD-021 | M0 KA/KAT reference batteries and oracles | BD-005, BD-006, BD-007, BD-013; approved source cuts | every WP-10 M0 stage except the FA pin (BD-016) and the wall (BD-022), each with independently derived expected values and a recorded run |
-| BD-022 | Competition-wall boundary fixtures | BD-006, BD-013, BD-019, BD-024 (the robot-docs remedy route of 701, 702 and 704, §21.6) | GATE-WALL-01 16/16 |
+| BD-022 | Competition-wall boundary fixtures | BD-006, BD-013, BD-019 | GATE-WALL-01 16/16 |
 | BD-023 | PX harness and the first 20 planted exploits with positive controls | BD-012, BD-013, BD-005 | GATE-GYM-03 M0: 0/20 with every positive control firing |
 | BD-024 | CLI forms, M0 read routes and remedy validation | BD-002, BD-007, BD-009, BD-010, BD-013, BD-048 | the M0 read routes that the §§8.6, 9.6 and 13.6 refusal tables name (`claim`, `unit explain`, `time cut`, `ledger`) and `forecast lanes [--show-power]` over BD-048's `registries/forecast_lanes.toml`, each reachable from its remedy (INV-SURF-11); GATE-SURF-01 (CLI); GATE-SURF-02 (9/9 exits, false-only flags, 3/3 malformed envelopes, exact decimal-string round trips, negative decoder controls) |
 | BD-025 | M0 milestone bundle | BD-067, BD-068 and other producers on M0 `exit` rows of §45.3 | assembles the signed exit-stage receipts already issued, incl. BD-067's GATE-SCOPE-01 and BD-068's GATE-VERIFY-01 receipts, and the delivered-capability report (§45.1, §6.6); produces no stage receipt itself |
@@ -438,7 +449,7 @@ BD-036's sealed world.
 | BD-033 | T0 qualification, maintenance and tier microbenchmark | BD-031, BD-032, BD-049, BD-027; BD-036's sealed Analog-Limestone-01 world for the 200 held GATE-PLANT-02 episodes (a stage input carried by the polish child, not a work-package edge) | GATE-PLANT-02 held predictive coverage and host CPU envelope; GATE-MAINT-01 normal flow with atomic, exact replay |
 | BD-034 | Reach and legal-payload routing | BD-021, BD-002, BD-007, BD-024 (the robot-docs remedy route of 206 and 207 until GATE-GEO-04 admits the `geo` routes, §10.6) | GATE-HAUL-01 on the runtime path: FHWA table parity in both rounding directions and the consecutive-tandem predicates |
 | BD-035 | Reserve and fulfil through the shared cell | BD-027, BD-028, BD-034, BD-049, BD-061, BD-021, BD-002, BD-007, BD-022 | Consume the §20.4 driver-aware `TourCertificate` on the deployed path (GATE-HAUL-02 deployed stage). GATE-DISP-01 and GATE-LEDGER-01 deployed stages even on FIFO; GATE-DISP-02 and GATE-MKT-01 for candidate claims only |
-| BD-036 | `fquarry-gym` Analog-Limestone-01 world in the sealer | BD-012, BD-030, BD-024 | world generated inside the sealer; seeds never exposed; the keyed draw boundary validates the RNG namespace and pins the `fs-rand` Philox key/counter mapping (§13.4, §37.4) |
+| BD-036 | `fquarry-gym` Analog-Limestone-01 world in the sealer | BD-012, BD-030, BD-024, BD-026 (the `fs-rand` Philox lift, §37.4) | world generated inside the sealer; seeds never exposed; the keyed draw boundary validates the RNG namespace and pins the `fs-rand` Philox key/counter mapping (§13.4, §37.4) |
 | BD-037 | Dispatch and Campaign seasons and the baseline slate | BD-033, BD-035, BD-036, BD-042, BD-060, BD-020 | GATE-GYM-02 at the actual request index or independently witnessed reconciliation and assurance after the registered redesign; GATE-GYM-04 on any promoted request |
 | BD-038 | Wedge PX qualification per applicable case | BD-023, BD-037, BD-060 | GATE-GYM-03 M1: 0/59 independently generated trials per applicable case of PX-AGG-01..24 (PX-AGG-21: a pure price transfer earns zero efficiency credit while the matched resource-saving control stays positive; PX-AGG-24 on the admitted commitment scheme), with positive controls and foil dispositions |
 | BD-039 | Detector and null calibration arms | BD-037, BD-020 | GATE-GYM-05 |

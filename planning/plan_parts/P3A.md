@@ -93,7 +93,7 @@ dated permit grant promotes it to Layer 3 (E661, B8 §6.5).
 **DESIGN (identifier placement).** The bare identifier `DepositDomainId` lives in `fquarry-core::contract`;
 `fquarry-plant::deposit` owns the domain revisions and their content. §18.4 persists
 `ApprovalRevision.domain_id: Option<DepositDomainId>` in core, and core cannot depend on a domain package (§36).
-BD-027.01 (WP-12, M1) adds the identifier, because §18.4's records name it first and BD-030 reaches BD-027.01.
+BD-027.03 (WP-12, M1) adds the identifier, because §18.4's records name it first and BD-030.03 reaches BD-027.03.
 The same rule covers the other bare cross-domain ids, each a newtype with identity and canonical encoding only:
 - BD-004 (WP-02, M0) adds `RevisionId`, the request identity `OccurrenceId` (§§25.4, 33.4) and the effect keys
   `DomainEffectKey` and `EffectTransitionKey` to `fquarry-core::ids`, `TimeWindow` to `time` and `Pounds` to `units`.
@@ -1695,7 +1695,7 @@ lifecycle consequences independently. Qualify candidate sibling solvers through 
 (`aggdb`, `methods`, `specs`, `qualification`, `approvals`, `blend`; M1, ADJ-P-1). Persisted records are
 `ApprovalRevision`, `LotAssayRecord`, `ProductSpec`, `MethodPrecisionPack` and `AggdbBundleManifest`.
 The contract types land at M1 with their first producers. BD-026 adds `CatalogClaimIdentity` and
-`AggdbBundleManifest`, and BD-027.01 the spec and method types. BD-027.02 adds `ApprovalState`, `ApprovalRevision`,
+`AggdbBundleManifest`, BD-027.03 the spec, mixture and lot-assay types, and BD-027.01 the method and precision-pack types. BD-027.02 adds `ApprovalState`, `ApprovalRevision`,
 `QualificationRequest` and `QualificationReceipt`. BD-027 adds the certificates, the requests, the
 `QualificationService` trait and the §20.4 promise types. The M0 batteries (BD-021.07, BD-021.08) check the wire
 bytes with verifier-local mirrors. *Why:* no M0 bead produces these records, and an independent battery must not
