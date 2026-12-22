@@ -94,7 +94,7 @@ No stage has an independent receipt. This table says what stands between each st
 | The workspace does not compile for all targets | `cargo test -p fquarry-verify` stops with 3 type errors and runs no test | The example `gate_geo_04_case.rs` (lines 123, 125, 191) uses field types that never existed. It landed on 2026-12-13 (`e3abd74`), after the last recorded full test run. `bd-052.sh` needs it | BD-001.04, 052 |
 | The licence gate refuses the repository | `bd-019.01.sh` exits 8: `check-rider resolve` returns REF-269 | `zip`, `roxmltree` and `serde_json` were added to `franken-stack.lock` on 2026-12-08 and 12-13 and not to the verified list (`rider.rs:360`). The unit test at `rider_unit.rs:574` checks the same file, so it must fail too (DERIVATION) | BD-001.04 |
 | The replay verifier invents an evidence cut | `bd-009.sh` stops at its first step | Refusals carry `cut_id: "offline-verify-cut"` and a made-up head (`verdict.rs:1004`, `:1017`, `:1109`). The wire contract says a pre-read failure must not name a cut | BD-009, 001.04 |
-| Clippy, `-D warnings`, 1.100.0 | 2 errors, `quarantine_worker.rs:306` and `:357` | New lints. Crates that depend on `fquarry-wire` were not reached, so more may follow | BD-001.04 |
+| Clippy, 1.100.0 | 12 warnings in 5 crates of the main closure: ledger 4, core 3, wire 2, runtime 2, cli 1. The gate runs with `-D warnings`, so each is an error | Mostly new lints. `gate_geo_04_case.rs` cannot be linted until it compiles; the ingest closure was not linted | BD-001.04 |
 | README JSON-table example | Exit 7, REF-301 | A pointer such as `/records` is treated as a file path (`supervise.rs`, `is_scalar_value_flag`). The four tests that cover this route are marked `#[ignore]` | BD-019.08 |
 | Plan fact check | `plan_lint.py --check-facts` exits 8 | 14 FACTs without an anchor and 1 undated URL | BD-014 |
 
@@ -322,7 +322,7 @@ Repeat when BD-019.07 closes, or in four weeks.
 | `bd-012.sh`, `bd-013.sh`, `bd-014.sh`, `bd-048.sh`, `bd-067.sh` | Pass on the Mac, single OS user, `PassSelfVerified` |
 | `cargo test -p fquarry-verify`, Rust 1.100.0, `ovh-a` | **Fail to compile** (§4.1); no test ran |
 | `bd-009.sh`, `bd-019.01.sh` | **Fail** (§4.1) |
-| Clippy, `-D warnings`, Rust 1.100.0 | **Fail**, 2 errors (§4.1) |
+| Clippy, all targets, main closure, Rust 1.100.0, `vmi1152480` | **Fail**: 12 warnings that `-D warnings` turns into errors, and the example that does not compile (§4.1) |
 | README JSON-table example | **Fail**, REF-301; the same document with an empty pointer passes |
 | `plan_lint.py --milestone M0`; with `--check-facts` | Pass; **fail** with 15 paragraphs |
 | Five M0 slices (`xtask slices`) | `all_passed: true`, `PassSelfVerified`, on `hz4` |
