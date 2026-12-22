@@ -1,5 +1,7 @@
 # Main closure toolchain pin (ADR-SUB-03, OPEN-SUB-1).
 # Main targets stable Rust (GATE-SUB-STABLE-01).
+# One exact release, so that every worker and every receipt means the same compiler (BD-001.03).
 # Recorded M0 fallback for the same feature set: nightly-2026-08-31.
 [toolchain]
-channel = "stable"
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

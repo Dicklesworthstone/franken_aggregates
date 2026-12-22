@@ -624,6 +624,8 @@ mut = make_bundle(bad_outs)
 open(os.path.join(bdir, "positive.json"), "wb").write(jcs(pos))
 open(os.path.join(bdir, "mutated.json"), "wb").write(jcs(mut))
 ' "$REPO_ROOT" "$OUT_DIR/bundle" "$RUNNER_ABS" "$ACTUAL_HOST"
+# The verifier refuses a trust root whose folder others can write (exit 7).
+chmod 0700 "$OUT_DIR/bundle"
 chmod 0600 "$OUT_DIR/bundle/trust_root.json"
 t1="$(now_ms)"
 log_step "bundle" "Replay" "F4-BUNDLE" "G-DATA-LIC" 0 "" "build-signed-verify-bundle-bd019-02" "$OUT_DIR/bundle/positive.json" "$(sha256_file "$OUT_DIR/bundle/positive.json")" 0 "$((t1 - t0))"

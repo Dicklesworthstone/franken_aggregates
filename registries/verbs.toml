@@ -481,7 +481,7 @@ effects = ["stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--require-promoted", "--help"]
-options = [{ name = "lane", value_name = "ID", required = false }, { name = "author", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }]
+options = [{ name = "lane", value_name = "ID", required = false }, { name = "author", value_name = "ID", required = false }, { name = "tape-dir", value_name = "DIR", required = false }, { name = "witness-config", value_name = "FILE", required = false }]
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []

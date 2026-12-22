@@ -164,7 +164,7 @@ assert len(s["links_executed"]) == int(sys.argv[3]), s
 assert len(d["build_digest"]) == 64 and len(s["output_digest"]) == 64, d
 # Reject known fallback sentinel hashes from Defect #1
 assert s["output_digest"] != "0" * 64, s
-print(f"{d[\"build_digest\"]}|{s[\"output_digest\"]}")
+print(d["build_digest"] + "|" + s["output_digest"])
 ' "$SLICE_OUT" "$SLICE_ID" "$EXP_LINKS")"
   if [[ -z "$BUILD_DIGEST" ]]; then
     BUILD_DIGEST="$S_BUILD"

@@ -73,7 +73,7 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
 pub fn quarantine_file(path: &Path, request: QuarantineWorkerRequest) -> QuarantineWorkerReply {
     let result = run_file(path, &request);
     let result = match result {
-        Ok(summary) => QuarantineWorkerResult::Accepted { summary },
+        Ok(summary) => QuarantineWorkerResult::Accepted { summary: Box::new(summary) },
         Err(error) => QuarantineWorkerResult::Refused {
             refusal: QuarantineWorkerRefusal {
                 code: error.code,

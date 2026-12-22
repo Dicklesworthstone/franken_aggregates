@@ -64,7 +64,7 @@ ole2 = bytes([0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1]) + b"BIFF8TBL" + struct.p
 with open(os.path.join(fdir, "va_2025.xls"), "wb") as f:
     f.write(ole2)
 
-# Raw unframed 512-byte OLE2 `.xls` negative control (MUST refuse FQUARRY-REF-261 exit 8!).
+# Raw unframed 512-byte OLE2 `.xls` negative control (MUST refuse FQUARRY-REF-531 exit 4 without a worker).
 raw_ole2 = bytes([0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1]) + bytes(504)
 with open(os.path.join(fdir, "va_raw_unframed.xls"), "wb") as f:
     f.write(raw_ole2)
@@ -185,15 +185,18 @@ run_fq "quarantine-va" "Replay" "va.dmm" "va_dmm_xls_biff8_v1" 0 "" "$(sha256_fi
   data quarantine --file "$OUT_DIR/fixtures/va_2025.xls" --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report --check-pii --json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["accepted_tons_sum"]=="68927119" and d["report"]["rows_accepted"]==422' "$OUT_DIR/quarantine-va.json"
 
-# Planted Defect 7(a) check: raw unframed 512-byte OLE2 `.xls` MUST refuse FQUARRY-REF-261 (exit 8)!
+# Planted Defect 7(a) check: a raw 512-byte OLE2 `.xls` MUST refuse. Only the isolated ingest worker
+# may parse a native workbook, so without `--worker-bin` this is FQUARRY-REF-531 (exit 4, worker
+# unavailable before dispatch) and no row is reported.
 set +e
 "$FQUARRY_BIN" data quarantine --file "$OUT_DIR/fixtures/va_raw_unframed.xls" --dialect va_dmm_xls_biff8_v1 --source va.dmm --json >"$OUT_DIR/va_raw_ole2_refusal.json" 2>"$OUT_DIR/va_raw_ole2_refusal.err"
 RAW_OLE2_RC=$?
 set -e
-if [[ "$RAW_OLE2_RC" -ne 8 ]]; then
-  echo "FAIL: raw unframed OLE2 exited $RAW_OLE2_RC (expected 8 / FQUARRY-REF-261)" >&2
+if [[ "$RAW_OLE2_RC" -ne 4 ]]; then
+  echo "FAIL: raw unframed OLE2 exited $RAW_OLE2_RC (expected 4 / FQUARRY-REF-531)" >&2
   exit 8
 fi
+python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1])); assert e["refusal"]["code"]=="FQUARRY-REF-531" and e.get("data") is None, e' "$OUT_DIR/va_raw_ole2_refusal.json"
 
 run_fq "quarantine-ok" "Replay" "ok.dom" "ok_dom_pdf_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/ok_2025.csv")" \
   data quarantine --file "$OUT_DIR/fixtures/ok_2025.csv" --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json

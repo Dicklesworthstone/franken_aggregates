@@ -283,7 +283,7 @@ run_expect_exit 6 "$OUT_DIR/rem_221.json" \
 run_expect_exit 8 "$OUT_DIR/rem_222.json" \
   "$FQUARRY_BIN" forecast resolve --lane RL-AGG-03 --tape-dir "$MAIN_TAPE" --snapshot-file "${SNAP_DIR}/snap_n6_rev.json" --witness-config "$EXT_TRUST" --json
 run_expect_exit 4 "$OUT_DIR/rem_223.json" \
-  "$FQUARRY_BIN" forecast score --lane RL-AGG-04 --tape-dir "$MAIN_TAPE" --require-promoted --json
+  "$FQUARRY_BIN" forecast score --lane RL-AGG-04 --tape-dir "$MAIN_TAPE" --witness-config "$EXT_TRUST" --require-promoted --json
 run_expect_exit 8 "$OUT_DIR/rem_308.json" \
   "$FQUARRY_BIN" forecast register --opportunity opp.unwitnessed --json
 run_expect_exit 0 "$OUT_DIR/rem_lanes.json" \
@@ -304,21 +304,25 @@ log_step "refusal-remedies" "Reality" 0 "" \
   "$OUT_DIR/rem_lanes.json" "$RES_JHEAD" "$((t1 - t0))" \
   "$REG_RDIG" "$REG_CDIG" "$REG_WID" "$REG_CUT" "$RES_JHEAD"
 
-# Step 7: dot-monitor — live `fquarry forecast score` on RL-AGG-04 & RL-AGG-03 + missing tape exit 5
+# Step 7: dot-monitor — live `fquarry forecast score` on RL-AGG-04 & RL-AGG-03 + missing tape exit 5.
+# A scored row is a raw item. Without a dependence audit it adds nothing to the effective count.
+# Without the trust file a score is still served, but as recorded at import and not reverified.
 t0="$(now_ms)"
 run_expect_exit 5 "$OUT_DIR/score_missing_dir.json" \
   "$FQUARRY_BIN" forecast score --lane RL-AGG-04 --tape-dir /nonexistent/bd020/path --json
 run_expect_exit 0 "$OUT_DIR/score_bls.json" \
   "$FQUARRY_BIN" forecast score --lane RL-AGG-03 --author bd020-forecaster --tape-dir "$MAIN_TAPE" --json
 run_expect_exit 0 "$OUT_DIR/dot_monitor.json" \
-  "$FQUARRY_BIN" forecast score --lane RL-AGG-04 --author bd020-forecaster --tape-dir "$MAIN_TAPE" --json
+  "$FQUARRY_BIN" forecast score --lane RL-AGG-04 --author bd020-forecaster --tape-dir "$MAIN_TAPE" --witness-config "$EXT_TRUST" --json
 python3 -I -c '
 import json, sys
 bls = json.load(open(sys.argv[1]))["data"]
 assert bls["scored_count"] == 1 and bls["net_mae_improvement_scaled"] == "150" and bls["dot_monitor"] is None
+assert bls["witness_verified"] is False and bls["witness_assurance"] == "RecordedAtImportNotReverified"
 dot_env = json.load(open(sys.argv[2]))["data"]
 d = dot_env["dot_monitor"]
-assert dot_env["witness_verified"] is True and d["audited_effective_items"] == 1
+assert dot_env["witness_verified"] is True and dot_env["raw_scored_items"] == 1
+assert dot_env["audited_effective_items"] is None and d["audited_effective_items"] == 0
 assert d["gate_id"] == "GATE-FCST-03" and d["lane"] == "RL-AGG-04"
 assert d["target_effective_items"] == 341 and d["min_monthly_items_required"] == 47
 assert d["first_panel_cutoff_j1"] == 80 and d["first_panel_cutoff_j2"] == 76
@@ -326,7 +330,7 @@ assert d["skill_claim_status"] == "Pending" and d["kill_rule"] == "KILL-FCST-1"
 ' "$OUT_DIR/score_bls.json" "$OUT_DIR/dot_monitor.json"
 t1="$(now_ms)"
 log_step "dot-monitor" "Reality" 0 "" \
-  "fquarry forecast score --lane RL-AGG-04 --tape-dir (GATE-FCST-03 computed audited_effective_items=1)" \
+  "fquarry forecast score --lane RL-AGG-04 --tape-dir --witness-config (GATE-FCST-03 raw_scored_items=1, audited_effective_items=0)" \
   "$OUT_DIR/dot_monitor.json" "$DOT_ART_DIGEST" "$((t1 - t0))" \
   "$REG_RDIG" "$REG_CDIG" "$REG_WID" "$REG_CUT" "$RES_JHEAD"
 

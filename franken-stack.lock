@@ -138,6 +138,27 @@ row_class = "Required"
 fallback = "Audited pure-Rust BLAKE3 implementation over the same §40.3 JCS preimage bytes"
 
 [[records]]
+consumer = "fquarry-wire"
+posture = "Consume"
+closure = "main"
+source_digest = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+licence_digest = "432c228268bdb80713bd4274eeba18b3cae84ee367505915e67f800c68be5fa0"
+use_scope = "sha2 =0.10.9 audited SHA-256 for fquarry-wire::time_anchor and commitment_log (BD-048.01, ADR-FCST-02); shared across all four closures"
+call_site = "crates/fquarry-wire/src/time_anchor.rs"
+targets = []
+
+[records.pin]
+locator = "registry+https://github.com/rust-lang/crates.io-index#sha2"
+commit_or_version = "=0.10.9"
+
+[records.pin.evidence_status.CheckedAtPinnedSource]
+pin = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+
+[records.fallback]
+row_class = "Required"
+fallback = "Audited SHA-256 implementation at another reviewed pin over the same header and step bytes"
+
+[[records]]
 consumer = "fquarry-core"
 posture = "Consume"
 closure = "main"

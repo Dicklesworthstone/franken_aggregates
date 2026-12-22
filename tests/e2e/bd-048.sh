@@ -344,13 +344,19 @@ STEP4_OUT="${OUT_ROOT}/step4_witness.json"
 WITNESS_VERIFIED=0
 T0="$(now_ms)"
 if [[ -n "${FQUARRY_FORECAST_WITNESS_CONFIG:-}" && -n "${BD048_WITNESS_RECORD:-}" ]]; then
-    STEP4_CMD="xtask forecast-day1 check-witness --commitment staging/commitments/opp-rl03-2026m12/commitment.json --roster tape/roster.json --witness-config ${FQUARRY_FORECAST_WITNESS_CONFIG} --witness-record ${BD048_WITNESS_RECORD}"
+    # A live trust root also needs the time evidence of BD-048.01 (`<opportunity>.time.json`).
+    EVIDENCE_ARGS=()
+    if [[ -n "${BD048_TIME_EVIDENCE:-}" ]]; then
+        EVIDENCE_ARGS=(--time-evidence "${BD048_TIME_EVIDENCE}")
+    fi
+    STEP4_CMD="xtask forecast-day1 check-witness --commitment staging/commitments/opp-rl03-2026m12/commitment.json --roster tape/roster.json --witness-config ${FQUARRY_FORECAST_WITNESS_CONFIG} --witness-record ${BD048_WITNESS_RECORD}${BD048_TIME_EVIDENCE:+ --time-evidence ${BD048_TIME_EVIDENCE}}"
     set +e
     run_xtask forecast-day1 check-witness \
         --commitment "${STAGING_DIR}/commitments/opp-rl03-2026m12/commitment.json" \
         --roster "${TAPE_DIR}/roster.json" \
         --witness-config "${FQUARRY_FORECAST_WITNESS_CONFIG}" \
-        --witness-record "${BD048_WITNESS_RECORD}" > "${STEP4_OUT}"
+        --witness-record "${BD048_WITNESS_RECORD}" \
+        ${EVIDENCE_ARGS[@]+"${EVIDENCE_ARGS[@]}"} > "${STEP4_OUT}"
     STEP4_RC=$?
     set -e
 else
@@ -374,6 +380,9 @@ if [[ "${STEP4_RC}" -eq 0 ]]; then
     mkdir -p "${TAPE_DIR}/commitments/opp-rl03-2026m12" "${TAPE_DIR}/witnesses"
     cp "${STAGING_DIR}/commitments/opp-rl03-2026m12/"* "${TAPE_DIR}/commitments/opp-rl03-2026m12/"
     cp "${BD048_WITNESS_RECORD}" "${TAPE_DIR}/witnesses/opp-rl03-2026m12.json"
+    if [[ -n "${BD048_TIME_EVIDENCE:-}" ]]; then
+        cp "${BD048_TIME_EVIDENCE}" "${TAPE_DIR}/witnesses/opp-rl03-2026m12.time.json"
+    fi
     WIT_ID="$(jq -r '.witness_id' "${STEP4_OUT}")"
     WIT_UPPER="$(jq -r '.witness_upper_bound_ns' "${STEP4_OUT}")"
     WIT_DEADLINE="$(jq -r '.intake_deadline_ns' "${STEP4_OUT}")"
