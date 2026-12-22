@@ -29,15 +29,29 @@ if (menu) {
 }
 
 /* ---------- Copy buttons ---------- */
+const copied = async (text) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", async () => {
-    const label = button.textContent;
-    try {
-      await navigator.clipboard.writeText($(button.dataset.copy).textContent.trim());
-      button.textContent = "Copied";
-    } catch {
-      button.textContent = "Select and copy";
-    }
-    setTimeout(() => (button.textContent = label), 1600);
+    if (!(await copied($(button.dataset.copy).textContent.trim()))) return getSelection().selectAllChildren($(button.dataset.copy));
+    button.dataset.done = "";
+    setTimeout(() => delete button.dataset.done, 1600);
+  });
+}
+for (const button of document.querySelectorAll("[data-share]")) {
+  const label = $("span", button);
+  const said = label.textContent;
+  button.addEventListener("click", async () => {
+    const url = new URL(button.dataset.share, location.origin).href;
+    // A phone has a share sheet; everywhere else the address goes on the clipboard.
+    if (matchMedia("(pointer: coarse)").matches && navigator.share) return void navigator.share({ url }).catch(() => {});
+    label.textContent = (await copied(url)) ? "Copied" : "Couldn’t copy";
+    setTimeout(() => (label.textContent = said), 1600);
   });
 }

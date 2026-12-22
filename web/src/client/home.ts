@@ -1,4 +1,4 @@
-/** The page's behaviour: figures that load as they come near, entrances, and the chapter marker. */
+/** The page's behaviour: figures that load as they come near, the chapter marker, and search. */
 import { figures } from "virtual:figures";
 
 // A chapter's own page is the whole site, opened at that chapter. It is held in place while the
@@ -42,7 +42,6 @@ function once(els: Iterable<Element>, options: IntersectionObserverInit, fn: (el
   for (const el of els) watch.observe(el);
 }
 once(document.querySelectorAll("[data-fig]"), { rootMargin: "900px 0px" }, (el) => void mount(el));
-once(document.querySelectorAll(".reveal"), { rootMargin: "0px 0px -6% 0px", threshold: 0.02 }, (el) => el.classList.add("seen"));
 
 // Marks the chapter being read.
 const spies = [...document.querySelectorAll<HTMLElement>("[data-spy]")];
@@ -66,3 +65,15 @@ const spy = () => {
 };
 addEventListener("scroll", () => (queued ||= requestAnimationFrame(spy)), { passive: true });
 spy();
+
+// Search loads with its first use.
+const search = () => void import("./finder").then((m) => m.open(), (error) => console.error("Search did not load", error));
+document.querySelector("[data-find]")?.addEventListener("click", search);
+document.addEventListener("keydown", (e) => {
+  const typing = (e.target as HTMLElement).closest?.("input:not([type=range]), textarea, select, [contenteditable]");
+  if (typing || e.altKey) return;
+  if ((e.key === "/" && !e.metaKey && !e.ctrlKey) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
+    e.preventDefault();
+    search();
+  }
+});

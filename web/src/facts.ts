@@ -1,5 +1,5 @@
-/** What the page says about the repository, counted from its registries when the page is built. */
-import { readFileSync } from "node:fs";
+/** What the page says about the repository, counted from its registries and source when the page is built. */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const repoDir = resolve(import.meta.dir, "../..");
@@ -21,6 +21,8 @@ interface Lane {
 export interface RefusalRow {
   code: string;
   statement: string;
+  kind: string;
+  retry: string;
   exit: number;
 }
 export const sources = toml("sources.toml").sources as Source[];
@@ -29,6 +31,121 @@ export const refusals = toml("refusals.toml").refusals as RefusalRow[];
 const verbs = toml("verbs.toml").verbs as { active: boolean; unlock_milestone: string; command: string }[];
 export const commands = verbs.filter((v) => v.active).length;
 export const tier = (t: string) => sources.filter((s) => s.licence.tier.startsWith(t)).length;
+
+/** Licence tiers in plain words: full name, colour, and a short name for a button. */
+export const LICENCE: Record<string, [name: string, colour: string, short: string]> = {
+  T1: ["Public domain", "#6ee7b0", "Public domain"],
+  T2: ["Open, with credit", "#6fc8ff", "With credit"],
+  T3: ["Facts only", "#f2c14e", "Facts only"],
+  T4: ["Off limits", "#ff6f61", "Off limits"],
+};
+/** The registry's sources in plain words, grouped by what they can tell you. */
+export const TOPICS: [name: string, sources: [id: string, name: string][]][] = [
+  ["Mines, hours and tonnage", [
+    ["msha.mines", "U.S. mines"],
+    ["msha.hours", "Hours worked, by mine"],
+    ["usgs.mis_conagg", "Quarterly tonnage and value"],
+    ["usgs.agg_ts", "Tonnage by end use"],
+    ["pa.dep_im", "Pennsylvania mines"],
+    ["va.dmm", "Virginia production"],
+    ["ok.dom", "Oklahoma production"],
+    ["ca.dmr_mines", "California mines"],
+    ["ca.cgs", "California aggregate supply"],
+    ["on.mnr_ara", "Ontario pits and quarries"],
+    ["on.toarc", "Ontario production"],
+    ["bc.potential", "B.C. aggregate potential"],
+  ]],
+  ["Prices, wages and fuel", [
+    ["bls.ppi", "Producer prices"],
+    ["bls.qcew", "Jobs and wages"],
+    ["eia.diesel", "Diesel"],
+    ["atri.costs", "Trucking costs"],
+  ]],
+  ["Highway bids and approved stone", [
+    ["txdot.bids", "Texas bid prices"],
+    ["or.odot_dogami", "Oregon bid prices"],
+    ["wa.wsdot", "Washington pits"],
+    ["txdot.crsqc", "Texas concrete stone"],
+    ["txdot.brsqc", "Texas asphalt stone"],
+    ["nc.deq_dot", "North Carolina permits"],
+    ["sc.scdot_qpl2", "South Carolina approvals"],
+    ["ia.dot_t203", "Iowa approvals"],
+  ]],
+  ["Roads, rail, water and trucks", [
+    ["dot.ntad", "Rail network"],
+    ["usace.water", "Docks"],
+    ["dot.faf5_6", "Freight flows"],
+    ["fmcsa.census", "Trucking companies"],
+  ]],
+  ["Company filings and merger cases", [
+    ["sec.edgar", "SEC filings"],
+    ["sec.edgar.sk1304", "Reserve disclosures"],
+    ["sec.edgar.rule_1304", "The reserve rule"],
+    ["doj_ftc.doc_1999_2492", "Florida Rock merger"],
+    ["doj_ftc.doc_cemex_rinker", "Cemex and Rinker"],
+    ["doj_ftc.doc_nj_asphalt", "New Jersey asphalt case"],
+  ]],
+  ["Land, permits and neighbors", [
+    ["tx.stratmap_parcels", "Texas parcels"],
+    ["wa.parcels_2026", "Washington parcels"],
+    ["wi.parcels_v12", "Wisconsin parcels"],
+    ["co.parcels", "Colorado parcels"],
+    ["tceq.apo", "Texas aggregate operators"],
+    ["epa.ejscreen_pedp", "Neighborhood exposure"],
+    ["ca.npri", "Canadian emissions"],
+    ["overture.places", "Places"],
+    ["osm.landuse_quarry", "OpenStreetMap quarries"],
+    ["overture.buildings", "Building outlines"],
+    ["dodge.paid_series", "Dodge construction data"],
+  ]],
+];
+const placed = TOPICS.flatMap(([, rows]) => rows.map(([id]) => id));
+const lost = sources.filter((s) => !placed.includes(s.source_id)).map((s) => s.source_id);
+if (lost.length || placed.length !== sources.length) throw Error(`The source wall is out of step with the registry: ${lost.join(", ") || "a repeated id"}`);
+
+/** Refusal kinds in plain words, most common first. */
+export const KIND: Record<string, [name: string, colour: string]> = {
+  claim_limit: ["The number claims too much", "#f2c14e"],
+  plant_and_quality: ["The plant or the stone can’t do it", "#ff8a3d"],
+  evidence: ["The evidence is missing or old", "#bda8ff"],
+  integration: ["Another system said no", "#9ab4ff"],
+  data_lane: ["The data can’t be used that way", "#6fc8ff"],
+  authority: ["The mandate doesn’t allow it", "#5ce1d2"],
+  domain_law: ["The units or tons don’t add up", "#d7ff3e"],
+  gym: ["The practice run doesn’t count", "#6ee7b0"],
+  competition_wall: ["It would cross a competitor", "#ff6f61"],
+  wire_validation: ["The message is malformed", "#ff9e8a"],
+  usage: ["The command is wrong", "#d0c9ba"],
+};
+export const RETRY: Record<string, string> = {
+  never_blind_retry: "Don’t just try again",
+  fix_input_and_retry: "Fix the input",
+  escalate_to_owner: "Go to the owner",
+  reconcile_original_identity: "Look up the first try",
+};
+for (const r of refusals) if (!KIND[r.kind] || !RETRY[r.retry]) throw Error(`${r.code} has a kind or retry class the page doesn't name`);
+/** The registry's own words, without the exit number that opens or closes them. */
+export const statement = (r: RefusalRow) => {
+  const s = r.statement.replace(/^Exit \d,? */, "").replace(/, exit \d(?:\b.*)?$/, "").trim();
+  return s[0]!.toUpperCase() + s.slice(1);
+};
+
+/** Lines of Rust in a crate, counted when the page is built. */
+export function lines(crate: string): number {
+  let sum = 0;
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      if (name === "target" || name.startsWith(".")) continue;
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name.endsWith(".rs")) sum += readFileSync(path, "utf8").split("\n").length - 1;
+    }
+  };
+  const dir = join(repoDir, crate);
+  if (!existsSync(dir)) throw Error(`No crate at ${crate}`);
+  walk(dir);
+  return sum;
+}
 
 const usgsStone = "https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-stone-crushed.pdf";
 const usgsSand = "https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-sand-gravel.pdf";

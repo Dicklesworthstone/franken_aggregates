@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { enginePath } from "./answers";
-import { chapters, home, nav } from "./home";
+import { chapters, foot, home, index, nav } from "./home";
 import { origin, shell, type Shell } from "./layout";
 import { icon, plain, title } from "./parts";
 
@@ -73,7 +73,6 @@ for (const dir of ["static", "media"]) {
   }
 }
 for (const [name, pkg, file] of [
-  ["archivo", "archivo", "archivo-latin-wdth-normal"],
   ["inter", "inter", "inter-latin-opsz-normal"],
   ["mono", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
 ] as const) {
@@ -84,10 +83,17 @@ for (const [name, pkg, file] of [
 
 /* ---------- Pages ---------- */
 const version = (file: string) => `${file}?v=${hash(readFileSync(join(out, file)))}`;
+/** Link previews are pictured by share.ts: <id>.jpg at 1200x630, and <id>-x.jpg at 1200x600 for X. */
 const share = (id: string, alt: string): Shell["share"] => {
-  const file = [id, "home"].map((n) => `/media/share/${n}.jpg`).find((f) => existsSync(join(out, f)));
-  return { src: file ? version(file) : "/media/share/home.jpg", alt };
+  const at = (tail: string) => {
+    const file = [id, "home"].map((n) => `/media/share/${n}${tail}.jpg`).find((f) => existsSync(join(out, f)));
+    return file ? version(file) : `/media/share/home${tail}.jpg`;
+  };
+  return { og: at(""), x: at("-x"), alt };
 };
+const found = JSON.stringify(index());
+const indexed = `/assets/index-${hash(found)}.json`;
+emit(indexed, found);
 const js = `<script>document.documentElement.classList.add("js")</script>`;
 const head = `${js}<link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const page = (o: Omit<Shell, "version">) => emit(o.path === "/404/" ? "404.html" : `${o.path}index.html`, shell({ ...o, version }));
@@ -98,15 +104,18 @@ page({
   share: share("home", "A quarry yard at dusk with four stockpiles, each marked with what one more ton of it would add."),
   body,
   nav,
+  foot,
   head,
+  index: indexed,
 });
 for (const c of chapters) {
-  page({ path: `/${c.id}/`, title: plain(c.title).replace(/\.$/, ""), description: c.blurb, share: share(c.id, plain(c.title)), body, nav, head, start: c.id });
+  page({ path: `/${c.id}/`, title: plain(c.title).replace(/\.$/, ""), description: c.blurb, share: share(c.id, `${plain(c.title)} ${c.tiles.map((t) => `${t.label}: ${t.value}`).join(". ")}.`), body, nav, foot, head, index: indexed, start: c.id });
 }
 page({
   path: "/404/",
   title: "Page not found",
   share: share("home", "FrankenAggregates"),
+  foot,
   head: js,
   body: `<section class="missing"><div class="wrap"><h1 class="d1">${title("Nothing in *this pile*.")}</h1><p class="lede">There’s no page at this address. It may have moved, or the link may have lost a letter.</p><div class="cta"><a class="btn go" href="/">Back to the yard${icon("right")}</a></div></div></section>`,
 });

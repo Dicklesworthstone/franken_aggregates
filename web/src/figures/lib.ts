@@ -182,6 +182,26 @@ export function judge(root: ParentNode) {
     if ($(el, "span").textContent !== why) $(el, "span").textContent = why;
   };
 }
+/** Rewrites a figure's title as its numbers change. *Stars* mark the part in the chapter's colour. */
+export function finding(root: ParentNode) {
+  const el = $(root, "[data-finding]");
+  let last = "";
+  return (text: string) => {
+    if (text === last) return;
+    last = text;
+    el.innerHTML = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\*(.+?)\*/g, "<em>$1</em>");
+  };
+}
+/** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
+export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promise<T | undefined> {
+  const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+  try {
+    if (!saving) return await load();
+  } catch (error) {
+    console.warn("This figure is shown without its 3D view", error);
+  }
+  box.classList.add("flat");
+}
 /** Shown when the engine cannot answer, in place of a stale number. */
 export function failed(root: HTMLElement, why = "") {
   root.dataset.failed = "";
