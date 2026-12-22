@@ -240,7 +240,9 @@ impl Shaker {
         }
     }
     pub fn step(&mut self, dt: f64, f: &mut Frame) {
-        let drive = motor(self.power, self.speed.max(1.0), self.v[3]);
+        // A shaft that turns with the flow of rock to the right turns clockwise, at a negative speed.
+        let way = self.speed.signum();
+        let drive = way * motor(self.power, self.speed.abs().max(1.0), way * self.v[3]);
         self.draw = drive * self.v[3];
         let none = Wrench::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0));
         // The coil springs push back on the box in proportion to how far it has moved.
@@ -263,10 +265,10 @@ impl Shaker {
             self.q[i] += dt * self.v[i];
         }
         // Both shafts start a new turn together, so the teeth never see a jump.
-        if self.q[3] > TAU {
-            self.q[3] -= TAU;
+        if self.q[3].abs() > TAU {
+            self.q[3] -= way * TAU;
             if n > 4 {
-                self.q[4] += TAU;
+                self.q[4] += way * TAU;
             }
         }
         f.at = add(self.rest, [self.q[0], self.q[1], 0.0]);

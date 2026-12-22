@@ -19,6 +19,19 @@ export const PAPERS = {
     read: "2026-12-22",
     sha: "28e5c5d6ccbc6fde",
   },
+  cat770: {
+    title: "770G Off-Highway Truck, AEHQ7213-03, 2019",
+    by: "Caterpillar",
+    url: "https://www.zeppelin.cz/fileadmin/helios_files/JPG/ToM/OHT/770G/770G_AEHQ7213-03_Specalog_2019.pdf",
+    read: "2026-12-22",
+    sha: "1744f71e01c8bcdc",
+  },
+  bkt: {
+    title: "Earthmax SR 47 tire, sizes and dimensions",
+    by: "BKT",
+    url: "https://www.bkt-tires.com/ww/us/earthmax-sr-47",
+    read: "2026-12-22",
+  },
   metso: {
     title: "Nordberg C Series jaw crushers, brochure 4226-04-24",
     by: "Metso",
@@ -67,6 +80,12 @@ export const PAPERS = {
     url: "https://www.resolutionmineeis.us/sites/default/files/references/nicholls-johnson-duvall-1971.pdf",
     read: "2026-12-22",
     sha: "60da24ddbdf25fdb",
+  },
+  energies: {
+    title: "Energy Efficiency in Rock Blasting, 2017",
+    by: "Sanchidrián, Segarra and López",
+    url: "https://link.springer.com/chapter/10.1007/978-3-319-54199-0_6",
+    read: "2026-12-22",
   },
   osmre1: {
     title: "Blaster training, Module 1: Explosive Materials",
@@ -124,6 +143,52 @@ export const PAPERS = {
     read: "2026-12-22",
     sha: "49861d97a85300b7",
   },
+  multicopters: {
+    title: "Wind Tunnel and Hover Performance Test Results for Multicopter UAS Vehicles, 2016",
+    by: "Russell, Jung, Willink and Glasner, NASA Ames Research Center",
+    url: "https://ntrs.nasa.gov/citations/20160007399",
+    read: "2026-12-22",
+    sha: "3aa12963cfb52f50",
+  },
+  phantom: {
+    title: "Phantom 4 RTK user manual, v1.4",
+    by: "DJI",
+    url: "https://arf.berkeley.edu/files/attachments/equipment/Phantom_4_RTK_User_Manual_v1.4__EN.pdf",
+    read: "2026-12-22",
+    sha: "46baf9c7fbd54dcd",
+  },
+  dryden: {
+    title: "Distributionally Robust Density Control with Wasserstein Ambiguity Sets, Appendix E: the Dryden model at low altitude",
+    by: "Pilipovsky and Tsiotras",
+    url: "https://arxiv.org/pdf/2403.12378",
+    read: "2026-12-22",
+    sha: "0f646aa5fdcc0c38",
+  },
+  muckpiles: {
+    title: "The Influential Role of Powder Factor vs. Delay in Full-Scale Blasting, 2022",
+    by: "Sanchidrián, Segarra, Ouchterlony and Gómez, Rock Mechanics and Rock Engineering 55",
+    url: "https://link.springer.com/article/10.1007/s00603-022-02856-1",
+    read: "2026-12-22",
+  },
+  fills: {
+    title: "Bucket fill factors",
+    by: "Caterpillar",
+    url: "https://www.cat.com/en_US/articles/ci-articles/bucket-fill-factors.html",
+    read: "2026-12-22",
+  },
+  cycles: {
+    title: "Get more wheel loader productivity",
+    by: "Caterpillar",
+    url: "https://www.cat.com/en_US/articles/for-owners/how-to-calculate-cat-wheel-loader-productivity.html",
+    read: "2026-12-22",
+  },
+  swell: {
+    title: "Continuous Monitoring and Improvement of the Blasting Process in Open Pit Mines Using Unmanned Aerial Vehicle Techniques, 2020",
+    by: "Bamford, Medinac and Esmaeili",
+    url: "https://www.dynsyslab.org/wp-content/papercite-data/pdf/bamford-rs20.pdf",
+    read: "2026-12-22",
+    sha: "bb0e1e2056711681",
+  },
 } as const satisfies Record<string, Paper>;
 
 export interface Fact {
@@ -136,16 +201,25 @@ export interface Fact {
 const from = (paper: keyof typeof PAPERS) => (value: number, unit: string, where: string): Fact => ({ value, unit, where, paper });
 const ours = (value: number, unit: string, where: string): Fact => ({ value, unit, where });
 const [cat, metso, brakes, osm] = [from("cat980"), from("metso"), from("fmvss121"), from("osm2003")];
+const [haul, bkt] = [from("cat770"), from("bkt")];
 const [x15, endurant, toyo] = [from("x15"), from("endurant"), from("toyo")];
 /** Newton metres in a pound-foot, metres in an inch and a foot, newtons in a pound, and radians a second in a turn a minute. */
 const [LBFT, INCH, FOOT, LBF, RPM] = [1.355818, 0.0254, 0.3048, 4.448222, Math.PI / 30];
 const [gages, blaster] = [from("bulletin656"), from("osmre1")];
+const [tunnel, phantom, dryden] = [from("multicopters"), from("phantom"), from("dryden")];
+const [muckpiles, fills, cycles, swell, energies] = [from("muckpiles"), from("fills"), from("cycles"), from("swell"), from("energies")];
 const [donovan, telsmith, fabtec, sizing, chart, meka, astec] = [from("donovan"), from("telsmith"), from("fabtec"), from("sizing"), from("chart"), from("meka"), from("astec")];
 /** Speeds in each gear, printed in km/h. */
 const gears = (way: string, ...kmh: number[]) => kmh.map((v, i) => cat(v / 3.6, "m/s", `${way} ${i + 1}, page 2: ${v} km/h`));
 
 /** The wheel loader, with the standard linkage and a 5.4 m³ general purpose bucket with a bolt-on edge. */
 export const LOADER_FACTS = {
+  /** Share of its rated heap that a bucket brings out of blasted rock. */
+  fillLeast: fills(0.75, "", "Blasted rock, average blasted, 75 to 90%"),
+  fillMost: fills(0.95, "", "Blasted rock, well blasted, 80 to 95%"),
+  /** Load, tip, four changes of direction and the way between, for an operator who knows the work. */
+  roundLeast: cycles(27, "s", "Step 2: 27 to 33 seconds for a basic cycle"),
+  roundMost: cycles(33, "s", "Step 2: 27 to 33 seconds for a basic cycle"),
   weight: cat(30344, "kg", "Operating weight, page 2"),
   power: cat(293e3, "W", "Net power at 1,700 rpm, ISO 9249, page 2"),
   flow: cat(449 / 60000, "m³/s", "Implement system, maximum pump output, page 3: 449 L/min"),
@@ -197,6 +271,18 @@ export const LOADER_FACTS = {
   rolling: ours(0.03, "", "Rolling resistance on a firm quarry floor, as a share of weight"),
 } as const;
 
+/** Broken rock at the face: blast B7 of twelve full-scale shots whose muckpiles were weighed over sieves. */
+export const BLAST_FACTS = {
+  middle: muckpiles(0.175, "m", "Blast B7, Table 7: sieve that half of the mass passes, 175.0 mm"),
+  largest: muckpiles(1.83, "m", "Blast B7, Table 6: largest piece, 1,830 mm"),
+  shape: muckpiles(2.943, "", "Blast B7, Table 7: exponent of the Swebrec curve"),
+  bench: muckpiles(12.2, "m", "Blast B7, Table 1: bench height"),
+  sieved: muckpiles(1818500, "kg", "Blast B7, Table 2: mass that was sampled, of 3,554,105 kg shot"),
+  density: ours(2680, "kg/m³", "Granite and similar rock"),
+  /** A muckpile over the rock it was, hollows and all, before anybody dug it. */
+  swell: swell(1.49, "", "Section 5.4, page 22: a 12 m bench surveyed by drone before and after its blast, 42,200 m³ of rock and 63,100 m³ of muckpile"),
+} as const;
+
 /** The primary crusher: Nordberg C120. */
 export const CRUSHER_FACTS = {
   power: metso(160e3, "W", "Maximum installed power, page 11"),
@@ -234,6 +320,34 @@ export const ROCK_FACTS = {
 export const JAW_PRODUCT = (
   [[9, 8, 2], [8, 7, 7], [7, 6, 10], [6, 5, 12], [5, 4, 14], [4, 3.5, 8], [3.5, 3, 8], [3, 2.5, 8], [2.5, 2, 8], [2, 1.5, 6], [1.5, 0.75, 6], [0.75, 0.5, 3], [0.5, 0.25, 3], [0.25, 0, 3]] as const
 ).map(([over, under, part]) => [over, under, chart(part, "%", `Column for 6 in: passing ${over} in, held on ${under} in`)] as const);
+/** The rigid truck that brings the rock, with its dual slope body. All of page 28 is marked approximate. */
+export const HAULER_FACTS = {
+  payload: haul(38200, "kg", "Target payload, 42.1 short tons, page 1"),
+  struck: haul(17.6, "m³", "Dual slope body, struck, page 25"),
+  base: haul(3.96, "m", "Dimension 5, wheelbase, page 28"),
+  long: haul(8.796, "m", "Dimension 4, overall length, page 28"),
+  roof: haul(8.199, "m", "Dimension 2, overall body length, page 28"),
+  bed: haul(5.635, "m", "Dimension 3, inside body length, page 28"),
+  tail: haul(2.586, "m", "Dimension 6, rear axle to tail, page 28"),
+  rail: haul(3.147, "m", "Dimension 9, loading height empty, page 28"),
+  deep: haul(1.404, "m", "Dimension 10, inside body depth at most, page 28"),
+  canopy: haul(4.114, "m", "Dimension 17, front canopy height, page 28"),
+  cab: haul(3.857, "m", "Dimension 1, height to top of ROPS, page 28"),
+  under: haul(0.518, "m", "Dimension 7, ground clearance, page 28"),
+  axle: haul(0.548, "m", "Dimension 18, rear axle clearance, page 28"),
+  outside: haul(3.931, "m", "Dimension 15, outside body width, page 28"),
+  inside: haul(3.627, "m", "Dimension 16, inside body width, page 28"),
+  mirrors: haul(4.78, "m", "Dimension 12, operating width, page 28"),
+  front: haul(3.11, "m", "Dimension 13, between the centers of the front tires, page 28"),
+  rear: haul(2.536, "m", "Dimension 19, between the centers of the rear pairs, page 28"),
+  tires: haul(3.693, "m", "Dimension 20, over the rear tires, page 28"),
+  most: haul(45, "°", "Body fully raised, drawing on page 28"),
+  clear: haul(0.506, "m", "Dimension 8, dump clearance, page 28"),
+  tire: bkt((74.2 * 0.0254) / 2, "m", "18.00R33: overall diameter 74.2 in"),
+  loaded: bkt(34.1 * 0.0254, "m", "18.00R33: static loaded radius 34.1 in"),
+  wide: bkt(20.1 * 0.0254, "m", "18.00R33: overall width 20.1 in"),
+  held: ours(32, "°", "Our choice: with the floor 24° down, rock just slides on steel and the driver can feed a small hopper a little at a time"),
+} as const;
 export const FEEDER_FACTS = {
   weight: telsmith(4563, "kg", "42 in by 16 ft, page 4: 10,050 lb"),
   power: telsmith(30 * 745.7, "W", "42 in by 16 ft, page 4: 30 hp"),
@@ -307,8 +421,69 @@ export const TRUCK_FACTS = {
   dual: ours(25, "kg·m²", "Two tires, two wheels and a drum about their axle"),
 } as const;
 
+/** The survey drone: a Phantom 4 RTK by its manual, on the rotors NASA measured on a Phantom 3 of the same layout. */
+export const DRONE_FACTS = {
+  mass: phantom(1.391, "kg", "Weight with battery and propellers, page 65: 1,391 g"),
+  battery: phantom(0.468, "kg", "Net weight of the battery, page 67: 468 g"),
+  across: phantom(0.35, "m", "Diagonal distance between motors, page 65"),
+  rotor: tunnel(9.4 * INCH, "m", "Table 1: rotor diameter 9.4 in"),
+  /** Drag of the bare craft over the pressure of the wind. */
+  face: tunnel(0.21 * FOOT * FOOT, "m²", "Figure 30: 0.21 ft², at any pitch"),
+  /** What it takes to turn one rotor over the lift it gives, both at 5,300 rpm. */
+  reach: tunnel(0.0163, "m", "Figures 39 and 40, one rotor alone at 5,300 rpm: 32 W, thrust coefficient 0.015"),
+  top: tunnel(8000 * RPM, "rad/s", "Table A3: its rotor was run at up to 8,000 rpm"),
+  lean: phantom((25 * Math.PI) / 180, "rad", "Most it tilts in positioning mode, page 65: 25°"),
+  climb: phantom(6, "m/s", "Fastest climb, page 65"),
+  sink: phantom(3, "m/s", "Fastest descent, page 65"),
+  turn: phantom((150 * Math.PI) / 180, "rad/s", "Fastest turn, page 65: 150°/s"),
+  // The gusts, near the ground. Heights are in feet there.
+  gustUp: dryden(0.1, "", "Equation E.2: strength of the gusts up and down, as a share of the wind 20 ft up"),
+  gustNear: dryden(0.177, "", "Equations E.2 and E.3: how gusts grow along and across the wind near the ground, 0.177 + 0.000823 z"),
+  gustRise: dryden(0.000823, "1/ft", "Equations E.2 and E.3: the same, for each foot of height"),
+  // The camera.
+  /** Metres of ground in one pixel for each metre between them, and the picture's size. */
+  pixel: phantom(1 / 3650, "", "Ground sample distance, page 66: H/36.5 cm in a pixel"),
+  wide: phantom(5472, "pixels", "Largest picture, page 67: 5,472 × 3,648"),
+  high: phantom(3648, "pixels", "Largest picture, page 67: 5,472 × 3,648"),
+  // What a run is checked against.
+  /** Lift of the whole craft in still air over ρA(ΩR)², all four rotors at 5,300 rpm. */
+  still: tunnel(0.014, "", "Figure 38: thrust coefficient of the whole craft in still air at 5,300 rpm, read off the chart"),
+  /** Speed of the wind in the tunnel, and the rotor speeds and noses-down of the readings, in rpm and degrees. */
+  wind: tunnel(6.189, "m/s", "Figures 19 and 20: q = 0.48 lb/ft², 20 ft/s"),
+  speeds: [4200, 4800, 5300, 5800, 6400],
+  noses: [40, 30, 20, 10, 5, 2, 0],
+  /** Lift and drag there in pounds, a row for each rotor speed, taken from the lines of the printed charts. */
+  lifts: [
+    [1.24, 1.6, 1.98, 2.08, 2.19, 2.2, 2.23],
+    [1.69, 2.15, 2.47, 2.68, 2.79, 2.84, 2.86],
+    [2.2, 2.66, 3.05, 3.31, 3.44, 3.47, 3.44],
+    [2.63, 3.21, 3.68, 3.98, 4.04, 4.09, 4.12],
+    [3.3, 3.97, 4.52, 4.81, 4.89, 4.99, 5.02],
+  ],
+  drags: [
+    [-0.72, -0.57, -0.33, -0.01, 0.17, 0.29, 0.37],
+    [-1.05, -0.83, -0.46, -0.06, 0.18, 0.32, 0.43],
+    [-1.45, -1.08, -0.63, -0.12, 0.17, 0.35, 0.48],
+    [-1.79, -1.34, -0.79, -0.14, 0.18, 0.4, 0.55],
+    [-2.28, -1.72, -1.03, -0.21, 0.19, 0.42, 0.61],
+  ],
+  fastest: phantom(50 / 3.6, "m/s", "Top speed in positioning mode, page 65: 50 km/h"),
+  // What nobody publishes.
+  grab: ours(0.1144, "", "Lift of the blades for each unit of angle. This and the blade angle are the pair that comes nearest to six readings at once, each counted alike: still air in Figure 38 and the five lifts at 0° in Figure 19"),
+  angle: ours(0.2152, "rad", "Blade angle at the tip, with the lift its curve adds. Fitted together with the figure above"),
+  uneven: ours(1.15, "", "Draught through a real rotor over that of an ideal one, the usual allowance"),
+  lag: ours(1.22, "", "Backward pull for each newton of lift and unit of forward speed over tip speed: fits the five drags at 0° of Figure 20"),
+  cant: ours((3.1 * Math.PI) / 180, "rad", "Lean of each motor about its arm, scaled from the front and side views on page 9 of the manual"),
+  every: ours(2.5, "s", "Between pictures, as long as such a camera needs to save one"),
+} as const;
+
 /** What a shot sends out: `a` times the scaled distance to the power `-b`, as the Bureau of Mines fitted it. */
 export const SHOT_FACTS = {
+  /** Share of the explosive's energy that ends up in the flying rock, and what the twin gives it. */
+  thrownLeast: energies(0.03, "", "Abstract: least of ten quarry blasts, 3 to 21%"),
+  thrownMost: energies(0.21, "", "Abstract: most of ten quarry blasts, 3 to 21%"),
+  thrown: ours(0.12, "", "Share of the explosive’s energy that throws the rock: the middle of the measured range"),
+  heat: ours(3.8e6, "J/kg", "Energy in a kilogram of ANFO, the figure usually quoted"),
   groundA: osm(119, "in/s", "Table 3, Bureau of Mines line for all components, RI 8507. Distance in ft over the square root of lb"),
   groundB: osm(1.52, "", "Table 3, the same line"),
   airA: osm(0.146, "psi", "Table 4, Bureau of Mines line for highwalls, RI 8485. Distance in ft over the cube root of lb"),

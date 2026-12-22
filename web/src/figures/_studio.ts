@@ -1,6 +1,6 @@
 /** What the 3D figures share: stone, light, labels, and a stage that sleeps off screen. */
 import * as THREE from "three";
-import { clamp, loop, mix, reduced, rng, type Loop } from "./lib";
+import { loop, mix, reduced, rng, type Loop } from "./lib";
 
 const lots = rng(7);
 const grid = Array.from({ length: 64 * 64 }, lots);
@@ -13,23 +13,6 @@ export function noise(x: number, y: number) {
 }
 export const fbm = (x: number, y: number) => noise(x, y) * 0.55 + noise(x * 2.1 + 7, y * 2.1 + 3) * 0.3 + noise(x * 4.3 + 1, y * 4.3 + 9) * 0.15;
 
-export function speckle(size: number, contrast: number, repeat: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  const image = ctx.createImageData(size, size);
-  const grain = rng(11);
-  for (let i = 0; i < size * size; i++) {
-    const v = clamp(128 + (grain() - 0.5) * contrast + (fbm((i % size) / 16, Math.floor(i / size) / 16) - 0.5) * contrast, 0, 255);
-    image.data.set([v, v, v, 255], i * 4);
-  }
-  ctx.putImageData(image, 0, 0);
-  const t = new THREE.CanvasTexture(canvas);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
-  t.anisotropy = 4;
-  return t;
-}
 export function glowTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
@@ -48,45 +31,6 @@ export function box(w: number, h: number, d: number, x: number, y: number, z: nu
   const g = new THREE.BoxGeometry(w, h, d);
   if (tilt) g.rotateX(tilt);
   return g.translate(x, y, z);
-}
-
-/** How steeply a pile stands: its height for each unit of radius. */
-export const SLOPE = 0.76;
-/** A pile of unit radius: straight sides at the angle of repose, a blunt top and an uneven skin. */
-export function pileGeometry(seed: number, rough: number, tint: THREE.Color) {
-  const [rings, segs] = [34, 110];
-  const at: number[] = [];
-  const colours: number[] = [];
-  const index: number[] = [];
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
-    for (let s = 0; s <= segs; s++) {
-      const a = ((s % segs) / segs) * Math.PI * 2;
-      const [cx, cz] = [Math.cos(a), Math.sin(a)];
-      const lump = fbm(cx * t * 5 + seed, cz * t * 5 + seed) - 0.5;
-      const gully = noise(a * 7 + seed, t * 2) - 0.5;
-      const reach = t * (1 + (noise(cx * 2 + seed, cz * 2) - 0.5) * 0.09 * t);
-      const body = SLOPE * (1 - Math.sqrt(t * t + 0.0025) + 0.05 * 0.5);
-      const y = Math.max(t > 0.985 ? -0.03 : 0, body + (lump * rough + gully * rough * 0.5) * (t < 0.96 ? 1 : 0.2));
-      at.push(cx * reach, y, cz * reach);
-      const shade = 0.8 + lump * 0.5 + (1 - t) * 0.12;
-      colours.push(tint.r * shade, tint.g * shade, tint.b * shade);
-    }
-  }
-  for (let r = 0; r < rings; r++) {
-    for (let s = 0; s < segs; s++) {
-      const a = r * (segs + 1) + s;
-      const b = a + segs + 1;
-      index.push(a, a + 1, b, b, a + 1, b + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(at.flatMap((_, i) => (i % 3 === 1 ? [] : [at[i]! * 3])), 2));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return g;
 }
 
 /** A small dark label that always faces the reader. `size` is its height in scene units. */

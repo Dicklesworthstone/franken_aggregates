@@ -5,6 +5,7 @@ import { benchPath, enginePath } from "./answers";
 import { checks, demos } from "./demos";
 import { chapters, foot, home, index, nav } from "./home";
 import { origin, shell, type Shell } from "./layout";
+import { machines } from "./machines";
 import { icon, plain, title } from "./parts";
 
 const root = resolve(import.meta.dir, "..");
@@ -51,7 +52,7 @@ async function bundle(entry: string, options: Partial<Parameters<typeof Bun.buil
 const worker = await bundle("src/client/engine-worker.ts", {});
 // What moves the pictures. `--still` builds without it, and then nothing in them moves.
 const still = process.argv.includes("--still");
-let [motionWasm, motionWorker, plantState] = ["", "", ""];
+let [motionWasm, motionWorker, plantState, groundWaves, loaderRound] = ["", "", "", "", ""];
 if (!still) {
   const motion = readFileSync(join(root, "engine/dist/motion_bg.wasm"));
   motionWasm = `/wasm/motion.${hash(motion)}.wasm`;
@@ -60,13 +61,19 @@ if (!still) {
   const settled = readFileSync(join(root, "engine/dist/plant.bin"));
   plantState = `/data/plant.${hash(settled)}.bin`;
   emit(plantState, settled);
+  const ground = readFileSync(join(root, "engine/dist/ground.bin"));
+  groundWaves = `/data/ground.${hash(ground)}.bin`;
+  emit(groundWaves, ground);
+  const dug = readFileSync(join(root, "engine/dist/dig.bin"));
+  loaderRound = `/data/dig.${hash(dug)}.bin`;
+  emit(loaderRound, dug);
 }
 // Each module in src/figures/ draws the figure of the same name; lib.ts and _*.ts are shared.
 const figureDir = join(root, "src/figures");
 const names = readdirSync(figureDir).filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts");
 const client = await bundle("src/client/home.ts", {
   splitting: true,
-  define: { ENGINE_WASM: JSON.stringify(wasm), BENCH_WASM: JSON.stringify(benchWasm), ENGINE_WORKER: JSON.stringify(worker), MOTION_WASM: JSON.stringify(motionWasm), MOTION_WORKER: JSON.stringify(motionWorker), PLANT_STATE: JSON.stringify(plantState) },
+  define: { ENGINE_WASM: JSON.stringify(wasm), BENCH_WASM: JSON.stringify(benchWasm), ENGINE_WORKER: JSON.stringify(worker), MOTION_WASM: JSON.stringify(motionWasm), MOTION_WORKER: JSON.stringify(motionWorker), PLANT_STATE: JSON.stringify(plantState), GROUND_WAVES: JSON.stringify(groundWaves), LOADER_ROUND: JSON.stringify(loaderRound) },
   plugins: [
     {
       name: "figures",
@@ -129,7 +136,7 @@ page({
 for (const c of chapters) {
   page({ path: `/${c.id}/`, title: plain(c.title).replace(/\.$/, ""), description: c.blurb, share: share(c.id, `${plain(c.title)} ${c.tiles.map((t) => `${t.label}: ${t.value}`).join(". ")}.`), body, nav, foot, head, index: indexed, start: c.id });
 }
-for (const d of [...demos.map((d) => ({ ...d, alt: `${plain(d.title)} ${d.value} ${d.note}.` })), { ...checks, alt: plain(checks.title) }]) {
+for (const d of [...demos.map((d) => ({ ...d, alt: `${plain(d.title)} ${d.value} ${d.note}.` })), { ...machines, alt: plain(machines.title) }, { ...checks, alt: plain(checks.title) }]) {
   page({ path: `/${d.id}/`, title: plain(d.title).replace(/\.$/, ""), description: d.blurb, share: share(d.id, d.alt), body, nav, foot, head, index: indexed, start: d.id });
 }
 page({
@@ -141,7 +148,7 @@ page({
   body: `<section class="missing"><div class="wrap"><h1 class="d1">${title("Nothing in *this pile*.")}</h1><p class="lede">There’s no page at this address. It may have moved, or the link may have lost a letter.</p><div class="cta"><a class="btn go" href="/">Back to the yard${icon("right")}</a></div></div></section>`,
 });
 
-const urls = ["/", ...demos.map((d) => `/${d.id}/`), `/${checks.id}/`, ...chapters.map((c) => `/${c.id}/`)].map((p) => `<url><loc>${origin}${p}</loc></url>`).join("");
+const urls = ["/", ...demos.map((d) => `/${d.id}/`), `/${machines.id}/`, `/${checks.id}/`, ...chapters.map((c) => `/${c.id}/`)].map((p) => `<url><loc>${origin}${p}</loc></url>`).join("");
 emit("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 emit(

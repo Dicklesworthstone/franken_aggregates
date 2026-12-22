@@ -13,11 +13,12 @@ import { loader, round } from "./_loader";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act } from "./_motion";
 import { bar, beam, involute, Kit, slab } from "./_parts";
-import { PRODUCTS, type Belt, type P3 } from "./_plan";
+import { AWAY, PRODUCTS, type Belt, type P3 } from "./_plan";
 import { conveyor, DRIVE, finishes, plant, turning, type Finish } from "./_plant";
 import { rig, rigFinishes } from "./_rig";
+import { axles, engine, stance, under } from "./_tractor";
 import { crane, drill, truckScale } from "./_site";
-import { BELT, HASTE, stacker } from "./_stacker";
+import { HASTE, stacker } from "./_stacker";
 import { studio } from "./_studio";
 import { forest, type Planted } from "./_trees";
 import { breathe, clamp, mix, reduced, rng, smooth } from "./lib";
@@ -36,7 +37,7 @@ const STONE = [
 const FEET = [[70, -10], [69, -6.5], [68, -3], [66, 1]] as const;
 const PILES = [[81, -23], [90.5, -14.5], [101, -6], [111.5, 3]] as const;
 const local = (x: number, y: number, z: number): P3 => [(x - PX) / BIG, y / BIG, (z - PZ) / BIG];
-const FAN: Belt[] = PRODUCTS.map(({ from }, i) => ({ ...BELT, name: `fan${i}`, from, to: local(FEET[i]![0], 3, FEET[i]![1]) }));
+const FAN: Belt[] = PRODUCTS.map(({ from }, i) => ({ ...AWAY, name: `fan${i}`, from, to: local(FEET[i]![0], 3, FEET[i]![1]) }));
 
 export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promise<void> {
   const small = innerWidth < 760;
@@ -111,7 +112,7 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   works.group.scale.setScalar(BIG);
   scene.add(works.group);
   // A belt from where the loader tips to the plant's hopper.
-  const feed = conveyor(steel, { ...BELT, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [2, 1.5, 11], to: [PX - 5.1 * BIG, 14.5, PZ] });
+  const feed = conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [2, 1.5, 11], to: [PX - 5.1 * BIG, 14.5, PZ] });
   scene.add(feed.group);
   const kit = new Kit<Finish>();
   for (let x = 9; x < feed.long - 3; x += 10.4) {
@@ -252,8 +253,8 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   const [FROM, BACK] = [-28, 204];
   const stop = SCALE + 7.8 - FROM;
   const trips: Trip[] = [
-    { axles: long, fifth: semi.fifth, light: [5700, 0.95, 1.2, 1.5, 4050, 6, 1.45, 3.7], heavy: [5700, 0.95, 1.2, 1.5, 26700, 5.85, 1.95, 3.7], stop, out: 236, speed: 8, start: stop - 26 },
-    { axles: tri, fifth: 0, light: [9000, 2.4, 1.4, 1.9], heavy: [22000, 3.6, 1.75, 1.9], out: 250, speed: 9, start: 60 },
+    { axles: axles(under("semi", long)), engine: engine(), fifth: semi.fifth, light: [5700, 0.95, 1.2, 1.5, 4050, 6, 1.45, 3.7], heavy: [5700, 0.95, 1.2, 1.5, 26700, 5.85, 1.95, 3.7], stop, out: 236, speed: 8, start: stop - 26 },
+    { axles: axles(under("dump", tri)), engine: engine(), fifth: 0, light: [9000, 2.4, 1.4, 1.9], heavy: [22000, 3.6, 1.75, 1.9], out: 250, speed: 9, start: 60 },
   ];
   let drive: Act<object> | undefined;
   if (!reduced) {
@@ -278,7 +279,7 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
       const t = b[0]! < a[0]! - 5 ? 0 : play.t;
       const v = (k: number) => mix(a[k]!, b[k]!, t);
       put(v(0));
-      car.pose({ gone: v(0), bounce: v(1), pitch: v(2), trailer: v(3), hops: Array.from({ length: n }, (_, k) => v(4 + k * 2)) });
+      car.pose(stance(v, n));
       if (!i) waited = Math.abs(v(0) - stop) < 0.05 ? waited + dt : v(0) < stop - 1 ? 0 : waited;
     });
   }

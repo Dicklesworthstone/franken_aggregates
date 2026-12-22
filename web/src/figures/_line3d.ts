@@ -4,12 +4,15 @@
  * squeezed past its strength and falls through the first opening it fits.
  */
 import * as THREE from "three";
+import { Bed } from "./_bed";
 import { orbit, pins, sunlit, type Look } from "./_camera";
-import { face, floor, heap, scatter } from "./_ground";
+import { face, floor, heap, scatter, strewn } from "./_ground";
+import { hauler, pad, rise, rubble } from "./_hauler";
+import { parts, SPLIT } from "./_fine";
 import { $, breathe, reduced } from "./lib";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act, Stones, swing } from "./_motion";
-import { JAW, KIN, PRODUCTS, SCREEN, SLOW } from "./_plan";
+import { JAW, KIN, MAIN, PRODUCTS, SCREEN, SLOW } from "./_plan";
 import { finishes, plant, type Outlines } from "./_plant";
 import { family } from "./_stone";
 import { studio } from "./_studio";
@@ -24,18 +27,19 @@ interface First extends Outlines {
   turns: number[][];
 }
 export const LOOKS: Record<string, Look> = {
-  line: { at: [7, 2.7, 0], far: 32, yaw: 0.46, tilt: 0.18 },
+  line: { at: [3.5, 5.4, 0], far: 43, yaw: 0.42, tilt: 0.17 },
+  truck: { at: [-8.4, 8.6, 0], far: 17.5, yaw: 0.34, tilt: 0.22 },
   jaw: { at: [-0.45, 4.9, 0], far: 9.6, yaw: -0.22, tilt: 0.12 },
-  screen: { at: [12.6, 3.7, 0], far: 11.5, yaw: 0.2, tilt: 0.16 },
-  gears: { at: [9.3, 4.9, 0.6], far: 3.6, yaw: 0.1, tilt: 0.08 },
-  belts: { at: [15.4, 1.6, -1], far: 13, yaw: 0.75, tilt: 0.24 },
+  screen: { at: [14.1, 3.7, 0], far: 12, yaw: 0.2, tilt: 0.16 },
+  gears: { at: [MAIN.to[0] - 0.12, MAIN.to[1] - 0.12, 0.6], far: 3.6, yaw: 0.1, tilt: 0.08 },
+  belts: { at: [16.9, 1.8, -1], far: 13, yaw: 0.75, tilt: 0.24 },
 };
 const HEAPS = ["#bdb6a9", "#b0a08c", "#a99f90", "#9b978f"];
 
 export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled: Float32Array | undefined, told: (tph: number[], slow: number) => void): Promise<Line> {
   const small = box.clientWidth < 700;
   const act = new Act<First>(0.008, 4);
-  const kin = family(KIN[0], KIN[1], KIN[2]);
+  const kin = family(KIN.seed, KIN.whole, SPLIT);
   await act.open("plant", { family: kin, settled });
 
   let wide = 2;
@@ -53,12 +57,12 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
 
   await breathe();
   /* ---------- The pit behind ---------- */
-  scene.add(floor(bake, 260, 180, { tint: "#cfc3ae" }));
+  scene.add(floor(bake, 260, 180, { tint: "#cfc3ae", rise, grid: small ? 130 : 210 }));
   const lower = [[-95, -26], [-50, -40], [6, -44], [60, -38], [105, -20]] as const;
   const upper = [[-105, -38], [-54, -52], [6, -56], [64, -50], [115, -32]] as const;
   scene.add(face(bake, { path: lower, foot: 0, high: 13, seed: 4, shelf: 16, step: 0.35 }));
   scene.add(face(bake, { path: upper, foot: 11.6, high: 12, seed: 9, shelf: 40, soil: true, step: small ? 0.6 : 0.45 }));
-  scene.add(scatter(bake, small ? 400 : 900, 5, (r) => ({ x: (r() - 0.45) * 150, y: 0, z: -35 - 7 * r(), size: 0.12 + r() ** 4 * 1.2 })));
+  scene.add(scatter(bake, small ? 400 : 900, 5, (r) => ({ x: (r() - 0.3) * 150, y: 0, z: -35 - 7 * r(), size: 0.12 + r() ** 4 * 1.2 })));
   scene.add(scatter(bake, 500, 8, (r) => ({ x: -8 + r() * 26, y: 0, z: -3 + r() * 6, size: 0.02 + r() ** 3 * 0.09 })));
   const planted = Array.from({ length: small ? 26 : 64 }, (_, i) => {
     const edge = i % 3 === 0;
@@ -73,6 +77,9 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
   scene.add(apron);
 
   await breathe();
+  /* ---------- The truck that feeds it ---------- */
+  scene.add(pad(bake), rubble(bake, small ? 260 : 700), hauler(bake, small));
+  await breathe();
   /* ---------- The line ---------- */
   const machines = plant(finishes(bake, small), act.first);
   scene.add(machines.group);
@@ -81,6 +88,10 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
   const rock = clad(bake.get("stone"), { tiles: 1.5, fixed: false, color: "#c4bbad" });
   const stones = new Stones(kin, act.first.turns, rock, small ? 2600 : 4000, (i) => white.setScalar(0.78 + ((i * 0.618) % 1) * 0.44));
   scene.add(stones.mesh);
+  // What is too fine to follow stone by stone lies on the belts as deep as its mass makes it.
+  const sand = clad(bake.get("sand"), { tiles: 1.6, fixed: false, color: "#b3aa9b" });
+  const beds = [MAIN, ...PRODUCTS].map((b, i) => new Bed(b, strewn()[2]!, rock, sand, i ? 1.6 : 0.6, small ? 0.02 : 0.01, small ? 1500 : 6000));
+  for (const b of beds) scene.add(b.group);
   PRODUCTS.forEach((b, i) => {
     const h = heap(bake, { grain: [0.12, 0.09, 0.07, 0.05][i]!, stones: small ? 500 : 1300, colour: HEAPS[i]!, seed: 20 + i });
     h.size(1.95);
@@ -114,6 +125,7 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
         time,
       });
       stones.show([[a.front!, b.front!], [a.back!, b.back!]], t);
+      parts(a.fine!).forEach((load, i) => beds[i]!.show(load, (time - a.time[0]!) * [MAIN, ...PRODUCTS][i]!.speed, time));
       wood.sway(0.5, 0.2, (air += dt));
       since += dt;
       if (since > 0.5) {

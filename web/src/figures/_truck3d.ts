@@ -14,8 +14,9 @@ import { sunlit } from "./_camera";
 import { field, scatter } from "./_ground";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act } from "./_motion";
-import { bar, beam, bolts, Kit, plate, slab, type G } from "./_parts";
+import { bar, beam, bolts, Kit, plate, slab } from "./_parts";
 import { rig as model, rigFinishes, type RigModel } from "./_rig";
+import { axleMass, axles, engine, stance, under } from "./_tractor";
 import { studio, tag } from "./_studio";
 import { forest, type Planted } from "./_trees";
 import { water } from "./_water";
@@ -237,7 +238,7 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
   /** Sprung masses and their centres, worked back from the load the engine puts on every axle. */
   function bodies(at: readonly number[], t: Truck): number[] {
     const semi = shape!.kind === "semi";
-    const own = at.map((_, i) => (i === 0 ? 540 : semi && i > 2 ? 680 : 980));
+    const own = under(shape!.kind, at).map((a) => axleMass(a.kind));
     const load = at.map((_, i) => t.axles[i]! * LB - own[i]!);
     const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
     const cargo = t.carried * LB;
@@ -261,7 +262,7 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
     if (reduced || ride || !reply || !shape || !body) return;
     const at = places(goal.gap);
     left = AWAY;
-    const spec: Ride = { axles: at, fifth: shape.kind === "semi" ? body.fifth : 0, bodies: bodies(at, reply), mark: AWAY, speed: SPEED };
+    const spec: Ride = { axles: axles(under(shape.kind, at)), engine: engine(), fifth: shape.kind === "semi" ? body.fifth : 0, bodies: bodies(at, reply), mark: AWAY, speed: SPEED };
     const mine = new Act<object>(1 / 60, 5);
     ride = mine;
     mine.open("truck", spec).catch(() => {
@@ -341,7 +342,7 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
       const [a, b] = [play.a.ride!, play.b.ride!];
       const v = (i: number) => mix(a[i]!, b[i]!, play.t);
       left = AWAY - v(0);
-      body.pose({ gone: v(0), bounce: v(1), pitch: v(2), trailer: v(3), hops: at.map((_, i) => v(4 + i * 2)) });
+      body.pose(stance(v, at.length));
     } else body.pose({ ...still, gone: AWAY - left });
     const off = -now.long / 2 + (reduced ? 0 : left);
     truck.position.x = off;
@@ -350,6 +351,8 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
     const parked = reduced || (left < 0.4 && !!reply);
     open = reduced ? 1 : clamp(open + (parked ? dt / 0.7 : -dt / 0.2), 0, 1);
     const wideOpen = smooth(open);
+    // For whoever photographs it.
+    root.toggleAttribute("data-parked", open === 1);
     const groups = reply?.groups ?? [];
     const worst = groups.reduce((b, v, i) => (v.load / v.limit > (groups[b]?.load ?? 0) / (groups[b]?.limit ?? 1) + 1e-9 ? i : b), 0);
     const narrow = root.clientWidth < 700;

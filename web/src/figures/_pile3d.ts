@@ -1,12 +1,14 @@
 /**
  * A 100,000-ton stockpile being surveyed, in metres. The shell around it is the survey's error and the
  * cap is the missing tonnage. The shell is drawn eight times too thick; everything else is to scale,
- * the drone included, so a second camera flies beside it. frankensim flies the drone. Its scanner's
- * rays are traced to the pile from wherever it has got to and however it is leaning.
+ * the drone included, so a second camera flies beside it. frankensim flies the drone. It maps with a
+ * camera: each picture takes in the ground its lens would from wherever it has got to, and a point is
+ * put on the map once three pictures have seen it.
  */
 import * as THREE from "three";
 import type { Flight } from "../client/motion-worker";
 import { sunlit } from "./_camera";
+import { ROTORS, SPEC, VIEW } from "./_craft";
 import { craft } from "./_drone";
 import { field, floor, heap, REPOSE, scatter } from "./_ground";
 import { loader, round } from "./_loader";
@@ -16,6 +18,7 @@ import { rigFinishes } from "./_rig";
 import type { P3 } from "./_stone";
 import { glowTexture, studio, tag } from "./_studio";
 import { forest, type Planted } from "./_trees";
+import { DRONE_FACTS } from "../measured";
 import { breathe, clamp, fmt, mix, reduced, rng, smooth } from "./lib";
 
 export interface Scan {
@@ -28,17 +31,18 @@ const R = Math.cbrt((3 * TONS * 0.9072) / (1.6 * Math.PI * Math.tan(REPOSE)));
 const PEAK = R * Math.tan(REPOSE);
 /** Volume follows the cube of size, so a shell of a given tonnage is a third as thick, in proportion. */
 const shell = (tons: number) => (tons / TONS / 3) * 8;
-/** The survey is flown in this many lines, this high, at this speed. */
-const [LINES, HIGH, CRUISE] = [7, PEAK + 14, 9];
+/**
+ * The survey is flown in this many lines, this high, at this speed. Over the top of the pile each picture
+ * then shares three fifths of its ground with the one before it, and as much with the next line's.
+ */
+const [LINES, HIGH, CRUISE] = [7, PEAK + 27, 4.2];
 const WAY = Array.from({ length: LINES }, (_, i): P3[] => {
   const z = mix(-R * 0.98, R * 0.98, i / (LINES - 1));
   const far = R * 1.12 * (i % 2 ? 1 : -1);
   return [[far, HIGH, z], [-far, HIGH, z]];
 }).flat();
-/** Rays in a sweep of the scanner, half the angle they cover, and seconds of flight between frames. */
-const [RAYS, SPREAD, EVERY] = [46, 0.62, 1 / 60];
-/** Which way each rotor turns. */
-const SENSE = [1, -1, 1, -1] as const;
+/** Seconds of flight between frames, the points tried in each picture, and how many must have seen one to place it. */
+const [EVERY, TRIED, SEEN] = [1 / 60, 900, 3];
 
 export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promise<Scan> {
   const small = innerWidth < 760;
@@ -156,21 +160,27 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
   scene.add(missing.sprite);
 
   await breathe();
-  /* ---------- The drone and its scanner ---------- */
+  /* ---------- The drone and its camera ---------- */
   const flyer = craft();
   scene.add(flyer.group);
   const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: "#d7ff3e", blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false, fog: false }));
   mark.scale.setScalar(0.028);
   scene.add(mark);
-  const fan = new THREE.Mesh(
-    new THREE.BufferGeometry(),
-    new THREE.MeshBasicMaterial({ color: "#d7ff3e", transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }),
-  );
-  fan.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array((RAYS + 1) * 3), 3));
-  fan.geometry.setIndex(Array.from({ length: RAYS - 1 }, (_, i) => [0, i + 1, i + 2]).flat());
-  fan.frustumCulled = false;
-  scene.add(fan);
-  // Every point the scanner has read on this survey, coloured by height as survey software does.
+  // What its camera takes in: the sides of the view, and its edge on the pile. Both brighten as the shutter opens.
+  const SIDE = 11;
+  const light = (opacity: number) => ({ color: "#d7ff3e", transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+  const view = new THREE.BufferAttribute(new Float32Array((SIDE * 4 + 1) * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const loop = Array.from({ length: SIDE * 4 }, (_, i) => i + 1);
+  const shape = (index: number[]) => new THREE.BufferGeometry().setAttribute("position", view).setIndex(index);
+  const walls = new THREE.Mesh(shape(loop.flatMap((i) => [0, i, loop[i % loop.length]!])), new THREE.MeshBasicMaterial({ ...light(0.05), side: THREE.DoubleSide }));
+  const lines = new THREE.LineSegments(shape([...loop.flatMap((i) => [i, loop[i % loop.length]!]), ...[0, 1, 2, 3].flatMap((k) => [0, 1 + k * SIDE])]), new THREE.LineBasicMaterial(light(0.7)));
+  const stations = new THREE.BufferAttribute(new Float32Array(400 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const taken = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", stations), new THREE.PointsMaterial({ ...light(0.85), size: 2.4, sizeAttenuation: false }));
+  for (const o of [walls, lines, taken]) {
+    o.frustumCulled = false;
+    scene.add(o);
+  }
+  // Every point placed so far on this survey, coloured by height as survey software does.
   const KEPT = small ? 26_000 : 52_000;
   const read = new THREE.BufferAttribute(new Float32Array(KEPT * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const cloud = new THREE.BufferGeometry().setAttribute("position", read);
@@ -190,16 +200,23 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
   let [next, laid] = [0, 0];
 
   const [from, ray, hit] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  /** Where one ray from the drone meets the pile or the ground. */
-  function strike(k: number, turn: THREE.Quaternion) {
-    const a = ((k + 0.5) / RAYS - 0.5) * 2 * SPREAD;
-    ray.set(0, -Math.cos(a), Math.sin(a)).applyQuaternion(turn);
-    const end = from.y / -ray.y;
-    let near = Math.max(0, (from.y - PEAK * 1.02) / -ray.y);
-    let far = end;
-    const above = (t: number) => from.y + ray.y * t > pile.height(from.x + ray.x * t, from.z + ray.z * t);
-    const step = (end - near) / 26;
-    for (let t = near + step; t < end; t += step) {
+  /** Where the camera was and which way the craft was headed. The gimbal keeps the picture level. */
+  interface Picture { x: number; y: number; z: number; ahead: readonly [number, number] }
+  const nose = new THREE.Vector3();
+  const now_ = (): Picture => {
+    nose.set(0, 0, 1).applyQuaternion(turn);
+    const flat = Math.hypot(nose.x, nose.z);
+    return { x: place.x, y: place.y, z: place.z, ahead: [nose.x / flat, nose.z / flat] };
+  };
+  /** Where the ground is that falls at a place in a picture: `u` along its long side, `v` along its short one, as slopes. */
+  function strike({ x, y, z, ahead: [ax, az] }: Picture, u: number, v: number) {
+    from.set(x, y, z);
+    ray.set(u * az + v * ax, -1, v * az - u * ax);
+    const above = (t: number) => y - t > pile.height(x + ray.x * t, z + ray.z * t);
+    let near = Math.max(0, y - PEAK * 1.02);
+    let far = y;
+    const step = (y - near) / 22;
+    for (let t = near + step; t < y; t += step) {
       if (!above(t)) {
         far = t;
         break;
@@ -213,32 +230,59 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     }
     return hit.copy(from).addScaledVector(ray, far);
   }
-  function sweep() {
-    for (let k = 0; k < RAYS; k++) {
-      const p = strike(k, turn);
+  const sees = ({ x, y, z, ahead: [ax, az] }: Picture, p: THREE.Vector3) => {
+    const deep = y - p.y;
+    const [dx, dz] = [p.x - x, p.z - z];
+    return Math.abs(dx * az - dz * ax) < VIEW[0] * deep && Math.abs(dx * ax + dz * az) < VIEW[1] * deep;
+  };
+  let pictures: Picture[] = [];
+  let [flash, trying] = [0, 0];
+  const pick = rng(71);
+  function shoot() {
+    const p = now_();
+    if (pictures.length < 400) stations.setXYZ(pictures.length, p.x, p.y, p.z);
+    pictures.push(p);
+    stations.needsUpdate = true;
+    [flash, trying] = [1, TRIED];
+  }
+  /** Tries some spots in the newest picture, and keeps those that enough pictures share. */
+  function match(some: number) {
+    const newest = pictures.at(-1)!;
+    for (let i = 0; i < some; i++) {
+      const p = strike(newest, (pick() * 2 - 1) * VIEW[0], (pick() * 2 - 1) * VIEW[1]);
+      let seen = 1;
+      for (let k = pictures.length - 2; k >= 0 && seen < SEEN; k--) if (sees(pictures[k]!, p)) seen++;
+      if (seen < SEEN) continue;
       read.setXYZ(next, p.x, p.y, p.z);
       next = (next + 1) % KEPT;
       laid = Math.min(KEPT, laid + 1);
     }
+    read.needsUpdate = true;
   }
 
-  const place = new THREE.Vector3(-R * 0.36, HIGH, WAY[6]![2]);
+  const place = new THREE.Vector3(R * 0.2, HIGH, WAY[6]![2]);
   const [turn, turn2] = [new THREE.Quaternion(), new THREE.Quaternion()];
   let spins: [number, number][] = [0.3, 1.2, 0.8, 2.1].map((a) => [a, 0]);
-  let [speed, leg, owed, told] = [0, -1, 0, 0];
+  let [speed, leg, since, told] = [0, -1, 0, 0];
   let act: Act<object> | undefined;
   if (reduced) {
-    // Held still for anyone who has asked for less motion, with the lines flown so far read in.
+    // Held still for anyone who has asked for less motion, with the lines flown so far on the map.
+    const long = R * 1.12;
+    const gap = CRUISE * DRONE_FACTS.every.value;
+    const at = place.clone();
     for (let i = 0; i < 4; i++) {
-      const long = R * 1.12;
-      for (let x = -long; x <= (i === 3 ? place.x : long); x += 0.8) {
-        from.set(x, HIGH, WAY[i * 2]![2]);
-        sweep();
+      const way = i % 2 ? -1 : 1;
+      turn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (way * Math.PI) / 2);
+      for (let along = -long; along <= (i === 3 ? -at.x : long); along += gap) {
+        place.set(way * along, HIGH, WAY[i * 2]![2]);
+        shoot();
+        match(TRIED);
       }
+      await breathe();
     }
-    read.needsUpdate = true;
+    place.copy(at);
   } else {
-    const flight: Flight = { start: WAY[0]!, way: WAY, cruise: CRUISE, wind: [1.6, 0, -2.4] };
+    const flight: Flight = { craft: SPEC(), start: WAY[0]!, way: WAY, cruise: CRUISE, wind: [1.6, 0, -2.4] };
     new Act<object>(EVERY, 5).open("survey", flight).then(
       (a) => (act = a),
       () => {},
@@ -271,6 +315,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
   };
 
   function pose(dt: number) {
+    const step = Math.min(dt, 0.1);
     outer.scale.setScalar(1 + now.error);
     cap.visible = missing.sprite.visible = now.cap > 0.02;
     const size = Math.max(now.cap, 0.0001);
@@ -285,26 +330,40 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
       place.set(mix(a[0]!, b[0]!, play.t), mix(a[1]!, b[1]!, play.t), mix(a[2]!, b[2]!, play.t));
       turn.set(a[3]!, a[4]!, a[5]!, a[6]!).slerp(turn2.set(b[3]!, b[4]!, b[5]!, b[6]!), play.t).normalize();
       // A rotor turns more than once between frames, so its angle is carried on from the last one.
-      spins = SENSE.map((way, i) => [a[7 + i * 2]! + way * a[8 + i * 2]! * EVERY * play.t, a[8 + i * 2]!]);
+      spins = ROTORS.map(([, , way], i) => [a[7 + i * 2]! - way * a[8 + i * 2]! * EVERY * play.t, a[8 + i * 2]!]);
       speed = Math.hypot(b[0]! - a[0]!, b[2]! - a[2]!) / EVERY;
-      if (play.b.leg![0]! < leg) laid = next = 0;
+      if (play.b.leg![0]! < leg) {
+        laid = next = 0;
+        pictures = [];
+      }
       leg = play.b.leg![0]!;
-      from.copy(place);
-      for (owed += dt * (small ? 9 : 15); owed >= 1; owed--) sweep();
-      read.needsUpdate = true;
+      // Pictures are taken along the lines, and not on the way across to the next one.
+      since += step;
+      if (leg % 2 && since > DRONE_FACTS.every.value) {
+        since = 0;
+        shoot();
+      }
+      const some = Math.min(trying, Math.ceil(step * 700));
+      if (some) match(some);
+      trying -= some;
     }
     cloud.setDrawRange(0, laid);
     ink.uniforms.size!.value = Math.max(1.5, renderer.getPixelRatio() * (box.w < 520 ? 1 : 1.35));
     flyer.pose(place, turn, spins);
     mark.position.copy(place);
-    from.copy(place);
-    const list = fan.geometry.attributes.position as THREE.BufferAttribute;
-    list.setXYZ(0, from.x, from.y - 0.07, from.z);
-    for (let k = 0; k < RAYS; k++) {
-      const p = strike(k, turn);
-      list.setXYZ(k + 1, p.x, p.y + 0.05, p.z);
+    const live = now_();
+    view.setXYZ(0, live.x, live.y - 0.1, live.z);
+    for (let k = 0; k < SIDE * 4; k++) {
+      const [side, t] = [Math.floor(k / SIDE), ((k % SIDE) / SIDE) * 2 - 1];
+      const [u, v] = [[t, -1], [1, t], [-t, 1], [-1, -t]][side]!;
+      const p = strike(live, u! * VIEW[0], v! * VIEW[1]);
+      view.setXYZ(k + 1, p.x, p.y + 0.15, p.z);
     }
-    list.needsUpdate = true;
+    view.needsUpdate = true;
+    flash *= Math.exp(-dt * 5);
+    walls.material.opacity = 0.045 + flash * 0.16;
+    lines.material.opacity = 0.55 + flash * 0.45;
+    taken.geometry.setDrawRange(0, Math.min(400, pictures.length));
 
     const job = plan.at(reduced ? 1.6 : clock % plan.total);
     digger.group.position.set(job.x, 0, job.z);
@@ -312,13 +371,13 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     digger.pose(job);
     trees.sway(0.3, 0.12, clock);
 
-    const dist = Math.max((R * 2.5) / (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect), 156);
+    const dist = Math.max((R * 2.5) / (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect), 172);
     const swing = -0.4 + s.lean.x * 0.12 + Math.sin(clock * 0.07) * 0.1;
     const tilt = 0.2 + s.lean.y * 0.04;
     camera.position.set(Math.sin(swing) * dist * Math.cos(tilt), 6 + Math.sin(tilt) * dist, Math.cos(swing) * dist * Math.cos(tilt));
-    camera.lookAt(box.w > 900 ? R * 0.3 : 0, PEAK * 0.62, 0);
+    camera.lookAt(box.w > 900 ? R * 0.3 : 0, PEAK * 0.8, 0);
     missing.grow(dist * (box.w < 700 ? 0.036 : 0.042));
-    missing.sprite.position.set(box.w < 700 ? dist * 0.09 : 0, PEAK * (1 + now.error) + dist * 0.028, 0);
+    missing.sprite.position.set(box.w < 480 ? dist * 0.05 : box.w < 900 ? dist * -0.11 : 0, PEAK * (1 + now.error) + dist * 0.028, 0);
 
     // Beside the drone and a little above it, with the pile beneath.
     const beside = 0.7 + Math.sin(clock * 0.11) * 0.5;
@@ -326,7 +385,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     chase.lookAt(place.x, place.y - 0.035, place.z);
     if (readout && play && (told += dt) > 0.25) {
       told = 0;
-      readout.textContent = `${fmt(speed * 2.23694)} mph, ${fmt(place.y * 3.28084)} ft up`;
+      readout.textContent = `${fmt(speed * 2.23694)} mph, ${fmt(place.y * 3.28084)} ft up, ${pictures.length} ${pictures.length === 1 ? "picture" : "pictures"}`;
     }
   }
   s.hold = false;

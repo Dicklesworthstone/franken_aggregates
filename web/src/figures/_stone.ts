@@ -90,28 +90,48 @@ export function stone(seed: number, round = 0.45, cuts = 13): Solid {
   return scale(shift(s, [-centre[0], -centre[1], -centre[2]]), 1 / Math.cbrt(volume));
 }
 
-/** Breaks a stone along planes near its middle. The pieces keep their places in the parent. */
-export function shatter(solid: Solid, seed: number, into: number): Solid[] {
+/**
+ * Breaks a stone along flat planes into pieces that hold the given shares of its volume. The pieces
+ * keep their places in the parent and come back in the order of the shares.
+ */
+export function shatter(solid: Solid, seed: number, shares: readonly number[]): Solid[] {
   const random = rng(seed * 104729 + 7);
-  const pieces = [solid];
-  let guard = 0;
-  while (pieces.length < into && guard++ < 40) {
-    // Always split the largest piece, across its longest direction more often than not.
-    pieces.sort((a, b) => weigh(b).volume - weigh(a).volume);
-    const big = pieces[0]!;
-    const { centre, volume } = weigh(big);
-    const corners = big.flat();
-    const long = corners.reduce((far, p) => (Math.hypot(...sub(p, centre)) > Math.hypot(...sub(far, centre)) ? p : far));
+  const out: Solid[] = [];
+  const halve = (part: Solid, want: readonly (readonly [number, number])[]) => {
+    if (want.length < 2) {
+      out[want[0]![0]] = part;
+      return;
+    }
+    // Two groups as even as they come, so that the first crack runs through the middle.
+    const sides: [number, number][][] = [[], []];
+    const sum: [number, number] = [0, 0];
+    for (const [i, share] of want) {
+      const s = sum[0] <= sum[1] ? 0 : 1;
+      sides[s]!.push([i, share]);
+      sum[s] += share;
+    }
+    const { centre, volume } = weigh(part);
+    const goal = (volume * sum[0]) / (sum[0] + sum[1]);
+    const points = part.flat();
+    const long = points.reduce((far, p) => (Math.hypot(...sub(p, centre)) > Math.hypot(...sub(far, centre)) ? p : far));
     const along = unit(sub(long, centre));
     const loose = direction(random);
+    // Across the longest direction more often than not.
     const n = unit([along[0] + loose[0] * 0.75, along[1] + loose[1] * 0.75, along[2] + loose[2] * 0.75]);
-    const d = dot(n, centre) + (random() - 0.5) * 0.24 * Math.cbrt(volume);
-    const [a, b] = [keep(big, n, d), keep(big, [-n[0], -n[1], -n[2]], -d)];
-    if (a.length < 4 || b.length < 4) continue;
-    if (Math.min(weigh(a).volume, weigh(b).volume) < volume * 0.16) continue;
-    pieces.splice(0, 1, a, b);
-  }
-  return pieces;
+    const reach = points.map((p) => dot(n, p));
+    let [low, high] = [Math.min(...reach), Math.max(...reach)];
+    for (let i = 0; i < 24; i++) {
+      const mid = (low + high) / 2;
+      const less = keep(part, n, mid);
+      if (less.length > 3 && weigh(less).volume > goal) high = mid;
+      else low = mid;
+    }
+    const d = (low + high) / 2;
+    halve(keep(part, n, d), sides[0]!);
+    halve(keep(part, [-n[0], -n[1], -n[2]], -d), sides[1]!);
+  };
+  halve(solid, shares.map((s, i) => [i, s] as const));
+  return out;
 }
 
 /** Flat-shaded triangles. `chip` nudges long edges so that a large stone is not perfectly flat. */
@@ -189,8 +209,10 @@ export interface Family {
   rings: number[][];
   /** Parent, child, then the child's place in the parent: x, y, z, turn w, x, y, z, and size. */
   pieces: number[][];
-  /** First and last solid of each generation. */
-  levels: [number, number][];
+  /** How many of the solids, from the first, are whole stones as they come from the shot. */
+  whole: number;
+  /** Share of each solid's mass that is fine rock, and not pieces, once it has broken. */
+  fine: number[];
 }
 /** Adds a solid to a family and returns its number. */
 function admit(out: Family, solid: Solid) {
@@ -212,24 +234,33 @@ function own(solid: Solid) {
   const size = Math.cbrt(volume);
   return { centre, size, unit: solid.map((ring) => ring.map((p): P3 => [(p[0] - centre[0]) / size, (p[1] - centre[1]) / size, (p[2] - centre[2]) / size])) };
 }
-/** `into` says how many pieces a stone of each generation gives when it is crushed. */
-export function family(seed: number, parents: number, into: readonly number[], round = 0.4): Family {
-  const out: Family = { solids: [], corners: [], rings: [], pieces: [], levels: [] };
-  let row = Array.from({ length: parents }, (_, i) => admit(out, stone(seed + i * 17, round)));
-  out.levels.push([row[0]!, row.at(-1)!]);
-  for (const [level, count] of into.entries()) {
-    const next: number[] = [];
-    for (const parent of row) {
-      for (const piece of shatter(out.solids[parent]!, seed * 31 + parent * 7 + level, count)) {
-        const { centre, size, unit: solid } = own(piece);
-        const child = admit(out, solid);
-        // A hair apart, so that a stone does not burst when it splits. The pieces keep their whole size and weight.
-        out.pieces.push([parent, child, ...centre.map((v) => v * 1.015), 1, 0, 0, 0, size]);
-        next.push(child);
-      }
+/** Shares of a stone's volume that go to its pieces when it is crushed. What is left over is fine rock. */
+export interface Split {
+  pieces: readonly number[];
+  /** Pieces no larger than this, against the edge of the whole stone they come from, don't split again. */
+  least: number;
+}
+/** Without a split, whole stones that never break. */
+export function family(seed: number, parents: number, split: Split = { pieces: [], least: Infinity }, round = 0.4): Family {
+  const out: Family = { solids: [], corners: [], rings: [], pieces: [], whole: parents, fine: [] };
+  const kept = split.pieces.reduce((a, b) => a + b, 0);
+  const queue = Array.from({ length: parents }, (_, i) => ({ solid: admit(out, stone(seed + i * 17, round)), size: 1 }));
+  for (const { solid, size } of queue) {
+    out.fine[solid] = 0;
+    if (size <= split.least) continue;
+    out.fine[solid] = 1 - kept;
+    const random = rng(seed * 31 + solid * 7);
+    // The two halves are seldom equal.
+    const lean = (random() - 0.5) * 0.3;
+    const shares = split.pieces.map((s, i) => (i === 0 ? s * (1 + lean) : i === 1 ? s * (1 - lean) : s));
+    for (const piece of shatter(out.solids[solid]!, seed * 131 + solid, shares)) {
+      const { centre, size: edge, unit: shape } = own(piece);
+      const child = admit(out, shape);
+      // The rock crumbles along the cracks, so each piece is a little smaller than its place was.
+      const less = edge * Math.cbrt(kept);
+      out.pieces.push([solid, child, ...centre, 1, 0, 0, 0, less]);
+      queue.push({ solid: child, size: size * less });
     }
-    row = next;
-    out.levels.push([row[0]!, row.at(-1)!]);
   }
   return out;
 }
@@ -269,6 +300,24 @@ export function rubble(ground: Solid, into: number, seed: number, crushed: (at: 
   }
   return pieces.map((x) => x.solid);
 }
+/** The same solid gone to stones where it lies: about so many, large and small, each loose and turned its own way. */
+export function broken(solid: Solid, into: number, seed: number): Solid[] {
+  const random = rng(seed);
+  // Some corners are crushed finer than others.
+  const [fine, other] = [direction(random), direction(random)];
+  return rubble(solid, into, seed, (at) => 0.25 + 4 * Math.max(0, dot(fine, at), dot(other, at)) ** 2).map((piece) => {
+    const { centre: from } = weigh(piece);
+    const [axis, a, away] = [direction(random), (random() - 0.5) * 1.3, 0.97 + random() * 0.17];
+    const [c, s, k] = [Math.cos(a), Math.sin(a), 0.74 + random() * 0.2];
+    return piece.map((ring) =>
+      ring.map((p): P3 => {
+        const q: P3 = [p[0] - from[0], p[1] - from[1], p[2] - from[2]];
+        const [along, over] = [dot(axis, q) * (1 - c), [axis[1] * q[2] - axis[2] * q[1], axis[2] * q[0] - axis[0] * q[2], axis[0] * q[1] - axis[1] * q[0]]];
+        return [0, 1, 2].map((i) => from[i]! * away + k * (q[i]! * c + over[i]! * s + axis[i]! * along)) as unknown as P3;
+      }),
+    );
+  });
+}
 /** Planes a solid down to `d` along `n`, or leaves it alone if nothing would be left. */
 export function trim(solid: Solid, n: P3, d: number): Solid {
   const u = unit(n);
@@ -277,7 +326,7 @@ export function trim(solid: Solid, n: P3, d: number): Solid {
 }
 /** Solids where they lie, sorted out for the physics: each one's shape, place and size. */
 export function sorted(solids: readonly Solid[]) {
-  const family: Family = { solids: [], corners: [], rings: [], pieces: [], levels: [[0, solids.length - 1]] };
+  const family: Family = { solids: [], corners: [], rings: [], pieces: [], whole: solids.length, fine: solids.map(() => 0) };
   const [at, size]: [P3[], number[]] = [[], []];
   for (const solid of solids) {
     const o = own(solid);

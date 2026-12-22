@@ -14,7 +14,7 @@ import { clad, type Bakery } from "./_matter";
 import { bar, beam, bolt, join, Kit, plain, plate, ring, slab, turned, type G } from "./_parts";
 
 type P2 = readonly [number, number];
-export type RigFinish = "paint" | "trim" | "chrome" | "alloy" | "frame" | "glass" | "rubber" | "black" | "lamp" | "amber" | "red" | "tape" | "grey";
+export type RigFinish = "paint" | "trim" | "chrome" | "alloy" | "frame" | "glass" | "rubber" | "black" | "lamp" | "amber" | "red" | "stop" | "tape" | "grey";
 export type RigFinishes = Record<RigFinish, THREE.Material>;
 const { PI } = Math;
 export const TYRE = 0.522;
@@ -35,6 +35,7 @@ export function rigFinishes(bake: Bakery, colour = "#e8e4da", small = false): Ri
     lamp: glow("#fff1d2", 1.1),
     amber: glow("#ff9a24", 1.2),
     red: glow("#d3140c", 0.7),
+    stop: glow("#d3140c", 0.7),
     tape: new THREE.MeshStandardMaterial({ color: "#e9e9ea", roughness: 0.35, metalness: 0.2 }),
   };
 }
@@ -305,7 +306,7 @@ function trailer(kit: Kit<RigFinish>, t: Tub, axles: readonly number[]) {
   }
   for (const s of [1, -1]) {
     for (const x of [from + 0.3, from + long / 2]) kit.add("amber", slab(0.09, 0.04, 0.03, x, high - 0.13, s * (half + 0.03), 0.01));
-    kit.add("red", ...[0.62, 0.78].map((z) => turned([[0, 0.02], [0.05, 0.016], [0.055, 0], [0, 0]], 20).rotateY(PI / 2).translate(to - 0.02, low - 0.28, s * z)));
+    kit.add("stop", ...[0.62, 0.78].map((z) => turned([[0, 0.02], [0.05, 0.016], [0.055, 0], [0, 0]], 20).rotateY(PI / 2).translate(to - 0.02, low - 0.28, s * z)));
     kit.add("rubber", slab(0.012, 0.62, 0.62, axles.at(-1)! + 0.72, 0.6, s * 0.93));
     kit.add("frame", slab(0.03, 0.04, 0.66, axles.at(-1)! + 0.72, 0.92, s * 0.92));
   }
@@ -331,7 +332,7 @@ function dumpBody(kit: Kit<RigFinish>, t: Tub, axles: readonly number[]) {
   kit.add("grey", bar(0.045, 1.1, to - 0.25, low - 0.14, 0));
   for (const s of [1, -1]) {
     kit.add("grey", bar(0.03, 0.12, to + 0.02, high + 0.03, s * (half - 0.05)), slab(0.05, 0.16, 0.05, to, low + 0.02, s * (half + 0.03)));
-    kit.add("red", ...[0.55, 0.71].map((z) => turned([[0, 0.02], [0.05, 0.016], [0.055, 0], [0, 0]], 20).rotateY(PI / 2).translate(to + 0.03, low - 0.1, s * z)));
+    kit.add("stop", ...[0.55, 0.71].map((z) => turned([[0, 0.02], [0.05, 0.016], [0.055, 0], [0, 0]], 20).rotateY(PI / 2).translate(to + 0.03, low - 0.1, s * z)));
     kit.add("amber", slab(0.09, 0.04, 0.03, from + 0.2, high - 0.13, s * (half + 0.075), 0.01));
     kit.add("rubber", slab(0.012, 0.6, 0.62, axles.at(-1)! + 0.68, 0.56, s * 0.93));
     kit.add("frame", slab(0.03, 0.04, 0.66, axles.at(-1)! + 0.68, 0.87, s * 0.92));
@@ -351,6 +352,9 @@ export interface Ride {
   trailer: number;
   hops: readonly number[];
   gone: number;
+  /** Radians each axle's wheels have turned, and how far the brake pedal is down, 0 to 1. */
+  turned?: readonly number[];
+  brake?: number;
 }
 export interface RigModel {
   group: THREE.Group;
@@ -484,7 +488,8 @@ export function rig(f: RigFinishes, bake: Bakery, spec: RigSpec, stone = "#b9b0a
       for (const s of springs) s.mesh.position.x = s.x = next[s.axle]! + (kinds[s.axle] === "steer" ? 0 : 0.28);
       for (const a of arms) a.mesh.position.x = next[a.axle]! - 0.55;
     },
-    pose({ bounce, pitch, trailer: rear, hops, gone }) {
+    pose({ bounce, pitch, trailer: rear, hops, gone, turned, brake = 0 }) {
+      (f.stop as THREE.MeshStandardMaterial).emissiveIntensity = 0.7 + 2.6 * Math.min(1, brake * 6);
       // The bodies turn in the plane about the steer axle and the kingpin.
       front.position.y = bounce;
       front.rotation.z = pitch;
@@ -509,10 +514,10 @@ export function rig(f: RigFinishes, bake: Bakery, spec: RigSpec, stone = "#b9b0a
         a.mesh.position.y = from;
         a.mesh.rotation.z = Math.atan2(to - from, 0.62);
       }
-      q.setFromAxisAngle(z, gone / TYRE);
       for (const { mine, meshes } of sets) {
         mine.forEach(([, side, i], k) => {
           // The two tyres of a pair stand back to back.
+          q.setFromAxisAngle(z, turned?.[i] ?? gone / TYRE);
           const out = kinds[i] === "steer" ? side > 0 : Math.abs(side) > 1 ? side > 0 : side < 0;
           m4.compose(p.set(places[i]!, TYRE + hops[i]!, side), out ? q : turn.copy(q).multiply(flip), one);
           for (const m of meshes) m.setMatrixAt(k, m4);

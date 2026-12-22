@@ -3,18 +3,26 @@
  * that hold them against published figures (`src/twin.ts`).
  *
  *   bun engine/measure.ts                       every part, side by side
- *   bun engine/measure.ts <loader|truck|ground|solver>   one part, printed as JSON
+ *   bun engine/measure.ts <loader|truck|drone|ground|solver|jaw>   one part, printed as JSON
  *
  * MOTION names another folder that holds motion.js and motion_bg.wasm.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CARRY, HIGH, type Hands, numbers, racked, seen, TIPPED } from "../src/figures/_digger";
-import { lean, peak, Shake } from "../src/figures/_shake";
+import { SPEC } from "../src/figures/_craft";
+import { Round } from "../src/figures/_round";
+import { felt, lean, peak, Shake } from "../src/figures/_shake";
 import { axleMass, type AxleSpec, axles, engine, told } from "../src/figures/_tractor";
-import { HOUSE_FACTS as H, SHAKE_FACTS as G, TRUCK_FACTS as T } from "../src/measured";
+import { OPEN } from "../src/client/open";
+import { DRONE_FACTS as D, HOUSE_FACTS as H, LOADER_FACTS as L, SHAKE_FACTS as G, TRUCK_FACTS as T } from "../src/measured";
 import type { Record_ } from "../src/twin";
 import { behind, place, SINGLES, TESTS } from "../src/weaver";
+import { init } from "../src/client/motion-worker";
+import { SPLIT } from "../src/figures/_fine";
+import { KIN } from "../src/figures/_plan";
+import { family } from "../src/figures/_stone";
+import { crushed } from "./sieve";
 
 const dist = join(import.meta.dir, "dist");
 const folder = resolve(process.env.MOTION ?? dist);
@@ -23,11 +31,13 @@ const program = () => new Bun.CryptoHasher("sha256").update(readFileSync(join(fo
 /** The parts of the motion program that are used here. */
 interface Works { loader(p: Float64Array): number; hands(h: Float64Array): void; run(steps: number): void; riding(): Float64Array }
 interface Truck { roll(speed: number): void; slam(seconds: number): void; state(): Float64Array }
+interface Survey { run(seconds: number, to: Float64Array, cruise: number, wind: Float64Array): void; state(): Float64Array }
 interface Quake { readonly step: number; load(top: number, bottom: number, grows: number, rise: number, from: number, speed: number, round?: boolean): void; run(steps: number): void; row(j: number): Float64Array; energy(): Float64Array }
 interface Program {
   default(o: { module_or_path: Uint8Array }): Promise<unknown>;
   Works: new (dt: number) => Works;
   Truck: new (axles: Float64Array, fifth: number, bodies: Float64Array, engine: Float64Array) => Truck;
+  Survey: { new (spec: Float64Array, x: number, y: number, z: number): Survey; tunnel(spec: Float64Array, rate: number, lean: number, wind: number): Float64Array };
   Quake: new (r: Float64Array, z: Float64Array, layers: Float64Array, fade: number) => Quake;
 }
 async function motion() {
@@ -42,6 +52,14 @@ async function loader(): Promise<Got> {
   const { Works } = await motion();
   const DT = 0.0005;
   const got: Record<string, number> = {};
+  {
+    // The round that engine/dig.ts worked out and wrote down.
+    const file = readFileSync(process.env.DIG ?? join(dist, "dig.bin"));
+    const round = new Round(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
+    got["loader.bucket"] = round.head.space / L.bucket.value;
+    got["loader.round"] = round.long;
+    got["loader.face"] = round.head.rock;
+  }
   /** A loader alone on the quarry floor, and what its driver sees and does. */
   const alone = (lift: number, curl: number) => {
     const w = new Works(DT);
@@ -105,6 +123,29 @@ async function truck(): Promise<Got> {
     for (let s = 0; s < 30 && look().speed > 0.02; s += 0.02) t.slam(0.02);
     got[`truck.stop${Math.round(speed.value / 0.44704)}`] = look().gone - from;
   }
+  return { got };
+}
+
+/* ---------- The survey drone ---------- */
+async function drone(): Promise<Got> {
+  const { Survey } = await motion();
+  const got: Record<string, number> = {};
+  const still = new Float64Array(3);
+  {
+    // Told to go far away faster than it can.
+    const d = new Survey(SPEC(), 0, 40, 0);
+    const far = new Float64Array([0, 40, 1e5]);
+    d.run(25, far, 40, still);
+    const from = d.state()[2]!;
+    d.run(5, far, 40, still);
+    got["drone.top"] = (d.state()[2]! - from) / 5;
+  }
+  got["drone.still"] = Survey.tunnel(SPEC(), (5300 * Math.PI) / 30, 0, 0)[1]!;
+  // Held in the tunnel as NASA's was.
+  const run = (rpm: number, nose: number) => Survey.tunnel(SPEC(), (rpm * Math.PI) / 30, (nose * Math.PI) / 180, D.wind.value);
+  for (const nose of [20, 40]) [got[`drone.pull${nose}`], got[`drone.lift${nose}`]] = [...run(5300, nose)] as [number, number];
+  const off = D.speeds.flatMap((rpm, i) => D.noses.flatMap((nose, k) => (nose ? [run(rpm, nose)[1]! / (D.lifts[i]![k]! * 4.4482216)] : [])));
+  got["drone.lifts"] = Math.exp(off.reduce((s, v) => s + Math.log(v), 0) / off.length);
   return { got };
 }
 
@@ -209,13 +250,20 @@ async function solver(): Promise<Got> {
   const file = readFileSync(process.env.GROUND ?? join(dist, "ground.bin"));
   const shake = new Shake(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
   shake.charge(60);
-  // The opening shot of the demo: eight holes in two rows, and a house 500 ft behind them on the line of fire.
-  const holes = Array.from({ length: 8 }, (_, i) => [((i >> 1) - 1.5) * 4.6 + (i % 2) * 2.3, i % 2 ? -3.1 : 0] as const);
-  got["ground.house"] = peak(shake.at(0, -500 * 0.3048, holes, [0, 10, 35, 45, 70, 80, 105, 115], 900));
+  got["ground.house"] = peak(felt(shake, OPEN.shot.distance, OPEN.shot.times).speed);
   return { got };
 }
 
-const parts = { loader, truck, ground, solver };
+/* ---------- The jaw crusher ---------- */
+/** Forty seconds of crushing through the chart's sieves, once with the chamber kept full and once fed as the plant feeds it. */
+async function jaw(): Promise<Got> {
+  await init({ module_or_path: readFileSync(join(folder, "motion_bg.wasm")) });
+  const kin = family(KIN.seed, KIN.whole, SPLIT);
+  const [full, fed] = [crushed(kin, true, 8, 40), crushed(kin, false, 20, 40)];
+  return { jaw: full.sizes.map(([open, chart, here], i) => [open, chart, here, fed.sizes[i]![2]]), rate: full.rate };
+}
+
+const parts = { loader, truck, drone, ground, solver, jaw };
 const only = process.argv[2] as keyof typeof parts | undefined;
 if (only) console.log(JSON.stringify(await parts[only]()));
 else {
@@ -228,7 +276,7 @@ else {
       return JSON.parse(said) as Got;
     }),
   );
-  const out: Record_ = { program: program(), got: Object.assign({}, ...all.map((a) => a.got)), weaver: all.find((a) => a.weaver)!.weaver! };
+  const out: Record_ = { program: program(), got: Object.assign({}, ...all.map((a) => a.got)), weaver: all.find((a) => a.weaver)!.weaver!, jaw: all.find((a) => a.jaw)!.jaw!, rate: all.find((a) => a.rate)!.rate! };
   writeFileSync(join(process.env.OUT ?? dist, "twin.json"), JSON.stringify(out));
   console.log(`twin.json: ${Object.keys(out.got).length} figures and ${out.weaver.length} gage readings in ${((performance.now() - from) / 1000).toFixed(0)} s`);
 }

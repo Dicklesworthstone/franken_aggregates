@@ -10,6 +10,9 @@ use fs_mbd::{
     Gravity, MassProperties, Pose, RigidBodyIntegrator, RigidBodyState, UnitQuaternion, Vec3,
     Wrench,
 };
+use fs_query::gjk_epa::{ccd_query, CcdConfig, CcdWarmStart, ConvexGeom, GjkEpaScratch, PosedConvex};
+use fs_query::hull::ConvexHull;
+use fs_query::multiccd::{multi_contact_patch, PatchWitness};
 use fs_query::primitives::{ColliderPose, ColliderShape, ContactPoint, ContactQuery, PosedPrimitive};
 
 /// Granite and similar crushed stone, kg/m³.
@@ -19,15 +22,61 @@ const IS50: f64 = 8.0e6;
 /// Damping of a contact against critical: a stone dropped on steel bounces to about a tenth.
 const DAMP: f64 = 0.42;
 const STONE_ON_STONE: f64 = 0.62;
+/// Edges and corners of a stone are rounded by this part of its size, as they are on broken rock. Stones
+/// that touch then overlap only in this rim, where the distance between what is under it says how deep.
+const ROUND: f64 = 0.04;
+/// Two stones are looked at again once they have moved this part of the smaller one's size past each
+/// other, or have come this much nearer than they were known to be.
+const STALE: f64 = 0.02;
+const AHEAD: f64 = 0.05;
+/// How far off a neighbour is still measured, against the smaller one's size: until the two have moved
+/// that far, they need not be asked again.
+const FAR: f64 = 0.35;
+/// What one stone against another counts for, in corners on a plate.
+const PAIR: f64 = 2.0;
+/// Stones nearer than twice this may meet before the pairs are next gathered, m.
+const SKIN: f64 = 0.03;
 /// Speed at which stones put down overlapping are let apart, m/s.
 const APART: f64 = 0.25;
 /// Fastest that a squeezed contact can drive two surfaces apart, m/s. Broken rock hardly springs, so
 /// a stone leaves a contact no faster than this, or than the faster of the two that met.
 const REBOUND: f64 = 1.2;
+/// A stone at rest on a belt wakes when a neighbour moves against it this fast, m/s.
+const STIR: f64 = 0.1;
 
 /// Force that splits a stone of equivalent diameter `d` metres between two points (ISRM 1985).
 pub fn strength(d: f64) -> f64 {
     IS50 * d * d * fs_math::det::pow(d / 0.05, -0.45)
+}
+
+/// Force of a contact along its normal, `deep` metres past its rest and parting at `along`. Rock gives
+/// way under rock: all its neighbours together load a stone no further than it `yields`.
+fn press(deep: f64, along: f64, m: f64, stiff: f64, yields: f64) -> f64 {
+    let damp = 2.0 * DAMP * (stiff * m).sqrt();
+    let mut spring = stiff * deep;
+    if spring > 2e3 {
+        spring = spring.min(yields);
+    }
+    if along > 0.0 {
+        spring = spring.min(damp * REBOUND);
+    }
+    (spring - damp * along).max(0.0)
+}
+/// Drag of a contact that can hold `most`. Its spring is kept in `slip` from step to step, turned into the
+/// present contact plane.
+fn grab(slip: &mut V, n: V, rate: V, m: f64, stiff: f64, most: f64, dt: f64) -> V {
+    let damp = 1.2 * DAMP * (stiff * m).sqrt();
+    let slide = sub(rate, scale(n, dot(rate, n)));
+    *slip = add(sub(*slip, scale(n, dot(*slip, n))), scale(slide, dt));
+    let side = 0.7 * stiff;
+    let drag = sub(scale(*slip, -side), scale(slide, damp));
+    let size = len(drag);
+    if size <= most {
+        return drag;
+    }
+    let drag = scale(drag, most / size);
+    *slip = scale(add(drag, scale(slide, damp)), -1.0 / side);
+    drag
 }
 
 struct Piece {
@@ -41,6 +90,8 @@ pub struct Shape {
     inertia: V,
     corners: Vec<V>,
     balls: Vec<(V, f64)>,
+    /// Corners of what is left under the rounded rim.
+    core: Vec<V>,
     /// Outward normal of each face and its distance from the centre.
     planes: Vec<(V, f64)>,
     reach: f64,
@@ -54,11 +105,16 @@ pub struct Body {
     pub size: f64,
     pub mass: f64,
     reach: f64,
+    /// What is under the rounded rim, and how thick the rim is.
+    core: Box<ConvexHull>,
+    rim: f64,
     state: RigidBodyState,
     props: MassProperties,
     pub at: V,
     pub vel: V,
     spin: V,
+    /// Speed that turning gives its farthest corner, m/s.
+    whirl: f64,
     rot: M,
     force: V,
     torque: V,
@@ -69,6 +125,8 @@ pub struct Body {
     /// What squeezed it from both sides in the last step, N.
     held: f64,
     tough: f64,
+    /// All its neighbours together load it no further than this, N.
+    yields: f64,
     /// Stiffness of the rock itself between two points, N/m: it splits within a fiftieth of its size.
     firm: f64,
     /// Square of its smallest radius of gyration, m².
@@ -84,8 +142,6 @@ pub struct Body {
     /// Contacts now, and lately at most.
     touches: f64,
     busy: f64,
-    /// Its spheres in the world, for this step.
-    skin: Vec<(V, f64)>,
     low: f64,
     high: f64,
 }
@@ -138,6 +194,26 @@ struct Touch {
     ease: f64,
 }
 
+/// Two stones near each other: where frankensim last found them closest, and what their contact remembers.
+#[derive(Clone, Copy)]
+struct Pair {
+    /// How far one has been twisted on the other against their grip, rad.
+    twist: f64,
+    /// Where the two are in the list of stones, the one with the lower number first.
+    who: [usize; 2],
+    key: u64,
+    /// Points on the first and on the second under their rims, each in its own stone's axes.
+    points: [(V, V); 4],
+    count: usize,
+    /// From the first to the second, in the first one's axes.
+    normal: V,
+    /// How far they may still move before that has to be asked again, m.
+    good: f64,
+    warm: CcdWarmStart,
+    slip: V,
+    ease: f64,
+    touching: bool,
+}
 pub struct World {
     pub dt: f64,
     go: RigidBodyIntegrator,
@@ -146,11 +222,17 @@ pub struct World {
     pub walls: Vec<Wall>,
     pub frames: Vec<Frame>,
     pub sinks: Vec<Sink>,
+    /// Keeps every stone awake, as where a pile is dug from under.
+    pub restless: bool,
     /// Whether there are jaws here. A contact is held by a softer spring than rock so that the step
     /// can follow it; between jaws, what counts is the force that the same squeeze would take in rock.
     crushes: bool,
     before: Vec<Touch>,
     now: Vec<Touch>,
+    pairs: Vec<Pair>,
+    /// How far any stone may still move before the pairs have to be gathered again, m.
+    room: f64,
+    desk: GjkEpaScratch,
     next: u32,
     seed: u64,
     /// Where stones broke since last asked: x, y, z, size, shape.
@@ -182,9 +264,13 @@ impl World {
             walls: vec![],
             frames: vec![Frame::still()],
             sinks: vec![],
+            restless: false,
             crushes: false,
             before: vec![],
             now: vec![],
+            pairs: vec![],
+            room: 0.0,
+            desk: GjkEpaScratch::default(),
             next: 0,
             seed: 0x9e37_79b9_7f4a_7c15,
             breaks: vec![],
@@ -268,10 +354,33 @@ impl World {
         let mut balls: Vec<(V, f64)> = kept.into_iter().map(|c| (home(c), round)).collect();
         balls.push(([0.0; 3], inner * 0.98));
         let reach = corners.iter().fold(0.0, |m: f64, p| m.max(len(*p)));
+        // Every face moved in by the rim: the corners are where three of them meet inside all the rest.
+        let mut core: Vec<V> = vec![];
+        for (i, a) in planes.iter().enumerate() {
+            for (j, b) in planes.iter().enumerate().skip(i + 1) {
+                for c in planes.iter().skip(j + 1) {
+                    let edge = cross(b.0, c.0);
+                    let whole = dot(a.0, edge);
+                    if whole.abs() < 1e-6 {
+                        continue;
+                    }
+                    let sum = add(
+                        add(scale(edge, a.1 - ROUND), scale(cross(c.0, a.0), b.1 - ROUND)),
+                        scale(cross(a.0, b.0), c.1 - ROUND),
+                    );
+                    let p = scale(sum, 1.0 / whole);
+                    let inside = planes.iter().all(|q| dot(q.0, p) < q.1 - ROUND + 1e-7);
+                    if inside && !core.iter().any(|q| len(sub(*q, p)) < 1e-3) {
+                        core.push(p);
+                    }
+                }
+            }
+        }
         self.shapes.push(Shape {
             inertia: arr(props.principal_inertia_body()),
             corners: corners.iter().map(|&c| home(c)).collect(),
             balls,
+            core: core.into_iter().map(home).collect(),
             planes: planes.iter().map(|&(n, d, _)| (home(n), d)).collect(),
             reach,
             pieces: vec![],
@@ -306,7 +415,12 @@ impl World {
         let id = self.next;
         self.next += 1;
         let tough = 0.75 + 0.6 * self.lot();
+        let s = &self.shapes[shape];
+        let core: Vec<V> = s.core.iter().map(|&c| scale(c, size)).collect();
+        self.room = 0.0;
         self.bodies.push(Body {
+            core: Box::new(ConvexHull::from_points(&core).expect("a solid under the rim")),
+            rim: ROUND * size,
             id,
             shape,
             size,
@@ -317,6 +431,7 @@ impl World {
             at,
             vel,
             spin,
+            whirl: len(spin) * reach,
             rot: matrix(q.components()),
             force: [0.0; 3],
             torque: [0.0; 3],
@@ -324,6 +439,7 @@ impl World {
             net: [0.0; 3],
             held: 0.0,
             tough,
+            yields: 1.5 * strength(size * 1.24),
             firm: 50.0 * strength(size * 1.24) / size,
             round,
             calm: 0.0,
@@ -333,7 +449,6 @@ impl World {
             bed: [0.0; 3],
             touches: 0.0,
             busy: 0.0,
-            skin: vec![],
             low: at[0] - reach,
             high: at[0] + reach,
         });
@@ -418,19 +533,9 @@ impl World {
             f.force = [0.0; 3];
             f.torque = [0.0; 3];
         }
-        // Nearly sorted from one step to the next, so an insertion sort is cheap.
-        for i in 1..self.bodies.len() {
-            let mut j = i;
-            while j > 0 && self.bodies[j - 1].low > self.bodies[j].low {
-                self.bodies.swap(j - 1, j);
-                j -= 1;
-            }
-        }
-        for b in &mut self.bodies {
-            b.skin.clear();
-            for &(c, r) in &self.shapes[b.shape].balls {
-                b.skin.push((add(b.at, apply(&b.rot, scale(c, b.size))), r * b.size));
-            }
+        self.room -= self.bodies.iter().fold(0.0, |m: f64, b| m.max(dot(b.vel, b.vel))).sqrt() * self.dt;
+        if self.room <= 0.0 {
+            self.gather();
         }
         std::mem::swap(&mut self.before, &mut self.now);
         self.now.clear();
@@ -485,108 +590,235 @@ impl World {
         (add(scale(n, normal), drag), normal)
     }
 
-    fn pairs(&mut self) {
-        let count = self.bodies.len();
-        // All of a stone's contacts together stay well inside what the step can follow.
-        let hold = 0.45 / self.dt;
-        let crushes = self.crushes;
-        for i in 0..count {
-            for j in i + 1..count {
-                if self.bodies[j].low > self.bodies[i].high {
+    /// Lists the stones along x, and the pairs of them that are near each other.
+    fn gather(&mut self) {
+        // Nearly sorted from one time to the next, so an insertion sort is cheap.
+        for i in 1..self.bodies.len() {
+            let mut j = i;
+            while j > 0 && self.bodies[j - 1].low > self.bodies[j].low {
+                self.bodies.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        let mut known = std::mem::take(&mut self.pairs);
+        known.retain(|p| p.touching);
+        known.sort_unstable_by_key(|p| p.key);
+        let spans: Vec<(f64, f64, V, f64, u32)> =
+            self.bodies.iter().map(|b| (b.low, b.high, b.at, b.reach, b.id)).collect();
+        for (i, &(_, high, from, reach, one)) in spans.iter().enumerate() {
+            for (j, &(low, _, at, far, two)) in spans.iter().enumerate().skip(i + 1) {
+                if low > high + 2.0 * SKIN {
                     break;
                 }
-                let (a, b) = (&self.bodies[i], &self.bodies[j]);
-                if a.asleep.is_some() && b.asleep.is_some() {
-                    continue;
-                }
-                let gap = sub(b.at, a.at);
-                let near = a.reach + b.reach;
+                let gap = sub(at, from);
+                let near = reach + far + 2.0 * SKIN;
                 if dot(gap, gap) > near * near {
                     continue;
                 }
-                let (pa, pb) = (a.skin.len(), b.skin.len());
-                let share = a.share().min(b.share());
+                let who = if one < two { [i, j] } else { [j, i] };
+                let key = u64::from(one.min(two)) << 32 | u64::from(one.max(two));
+                self.pairs.push(match known.binary_search_by_key(&key, |p| p.key) {
+                    Ok(k) => Pair { who, ..known[k] },
+                    Err(_) => Pair {
+                        who,
+                        key,
+                        points: [([0.0; 3], [0.0; 3]); 4],
+                        count: 0,
+                        normal: [0.0; 3],
+                        good: 0.0,
+                        warm: CcdWarmStart::default(),
+                        slip: [0.0; 3],
+                        twist: 0.0,
+                        ease: 0.0,
+                        touching: false,
+                    },
+                });
+            }
+        }
+        self.room = SKIN;
+    }
+
+    /// Stones against stones. frankensim finds where two of them are closest, exactly and for the solids
+    /// they are; that is carried along with both until they have moved enough for it to be asked again.
+    fn pairs(&mut self) {
+        // All of a stone's contacts together stay well inside what the step can follow.
+        let hold = 0.45 / self.dt;
+        let (dt, crushes) = (self.dt, self.crushes);
+        let mut pairs = std::mem::take(&mut self.pairs);
+        for pair in &mut pairs {
+            let [i, j] = pair.who;
+            let (a, b) = (&self.bodies[i], &self.bodies[j]);
+            if a.asleep.is_some() && b.asleep.is_some() {
+                continue;
+            }
+            let gap = sub(b.at, a.at);
+            if dot(gap, gap) > (a.reach + b.reach) * (a.reach + b.reach) {
+                pair.good = 0.0;
+                pair.touching = false;
+                continue;
+            }
+            // Only how one moves as seen from the other can change where they are closest: no point of the
+            // second gets farther than this in the axes of the first, however fast the two travel or turn together.
+            let (drift, turn) = (sub(b.vel, a.vel), sub(b.spin, a.spin));
+            let seen = len(sub(drift, cross(a.spin, gap))).min(len(sub(drift, cross(b.spin, gap))));
+            pair.good -= (seen + len(turn) * a.reach.max(b.reach)) * dt;
+            let rims = a.rim + b.rim;
+            if pair.good <= 0.0 {
                 let least = a.size.min(b.size);
-                for x in 0..pa {
-                    let (ca, ra) = self.bodies[i].skin[x];
-                    let d = sub(self.bodies[j].at, ca);
-                    let far = ra + self.bodies[j].reach;
-                    if dot(d, d) > far * far {
-                        continue;
+                let first = PosedConvex::new(ConvexGeom::Hull(&a.core), ColliderPose { position: a.at, rotation: a.rot });
+                let second = PosedConvex::new(ConvexGeom::Hull(&b.core), ColliderPose { position: b.at, rotation: b.rot });
+                let within = rims + AHEAD * least;
+                // A tenth of a micron is far below what the step can feel.
+                let how = CcdConfig { tolerance: 1e-7, dist_cutoff: rims + FAR * least, ..CcdConfig::default() };
+                let mut spots = [PatchWitness::default(); 4];
+                pair.count = 0;
+                pair.good = AHEAD * least;
+                if let Ok(near) = ccd_query(&first, &second, &how, &mut self.desk, Some(&mut pair.warm)) {
+                    if !near.cutoff_exceeded && near.distance < within {
+                        // Where faces lie on each other, the corners of what they share. The direction is always that
+                        // of the closest points: it turns smoothly as stones rock, and either face's own would not.
+                        pair.count = multi_contact_patch(&first, &second, &near, within, 4, &mut self.desk, &mut spots).count;
+                        pair.normal = back(&a.rot, near.normal);
                     }
-                    for y in 0..pb {
-                        let (cb, rb) = self.bodies[j].skin[y];
-                        let d = sub(cb, ca);
-                        let square = dot(d, d);
-                        if square >= (ra + rb) * (ra + rb) || square < 1e-18 {
-                            continue;
-                        }
-                        let gap = square.sqrt();
-                        let n = scale(d, 1.0 / gap);
-                        let deep = ra + rb - gap;
-                        let p = add(ca, scale(n, ra - 0.5 * deep));
-                        let a = &self.bodies[i];
-                        let b = &self.bodies[j];
-                        let (la, lb) = (sub(p, a.at), sub(p, b.at));
-                        let rate = sub(add(b.vel, cross(b.spin, lb)), add(a.vel, cross(a.spin, la)));
-                        let (ma, mb) = (a.felt(la), b.felt(lb));
-                        let m = ma * mb / (ma + mb) * share;
-                        let stiff = m * hold * hold;
-                        // The pair is kept in order of its numbers, since sorting may swap them.
-                        let ka = (u64::from(a.id) << 5) | x as u64;
-                        let kb = (u64::from(b.id) << 5) | y as u64;
-                        let turned = ka > kb;
-                        let pair = if turned { (kb << 31) | ka } else { (ka << 31) | kb };
-                        let key = (1u64 << 63) | pair;
-                        let way = if turned { -1.0 } else { 1.0 };
-                        let (f, normal) = self.push(
-                            key,
-                            scale(n, way),
-                            deep,
-                            scale(rate, way),
-                            m,
-                            stiff,
-                            STONE_ON_STONE,
-                            Some((least, share)),
-                        );
-                        let f = scale(f, way);
-                        // What rests on a sleeper may fall asleep on the same belt.
-                        let bed = self.bodies[i].asleep.or(self.bodies[j].asleep);
-                        for (k, arm, way, other) in [(j, lb, 1.0, i), (i, la, -1.0, j)] {
-                            let o = &self.bodies[other];
-                            let (vel, more, held) = (o.vel, len(o.spin) * o.reach, o.held);
-                            let body = &mut self.bodies[k];
-                            body.meet(vel, more, crushes);
-                            let f = scale(f, way);
-                            body.force = add(body.force, f);
-                            body.torque = add(body.torque, cross(arm, f));
-                            body.touched = body.touched.or(bed);
-                            body.touches += 1.0;
-                            let real = if crushes { body.bears(normal, stiff, held) } else { normal };
-                            body.pressed += real;
-                            body.net = add(body.net, scale(n, real * way));
-                            // A sleeping stone wakes when something lands on it.
-                            if body.asleep.is_some() && normal > 4.0 * 9.81 * body.mass {
-                                body.rouse();
-                            }
-                        }
+                    pair.good = if near.cutoff_exceeded { FAR * least } else { (near.distance - rims).max(AHEAD * least) };
+                }
+                if pair.count > 0 {
+                    pair.good = STALE * least;
+                }
+                for (spot, hit) in pair.points.iter_mut().zip(&spots[..pair.count]) {
+                    *spot = (back(&a.rot, sub(hit.x1, a.at)), back(&b.rot, sub(hit.x2, b.at)));
+                }
+            }
+            if pair.count == 0 {
+                pair.touching = false;
+                continue;
+            }
+            let n = apply(&a.rot, pair.normal);
+            let mut deep = [0.0; 4];
+            let mut spots = [[0.0; 3]; 4];
+            let mut most = 0;
+            for k in 0..pair.count {
+                let on = add(a.at, apply(&a.rot, pair.points[k].0));
+                let of = add(b.at, apply(&b.rot, pair.points[k].1));
+                deep[k] = rims - dot(sub(of, on), n);
+                spots[k] = scale(add(on, of), 0.5);
+                if deep[k] > deep[most] {
+                    most = k;
+                }
+            }
+            if deep[most] <= 0.0 {
+                pair.touching = false;
+                continue;
+            }
+            let share = a.share().min(b.share());
+            let rate = |p: V| sub(add(b.vel, cross(b.spin, sub(p, b.at))), add(a.vel, cross(a.spin, sub(p, a.at))));
+            let weigh = |p: V| {
+                let (ma, mb) = (a.felt(sub(p, a.at)), b.felt(sub(p, b.at)));
+                ma * mb / (ma + mb) * share
+            };
+            // Stones first found deeper than they could have moved in a step were put there, by a break or
+            // a hand-over. That depth is let out slowly and never turns into speed.
+            pair.ease = if pair.touching {
+                (pair.ease - APART * dt).max(0.0).min(deep[most])
+            } else {
+                pair.slip = [0.0; 3];
+                pair.twist = 0.0;
+                (deep[most] + dot(rate(spots[most]), n).min(0.0) * dt).max(0.0)
+            };
+            pair.touching = true;
+            // Two stones press as stiffly on one corner as on a whole face. Were it to go by the corners that
+            // touch, a rocking stone would be let down softly and thrown back hard, and never come to rest.
+            let part = PAIR / pair.count as f64;
+            let yields = a.yields.min(b.yields) * share * part;
+            let mut normal = [0.0; 4];
+            let mut stiff = [0.0; 4];
+            let (mut whole, mut middle) = (0.0, [0.0; 3]);
+            for k in 0..pair.count {
+                if deep[k] <= 0.0 {
+                    continue;
+                }
+                let m = weigh(spots[k]) * part;
+                stiff[k] = m * hold * hold;
+                normal[k] = press(deep[k] - pair.ease, dot(rate(spots[k]), n), m, stiff[k], yields);
+                whole += normal[k];
+                middle = add(middle, scale(spots[k], normal[k]));
+            }
+            // They grip each other once, in the middle of where they press.
+            let middle = if whole > 0.0 { scale(middle, 1.0 / whole) } else { spots[most] };
+            let m = weigh(middle) * PAIR;
+            let drag = grab(&mut pair.slip, n, rate(middle), m, m * hold * hold, STONE_ON_STONE * whole, dt);
+            // Where they press over a breadth, the grip also holds against twisting.
+            let (mut arm, mut arm2) = (0.0, 0.0);
+            for k in 0..pair.count {
+                let out = sub(spots[k], middle);
+                let r2 = (dot(out, out) - dot(out, n) * dot(out, n)).max(0.0);
+                arm += normal[k] * r2.sqrt();
+                arm2 += normal[k] * r2;
+            }
+            let mut wring = 0.0;
+            if arm2 > 0.0 {
+                let turn = dot(sub(b.spin, a.spin), n);
+                let side = 0.7 * m * hold * hold * arm2 / whole;
+                let damp = 1.2 * DAMP * hold * m * arm2 / whole;
+                let most = STONE_ON_STONE * arm;
+                pair.twist += turn * dt;
+                let ask = -side * pair.twist - damp * turn;
+                wring = ask.clamp(-most, most);
+                if ask != wring {
+                    pair.twist = -(wring + damp * turn) / side;
+                }
+            }
+            // How fast the two slide on each other, close on each other or part.
+            let stir = len(rate(middle));
+            // What rests on a sleeper may fall asleep on the same belt.
+            let bed = a.asleep.or(b.asleep);
+            for (k, way, other) in [(j, 1.0, i), (i, -1.0, j)] {
+                let o = &self.bodies[other];
+                let (vel, more, held) = (o.vel, o.whirl, o.held);
+                let body = &mut self.bodies[k];
+                body.meet(vel, more, crushes);
+                body.touched = body.touched.or(bed);
+                body.touches += PAIR;
+                let mut real = 0.0;
+                for p in 0..pair.count {
+                    if normal[p] > 0.0 {
+                        let f = scale(n, normal[p] * way);
+                        body.force = add(body.force, f);
+                        body.torque = add(body.torque, cross(sub(spots[p], body.at), f));
+                        real += if crushes { body.bears(normal[p], stiff[p], held) } else { normal[p] };
                     }
+                }
+                let f = scale(drag, way);
+                body.force = add(body.force, f);
+                body.torque = add(body.torque, add(cross(sub(middle, body.at), f), scale(n, wring * way)));
+                body.pressed += real;
+                body.net = add(body.net, scale(n, real * way));
+                // A sleeping stone wakes when something that presses on it moves. However heavy, what lies
+                // still on it does not wake it.
+                if body.asleep.is_some() && stir > STIR && whole > 0.5 * 9.81 * body.mass {
+                    body.rouse();
                 }
             }
         }
+        self.pairs = pairs;
     }
 
     fn surfaces(&mut self) {
         let hold = 0.45 / self.dt;
+        // They were put in order of their low ends when the pairs were last gathered, and none has moved
+        // farther than the skin since.
+        let wide = self.bodies.iter().fold(0.0, |m: f64, b| m.max(b.reach)) * 2.0 + 2.0 * SKIN;
         for w in 0..self.walls.len() {
             let (low, high) = (self.walls[w].low, self.walls[w].high);
-            for i in 0..self.bodies.len() {
+            let first = self.bodies.partition_point(|b| b.low < low[0] - wide);
+            for i in first..self.bodies.len() {
                 let b = &self.bodies[i];
-                if b.low > high[0] {
+                if b.low > high[0] + 2.0 * SKIN {
                     break;
                 }
                 let r = b.reach;
-                if b.high < low[0]
+                if b.low > high[0]
+                    || b.high < low[0]
                     || b.asleep.is_some()
                     || b.at[1] - r > high[1]
                     || b.at[1] + r < low[1]
@@ -605,8 +837,10 @@ impl World {
                         continue;
                     }
                 }
-                for x in 0..self.bodies[i].skin.len() {
-                    let (c, r) = self.bodies[i].skin[x];
+                for x in 0..self.shapes[self.bodies[i].shape].balls.len() {
+                    let b = &self.bodies[i];
+                    let (c, r) = self.shapes[b.shape].balls[x];
+                    let (c, r) = (add(b.at, apply(&b.rot, scale(c, b.size))), r * b.size);
                     if (0..3).any(|k| c[k] - r > high[k] || c[k] + r < low[k]) {
                         continue;
                     }
@@ -787,7 +1021,7 @@ impl World {
     fn advance(&mut self) {
         let dt = self.dt;
         for b in &mut self.bodies {
-            b.busy = b.touches.max(b.busy + 0.02 * (b.touches - b.busy));
+            b.busy = b.touches.max(b.busy + 0.002 * (b.touches - b.busy));
             let free = b.touches == 0.0;
             let met = std::mem::take(&mut b.met);
             b.touches = 0.0;
@@ -836,6 +1070,7 @@ impl World {
             b.held = squeezed;
             if squeezed > strength(b.size * 1.24) * b.tough && !self.shapes[b.shape].pieces.is_empty() {
                 let b = self.bodies.swap_remove(i);
+                self.room = 0.0;
                 let [work, size, fall] = self.toil;
                 let whole = work * b.mass * fs_math::det::pow(b.size / size, -fall);
                 self.spent += (whole - 0.5 * squeezed * squeezed / b.firm).max(0.0);
@@ -852,7 +1087,7 @@ impl World {
                 match rest {
                     Some((w, true, drift)) if len(sub(b.vel, drift)) < 0.05 && len(b.spin) < 0.5 => {
                         b.calm += dt;
-                        if b.calm > 0.12 {
+                        if b.calm > 0.12 && !self.restless {
                             b.asleep = Some(w);
                             b.vel = drift;
                             b.spin = [0.0; 3];
@@ -877,6 +1112,7 @@ impl World {
                 s.mass += mass;
                 s.count += 1;
                 self.bodies.swap_remove(i);
+                self.room = 0.0;
                 continue;
             }
             i += 1;
@@ -906,6 +1142,7 @@ impl World {
                 out.extend(b.vel);
                 out.extend(b.spin);
                 self.bodies.swap_remove(i);
+                self.room = 0.0;
             } else {
                 i += 1;
             }
@@ -945,6 +1182,7 @@ impl Body {
         self.vel = scale(arr(self.state.linear_momentum_world()), 1.0 / self.mass);
         let own = arr(self.props.angular_velocity_body(self.state.angular_momentum_body()));
         self.spin = apply(&self.rot, own);
+        self.whirl = len(self.spin) * self.reach;
         self.force = [0.0; 3];
         self.torque = [0.0; 3];
         self.low = self.at[0] - self.reach;

@@ -168,6 +168,29 @@ export class Shake {
   }
 }
 
+/* ---------- The shot in the picture ---------- */
+/** Places on the plan, m (x, z): holes 1, 3, 5, 7 in the front row, 2, 4, 6, 8 behind. 3 m of burden, 4.6 m apart. */
+export const HOLES = Array.from({ length: 8 }, (_, i) => [-15 + Math.floor(i / 2) * 4.6 + (i % 2) * 2.3, i % 2 ? -6.1 : -3] as [number, number]);
+/** The house stands behind the last hole, this far round from straight back, and its distance is from that hole. */
+export const TOWARD = 0.42;
+export const houseAt = (feet: number) => [HOLES[7]![0] + feet * FT * Math.sin(TOWARD), HOLES[7]![1] - feet * FT * Math.cos(TOWARD)] as const;
+
+/** What a seismograph beside the house would write, and how far the frame leans, a reading a millisecond. */
+export interface Felt {
+  /** Along x, up and along z, m/s; the same as movement, m; and the lean along x and z, m. */
+  speed: readonly Float32Array[];
+  moved: readonly Float32Array[];
+  leans: readonly Float32Array[];
+}
+export function felt(shake: Shake, feet: number, fired: readonly number[], ms = 900): Felt {
+  const speed = shake.at(...houseAt(feet), HOLES, fired, ms);
+  const moved = speed.map((of) => {
+    let far = 0;
+    return of.map((v) => (far += v / 1000));
+  });
+  return { speed, moved, leans: [lean(speed[0]), lean(speed[2])] };
+}
+
 /** Largest speed of any one of the three directions, in/s, as a seismograph prints it. */
 export const peak = (of: readonly Float32Array[]) => Math.max(...of.map((a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0))) / 0.0254;
 

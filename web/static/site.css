@@ -872,7 +872,7 @@ html:not(.js) .find {
     inset: 0;
     --at: max(var(--gutter), calc((100vw - var(--wide)) / 2));
     background:
-      linear-gradient(90deg, rgb(10 10 8 / 0.95) 0, rgb(10 10 8 / 0.86) calc(var(--at) + 18rem), rgb(10 10 8 / 0.62) calc(var(--at) + 35.5rem), transparent calc(var(--at) + 45rem)),
+      linear-gradient(90deg, rgb(10 10 8 / 0.95) 0, rgb(10 10 8 / 0.88) calc(var(--at) + 16rem), rgb(10 10 8 / 0.76) calc(var(--at) + 27rem), rgb(10 10 8 / 0.6) calc(var(--at) + 36rem), rgb(10 10 8 / 0.38) calc(var(--at) + 43rem), rgb(10 10 8 / 0.17) calc(var(--at) + 50rem), rgb(10 10 8 / 0.05) calc(var(--at) + 57rem), transparent calc(var(--at) + 64rem)),
       linear-gradient(0deg, var(--ink) 0%, rgb(10 10 8 / 0.55) 22%, transparent 42%);
   }
   .hero-copy {
@@ -2068,7 +2068,7 @@ html:not(.js) .share {
   flex: 1 1 22rem;
   min-width: 0;
 }
-.fig h4 {
+.fig [data-finding] {
   font-size: clamp(1.1rem, 1.5vw, 1.32rem);
   font-weight: 750;
   line-height: 1.25;
@@ -2076,7 +2076,7 @@ html:not(.js) .share {
   color: #fff;
   text-wrap: balance;
 }
-.fig h4 em,
+.fig [data-finding] em,
 .cell h3 em {
   color: var(--c);
 }
@@ -2451,9 +2451,94 @@ html:not(.js) .share {
   }
 }
 
-.shot-view canvas {
+.shot-view canvas,
+.seis-view canvas {
   width: 100%;
   height: clamp(12rem, 20vw, 15rem);
+}
+@media (min-width: 1000px) {
+  .fig[id="fig-shot"] .fig-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem 2rem;
+  }
+  .fig[id="fig-shot"] .scene {
+    grid-column: 1 / -1;
+    height: clamp(26rem, 44vw, 38rem);
+  }
+}
+.fig[id="fig-shot"] .panel .reads {
+  grid-column: 1 / -1;
+}
+@media (min-width: 700px) {
+  .fig[id="fig-shot"] .panel .reads {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+/* The part of the scene that a second camera at the house draws in. */
+.lens {
+  position: absolute;
+  top: 0.8rem;
+  right: 0.8rem;
+  width: clamp(9.5rem, 27%, 21rem);
+  aspect-ratio: 1.62;
+  border: 1px solid rgb(255 244 214 / 0.4);
+  border-radius: 0.25rem;
+}
+.lens span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 0.9rem 0.6rem 0.4rem;
+  background: linear-gradient(transparent, rgb(14 13 10 / 0.86));
+  font-size: 0.76rem;
+  line-height: 1.3;
+  color: var(--text);
+}
+.lens span + span,
+.scene.flat :is(.lens, .quake-key) {
+  display: none;
+}
+@media (max-width: 639px) {
+  .fig[id="fig-shot"] .scene {
+    height: 25rem;
+  }
+  .lens {
+    top: auto;
+    bottom: 0.6rem;
+    left: 0.6rem;
+    width: 48%;
+  }
+  .lens span:first-child {
+    display: none;
+  }
+  .lens span + span {
+    display: block;
+    padding: 0.6rem 0.45rem 0.25rem;
+  }
+}
+.quake-key {
+  display: grid;
+  gap: 0.3rem;
+  width: 12.5rem;
+}
+.quake-key i {
+  height: 0.4rem;
+  border-radius: 9px;
+  background: linear-gradient(90deg, #30709e, #7b7568 40%, #cd7c27 75%, #cb3021);
+}
+.quake-key span {
+  display: flex;
+  justify-content: space-between;
+}
+.quake-key b {
+  font: 600 0.72rem var(--mono);
+}
+@media (max-width: 639px) {
+  .quake-key {
+    left: auto;
+    right: 0.6rem;
+    bottom: 4.9rem;
+    width: 42%;
+  }
 }
 .plant-view {
   display: grid;
@@ -5099,5 +5184,419 @@ svg.flat circle {
 @media (min-width: 1000px) {
   .bench-foot > [data-say] {
     text-align: right;
+  }
+}
+
+/* ---------- The machines against their papers ---------- */
+.machines {
+  position: relative;
+  padding-block: clamp(3.4rem, 6vw, 5.5rem);
+  border-top: 1px solid var(--line);
+  background: radial-gradient(60rem 34rem at 88% 0%, rgb(111 200 255 / 0.08), transparent 70%);
+}
+.against-all {
+  columns: 2 30rem;
+  column-gap: 1rem;
+}
+.against {
+  break-inside: avoid;
+  margin-bottom: 1rem;
+  padding: 1.1rem 1.2rem 0.7rem;
+  border: 1px solid var(--line-2);
+  border-top: 2px solid var(--c);
+  border-radius: 1.1rem;
+  background: var(--panel);
+}
+.against h3 {
+  margin-bottom: 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #fff;
+}
+.against table,
+.made table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.against thead th {
+  padding: 0 0 0.35rem;
+  font: 600 0.72rem/1.4 var(--sans);
+  text-align: left;
+  color: var(--faint);
+}
+.against tbody :is(th, td) {
+  padding: 0.6rem 0.8rem 0.6rem 0;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+}
+.against tbody th {
+  font-weight: 500;
+  color: var(--soft);
+}
+.against tbody th small,
+.made td small {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+.against td {
+  width: 27%;
+  font: 500 0.86rem/1.55 var(--mono);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.against td b {
+  font-weight: 700;
+  color: #fff;
+}
+/* The recorded loader: its scene, its gauges all the way through the round, and a slider over both. */
+.dig-fig {
+  --c: #f2c14e;
+  margin-bottom: clamp(1.6rem, 3vw, 2.6rem);
+}
+.dig-fig .fig-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+.scene.dig-scene {
+  height: clamp(20rem, 46vw, 38rem);
+}
+.dig-job b {
+  font-size: clamp(0.98rem, 1.3vw, 1.15rem);
+}
+.dig-job small {
+  display: block;
+}
+.traces {
+  --names: 15.5rem;
+  position: relative;
+  display: grid;
+  gap: 0.35rem;
+}
+.trace-jobs {
+  position: relative;
+  height: 1.7rem;
+  margin-left: var(--names);
+}
+.trace-jobs span {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--from) * 100%);
+  width: calc(var(--wide) * 100% - 2px);
+  overflow: hidden;
+  border-radius: 0.4rem;
+  background: rgb(255 244 214 / 0.07);
+  font-size: 0.75rem;
+  line-height: 1.7rem;
+  text-align: center;
+  text-overflow: clip;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.trace-jobs span.on {
+  background: var(--c);
+  font-weight: 700;
+  color: var(--ink);
+}
+.trace {
+  display: grid;
+  grid-template-columns: var(--names) 1fr;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 0.35rem;
+}
+.trace p {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.trace p span {
+  font: 500 0.8rem/1.35 var(--mono);
+  letter-spacing: -0.03em;
+  color: var(--faint);
+}
+.trace p small {
+  display: block;
+  font: 600 0.75rem/1.4 var(--sans);
+  letter-spacing: 0;
+  color: var(--k);
+}
+.trace p b {
+  font-size: 0.98rem;
+  color: #fff;
+}
+.trace p i {
+  font-style: normal;
+}
+.trace svg {
+  width: 100%;
+  height: 3.1rem;
+  overflow: visible;
+}
+.trace .zero {
+  stroke: rgb(255 244 214 / 0.16);
+}
+.trace path {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.playhead {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--names) + (100% - var(--names)) * var(--at));
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: #fff;
+  pointer-events: none;
+}
+.dig-run {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1.25rem;
+  align-items: end;
+}
+.dig-run button {
+  min-width: 5.5rem;
+}
+@media (max-width: 759px) {
+  .traces {
+    --names: 0rem;
+  }
+  .trace {
+    position: relative;
+    grid-template-columns: 1fr;
+  }
+  .trace svg {
+    height: 2.3rem;
+  }
+  .trace-jobs span {
+    font-size: 0;
+  }
+  /* The names stand over the strips here, so each strip has its own piece of the line. */
+  .playhead {
+    display: none;
+  }
+  :is(.trace, .trace-jobs)::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: calc(var(--at) * 100%);
+    width: 2px;
+    height: 2.3rem;
+    margin-left: -1px;
+    border-radius: 2px;
+    background: #fff;
+    pointer-events: none;
+  }
+  .trace-jobs::after {
+    height: 100%;
+  }
+  .scene.dig-scene {
+    height: 21rem;
+  }
+}
+/* The middle is the published figure and the ends are as far off as the test allows. */
+.lies {
+  position: relative;
+  display: block;
+  height: 4px;
+  margin-top: 0.5rem;
+  border-radius: 9px;
+  background: linear-gradient(90deg, transparent calc(50% - 1px), var(--soft) 0 calc(50% + 1px), transparent 0) rgb(255 244 214 / 0.12);
+}
+.lies.range {
+  background: color-mix(in srgb, var(--c) 34%, transparent);
+}
+.lies::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: var(--at);
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--c);
+  translate: -50% -50%;
+}
+.lies.most {
+  background: linear-gradient(90deg, var(--c) var(--at), transparent 0) rgb(255 244 214 / 0.12);
+}
+.lies.most::after {
+  display: none;
+}
+.against-key {
+  margin-top: 1.2rem;
+}
+.against-key span::before {
+  display: none;
+}
+.against-key b {
+  color: var(--text);
+}
+.weaver-row {
+  display: grid;
+  gap: 1.5rem clamp(1.5rem, 4vw, 4rem);
+  align-items: center;
+  margin-block: clamp(2.6rem, 5vw, 4.5rem);
+}
+.weaver-row > div {
+  display: grid;
+  gap: 1rem;
+  max-width: 34rem;
+  color: var(--soft);
+}
+.weaver-n b {
+  display: block;
+  font-size: clamp(2.2rem, 4.4vw, 3.4rem);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  color: #fff;
+}
+.weaver {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-2);
+  border-radius: 1.1rem;
+  background: var(--panel);
+}
+.weaver text {
+  font: 500 11px var(--mono);
+  fill: var(--muted);
+}
+.made-h {
+  margin-bottom: 1rem;
+}
+.made {
+  border: 1px solid var(--line-2);
+  border-radius: 1rem;
+  background: var(--panel);
+}
+.made + .made {
+  margin-top: 0.6rem;
+}
+.made summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 3.4rem;
+  padding: 0.7rem 1.1rem;
+  list-style: none;
+  cursor: pointer;
+}
+.made summary::-webkit-details-marker {
+  display: none;
+}
+.made summary b {
+  color: #fff;
+}
+.made summary b::before {
+  content: "";
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.7rem;
+  border-radius: 2px;
+  background: var(--c);
+}
+.made summary span {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.made summary:hover {
+  background: rgb(255 244 214 / 0.03);
+}
+.made-list {
+  max-height: 26rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1.1rem 0.8rem;
+  scrollbar-width: thin;
+}
+.made th {
+  position: sticky;
+  top: 0;
+  padding: 0.5rem 1rem 0.5rem 0;
+  background: var(--panel);
+  font: 600 0.72rem/1.4 var(--sans);
+  text-align: left;
+  color: var(--faint);
+}
+.made td {
+  padding: 0.5rem 1rem 0.5rem 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.9rem;
+  vertical-align: top;
+  color: var(--soft);
+}
+.made td:first-child {
+  width: 11rem;
+  font: 600 0.86rem/1.6 var(--mono);
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.papers {
+  margin-top: 0.6rem;
+}
+.papers ol {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.2rem 1.4rem 1.2rem 2.6rem;
+  color: var(--soft);
+}
+.papers li span {
+  color: var(--muted);
+}
+.scope {
+  display: grid;
+  gap: 0.2rem 1.6rem;
+  margin: 1.8rem 0;
+}
+.scope dt {
+  font-weight: 700;
+  color: #fff;
+}
+.scope dd {
+  max-width: 54rem;
+  margin: 0 0 0.8rem;
+  color: var(--soft);
+}
+@media (min-width: 720px) {
+  .scope {
+    grid-template-columns: 7rem 1fr;
+  }
+}
+@media (min-width: 960px) {
+  .weaver-row {
+    grid-template-columns: 1fr 1.15fr;
+  }
+}
+@media (max-width: 559px) {
+  .against {
+    padding-inline: 1rem;
+  }
+  .against td {
+    font-size: 0.8rem;
+  }
+  .made td:first-child {
+    width: 7.5rem;
+  }
+}
+@media (max-width: 359px) {
+  .against tbody :is(th, td) {
+    padding-right: 0.5rem;
+  }
+  .against td {
+    white-space: normal;
   }
 }

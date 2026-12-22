@@ -3,7 +3,9 @@
  * compiled from engine/motion. Each scene lays out the same plates and machines the page draws.
  */
 import init, { gear, mesh, Survey, Truck, Works } from "../../engine/dist/motion";
-import { CHUTES, DECK, DECKS, FEED, FEEDER, HOPPER, JAW, LEAN, leant, LIP, MAIN, PAN, PRODUCTS, SCREEN, TAIL, type Belt, type P3, type Slide } from "../figures/_plan";
+import { BODY, CHUTES, DECK, DECKS, FEED, FEEDER, HOPPER, HOUSING, JAW, LEAN, leant, LIP, MAIN, PAN, PRODUCTS, SCREEN, TAIL, type Belt, type P3, type Slide } from "../figures/_plan";
+import { ROCK_FACTS } from "../measured";
+import { Fine, LEAST } from "../figures/_fine";
 import type { Family } from "../figures/_stone";
 
 export type Frame = Record<string, Float32Array> & { time: Float32Array };
@@ -66,7 +68,7 @@ function lay(works: Works, b: Belt) {
   for (const [x, way] of [[long, 1], [0, 1]] as const) works.wall(0, 1, f64(b.pulley, b.flat + b.wing), place(at(x, 0.02 - b.pulley, 0), turn, 0.72, [0, 0, 0], (-way * b.speed) / b.pulley), false);
 }
 const shaker = (works: Works, m: typeof FEEDER | typeof SCREEN) =>
-  works.shaker(f64(m.rest, m.mass, m.gyration, m.half, m.spring.wire, m.spring.mean, m.spring.turns, m.shafts[0], m.shafts[1], m.weight.mass, m.weight.at, m.stroke, m.power, m.rpm));
+  works.shaker(f64(m.rest, m.mass, m.gyration, m.half, m.spring.wire, m.spring.mean, m.spring.turns, m.shafts[0], m.shafts[1], m.weight.mass, m.weight.at, m.stroke, m.power, m.rpm, "gears" in m ? 0 : 1));
 
 /** Fine steps for the squeeze in the jaw, coarser ones for stones that only slide and fall. */
 const [FINE, COARSE, HAND] = [0.00025, 0.001, 0.004];
@@ -77,12 +79,14 @@ const GATE = JAW.shaft[1] - 1.72;
 /** Hopper, feeder and jaw crusher, in a world of their own. */
 export function mill(f: Family) {
   const front = new Works(FINE);
+  // Crushing takes work from the shaft, as the same tests measured it.
+  front.toil(ROCK_FACTS.work.value, ROCK_FACTS.edge.value, ROCK_FACTS.easier.value);
   const turns = teach(front, f, 12);
   const pan = shaker(front, FEEDER);
   slab(front, PAN, pan, 0.55);
   for (const z of [-1, 1]) slab(front, { at: [PAN.at[0], PAN.at[1] + 0.42, z * (PAN.half[2] + 0.02)], half: [PAN.half[0], 0.42, 0.02], tilt: PAN.tilt }, pan, 0.3);
   slab(front, { at: [-PAN.half[0] - 0.02, 0.5, 0], half: [0.02, 0.5, PAN.half[2]], tilt: 0 }, pan, 0.3);
-  for (const h of HOPPER) slab(front, h, 0, 0.35);
+  for (const h of [...BODY, ...HOPPER]) slab(front, h, 0, 0.35);
 
   const jaw = front.crusher(f64(JAW.shaft, JAW.throw, JAW.foot, JAW.seat, JAW.pitman, JAW.flywheels, JAW.gyration, JAW.power, JAW.rpm));
   const face = ([top, foot]: readonly (readonly [number, number])[], into: 1 | -1, shift: P3, frame: number) => {
@@ -91,7 +95,7 @@ export function mill(f: Family) {
     const n = [(-dy / long) * into, (dx / long) * into] as const;
     // Solid behind the face, so that a crumb squeezed into it always comes out in front.
     const T = 0.3;
-    slab(front, { at: [(top![0] + foot![0]) / 2 - n[0] * T + shift[0], (top![1] + foot![1]) / 2 - n[1] * T + shift[1], 0], half: [long / 2, T, JAW.half], tilt: Math.atan2(dy, dx) }, frame, 0.42, true);
+    slab(front, { at: [(top![0] + foot![0]) / 2 - n[0] * T + shift[0], (top![1] + foot![1]) / 2 - n[1] * T + shift[1], 0], half: [long / 2, T, JAW.half], tilt: Math.atan2(dy, dx) }, frame, ROCK_FACTS.grip.value, true);
   };
   face(JAW.fixed, 1, JAW.shaft, 0);
   face(JAW.moving, -1, [-JAW.throw, 0, 0], jaw);
@@ -100,7 +104,7 @@ export function mill(f: Family) {
   // The hood over the pitman and the apron behind the fixed jaw.
   slab(front, { at: [sx - 0.36, sy + 0.95, 0], half: [0.02, 0.62, JAW.half], tilt: 0 }, 0, 0.35);
   slab(front, { at: [sx - 1.45, sy + 0.36, 0], half: [0.16, 0.02, JAW.half], tilt: -0.12 }, 0, 0.35);
-  const feed = front.pour(0, f64(FEED.area[0], FEED.area[1], [0.6, -1.5, 0]), FEED.small, FEED.large, f.levels[0]![0], f.levels[0]![1]);
+  const feed = front.pour(0, f64(FEED.area[0], FEED.area[1], FEED.speed), FEED.small, FEED.large, 0, f.whole - 1);
 
   front.sink(f64(-1e6, -1e6, -1e6), f64(1e6, 0.12, 1e6));
   return { front, feed, turns, out: () => front.take(f64(-3, 0, -2), f64(3, GATE, 2)) };
@@ -117,6 +121,7 @@ export function sorter(f: Family) {
     back.wall(box, 2, f64(d.open, d.wire, DECK.long, DECK.wide, d.slot), on(0, d.y, 0, DECK.grip), false);
     for (const z of [-0.36, 0, 0.36]) back.wall(box, 0, f64(DECK.long, 0.025, 0.01), on(0, d.y - d.wire - 0.028, z, 0.5), false);
   }
+  back.wall(box, 1, f64(HOUSING.r, DECK.wide), on(HOUSING.at[0], HOUSING.at[1], 0, ROCK_FACTS.grip.value), false);
   for (const z of [-1, 1]) back.wall(box, 0, f64(DECK.long + 0.1, 1.05, 0.02), on(0, 0.05, z * (DECK.wide + 0.02), 0.35), false);
   back.wall(box, 0, f64(0.02, (TAIL.lip - TAIL.foot) / 2, DECK.wide), on(TAIL.x, (TAIL.lip + TAIL.foot) / 2, 0, 0.35), false);
   back.wall(box, 0, f64((LIP.x[1] - LIP.x[0]) / 2, 0.012, DECK.wide - 0.02), on((LIP.x[0] + LIP.x[1]) / 2, LIP.y - 0.012, 0, 0.4), false);
@@ -129,69 +134,84 @@ export function sorter(f: Family) {
   back.sink(f64(-1e6, -1e6, -1e6), f64(1e6, 0.12, 1e6));
   return back;
 }
-export function plant(f: Family, settled?: Float32Array): Scene & { all(): Float32Array } {
+export function plant(f: Family, settled?: Float32Array): Scene & { all(): Float32Array; fine: Fine } {
   const { front, feed, turns, out } = mill(f);
   const back = sorter(f);
 
+  const fine = new Fine();
   /** What each belt had delivered by a time, in kilograms. */
   const scale: { time: number; mass: number[] }[] = [];
-  const hand = (list: Float64Array | Float32Array) => {
+  const hand = (list: number[] | Float64Array | Float32Array) => {
     for (let i = 0; i < list.length; i += 15) {
-      const s = list.subarray(i, i + 15);
+      const s = list.slice(i, i + 15);
       if (s[0]! < 0) {
-        scale.push({ time: s[1]!, mass: [...s.subarray(2, 6)] });
+        scale.push({ time: s[1]!, mass: [...s.slice(2, 6)] });
         continue;
       }
       const to = s[3]! < GATE || s[2]! > 1.4 ? back : front;
-      to.stone(s[0]!, s[1]!, new Float64Array(s.subarray(2)));
+      if (to === back && s[1]! < LEAST) {
+        fine.took(s[3]!, s[1]!);
+        continue;
+      }
+      to.stone(s[0]!, s[1]!, new Float64Array(s.slice(2)));
     }
   };
-  if (settled) hand(settled);
+  if (settled) {
+    const end = 1 + settled[0]! * 15;
+    fine.load(settled.subarray(end));
+    hand(settled.subarray(1, end));
+  }
   if (!scale.length) scale.push({ time: 0, mass: [0, 0, 0, 0] });
   let time = 0;
-  let before = [...back.weighed()];
   return {
+    fine,
     first: { turns, timing: gear(FEEDER.gears.teeth, FEEDER.gears.module, Math.PI / 9, 0), pinion: gear(18, 0.008, Math.PI / 9, 0), wheel: gear(72, 0.008, Math.PI / 9, 0), mesh: [...mesh(18, 72, 0.008, Math.PI / 9, 0.09, 0)] },
     run(seconds, input) {
       front.rate(feed, input.feed! * TPH);
       for (let t = 0; t < seconds - 1e-9; t += HAND) {
         front.run(Math.round(HAND / FINE));
+        for (let i = 0, b = front.breaks(); i < b.length; i += 5) fine.broke(b[i + 1]!, b[i + 3]!, f.fine[b[i + 4]!]!);
+        fine.run(HAND);
         hand(out());
         back.run(Math.round(HAND / COARSE));
         time += HAND;
       }
       const now = [...back.weighed()];
       // Belt scales read the last twenty seconds.
-      scale.push({ time, mass: [0, 2, 4, 6].map((i) => now[i]!) });
+      scale.push({ time, mass: [0, 1, 2, 3].map((i) => now[i * 2]! + fine.weighed[i]!) });
       while (scale.length > 2 && scale[0]!.time < time - 20) scale.shift();
       const [a, b] = [scale[0]!, scale.at(-1)!];
       const span = Math.max(b.time - a.time, 1e-6);
-      before = now;
       return {
         time: new Float32Array([time]),
         front: front.stones(),
         back: back.stones(),
         jaw: new Float32Array(front.jaw()),
         shakes: new Float32Array([...front.shakes(), ...back.shakes()]),
-        breaks: front.breaks(),
-        weighed: new Float32Array([...b.mass.map((m, i) => (m - a.mass[i]!) / span / TPH), before[8]!, span]),
+        fine: new Float32Array(fine.show().flatMap((l) => [...l])),
+        weighed: new Float32Array([...b.mass.map((m, i) => (m - a.mass[i]!) / span / TPH), now[8]!, span]),
       };
     },
-    /** Every stone in the line, fifteen numbers each, then what the belt scales read lately, to start a later run from. */
+    /**
+     * How many rows of fifteen numbers follow: every stone in the line, then what the belt scales read lately.
+     * After them, the fine rock. A later run starts from this.
+     */
     all() {
-      const every = new Float32Array([front, back].flatMap((w) => [...w.take(f64(-99, -99, -99), f64(99, 99, 99))]));
+      const every = [front, back].flatMap((w) => [...w.take(f64(-99, -99, -99), f64(99, 99, 99))]);
       hand(every);
       const end = scale.at(-1)!;
       // A reading has no shape. Its time and weights count back from now.
       const read = scale.flatMap((s) => [-1, s.time - end.time, ...s.mass.map((m, i) => m - end.mass[i]!), ...Array<number>(9).fill(0)]);
-      return new Float32Array([...every, ...read]);
+      return new Float32Array([(every.length + read.length) / 15, ...every, ...read, ...fine.save()]);
     },
   };
 }
 
 /** A truck that rolls up to a mark, brakes, and rocks on its springs. */
 export interface Ride {
-  axles: number[];
+  /** Ten numbers for each axle and the engine's list, as `_tractor.ts` makes them. */
+  axles: Float64Array;
+  engine: Float64Array;
   fifth: number;
   /** Mass, distance back, height and radius of gyration of the truck, then of its trailer. */
   bodies: number[];
@@ -199,9 +219,13 @@ export interface Ride {
   mark: number;
   speed: number;
 }
-const BRAKE = 2.7;
+/** How hard a driver brakes for a mark, m/s²: smartly, and with a loader waiting. */
+const [SMART, EASY] = [2.7, 1.1];
+/** A speed from which it can still stop there. */
+const inTime = (left: number, ease: number) => Math.sqrt(1.6 * ease * Math.max(0, left));
 export function ride(r: Ride): Scene {
-  const truck = new Truck(f64(r.axles), r.fifth, f64(r.bodies));
+  const truck = new Truck(r.axles, r.fifth, f64(r.bodies), r.engine);
+  truck.roll(Math.min(r.speed, inTime(r.mark, SMART)));
   let time = 0;
   return {
     first: {},
@@ -211,9 +235,7 @@ export function ride(r: Ride): Scene {
       const [axles, bodies] = [list("axle"), list("body")];
       if (axles.length) truck.axles(f64(axles));
       if (bodies.length) truck.carry(f64(bodies));
-      // The driver brakes so as to stop on the mark.
-      const left = r.mark - truck.state()[0]!;
-      truck.run(seconds, left < 0.004 ? 0 : Math.min(r.speed, Math.sqrt(2 * BRAKE * left)));
+      truck.run(seconds, r.speed, r.mark - truck.state()[0]!, SMART);
       time += seconds;
       return { time: new Float32Array([time]), ride: new Float32Array(truck.state()) };
     },
@@ -222,7 +244,8 @@ export function ride(r: Ride): Scene {
 
 /** Trucks that come in light, stop to be loaded, and leave heavy, one behind another. */
 export interface Trip {
-  axles: number[];
+  axles: Float64Array;
+  engine: Float64Array;
   fifth: number;
   light: number[];
   heavy: number[];
@@ -233,10 +256,13 @@ export interface Trip {
   /** Where it is when the scene opens, m. */
   start: number;
 }
-const PULL = 0.75;
 export function traffic(trips: Trip[]): Scene {
-  const open = (t: Trip) => new Truck(f64(t.axles), t.fifth, f64(t.stop === undefined ? t.heavy : t.light));
-  const all = trips.map((t) => ({ t, truck: open(t), from: t.start, speed: 0, full: t.stop === undefined ? 1 : 0 }));
+  const open = (t: Trip, from: number) => {
+    const truck = new Truck(t.axles, t.fifth, f64(t.stop === undefined ? t.heavy : t.light), t.engine);
+    truck.roll(t.stop === undefined ? t.speed : Math.min(t.speed, inTime(t.stop - from, EASY)));
+    return truck;
+  };
+  const all = trips.map((t) => ({ t, truck: open(t, t.start), from: t.start, full: t.stop === undefined ? 1 : 0 }));
   let time = 0;
   return {
     first: {},
@@ -252,17 +278,14 @@ export function traffic(trips: Trip[]): Scene {
         let at = c.from + c.truck.state()[0]!;
         if (at > t.out) {
           c.truck.free();
-          c.truck = open(t);
-          [c.from, c.speed, c.full, at] = [0, 0, t.stop === undefined ? 1 : 0, 0];
+          c.truck = open(t, 0);
+          [c.from, c.full, at] = [0, t.stop === undefined ? 1 : 0, 0];
         }
         if (Math.abs(full - c.full) > 1e-3 && at > 1) {
           c.full = full;
           c.truck.carry(f64(t.light.map((v, k) => v + (t.heavy[k]! - v) * full)));
         }
-        const left = t.stop === undefined || go ? Infinity : t.stop - at;
-        const most = left < 0.004 ? 0 : Math.min(t.speed, Math.sqrt(2 * 1.1 * Math.max(0, left)));
-        c.speed = Math.min(c.speed + PULL * seconds, most);
-        c.truck.run(seconds, c.speed);
+        c.truck.run(seconds, t.speed, t.stop === undefined || go ? Infinity : t.stop - at, EASY);
         const s = new Float32Array(c.truck.state());
         s[0] = s[0]! + c.from;
         out[`truck${i}`] = s;
@@ -283,12 +306,11 @@ export interface Blast {
   /** Height of the bench, and the walls the shot leaves: left, right and back. */
   high: number;
   walls: [number, number, number];
-  /** Pounds in each hole, and the second each goes off. */
+  /** Pounds in each hole, joules that throw rock for each kilogram of it, and the second each hole goes off. */
   charge: number;
+  heave: number;
   fired: number[];
 }
-/** ANFO gives about 3.8 MJ/kg, and of the order of an eighth of it goes into throwing the rock. */
-const HEAVE = 3.8e6 * 0.12;
 export function blast(b: Blast): Scene {
   const works = new Works(COARSE);
   const turns = teach(works, { ...b.family, pieces: [] }, 10);
@@ -298,7 +320,7 @@ export function blast(b: Blast): Scene {
   works.wall(0, 0, f64((right - left) / 2, b.high / 2, 1), place([mid, b.high / 2, back - 1], STILL, 0.6), false);
   for (const x of [left - 1, right + 1]) works.wall(0, 0, f64(1, b.high / 2, -back / 2 - 0.4), place([x, b.high / 2, back / 2 - 0.4], STILL, 0.6), false);
   const heavy = b.holes.map((_, i) => b.size.reduce((sum, s, k) => sum + (b.hole[k] === i ? 2650 * s ** 3 : 0), 0));
-  const speed = heavy.map((m) => Math.sqrt((2 * HEAVE * b.charge * 0.4536) / m));
+  const speed = heavy.map((m) => Math.sqrt((2 * b.heave * b.charge * 0.4536) / m));
   // A piece starts once the shock has gone out to the face and come back and the gas has got behind it.
   const lots = (k: number) => ((Math.sin(k * 127.1 + 311.7) * 43758.5453) % 1 + 1) % 1;
   const waiting = b.at
@@ -338,13 +360,15 @@ export function blast(b: Blast): Scene {
 
 /** A survey drone, the places it flies to in turn, its cruising speed and the wind, in metres and m/s. */
 export interface Flight {
+  /** What it is made of, as SPEC() in _craft.ts lists it. */
+  craft: Float64Array;
   start: P3;
   way: P3[];
   cruise: number;
   wind: P3;
 }
 export function survey(f: Flight): Scene {
-  const craft = new Survey(...f.start);
+  const craft = new Survey(f.craft, ...f.start);
   let time = 0;
   let next = 0;
   return {
@@ -354,9 +378,8 @@ export function survey(f: Flight): Scene {
       const [x, y, z] = craft.state() as unknown as P3;
       const to = f.way[next]!;
       if (Math.hypot(to[0] - x, to[1] - y, to[2] - z) < 2.2) next = (next + 1) % f.way.length;
-      // The wind comes and goes over a few seconds, as it does at that height.
-      const gust = 1 + 0.35 * Math.sin(time * 0.7) + 0.25 * Math.sin(time * 1.9 + 2);
-      craft.run(seconds, f64(f.way[next]!), f.cruise, f64(f.wind.map((w) => w * gust)));
+      // The mean wind: the program makes the gusts.
+      craft.run(seconds, f64(f.way[next]!), f.cruise, f64(f.wind));
       time += seconds;
       return { time: new Float32Array([time]), drone: new Float32Array(craft.state()), leg: new Float32Array([next]) };
     },

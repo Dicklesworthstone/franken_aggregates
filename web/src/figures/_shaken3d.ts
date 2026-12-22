@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { type Bakery, clad } from "./_matter";
 import { bar, Kit, plate, slab } from "./_parts";
-import { KEPT, lean, type Shake } from "./_shake";
+import { type Felt, HOLES, KEPT, type Shake } from "./_shake";
 
 export const DRAWN = 10000;
 /** Metres of drawn movement past which more of it is held back. */
@@ -53,20 +53,16 @@ export class Quaking {
   private readonly spots: THREE.Vector3[];
   private readonly uniforms;
   private readonly done = new WeakSet<THREE.Material>();
-  constructor(
-    private readonly shake: Shake,
-    private readonly holes: readonly (readonly [number, number])[],
-  ) {
+  constructor(private readonly shake: Shake) {
     this.data = new Uint16Array(KEPT.places * KEPT.moments * 4);
     this.answer = new THREE.DataTexture(this.data, KEPT.moments, KEPT.places, THREE.RGBAFormat, THREE.HalfFloatType);
     this.answer.minFilter = this.answer.magFilter = THREE.LinearFilter;
-    this.spots = holes.map(([x, z]) => new THREE.Vector3(x, z, -1));
+    this.spots = HOLES.map(([x, z]) => new THREE.Vector3(x, z, -1));
     // Movement is stored in millimetres and speed in in/s, which half floats hold well.
     this.uniforms = { shAnswer: { value: this.answer }, shHoles: { value: this.spots }, shDrawn: { value: DRAWN / 1000 } };
   }
-  /** Pounds in each hole. */
-  charge(pounds: number) {
-    this.shake.charge(pounds);
+  /** Takes up the waves of the charge that `shake` holds now. */
+  load() {
     const { speed, moved } = this.shake;
     const half = THREE.DataUtils.toHalfFloat;
     for (let i = 0; i < KEPT.places * KEPT.moments; i++) {
@@ -91,7 +87,7 @@ export class Quaking {
     m.onBeforeCompile = (shader, renderer) => {
       before(shader, renderer);
       Object.assign(shader.uniforms, this.uniforms);
-      const numbers = `#define SHOTS ${this.holes.length}\n#define TICK ${KEPT.tick}\n#define EVERY ${KEPT.every.toFixed(3)}\n#define MOMENTS ${KEPT.moments}.\n#define PLACES ${KEPT.places}.\n`;
+      const numbers = `#define SHOTS ${HOLES.length}\n#define TICK ${KEPT.tick}\n#define EVERY ${KEPT.every.toFixed(3)}\n#define MOMENTS ${KEPT.moments}.\n#define PLACES ${KEPT.places}.\n`;
       shader.vertexShader = numbers + shader.vertexShader
         .replace("#include <common>", `#include <common>\n${HEAD}`)
         .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
@@ -121,22 +117,6 @@ export class Quaking {
 }
 
 /* ---------- The house ---------- */
-/** What a seismograph beside the house would write, and how far the frame leans, a reading a millisecond. */
-export interface Felt {
-  /** Along x, up and along z, m/s; the same as movement, m; and the lean along x and z, m. */
-  speed: readonly Float32Array[];
-  moved: readonly Float32Array[];
-  leans: readonly Float32Array[];
-}
-export function felt(shake: Shake, x: number, z: number, holes: readonly (readonly [number, number])[], fired: readonly number[], ms = 900): Felt {
-  const speed = shake.at(x, z, holes, fired, ms);
-  const moved = speed.map((of) => {
-    let far = 0;
-    return of.map((v) => (far += v / 1000));
-  });
-  return { speed, moved, leans: [lean(speed[0]), lean(speed[2])] };
-}
-
 type Finish = "wall" | "trim" | "roof" | "brick" | "pane" | "stone";
 const [SILL, WALL] = [0.45, 3.1];
 /** A frame house: lap siding, a gabled roof, a chimney and a porch. About 12 m by 8 m. */

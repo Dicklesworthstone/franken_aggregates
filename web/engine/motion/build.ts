@@ -26,7 +26,7 @@ const SOURCES: Record<string, [commit: string, ...paths: string[]]> = {
 };
 /** Parts of asupersync that nothing reads when it is built as a library. */
 const UNREAD = ["fuzz", "artifacts", "docs", "refactor", "formal", "packages", "skills", ".claude", "tests/conformance", "tests/fixtures", "tests/artifacts", "tests/snapshots"];
-const CRATES = ["fs-mbd", "fs-machine", "fs-contact", "fs-query", "fs-tribo", "fs-ga", "fs-math"];
+const CRATES = ["fs-mbd", "fs-machine", "fs-contact", "fs-query", "fs-tribo", "fs-ga", "fs-math", "fs-time"];
 const MANIFEST = `[package]
 name = "motion"
 version = "0.0.0"
@@ -130,15 +130,17 @@ async function install(pkg: string) {
 /** Runs the crushing line from empty until its belts carry a steady load, and keeps every stone in it. */
 async function settle() {
   const { init, plant } = await import("../../src/client/motion-worker");
+  const { SPLIT } = await import("../../src/figures/_fine");
   const { FULL, KIN } = await import("../../src/figures/_plan");
   const { family } = await import("../../src/figures/_stone");
   await init({ module_or_path: readFileSync(join(dist, "motion_bg.wasm")) });
-  const line = plant(family(KIN[0], KIN[1], KIN[2]));
+  const line = plant(family(KIN.seed, KIN.whole, SPLIT));
   const from = performance.now();
   for (let t = 0; t < FULL.seconds; t++) line.run(1, { feed: FULL.feed });
   const all = line.all();
   writeFileSync(join(dist, "plant.bin"), new Uint8Array(all.buffer, all.byteOffset, all.byteLength));
-  const stones = Array.from({ length: all.length / 15 }, (_, i) => all[i * 15]!).filter((shape) => shape >= 0).length;
+  // How many rows follow, then fifteen numbers for each; a row without a shape is a reading of the belt scales.
+  const stones = Array.from({ length: all[0]! }, (_, i) => all[1 + i * 15]!).filter((shape) => shape >= 0).length;
   console.log(`plant.bin: ${stones} stones after ${FULL.seconds} s, worked out in ${((performance.now() - from) / 1000).toFixed(0)} s`);
 }
 

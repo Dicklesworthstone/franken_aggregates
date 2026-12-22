@@ -61,6 +61,10 @@ export function orbit(canvas: HTMLCanvasElement, s: Studio, first: Look, limits 
       }
       s.frame.poke();
     },
+    /** Keeps to a place that moves, and leaves the turn a drag gave it. */
+    follow(look: Look) {
+      goal = look;
+    },
     /** `reach` stretches the distance, for a narrow screen. */
     pose(dt: number, reach = 1) {
       const k = reduced ? 1 : 1 - Math.exp(-dt * 3.2);

@@ -1138,6 +1138,7 @@ dependencies = [
  "fs-math",
  "fs-mbd",
  "fs-query",
+ "fs-time",
  "fs-tribo",
  "getrandom 0.4.3",
  "wasm-bindgen",

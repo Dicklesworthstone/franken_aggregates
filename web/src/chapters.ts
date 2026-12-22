@@ -4,10 +4,13 @@ import { refusalCard, sourceCard } from "./client/cards";
 import { CHEATS } from "./client/cheats";
 import { shellText, stepList, STEPS, tankList } from "./client/durable";
 import { blendRequest, deskRequest, evidenceRequest, MARGIN, MIX, mixRequest, OPEN, pileRequest, PRODUCTS, SETTINGS } from "./client/open";
-import { about, cited, commands, KIND, lanes, LICENCE, RETRY, refusals, sources, statement, tier, TOPICS } from "./facts";
+import { reading } from "./figures/_seis";
+import { felt, line, Shake, sound } from "./figures/_shake";
+import { HOUSE_FACTS } from "./measured";
+import { about, commands, KIND, lanes, LICENCE, RETRY, refusals, sources, statement, tier, TOPICS } from "./facts";
 import { crateUrl, escape, registry, repo } from "./layout";
 import { bars, figure, grouped, icon, key, range, read, section, seg, toggle, usd, verdict, type Chapter } from "./parts";
-import { heat, perTonne, STATES } from "./states";
+import { perTonne } from "./states";
 
 const pct = (v: string | number, digits = 0) => `${(Number(v) * 100).toFixed(digits)}%`;
 const O = OPEN;
@@ -16,6 +19,9 @@ const model = (file: string) => `${repo}/blob/main/crates/fquarry-verify/src/kno
 /* ---------- 01 Blast ---------- */
 const shot = await answer("shot", { ...O.shot });
 const late = await answer("shot", { ...O.shot, scatter: 1 });
+const ground = new Shake(await Bun.file(new URL("../engine/dist/ground.bin", import.meta.url)).arrayBuffer());
+ground.charge(O.shot.charge);
+const shaken = reading(felt(ground, O.shot.distance, O.shot.times));
 const reachable = await Promise.all([300, 400, 500, 700, 1000].map(async (distance) => ({ distance, limit: Number((await answer("shot", { ...O.shot, distance })).limit) })));
 const blast: Chapter = {
   id: "blast",
@@ -51,9 +57,10 @@ const blast: Chapter = {
       from: ["fquarry-verify"],
       live: true,
       className: "stage-fig",
-      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass br" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><p class="scene-note" aria-hidden="true">Charges are shown through the rock.</p></div>
+      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass br" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><div class="lens" data-lens aria-hidden="true"><span>The house, its movement drawn 10,000 times larger</span><span>Moves 10,000× larger</span></div><p class="scene-note quake-key" aria-hidden="true">Ground speed<i></i><span><b>0.02</b><b>0.14</b><b>1 in/s</b></span></p></div>
 <div class="shot-view"><canvas role="img" aria-label="Pounds of explosive that could fire in the 8 milliseconds around each moment, against the limit."></canvas></div>
-<div class="panel row"><div class="controls three">${range("scatter", "Detonator scatter", 0, 3, 0.1, O.shot.scatter, `±${O.shot.scatter} ms`)}${range("charge", "Explosive per hole", 20, 120, 5, O.shot.charge, `${O.shot.charge} lb`)}${range("distance", "Nearest house", 300, 1000, 10, O.shot.distance, `${O.shot.distance} ft`)}</div>${verdict("yes", "Within the limit", `The worst window uses ${pct(shot.share)} of what’s allowed.`)}</div>`,
+<div class="seis-view"><canvas role="img" aria-label="The strip a seismograph beside the house would write as the shot goes off: ground speed toward the shot, ground speed up and down, and the lean of the house’s walls."></canvas></div>
+<div class="panel row"><div class="controls three">${range("scatter", "Detonator scatter", 0, 3, 0.1, O.shot.scatter, `±${O.shot.scatter} ms`)}${range("charge", "Explosive per hole", 20, 120, 5, O.shot.charge, `${O.shot.charge} lb`)}${range("distance", "Nearest house", 300, 1000, 10, O.shot.distance, `${O.shot.distance} ft`)}</div>${verdict("yes", "Within the limit", `The worst window uses ${pct(shot.share)} of what’s allowed.`)}<div class="reads three">${read("peak", "Ground at the house", `${shaken.most.toFixed(2)} in/s`, `the Bureau of Mines line gives ${line(O.shot.distance, O.shot.charge).toFixed(2)}`, "good")}${read("walls", "Its walls stretch", `${shaken.strain.toFixed(1)} millionths`, `wallboard cracks at ${HOUSE_FACTS.cracks.value}`)}${read("heard", "Sound at the house", `${sound(O.shot.distance, O.shot.charge).toFixed(0)} dB`, "the federal limit is 133")}</div></div>`,
       how: {
         rules: [
           ["Allowed charge", "W = (D ÷ 50)² out to 300 ft, then (D ÷ 55)² out to 5,000 ft"],
@@ -62,7 +69,7 @@ const blast: Chapter = {
         ],
         text: "The limit is the federal scaled-distance formula for surface coal mines, 30 CFR 816.67. The holes fire at 0, 10, 35, 45, 70, 80, 105 and 115 ms.",
       },
-      motion: "The bench is cut into hundreds of pieces that fit together. An eighth of the energy in each hole goes into throwing the rock around it, and FrankenSim’s rigid-body solver follows every piece until it lies still.",
+      motion: "FrankenSim carries the waves of one hole through six feet of soil on limestone, and the page adds them up for all eight, each at the moment it fires. The ground is that of Weaver Quarry in Iowa, where the U.S. Bureau of Mines set gages behind its shots. The house sways like the frame houses measured in a 2003 federal study. The rock is cut into hundreds of parcels that fit together. Of the energy in each hole, 12% goes into throwing them, the middle of what was measured on ten quarry blasts, and FrankenSim follows every one until it lies still. Each is drawn as the stones it breaks into, about a foot and a half across. A real pile has far more fine rock in it. The waves leave out the open face and any sideways motion.",
     }),
   }),
 };
@@ -136,7 +143,7 @@ const plant: Chapter = {
         from: ["fquarry-verify"],
         live: true,
         body: `<div class="plant-view"><div class="scene" data-scene><canvas role="img" aria-label="A crushing line at work: a feeder drops rock into a jaw crusher, a belt carries it to a three-deck screen, and four belts take the products away. Drag to turn it."></canvas><div class="pin" data-pin="crusher">Crusher <span>230 t/h idle</span></div><div class="pin" data-pin="screen">Screen <span>running full</span></div><div class="glass br"><small>Weighed on the belts</small><b data-weighed>520 tons/h</b><span>shown 4 times slower</span></div></div>
-${seg("look", "Where to look", [["line", "Whole line"], ["jaw", "Crusher"], ["screen", "Screen"], ["gears", "Gears"], ["belts", "Belts"]], "line")}</div>
+${seg("look", "Where to look", [["line", "Whole line"], ["truck", "Truck"], ["jaw", "Crusher"], ["screen", "Screen"], ["gears", "Gears"], ["belts", "Belts"]], "line")}</div>
 <div class="panel"><div class="controls">${range("crusher", "Crusher", 600, 900, 10, O.bottleneck.new, `${O.bottleneck.new} tons/h`)}${range("screen", "Screen", 520, 900, 10, O.bottleneck.screen, `${O.bottleneck.screen} tons/h`)}</div>
 <div class="reads">${read("naive", "The crusher alone promises", `+${grouped(neck.naive)}`, "tons a year, over 1,800 hours")}${read("gain", "The line delivers", `+${grouped(neck.gain)}`, `tons a year, or ${neck.gain_tph} an hour`, "good")}</div></div>`,
         caption: "In the project’s worked case, a $2.0 million crusher and a $0.4 million screening change both take this line to 520 tons an hour.",
@@ -144,7 +151,7 @@ ${seg("look", "Where to look", [["line", "Whole line"], ["jaw", "Crusher"], ["sc
           rules: [["Added tons", "(min(crusher, screen) − 500) × 1,800 hours"], ["Promised tons", "(new crusher − 600) × 1,800 hours"]],
           text: "The old crusher ran at 600 tons an hour, already faster than the line. The plant model carries this limit into every season it plans.",
         },
-        motion: "Every stone in the picture has its own shape and weight. FrankenSim drives the crusher through its eccentric and toggle, shakes the screen with two geared shafts, and moves every stone. A stone splits when the jaws squeeze it past what granite of its size can bear, and drops through a screen deck only where it fits.",
+        motion: "Every stone in the picture has its own shape and weight. FrankenSim drives the crusher through its eccentric and toggle, shakes the feeder with two geared shafts and the screen with one unbalanced shaft, and moves every stone. A stone splits when the jaws squeeze it past what granite of its size can bear, and drops through a screen deck only where it fits.",
       }),
     }) +
     section({
@@ -223,7 +230,7 @@ const yard: Chapter = {
           ],
           text: "Tickets are weighed wet, so the moisture test’s error enters the tons shipped. The truck scale here is good to 0.1%.",
         },
-        motion: "The survey drone flies on the thrust of its four rotors. FrankenSim works out how it leans, drifts in the wind and turns onto each new line.",
+        motion: "The drone is a DJI Phantom 4 RTK, built to its manual. Its rotors were fitted to NASA’s wind tunnel readings of the Phantom 3, and FrankenSim flies it: how it leans, rides the gusts and turns onto each new line. The camera’s field of view comes from the manual too. A point joins the survey once three pictures have seen it.",
       }),
     }) +
     section({

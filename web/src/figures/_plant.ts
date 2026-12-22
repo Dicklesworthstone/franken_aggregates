@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { clad, type Bakery } from "./_matter";
 import { bar, beam, bolt, bolts, coil, flywheel, gear, grating, hub, join, Kit, motor, pillow, plate, rail, ring, roll, sheave, slab, turned, vbelts, type G } from "./_parts";
-import { CHUTES, DECK, DECKS, FEEDER, HOPPER, JAW, LEAN, LIP, MAIN, PAN, PRODUCTS, SCREEN, TAIL, type Belt, type Slide } from "./_plan";
+import { CHUTES, DECK, DECKS, FEEDER, HOP, HOPPER, HOUSING, JAW, LEAN, LIP, MAIN, PAN, PRODUCTS, SCREEN, TAIL, type Belt, type Slide } from "./_plan";
 
 export type Finish = "body" | "yellow" | "steel" | "bright" | "worn" | "cut" | "rubber" | "galv" | "concrete" | "dark" | "wheel";
 export type Finishes = Record<Finish, THREE.Material>;
@@ -254,8 +254,9 @@ function crusher(f: Finishes) {
 
 /* ---------- Shaken machines ---------- */
 type Shaken = typeof FEEDER | typeof SCREEN;
+type Geared = typeof FEEDER;
 /** Two unbalanced shafts with their timing gears, as they sit in the box. `z` is the gears' plane. */
-function exciter(f: Finishes, m: Shaken, outline: ArrayLike<number>, from: number, to: number, z: number) {
+function exciter(f: Finishes, m: Geared, outline: ArrayLike<number>, from: number, to: number, z: number) {
   const group = new THREE.Group();
   const { teeth, module, face } = m.gears;
   const root = module * (teeth / 2 - 1.25);
@@ -291,6 +292,36 @@ function exciter(f: Finishes, m: Shaken, outline: ArrayLike<number>, from: numbe
   };
 }
 /** Coil springs under the four corners, standing on seats that do not move. */
+/** One shaft across the box in its housing, with a weighted flywheel outside each side plate. It turns about its own middle. */
+function eccentric(f: Finishes, wide: number) {
+  const still = new Kit<Finish>();
+  const { r } = HOUSING;
+  still.add("body", bar(r, wide * 2 - 0.02, 0, 0, 0, 36));
+  for (const s of [-1, 1]) {
+    // Flanged bearing housings, bolted through the side plates.
+    still.add("body", bar(0.2, 0.05, 0, 0, s * (wide + 0.065), 40), bar(0.15, 0.09, 0, 0, s * (wide + 0.1), 40));
+    still.add("steel", ...bolts(0.018, ring(0.175, 8, 0, 0), s * (wide + 0.09), s));
+  }
+  const turn = new Kit<Finish>();
+  turn.add("bright", bar(0.045, wide * 2 + 0.62, 0, 0, 0, 28));
+  for (const s of [-1, 1]) {
+    const z = s * (wide + 0.215);
+    const rim = new THREE.Shape().absarc(0, 0, 0.27, 0, Math.PI * 2, false);
+    // Four lightening holes; the weight is bolted over the side that has none.
+    for (const a of [Math.PI * 0.62, Math.PI, Math.PI * 1.38]) rim.holes.push(new THREE.Path().absarc(Math.cos(a) * 0.165, Math.sin(a) * 0.165, 0.055, 0, Math.PI * 2, true));
+    turn.add("dark", (new THREE.ExtrudeGeometry(rim, { depth: 0.05, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 1, curveSegments: 40 }) as G).translate(0, 0, z - 0.025));
+    turn.add("steel", bar(0.075, 0.09, 0, 0, z, 28));
+    const lump = new THREE.Shape().absarc(0, 0, 0.255, -1.05, 1.05, false).absarc(0, 0, 0.095, 1.05, -1.05, true).closePath();
+    turn.add("yellow", (new THREE.ExtrudeGeometry(lump, { depth: 0.05, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 1, curveSegments: 28 }) as G).translate(0, 0, s > 0 ? z + 0.03 : z - 0.08));
+    turn.add("steel", ...bolts(0.02, [[0.19, -0.12], [0.215, 0], [0.19, 0.12]], z + s * 0.085, s));
+  }
+  const shaft = turn.build(f);
+  const group = new THREE.Group();
+  group.add(still.build(f), shaft);
+  group.position.set(SCREEN.shafts[0]![0], SCREEN.shafts[0]![1], 0);
+  return { group, pose(a: number) { shaft.rotation.z = a; } };
+}
+
 function mounts(f: Finishes, m: Shaken, wide: number, still: THREE.Group) {
   const { wire, mean, turns, height } = m.spring;
   const one = coil(wire, mean, turns, height);
@@ -358,10 +389,32 @@ function feeder(f: Finishes, o: Outlines) {
     for (const x of [-6.1, -5.3, -2.2]) frame.add("galv", beam([x, 0, z], [x, base - 0.26, z], 0.24)), frame.add("concrete", slab(0.6, 0.4, 0.6, x, 0.05, z, 0.03));
   }
   frame.add("galv", beam([-6.1, 0.3, -0.74], [-2.2, base - 0.4, -0.74], 0.12, "L"), beam([-6.1, base - 0.4, -0.74], [-2.2, 0.3, -0.74], 0.12, "L"));
-  // Hopper: the wall toward the reader is cut down.
-  for (const [i, h] of HOPPER.entries()) if (i < 2) frame.add("worn", slide(h)), frame.add("body", slide({ ...h, at: i ? [h.at[0], h.at[1], h.at[2] - 0.042] : [h.at[0] - 0.04, h.at[1] - 0.02, 0] }));
-  for (let x = -6.3; x <= -3.4; x += 0.58) frame.add("body", slab(0.06, 1.56, 0.1, x, HOPPER[1]!.at[1], -0.64));
-  for (const x of [-6.3, -3.5]) frame.add("galv", beam([x, base - 0.1, -0.76], [x, HOPPER[1]!.at[1] + 0.73, -0.76], 0.2));
+  // Hopper: worn plate inside ribbed plate. The wing toward the reader is see-through, with its frame left in place.
+  const wing = HOP.neck + HOP.top - HOP.bend;
+  const across = (y: number) => HOP.neck + Math.max(0, y - HOP.bend);
+  const back = HOPPER[0]!;
+  const lean = new THREE.Matrix4().makeRotationZ(back.tilt).setPosition(...back.at).multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+  // Along the plate from its top, past the bend in the wings, to its foot: as wide as they leave it.
+  const edge = [-back.half[0], (HOP.bend - back.at[1]) / Math.sin(back.tilt), back.half[0]].map((u) => [u, across(back.at[1] + u * Math.sin(back.tilt))] as const);
+  const outline = [...edge, ...edge.map(([u, w]) => [u, -w] as const).reverse()];
+  frame.add("worn", plate(outline, 0.02, 0.01).applyMatrix4(lean));
+  frame.add("body", plate(outline, 0.02, -0.012).applyMatrix4(lean));
+  const [far, front] = [HOPPER[3]!, HOPPER[5]!];
+  frame.add("worn", slide(HOPPER[1]!), slide(far));
+  frame.add("body", slide({ ...far, at: [far.at[0], far.at[1] - 0.028, far.at[2] - 0.028] }), slide({ ...HOPPER[1]!, at: [HOPPER[1]!.at[0], HOPPER[1]!.at[1], HOPPER[1]!.at[2] - 0.04] }));
+  const face: P2[] = [[-HOP.neck, HOP.bend], [-HOP.neck, HOP.gate], [HOP.neck, HOP.gate], [HOP.neck, HOP.bend], [wing, HOP.top], [-wing, HOP.top]];
+  frame.add("body", plate(face, 0.03, 0, [], 0.003).rotateY(-Math.PI / 2).translate(front.at[0] + 0.02, 0, 0));
+  for (const y of [HOP.gate + 0.06, 8.25]) frame.add("body", beam([HOP.to + 0.09, y, -across(y) + 0.1], [HOP.to + 0.09, y, across(y) - 0.1], 0.14));
+  for (let x = HOP.from + 0.3; x <= HOP.to; x += 0.61) frame.add("body", beam([x, HOP.bend - 0.02, -HOP.neck - 0.1], [x, HOP.top - 0.04, -wing - 0.06], 0.12));
+  for (const z of [-1, 1]) {
+    frame.add("body", beam([HOP.from, HOP.top, z * wing], [HOP.to + 0.08, HOP.top, z * wing], 0.14, "box"));
+    frame.add(z > 0 ? "cut" : "body", beam([HOP.from + 0.02, HOP.bend, z * HOP.neck], [HOP.from + 0.02, HOP.top, z * wing], 0.09, "box"), beam([HOP.to, HOP.bend, z * HOP.neck], [HOP.to, HOP.top, z * wing], 0.09, "box"));
+    // Legs beside the feeder's frame carry it, with a brace in each side.
+    for (const x of [HOP.from + 0.25, HOP.to - 0.2]) frame.add("galv", beam([x, 0, z * (wing - 0.3)], [x, HOP.top - 0.36, z * (wing - 0.3)], 0.2)), frame.add("concrete", slab(0.6, 0.4, 0.6, x, 0.05, z * (wing - 0.3), 0.03));
+    if (z < 0) frame.add("galv", beam([HOP.from + 0.25, 0.4, z * (wing - 0.3)], [HOP.to - 0.2, 5.6, z * (wing - 0.3)], 0.12, "L"));
+  }
+  const pane = new THREE.Mesh(slide(HOPPER[4]!), new THREE.MeshPhysicalMaterial({ color: "#a9cbd9", transparent: true, opacity: 0.16, roughness: 0.15, depthWrite: false, side: THREE.DoubleSide }));
+  still.add(pane);
   still.add(frame.build(f));
   group.add(still);
   return {
@@ -420,24 +473,28 @@ function screen(f: Finishes, o: Outlines) {
   // What lies along the decks, and what is level or stands square to the stroke.
   const kit = new Kit<Finish>();
   const level = new Kit<Finish>();
-  const [L, H, B] = [long + 0.12, 1.02, -0.98];
-  const outline: P2[] = [[-L, B + 0.12], [-L + 0.12, B], [L - 0.12, B], [L, B + 0.12], [L, 0.62], [L - 0.25, H - 0.2], [1.25, H], [0.95, 1.36], [0.28, 1.36], [-0.02, H], [-L + 0.25, H - 0.2], [-L, 0.62]];
+  const [L, H, B] = [long + 0.12, 1.1, -0.98];
+  const outline: P2[] = [[-L, B + 0.12], [-L + 0.12, B], [L - 0.12, B], [L, B + 0.12], [L, 0.8], [L - 0.3, H], [-L + 0.3, H], [-L, 0.8]];
   const zf = -wide - 0.03;
   kit.add("body", plate(outline, 0.02, zf));
   // Near plate: a rim is left, so the decks can be seen.
   const s = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
-  const window: P2[] = [[-L + 0.13, B + 0.2], [L - 0.13, B + 0.2], [L - 0.13, 0.52], [1.18, 0.66], [-0.05, 0.66], [-L + 0.13, 0.52]];
-  const inside = (d: number) => {
-    const c = window.reduce(([a, b], [x, y]) => [a + x / window.length, b + y / window.length], [0, 0]);
-    return window.map(([x, y]) => new THREE.Vector2(x + Math.sign(x - c[0]!) * d, y + Math.sign(y - c[1]!) * d));
+  // Two openings with a web between them, which carries the near bearing.
+  const windows: P2[][] = [-1, 1].map((k) => [[k * (L - 0.13), B + 0.2], [k * 0.34, B + 0.2], [k * 0.34, 0.66], [k * (L - 0.13), 0.66]] as P2[]);
+  const rim = (window: P2[], d: number) => {
+    const [xs, ys] = [window.map((p) => p[0]), window.map((p) => p[1])];
+    const [x0, x1, y0, y1] = [Math.min(...xs) - d, Math.max(...xs) + d, Math.min(...ys) - d, Math.max(...ys) + d];
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => new THREE.Vector2(x, y));
   };
-  s.holes.push(new THREE.Path(inside(0).reverse()));
+  for (const w of windows) s.holes.push(new THREE.Path(rim(w, 0).reverse()));
   kit.add("body", new THREE.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: false }).translate(0, 0, wide + 0.02) as G);
-  const edge = new THREE.Shape(inside(0.012));
-  edge.holes.push(new THREE.Path(inside(0).reverse()));
-  kit.add("cut", new THREE.ExtrudeGeometry(edge, { depth: 0.026, bevelEnabled: false }).translate(0, 0, wide + 0.017) as G);
+  for (const w of windows) {
+    const edge = new THREE.Shape(rim(w, 0.012));
+    edge.holes.push(new THREE.Path(rim(w, 0).reverse()));
+    kit.add("cut", new THREE.ExtrudeGeometry(edge, { depth: 0.026, bevelEnabled: false }).translate(0, 0, wide + 0.017) as G);
+  }
   // Stiffeners, huck bolts along the cross members, spring brackets.
-  for (const x of [-1.95, -1.1, -0.25, 1.5, 2.15]) kit.add("body", slab(0.07, 1.55, 0.05, x, -0.12, zf - 0.035));
+  for (const x of [-1.95, -1.1, -0.42, 0.42, 1.1, 1.95]) kit.add("body", slab(0.07, 1.55, 0.05, x, -0.12, zf - 0.035));
   for (const z of [-1, 1]) kit.add("body", slab(L * 2 - 0.3, 0.07, 0.05, 0, B + 0.09, z * (wide + 0.055)));
   for (const d of DECKS) {
     kit.add("worn", cloth(d, long, wide).translate(0, d.y, 0));
@@ -454,21 +511,13 @@ function screen(f: Finishes, o: Outlines) {
   kit.add("worn", slab(LIP.x[1] - LIP.x[0], 0.024, wide * 2 - 0.04, (LIP.x[0] + LIP.x[1]) / 2, LIP.y - 0.012, 0));
   for (const z of [-0.5, 0, 0.5]) kit.add("body", slab(0.1, 0.12, 0.02, TAIL.x - 0.07, LIP.y - 0.085, z));
   for (const x of [-SCREEN.half, SCREEN.half]) for (const z of [-0.95, 0.95]) level.add("body", slab(0.52, 0.03, 0.28, x, -SCREEN.drop + 0.015, z), slab(0.03, 0.44, 0.22, x - 0.17, -SCREEN.drop + 0.24, z - Math.sign(z) * 0.03), slab(0.03, 0.44, 0.22, x + 0.17, -SCREEN.drop + 0.24, z - Math.sign(z) * 0.03));
-  // Exciter beam between the side plates, and the gear case, open toward the reader.
-  const mid = [(SCREEN.shafts[0][0] + SCREEN.shafts[1][0]) / 2, (SCREEN.shafts[0][1] + SCREEN.shafts[1][1]) / 2] as const;
-  const at = (g: G) => g.rotateZ(SCREEN.stroke).translate(mid[0], mid[1], 0);
-  level.add("body", at(slab(0.03, 0.62, wide * 2, -0.21, 0, 0)), at(slab(0.44, 0.03, wide * 2, 0, -0.3, 0)));
-  for (const [x, y, w, h] of [[-0.2, 0, 0.02, 0.6], [0.2, 0, 0.02, 0.6], [0, 0.29, 0.42, 0.02], [0, -0.29, 0.42, 0.02]] as const) {
-    level.add("body", at(slab(w, h, 0.15, x, y, wide + 0.115)));
-    level.add("cut", at(slab(w + 0.004, h + 0.004, 0.008, x, y, wide + 0.194)));
-  }
   const decks = kit.build(f);
   decks.rotation.z = LEAN;
   box.add(decks, level.build(f));
-  const drive = exciter(f, SCREEN, o.timing, -wide + 0.02, wide - 0.05, wide + 0.11);
+  const drive = eccentric(f, wide);
   box.add(drive.group);
   const pulley = mesh(sheave(0.16, 3, 0.045), f.steel);
-  pulley.position.set(SCREEN.shafts[0][0], SCREEN.shafts[0][1], -wide - 0.2);
+  pulley.position.set(SCREEN.shafts[0]![0], SCREEN.shafts[0]![1], -wide - 0.36);
   box.add(pulley);
   group.add(box);
 
@@ -496,13 +545,13 @@ function screen(f: Finishes, o: Outlines) {
   frame.add("yellow", rail([[cx - 2.9, deckY, -1.32], [cx - 2.9, deckY, -2.13], [cx + 2.9, deckY, -2.13], [cx + 2.9, deckY, -1.32]]));
   // Motor on a pivoted base, belts to the driven shaft.
   const m = [cx + 0.55 + 1.35, SCREEN.rest[1] + 0.35] as const;
-  frame.add("body", motor(0.17, 0.62).translate(m[0], m[1], -wide - 0.2 - 0.46));
-  frame.add("galv", beam([m[0], deckY, -1.36], [m[0], m[1] - 0.24, -1.36], 0.16), slab(0.44, 0.03, 0.62, m[0], m[1] - 0.23, -wide - 0.66));
+  frame.add("body", motor(0.17, 0.62).translate(m[0], m[1], -wide - 0.36 - 0.46));
+  frame.add("galv", beam([m[0], deckY, -1.36], [m[0], m[1] - 0.24, -1.36], 0.16), slab(0.44, 0.03, 0.62, m[0], m[1] - 0.23, -wide - 0.82));
   still.add(frame.build(f));
   const small = mesh(sheave(0.085, 3, 0.022), f.steel);
-  small.position.set(m[0], m[1], -wide - 0.2);
-  const a = [cx + SCREEN.shafts[0][0], SCREEN.rest[1] + SCREEN.shafts[0][1]] as const;
-  const belts = mesh(vbelts(a, 0.157, m, 0.083, 3, 0.0255, -wide - 0.2), f.rubber);
+  small.position.set(m[0], m[1], -wide - 0.36);
+  const a = [cx + SCREEN.shafts[0]![0], SCREEN.rest[1] + SCREEN.shafts[0]![1]] as const;
+  const belts = mesh(vbelts(a, 0.157, m, 0.083, 3, 0.0255, -wide - 0.36), f.rubber);
   belts.matrixAutoUpdate = false;
   still.add(small, belts);
   group.add(still);
@@ -510,15 +559,15 @@ function screen(f: Finishes, o: Outlines) {
   const square = gap[0] ** 2 + gap[1] ** 2;
   return {
     group,
-    pose([dx, dy, tilt, one, two]: readonly number[]) {
+    pose([dx, dy, tilt, one]: readonly number[]) {
       box.position.set(SCREEN.rest[0] + dx!, SCREEN.rest[1] + dy!, 0);
       box.rotation.z = tilt!;
-      drive.pose(one!, two!);
+      drive.pose(one!);
       pulley.rotation.z = one!;
       small.rotation.z = (one! * 0.16) / 0.085;
       seats(dx!, dy!, tilt!);
       // The motor end stays, the shaft end goes along: a shear along the belts.
-      const [mx, my] = [dx! - SCREEN.shafts[0][1] * tilt!, dy! + SCREEN.shafts[0][0] * tilt!];
+      const [mx, my] = [dx! - SCREEN.shafts[0]![1] * tilt!, dy! + SCREEN.shafts[0]![0] * tilt!];
       const [ux, uy] = [gap[0] / square, gap[1] / square];
       const off = -(m[0] * ux + m[1] * uy);
       belts.matrix.set(1 + mx * ux, mx * uy, 0, mx * off, my * ux, 1 + my * uy, 0, my * off, 0, 0, 1, 0, 0, 0, 0, 1);
@@ -754,8 +803,17 @@ export function plant(f: Finishes, o: Outlines, away: readonly Belt[] = PRODUCTS
   for (const p of products) for (const x of [0.5, p.long / 2, p.long - 0.76]) post(p.at(x, p.long > 9 ? -0.95 : -0.36), 0.53, p.across, 0, 0.24);
   // The chutes hang from a frame of their own.
   // Its posts stand between the belts and beyond the last one.
-  for (const x of [16.05, 18.75]) kit.add("galv", beam([x, 0, -0.95], [x, 3.4, -0.95], 0.18));
-  kit.add("galv", beam([14.6, 3.4, -0.95], [18.84, 3.4, -0.95], 0.18), beam([16.05, 2.55, -0.95], [16.85, 3.31, -0.95], 0.1, "L"), beam([18.75, 2.55, -0.95], [17.95, 3.31, -0.95], 0.1, "L"));
+  const [near, far, head] = [(PRODUCTS[1]!.from[0] + PRODUCTS[2]!.from[0]) / 2, PRODUCTS[0]!.from[0] + 0.75, 3.75];
+  for (const x of [near, far]) kit.add("galv", beam([x, 0, -0.95], [x, head, -0.95], 0.18));
+  kit.add("galv", beam([near - 1.45, head, -0.95], [far + 0.09, head, -0.95], 0.18), beam([near, head - 0.85, -0.95], [near + 0.8, head - 0.09, -0.95], 0.1, "L"), beam([far, head - 0.85, -0.95], [far - 0.8, head - 0.09, -0.95], 0.1, "L"));
+  // The box that turns the rock down onto the top deck stands on its own two posts, behind the screen and clear of it.
+  const [hx, hy] = [MAIN.to[0], MAIN.to[1]];
+  for (const x of [hx - 0.08, hx + 1.12]) {
+    kit.add("galv", beam([x, 0, -1.17], [x, hy + 0.78, -1.17], 0.14), slab(0.34, 0.02, 0.34, x, 0.18, -1.17));
+    kit.add("concrete", slab(0.5, 0.24, 0.5, x, 0.04, -1.17, 0.02));
+    for (const y of [hy + 0.3, hy + 0.7]) kit.add("galv", beam([x, y, -1.1], [x, y, -0.66], 0.09, "L"));
+  }
+  kit.add("galv", beam([hx - 0.08, hy + 0.7, -1.17], [hx + 1.12, hy + 0.7, -1.17], 0.1, "L"), beam([hx - 0.08, 0.4, -1.17], [hx + 1.12, 2.4, -1.17], 0.09, "L"));
   group.add(kit.build(f));
   return {
     group,

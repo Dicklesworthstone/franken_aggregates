@@ -1,18 +1,28 @@
-/** Eight holes on a clock. Each could fire anywhere in its band; blocks stack where two could share 8 ms. */
+/**
+ * Eight holes on a clock. Each could fire anywhere in its band; blocks stack where two could share 8 ms.
+ * What the shot does to the ground is worked out here once a round, and the scene and the seismograph both
+ * draw that one record.
+ */
 import { latest } from "../client/engine";
 import { OPEN } from "../client/open";
 import type { Shot } from "../client/ops";
 import type { Bench } from "./_bench3d";
+import { LONG, reading, type Reading, strip } from "./_seis";
+import { type Felt, felt, line, Shake, sound } from "./_shake";
 import { $, clamp, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range, reader, reduced, rng, stage } from "./lib";
 
 const TIMES = OPEN.shot.times;
 const SPAN = [-11, 126] as const;
 const WINDOW = 8;
+declare const GROUND_WAVES: string;
 /**
- * One pass of the shot clock: these milliseconds, 80 times slower than they happen; then the rock
- * falls, two and a half times slower than it would; then a pause.
+ * One pass of the shot clock: these milliseconds, 80 times slower than they happen; then 16 times slower
+ * until the waves have gone by the house; then the rock falls, two and a half times slower than it would;
+ * then a pause.
  */
-const [FROM, UNTIL, SLOW, FALLS, FALL, REST] = [-9, 124, 80, 2900, 2.5, 2.2] as const;
+const [FROM, UNTIL, SLOW, PASSED, PASS, FALLS, FALL, REST] = [-9, 124, 80, 430, 16, 2900, 2.5, 2.2] as const;
+/** The most holes that went off within any 8 ms of each other. */
+const together = (fired: number[]) => Math.max(...fired.map((a) => fired.filter((b) => b >= a && b < a + WINDOW).length));
 
 export default function (root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, ".shot-view canvas");
@@ -25,7 +35,13 @@ export default function (root: HTMLElement) {
   const pace = $(root, "[data-clock] span");
   const note = $(root, ".scene-note");
   const verdict = judge(root);
+  const peak = reader(root, "peak");
+  const walls = reader(root, "walls");
+  const heard = reader(root, "heard");
   let bench: Bench | undefined;
+  let shake: Shake | undefined;
+  let house: Felt | undefined;
+  let written: Reading | undefined;
   let shot: Shot | undefined;
   let [w, h] = [0, 0];
   const now = { scatter: OPEN.shot.scatter, charge: OPEN.shot.charge, limit: 82.6 };
@@ -56,7 +72,19 @@ export default function (root: HTMLElement) {
     bench?.set(q.charge, q.distance, over);
     frame.poke();
   });
+  /** Works out what the house feels in this round, for where the sliders stand. */
+  const listen = () => {
+    if (!shake) return;
+    house = felt(shake, distance.value, fired);
+    written = reading(house);
+    const most = together(fired) * charge.value;
+    peak(`${written.most.toFixed(2)} in/s`, `the Bureau of Mines line gives ${line(distance.value, most).toFixed(2)}`, written.most >= 1 ? "bad" : "good");
+    walls(`${written.strain < 9.95 ? written.strain.toFixed(1) : fmt(written.strain)} millionths`, "wallboard cracks at 300");
+    heard(`${fmt(sound(distance.value, most))} dB`, "the federal limit is 133");
+  };
   const send = () => {
+    shake?.charge(charge.value);
+    listen();
     goal.scatter = scatter.value;
     goal.charge = charge.value;
     ask({ ...OPEN.shot, distance: distance.value, charge: charge.value, scatter: scatter.value });
@@ -69,12 +97,13 @@ export default function (root: HTMLElement) {
     [w, h] = [a, b];
     frame.poke();
   });
+  const write = strip($<HTMLCanvasElement>(root, ".seis-view canvas"), () => frame.poke());
   const frame = loop(root, (dt) => {
     if (!w) return;
     const k = reduced ? 1 : 1 - Math.exp(-dt * 10);
     for (const key of ["scatter", "charge", "limit"] as const) now[key] = mix(now[key], goal[key], k);
-    // Once the last hole has fired, time runs up to the speed of the fall.
-    const rate = Math.min(1000 / FALL, 1000 / SLOW + Math.max(0, clock - UNTIL) * 3.2);
+    // Once the last hole has fired time runs faster, and faster again when the house has come to rest.
+    const rate = clock < PASSED ? Math.min(1000 / PASS, 1000 / SLOW + Math.max(0, clock - UNTIL) * 0.7) : Math.min(1000 / FALL, 1000 / PASS + (clock - PASSED) * 3.2);
     clock = Math.min(UNTIL + FALLS, clock + dt * rate);
     if (clock >= UNTIL + FALLS && (still += dt) > REST) {
       [clock, still] = [FROM, 0];
@@ -82,14 +111,18 @@ export default function (root: HTMLElement) {
       luck = TIMES.map(() => lots() * 2 - 1);
     }
     // What a slider changes takes hold with the next shot, as it would in the pit.
-    if (clock <= FROM + dt * rate || reduced) fired = TIMES.map((t, i) => t + luck[i]! * goal.scatter);
+    if (clock <= FROM + dt * rate || reduced) {
+      fired = TIMES.map((t, i) => t + luck[i]! * goal.scatter);
+      listen();
+    }
     // Held still for anyone who has asked for less motion.
     const ms = reduced ? 46 : clock;
-    bench?.at(ms, fired, round);
-    const slow = ms > UNTIL + 60 ? `slowed ${FALL} times` : `slowed about ${SLOW} times`;
+    if (house) bench?.at(ms, fired, round, house);
+    write(written, reduced ? LONG : ms);
+    const slow = `slowed ${ms > PASSED + 60 ? FALL : ms > UNTIL + 40 ? PASS : SLOW} times`;
     if (pace.textContent !== slow) pace.textContent = slow;
-    const said = ms > UNTIL + 60 ? `${(ms / 1000).toFixed(1)} s` : `${fmt(Math.max(0, ms))} ms`;
-    note.style.opacity = ms > UNTIL ? "0" : "";
+    const said = ms > 999 ? `${(ms / 1000).toFixed(1)} s` : `${fmt(Math.max(0, ms))} ms`;
+    note.style.opacity = ms > PASSED ? "0" : "";
     if (dial.textContent !== said) dial.textContent = said;
     paint(ms, fired);
   });
@@ -194,10 +227,20 @@ export default function (root: HTMLElement) {
       ctx.fillText("Worst 8 ms", clamp(x((a + b) / 2), 34, w - 34), top - 17);
     }
   }
+  const waves = fetch(GROUND_WAVES).then(async (r) => {
+    if (!r.ok) throw Error(`The ground waves answered ${r.status}`);
+    shake = new Shake(await r.arrayBuffer());
+    shake.charge(charge.value);
+    listen();
+    frame.poke();
+    return shake;
+  });
+  // The scene reports it too, and the check against the limit works without it.
+  waves.catch(() => {});
   send();
   void stage(view, async () => {
-    const { bench: build } = await import("./_bench3d");
-    bench = await build(view, $<HTMLCanvasElement>(view, "canvas"));
+    const [{ bench: build }, ground] = await Promise.all([import("./_bench3d"), waves]);
+    bench = await build(view, $<HTMLCanvasElement>(view, "canvas"), ground);
     bench.set(charge.value, distance.value, shot?.refusal != null);
     return bench;
   });

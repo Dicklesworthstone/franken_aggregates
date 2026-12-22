@@ -14,10 +14,11 @@ import { lip, loader, round, type Work } from "./_loader";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act } from "./_motion";
 import { bar, beam, involute, Kit, slab } from "./_parts";
-import { PRODUCTS, type Belt, type P3 } from "./_plan";
+import { AWAY, PRODUCTS, type Belt, type P3 } from "./_plan";
 import { conveyor, DRIVE, finishes, plant, turning, type Finish } from "./_plant";
 import { rig, rigFinishes, type RigModel } from "./_rig";
-import { BELT, HASTE, stacker } from "./_stacker";
+import { axles, engine, stance, under } from "./_tractor";
+import { HASTE, stacker } from "./_stacker";
 import { glowTexture, warm } from "./_studio";
 import { forest, type Planted } from "./_trees";
 import { breathe, clamp, loop, mix, reduced, rng } from "./lib";
@@ -54,7 +55,7 @@ const FEET = [
   [5.4, -29.6],
   [15, -33],
 ] as const;
-const FAN: Belt[] = PRODUCTS.map(({ from }, i) => ({ ...BELT, name: `fan${i}`, from, to: local(FEET[i]![0], 3.4, FEET[i]![1]) }));
+const FAN: Belt[] = PRODUCTS.map(({ from }, i) => ({ ...AWAY, name: `fan${i}`, from, to: local(FEET[i]![0], 3.4, FEET[i]![1]) }));
 /** Roads run right to left along the front: the near lane passes, the far one stops at the loader. */
 const [LOAD, PASS, ENTER] = [49.5, 57, 175];
 /** The plant stands on a pad, and the stackers' tails along its edge. */
@@ -180,7 +181,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
       kit.add("galv", beam([at.x - ax * a, y - 1.3, at.z - az * a], [at.x + ax * b, Math.min(at.y, y + 0.8), at.z + az * b], 0.09, "L"));
     }
   };
-  const feed = conveyor(steel, { ...BELT, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [92, 1.6, -72], to: [PLANT[0] + 5.1 * SIZE, PAD + 15.1, PLANT[1]] });
+  const feed = conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [92, 1.6, -72], to: [PLANT[0] + 5.1 * SIZE, PAD + 15.1, PLANT[1]] });
   scene.add(feed.group);
   for (let x = 8; x < feed.long - 3; x += 11.4) trestle(feed.at(x, -0.98), feed.across, 0.85);
   const shot = heap(bake, { grain: 0.5, stones: small ? 700 : 2200, colour: "#a89f90", seed: 91 });
@@ -287,8 +288,8 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
   if (passer) scene.add(passer.group);
   const stopAt = ENTER - (SPOTS[1][0] - (semi.bed.from + semi.bed.to) / 2);
   const trips: Trip[] = [
-    { axles: semiAxles, fifth: semi.fifth, light: [5700, 0.95, 1.2, 1.5, 4050, 6, 1.45, 3.7], heavy: [5700, 0.95, 1.2, 1.5, 26700, 5.85, 1.95, 3.7], stop: stopAt, out: ENTER + 150, speed: 8, start: stopAt - 46 },
-    ...(passer ? [{ axles: dumpAxles, fifth: 0, light: [9000, 2.4, 1.4, 1.9], heavy: [22000, 3.6, 1.75, 1.9], out: ENTER + 190, speed: 9, start: 90 }] : []),
+    { axles: axles(under("semi", semiAxles)), engine: engine(), fifth: semi.fifth, light: [5700, 0.95, 1.2, 1.5, 4050, 6, 1.45, 3.7], heavy: [5700, 0.95, 1.2, 1.5, 26700, 5.85, 1.95, 3.7], stop: stopAt, out: ENTER + 150, speed: 8, start: stopAt - 46 },
+    ...(passer ? [{ axles: axles(under("dump", dumpAxles)), engine: engine(), fifth: 0, light: [9000, 2.4, 1.4, 1.9], heavy: [22000, 3.6, 1.75, 1.9], out: ENTER + 190, speed: 9, start: 90 }] : []),
   ];
   const digger = loader(rigFinishes(bake, "#d79a1c", true), bake, STONE[1]!.colour);
   scene.add(digger.group);
@@ -318,7 +319,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
         const t = b[0]! < a[0]! - 5 ? 0 : play.t;
         const v = (k: number) => mix(a[k]!, b[k]!, t);
         car.group.position.set(ENTER - v(0), 0, i ? PASS : LOAD);
-        car.pose({ gone: v(0), bounce: v(1), pitch: v(2), trailer: v(3), hops: Array.from({ length: n }, (_, k) => v(4 + k * 2)) });
+        car.pose(stance(v, n));
         if (!i) gone = v(0);
       });
     } else {

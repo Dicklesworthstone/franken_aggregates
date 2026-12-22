@@ -1,6 +1,6 @@
 /** The gaps that measurement error makes on its own, and where this month's gap falls among them. */
 import { latest } from "../client/engine";
-import { OPEN, pileRequest } from "../client/open";
+import { pileRequest } from "../client/open";
 import type { Pile } from "../client/ops";
 import type { Scan } from "./_pile3d";
 import { $, clamp, failed, finding, fmt, INK, judge, mix, onWidth, range, reader, stage } from "./lib";

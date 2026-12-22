@@ -7,6 +7,7 @@ import { crateUrl, evidenceUrl, planUrl, readmeUrl, repo } from "./layout";
 import { gap, hundred, landed, mixShift, nextTon, twoAnswers, twoHoles, worthCurve } from "./minis";
 import { bench, checks, demos, live } from "./demos";
 import { different } from "./different";
+import { machines, section as machinery } from "./machines";
 import { bars, chapter, copy, grouped, icon, kick, plain, range, read, seg, title, usd, type Icon } from "./parts";
 import { scene } from "./scene";
 import { perTonne, STATES } from "./states";
@@ -131,9 +132,9 @@ const final = `<section class="final" id="start" aria-labelledby="final-title"><
 
 export const nav = `<a href="#live" data-spy="live" style="--c:var(--go)"><i class="joint" aria-hidden="true"></i>Try it</a>` + chapters.map((c) => `<a href="#${c.id}" data-spy="${c.id}" style="--c:${c.colour}"><i class="joint" aria-hidden="true"></i>${c.label}</a>`).join("");
 const column = (name: string, links: [text: string, to: string][]) => `<nav aria-label="${name}"><p class="micro">${name}</p><ul>${links.map(([text, to]) => `<li><a href="${to}">${text}</a></li>`).join("")}</ul></nav>`;
-export const foot = `<div class="end-cols">${column("Rock to road", chapters.slice(0, 5).map((c) => [c.label, `/${c.id}/`]))}${column("Trust it", chapters.slice(5).map((c) => [c.label, `/${c.id}/`] as [string, string]))}${column("Project", [["GitHub", repo], ["The plan", planUrl], ["README", readmeUrl], ["The evidence file", evidenceUrl], ["The verifier", crateUrl("fquarry-verify")], ["License: MIT with a rider", `${repo}/blob/main/LICENSE`]])}${column("Public sources", [["USGS quarterly survey", cited.usgsSurvey], ["USGS crushed stone", cited.usgsStone], ["USGS sand and gravel", cited.usgsSand], ["Census population", cited.census]])}</div>`;
+export const foot = `<div class="end-cols">${column("Rock to road", chapters.slice(0, 5).map((c) => [c.label, `/${c.id}/`]))}${column("Trust it", [...chapters.slice(5).map((c) => [c.label, `/${c.id}/`] as [string, string]), ["The machines", `/${machines.id}/`]])}${column("Project", [["GitHub", repo], ["The plan", planUrl], ["README", readmeUrl], ["The evidence file", evidenceUrl], ["The verifier", crateUrl("fquarry-verify")], ["License: MIT with a rider", `${repo}/blob/main/LICENSE`]])}${column("Public sources", [["USGS quarterly survey", cited.usgsSurvey], ["USGS crushed stone", cited.usgsStone], ["USGS sand and gravel", cited.usgsSand], ["Census population", cited.census]])}</div>`;
 
-export const home = () => [hero, industry, live, different, questions, ...chapters.map(chapter), trust, final].join("\n");
+export const home = () => [hero, industry, live, different, questions, ...chapters.map(chapter), machinery(), trust, final].join("\n");
 export { chapters, grouped };
 
 /** What the search box looks through: [kind, title, address, colour, words it also answers to]. */
@@ -146,6 +147,7 @@ export const index = () => ({
     ...cards.map((c): Entry => ["Question", c.ask, `#${c.to}`, colourOf(c.to), c.who]),
     ...chapters.map((c): Entry => ["Chapter", `${c.label}: ${plain(c.title)}`, `#${c.id}`, c.colour, c.blurb]),
     ...chapters.flatMap((c) => headings(c.body).map(([id, name, text]): Entry => ["Figure", said(name), `#${id}`, c.colour, said(text)])),
+    ["Section", "How the machines were built and measured", `#${machines.id}`, "#6fc8ff", "digital twin frankensim physics loader truck drone crusher sources papers Weaver Quarry simulation"],
     ["Section", "How the answers are checked", "#checked", "#d7ff3e", "HiGHS SciPy verifier exact fractions second opinion"],
     ["Section", "What a spreadsheet can’t tell you", "#different", "#d7ff3e", "why different compare spreadsheet excel"],
     ["Demo", `Run all ${CASES + FAULTS} checks`, "#checks", "#bda8ff", "tests verifier proof known answers"],

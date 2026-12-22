@@ -1,17 +1,20 @@
 /**
  * A bench of rock with eight loaded holes, and the nearest house at its true distance, in metres. The
- * bench is cut into the pieces it will break into. As each hole goes off, a ring of ground motion
- * leaves it at the speed surface waves have in sound rock, and its burden is thrown with a share of the
- * charge's energy. frankensim carries the pieces from there until they lie still.
+ * bench is cut into parcels that fit together. As each hole goes off its burden is thrown with a share of
+ * the charge's energy, and frankensim carries the parcels from there until they lie still. A parcel is
+ * drawn whole until then, and afterwards as the stones it has gone to. The ground
+ * behind moves by the waves in `_shake`, and the house by what reaches it.
  */
 import * as THREE from "three";
 import type { Blast } from "../client/motion-worker";
+import { SHOT_FACTS } from "../measured";
 import { sunlit } from "./_camera";
 import { face, field, floor, scatter } from "./_ground";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act } from "./_motion";
-import { bar, Kit, plate, slab } from "./_parts";
-import { block, rubble, shift, skin, sorted, trim, type P3 } from "./_stone";
+import { column, type Felt, HOLES, houseAt, type Shake, TOWARD } from "./_shake";
+import { house, Quaking } from "./_shaken3d";
+import { block, broken, rubble, shift, skin, sorted, trim, type P3 } from "./_stone";
 import { fbm, glowTexture, studio, tag } from "./_studio";
 import { forest, type Planted } from "./_trees";
 import { breathe, clamp, mix, reduced, rng, smooth } from "./lib";
@@ -19,64 +22,24 @@ import { breathe, clamp, mix, reduced, rng, smooth } from "./lib";
 export interface Bench {
   /** Pounds in each hole, feet to the house, and whether the plan is over the limit. */
   set(charge: number, distance: number, over: boolean): void;
-  /** The shot clock in milliseconds, when each hole really fired this time round, and which round it is. */
-  at(ms: number, fired: number[], round: number): void;
+  /** The shot clock in milliseconds, when each hole really fired this time round, which round it is, and what the house feels in it. */
+  at(ms: number, fired: number[], round: number, house: Felt): void;
 }
-const FT = 0.3048;
 const HIGH = 8;
-/** Holes 1, 3, 5, 7 stand in the front row and 2, 4, 6, 8 behind them: 3 m of burden, 4.6 m apart. */
-const HOLES = Array.from({ length: 8 }, (_, i) => [-15 + Math.floor(i / 2) * 4.6 + (i % 2) * 2.3, i % 2 ? -6.1 : -3] as [number, number]);
 const [LEFT, RIGHT, BACK, BETWEEN] = [-17.3, 3.4, -6.7, -3.1];
-/** Speed of a surface wave in sound limestone, m/s, and where the clock starts, ms. */
-const [WAVE, FROM] = [1800, -9];
-
-/** A frame house: lap siding, a gabled roof, a chimney and a porch. About 12 m by 8 m. */
-type Finish = "wall" | "trim" | "roof" | "brick" | "pane" | "stone";
-function house(bake: Bakery) {
-  const f: Record<Finish, THREE.Material> = {
-    wall: clad(bake.get("paint", 512), { color: "#e9e4d6", tiles: 0.5 }),
-    trim: clad(bake.get("paint", 512), { color: "#f6f3ea", tiles: 0.8 }),
-    roof: clad(bake.get("asphalt", 512), { color: "#8d7a6d", tiles: 0.7 }),
-    brick: clad(bake.get("concrete", 512), { color: "#a65f47", tiles: 1.2 }),
-    pane: new THREE.MeshStandardMaterial({ color: "#1d2326", roughness: 0.08, metalness: 0.2, emissive: "#ffc36b", emissiveIntensity: 0.9 }),
-    stone: clad(bake.get("concrete", 512), { color: "#b5ada0", tiles: 0.8 }),
-  };
-  const kit = new Kit<Finish>();
-  const [w, d, h] = [12, 8, 3.1];
-  kit.add("stone", slab(w + 0.1, 0.7, d + 0.1, 0, 0.1, 0));
-  // Siding, one board over the next, and corner boards.
-  for (let i = 0; i < 16; i++) kit.add("wall", slab(w, 0.2, d, 0, 0.55 + i * 0.18, 0, 0.004).rotateX(0));
-  for (const x of [-w / 2, w / 2]) for (const z of [-d / 2, d / 2]) kit.add("trim", slab(0.16, h, 0.16, x, 0.45 + h / 2, z));
-  const peak = h + 0.45 + 2.9;
-  const gable: [number, number][] = [[-d / 2, h + 0.4], [d / 2, h + 0.4], [0, peak]];
-  for (const x of [-w / 2 + 0.03, w / 2 - 0.03]) kit.add("wall", plate(gable, 0.1, 0).rotateY(Math.PI / 2).translate(x, 0, 0));
-  const slope = Math.atan2(2.9, d / 2);
-  for (const s of [-1, 1]) kit.add("roof", slab(w + 1, 0.14, d / 2 / Math.cos(slope) + 0.7, 0, 0, 0).rotateX(s * slope).translate(0, (h + 0.4 + peak) / 2 + 0.02, (s * (d / 2 + 0.3)) / 2));
-  kit.add("brick", slab(0.95, 3.4, 0.75, 3.4, peak - 0.4, -0.7), slab(1.1, 0.16, 0.9, 3.4, peak + 1.3, -0.7));
-  for (const [x, y] of [[-4.2, 2], [-2, 2], [2.4, 2], [4.5, 2]] as const) {
-    kit.add("trim", slab(1.25, 1.6, 0.1, x, y, d / 2 + 0.02));
-    kit.add("pane", slab(0.46, 0.62, 0.04, x - 0.26, y + 0.36, d / 2 + 0.075), slab(0.46, 0.62, 0.04, x + 0.26, y + 0.36, d / 2 + 0.075), slab(0.46, 0.62, 0.04, x - 0.26, y - 0.34, d / 2 + 0.075), slab(0.46, 0.62, 0.04, x + 0.26, y - 0.34, d / 2 + 0.075));
-  }
-  for (const z of [-1.8, 1.8]) kit.add("trim", slab(0.1, 1.6, 1.2, -w / 2 - 0.02, 2, z)), kit.add("pane", slab(0.04, 1.3, 0.95, -w / 2 - 0.08, 2, z));
-  kit.add("trim", slab(1.15, 2.3, 0.1, 0.2, 1.6, d / 2 + 0.02));
-  kit.add("brick", slab(0.92, 2.1, 0.06, 0.2, 1.52, d / 2 + 0.08));
-  // Porch: a floor, four posts, a shed roof and steps.
-  kit.add("trim", slab(6.4, 0.16, 2.2, 0.2, 0.44, d / 2 + 1.1), slab(6.7, 0.12, 2.6, 0, 0, 0).rotateX(0.24).translate(0.2, 3.15, d / 2 + 1.15));
-  for (const x of [-2.9, -0.9, 1.3, 3.3]) kit.add("trim", bar(0.08, 2.4, 0, 0, 0, 14).rotateX(Math.PI / 2).translate(x, 1.7, d / 2 + 2.05));
-  for (let i = 0; i < 3; i++) kit.add("stone", slab(1.5, 0.16, 0.34, 0.2, 0.32 - i * 0.16, d / 2 + 2.4 + i * 0.32));
-  return kit.build(f);
-}
+/** Where the clock starts, ms, and the foot of a hole, m: a yard below the floor, so that it breaks to grade. */
+const [FROM, FOOT] = [-9, -0.91];
 
 const land = field(41);
 /** The ground above the bench: a field that swells gently toward the house. */
 const height = (x: number, z: number) => HIGH - 0.12 + smooth((-z - 14) / 60) * ((land.fbm(x * 0.012, z * 0.012, 3) - 0.42) * 9 + (land.fbm(x * 0.07, z * 0.07, 3) - 0.5) * 1.1);
 
-export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promise<Bench> {
+export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake: Shake): Promise<Bench> {
   const small = innerWidth < 760;
   let clock = FROM;
   let round = -1;
   let fired: number[] = HOLES.map(() => 1e9);
-  const goal = { charge: 60, far: 152, over: 0 };
+  const goal = { charge: 60, far: 500 };
   const now = { ...goal };
   let wide = 2.4;
   let time = 0;
@@ -85,7 +48,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   const s = studio(root, canvas, 27, (dt) => {
     time += dt;
     const k = reduced ? 1 : 1 - Math.exp(-dt * 7);
-    for (const key of ["charge", "far", "over"] as const) now[key] = mix(now[key], goal[key], k);
+    for (const key of ["charge", "far"] as const) now[key] = mix(now[key], goal[key], k);
     drawn = mix(drawn, clock > 170 ? 1 : 0, reduced ? 1 : 1 - Math.exp(-dt * 1.7));
     pose();
   }, (w, h) => (wide = w / h));
@@ -114,7 +77,9 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   }
   g.setAttribute("color", new THREE.BufferAttribute(tint, 3));
   g.computeVertexNormals();
-  const field3 = new THREE.Mesh(g, clad(bake.get("turf"), { tiles: 0.2, vertexColors: true }));
+  const quake = new Quaking(shake);
+  quake.load();
+  const field3 = new THREE.Mesh(g, quake.over(clad(bake.get("turf"), { tiles: 0.2, vertexColors: true }), true));
   field3.receiveShadow = true;
   scene.add(field3);
   // The drill pad: crushed stone over the whole pattern, and level behind it.
@@ -129,31 +94,6 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   }
   scene.add(scatter(bake, small ? 260 : 900, 8, (r) => ({ x: -34 + r() * 56, y: HIGH + 0.04, z: -7.4 - r() * 9, size: 0.05 + r() ** 4 * 0.34 }), "#a89f90"));
   scene.add(scatter(bake, small ? 160 : 520, 15, (r) => ({ x: -44 + r() * 80, y: 0, z: 1.4 + r() ** 2 * 6, size: 0.12 + r() ** 5 * 0.9 }), "#a89f90"));
-
-  // The rings run over the same ground, drawn on top of it.
-  const shots = HOLES.map(([x, z]) => new THREE.Vector4(x, z, -1, 1));
-  const hot = { value: 0 };
-  const rings = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    uniforms: { shots: { value: shots }, hot },
-    vertexShader: "varying vec3 at; void main(){ at=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(at,1.); }",
-    fragmentShader: `varying vec3 at; uniform vec4 shots[8]; uniform float hot;
-      void main(){
-        float wave=0.;
-        for(int i=0;i<8;i++){ if(shots[i].z<0.) continue;
-          float d=length(at.xz-shots[i].xy); float r=(d-shots[i].z*${(WAVE / 1000).toFixed(2)})/(1.1+d*.011);
-          wave+=shots[i].w*exp(-r*r)*(1.-.62*smoothstep(0.,300.,d))*smoothstep(1.,6.,d); }
-        vec3 c=mix(vec3(1.,.42,.10),vec3(1.,.16,.07),hot*smoothstep(.8,1.6,wave));
-        gl_FragColor=vec4(c*wave*.95,1.);
-      }`,
-  });
-  scene.add(new THREE.Mesh(g, rings));
-  const near = new THREE.Mesh(new THREE.PlaneGeometry(120, 13, 1, 1).rotateX(-Math.PI / 2).translate(0, HIGH + 0.3, -7), rings);
-  scene.add(near);
 
   await breathe();
   /* ---------- The rock, in the pieces it will break into ---------- */
@@ -178,21 +118,30 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     return HOLES.reduce((best, [hx], i) => (i % 2 === row && Math.abs(hx - x) < Math.abs(HOLES[best]![0] - x) ? i : best), row);
   });
   const skins = rock.family.solids.map(skin);
-  const pieces = new THREE.BatchedMesh(skins.length, skins.reduce((n, k) => n + k.getAttribute("position").count, 0), 0, clad(bake.get("stone"), { tiles: 0.42, fixed: false, dust: 0.5, dustColour: "#a99a83" }));
+  // What each parcel goes to: stones of a foot and a half or so, all in one skin, for they fly together.
+  const shards = rock.family.solids.map((solid, i) => skin(broken(solid, Math.max(2, Math.round((rock.size[i]! / (small ? 0.6 : 0.41)) ** 3)), 900 + i).flat()));
+  const pieces = new THREE.BatchedMesh(2 * skins.length, [...skins, ...shards].reduce((n, k) => n + k.getAttribute("position").count, 0), 0, clad(bake.get("stone"), { tiles: 0.42, fixed: false, dust: 0.5, dustColour: "#a99a83" }));
   pieces.castShadow = pieces.receiveShadow = true;
   pieces.sortObjects = pieces.perObjectFrustumCulled = pieces.frustumCulled = false;
   const tones = ["#8f8a80", "#a49b8c", "#77736c", "#938778"].map((v) => new THREE.Color(v));
   const rust = new THREE.Color("#8a6242");
   const [pos, quat, one, m4] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Matrix4()];
   const [pos2, quat2] = [new THREE.Vector3(), new THREE.Quaternion()];
-  const home = (i: number) => pieces.setMatrixAt(i, m4.makeScale(rock.size[i]!, rock.size[i]!, rock.size[i]!).setPosition(...rock.at[i]!));
+  // Parcel i is number 2i while it is whole and 2i + 1 once it has gone.
+  const show = (i: number, gone: boolean) => pieces.setVisibleAt(2 * i, !gone).setVisibleAt(2 * i + 1, gone);
+  const home = (i: number) => {
+    show(i, false);
+    pieces.setMatrixAt(2 * i, m4.makeScale(rock.size[i]!, rock.size[i]!, rock.size[i]!).setPosition(...rock.at[i]!));
+  };
   skins.forEach((k, i) => {
-    pieces.addInstance(pieces.addGeometry(k));
+    for (const form of [k, shards[i]!]) pieces.addInstance(pieces.addGeometry(form));
     // Water has stained the joints that reach the face.
     const stained = rock.at[i]![2] > -1.1 && lots() < 0.4 ? 0.2 + lots() * 0.45 : 0;
-    pieces.setColorAt(i, c.copy(tones[Math.floor(lots() * 4)]!).lerp(rust, stained).multiplyScalar(0.74 + lots() * 0.46));
+    c.copy(tones[Math.floor(lots() * 4)]!).lerp(rust, stained).multiplyScalar(0.74 + lots() * 0.46);
+    for (const n of [2 * i, 2 * i + 1]) pieces.setColorAt(n, c);
     home(i);
     k.dispose();
+    shards[i]!.dispose();
   });
   scene.add(pieces);
 
@@ -204,7 +153,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   const cuttings = new THREE.ConeGeometry(0.62, 0.36, 26).translate(0, 0.14, 0);
   const holes = HOLES.map(([x, z], i) => {
     const pipe = new THREE.Mesh(bore, new THREE.MeshBasicMaterial({ color: "#0c0a08", opacity: 0.5, ...through }));
-    pipe.scale.y = HIGH - 0.4;
+    pipe.scale.y = HIGH - FOOT;
     const charge = new THREE.Mesh(bore, new THREE.MeshBasicMaterial({ color: "#ff8a3d", opacity: 0.95, ...through }));
     const collar = new THREE.Mesh(cuttings, clad(bake.get("gravel", 512), { color: "#c9bfae", tiles: 1.4 }));
     collar.castShadow = collar.receiveShadow = true;
@@ -249,10 +198,8 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
 
   await breathe();
   /* ---------- The house, the wood, and the tape between ---------- */
-  const home3 = house(bake);
-  const toward = 0.42;
-  home3.rotation.y = -0.35;
-  scene.add(home3);
+  const home3 = house(bake, -0.35);
+  scene.add(home3.group);
   const feet = tag(1);
   scene.add(feet.sprite);
   const planted: Planted[] = [];
@@ -261,7 +208,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     // A clearing runs from the bench to the house and past it, with a wood on either hand and beyond.
     const beyond = i % 3 === 0;
     const z = beyond ? -338 - pick() * 60 : -52 - pick() ** 0.8 * 300;
-    const middle = 6 - z * toward;
+    const middle = 6 - z * TOWARD;
     const half = 34 - z * 0.13;
     const into = pick() ** 1.7 * 46;
     const x = beyond ? middle - 190 + pick() * 380 : middle + (i % 2 ? 1 : -1) * (half + into);
@@ -270,6 +217,9 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     planted.push({ species: !young && pick() < 0.5 ? "pine" : "oak", x, y: height(x, z) - 0.15, z, size: young ? 0.24 + pick() * 0.3 : 0.64 + pick() * 0.42 });
   }
   const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  trees.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) quake.over(o.material as THREE.Material);
+  });
   scene.add(trees.group);
   const TAPE = 60;
   const tape = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: "#fffdf6", dashSize: 2.4, gapSize: 1.8, transparent: true, opacity: 0.75, depthTest: false, fog: false, toneMapped: false }));
@@ -293,7 +243,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     if (reduced) return;
     // Far enough ahead that the worker can work through the fall while the shot clock is still slow.
     const mine = new Act<{ turns: number[][] }>(1 / 120, 330);
-    const spec: Blast = { family: { ...rock.family, solids: [] }, at: rock.at, size: rock.size, hole, holes: HOLES, high: HIGH, walls: [LEFT, RIGHT, BACK], charge: goal.charge, fired: fired.map((t) => (t - FROM) / 1000) };
+    const spec: Blast = { family: { ...rock.family, solids: [] }, at: rock.at, size: rock.size, hole, holes: HOLES, high: HIGH, walls: [LEFT, RIGHT, BACK], charge: goal.charge, heave: SHOT_FACTS.heat.value * SHOT_FACTS.thrown.value, fired: fired.map((t) => (t - FROM) / 1000) };
     mine.open("blast", spec).then(
       () => {
         back = mine.first.turns.map(([w, x, y, z]) => new THREE.Quaternion(x!, y!, z!, w!).invert());
@@ -317,6 +267,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     for (let i = 0; i < b.length; i += 11) {
       const k = b[i + 1]!;
       const j = spots.get(k);
+      show(k, true);
       pos.set(b[i + 3]!, b[i + 4]!, b[i + 5]!);
       quat.set(b[i + 6]!, b[i + 7]!, b[i + 8]!, b[i + 9]!).multiply(back[k]!);
       if (j === undefined) {
@@ -326,10 +277,38 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
         pos2.set(a[j + 3]!, a[j + 4]!, a[j + 5]!);
         quat2.set(a[j + 6]!, a[j + 7]!, a[j + 8]!, a[j + 9]!).multiply(back[k]!);
       }
-      pieces.setMatrixAt(k, m4.compose(pos.lerpVectors(pos2, pos, play.t), quat.slerpQuaternions(quat2, quat.clone(), play.t), one.setScalar(b[i + 2]!)));
+      pieces.setMatrixAt(2 * k + 1, m4.compose(pos.lerpVectors(pos2, pos, play.t), quat.slerpQuaternions(quat2, quat.clone(), play.t), one.setScalar(b[i + 2]!)));
     }
   }
 
+  /* ---------- A second camera at the house ---------- */
+  const lens = root.querySelector<HTMLElement>("[data-lens]");
+  const near = new THREE.PerspectiveCamera(26, 1.6, 0.5, 900);
+  const watch = (x: number, y: number, z: number) => {
+    // From the shot's side of the house and a little to its right, so that both walls can be seen to lean.
+    near.position.set(x - 17, y + 6.5, z + 27);
+    near.lookAt(x, y + 2.8, z);
+  };
+  s.after = () => {
+    if (!lens?.offsetWidth) return;
+    const [w, h] = [lens.offsetWidth, lens.offsetHeight];
+    const [x, y] = [lens.offsetLeft, root.clientHeight - lens.offsetTop - h];
+    near.aspect = w / h;
+    near.updateProjectionMatrix();
+    const was = [tape.visible, feet.sprite.visible];
+    tape.visible = feet.sprite.visible = false;
+    renderer.setScissorTest(true);
+    renderer.setScissor(x, y, w, h);
+    renderer.setViewport(x, y, w, h);
+    renderer.shadowMap.autoUpdate = false;
+    renderer.render(scene, near);
+    renderer.shadowMap.autoUpdate = true;
+    [tape.visible, feet.sprite.visible] = was as [boolean, boolean];
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, root.clientWidth, root.clientHeight);
+  };
+
+  let record: Felt | undefined;
   const [orange, white] = ["#ff8a3d", "#fff3d6"].map((v) => new THREE.Color(v)) as [THREE.Color, THREE.Color];
   function pose() {
     fly();
@@ -339,8 +318,9 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
       const age = clock - fired[i]!;
       const lit = age >= 0 ? Math.exp(-age / 5) : 0;
       const gone = clamp(age / 60, 0, 1);
-      const tall = (HIGH - 1.6) * clamp(0.14 + (now.charge / 120) * 0.72, 0, 0.92);
-      const top = 0.4 + tall;
+      const [low, high] = column(now.charge, 0);
+      const tall = high - low;
+      const top = FOOT + tall;
       h.charge.scale.set(1.5 + lit * 2, tall, 1.5 + lit * 2);
       h.charge.position.set(h.x, top, h.z);
       h.charge.material.color.copy(orange).lerp(white, lit);
@@ -356,9 +336,8 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
         pop.position.set(h.x, HIGH + 1.2, h.z + 0.6);
         pop.intensity = lit * 500;
       }
-      shots[i]!.set(h.x, h.z, age, 0.35 + now.charge / 110);
     });
-    hot.value = now.over;
+    quake.at(clock, fired);
     // Dust slows in the air within a third of a second, then hangs and spreads.
     for (const d of puffs) {
       const h = HOLES[d.hole]!;
@@ -375,9 +354,10 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     }
 
     /* The house stands where the slider puts it. */
-    const [hx, hz] = [RIGHT + now.far * Math.sin(toward), -6 - now.far * Math.cos(toward)];
+    const [hx, hz] = houseAt(now.far);
     const base = Math.min(height(hx - 5, hz + 4), height(hx + 5, hz + 4), height(hx, hz - 4));
-    home3.position.set(hx, base + 0.1, hz);
+    home3.put(hx, base + 0.1, hz);
+    home3.pose(record, clock);
     const line = tape.geometry.attributes.position as THREE.BufferAttribute;
     const last = HOLES[7]!;
     for (let i = 0; i <= TAPE; i++) {
@@ -394,8 +374,9 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     const swing = -0.3 + s.lean.x * 0.07;
     const tilt = 0.27 + s.lean.y * 0.03;
     camera.position.set(-4 + Math.sin(swing) * dist * Math.cos(tilt), 5.6 + Math.sin(tilt) * dist, Math.cos(swing) * dist * Math.cos(tilt));
-    camera.lookAt(mix(-3, 3, clamp((wide - 1) / 1.4, 0, 1)), 6.2 - 0.9 * drawn, -6 + 2 * drawn);
-    const away = camera.position.distanceTo(home3.position);
+    camera.lookAt(mix(-3, 3, clamp((wide - 1) / 1.4, 0, 1)), (narrow ? 5.4 : 7.3) - 0.8 * drawn, -6 + 2 * drawn);
+    const away = camera.position.distanceTo(home3.group.position);
+    watch(hx, base, hz);
     feet.grow((away / dist) * (narrow ? 1.5 : 0.95));
     feet.sprite.position.set(hx, base + 9 + away * 0.012, hz);
     for (const h of holes) h.name.grow(narrow ? 1.5 : 1);
@@ -405,14 +386,15 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   s.frame.poke();
   return {
     set(charge, distance, over) {
+      quake.load();
       goal.charge = charge;
-      goal.far = distance * FT;
-      goal.over = over ? 1 : 0;
+      goal.far = distance;
       feet.set(`${distance.toLocaleString("en-US")} ft`, over ? "#ff8f82" : "#fffdf6");
       s.frame.poke();
     },
-    at(ms, when, pass) {
+    at(ms, when, pass, house) {
       clock = ms;
+      record = house;
       fired = when;
       if (pass !== round) {
         round = pass;

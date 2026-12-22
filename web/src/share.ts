@@ -14,6 +14,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { checks, demos } from "./demos";
 import { chapters } from "./home";
 import { host, mark } from "./layout";
+import { machines } from "./machines";
 import { title, type Chapter } from "./parts";
 import { serve } from "./serve";
 
@@ -34,11 +35,13 @@ interface Art {
   /** A chart: the width it is laid out at before it is scaled to fill its panel. */
   lay?: number;
   set?: [name: string, value: number][];
+  /** The button of the figure's own that picks the view. */
+  look?: string;
   /** A heading for the panel, where the figure's own finding is about one detail. */
   head?: string;
   wait?: number;
-  /** Shoots when the scene's own clock reads one of these. */
-  clock?: string[];
+  /** Shoots when the scene's own clock is between these, ms. */
+  clock?: readonly [from: number, to: number];
   css?: string;
   /** Which of the chapter's tiles are bad news. */
   bad?: number[];
@@ -48,8 +51,17 @@ interface Art {
   words?: number;
 }
 const ART: Record<string, Art> = {
-  blast: { fig: "shot", part: ".scene", from: 330, set: [["scatter", 1]], clock: ["0.7 s", "0.8 s", "0.9 s"], css: ".pc-art .scene{top:88px!important;-webkit-mask-image:linear-gradient(90deg,transparent,#000 34%),linear-gradient(180deg,transparent 3.5%,#000 17%)!important;-webkit-mask-composite:source-in!important;mask-composite:intersect!important}", bad: [2], say: { 0: "Limit at 500 ft" }, words: 440 },
-  plant: { fig: "bottleneck", part: ".plant-view", lay: 410, say: { 1: "Tons a year it adds" }, css: ".pc-art .plant-view .scene{height:300px!important}.pc-art .plant-view .seg{display:none}" },
+  blast: { fig: "shot", part: ".scene", from: 330, set: [["scatter", 1]], clock: [150, 185], css: ".pc-art .lens{display:none!important}.pc-art .scene{top:88px!important;-webkit-mask-image:linear-gradient(90deg,transparent,#000 34%),linear-gradient(180deg,transparent 3.5%,#000 17%)!important;-webkit-mask-composite:source-in!important;mask-composite:intersect!important}", bad: [2], say: { 0: "Limit at 500 ft" }, words: 440 },
+  plant: {
+    fig: "bottleneck",
+    part: ".scene",
+    from: 380,
+    look: "truck",
+    wait: 6000,
+    words: 540,
+    say: { 1: "Tons a year it adds" },
+    css: ".pc-art .fig-body>.plant-view{display:block!important;position:static!important;margin:0!important;border:0!important}.pc-art .plant-view>:not(.scene),.pc-art .pin{display:none!important}",
+  },
   stockpile: { fig: "bell", part: ".scene", from: 400, css: ".pc-art .lens{display:none}", say: { 0: "Happens by error alone", 2: "Sellable once blended" }, words: 600 },
   haul: { fig: "reach", part: ".reach-view", from: 470, words: 520 },
   price: { fig: "mix", part: ".mix-view", lay: 440, bad: [2], say: { 1: "Same product, both years" } },
@@ -199,13 +211,14 @@ async function card(browser: Browser, c: Chapter) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
       }, value);
     }
+    if (art.look) await fig.locator(`[data-seg="look"] [data-v="${art.look}"]`).evaluate((el: HTMLElement) => el.click());
     // The figure itself moves onto the card, still running, with only the wanted part showing.
     const scene = art.from !== undefined;
     const box = scene
       ? `.pc-art .fig{position:absolute;inset:0;margin:0;border:0;background:none;box-shadow:none;overflow:visible}.pc-art .fig-head{display:none!important}
       .pc-art ${art.part}{position:absolute!important;left:${art.from}px;top:0;width:${1200 - art.from!}px!important;max-width:none!important;height:${h}px!important;margin:0!important;border:0!important;border-radius:0!important;-webkit-mask-image:linear-gradient(90deg,transparent,#000 34%)}`
       : `.pc-art .fig{position:absolute;left:640px;top:106px;width:508px;height:${h - 270}px;margin:0;padding:20px 24px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);border-radius:22px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 9%,transparent),transparent 60%),rgb(15 14 11/.92);box-shadow:0 0 0 1px rgb(0 0 0/.5),0 26px 90px color-mix(in srgb,var(--c) 24%,transparent);overflow:hidden;display:flex;flex-direction:column;gap:12px}
-      .pc-art .fig-head{display:block!important;padding:0!important;margin:0!important;border:0!important}.pc-art .fig-head :is(.hint,.tags){display:none!important}.pc-art .fig-head h4{font:750 21px/1.22 var(--sans)!important;letter-spacing:-.03em;max-width:none!important}
+      .pc-art .fig-head{display:block!important;padding:0!important;margin:0!important;border:0!important}.pc-art .fig-head :is(.hint,.tags){display:none!important}.pc-art .fig-head [data-finding]{font:750 21px/1.22 var(--sans)!important;letter-spacing:-.03em;max-width:none!important}
       .pc-art .fig-body{flex:1;position:relative!important;min-height:0}.pc-art ${art.part}{position:absolute!important;left:0;top:0;width:${art.lay}px!important;max-width:none!important;margin:0!important;transform-origin:0 0}`;
     await page.addStyleTag({
       content: `:root{--h:${h}px}${FRAME}
@@ -218,7 +231,7 @@ async function card(browser: Browser, c: Chapter) {
       ({ html, colour, id, scene, head }) => {
         document.body.insertAdjacentHTML("beforeend", `<div class="poster-card solid" style="--c:${colour}"><div class="pc-art"></div>${scene ? '<div class="pc-shade"></div>' : ""}${html}</div>`);
         document.querySelector(".pc-art")!.append(document.getElementById(id)!);
-        if (head) document.querySelector(".pc-art h4")!.innerHTML = head;
+        if (head) document.querySelector(".pc-art [data-finding]")!.innerHTML = head;
       },
       {
         html: words({ kick: `${c.number}&nbsp; ${c.label}`, head: c.title, path: `/${c.id}`, tiles: c.tiles.map((t, i) => tile(art.say?.[i] ?? t.label, t.value, art.bad?.includes(i))).join("") }),
@@ -230,7 +243,16 @@ async function card(browser: Browser, c: Chapter) {
     );
     await settle(page, art.words ?? 555, h - 156 - 46 - 108 - 16);
     await page.waitForTimeout(art.wait ?? 1200);
-    if (art.clock) await page.waitForFunction((at) => at.includes(document.querySelector(".pc-art [data-clock] b")!.textContent!), art.clock, { timeout: 60_000 });
+    if (art.clock)
+      await page.waitForFunction(
+        ([from, to]) => {
+          const said = document.querySelector(".pc-art [data-clock] b")!.textContent!;
+          const ms = parseFloat(said) * (said.endsWith(" ms") ? 1 : 1000);
+          return ms >= from && ms <= to;
+        },
+        art.clock,
+        { timeout: 60_000 },
+      );
     if (!scene) {
       await fig.locator(art.part).evaluate((el: HTMLElement) => {
         const room = el.parentElement!;
@@ -255,15 +277,36 @@ interface Stage {
   floor?: number;
   shade?: string;
   paper?: boolean;
+  /** What to wait for, where it is not the section itself. */
+  ready?: string;
   /** Run in the page once the demo is ready. */
   act?: string;
+  /** What to wait for once the scene is on the card. */
+  until?: string;
+  /** Milliseconds for the scene to settle on the card. */
+  wait?: number;
   /** Each value is read off the running demo when it starts with "[". */
   tiles: [label: string, value: string, bad?: boolean][];
 }
 const STAGES: Record<string, Stage> = {
+  machines: {
+    kick: "The digital twin",
+    part: ".dig-scene",
+    ready: '[data-fig="dig"].lit',
+    words: 600,
+    size: 70,
+    wait: 4000,
+    // The loader on its way to the hopper with a full bucket.
+    act: `{ const at = document.querySelector('[data-fig="dig"] input'); at.value = "15.6"; at.dispatchEvent(new Event("input", { bubbles: true })); }`,
+    css: (h) => `.pc-art .fig{border:0!important;background:none!important;box-shadow:none!important}.pc-art .fig::before,.pc-art .fig::after{display:none!important}.pc-art .dig-scene{position:absolute!important;inset:0 -210px 0 auto!important;width:1140px!important;height:${h}px!important;-webkit-mask-image:linear-gradient(90deg,transparent,rgb(0 0 0/.35) 26%,#000 52%);mask-image:linear-gradient(90deg,transparent,rgb(0 0 0/.35) 26%,#000 52%)}.pc-art .dig-scene .glass{display:none!important}`,
+    shade: "linear-gradient(0deg,rgb(10 10 8/.92),rgb(10 10 8/.4) 26%,transparent 42%)",
+    tiles: [["Published figures in it", "[data-cited]"], ["Gages matched within 2×", "[data-within]"]],
+  },
   truck: {
     kick: "Federal weight law, live",
     part: ".demo-scene",
+    until: "[data-parked]",
+    wait: 900,
     words: 1080,
     size: 66,
     floor: 366,
@@ -317,7 +360,10 @@ async function stage(browser: Browser, d: { id: string; title: string; colour: s
     const page = await open(browser, 1200, h, 2);
     const root = page.locator(d.id === "checks" ? ".bench" : `#${d.id}`);
     await root.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
-    await root.and(page.locator("[data-ready]")).waitFor();
+    if (art.ready) {
+      await page.locator(art.part).scrollIntoViewIfNeeded();
+      await page.locator(art.ready).waitFor();
+    } else await root.and(page.locator("[data-ready]")).waitFor();
     if (art.part === ".demo-scene") await page.waitForSelector(`#${d.id}.lit`);
     if (art.act) await page.evaluate(art.act);
     if (d.id === "checks") await page.waitForSelector(".bench.ran");
@@ -343,7 +389,8 @@ async function stage(browser: Browser, d: { id: string; title: string; colour: s
       { html: words({ kick: art.kick, head: d.title, path: `/${d.id}`, tiles: tiles.map(([label, value, bad]) => tile(label, value, bad)).join("") }), colour: d.colour, sel: d.id === "checks" ? ".bench" : `#${d.id}`, paper: !!art.paper },
     );
     await settle(page, art.words, h - 156 - (art.floor ?? 170), art.size);
-    await page.waitForTimeout(art.part === ".demo-scene" ? 5200 : 1400);
+    if (art.until) await page.waitForSelector(art.until, { state: "attached", timeout: 60_000 });
+    await page.waitForTimeout(art.wait ?? (art.part === ".demo-scene" ? 5200 : 1400));
     await shrink(browser, page, h, `${d.id}${tail}.jpg`);
     await page.close();
   }
@@ -354,7 +401,7 @@ try {
   if (wanted("yard")) await yard(browser);
   if (wanted("strip")) await strip(browser);
   if (wanted("home")) await home(browser);
-  const stages = [...demos, { ...checks, colour: "#d7ff3e" }].filter((d) => wanted(d.id));
+  const stages = [...demos, machines, { ...checks, colour: "#d7ff3e" }].filter((d) => wanted(d.id));
   for (let i = 0; i < stages.length; i += 3) await Promise.all(stages.slice(i, i + 3).map((d) => stage(browser, d)));
   const cards = chapters.filter((c) => wanted(c.id));
   for (let i = 0; i < cards.length; i += 3) await Promise.all(cards.slice(i, i + 3).map((c) => card(browser, c)));

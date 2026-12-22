@@ -1,11 +1,10 @@
 /** A radial stacker: a trussed conveyor that turns up and down about its tail, on legs that telescope. */
 import * as THREE from "three";
 import { bar, beam, Kit, slab } from "./_parts";
-import type { P3 } from "./_plan";
+import { AWAY, type P3 } from "./_plan";
 import { conveyor, type Finish, type Finishes } from "./_plant";
 
 type Steel = Finishes;
-export const BELT = { flat: 0.17, wing: 0.27, trough: 0.56, speed: 1.5, pulley: 0.2 };
 /** Metres a second along the belt. */
 export const HASTE = 2.4;
 export interface Stacker {
@@ -29,7 +28,7 @@ export function stacker(steel: Steel, name: string, tail: P3, over: readonly [x:
   const group = new THREE.Group();
   const arm = new THREE.Group();
   arm.position.set(fx, high, fz);
-  const belt = conveyor(steel, { ...BELT, flat: 0.22, wing: 0.34, pulley: 0.28, speed: HASTE, name, from: [0, 0, 0], to: [long, 0, 0] });
+  const belt = conveyor(steel, { ...AWAY, flat: 0.22, wing: 0.34, pulley: 0.28, speed: HASTE, name, from: [0, 0, 0], to: [long, 0, 0] });
   const frame = new Kit<Finish>();
   for (const s of [-0.68, 0.68]) {
     // A deeper truss from the feed end to the legs and beyond, and cables over a mast.

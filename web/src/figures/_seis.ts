@@ -4,9 +4,7 @@
  * There is no line for sideways motion: the ground in `_shake` is the same all round a hole, so it has none,
  * where a real shot has some.
  */
-import { HOUSE_FACTS as H } from "../measured";
-import { stretch } from "./_shake";
-import type { Felt } from "./_shaken3d";
+import { type Felt, stretch, TOWARD } from "./_shake";
 import { clamp, fit, INK, mono } from "./lib";
 
 const INCH = 0.0254;
@@ -18,8 +16,9 @@ const ROWS = [
 ] as const;
 
 /** The record turned to face the shot, in/s, with its peaks and the most the walls stretch. */
-export function reading(is: Felt, bearing: number) {
-  const [cos, sin] = [Math.cos(bearing), Math.sin(bearing)];
+export function reading(is: Felt) {
+  // Away from the shot is +sin along x and -cos along z.
+  const [cos, sin] = [Math.sin(TOWARD), -Math.cos(TOWARD)];
   const [x, up, z] = is.speed as [Float32Array, Float32Array, Float32Array];
   const lines = [x.map((v, i) => (v * cos + z[i]! * sin) / INCH), up.map((v) => v / INCH)];
   let [most, row, when] = [0, 0, 0];
@@ -128,6 +127,3 @@ export function strip(canvas: HTMLCanvasElement, poke: () => void) {
     draw(2, is?.lean, lean, "House walls lean", INK.go, "mm");
   };
 }
-
-/** Share of the stretch that cracks plasterboard. */
-export const nearing = (is: Reading) => is.strain / H.cracks.value;

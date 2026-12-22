@@ -87,6 +87,8 @@ export interface Figure {
   name: string;
   /** What the figure shows, with its numbers. A script may rewrite it as the numbers change. */
   finding: string;
+  /** 3 where the figure stands right under a chapter's title. Most stand under a section's. */
+  level?: 3 | 4;
   hint?: string;
   /** Where the numbers come from. */
   from: string[];
@@ -104,7 +106,7 @@ export interface Figure {
   still?: boolean;
 }
 export const figure = (o: Figure) => `<figure class="fig ${o.className ?? ""}" id="fig-${o.name}"${o.still ? "" : ` data-fig="${o.name}"`} aria-labelledby="fig-${o.name}-h">
-<header class="fig-head"><div><h4 id="fig-${o.name}-h" data-finding>${title(o.finding)}</h4>${o.hint ? `<p class="hint">${escape(o.hint)}</p>` : ""}</div><p class="tags">${[...o.from, ...(o.motion ? ["FrankenSim"] : [])].map((f) => `<span class="src"><i></i>${escape(f)}</span>`).join("")}<span class="badge${o.live ? " on" : ""}">${o.live ? "Rust in your browser" : escape(o.badge ?? "Drawn at build")}</span></p></header>
+<header class="fig-head"><div><h${o.level ?? 4} id="fig-${o.name}-h" data-finding>${title(o.finding)}</h${o.level ?? 4}>${o.hint ? `<p class="hint">${escape(o.hint)}</p>` : ""}</div><p class="tags">${[...o.from, ...(o.motion ? ["FrankenSim"] : [])].map((f) => `<span class="src"><i></i>${escape(f)}</span>`).join("")}<span class="badge${o.live ? " on" : ""}">${o.live ? "Rust in your browser" : escape(o.badge ?? "Drawn at build")}</span></p></header>
 <div class="fig-body">${o.body}</div>${
   o.caption || o.how
     ? `<figcaption>${o.caption ? `<p>${copy(o.caption)}</p>` : ""}${

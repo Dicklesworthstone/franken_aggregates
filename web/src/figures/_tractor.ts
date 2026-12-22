@@ -35,6 +35,12 @@ export interface AxleSpec {
   /** Load it is rated for, lb. */
   rating: number;
 }
+/** The usual ratings: a steer axle, drives and trailer axles of a semi, or the axles under a dump body. */
+export const under = (kind: "semi" | "dump", at: readonly number[]): AxleSpec[] =>
+  at.map((x, i) => {
+    const own: AxleKind = i === 0 ? "steer" : kind === "semi" ? (i > 2 ? "trailer" : "drive") : i < at.length - 2 ? "lift" : "drive";
+    return { at: x, kind: own, rating: own === "steer" ? (kind === "semi" ? 12000 : 20000) : 20000 };
+  });
 /** Ten numbers for each axle. */
 export function axles(list: AxleSpec[]): Float64Array {
   return new Float64Array(
@@ -58,6 +64,11 @@ export function engine(grip = F.grip.value): Float64Array {
     grip, F.rolling.value, 0.5 * 1.2 * F.dragArea.value,
   ]);
 }
+/** How a drawn truck of `n` axles sits, from the state's numbers. */
+export const stance = (v: (k: number) => number, n: number) => {
+  const own = Array.from({ length: n }, (_, i) => i);
+  return { gone: v(0), bounce: v(1), pitch: v(2), trailer: v(3), hops: own.map((i) => v(4 + 2 * i)), turned: own.map((i) => v(10 + 2 * n + 4 * i)), brake: v(9 + 2 * n) };
+};
 /** What the truck tells of itself, from `Truck.state`, for `n` axles. */
 export function told(s: ArrayLike<number>, n: number) {
   const at = 4 + 2 * n;

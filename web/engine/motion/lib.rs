@@ -5,12 +5,15 @@
 //! back where everything is.
 
 mod drone;
+mod loader;
 mod machines;
+mod quake;
 mod truck;
 mod vector;
 mod world;
 
-use drone::Drone;
+use drone::{Drone, Spec};
+use loader::{Hands, Loader};
 use machines::{Box2, Crusher, Jaw, Shaker};
 use truck::{Rig, Sprung};
 use vector::V;
@@ -42,6 +45,7 @@ pub struct Works {
     world: World,
     crusher: Option<(usize, Crusher)>,
     shakers: Vec<(usize, Shaker)>,
+    loader: Option<(usize, Loader)>,
     pours: Vec<Pour>,
 }
 
@@ -49,7 +53,7 @@ pub struct Works {
 impl Works {
     #[wasm_bindgen(constructor)]
     pub fn new(dt: f64) -> Works {
-        Works { world: World::new(dt), crusher: None, shakers: vec![], pours: vec![] }
+        Works { world: World::new(dt), crusher: None, shakers: vec![], loader: None, pours: vec![] }
     }
     /// A convex stone of unit volume about its centre of mass. Returns the turn, as w, x, y, z, from
     /// its principal axes, in which stones are reported, to the axes the corners came in.
@@ -164,6 +168,26 @@ impl Works {
         self.shakers[shaker].1.speed = rpm * std::f64::consts::TAU / 60.0;
     }
 
+    /// A wheel loader, by the numbers that `Loader::new` lists. Returns its bucket's frame.
+    pub fn loader(&mut self, p: &[f64]) -> usize {
+        self.world.frames.push(Frame::still());
+        self.loader = Some((self.world.frames.len() - 1, Loader::new(p)));
+        self.world.frames.len() - 1
+    }
+    /// Throttle, gear, brake, lift lever, tilt lever.
+    pub fn hands(&mut self, h: &[f64]) {
+        if let Some((_, l)) = &mut self.loader {
+            l.hands = Hands { throttle: h[0], gear: h[1] as i32, brake: h[2], lift: h[3], tilt: h[4] };
+        }
+    }
+    pub fn riding(&self) -> Vec<f64> {
+        self.loader.as_ref().map_or(vec![], |(_, l)| l.state())
+    }
+    /// Keeps every stone awake, as where a pile is dug from under.
+    pub fn restless(&mut self, on: bool) {
+        self.world.restless = on;
+    }
+
     pub fn run(&mut self, steps: usize) {
         let dt = self.world.dt;
         for _ in 0..steps {
@@ -193,6 +217,9 @@ impl Works {
             }
             for (f, s) in &mut self.shakers {
                 s.step(dt, &mut self.world.frames[*f]);
+            }
+            if let Some((f, l)) = &mut self.loader {
+                l.step(dt, &mut self.world.frames[*f]);
             }
             self.world.step();
             if let Some((_, c)) = &mut self.crusher {
@@ -247,16 +274,17 @@ fn sprung(b: &[f64]) -> (Sprung, Option<Sprung>) {
     let one = |c: &[f64]| Sprung { mass: c[0], back: c[1], high: c[2], gyration: c[3] };
     (one(b), b.get(4..8).map(one))
 }
-/// A truck riding on its springs and tyres, with or without a trailer.
+/// A truck that drives, shifts, brakes and rides on its springs and tyres, with or without a trailer.
 #[wasm_bindgen]
 pub struct Truck(Rig);
 #[wasm_bindgen]
 impl Truck {
-    /// Axle places behind the steer axle, m; the fifth wheel; then four numbers for each body.
+    /// Ten numbers for each axle, as `Rig::new` lists them; the fifth wheel; four numbers for each body;
+    /// then the engine's.
     #[wasm_bindgen(constructor)]
-    pub fn new(axles: &[f64], fifth: f64, bodies: &[f64]) -> Truck {
+    pub fn new(axles: &[f64], fifth: f64, bodies: &[f64], engine: &[f64]) -> Truck {
         let (front, rear) = sprung(bodies);
-        Truck(Rig::new(axles, fifth, front, rear))
+        Truck(Rig::new(axles, fifth, front, rear, engine))
     }
     /// Slides the axles to new places.
     pub fn axles(&mut self, at: &[f64]) {
@@ -268,13 +296,18 @@ impl Truck {
         let (front, rear) = sprung(bodies);
         self.0.carry(front, rear);
     }
-    /// Runs on for some seconds, changing speed evenly to `speed`.
-    pub fn run(&mut self, seconds: f64, speed: f64) {
-        let steps = (seconds / 0.0005).round().max(1.0);
-        let gain = (speed - self.0.speed) / (steps * 0.0005);
-        for _ in 0..steps as usize {
-            self.0.step(0.0005, gain, 1.0, 0.5);
-        }
+    /// Puts it on the road already rolling, m/s.
+    pub fn roll(&mut self, speed: f64) {
+        self.0.roll(speed);
+    }
+    /// Drives for some seconds at `cruise`, or so as to stop in `left` more metres (infinite if it does not
+    /// stop) with a braking of about `ease` m/s².
+    pub fn run(&mut self, seconds: f64, cruise: f64, left: f64, ease: f64) {
+        self.0.run(seconds, cruise, left, ease);
+    }
+    /// Seconds with a foot flat on the brake.
+    pub fn slam(&mut self, seconds: f64) {
+        self.0.slam(seconds);
     }
     pub fn state(&self) -> Vec<f64> {
         self.0.state()
@@ -286,11 +319,16 @@ impl Truck {
 pub struct Survey(Drone);
 #[wasm_bindgen]
 impl Survey {
+    /// Takes what `drone::Spec` lists, and where it starts.
     #[wasm_bindgen(constructor)]
-    pub fn new(x: f64, y: f64, z: f64) -> Survey {
-        Survey(Drone::new([x, y, z]))
+    pub fn new(spec: &[f64], x: f64, y: f64, z: f64) -> Survey {
+        Survey(Drone::new(Spec::read(spec), [x, y, z]))
     }
-    /// Flies toward a place at a cruising speed in a wind, for some seconds.
+    /// Drag and lift, N, of a craft held in a wind tunnel, nose down by `lean`, all rotors at one speed.
+    pub fn tunnel(spec: &[f64], rate: f64, lean: f64, wind: f64) -> Vec<f64> {
+        Spec::read(spec).tunnel(rate, lean, wind).to_vec()
+    }
+    /// Flies toward a place at a cruising speed, in a wind that has its gusts, for some seconds.
     pub fn run(&mut self, seconds: f64, to: &[f64], cruise: f64, wind: &[f64]) {
         for _ in 0..(seconds / 0.002).round() as usize {
             self.0.step(0.002, triple(to, 0), cruise, triple(wind, 0));
@@ -299,6 +337,36 @@ impl Survey {
     /// Position, turn as x, y, z, w, and the angle and speed of each rotor.
     pub fn state(&self) -> Vec<f64> {
         self.0.state()
+    }
+}
+
+/// The ground around one blast hole: waves in layered rock, the same all the way round it.
+#[wasm_bindgen]
+pub struct Quake(quake::Quake);
+#[wasm_bindgen]
+impl Quake {
+    /// Takes what `quake::Quake::new` lists.
+    #[wasm_bindgen(constructor)]
+    pub fn new(r: &[f64], z: &[f64], layers: &[f64], fade: f64) -> Quake {
+        Quake(quake::Quake::new(r, z, layers, fade))
+    }
+    /// Seconds in one step.
+    #[wasm_bindgen(getter)]
+    pub fn step(&self) -> f64 {
+        self.0.step
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn load(&mut self, top: f64, bottom: f64, grows: f64, rise: f64, from: f64, speed: f64, round: Option<bool>) {
+        self.0.load(top, bottom, grows, rise, from, speed, round.unwrap_or(false));
+    }
+    pub fn run(&mut self, steps: usize) {
+        self.0.run(steps);
+    }
+    pub fn row(&self, j: usize) -> Vec<f64> {
+        self.0.row(j)
+    }
+    pub fn energy(&self) -> Vec<f64> {
+        self.0.energy().to_vec()
     }
 }
 
