@@ -44,6 +44,9 @@ for (const name of pages) {
     } else if (!/^(?:[a-z]+:|\/\/)/i.test(url!) && !resolves(url!)) problems.push(`${name}: ${url} does not resolve`);
   }
 }
+// A class styled twice under its bare name is two things that share it, and the later one restyles the earlier.
+const bare = [...readFileSync(process.env.CSS ?? join(import.meta.dir, "../static/site.css"), "utf8").matchAll(/(?<=\}\n|\*\/\n|\n\n)(\.[\w-]+) \{\n/g)].map((m) => m[1]!);
+for (const name of new Set(bare)) if (bare.filter((n) => n === name).length > 1) problems.push(`site.css: ${name} is styled twice`);
 if (problems.length) {
   console.error([...new Set(problems)].map((p) => `  ✗ ${p}`).join("\n"));
   process.exit(1);
