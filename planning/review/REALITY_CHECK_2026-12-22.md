@@ -515,10 +515,11 @@ Repeat when BD-019.07 closes, or in four weeks.
 | 13 real block headers from height 981103 | Links, hashes and work verify; a changed byte and a missing header are caught |
 | BLS pages from the mirror host, two contact strings | 403 with today's string, 200 with the approved one (§6.6) |
 | Longest chains after the four new beads | Unchanged: M0 exit 18, wedge 20, M1 exit 25; 0 cycles |
-| `partner_package_bd056.rs` after its edit on 2026-12-22 | **Not run**: no worker was free. It parses (`rustfmt`), and its text rules were replayed on the real record and on five filled-in copies |
+| `partner_package_bd056.rs` after its edit on 2026-12-22 | Pass, 4 tests, `ts1`. The rules for a finished review were also replayed on five filled-in copies |
 | 41 e2e scripts, `ovh-a`, 1.100.0, one OS user | 30 pass (`PassSelfVerified`), 9 **fail** (§4.1, and `bd-024.02`, whose last step is not built yet). `bd-003` and `bd-017` call `rch` themselves, so running them inside a worker proves nothing |
 | `cargo test`, main closure without examples, `ts1`, 1.100.0 | **Fail**: 1,281 passed, 20 failed, 5 ignored; 4 of the 20 are the worker's doing |
-| Ingest and oracle tests; the other 12 e2e scripts | **No result** when this was written. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
+| `cargo test`, ingest closure, `ts1`, 1.100.0 | Pass: 121 passed, 0 failed, 0 ignored (`PassSelfVerified`) |
+| Oracle tests; the other 12 e2e scripts | **No result** when this was written. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
 
 ## 8. Corrections to earlier drafts
 
