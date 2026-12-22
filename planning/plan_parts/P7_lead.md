@@ -506,10 +506,12 @@ decision has arrived. An OPEN past its deadline is not a blocker for the rest of
 decision. Owner-level items are listed first because only the owner can close them.
 *Why:* an unanswered question can hold the affected scope while qualified work continues.
 
-**DESIGN (named leads).** A named lead (decision, evidence, geo, dispatch or any other) is a human role that the owner
-assigns. The plan and the beads record it by role, never by name. A lead review is a dated note that names the role
-and cites the digest of the reviewed artifact, and a bead that closes on a review (BD-056) cites that note. *Why:* a
-review that closes a bead needs a record that the verifier can check.
+**DESIGN (named leads).** A named lead (decision, evidence, geo, dispatch or any other) is a role that the owner
+assigns to a person or, by the owner's order of 2026-12-22, to an agent as Evidence Lead. An agent in that role never
+reviews work it wrote, and its note says that an agent did the review. The plan and the beads record a lead by role,
+never by name. A lead review is a dated note that names the role and cites the digest of the reviewed artifact, and a
+bead that closes on a review (BD-056) cites that note. *Why:* a review that closes a bead needs a record that the
+verifier can check.
 
 ### 44.2 Owner decisions
 

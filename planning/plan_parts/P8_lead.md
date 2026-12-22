@@ -408,6 +408,10 @@ receipt (BD-006.01, BD-008.01), hold a library that a consumer needs without its
 come from running real files (BD-019.04 to BD-019.08). BD-055.01 is the first quarry run and issues no receipt.
 BD-035.03 holds the trip model, which BD-035, BD-037.02 and BD-041 need and which sat in the capability child BD-035.01,
 where §46.3 lets no exit bead wait for it.
+Ambition rounds 4 and 5 of the same check added four children, each from a failure found in the code or the beads:
+BD-048.01 (outside time proof, daily manifest and witness service), BD-019.09 (what withheld cells and missing meters
+still give away), BD-010.01 (every schedule of the intake program) and BD-037.03 (a ceiling no policy can beat).
+None of them lengthens the longest chain to M0 exit, the wedge or M1 exit.
 BD-012, BD-019.02 and BD-022 run BD-024.03's `robot-docs refusal` route in their scripts without waiting for its
 receipt. The route is on `main`, and BD-068 waits for all four, so the M0 exit is unchanged. *Why:* the longest
 serial chain sets the calendar, and an edge that carries no code or data only lengthens it.

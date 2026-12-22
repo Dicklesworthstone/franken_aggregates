@@ -93,8 +93,9 @@ fn bd056_package_completeness_digest_honesty_and_zero_pii() {
         verify_no_personal_data_markers(doc, &text).expect("zero PII in docs/partner");
     }
 
-    // Verify Evidence Lead review record cites exact package digest and stays honestly Pending
-    // (an agent never signs the human Evidence Lead verdict, §44.1 / BD-056 AC 2).
+    // The Evidence Lead review record cites the exact package digest. It is either honestly
+    // pending or complete. By the owner's order of 2026-12-22 the reviewer may be an agent that
+    // wrote no part of the package, and the record must say which kind it was (§44.1, BD-056 AC 2).
     let expected_digest = compute_partner_package_digest();
     let review = fs::read_to_string(root.join("EVIDENCE_LEAD_REVIEW.md")).unwrap();
     assert!(
@@ -102,8 +103,19 @@ fn bd056_package_completeness_digest_honesty_and_zero_pii() {
         "EVIDENCE_LEAD_REVIEW.md must cite exact live package digest {expected_digest}"
     );
     assert!(review.contains("Evidence Lead"));
-    assert!(review.contains("Review Status:** `Pending`"));
-    assert!(review.contains("[PENDING HUMAN ENTRY]"));
+    if review.contains("Review Status:** `Pending`") {
+        assert!(review.contains("[PENDING]"));
+    } else {
+        assert!(
+            !review.contains("[PENDING]"),
+            "a finished review has no blank field"
+        );
+        assert!(
+            review.contains("Reviewer kind (person / agent): person\n")
+                || review.contains("Reviewer kind (person / agent): agent\n")
+        );
+        assert!(review.contains("Reviewer wrote part of the package (must be no): no\n"));
+    }
 
     // Negative control: personal email, dashed/dotted/parenthesized/piped/tel phone,
     // and SSN patterns are all caught by the zero-PII hygiene checker.

@@ -146,7 +146,7 @@ kind of thing it counts, and neither list can serve as the other's denominator u
 - FACT: 59 of 104 roster entries have never been captured. Every BLS source with a URL is blocked by one page (HTTP 403),
   so forecast lane RL-AGG-03 has no snapshot. For `bls.ppi` the data endpoint is `api.bls.gov`; the blocked page is a
   www.bls.gov notice registered as its `terms_url`. FACT: the refusal depends on the missing contact string, not on the page (§6.6).
-- FACT: BD-048 has no independent witness yet. The design is decided (§6.5, Card D). A missed prospective day cannot be recovered.
+- FACT: BD-048 has no independent witness yet. The design is decided (§6.5, Card A). A missed prospective day cannot be recovered.
 
 ### 4.5 The dependency graph made M1 look longer than it is
 
@@ -158,7 +158,7 @@ goes from 32 to 25, and M0 exit from 22 to 18. No milestone loses a requirement.
 
 `br ready` also hid work that can start now: the missing BD-006 and BD-008 code depends on nothing still open, but both
 beads were blocked by their predecessors' receipts. BD-006.01 and BD-008.01 expose it. Before this check one open bead was
-unblocked (BD-018.01); now ten are.
+unblocked (BD-018.01); now 14 are.
 
 The opposite fault also existed. BD-035, BD-037.02 and BD-041 need the trip record `TripTrace`, and only BD-035.01 built it: a
 capability child that no exit bead may wait for. The wedge would have arrived with that type missing. BD-035.03 now holds it.
@@ -209,10 +209,10 @@ Size: S is under a day of agent work, M a few days, L a week or more (DESIGN est
 | Trip record missing from the exit path | BD-035.03 | BD-035 builds against it without BD-035.01 | M | GOAL-1, 2 |
 | Partner review | BD-056 | Dated Evidence Lead record by an agent that did not write the package; `bd-056.sh` exists | S | GOAL-7 |
 | Forecast witness | BD-048.01, then BD-048 | One live prospective entry whose time rests on an outside proof | M | Tape |
-| Withheld cells and unmeasured flows | BD-019.09 | The planted 4 by 4 leak is found; agrees with exact algebra on random cases | S | ANTI-1; KILL-TWIN-1 |
+| Withheld cells and unmeasured flows | BD-019.09 | The planted 4 by 4 leak is found; ranges agree with full enumeration on random cases | S | KILL-TWIN-1, KILL-DATA-LIC |
 | Scheduler coverage | BD-010.01 | Every schedule tried, or a stated bound with the count | S | GOAL-5 |
-| Worlds that cannot be redrawn | BD-018.05, then BD-036, 060, 037.01 | A confirmation seed that depends on a pulse later than the freeze | M | GOAL-2; ANTI-6 |
-| No ceiling for gym scores | BD-037.03 | A planted double count is caught; no honest season exceeds the ceiling | M | GOAL-2; KILL-WEDGE-DISC |
+| Worlds that cannot be redrawn | BD-048.01, then BD-036, 060, 037.01 | A confirmation seed that depends on a block mined after the freeze | S | GOAL-2; ANTI-1 |
+| No ceiling for gym scores | BD-037.03 | A planted double count is caught; no honest season exceeds the ceiling | M | GOAL-2; ANTI-1; KILL-WEDGE-DISC |
 | Sampling error in lab results | BD-027.03, 036 | The guard band includes it, and gym assays are drawn with it | S | GOAL-1 |
 
 ### 6.3 Order and edges
@@ -220,6 +220,9 @@ Size: S is under a day of agent work, M a few days, L a week or more (DESIGN est
 ```text
 BD-001.03 -> 001.04 -> 001.02 -> close 001, 003, 005, 004, 006, 008, 013 in order
 BD-006.01, BD-008.01 ---------------------------^   (start now)
+
+BD-048.01 (start now) -> 048 -> 020 forecast tape;  048.01 -> 060 -> 037.01 (seeds after the freeze)
+BD-019.09 (start now) -> 019.02, 029;               BD-010.01 (start now) -> 010
 
 BD-019.04, 019.05, 019.08, 018.04 (start now) -> 019.07 -> FIRST REAL NUMBER -> 019.06 -> GATE-DATA-03
 
@@ -259,129 +262,179 @@ A mismatch is never repaired silently. It is recorded with its location, as Pott
 ### 6.5 What the mathematics buys
 
 Rounds 4 and 5 started from failures found in this repository, not from interesting theory. Each method had to end in a small
-piece of code, a check someone can rerun, and a plain way to fall back. The numerical checks were small simulations written for
-this review. They test the mathematics, not the product, and their worlds are toys.
+piece of code, a check someone can rerun, and a plain way to fall back. Round 4 proposed six cards. Round 5 tried to break them. It
+replaced the source of randomness in Card B, changed the test in Card C, and found two holes in Card A. Reading the finished beads in
+refinement round 8 then showed that the check in Card D could never fire (§8).
 
-| Failure found | Method | Card | EV |
-|---|---|---|---|
-| Nothing can tell a very good gym score from a scoring bug. BL-A7, the "sealed-truth bound", is one table row with no definition | Linear-programming duality | A | 10.7 |
-| The rule for withheld table cells looks at one line at a time and misses leaks | Network flow | B | 20 |
-| One operator writes the policies and can also redraw the sealed worlds | Public randomness after the freeze | C | 12 |
-| A forecast's time proof is signed but never compared with anything outside the project | Proof-of-work timestamps | D | 16 |
-| Lab results are treated as exact, although the plan asks for sampling error and gives no formula | Sampling theory | E | 12 |
-| The scheduler test only requires more than one interleaving (`lab_harness.rs:998`) | Exhaustive search | F | 6.8 |
+The numerical checks are small simulations written for this review. They test the mathematics, not the product, and their worlds are toys.
 
-EV is (impact × confidence × reuse) / (effort × friction), each from 1 to 5. The scores are my judgement. The entry bar is 2.
+| Failure found | Method | Card | EV | Bead |
+|---|---|---|---|---|
+| A forecast's time proof is signed but never compared with anything outside the project | Proof-of-work timestamps | A | 16 | BD-048.01 |
+| One operator writes the policies and can also redraw the sealed worlds | Public randomness after the freeze | B | 24 | BD-036, 060, 037.01 |
+| The rule for withheld table cells looks at one line at a time and misses leaks | Network flow | C | 20 | BD-019.09 |
+| Nothing can tell a very good gym score from a scoring bug. BL-A7, the "sealed-truth bound", is one table row with no definition | Linear-programming duality | D | 10.7 | BD-037.03 |
+| Lab results are treated as exact. The plan asks for sampling error and gives no formula | Sampling theory | E | 12 | BD-027.03, 036 |
+| The scheduler test only requires more than one interleaving (`lab_harness.rs:998`) | Exhaustive search | F | 6.8 | BD-010.01 |
 
-#### Card A. A ceiling no honest policy can beat
+EV is (impact × confidence × reuse) / (effort × friction), each from 1 to 5. The scores are my judgement, and the entry bar is 2. Five
+families of mathematics is the most this project should carry, so a further one must replace one of these.
 
-- **Idea.** Relax a season to a linear program: maximise `c·x` subject to `A x ≤ b` and `0 ≤ x ≤ u`, with full knowledge of the world.
-  For **any** prices `y ≥ 0`, `U(y) = b·y + Σ_j u_j · max(0, c_j − (Aᵀy)_j)` is at least the best possible score.
-- **Why it is safe.** The bound holds for any `y ≥ 0`, so the solver that proposed `y` needs no trust. One exact evaluation is
-  the whole check. Poor prices give a loose ceiling, never a false one.
-- **What it does.** A score above the ceiling proves a scoring bug or an exploit. If the ceiling is barely above the baseline, no policy can
-  show an advantage in that world, so KILL-WEDGE-DISC can be judged on development worlds before any confirmation budget is spent.
+#### Card A. A date nobody has to vouch for
+
+- **Failure (FACT).** `verify_intake_witness` checks a real signature, but `proof_digest` is only signed over. No code compares it with a
+  proof of time. A signer could state any time, and one owner controls the signing machine.
+- **Idea.** Put the day's commitments in one manifest and anchor its hash in the Bitcoin chain through OpenTimestamps. Only a hash leaves
+  the machine. The time then rests on proof of work, not on a person or a clock.
+- **Upper bound (DERIVATION).** Use the median header time of the 11 blocks after the anchoring block. Block times can be wrong and even step
+  backwards. That median is wrong only if at least 6 of those 11 miners stamp their blocks early.
+- **Check (FACT, 2026-12-22).** 13 real headers from height 981103: hashes, links and work all verified with SHA-256 alone, in about 0.1 ms and
+  1,040 bytes. One changed byte and one missing header were both caught. One of the 13 times did step backwards. The bound came 2 h 34 min
+  after the anchor block's own time.
+- **Hole 1, found in round 5.** A forecast has few likely values, so its bare hash can be guessed. Each manifest carries 256 random bits, revealed with
+  the forecast.
+- **Hole 2, found in round 5.** A timestamp proves that a manifest existed, not that it was the only one. Someone could anchor two opposite forecasts and
+  reveal the better one. So manifests form one numbered chain in a public log file, and each states its number of entries. The claim
+  "this was the only forecast" starts at the first public push that contains the entry.
+
+| Field | Content |
+|---|---|
+| Change | BD-048.01: verifier module in `fquarry-wire`, daily manifest, `fqauditor` signing service, public log. BD-018.03 adds each day's mirror run to the same manifest |
+| Graveyard | §11.17, append-only public logs. It names the same danger: showing different logs to different people |
+| Baseline to beat | A signature by an account that the same owner controls |
+| Budget | One stamp a day. Register at least 48 hours before a deadline: up to 24 hours pass before the next manifest, and anchoring takes hours more |
+| Fallback | No complete proof before the deadline: the entry stays retrospective, as today |
+| Main risk | The stamping servers disappear. Several are used at once, and a finished proof needs none of them |
+| Rollback | Stop the service. Finished proofs stay valid |
+
+#### Card B. Worlds that do not exist until the policy is frozen
+
+- **Idea.** Freeze the policy, the analysis, the generator settings and a sealer secret, and anchor that commitment as in Card A. The seed of the
+  confirmation panel is a hash of the secret and the header of the 12th block after the anchor. Nobody can know the worlds beforehand.
+- **Why it matters here.** One operator owns every role. DERIVATION: a 5% test passes a worthless policy 51% of the time after 14 silent
+  redraws, and 95% after 59.
+- **What round 5 removed.** Round 4 used the NIST beacon, with drand as a spare. That meant a new mirror source, an outside service that calls itself a
+  beta, and no proof that the pulse came after the freeze. A later block header is public, and the chain itself proves the order. BD-018.05
+  was dropped before it was created.
+- **What it does not stop.** Someone can run a confirmation, dislike it and stay silent. So every frozen request goes into the same public log and must end
+  in a recorded outcome, and results are reported with the number of requests.
+
+| Field | Content |
+|---|---|
+| Change | One seed rule in BD-036, the commitment in BD-060, and the order of steps in BD-037.01. Confirmation panels only |
+| Baseline to beat | A commitment alone. It hides a seed but does not show how many were tried first |
+| Budget | A wait of up to about a day and a half per confirmation request, because manifests are daily |
+| Fallback | No anchor, no confirmation run. Development worlds never use this |
+| Main risk | A miner throws away a block to change the seed. That costs a full block reward and gains nothing here |
+| Rollback | Label the result as having no outside randomness |
+
+#### Card C. What a table with withheld cells still gives away
+
+- **Idea.** Draw each withheld cell as a link between its row and its column. The smallest and largest value a withheld cell can take, given
+  the printed totals and the fact that no value is negative, are two maximum-flow problems. If the two are equal, the table reveals the cell.
+- **Why the old rule fails.** "No line may have exactly one withheld cell" passes tables that leak. In a 4 by 4 table with nine cells withheld, every row
+  and column has at least two, and cell (0,2) can still be computed.
+- **Round 5 changed the test.** Round 4 only asked whether a cell can be computed exactly. Among 56 skewed random tables that pass the old rule, 2 gave a
+  cell away exactly, but 27 fixed some cell within a 20% band. So the audit reports the width of the range, not only an exact hit.
+- **The same code bounds unmeasured plant flows.** INV-TALLY-3 says a plant with too few meters must "emit bounds". With exact readings and known
+  capacities, this gives the tightest possible bounds. It also shows, before any data exist, which meters can be checked against others.
+- **Checks.** Exact recovery against linear algebra: 2,963 tables and 1,895 flow sheets, 0 disagreements. Ranges against full enumeration: 250 tables and
+  300 flow sheets, 0 disagreements.
+- **Earlier releases, added in refinement round 8.** Sums that are already public count too. The method still works if all sums split into two families in which any two
+  either nest or do not overlap: 250 random tables with 800 extra sums, 0 disagreements. The history narrowed a range in 132 of them. Any other history is refused.
+- **Hard limit.** It is valid for two-way tables only. In three-way tables, checking slice by slice called a cell safe 1,171 times, and the whole table
+  still fixed it in 604. Three-way tables are refused.
+
+| Field | Content |
+|---|---|
+| Change | BD-019.09: one pure library. Used by BD-019.02 (REF-252) and BD-029. BD-019.06 does not wait: it publishes printed cells only |
+| Graveyard | §10.2, max-flow. The ordinary algorithm is enough at this size |
+| Baseline to beat | The one-line rule in BD-019.06, which I wrote |
+| Budget | Up to a registered table size. Above it, refuse |
+| Fallback | If the audit cannot run, publish no derived figure from that table |
+| Main risk | Someone uses it to compute a withheld value. For a source's withheld cells it returns positions and a verdict, never the range |
+| Rollback | The one-line rule stays in place underneath |
+
+#### Card D. A ceiling no honest policy can beat
+
+- **Idea.** Relax a season to a linear program: maximise `c·x` subject to `A x ≤ b` and `0 ≤ x ≤ u`, with full knowledge of the world. For **any** prices
+  `y ≥ 0`, `U(y) = b·y + Σ_j u_j · max(0, c_j − (Aᵀy)_j)` is at least the best possible score.
+- **Why it is safe.** The bound holds for any `y ≥ 0`, so the solver that proposed `y` needs no trust. One exact evaluation is the whole check. Poor
+  prices give a loose ceiling, never a false one.
+- **What it does.** A score above the ceiling proves a scoring bug or an exploit. If the ceiling is barely above the baseline, no policy can show an
+  advantage in that world. So a weak season design can be rejected on development worlds. That costs no confirmation budget and does not use the one
+  redesign that KILL-WEDGE-DISC permits.
 - **Check.** 600 toy load-out worlds: 0 honest scores above the ceiling. A planted bug that counts one load twice was caught in 171.
+- **Second test, added in refinement round 8.** Also ask whether the score is more than the recorded plays are worth. In a new run of 600 toy worlds this caught the
+  double count in all 600, and the ceiling alone in 247. The ceiling is still needed: it uses only the world and the score, so a wrong play log cannot hide from it.
+- **Limits, from round 5.** The ceiling assumes perfect foresight, so "40% of the ceiling" does not mean 60% was left on the table. It is never published that way.
+  A high ceiling does not prove that two policies can be told apart; only a low one proves something. On held worlds the sealer releases only pass or fail,
+  because the number itself describes the world.
 
 | Field | Content |
 |---|---|
 | Change | BD-037.03: exact ceiling library in `fquarry-gym`. BL-A7 in BD-037.02 uses it |
-| Graveyard and family | No graveyard entry fits. Family 26 (convex duality), assurance ladder §0.11 |
-| Baseline to beat | Today: compare with BL-A2 and trust the scorer |
-| Proof obligation | Every season the engine accepts maps to an `x` with `A x ≤ b`, and its score equals `c·x`. Checked on every run |
+| Graveyard | No entry fits. The method is convex duality, with §0.11 for how much assurance to claim |
+| Baseline to beat | Compare with BL-A2 and trust the scorer |
+| Proof obligation | Every season the engine accepts maps to an `x` with `A x ≤ b`, and its score is at most `c·x`. Checked on every run |
 | Budget | A fixed iteration cap for finding `y`. When it runs out, use the best `y` so far. `y = 0` is always valid |
-| Fallback | If the mapping check fails, withhold the ceiling and report BL-A7 as absent. The season result does not depend on it |
-| Main risk | A constraint that is too tight makes the ceiling false. The mapping check catches that; dropping a constraint is always safe |
+| Fallback | A play that breaks a row but stays within the ceiling: report BL-A7 as absent, file a defect, keep the season result. A score that is above the ceiling or not explained by the plays stops the gate |
+| Main risk | A constraint that is too tight makes the ceiling false. The check of the plays names that row; dropping a constraint is always safe |
 | Rollback | Remove the BL-A7 row from the slate. Nothing else reads it |
-
-#### Card B. What a table with withheld cells still gives away
-
-- **Idea.** Draw each withheld cell as a line between its row and its column. With printed totals, a cell can be computed exactly
-  if and only if removing its line disconnects the drawing.
-- **Why the old rule fails.** "No line may have exactly one withheld cell" passes tables that leak. In a 4 by 4 table with nine
-  cells withheld, every row and column has at least two, and cell (0,2) can still be computed.
-- **Same theorem on a flow sheet.** An unmeasured flow can be computed if and only if it is such a line among the unmeasured flows. A
-  meter can be checked against the others if and only if its two ends lie in different unmeasured groups.
-- **Check.** 2,963 random tables and 1,895 random flow sheets against exact linear algebra: 0 disagreements.
-
-| Field | Content |
-|---|---|
-| Change | BD-019.09: one pure library. Used by BD-019.02 (REF-252), BD-019.06 and BD-029 |
-| Graveyard and family | §10.2 (max-flow; the ordinary algorithm is enough at this size), family 32 (graph theory) |
-| Baseline to beat | The one-line rule in BD-019.06, which I wrote |
-| Budget | Tables here have at most a few thousand cells. Above a registered size it refuses instead of guessing |
-| Fallback | If the audit cannot run, publish no derived figure from that table |
-| Main risk | Someone uses it to compute a withheld value. The library returns cell positions and a verdict, never the value |
-| Rollback | The one-line rule stays in place underneath |
-
-#### Card C. Worlds that do not exist until the policy is frozen
-
-- **Idea.** Commit the policy, the analysis and a sealer secret. Name a future pulse of a public random source. Mix that pulse into
-  the seed. Nobody can know the worlds beforehand, and nobody can redraw them quietly.
-- **Why it matters here.** One operator owns every role. DERIVATION: a 5% test passes a worthless policy 51% of the time after 14
-  silent redraws, and 95% after 59.
-- **Check.** FACT: on 2026-12-22 the NIST beacon and drand both answered. NIST publishes a pulse every 60 seconds.
-
-| Field | Content |
-|---|---|
-| Change | BD-018.05 captures pulses through `fquarry-mirror`. BD-036, BD-060 and BD-037.01 use them for confirmation panels only |
-| Graveyard and family | §11.17 (public append-only logs) is the nearest entry |
-| Baseline to beat | A commitment alone hides a seed, but does not show how many were tried first |
-| Budget | One pulse per confirmation request |
-| Fallback | If the named pulse is missing, the rule fixed in the commitment names the next one. No pulse, no confirmation run |
-| Main risk | The beacon is an outside service that calls itself a beta. drand is the registered second source |
-| Rollback | Development worlds never use it. Without it, a confirmation is labelled as having no outside randomness |
-
-#### Card D. A forecast date nobody has to vouch for
-
-- **Failure.** `verify_intake_witness` checks a real signature, but `proof_digest` is only signed over. No code compares it with a proof
-  of time. A signer could state any time, and one owner controls the signing machine.
-- **Idea.** Put the day's commitments in one manifest and anchor its hash in the Bitcoin chain through OpenTimestamps. Only the hash
-  leaves the machine. The time then rests on proof of work, not on a person or a clock.
-- **Upper bound.** DERIVATION: use the median header time of the 11 blocks after the anchoring block. A single block's time can be
-  wrong by an hour or more; that median is honest if most miners are.
-- **Owner bead.** BD-048.01. **Fallback:** without a completed proof before the deadline, the entry stays retrospective, as today.
 
 #### Card E. Lab results that carry their own sampling error
 
-- **Idea.** For a sieve result, `Var = p(1−p)·[(1−p)·m_c + p·m_f] / M`: `p` is the true oversize fraction, `m_c` and `m_f` are the
-  average piece masses above and below the sieve, and `M` is the sample mass.
-- **In numbers.** With a 10 kg sample of roughly 28 mm and 14 mm stone [U] and a 5% limit, a lot at a true 4% reads as failing about
-  1 time in 6. A lot at a true 6% reads as passing more than 1 time in 5. The formula matched simulation (0.0106 both ways).
-- **Owner beads.** BD-027.03 holds the formula and widens the guard band. **Limit:** it assumes a well-mixed lot. Segregation adds
-  error, so this is a lower bound and is labelled as one.
+- **Idea.** For a sieve result, `Var = p(1−p)·[(1−p)·m_c + p·m_f] / M`: `p` is the true oversize fraction, `m_c` and `m_f` are the average piece masses
+  above and below the sieve, and `M` is the sample mass.
+- **In numbers.** With a 10 kg sample of roughly 28 mm and 14 mm stone [U] and a 5% limit, a lot at a true 4% reads as failing about 1 time in 6. A lot at
+  a true 6% reads as passing more than 1 time in 5. The formula matched simulation (0.0106 both ways).
+- **Round 5: the gym needs this more than the product does.** If gym assays are exact, a policy learns to run at 4.9% with no risk. With a real sample that lot is
+  rejected 47% of the time. To keep the risk under 5%, the true value has to stay below about 3.4%. So BD-036 draws each assay with this error.
+- **Limit.** It assumes a well-mixed lot. Segregation adds error, so this is a lower bound and is labelled as one.
 
 #### Card F. Try every schedule of the small program
 
-- **Idea.** The pinned `asupersync 0.7.0` already contains an exact schedule explorer. The intake test has about four tasks, which may be
-  small enough to try every order instead of 1,000 random ones.
-- **Owner bead.** BD-010.01. **Limit:** it covers one worker and no injected faults. If the search does not finish within its limits, the result
-  is "bounded", with the number tried. That also closes the bead.
+- **Idea.** The pinned `asupersync 0.7.0` already contains an exact schedule explorer. The intake test has about four tasks, which may be small enough to try
+  every order instead of 1,000 random ones.
+- **Limit.** It covers one worker and no injected faults. If the search does not finish within its limits, the result is "bounded", with the number tried. That
+  also closes the bead. Give it a day, not a week.
+
+#### How the cards fit together
+
+| Pair | Rule |
+|---|---|
+| A and B | One verifier module and one public log serve both. A is built first |
+| D and E | The ceiling must use the assay results drawn in the world, not the true quality. Otherwise a load that passes by luck beats the "ceiling" |
+| C and Tally | The library gives bounds from exact readings. BD-029 handles noisy readings and does not claim these bounds for them |
+| D and BD-031 | BD-031's solver proposes the prices. The ceiling check never trusts it |
+
+Order: A, C and F can start today. B follows A. E comes with BD-027.03. D waits for the first world.
 
 #### Exact identities added to existing beads
 
-- **BD-028.** If every type of ledger event moves mass without creating any, then every sequence of events conserves mass. One check per
-  event type replaces sampling over sequences.
-- **BD-035.03.** Over any finished trace, the time integral of trucks on site equals the sum of their times on site, exactly. A trip
-  log that breaks this has lost or double-counted a truck.
+- **BD-028.** If every type of ledger event moves mass without creating any, then every sequence of events conserves mass. One check per event type
+  replaces sampling over sequences.
+- **BD-035.03.** Over any finished trace, the time integral of trucks on site equals the sum of their times on site, exactly. A trip log that breaks this
+  has lost or double-counted a truck.
 
 #### Kept from earlier rounds
 
-1. **Which extraction errors can hide.** In a table with row and column totals, an error pattern is invisible only if it sums to zero
-   along every row and column. The smallest has four cells, at the corners of a rectangle. So every error in one, two or three cells is
-   detected, and a single error is located.
-2. **Rounded tables.** If each figure is rounded to unit `u`, a line of `k` cells can miss its printed total by up to `(k+1)·u/2` without
-   any error. The check allows exactly that much and reports it as the smallest error it can see.
-3. **Conservation for every feed.** Where a T0 card is linear in the feed, exact column sums of 1 for dry solids, counting rejects, fines
-   and pond, prove conservation for every feed in its regime box. The random tests stay for the parts that are not linear.
-4. **More agents do not shorten a chain.** Time to finish is at least the longest chain and at least total work divided by agents. Here
-   the chain dominates, so narrowing an edge beats adding agents. That is why §6.3 exists.
+1. **Which extraction errors can hide.** In a table with row and column totals, an error pattern is invisible only if it sums to zero along every row and
+   column. The smallest has four cells, at the corners of a rectangle. So every error in one, two or three cells is detected, and a single error is located.
+2. **Rounded tables.** If each figure is rounded to unit `u`, a line of `k` cells can miss its printed total by up to `(k+1)·u/2` without any error. The check
+   allows exactly that much and reports it as the smallest error it can see.
+3. **Conservation for every feed.** Where a T0 card is linear in the feed, exact column sums of 1 for dry solids, counting rejects, fines and pond, prove
+   conservation for every feed in its regime box. The random tests stay for the parts that are not linear.
+4. **More agents do not shorten a chain.** Time to finish is at least the longest chain and at least total work divided by agents. Here the chain dominates, so
+   narrowing an edge beats adding agents. That is why §6.3 exists.
 
 #### Considered and rejected
 
 | Idea | Why not |
 |---|---|
-| Ceiling as a statistical adjustment to save test blocks | My first run promised 68% fewer blocks. For realistic policy gaps the saving was 3% to 31% |
+| Ceiling as a statistical adjustment to save test blocks | My first run promised 68% fewer blocks. For three realistic policies the saving was 3% to 31% |
+| NIST or drand beacon | Replaced by block headers (Card B) |
+| Timestamps from a certificate authority (RFC 3161) | Faster, but someone has to be trusted, and checking them needs new certificate code |
 | Estimating missing operations from two overlapping lists | Needs MSHA and permit records linked first, and the lists are not independent. Bounds only, for BD-045.01 |
 | Fault injection guided by lineage (§13.13) | Useful after Card F shows what the plain search covers |
 | New exact LP certificates, minimax regret, always-valid tests, shared random draws | Already in the plan (G-PLANT-2, GATE-GYM-06, §11.4, §13.4) |
@@ -392,7 +445,7 @@ EV is (impact × confidence × reuse) / (effort × friction), each from 1 to 5. 
 The owner delegated these five questions and named two answers: agents may act as Evidence Lead, and the BLS contact string is approved.
 
 1. **Forecast witness (BD-048, BD-048.01).** One manifest per day, signed by the `fqauditor` account on `vmi1152480` and anchored through
-   OpenTimestamps (Card D). The signature says which service accepted the entry. The outside proof says when. Neither is enough alone.
+   OpenTimestamps (§6.5, Card A). The signature says which service accepted the entry. The outside proof says when. Neither is enough alone.
 2. **BLS access (BD-018.04).** Approved. FACT, tested from the mirror host: with `fquarry-mirror/0.1` the BLS terms page returns 403. With
    `fquarry-mirror/0.1 (+https://franken-aggregates.com)` the same page returns 200, and so does the WPU1321 series, up to November 2026.
    The string holds no name and no email address. The binary has to support it first, because the config file rejects unknown keys.
@@ -410,6 +463,7 @@ The owner delegated these five questions and named two answers: agents may act a
 - If BD-030.03 cannot start after BD-028 and BD-027.03, restore the old edge and say so. The same holds for every edge in
   §6.3.
 - If BD-055.01 needs a new framework, stop and shrink it. It is one path through existing code.
+- If a card in §6.5 fails its own check, use its fallback and say so. No milestone waits for a card to be clever.
 
 ### 6.8 Next reality check
 
@@ -455,6 +509,11 @@ Repeat when BD-019.07 closes, or in four weeks.
 | `corpus build --tier mvc-0 --real-only` | Refused REF-267, no staged inputs |
 | Stable `rustfmt` on 361 `.rs` files | 83 differ |
 | `cargo check --workspace --all-targets --keep-going`, main closure, 1.100.0, `vmi1152480` | **Fail**: exactly one target does not compile, `gate_geo_04_case.rs`, with 3 errors; 1 dead-code warning |
+| Mathematics of §6.5, throwaway scripts | Each result is stated in its card. They test the method on toy data, not the product |
+| 13 real block headers from height 981103 | Links, hashes and work verify; a changed byte and a missing header are caught |
+| BLS pages from the mirror host, two contact strings | 403 with today's string, 200 with the approved one (§6.6) |
+| Longest chains after the four new beads | Unchanged: M0 exit 18, wedge 20, M1 exit 25; 0 cycles |
+| `partner_package_bd056.rs` after its edit on 2026-12-22 | **Not run**: no worker was free. It parses (`rustfmt`), and its text rules were replayed on the real record and on five filled-in copies |
 | Per-crate tests; the other 49 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
 
 ## 8. Corrections to earlier drafts
@@ -464,3 +523,11 @@ Repeat when BD-019.07 closes, or in four weeks.
 - It told readers not to add anything to the bootstrap beads. BD-006 and BD-008 still lack code their criteria require.
 - BD-068.02 told every M0 script to use the shared step logger. Seven bootstrap beads are required to use their own.
 - It counted ten missing identity types for BD-006.01. The number is eight.
+- My rule for withheld cells in BD-019.06, "no line with exactly one", misses real leaks. Card C replaces it.
+- I first claimed that the ceiling saves 68% of the test blocks. For realistic policies it is 3% to 31%, so the idea was dropped.
+- BD-018.04 called the BLS block a terms-page problem. The cause is the contact string.
+- I called `vmi1153651` broken. It was busy with another project's build, and a source lock made my jobs fail there.
+- BD-037.03's check could never report a score above the ceiling, because an earlier test caught the same case and filed it as harmless.
+  A double count would have passed. The two tests now give separate verdicts, and an overpaid or impossible score stops the gate.
+- BD-048.01 told authors to register 24 hours before a deadline. With one manifest a day that can be too late. It is 48 hours.
+- BD-036 and BD-037.02 still quoted the old §32.5 rule, which draws the worlds before the freeze. Both are corrected.

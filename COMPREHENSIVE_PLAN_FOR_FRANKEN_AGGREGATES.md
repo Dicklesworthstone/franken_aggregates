@@ -1787,6 +1787,10 @@ questions. A finite-horizon spend or a qualified anytime procedure must bind the
   descriptive scores. Missing witness proof blocks the affected prospective score immediately (ADJ-X2-7).
 - **OPEN-FCST-1.** Forecast and data leads, M0. Qualify independent intake, first-publication evidence and
   resolver coverage by lane. Default to pending or retrospective records where either time bound is missing.
+  Intake was decided by the owner's delegation on 2026-12-22: a separate service account signs one numbered, public
+  manifest per day, and the upper time bound comes from an outside proof-of-work timestamp that anyone can check
+  offline (BD-048.01). The signer's stated time is never used. First-publication evidence and resolver coverage
+  stay open.
 - **OPEN-FCST-2.** Public data and statistics leads, M3. Register cluster/serial dependence, power and minimum
   coverage for each proposed confirmation, including DOT item grain and opening chronology. Default to monitoring
   with a published empirical denominator. A matched forecast-transfer comparison remains exploratory (ADJ-X2-6).
@@ -10010,9 +10014,13 @@ Every M2/M3/M4 promotion remains evidence-contingent (ADJ-X2-6).
 
 ### 32.5 Worlds, comparators and settlement
 
-**DESIGN.** Each held world commits fit lineage, support, family/severity, partition and runout before policy
-intake. Publish the permitted menu and use §32.4's `WorldCommitment` for held identities. Hold out sites,
-as-of vintages, linked weather/market blocks and mechanisms.
+**DESIGN.** Commit each held world's fit lineage, support, family/severity and partition, the generator settings and a
+sealer secret before policy intake. Derive the seeds of a confirmation panel after the request is frozen, from that
+secret and the header of the 12th block after the one that anchors the frozen request (BD-048.01), and commit the
+generated worlds and runout before the first held run. *Why:* one operator holds the policy and sealer roles, and
+a commitment alone does not show how many draws were discarded first. Draw lab results with sampling error (§18).
+Publish the permitted menu and use §32.4's `WorldCommitment` for held identities. Hold out sites, as-of vintages,
+linked weather/market blocks and mechanisms.
 `CorrectlySpecified` denotes the generator control. Use probability weights only with independent support.
 Key matched exogenous draws with §13.4's pinned RNG revision and key/counter mapping, including the sealed
 realization, registered process, entity, stable scenario opportunity and draw slot. Keep policy randomness
@@ -10046,7 +10054,7 @@ reversible commitments and the option value of alternate supply, stockpiles, rai
 | BL-A2 | Competent operator using qualified cover, ready eligible loads, maintenance and stripping |
 | BL-A3 / BL-A4 | Deterministic slate/network LP with feasible fallback and robust/scenario planner |
 | BL-A5 / BL-A6 | Own-side delivered-cost and win/loss baseline and queue-aware appointments |
-| BL-A7 / BL-A8 | Sealed-truth bound off the promotion slate and licensed frozen reference-agent diagnostic |
+| BL-A7 / BL-A8 | Sealed-truth bound off the promotion slate (an exact dual ceiling on a relaxation of the season, BD-037.03) and licensed frozen reference-agent diagnostic |
 
 Give each comparator the same admissible information, guard and budget envelope as the candidate.
 Freeze hard-eligible comparators, companions and service obligations. A desk contrast exchanges one
@@ -14292,10 +14300,12 @@ decision has arrived. An OPEN past its deadline is not a blocker for the rest of
 decision. Owner-level items are listed first because only the owner can close them.
 *Why:* an unanswered question can hold the affected scope while qualified work continues.
 
-**DESIGN (named leads).** A named lead (decision, evidence, geo, dispatch or any other) is a human role that the owner
-assigns. The plan and the beads record it by role, never by name. A lead review is a dated note that names the role
-and cites the digest of the reviewed artifact, and a bead that closes on a review (BD-056) cites that note. *Why:* a
-review that closes a bead needs a record that the verifier can check.
+**DESIGN (named leads).** A named lead (decision, evidence, geo, dispatch or any other) is a role that the owner
+assigns to a person or, by the owner's order of 2026-12-22, to an agent as Evidence Lead. An agent in that role never
+reviews work it wrote, and its note says that an agent did the review. The plan and the beads record a lead by role,
+never by name. A lead review is a dated note that names the role and cites the digest of the reviewed artifact, and a
+bead that closes on a review (BD-056) cites that note. *Why:* a review that closes a bead needs a record that the
+verifier can check.
 
 ### 44.2 Owner decisions
 
@@ -14835,6 +14845,10 @@ receipt (BD-006.01, BD-008.01), hold a library that a consumer needs without its
 come from running real files (BD-019.04 to BD-019.08). BD-055.01 is the first quarry run and issues no receipt.
 BD-035.03 holds the trip model, which BD-035, BD-037.02 and BD-041 need and which sat in the capability child BD-035.01,
 where §46.3 lets no exit bead wait for it.
+Ambition rounds 4 and 5 of the same check added four children, each from a failure found in the code or the beads:
+BD-048.01 (outside time proof, daily manifest and witness service), BD-019.09 (what withheld cells and missing meters
+still give away), BD-010.01 (every schedule of the intake program) and BD-037.03 (a ceiling no policy can beat).
+None of them lengthens the longest chain to M0 exit, the wedge or M1 exit.
 BD-012, BD-019.02 and BD-022 run BD-024.03's `robot-docs refusal` route in their scripts without waiting for its
 receipt. The route is on `main`, and BD-068 waits for all four, so the M0 exit is unchanged. *Why:* the longest
 serial chain sets the calendar, and an edge that carries no code or data only lengthens it.
