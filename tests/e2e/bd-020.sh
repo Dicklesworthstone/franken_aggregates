@@ -317,7 +317,11 @@ run_expect_exit 0 "$OUT_DIR/dot_monitor.json" \
 python3 -I -c '
 import json, sys
 bls = json.load(open(sys.argv[1]))["data"]
-assert bls["scored_count"] == 1 and bls["net_mae_improvement_scaled"] == "150" and bls["dot_monitor"] is None
+assert bls["scored_count"] == 1 and bls["dot_monitor"] is None
+# The two BLS opportunities are different series, so their losses are never added into one number.
+assert bls["score_cohort_count"] == 2 and bls["net_mae_improvement_scaled"] is None
+net = {c["scope"]["series"]: (c["scored_count"], c["net_mae_improvement_scaled"]) for c in bls["score_cohorts"]}
+assert net == {"WPU1321": (1, "150"), "WPU1321-N8": (0, None)}, net
 assert bls["witness_verified"] is False and bls["witness_assurance"] == "RecordedAtImportNotReverified"
 dot_env = json.load(open(sys.argv[2]))["data"]
 d = dot_env["dot_monitor"]

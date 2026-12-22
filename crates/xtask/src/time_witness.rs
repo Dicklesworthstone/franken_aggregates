@@ -36,7 +36,7 @@ use crate::forecast_day1::{
     load_witness_trust_config, parse_ed25519_verification_key, parse_flag_value, print_error,
     print_ok, validate_safe_opportunity_id, witness_signing_preimage,
 };
-use crate::sign_collection::load_signing_key;
+use crate::sign_collection::{KeyLoadError, check_new_key_location, load_signing_key};
 
 pub const SUBMISSION_SCHEMA: &str = "fquarry.commitment_submission.v1";
 /// An entry can wait a day for the next manifest, and its proof then takes hours.
@@ -612,6 +612,15 @@ fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         .map_err(|e| io_error("create", path, &e))
 }
 
+fn key_refused(e: KeyLoadError) -> ForecastError {
+    ForecastError {
+        code: Some(e.refusal_code().to_string()),
+        exit_code: e.exit_code(),
+        message: e.message().to_string(),
+        next_action: "fquarry doctor --json".to_string(),
+    }
+}
+
 fn random_32() -> Result<[u8; 32]> {
     let mut out = [0u8; 32];
     let source = Path::new("/dev/urandom");
@@ -667,12 +676,7 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
             .map_err(|_| ForecastError::cli_usage("--sequence needs a whole number"))
     };
     let signer = || {
-        let key = load_signing_key(&path("--key")?).map_err(|e| ForecastError {
-            code: Some(e.refusal_code().to_string()),
-            exit_code: e.exit_code(),
-            message: e.message().to_string(),
-            next_action: "fquarry doctor --json".to_string(),
-        })?;
+        let key = load_signing_key(&path("--key")?).map_err(key_refused)?;
         let trust = trust()?;
         if parse_ed25519_verification_key(&trust.verification_endpoint_or_key)?
             != key.verifying_key()
@@ -684,6 +688,8 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
 
     match command.as_str() {
         "keygen" => {
+            let key_path = path("--key")?;
+            check_new_key_location(&key_path).map_err(key_refused)?;
             let seed = random_32()?;
             let public = SigningKey::from_bytes(&seed).verifying_key();
             let config = WitnessTrustConfig {
@@ -696,7 +702,7 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 synthetic_fixture_only: false,
             };
             config.validate(false)?;
-            write_new(&path("--key")?, encode_hex(&seed).as_bytes(), 0o400)?;
+            write_new(&key_path, encode_hex(&seed).as_bytes(), 0o400)?;
             write_new(
                 &path("--trust-config-out")?,
                 &encode_jcs_and_digest(&config)?.0,

@@ -11,12 +11,15 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signature, SigningKey};
 use fquarry_wire::commitment_log::{CommitmentKind, CommitmentLog, TimeEvidence};
 use fquarry_wire::hex::{HexBytes, decode_hex, encode_hex};
-use fquarry_wire::time_anchor::{AnchorStep, TimeAnchorProof};
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorStep, BlockHeader, TimeAnchorProof};
 use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
 use proptest::prelude::*;
 use serde_json::Value;
 use tempfile::TempDir;
-use xtask::forecast_day1::{IntakeWitnessRecord, WitnessTrustConfig, witness_signing_preimage};
+use xtask::forecast_day1::{
+    ChronologyVerdict, IntakeWitnessRecord, WitnessTrustConfig, decode_commitment_strict,
+    decode_roster_strict, verify_intake_witness, witness_signing_preimage,
+};
 use xtask::time_witness::{
     CutReport, OtsFile, REGISTRATION_LEAD_NS, SUBMISSION_SCHEMA, ServiceState, Submission,
     may_end_retrospective, run_cli,
@@ -34,6 +37,13 @@ fn fixture() -> Value {
 
 fn fixture_ots() -> Vec<u8> {
     decode_hex(fixture()["ots_file"].as_str().unwrap()).unwrap()
+}
+
+/// Two synthetic forecasts whose manifests were really stamped on 2026-12-22, with the finished stamps and
+/// the public block headers. `stamp.json` was computed by a separate script, not by the code under test.
+fn stamped(part: &str, name: &str) -> Vec<u8> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/time_witness");
+    fs::read(root.join(part).join(name)).unwrap()
 }
 
 /// `.ots` bytes for `subject` with one SHA-256 step and the attestations given as raw tree bytes.
@@ -56,6 +66,8 @@ struct Service {
 impl Service {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
+        // The key lies in this folder, so it must be private whatever the umask is.
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let state = ServiceState::open(&dir.path().join("state")).unwrap();
         fs::create_dir(dir.path().join("drop")).unwrap();
         let key = SigningKey::from_bytes(&[0x31; 32]);
@@ -355,6 +367,95 @@ fn completion_issues_a_signed_record_whose_evidence_verifies() {
 }
 
 #[test]
+fn real_time_stamps_admit_one_forecast_and_find_the_other_late() {
+    let service = Service::new();
+    for (sequence, part, day) in [(1, "accepted", "2026-12-22"), (2, "late", "2026-12-23")] {
+        let expected: Value = serde_json::from_slice(&stamped(part, "stamp.json")).unwrap();
+        fs::write(
+            service.drop_dir().join("opening.json"),
+            stamped(part, "opening.json"),
+        )
+        .unwrap();
+        let report = service.cut(day).unwrap();
+        assert_eq!(report.subject.to_string(), expected["subject"]);
+
+        let ots_path = service
+            .state
+            .manifest_path(sequence)
+            .with_extension("json.ots");
+        fs::write(&ots_path, stamped(part, "manifest.ots")).unwrap();
+        let headers: Vec<BlockHeader> = String::from_utf8(stamped(part, "headers.txt"))
+            .unwrap()
+            .lines()
+            .map(|line| BlockHeader(HexBytes::parse(line).unwrap()))
+            .collect();
+        let done = service
+            .state
+            .complete(
+                sequence,
+                &headers,
+                &service.key,
+                &service.trust,
+                &ANCHOR_POLICY,
+            )
+            .unwrap();
+        let bound = done.upper_time_bound_ns.0;
+        assert_eq!(bound.to_string(), expected["upper_time_bound_ns"]);
+
+        let roster = decode_roster_strict(&stamped(part, "roster.json")).unwrap();
+        let (commitment, _, digest) =
+            decode_commitment_strict(&stamped(part, "commitment.json")).unwrap();
+        let record: IntakeWitnessRecord =
+            serde_json::from_slice(&fs::read(&done.issued[0]).unwrap()).unwrap();
+        let evidence = fs::read(done.issued[0].with_extension("time.json")).unwrap();
+        let verdict = verify_intake_witness(
+            &record,
+            Some(&evidence),
+            &service.trust,
+            &ANCHOR_POLICY,
+            &commitment,
+            digest,
+            &roster.rows[0],
+        )
+        .unwrap();
+        let in_time = bound < roster.rows[0].intake_deadline_ns.0;
+        assert_eq!(in_time, part == "accepted");
+        match verdict {
+            ChronologyVerdict::Eligible {
+                witness_upper_bound_ns,
+                ..
+            } => assert!(in_time && witness_upper_bound_ns.0 == bound),
+            ChronologyVerdict::Withheld { refusal_code, .. } => {
+                assert!(!in_time);
+                assert_eq!(refusal_code, "FQUARRY-REF-308");
+            }
+        }
+    }
+}
+
+/// `registries/commitment_log.jsonl` is the public copy of the witness service's log.
+#[test]
+fn the_published_log_is_whole_and_signed_by_the_published_key() {
+    let registry = |name: &str| format!("{}/../../registries/{name}", env!("CARGO_MANIFEST_DIR"));
+    let check = |log: &str| {
+        let trust = registry("witness_trust.json");
+        let args = ["check-log", "--log", log, "--witness-config", &trust];
+        run_cli(&args.map(str::to_string))
+    };
+    let log = registry("commitment_log.jsonl");
+    assert_eq!(check(&log), 0);
+
+    // Control: the same log under a signature with one changed digit.
+    let text = fs::read_to_string(&log).unwrap();
+    let at = text.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
+    let digit = if &text[at..=at] == "0" { "1" } else { "0" };
+    let dir = TempDir::new().unwrap();
+    let forged = dir.path().join("log.jsonl");
+    fs::write(&forged, [&text[..at], digit, &text[at + 1..]].concat()).unwrap();
+    assert_eq!(check(forged.to_str().unwrap()), 8);
+}
+
+#[test]
 fn an_entry_changed_after_the_cut_gets_no_signed_record() {
     let service = Service::new();
     let honest = service.submit("honest", "author-a");
@@ -437,6 +538,16 @@ fn command_line_makes_a_private_key_cuts_and_applies_only_the_live_policy() {
     let first_key = fs::read(&key).unwrap();
     assert_eq!(run(&keygen), 5, "an existing key is never replaced");
     assert_eq!(fs::read(&key).unwrap(), first_key);
+
+    // A key is not written where another account could swap it, because signing would then refuse it.
+    let shared = root.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o770)).unwrap();
+    let (shared_key, shared_trust) = (text("shared/witness.key"), text("shared/trust.json"));
+    let mut in_shared = keygen;
+    (in_shared[2], in_shared[8]) = (&shared_key, &shared_trust);
+    assert_eq!(run(&in_shared), 7);
+    assert!(names(&shared).is_empty());
 
     let signer = ["--key", &key, "--witness-config", &trust];
     let cut = [

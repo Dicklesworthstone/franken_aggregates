@@ -167,11 +167,7 @@ pub fn load_signing_key_observed(
     }
 
     #[cfg(unix)]
-    let signer_uid = current_effective_uid().map_err(|e| {
-        KeyLoadError::PermissionDenied(format!(
-            "cannot determine signer effective uid to check key custody: {e}"
-        ))
-    })?;
+    let signer_uid = signer_uid()?;
     #[cfg(unix)]
     check_parent_dir_custody(path, signer_uid)?;
 
@@ -637,6 +633,21 @@ fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadFileErr
         )));
     }
     Ok(buf)
+}
+
+#[cfg(unix)]
+fn signer_uid() -> Result<u32, KeyLoadError> {
+    current_effective_uid().map_err(|e| {
+        KeyLoadError::PermissionDenied(format!(
+            "cannot determine signer effective uid to check key custody: {e}"
+        ))
+    })
+}
+
+/// Refuse a new key file in a folder from which [`load_signing_key`] would later refuse to read it.
+#[cfg(unix)]
+pub(crate) fn check_new_key_location(path: &Path) -> Result<(), KeyLoadError> {
+    check_parent_dir_custody(path, signer_uid()?)
 }
 
 #[cfg(unix)]

@@ -60,8 +60,19 @@ As root, from a folder with this directory's files and a Linux `xtask` built thr
          --trust-config-out /var/lib/fquarry-witness/trust.json
        install -o root -g root -m 0644 /var/lib/fquarry-witness/trust.json /etc/fquarry-witness/trust.json
 
+   `keygen` refuses a folder that another account can write to (exit 7), because that account could swap the key.
+
 4. Copy the unit and the timer to `/etc/systemd/system/`, then `systemctl daemon-reload` and
    `systemctl enable --now fquarry-witness.timer`.
+
+## In service since 2026-12-22
+
+- Trust root `fquarry-witness-1`, published as `registries/witness_trust.json`. The published log is
+  `registries/commitment_log.jsonl`.
+- Entries 1 and 2 are the two synthetic forecasts of the test fixture (`crates/xtask/tests/fixtures/time_witness/`), not
+  forecasts about aggregates. Both were cut on the first day, so the second carries the day label `2026-12-22.2`.
+- Both stamps are in Bitcoin block 981179. The proven upper bound is 2026-12-22T14:49:54Z. The first forecast's deadline lay
+  after it; the second's, 13:00:00Z, lay before it, so the forecast check refuses that one as late.
 
 ## Use
 
@@ -76,8 +87,8 @@ As root, from a folder with this directory's files and a Linux `xtask` built thr
 - Copy new lines of `state/log.jsonl` to `registries/commitment_log.jsonl`. Old lines never change.
 - Check a manifest offline, on any machine:
 
-      xtask time-witness check-log --log registries/commitment_log.jsonl --witness-config trust.json
-      xtask time-witness verify --log registries/commitment_log.jsonl --sequence <n> --proof <n>.json --witness-config trust.json
+      xtask time-witness check-log --log registries/commitment_log.jsonl --witness-config registries/witness_trust.json
+      xtask time-witness verify --log registries/commitment_log.jsonl --sequence <n> --proof <n>.json --witness-config registries/witness_trust.json
 
 ## When something fails
 
