@@ -4893,7 +4893,7 @@ fn lock_forecast_store(root: &Path, exclusive: bool) -> Result<File, ForecastReg
         ));
     }
     if exclusive {
-        file.lock()
+        crate::backend::lock_exclusive(&file, &path)
     } else {
         file.lock_shared()
     }

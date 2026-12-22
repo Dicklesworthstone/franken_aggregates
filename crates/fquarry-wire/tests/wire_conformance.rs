@@ -778,7 +778,7 @@ fn fa_intent_v1_roundtrip_unknown_field_numeric_generation_and_dependency_bounda
     let planted_table = format!("{manifest_text}\n[dependencies.ed25519-dalek]\nversion = \"2\"\n");
     assert!(check_wire_prod_dependencies(&planted_table).is_err());
     let planted_target =
-        format!("{manifest_text}\n[target.'cfg(unix)'.dependencies]\nsha2 = \"0.10\"\n");
+        format!("{manifest_text}\n[target.'cfg(unix)'.dependencies]\nring = \"0.17\"\n");
     assert!(check_wire_prod_dependencies(&planted_target).is_err());
     // Dev-dependencies stay outside the production boundary.
     let dev_only = format!("{manifest_text}\n[dev-dependencies.extra-dev]\nversion = \"1\"\n");

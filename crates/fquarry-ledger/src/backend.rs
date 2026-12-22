@@ -1,6 +1,6 @@
 //! Local immutable-file mechanics. No mutable head, authority fence or effect index.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,26 @@ use crate::CasError;
 use crate::fault::{BoundaryFaultHook, PublicationBoundary};
 
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Take the exclusive lock on a store's permanent lock file and check that it excludes anyone.
+///
+/// Some mounts grant the same exclusive lock twice; NFS on macOS does (seen 2026-12-22). Two
+/// writers would then replace each other's head, so a store on such a mount takes no writer.
+pub(crate) fn lock_exclusive(file: &File, path: &Path) -> io::Result<()> {
+    file.lock()?;
+    require_exclusion(File::open(path)?.try_lock_shared())
+}
+
+fn require_exclusion(second_lock: Result<(), TryLockError>) -> io::Result<()> {
+    match second_lock {
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(error)) => Err(error),
+        Ok(()) => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this file system grants an exclusive lock twice; move the store to a local disk",
+        )),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct LocalFs {
@@ -334,4 +354,33 @@ fn sync_directory(path: &Path) -> Result<(), CasError> {
     File::open(path)
         .and_then(|file| file.sync_all())
         .map_err(|e| CasError::io("sync storage namespace", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_that_two_holders_can_take_is_refused() {
+        let err = require_exclusion(Ok(())).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        let err = require_exclusion(Err(TryLockError::Error(io::ErrorKind::Other.into())));
+        assert_eq!(err.unwrap_err().kind(), io::ErrorKind::Other);
+        require_exclusion(Err(TryLockError::WouldBlock)).unwrap();
+    }
+
+    #[test]
+    fn a_local_disk_gives_a_real_exclusive_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("LOCK");
+        let holder = File::create(&path).unwrap();
+        lock_exclusive(&holder, &path).unwrap();
+        let second = File::open(&path).unwrap();
+        assert!(matches!(
+            second.try_lock_shared(),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(holder);
+        second.try_lock_shared().unwrap();
+    }
 }

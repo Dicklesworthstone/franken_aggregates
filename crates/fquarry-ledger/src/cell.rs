@@ -38,6 +38,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::CasError;
+use crate::backend::lock_exclusive;
 use crate::effect::{
     EffectError, EffectPreflight, EffectRequest, FrameDisposition, StoredDisposition,
 };
@@ -822,7 +823,7 @@ impl Cell {
             ));
         }
         let lock_result = if exclusive {
-            file.lock()
+            lock_exclusive(&file, &path)
         } else {
             file.lock_shared()
         };
