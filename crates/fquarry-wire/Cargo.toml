@@ -1,7 +1,8 @@
 # Leaf wire crate shared across all four Cargo closures (main, ingest, mcp, oracle).
-# Boundary (§12.4, §36.4, BD-003 + BD-017): std, serde family, and audited `blake3`
-# (added by BD-017 for `fquarry-wire::steplog` hash links). Zero dependency on
-# `fquarry-core`, `fquarry-runtime`, or any signing/verification cryptography crate.
+# Boundary (§12.4, §36.4, BD-003 + BD-017 + BD-048.01): std, serde family, audited `blake3`
+# (added by BD-017 for `fquarry-wire::steplog` hash links) and audited `sha2` (added by
+# BD-048.01 for `time_anchor` and `commitment_log`). Zero dependency on `fquarry-core`,
+# `fquarry-runtime`, or any signing/verification cryptography crate.
 
 [package]
 name = "fquarry-wire"
@@ -14,6 +15,7 @@ publish.workspace = true
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

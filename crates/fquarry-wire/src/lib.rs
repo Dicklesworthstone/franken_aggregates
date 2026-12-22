@@ -6,21 +6,27 @@
 //! strict bounded JSON / RFC 8785 JCS / `SignedJsonPayload` preimage codec (`canonical`),
 //! and the hash-linked e2e step-log writer and offline checker (`steplog`, BD-017).
 //! `exchange` owns the context-bound `FMT-EXCHANGE-1` manifest DTO and canonical decoder.
+//! `time_anchor` checks an outside proof of time and `commitment_log` the daily commitment
+//! manifests that such proofs cover (BD-048.01).
 //!
 //! Boundary (§12.4, §36.4):
-//! - Depends solely on `std`, `serde`, `serde_json`, and `blake3` (no `fquarry-core`,
-//!   no `fquarry-runtime`, no signing/verification cryptography).
+//! - Depends solely on `std`, `serde`, `serde_json`, `blake3` and `sha2` (no `fquarry-core`,
+//!   no `fquarry-runtime`, no signing/verification cryptography). `sha2` serves `time_anchor` and
+//!   `commitment_log`: Bitcoin proof of work is defined over SHA-256.
 //! - Never signs or verifies signatures; builds JCS bytes and signing preimages and
 //!   carries signature material strictly as opaque metadata.
 
 pub mod canonical;
+pub mod commitment_log;
 pub mod corpus;
 pub mod envelope;
 pub mod exact;
 pub mod exchange;
 pub mod fa_intent;
+pub mod hex;
 pub mod noclaim;
 pub mod steplog;
+pub mod time_anchor;
 
 use std::fmt;
 use std::str::FromStr;
@@ -58,6 +64,19 @@ pub enum WireErrorKind {
     InvalidWorldRef,
     InvalidPayloadHeader,
     PreimageMismatch,
+    AnchorEmpty,
+    AnchorTooManySteps,
+    AnchorStepLength,
+    AnchorHeaderCount,
+    AnchorRootMismatch,
+    AnchorLinkBroken,
+    AnchorTargetTooEasy,
+    AnchorWorkMissing,
+    AnchorSubjectMismatch,
+    ManifestInvalid,
+    LogSequence,
+    LogChainBroken,
+    EntryNotInManifest,
 }
 
 /// Typed wire validation error mapped unconditionally to `FQUARRY-REF-491` (exit 8).

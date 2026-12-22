@@ -9,8 +9,9 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 
 - **No core or runtime edge:** `fquarry-wire` has ZERO dependency on `fquarry-core`, `fquarry-runtime`,
   or any other local workspace crate (`G-SCOPE-1`, §36.4).
-- **Production dependencies (BD-003 + BD-017):** `std`, the `serde` family (`serde`, `serde_json`),
-  and audited `blake3` (added by BD-017 solely for `fquarry-wire::steplog` hash links, §12.4 DESIGN).
+- **Production dependencies (BD-003 + BD-017 + BD-048.01):** `std`, the `serde` family (`serde`,
+  `serde_json`), audited `blake3` (added by BD-017 for `fquarry-wire::steplog` hash links, §12.4 DESIGN)
+  and audited `sha2` (added by BD-048.01 for `time_anchor` and `commitment_log`).
   BD-008 adds `fquarry-wire::exchange` without adding dependencies or storage effects.
 - **Preimage-only signing boundary (§12.4 DESIGN):** `SignedJsonPayload<T>` builds canonical RFC 8785
   JCS UTF-8 bytes and protocol-domain-tagged signing preimages (`be_u64(tag.len()) || tag || jcs_bytes`)
@@ -32,6 +33,9 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 | `exchange` | `FMT-EXCHANGE-1` (`fquarry.exchange.v1`, BD-008) | Context-bound `ExchangeManifest`, explicit `ExpectedParent`, `BodyEncoding`, and strict canonical manifest decoder |
 | `corpus::delimited` | `FMT-DIALECT-1` delimited-record syntax | Bounded logical record/field framing, complete raw record slices, source positions, and content-free typed syntax errors; no source policy or I/O |
 | `corpus::quarantine_worker` | `fquarry.quarantine-worker.v1` | Input/registry-bound summary protocol and strict reply validation between isolated ingest and main; no raw rows or filesystem authority |
+| `hex` | Lowercase hexadecimal | `HexBytes<N>`, `encode_hex`, `decode_hex` |
+| `time_anchor` | `fquarry.time_anchor.v1` (BD-048.01, ADR-FCST-02) | `TimeAnchorProof`, `AnchorPolicy`, `ANCHOR_POLICY`, `verify_time_anchor` |
+| `commitment_log` | `fquarry.commitment_manifest.v1`, `fquarry.time_evidence.v1` (BD-048.01) | `CommitmentManifest`, `commitment_entry`, `CommitmentLog`, `TimeEvidence` |
 
 ## Inputs
 
@@ -164,6 +168,26 @@ The codec performs no file access, archive/workbook extraction, character-set co
 header normalization, PII filtering, source qualification or subtotal classification.
 Those operations remain in the existing consumers. The shared synthetic fixtures bind
 both quarantine consumers to identical known-answer reports and canonical digests.
+
+## Outside Proof of Time (BD-048.01)
+
+DESIGN (ADR-FCST-02). `verify_time_anchor` takes a proof and a policy and returns an upper time bound,
+or refuses with a `WireErrorKind` of its own for each rule. It uses no network, clock or file.
+
+- The steps lead from the SHA-256 of a manifest to the Merkle root of the first of 13 linked block
+  headers. Every header meets its own proof-of-work target, and no target is easier than
+  `ANCHOR_POLICY` allows. Step and header counts are checked before anything is hashed.
+- The bound is the median time of headers 1 to 11 after the anchor. It is wrong only if 6 of those 11
+  miners stamped their blocks early.
+- The floor in `ANCHOR_POLICY` is a quarter of the difficulty of 2026-12-22. Raising it later never
+  affects a stored proof's bytes, but it can refuse an old proof: change it only with a new dated note.
+
+No-claims: the check does not return the block height, gives no lower bound, and does not show that the
+headers belong to the longest chain. It shows that somebody spent the work.
+
+`CommitmentLog::read` refuses an edited, reordered, repeated or missing line. Lines missing from the end
+leave a valid shorter log, which only a comparison with an earlier copy shows. "This was the only
+forecast" can be claimed from the first public push that contains the entry, not from its time proof.
 
 ## What `fquarry-wire` Does Not Claim (§12.6)
 

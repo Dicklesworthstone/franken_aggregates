@@ -53,7 +53,10 @@ fn example() -> QuarantineWorkerReply {
         biff8_workbook: None,
         json_table: None,
     };
-    QuarantineWorkerReply { request, result: QuarantineWorkerResult::Accepted { summary } }
+    QuarantineWorkerReply {
+        request,
+        result: QuarantineWorkerResult::Accepted { summary: Box::new(summary) },
+    }
 }
 
 fn summary(reply: &mut QuarantineWorkerReply) -> &mut QuarantineWorkerSummary {

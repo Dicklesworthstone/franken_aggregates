@@ -304,7 +304,8 @@ impl QuarantineWorkerRefusal {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuarantineWorkerResult {
-    Accepted { summary: QuarantineWorkerSummary },
+    /// Boxed because a summary is far larger than a refusal; the JSON is the same.
+    Accepted { summary: Box<QuarantineWorkerSummary> },
     Refused { refusal: QuarantineWorkerRefusal },
 }
 
@@ -354,16 +355,15 @@ pub fn decode_worker_reply(
             if total.to_string() != summary.accepted_tons_sum {
                 return Err(invalid("quarantine worker total is not canonical"));
             }
-            if let Some(zip) = &summary.zip_member {
-                if zip.archive_sha256 != expected.content_sha256
+            if let Some(zip) = &summary.zip_member
+                && (zip.archive_sha256 != expected.content_sha256
                     || is_zero_digest(&zip.member_sha256) || zip.archive_bytes == 0
                     || zip.archive_bytes > MAX_WORKER_INPUT_BYTES as u64
                     || zip.member_bytes > 128 * 1024 * 1024
                     || !(1..=1024).contains(&zip.archive_entries)
-                    || summary.parsed_ole2_biff8
-                {
-                    return Err(invalid("quarantine worker ZIP provenance is invalid"));
-                }
+                    || summary.parsed_ole2_biff8)
+            {
+                return Err(invalid("quarantine worker ZIP provenance is invalid"));
             }
             if summary.parsed_ole2_biff8 != summary.biff8_workbook.is_some() {
                 return Err(invalid("native BIFF8 parsing requires bound workbook provenance"));
