@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
-use fquarry_wire::envelope::{Envelope, Status, decode_envelope_strict};
+use fquarry_wire::envelope::{Envelope, EvidenceCutView, Status, decode_envelope_strict};
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 
@@ -140,6 +140,10 @@ fn cell_orientation_discovers_resources_and_follows_original_receipts_without_wr
     assert_eq!(empty, invoke(&["--cell", root, "--json"]));
     assert_eq!(empty.data.as_ref().unwrap()["recorded_occurrences"], "0");
     assert_eq!(empty.data.as_ref().unwrap()["pending_effect_count"], "0");
+    // No frame is committed yet, so no head may be named. The cut itself is still reported.
+    assert_eq!(empty.as_of, EvidenceCutView::unavailable());
+    assert!(empty.data.as_ref().unwrap()["committed_head"].is_null());
+    assert!(empty.data.as_ref().unwrap()["cut"].is_string());
     balance(&empty, "100", "0", "100");
 
     let admitted = fixture.submit(&fixture.request);

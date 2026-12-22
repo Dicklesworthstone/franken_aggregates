@@ -1,0 +1,13 @@
+{
+  "schema": "fquarry.step_roster.v1",
+  "roster_id": "bd-019.08.e2e.v1",
+  "steps": [
+    {"step": "readme-example", "world": "Replay", "required_detail_fields": ["rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "accepted_tons_sum"]},
+    {"step": "nested-pointer", "world": "Replay", "required_detail_fields": ["rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "accepted_tons_sum"]},
+    {"step": "escaped-key", "world": "Replay", "required_detail_fields": ["rows_accepted", "rows_dropped", "rows_excluded", "rows_in", "rows_quarantined", "accepted_tons_sum"]},
+    {"step": "missing-pointer", "world": "Replay", "required_detail_fields": []},
+    {"step": "path-outside", "world": "Replay", "required_detail_fields": ["tests_run"]},
+    {"step": "cross-closure-tests", "world": "Replay", "required_detail_fields": ["tests_run"]},
+    {"step": "verify", "world": "Replay", "required_detail_fields": ["checks"]}
+  ]
+}

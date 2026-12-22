@@ -107,10 +107,12 @@ pub(crate) fn orientation(
         principal: overview.principal,
         scope: "OwnerProvisionedSyntheticScenario".into(),
     });
-    if !overview.recovery_required {
+    // An empty cell is a real verified state, but it has no committed frame to name. Its cut stays
+    // in `data.cut`, as `ledger show` at genesis does, and `as_of` stays unavailable.
+    if let Some(head) = overview.data["committed_head"]["digest"].as_str() {
         envelope.as_of = EvidenceCutView {
             cut_id: overview.data["cut"].as_str().map(str::to_owned),
-            committed_head: overview.data["committed_head"]["digest"].as_str().map(str::to_owned),
+            committed_head: Some(head.to_owned()),
             valid_at: None, known_at: None, freshness_lag_ms: None,
             completeness: "LocalSyntheticJournal".into(),
         };

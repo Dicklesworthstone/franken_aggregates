@@ -52,6 +52,40 @@ fn usage(msg: impl Into<String>) -> QueryError {
     }
 }
 
+/// Options that each handler below may read. `option` serves no other name, and a test keeps this
+/// table equal to `registries/verbs.toml`, so a handler cannot depend on an option that the
+/// parser refuses (`forecast score --witness-config` was one, BD-020).
+const HANDLER_OPTIONS: [(&str, &[&str]); 6] = [
+    ("forecast.audit", &["lane", "tape-dir", "witness-config"]),
+    ("forecast.due", &["lane", "tape-dir"]),
+    (
+        "forecast.register",
+        &["baseline", "dist", "entry-dir", "opportunity", "tape-dir", "witness-config"],
+    ),
+    (
+        "forecast.resolve",
+        &["lane", "snapshot", "snapshot-file", "tape-dir", "witness-config"],
+    ),
+    ("forecast.score", &["author", "lane", "tape-dir", "witness-config"]),
+    ("forecast.show", &["opportunity", "tape-dir"]),
+];
+
+fn declares_option(verb: &str, name: &str) -> bool {
+    HANDLER_OPTIONS
+        .iter()
+        .any(|(id, names)| *id == verb && names.contains(&name))
+}
+
+/// Read one option. An undeclared name is a programming error: it panics in debug and test builds.
+fn option<'a>(command: &'a ParsedCommand, name: &str) -> Option<&'a str> {
+    debug_assert!(
+        declares_option(&command.id, name),
+        "`{}` reads undeclared option `{name}`",
+        command.id
+    );
+    command.options.get(name).map(String::as_str)
+}
+
 fn io_err(msg: impl Into<String>) -> QueryError {
     QueryError {
         code: "FQUARRY-REF-235",
@@ -94,7 +128,7 @@ fn resolve_external_trust(
     command: &ParsedCommand,
     lane: &str,
 ) -> Result<WitnessTrustConfig, ForecastRegistryError> {
-    let cli_path = command.options.get("witness-config").map(Path::new);
+    let cli_path = option(command, "witness-config").map(Path::new);
     let env_path = std::env::var(WITNESS_CONFIG_ENV_VAR).ok();
     // CLI live routes NEVER enable synthetic fixture mode automatically.
     load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)
@@ -207,6 +241,7 @@ fn load_snapshot_artifact_bytes(
 
 /// Dispatch all six M0 `forecast.*` verbs owned by BD-020 (§11.6).
 pub(crate) fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+    // Two verbs take no lane, so this reads whatever the parser admitted.
     if let Some(lane) = command.options.get("lane")
         && !EXPECTED_LANE_IDS.contains(&lane.as_str())
     {
@@ -233,11 +268,11 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryE
 }
 
 fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let lane_filter = command.options.get("lane").map(String::as_str);
+    let lane_filter = option(command, "lane");
     let mut env = crate::base(&command.path);
     env.world = WorldRef::Reality;
 
-    if let Some(dir) = command.options.get("tape-dir") {
+    if let Some(dir) = option(command, "tape-dir") {
         let tape_path = Path::new(dir);
         let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
         if ForecastTapeStore::exists_at(&store_dir) {
@@ -320,11 +355,9 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
 }
 
 fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let opp = command
-        .options
-        .get("opportunity")
+    let opp = option(command, "opportunity")
         .ok_or_else(|| usage("forecast show requires --opportunity ID"))?;
-    let Some(dir) = command.options.get("tape-dir") else {
+    let Some(dir) = option(command, "tape-dir") else {
         return Ok(render_registry_error(
             command,
             ForecastRegistryError::chronology_or_roster(
@@ -399,13 +432,11 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
 }
 
 fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let opp = command
-        .options
-        .get("opportunity")
+    let opp = option(command, "opportunity")
         .ok_or_else(|| usage("forecast register requires --opportunity ID"))?;
-    let baseline = command.options.get("baseline").map(String::as_str);
+    let baseline = option(command, "baseline");
 
-    let Some(dir) = command.options.get("tape-dir") else {
+    let Some(dir) = option(command, "tape-dir") else {
         return Ok(render_registry_error(
             command,
             ForecastRegistryError::unwitnessed_or_late(
@@ -444,11 +475,11 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         Err(Err(qerr)) => return Err(qerr),
     };
     let mut registration_action = "ImportedRegistration";
-    if let Some(entry_dir) = command.options.get("entry-dir") {
+    if let Some(entry_dir) = option(command, "entry-dir") {
         let admission = (|| {
             let entry = read_witnessed_entry_dir(Path::new(entry_dir))?;
             let (commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes)?;
-            if commitment.opportunity != *opp {
+            if commitment.opportunity != opp {
                 return Err(ForecastRegistryError::baseline_conflict(
                     "--opportunity does not match the witnessed commitment",
                     opp,
@@ -468,7 +499,7 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
                     opp,
                 ));
             }
-            if let Some(dist_path) = command.options.get("dist") {
+            if let Some(dist_path) = option(command, "dist") {
                 let bytes = fs::read(dist_path).map_err(|e| {
                     ForecastRegistryError::io(format!("unable to read --dist: {e}"))
                 })?;
@@ -531,8 +562,8 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         ));
     }
 
-    if let Some(dist_path) = command.options.get("dist")
-        && !command.options.contains_key("entry-dir")
+    if let Some(dist_path) = option(command, "dist")
+        && option(command, "entry-dir").is_none()
     {
         let dist_bytes = fs::read(dist_path)
             .map_err(|e| io_err(format!("unable to read --dist `{dist_path}`: {e}")))?;
@@ -582,15 +613,11 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
 }
 
 fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let req_lane = command.options.get("lane").map(String::as_str);
+    let req_lane = option(command, "lane");
     let err_lane = req_lane.unwrap_or("RL-AGG-01");
-    let tape_dir = command
-        .options
-        .get("tape-dir")
+    let tape_dir = option(command, "tape-dir")
         .ok_or_else(|| usage("forecast resolve requires --tape-dir DIR"))?;
-    let snap_file = command
-        .options
-        .get("snapshot-file")
+    let snap_file = option(command, "snapshot-file")
         .ok_or_else(|| usage("forecast resolve requires --snapshot-file FILE"))?;
 
     let trust = match resolve_external_trust(command, err_lane) {
@@ -671,8 +698,8 @@ fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError
         }
     };
     let actual_artifact_hex = blake3::hash(&artifact_bytes).to_hex().to_string();
-    if let Some(expected_snap) = command.options.get("snapshot")
-        && (actual_artifact_hex != *expected_snap
+    if let Some(expected_snap) = option(command, "snapshot")
+        && (actual_artifact_hex != expected_snap
             || snapshot.artifact_digest.as_str() != expected_snap)
     {
         return Ok(render_registry_error(
@@ -1094,15 +1121,11 @@ fn score_cohorts(
 }
 
 fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let effective_lane = command
-        .options
-        .get("lane")
-        .map(String::as_str)
-        .unwrap_or("RL-AGG-04");
-    let author_opt = command.options.get("author").map(String::as_str);
+    let effective_lane = option(command, "lane").unwrap_or("RL-AGG-04");
+    let author_opt = option(command, "author");
     let require_promoted = command.flags.contains("require-promoted");
 
-    if let Some(dir) = command.options.get("tape-dir") {
+    if let Some(dir) = option(command, "tape-dir") {
         let tape_path = Path::new(dir);
         if !tape_path.is_dir() {
             return Err(io_err(format!(
@@ -1111,7 +1134,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             )));
         }
         let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
-        let has_trust = command.options.contains_key("witness-config")
+        let has_trust = option(command, "witness-config").is_some()
             || std::env::var(WITNESS_CONFIG_ENV_VAR)
                 .is_ok_and(|value| !value.trim().is_empty());
         let verify_witnesses = has_trust || !ForecastTapeStore::exists_at(&store_dir);
@@ -1353,97 +1376,12 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
     Ok(env)
 }
 
-#[cfg(test)]
-mod score_tests {
-    use super::{RatioScoreKind, ScoreTotals, signed_loss_difference};
-    use fquarry_wire::exact::ExactRatio as WireRatio;
-
-    #[test]
-    fn signed_paired_losses_cover_the_full_u128_range_without_casting() {
-        assert_eq!(
-            signed_loss_difference(u128::MAX, 0),
-            "340282366920938463463374607431768211455"
-        );
-        assert_eq!(
-            signed_loss_difference(0, u128::MAX),
-            "-340282366920938463463374607431768211455"
-        );
-        assert_eq!(
-            signed_loss_difference(170141183460469231731687303715884105728, 1),
-            "170141183460469231731687303715884105727"
-        );
-        assert_eq!(signed_loss_difference(u128::MAX, u128::MAX), "0");
-    }
-
-    #[test]
-    fn scoped_loss_overflow_refuses_without_partial_totals() {
-        let mut forecast_overflow = ScoreTotals::default();
-        forecast_overflow.add_loss(u128::MAX, 7, "RL-AGG-04").unwrap();
-        let error = forecast_overflow.add_loss(1, 1, "RL-AGG-04").unwrap_err();
-        assert_eq!(error.code(), "FQUARRY-REF-222");
-        assert_eq!(error.exit_code(), 8);
-        assert_eq!(forecast_overflow.forecast, u128::MAX);
-        assert_eq!(forecast_overflow.baseline, 7);
-        assert_eq!(forecast_overflow.scored_count, 1);
-
-        let mut baseline_overflow = ScoreTotals::default();
-        baseline_overflow.add_loss(7, u128::MAX, "RL-AGG-04").unwrap();
-        assert!(baseline_overflow.add_loss(1, 1, "RL-AGG-04").is_err());
-        assert_eq!(baseline_overflow.forecast, 7);
-        assert_eq!(baseline_overflow.baseline, u128::MAX);
-        assert_eq!(baseline_overflow.scored_count, 1);
-    }
-
-    #[test]
-    fn proper_score_ratio_overflow_leaves_both_totals_and_count_unchanged() {
-        // Both inputs are possible squared probability errors. Their sum's
-        // denominator exceeds u128 even though each individual loss is in [0,1].
-        let probability_denominator = u128::from(u64::MAX) - 1;
-        let tiny_loss = WireRatio::new_canonical(
-            1,
-            probability_denominator * probability_denominator,
-        )
-        .unwrap();
-        let quarter = WireRatio::new_canonical(1, 4).unwrap();
-        let ninth = WireRatio::new_canonical(1, 9).unwrap();
-        for kind in [RatioScoreKind::Brier, RatioScoreKind::Crps] {
-            for baseline_overflows in [false, true] {
-                let mut totals = ScoreTotals::default();
-                let (forecast, baseline) = if baseline_overflows {
-                    (quarter, tiny_loss)
-                } else {
-                    (tiny_loss, quarter)
-                };
-                totals
-                    .add_ratio_loss(forecast, baseline, "RL-AGG-04", kind)
-                    .unwrap();
-                let before = match kind {
-                    RatioScoreKind::Brier => totals.brier.unwrap(),
-                    RatioScoreKind::Crps => totals.crps.unwrap(),
-                };
-                let error = totals
-                    .add_ratio_loss(ninth, ninth, "RL-AGG-04", kind)
-                    .unwrap_err();
-                assert_eq!(error.code(), "FQUARRY-REF-222");
-                assert_eq!(error.exit_code(), 8);
-                let after = match kind {
-                    RatioScoreKind::Brier => totals.brier.unwrap(),
-                    RatioScoreKind::Crps => totals.crps.unwrap(),
-                };
-                assert_eq!(after.forecast, before.forecast);
-                assert_eq!(after.baseline, before.baseline);
-                assert_eq!(totals.scored_count, 1);
-            }
-        }
-    }
-}
-
 fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
-    let lane_filter = command.options.get("lane").map(String::as_str);
+    let lane_filter = option(command, "lane");
     let err_lane = lane_filter.unwrap_or("RL-AGG-01");
     let show_vintages = command.flags.contains("show-vintages");
 
-    let Some(dir) = command.options.get("tape-dir") else {
+    let Some(dir) = option(command, "tape-dir") else {
         return Ok(render_registry_error(
             command,
             ForecastRegistryError::chronology_or_roster(
@@ -1460,7 +1398,7 @@ fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
     let store = if ForecastTapeStore::exists_at(&store_dir) {
         // If caller also supplied an external trust config, verify on-disk BD-048 tape matches
         // the committed journal; otherwise verify the persisted append-only journal & CAS directly.
-        let has_trust = command.options.contains_key("witness-config")
+        let has_trust = option(command, "witness-config").is_some()
             || std::env::var(WITNESS_CONFIG_ENV_VAR)
                 .map(|v| !v.trim().is_empty())
                 .unwrap_or(false);
@@ -1589,4 +1527,127 @@ fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
         "vintages": if show_vintages { Value::Array(vintages) } else { Value::Null },
     }));
     Ok(env)
+}
+
+#[cfg(test)]
+mod score_tests {
+    use super::{RatioScoreKind, ScoreTotals, signed_loss_difference};
+    use fquarry_wire::exact::ExactRatio as WireRatio;
+
+    #[test]
+    fn signed_paired_losses_cover_the_full_u128_range_without_casting() {
+        assert_eq!(
+            signed_loss_difference(u128::MAX, 0),
+            "340282366920938463463374607431768211455"
+        );
+        assert_eq!(
+            signed_loss_difference(0, u128::MAX),
+            "-340282366920938463463374607431768211455"
+        );
+        assert_eq!(
+            signed_loss_difference(170141183460469231731687303715884105728, 1),
+            "170141183460469231731687303715884105727"
+        );
+        assert_eq!(signed_loss_difference(u128::MAX, u128::MAX), "0");
+    }
+
+    #[test]
+    fn scoped_loss_overflow_refuses_without_partial_totals() {
+        let mut forecast_overflow = ScoreTotals::default();
+        forecast_overflow.add_loss(u128::MAX, 7, "RL-AGG-04").unwrap();
+        let error = forecast_overflow.add_loss(1, 1, "RL-AGG-04").unwrap_err();
+        assert_eq!(error.code(), "FQUARRY-REF-222");
+        assert_eq!(error.exit_code(), 8);
+        assert_eq!(forecast_overflow.forecast, u128::MAX);
+        assert_eq!(forecast_overflow.baseline, 7);
+        assert_eq!(forecast_overflow.scored_count, 1);
+
+        let mut baseline_overflow = ScoreTotals::default();
+        baseline_overflow.add_loss(7, u128::MAX, "RL-AGG-04").unwrap();
+        assert!(baseline_overflow.add_loss(1, 1, "RL-AGG-04").is_err());
+        assert_eq!(baseline_overflow.forecast, 7);
+        assert_eq!(baseline_overflow.baseline, u128::MAX);
+        assert_eq!(baseline_overflow.scored_count, 1);
+    }
+
+    #[test]
+    fn proper_score_ratio_overflow_leaves_both_totals_and_count_unchanged() {
+        // Both inputs are possible squared probability errors. Their sum's
+        // denominator exceeds u128 even though each individual loss is in [0,1].
+        let probability_denominator = u128::from(u64::MAX) - 1;
+        let tiny_loss = WireRatio::new_canonical(
+            1,
+            probability_denominator * probability_denominator,
+        )
+        .unwrap();
+        let quarter = WireRatio::new_canonical(1, 4).unwrap();
+        let ninth = WireRatio::new_canonical(1, 9).unwrap();
+        for kind in [RatioScoreKind::Brier, RatioScoreKind::Crps] {
+            for baseline_overflows in [false, true] {
+                let mut totals = ScoreTotals::default();
+                let (forecast, baseline) = if baseline_overflows {
+                    (quarter, tiny_loss)
+                } else {
+                    (tiny_loss, quarter)
+                };
+                totals
+                    .add_ratio_loss(forecast, baseline, "RL-AGG-04", kind)
+                    .unwrap();
+                let before = match kind {
+                    RatioScoreKind::Brier => totals.brier.unwrap(),
+                    RatioScoreKind::Crps => totals.crps.unwrap(),
+                };
+                let error = totals
+                    .add_ratio_loss(ninth, ninth, "RL-AGG-04", kind)
+                    .unwrap_err();
+                assert_eq!(error.code(), "FQUARRY-REF-222");
+                assert_eq!(error.exit_code(), 8);
+                let after = match kind {
+                    RatioScoreKind::Brier => totals.brier.unwrap(),
+                    RatioScoreKind::Crps => totals.crps.unwrap(),
+                };
+                assert_eq!(after.forecast, before.forecast);
+                assert_eq!(after.baseline, before.baseline);
+                assert_eq!(totals.scored_count, 1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::{HANDLER_OPTIONS, declares_option, option};
+    use crate::registry::Registry;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn registry_admits_exactly_the_options_that_the_handlers_read() {
+        let registry = Registry::embedded().unwrap();
+        // `forecast.lanes` takes no option and is handled outside this module.
+        let mut registered: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for verb in registry.verbs() {
+            if verb.id.starts_with("forecast.") && verb.id != "forecast.lanes" {
+                let mut names: Vec<&str> =
+                    verb.options.iter().map(|spec| spec.name.as_str()).collect();
+                names.sort_unstable();
+                registered.insert(&verb.id, names);
+            }
+        }
+        let handled: BTreeMap<&str, Vec<&str>> = HANDLER_OPTIONS
+            .iter()
+            .map(|(id, names)| (*id, names.to_vec()))
+            .collect();
+        assert_eq!(handled, registered);
+    }
+
+    #[test]
+    #[should_panic(expected = "`forecast.due` reads undeclared option `witness-config`")]
+    fn a_handler_cannot_read_an_undeclared_option() {
+        assert!(declares_option("forecast.score", "witness-config"));
+        assert!(!declares_option("forecast.due", "witness-config"));
+        let args = ["forecast", "due", "--lane", "RL-AGG-04"].map(String::from);
+        let command = Registry::embedded().unwrap().parse(&args).unwrap();
+        assert_eq!(option(&command, "lane"), Some("RL-AGG-04"));
+        let _ = option(&command, "witness-config");
+    }
 }

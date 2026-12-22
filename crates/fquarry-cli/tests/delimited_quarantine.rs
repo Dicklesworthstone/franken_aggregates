@@ -147,7 +147,8 @@ fn synthetic_biff8_framing_refuses_undeclared_trailing_bytes() {
     // Every byte of the declared local source belongs to the quarantine decision.
     let temp = TempDir::new().unwrap();
     let input = temp.path().join("table.xls");
-    let payload = b"PERMIT_ID,TONS,NOTES\nP1,25,\n";
+    // Only `va_dmm_xls_biff8_v1` declares this container in `registries/dialects.toml`.
+    let payload = b"PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\nVA-0001\tPiedmont Stone\tCrushed Stone\t25\r\n";
     let mut framed = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     framed.extend_from_slice(b"BIFF8TBL");
     framed.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -156,8 +157,8 @@ fn synthetic_biff8_framing_refuses_undeclared_trailing_bytes() {
     let run_file = || run(&[
         "data".into(), "quarantine".into(), "--file".into(),
         input.to_str().unwrap().into(), "--dialect".into(),
-        "pa_dep_im_xlsx_v1".into(), "--source".into(),
-        "pa.dep_im".into(), "--json".into(),
+        "va_dmm_xls_biff8_v1".into(), "--source".into(),
+        "va.dmm".into(), "--json".into(),
     ]);
 
     fs::write(&input, &framed).unwrap();
@@ -165,7 +166,7 @@ fn synthetic_biff8_framing_refuses_undeclared_trailing_bytes() {
     assert_eq!(valid.exit, ExitCode::Ok);
     assert_eq!(valid.data.as_ref().unwrap()["accepted_tons_sum"], "25");
 
-    framed.extend_from_slice(b"\nP2,999999,\n");
+    framed.extend_from_slice(b"VA-0002\tPiedmont Stone\tCrushed Stone\t999999\r\n");
     fs::write(&input, &framed).unwrap();
     let refused = run_file();
     assert_eq!(refused.exit, ExitCode::VerificationFailure);
