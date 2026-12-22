@@ -1000,10 +1000,18 @@ pub fn build_verdict_envelope_with_pending_action(
         }
     };
 
-    let cut = if cut_id.trim().is_empty() {
-        "offline-verify-cut"
+    // Without a registered stage no cut was served, so none is named.
+    let as_of = if cut_id.trim().is_empty() {
+        EvidenceCutView::unavailable()
     } else {
-        cut_id
+        EvidenceCutView {
+            cut_id: Some(cut_id.to_string()),
+            committed_head: Some("offline-verifier".to_string()),
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
+            completeness: report.scope_label.as_str().to_string(),
+        }
     };
 
     let envelope = Envelope {
@@ -1012,14 +1020,7 @@ pub fn build_verdict_envelope_with_pending_action(
         world: WorldRef::Replay,
         status,
         exit,
-        as_of: EvidenceCutView {
-            cut_id: Some(cut.to_string()),
-            committed_head: Some("offline-verifier".to_string()),
-            valid_at: None,
-            known_at: None,
-            freshness_lag_ms: None,
-            completeness: report.scope_label.as_str().to_string(),
-        },
+        as_of,
         build: build_digest,
         mandate: None,
         data: Some(report),
@@ -1105,14 +1106,8 @@ pub fn build_operational_error_envelope(
         world: WorldRef::Replay,
         status,
         exit,
-        as_of: EvidenceCutView {
-            cut_id: Some("offline-verify-cut".to_string()),
-            committed_head: Some("offline-verifier".to_string()),
-            valid_at: None,
-            known_at: None,
-            freshness_lag_ms: None,
-            completeness: "local in scope".to_string(),
-        },
+        // These refusals happen before any evidence is read, so there is no cut to attest.
+        as_of: EvidenceCutView::unavailable(),
         build: build_digest,
         mandate: None,
         data: None,

@@ -120,9 +120,9 @@ fn emit_signed_bundles(
         .iter()
         .map(|(s, _)| ExpectedStep {
             step: (*s).into(),
-            expected_cut: Some(GATE_GEO_04_M0_CUT.into()),
+            expected_cut: GATE_GEO_04_M0_CUT.into(),
             expected_world: Some(WorldRef::Replay),
-            expected_exit_code: Some(0),
+            expected_exit_code: Some(WireExitCode::Ok),
         })
         .collect();
 
@@ -188,7 +188,7 @@ fn emit_signed_bundles(
         require_recomputation: true,
         require_implementation: true,
         require_empirical_measurement: false,
-        allowed_oracles: vec!["fquarry-oracles-geo-m0-epsg2276-v1".into()],
+        allowed_oracles: vec![OracleRef("fquarry-oracles-geo-m0-epsg2276-v1".into())],
         allowed_observations: Vec::new(),
         allowed_runner_kinds: vec![RunnerKind::RchWorker],
         allowed_runner_hosts: vec![actual_host.into()],
@@ -341,7 +341,7 @@ fn emit_signed_bundles(
     let mut dup_names = all_names.clone();
     dup_names.push(*all_names.last().unwrap());
 
-    let mut bad_outs = expected_outputs;
+    let mut bad_outs = expected_outputs.clone();
     bad_outs[0].digest = blake3_wire_digest(b"tampered-geo-expected-output");
     let mut poisoned_inps = base_inputs.clone();
     poisoned_inps.push(PinnedInput {

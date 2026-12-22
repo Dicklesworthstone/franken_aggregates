@@ -258,7 +258,7 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
             let exit = report.verdict().exit_code();
             let cut_id = report
                 .registered_stage()
-                .map_or("offline-verify-cut", |d| d.as_str())
+                .map_or("", |d| d.as_str())
                 .to_string();
             let pending_action = match (trust.to_str(), bundle.to_str()) {
                 (Some(t), Some(b))
