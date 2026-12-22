@@ -96,7 +96,7 @@ export function twoAnswers(best: number, worst: number) {
   const flip = 14 + (best / (best - worst)) * 252;
   return svg(
     "What the rail option is worth across the range of output the records allow. It starts positive and ends negative.",
-    `<path d="M14 ${f(y(best))}L${f(flip)} ${f(y(0))}L14 ${f(y(0))}Z" fill="${GO}" opacity=".3"/><path d="M${f(flip)} ${f(y(0))}L266 ${f(y(worst))}L266 ${f(y(0))}Z" fill="#ff8a3d" opacity=".36"/>${line(4, y(0), W - 4, y(0), RULE)}${line(14, y(best), 266, y(worst), "#fffdf6", 'stroke-width="2.500"')}<circle cx="14" cy="${f(y(best))}" r="6" fill="${GO}" stroke="#14130f" stroke-width="3"/><circle cx="266" cy="${f(y(worst))}" r="6" fill="#ff8a3d" stroke="#14130f" stroke-width="3"/>${text(28, 18, "makes little", "", "#d0c9ba")}${text(248, H - 14, "makes a lot", 'text-anchor="end"', "#d0c9ba")}`,
+    `<path d="M14 ${f(y(best))}L${f(flip)} ${f(y(0))}L14 ${f(y(0))}Z" fill="${GO}" opacity=".3"/><path d="M${f(flip)} ${f(y(0))}L266 ${f(y(worst))}L266 ${f(y(0))}Z" fill="#ff8a3d" opacity=".36"/>${line(4, y(0), W - 4, y(0), RULE)}${line(14, y(best), 266, y(worst), "#fffdf6", 'stroke-width="2.500"')}<circle cx="14" cy="${f(y(best))}" r="6" fill="${GO}" stroke="#14130f" stroke-width="3"/><circle cx="266" cy="${f(y(worst))}" r="6" fill="#ff8a3d" stroke="#14130f" stroke-width="3"/>${text(62, 16, "makes little", "", "#d0c9ba")}${text(248, H - 14, "makes a lot", 'text-anchor="end"', "#d0c9ba")}`,
   );
 }
 

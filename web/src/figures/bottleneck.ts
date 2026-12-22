@@ -1,13 +1,14 @@
 /** Rock through a crusher and a screen. Each machine is as tall as its capacity; the stream is as tall as the flow. */
 import { latest } from "../client/engine";
 import { OPEN } from "../client/open";
-import { $, failed, fit, fmt, INK, loop, mix, mono, PRODUCT, range, reader, reduced, rng } from "./lib";
+import { $, failed, finding, fit, fmt, INK, loop, mix, mono, PRODUCT, range, reader, reduced, rng } from "./lib";
 
 const TODAY = OPEN.bottleneck.line;
 const MOST = 900;
 
 export default function (root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, "canvas");
+  const title = finding(root);
   const gain = reader(root, "gain");
   const naive = reader(root, "naive");
   let [w, h] = [0, 0];
@@ -15,10 +16,11 @@ export default function (root: HTMLElement) {
   const goal = { ...now };
   let clock = 0;
 
-  const ask = latest("bottleneck", (reply) => {
+  const ask = latest("bottleneck", (reply, q: { new: number; screen: number }) => {
     if (!reply.ok) return failed(root, reply.error);
     const r = reply.data;
     goal.flow = TODAY + Number(r.gain_tph);
+    title(`A ${q.new}-ton crusher ${q.screen < q.new ? "behind" : "with"} a ${q.screen}-ton screen adds *${r.gain_tph} tons an hour*`);
     gain(`+${fmt(r.gain)}`, `tons a year, or ${r.gain_tph} an hour`, "good");
     naive(`+${fmt(r.naive)}`);
     frame.poke();

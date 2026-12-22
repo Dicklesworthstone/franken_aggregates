@@ -2,7 +2,8 @@
 import { latest } from "../client/engine";
 import { OPEN, pileRequest } from "../client/open";
 import type { Pile } from "../client/ops";
-import { $, clamp, failed, fmt, INK, judge, mix, onWidth, range, reader } from "./lib";
+import type { Scan } from "./_pile3d";
+import { $, clamp, failed, finding, fmt, INK, judge, mix, onWidth, range, reader, stage } from "./lib";
 import { draw, HALO, line, n, path, text } from "./_svg";
 
 const REACH = 21000;
@@ -15,6 +16,10 @@ export default function (root: HTMLElement) {
   const detect = reader(root, "detect");
   const ship = reader(root, "ship");
   const verdict = judge(root);
+  const title = finding(root);
+  const scene = $(root, "[data-scene]");
+  const shell = $(root, "[data-shell]");
+  let scan: Scan | undefined;
   let w = 0;
   let pile: Pile | undefined;
 
@@ -28,9 +33,13 @@ export default function (root: HTMLElement) {
     if (gap.value === 0) verdict("yes", "The books close", "Tons made, shipped and piled agree exactly this month.");
     else if (pile.agrees) verdict("maybe", "Can’t tell", `Measurement error alone produces a gap this big ${share} of the time.`);
     else verdict("no", "Stone is missing", `Error alone would do this ${share} of the time. Go and look for it.`);
+    title(gap.value ? `Error alone makes a ${fmt(gap.value)}-ton gap *${share}* of the time` : "No gap at all: *the books close*");
+    scan?.set(survey.value, gap.value, !pile.agrees);
     paint();
   });
   const send = () => {
+    shell.textContent = `±${fmt(survey.value)} tons`;
+    scan?.set(survey.value, gap.value, pile ? !pile.agrees : false);
     paint();
     ask(pileRequest(gap.value, survey.value, moisture.value) as never);
   };
@@ -41,7 +50,7 @@ export default function (root: HTMLElement) {
   function paint() {
     if (!w || !pile) return;
     const small = w < 520;
-    const h = Math.round(clamp(w * 0.52, 230, 400));
+    const h = Math.round(clamp(w * 0.56, 230, 384));
     const base = h - 34;
     const top = 40;
     const sd = Number(pile.sd);
@@ -83,4 +92,10 @@ ${ticks}`,
     paint();
   });
   send();
+  void stage(scene, async () => {
+    const { scan: build } = await import("./_pile3d");
+    scan = build(scene, $<HTMLCanvasElement>(scene, "canvas"));
+    scan.set(survey.value, gap.value, pile ? !pile.agrees : false);
+    return scan;
+  });
 }

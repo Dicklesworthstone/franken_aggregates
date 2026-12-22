@@ -1,16 +1,18 @@
 /** Clean runs on one side; on the other, how many of the next hundred could still go wrong. */
 import { latest } from "../client/engine";
-import { $, failed, fit, INK, loop, range, reader } from "./lib";
+import { $, failed, finding, fit, INK, loop, range, reader } from "./lib";
 
 export default function (root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, "canvas");
+  const title = finding(root);
   const bound = reader(root, "bound");
   let [w, h] = [0, 0];
   let rate = 0.0487;
-  const ask = latest("clean", (reply) => {
+  const ask = latest("clean", (reply, q: { runs: number }) => {
     if (!reply.ok) return failed(root, reply.error);
     rate = Number(reply.data.bound);
     bound(`${(rate * 100).toFixed(1)}%`, "of the time, at 95% confidence", rate > 0.05 ? "bad" : "");
+    title(`${q.runs} clean ${q.runs === 1 ? "run" : "runs"} can still hide a *${(rate * 100).toFixed(1)}%* failure rate`);
     frame.poke();
   });
   const runs = range(root, "runs", String, (v) => {

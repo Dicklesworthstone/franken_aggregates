@@ -2,11 +2,12 @@ import { answer } from "./answers";
 import { insight, limit } from "./client/insight";
 import { CURVE, evidenceRequest, MARGIN, MIX, mixRequest, OPEN, pileRequest, PRODUCTS } from "./client/open";
 import { chapters } from "./chapters";
-import { cited, commands, lines, refusals, RETRY, sources, statement, TOPICS } from "./facts";
+import { about, cited, commands, lines, refusals, RETRY, sources, statement, TOPICS } from "./facts";
 import { crateUrl, evidenceUrl, planUrl, readmeUrl, repo } from "./layout";
 import { gap, hundred, landed, mixShift, nextTon, twoAnswers, twoHoles, worthCurve } from "./minis";
 import { bars, chapter, copy, grouped, icon, kick, plain, range, read, seg, title, usd, type Icon } from "./parts";
 import { scene } from "./scene";
+import { perTonne, STATES } from "./states";
 
 const slate = await answer("slate", OPEN.slate);
 const ticket = await answer("ticket", { wet: 25, moisture: "0.04" });
@@ -20,7 +21,7 @@ const hero = `<section class="hero" aria-labelledby="hero-title" data-fig="yard"
 <div class="wrap hero-copy"><p class="pill"><i class="joint"></i>Open source <s></s> Rust <s></s> In development</p>
 <h1 class="d1" id="hero-title">${title("Know what the *next ton* is worth.")}</h1>
 <p class="lede">Every crusher setting makes all four products at once, so the one with the best margin is often the wrong one to make more of. FrankenAggregates is a simulator of the whole quarry business, being built to price that next ton, plant hour or test.</p>
-<div class="cta"><a class="btn go" href="#questions">Find your question${icon("down")}</a><a class="btn" href="#season">See the season solved</a></div></div>
+<div class="cta"><a class="btn go" href="#questions">Find your question${icon("down")}</a><a class="btn" href="#season">See a season</a></div></div>
 <div class="yard-pins"><p class="pins-title">One more ton in the yard adds</p><ul>${pins}</ul></div>
 <div class="wrap console-wrap"><div class="console" id="yard" aria-label="Season planner">
 <div class="console-out">${read("profit", "Season margin", usd(slate.profit), "", "good")}${read("hour", "One more plant hour", usd(slate.hour[0]), limit(slate))}
@@ -169,10 +170,14 @@ export const index = () => ({
     ["Link", "The repository on GitHub", repo, "#d0c9ba", "source code"],
     ["Link", "The full plan", planUrl, "#d0c9ba", "design document"],
     ["Link", "The evidence file", evidenceUrl, "#d0c9ba", "sources citations facts"],
+    ...STATES.map(([code, name, , , kt, kusd]): Entry => {
+      const price = perTonne(kt, kusd);
+      return ["State", price === null ? `${name}: withheld by USGS` : `${name}: ${usd(price, 2)} a tonne`, "#states", "#6fc8ff", `${code} crushed stone price tonnage`];
+    }),
     ...sources.map((s): Entry => ["Source", known.get(s.source_id)!, "#records", "#9ab4ff", `${s.publisher} ${s.source_id}`]),
     ...refusals.map((r): Entry => ["Refusal", `${r.code}: ${statement(r)}`, "#refusals", "#5ce1d2", r.kind.replaceAll("_", " ")]),
   ] as Entry[],
   refusals: Object.fromEntries(refusals.map((r) => [r.code.slice(-3), [statement(r), RETRY[r.retry]!, r.exit] as const])),
-  sources: Object.fromEntries(sources.map((s) => [s.source_id, [s.publisher.replace(/ \((Item|ODbL).*\)$/, ""), s.cadence.replace(/ \(Banned\)$/, ""), s.canonical_url] as const])),
+  sources: Object.fromEntries(sources.map((s) => [s.source_id, about(s)])),
 });
 export type Index = ReturnType<typeof index>;

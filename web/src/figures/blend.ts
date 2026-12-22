@@ -2,7 +2,7 @@
 import { latest } from "../client/engine";
 import { blendRequest, OPEN } from "../client/open";
 import type { Blend } from "../client/ops";
-import { $, failed, fit, fmt, loop, mix, range, reader, reduced, rng } from "./lib";
+import { $, failed, finding, fit, fmt, loop, mix, range, reader, reduced, rng } from "./lib";
 
 const CELL = 11;
 const LOTS = [
@@ -11,6 +11,7 @@ const LOTS = [
 ] as const;
 
 export default function (root: HTMLElement) {
+  const title = finding(root);
   const fines = reader(root, "fines");
   const sell = reader(root, "sell");
   const canvas = $<HTMLCanvasElement>(root, ".blend-bar canvas");
@@ -27,6 +28,7 @@ export default function (root: HTMLElement) {
     const tone = last.qualifies ? "good" : "bad";
     fines(`${fmt(f * 100, 1)}%`, last.qualifies ? "inside 10 to 15%" : f < 0.1 ? "too clean" : "too dirty", tone);
     sell(fmt(last.sellable), `of ${fmt(OPEN.blend.total)}`, tone);
+    title(last.qualifies ? `This blend comes to *${fmt(f * 100, 1)}% fines*, inside the specification` : `At *${fmt(f * 100, 1)}% fines*, this blend can’t ship`);
     needle.style.left = `${(f / 0.25) * 100}%`;
   });
   const share = range(root, "share", (v) => `${v}%`, (v) => {

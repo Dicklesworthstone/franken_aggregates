@@ -2,12 +2,14 @@
 import { latest } from "../client/engine";
 import { CURVE, evidenceRequest, OPEN } from "../client/open";
 import type { Evidence } from "../client/ops";
-import { $, clamp, failed, INK, judge, mix, onWidth, range, reader, toggle, usd } from "./lib";
+import { $, $$, clamp, failed, finding, INK, judge, mix, onWidth, range, reader, toggle, usd } from "./lib";
 import { draw, HALO, line, n, path, text } from "./_svg";
 
 export default function (root: HTMLElement) {
   const view = $(root, ".worth-view");
   const el = $<SVGSVGElement>(view, "svg");
+  const title = finding(root);
+  const regrets = $$(root, "[data-regrets] li");
   const ceiling = reader(root, "ceiling");
   const value = reader(root, "value");
   const verdict = judge(root);
@@ -25,6 +27,12 @@ export default function (root: HTMLElement) {
     else if (!most) verdict("no", "Don’t buy it", "At this accuracy a pass isn’t enough to act on. You’d do the same thing either way.");
     else if (Number(last.value) === 0) verdict("maybe", "It breaks even", "The test costs exactly what it’s worth.");
     else verdict("no", "Don’t buy it", `It would help, but only by ${usd(most)}, and it costs ${usd(q.cost)}.`);
+    title(q.late ? "Results that come too late are worth *nothing*" : `At ${accuracy.value}% accuracy the drilling is worth *${usd(most)}* and costs ${usd(q.cost)}`);
+    const worst = [last.without.regret, last.with.regret].map(Number);
+    regrets.forEach((li, i) => {
+      $(li, "s").style.width = `${(worst[i]! / Math.max(...worst, 1)) * 100}%`;
+      $(li, "b").textContent = usd(worst[i]!);
+    });
     paint();
   });
   const send = () => ask(evidenceRequest({ gain: OPEN.evidence.gain, loss: loss.value * 1000, accuracy: accuracy.value, cost: cost.value * 1000, late: late.on }));

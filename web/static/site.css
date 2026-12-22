@@ -184,7 +184,9 @@ em {
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
-  padding-bottom: 0.12em;
+  /* Tight tracking pulls the last letter past its box, so the gradient needs room on that side. */
+  padding: 0 0.07em 0.12em 0;
+  margin-right: -0.07em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -193,7 +195,8 @@ em {
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
-  padding: 0 0.06em 0.12em 0;
+  padding: 0 0.07em 0.12em 0;
+  margin-right: -0.07em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -372,7 +375,7 @@ kbd {
   letter-spacing: -0.03em;
   color: #fff;
 }
-.brand + :not(nav) {
+.top .brand + :not(nav) {
   margin-left: auto;
 }
 .mark {
@@ -446,6 +449,10 @@ kbd {
 .find span,
 .find kbd {
   display: none;
+}
+.find svg {
+  width: 1.2rem;
+  height: 1.2rem;
 }
 html:not(.js) .find {
   display: none;
@@ -544,9 +551,10 @@ html:not(.js) .find {
   .hub {
     display: none;
   }
-  .find {
+  .btn.find {
     width: 2.6rem;
     padding: 0;
+    color: #fff;
   }
 }
 
@@ -655,6 +663,7 @@ html:not(.js) .find {
 }
 .console {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--line-2);
   border-radius: 1.4rem;
   background:
@@ -687,8 +696,27 @@ html:not(.js) .find {
 }
 .sliders {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.7rem 1.25rem;
+}
+@media (max-width: 359px) {
+  .hero .pin {
+    padding-left: 0.5rem;
+  }
+  .hero .pin small {
+    font-size: 0.66rem;
+  }
+  .sliders {
+    column-gap: 0.9rem;
+  }
+  .sliders .range > span {
+    gap: 0.25rem;
+    font-size: 0.8rem;
+  }
+  .pill {
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
 }
 .split {
   grid-column: 1 / -1;
@@ -757,6 +785,7 @@ html:not(.js) .find {
   }
   .hero {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     padding-top: 6rem;
   }
   .hero-copy {
@@ -768,7 +797,7 @@ html:not(.js) .find {
   }
   .yard-pins ul {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     margin-top: 0.6rem;
     border: 1px solid var(--line-2);
     border-radius: 1rem;
@@ -792,6 +821,13 @@ html:not(.js) .find {
   }
 }
 @media (max-width: 459px) {
+  .seg:has(> :nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .seg:has(> :nth-child(4)) > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .hero .d1 {
     font-size: clamp(2.7rem, 14vw, 3.5rem);
   }
@@ -833,6 +869,9 @@ html:not(.js) .find {
     background:
       linear-gradient(90deg, rgb(10 10 8 / 0.95) 0, rgb(10 10 8 / 0.86) calc(var(--at) + 18rem), rgb(10 10 8 / 0.62) calc(var(--at) + 35.5rem), transparent calc(var(--at) + 45rem)),
       linear-gradient(0deg, var(--ink) 0%, rgb(10 10 8 / 0.55) 22%, transparent 42%);
+  }
+  .hero-copy {
+    margin-block: auto;
   }
   .hero-copy > * {
     max-width: 41rem;
@@ -1177,6 +1216,17 @@ html:not(.js) .find {
   font-size: 0.86rem;
   line-height: 1.3;
 }
+/* Every row shares the columns, so bars start and end together whatever the words beside them. */
+@supports (grid-template-columns: subgrid) {
+  .bars {
+    grid-template-columns: fit-content(60%) minmax(3.5rem, 1fr) auto;
+    column-gap: 0.85rem;
+  }
+  .bars li {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+}
 .bars span {
   color: var(--soft);
 }
@@ -1396,6 +1446,14 @@ html:not(.js) .find {
   width: 100%;
   min-width: 62rem;
   height: auto;
+}
+@media (min-width: 700px) and (max-width: 1099px) {
+  .road-scene {
+    min-width: 0;
+  }
+  .road-scene text {
+    font-size: 15px;
+  }
 }
 .road-scene text {
   font: 500 11px/1 var(--mono);
@@ -1783,6 +1841,7 @@ html:not(.js) .share {
 }
 .mini th:first-child {
   text-align: left;
+  white-space: nowrap;
   font-weight: 650;
 }
 .mini tbody tr[style] th::before {
@@ -1800,6 +1859,7 @@ html:not(.js) .share {
 }
 .mini td b {
   display: block;
+  white-space: nowrap;
   font: 600 0.92rem/1.35 var(--mono);
   letter-spacing: -0.04em;
   color: #fff;
@@ -2279,6 +2339,7 @@ html:not(.js) .share {
   }
   .wide-fig .panel .reads.three {
     grid-template-columns: repeat(3, auto);
+    column-gap: 1.75rem;
     justify-content: space-between;
   }
   .panel:not(.row) .reads.three > :last-child {
@@ -2320,6 +2381,20 @@ html:not(.js) .share {
 .scene.dark canvas {
   visibility: hidden;
 }
+/* No WebGL, or data saver on: the readings stay and the picture goes. */
+.scene.flat {
+  height: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  padding: 0.8rem;
+}
+.scene.flat canvas {
+  display: none;
+}
+.scene.flat .glass {
+  position: static;
+}
 .glass {
   position: absolute;
   padding: 0.75rem 0.95rem 0.85rem;
@@ -2337,8 +2412,8 @@ html:not(.js) .share {
   top: 0.8rem;
   left: 0.8rem;
 }
-.glass.tr {
-  top: 0.8rem;
+.glass.br {
+  bottom: 0.8rem;
   right: 0.8rem;
   text-align: right;
 }
@@ -2656,7 +2731,7 @@ svg .n {
     transform 0.25s var(--ease);
 }
 .tilemap button.hi {
-  color: #06121a;
+  color: #000;
 }
 .tilemap button.none {
   background: repeating-linear-gradient(-45deg, rgb(255 244 214 / 0.07) 0 4px, transparent 4px 9px);
@@ -2674,11 +2749,22 @@ svg .n {
 .tilemap small {
   font: 500 clamp(0.5rem, 0.9vw, 0.72rem) / 1.15 var(--mono);
   letter-spacing: -0.04em;
-  opacity: 0.86;
 }
 @media (max-width: 559px) {
+  .tilemap {
+    gap: 2px;
+  }
+  .tilemap button {
+    height: 1.65rem;
+    aspect-ratio: auto;
+  }
   .tilemap small {
     display: none;
+  }
+}
+@media (max-width: 359px) {
+  .tilemap {
+    margin-inline: -0.8rem;
   }
 }
 .state-card,
@@ -2712,6 +2798,7 @@ svg .n {
 }
 .state-card dl,
 .rec-card dl,
+.ref-card dl,
 .cheat-card dl {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -2721,11 +2808,13 @@ svg .n {
 }
 .state-card dt,
 .rec-card dt,
+.ref-card dt,
 .cheat-card dt {
   color: var(--muted);
 }
 .state-card dd,
 .rec-card dd,
+.ref-card dd,
 .cheat-card dd {
   font: 600 0.88rem/1.6 var(--mono);
   letter-spacing: -0.035em;
@@ -2738,9 +2827,6 @@ svg .n {
 .ranks p {
   font-size: 0.78rem;
   color: var(--muted);
-}
-.ranks .bars li {
-  grid-template-columns: 7.4rem minmax(0, 1fr) auto;
 }
 
 /* Price and evidence */
@@ -2758,9 +2844,6 @@ svg .n {
   margin-bottom: 0.6rem;
   font-size: 0.86rem;
   color: var(--muted);
-}
-.regrets .bars li {
-  grid-template-columns: 6rem minmax(0, 1fr) auto;
 }
 
 /* Practice */
@@ -3215,11 +3298,11 @@ svg .n {
 }
 .refusal-view button {
   display: block;
-  width: 1.3rem;
-  height: 1.3rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
   border: 0;
-  border-radius: 0.3rem;
+  border-radius: 0.35rem;
   background: color-mix(in srgb, var(--k) 62%, #14130f);
   transition:
     background-color 0.15s,
@@ -3232,20 +3315,25 @@ svg .n {
 }
 @media (min-width: 640px) {
   .refusal-view > div {
-    grid-template-columns: 17rem 1fr;
+    grid-template-columns: 15.5rem 1fr;
   }
 }
 .ref-card {
   min-height: 10.5rem;
 }
-.ref-card p {
-  margin-top: 0.6rem;
+.rec-card .txt {
+  display: inline-block;
+  padding-block: 0.15rem;
+  margin-top: 0.7rem;
   font-size: 0.88rem;
-  color: var(--soft);
 }
-#fig-refusals .bars li,
-#fig-refusals .panel .bars li {
-  grid-template-columns: 9.4rem minmax(0, 1fr) auto;
+/* The list of sources is long, so its card follows the reader down it. */
+@media (min-width: 1000px) {
+  #fig-records .panel {
+    position: sticky;
+    top: 6.5rem;
+    align-self: start;
+  }
 }
 .records-view {
   display: grid;
@@ -3308,6 +3396,7 @@ svg .n {
   grid-template-columns: 1fr auto;
 }
 .lanes small {
+  justify-self: start;
   padding: 0.15rem 0.6rem;
   border: 1px solid rgb(242 193 78 / 0.4);
   border-radius: 99px;
@@ -3475,9 +3564,6 @@ svg .n {
   max-width: 28rem;
   margin-inline: auto;
 }
-.trust .bars li {
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
-}
 .trust .bars b {
   min-width: 2.6rem;
 }
@@ -3641,6 +3727,24 @@ svg .n {
 }
 .code {
   position: relative;
+}
+/* A long command fades out before the copy button instead of running under it. */
+.code pre code {
+  display: block;
+  width: max-content;
+  padding-right: 3rem;
+}
+.code::after {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  width: 5.5rem;
+  border-radius: 0 0.95rem 0.95rem 0;
+  background: linear-gradient(90deg, transparent, #0b0a08 45%);
+  pointer-events: none;
+}
+.code button {
+  z-index: 1;
 }
 .code pre {
   overflow-x: auto;

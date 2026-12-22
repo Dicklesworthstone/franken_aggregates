@@ -103,6 +103,60 @@ const placed = TOPICS.flatMap(([, rows]) => rows.map(([id]) => id));
 const lost = sources.filter((s) => !placed.includes(s.source_id)).map((s) => s.source_id);
 if (lost.length || placed.length !== sources.length) throw Error(`The source wall is out of step with the registry: ${lost.join(", ") || "a repeated id"}`);
 
+/** Publishers and schedules as a reader would say them; anything not listed is shown as the registry has it. */
+const WHO: Record<string, string> = {
+  "USDOL MSHA": "Mine Safety and Health Admin.",
+  "USGS NMIC": "U.S. Geological Survey",
+  "USDOL BLS": "Bureau of Labor Statistics",
+  "U.S. EIA": "Energy Information Admin.",
+  "USDOT BTS": "Bureau of Transportation Statistics",
+  "USACE NDC": "Army Corps of Engineers",
+  "FHWA / BTS / ORNL": "Federal Highway Administration",
+  "USDOT FMCSA": "Motor Carrier Safety Admin.",
+  "Office of the Federal Register (eCFR)": "Federal Register",
+  "U.S. DOJ ATR": "Justice Department",
+  "CA DOC DMR": "California mine reclamation office",
+  "CA CGS": "California Geological Survey",
+  "Ontario MNR": "Ontario natural resources ministry",
+  ECCC: "Environment Canada",
+  "PA DEP": "Pennsylvania environment dept.",
+  "VA Energy DMM": "Virginia Energy",
+  "OK DOM": "Oklahoma Department of Mines",
+  "TxDOT MTD": "Texas DOT",
+  TxDOT: "Texas DOT",
+  WSDOT: "Washington State DOT",
+  ODOT: "Oregon DOT",
+  SCDOT: "South Carolina DOT",
+  TCEQ: "Texas environment commission",
+  "NC DEQ DEMLR": "North Carolina environment dept.",
+  "PEDP (EPA 2024 mirror)": "Public mirror of EPA data",
+  "SEC / private filers": "SEC",
+  "SEC / private filers (Item 1304 / Exhibit 96)": "SEC",
+  "NAAG / NJ Attorney General": "New Jersey Attorney General",
+  "TxGIO StratMap": "Texas Geographic Information Office",
+  "WA OCIO Geospatial": "Washington State",
+  "WI State Cartographer's Office": "Wisconsin State Cartographer",
+  "CO OIT GIS": "State of Colorado",
+  "Overture Maps Foundation (ODbL Buildings Theme)": "Overture Maps Foundation",
+};
+const WHEN: Record<string, string> = {
+  "Weekly Fri": "every Friday",
+  "Weekly / qtrly (+~8 wk)": "weekly and quarterly",
+  "Quarterly (+~3 mo)": "quarterly, 3 months behind",
+  "Weekly (Mon)": "every Monday",
+  "Continuous / at award": "as contracts are awarded",
+  "Nightly bulk / continuous": "nightly",
+  "~6-yr (2026 ed.)": "about every six years",
+  "Commercial subscription (Banned)": "by subscription",
+};
+/** Who publishes a source, how often, and where. */
+export const about = (s: Source) =>
+  [
+    WHO[s.publisher] ?? s.publisher,
+    WHEN[s.cadence] ?? s.cadence.replace(/ \(.*\)$/, "").replace(/ \/ .*$/, "").replace("Annual", "yearly").toLowerCase(),
+    s.canonical_url,
+  ] as const;
+
 /** Refusal kinds in plain words, most common first. */
 export const KIND: Record<string, [name: string, colour: string]> = {
   claim_limit: ["The number claims too much", "#f2c14e"],

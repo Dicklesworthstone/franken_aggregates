@@ -1,7 +1,7 @@
 /** A season as a map: hours on one crusher setting across, hours on the other up, and height is what it earns. */
 import { ask, latest } from "../client/engine";
 import { MARGIN, OPEN, PRODUCTS, SETTINGS } from "../client/open";
-import { $, $$, clamp, failed, fmt, INK, mix, onWidth, PRODUCT, reader, reduced, smooth, usd } from "./lib";
+import { $, $$, clamp, failed, finding, fmt, INK, mix, onWidth, PRODUCT, reader, reduced, smooth, usd } from "./lib";
 import { draw, HALO, line, n, path, text } from "./_svg";
 
 const HOURS = OPEN.slate.hours;
@@ -20,6 +20,7 @@ function earns(a: number, b: number) {
 export default function (root: HTMLElement) {
   const view = $(root, ".map-view");
   const el = $<SVGSVGElement>(view, "svg");
+  const title = finding(root);
   const mine = reader(root, "mine");
   const spills = $$(root, "[data-spill]");
   const at = { a: OPEN.plan.t1, b: OPEN.plan.t2 };
@@ -36,6 +37,7 @@ export default function (root: HTMLElement) {
     const profit = Number(reply.data.profit);
     const there = best && best.profit - profit < 2;
     if (there) shown = true;
+    if (best) title(there ? `You found it: *${usd(best.profit)}* is the most this season can earn` : `This plan is *${usd(best.profit - profit)}* short of the best one`);
     mine(usd(profit), there ? "You found it." : `${fmt(q.t1)} h on A, ${fmt(q.t2)} h on B`, there ? "good" : "");
     reply.data.overflow.forEach((tons, i) => {
       const over = Number(tons) >= 1;
@@ -114,12 +116,12 @@ export default function (root: HTMLElement) {
       el,
       w,
       h,
-      `<defs><clipPath id="season"><path d="${tri}"/></clipPath></defs>
-<image href="${ground}" x="${n(box.l)}" y="${n(box.t)}" width="${n(box.r - box.l)}" height="${n(box.b - box.t)}" preserveAspectRatio="none" clip-path="url(#season)"/>
+      `<defs><clipPath id="season-clip"><path d="${tri}"/></clipPath></defs>
+<image href="${ground}" x="${n(box.l)}" y="${n(box.t)}" width="${n(box.r - box.l)}" height="${n(box.b - box.t)}" preserveAspectRatio="none" clip-path="url(#season-clip)"/>
 <path d="${tri}" fill="none" stroke="${INK.line2}" stroke-width="1.5"/>
 ${small ? "" : text(mix(X(0), X(HOURS), 0.63), Y(HOURS * 0.72), "More hours than the season has", "", INK.faint)}
 ${ticks}${text(box.r, h - 6, `Hours on setting A`, 'text-anchor="end"', INK.soft)}${text(0, 12, "Hours on setting B", "", INK.soft)}
-<g clip-path="url(#season)">${line(mx, my, mx, box.b, "rgba(255,253,246,.55)")}${line(box.l, my, mx, my, "rgba(255,253,246,.55)")}</g>
+<g clip-path="url(#season-clip)">${line(mx, my, mx, box.b, "rgba(255,253,246,.55)")}${line(box.l, my, mx, my, "rgba(255,253,246,.55)")}</g>
 ${full}${star}
 <g transform="translate(${n(mx)} ${n(my)})" style="touch-action:none;cursor:grab"><circle r="30" fill="transparent"/><circle r="11" fill="#fffdf6" stroke="#14130f" stroke-width="4"/></g>`,
     );

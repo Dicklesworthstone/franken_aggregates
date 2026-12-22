@@ -1,7 +1,8 @@
 /**
- * Photographs the built site in Chrome: the hero's still pictures (media/yard*.jpg) and one 1200x630
- * share image for the page and for each chapter (media/share/<id>.jpg). The figures are live when the
- * picture is taken, so every number in a share image is the engine's.
+ * Photographs the built site in Chrome: the hero's still pictures (media/yard*.jpg), and a link preview
+ * for the page and for each chapter, at 1200x630 for Open Graph (media/share/<id>.jpg) and 1200x600 for
+ * X (media/share/<id>-x.jpg). Each preview is the chapter's own figure, running, at poster size, so
+ * every number in one is the engine's.
  *
  *   bun run build && bun src/share.ts [yard] [home] [chapter ids...] && bun run build
  *
@@ -9,9 +10,9 @@
  */
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import { chapters } from "./home";
-import { mark } from "./layout";
+import { host, mark } from "./layout";
 import { title, type Chapter } from "./parts";
 import { serve } from "./serve";
 
@@ -20,12 +21,53 @@ const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/M
 const only = new Set(process.argv.slice(2));
 const wanted = (id: string) => !only.size || only.has(id);
 mkdirSync(join(media, "share"), { recursive: true });
+const SIZES = [["", 630], ["-x", 600]] as const;
 
-/** What to do to a figure before its picture is taken: sliders to set, or something to press. */
-const POSE: Record<string, { set?: [name: string, value: number][]; press?: string }> = {
-  blast: { set: [["scatter", 1.6]] },
-  plant: { press: "[data-solve]" },
-  practice: { press: '[data-toggle="checks"]' },
+/** How a chapter's figure sits in its preview: a scene fills the card behind the words, a chart gets a panel. */
+interface Art {
+  /** The figure, and the part of it to show. */
+  fig: string;
+  part: string;
+  /** A scene: where its left edge falls. It runs to the right edge and fades out behind the words. */
+  from?: number;
+  /** A chart: the width it is laid out at before it is scaled to fill its panel. */
+  lay?: number;
+  set?: [name: string, value: number][];
+  /** A heading for the panel, where the figure's own finding is about one detail. */
+  head?: string;
+  wait?: number;
+  css?: string;
+  /** Which of the chapter's tiles are bad news. */
+  bad?: number[];
+  /** Tile labels that need more said, since a preview has no room for the tile's note. */
+  say?: Record<number, string>;
+  /** How wide the headline may run. */
+  words?: number;
+}
+const ART: Record<string, Art> = {
+  blast: { fig: "shot", part: ".scene", from: 330, set: [["scatter", 1]], wait: 1650, bad: [2], say: { 0: "Limit at 500 ft" }, words: 440 },
+  plant: { fig: "bottleneck", part: ".pipe-view", lay: 410, say: { 1: "Tons a year it adds" }, css: ".pc-art .pipe-view canvas{height:225px!important}" },
+  stockpile: { fig: "bell", part: ".scene", from: 400, say: { 0: "Happens by error alone", 2: "Sellable once blended" }, words: 600 },
+  haul: { fig: "reach", part: ".reach-view", from: 470, words: 520 },
+  price: { fig: "mix", part: ".mix-view", lay: 440, bad: [2], say: { 1: "Same product, both years" } },
+  decide: { fig: "worth", part: ".worth-view", lay: 400, say: { 0: "Worth if 95% accurate", 1: "Worth if 80% accurate", 2: "Worth if it’s late" }, css: ".pc-art .regrets{display:none!important}" },
+  practice: {
+    fig: "cheats",
+    part: ".cheat-view",
+    lay: 380,
+    say: { 1: "Could fail after 60 runs", 2: "After 300 clean runs" },
+    // The seven that fit on a line each.
+    css: ".pc-art .cheats{display:grid!important;grid-template-columns:1fr!important;gap:4px!important}.pc-art .cheats li{display:none}.pc-art .cheats li:is(:nth-child(1),:nth-child(2),:nth-child(5),:nth-child(9),:nth-child(12),:nth-child(17),:nth-child(20)){display:block}.pc-art .cheats button{font-size:18px!important;min-height:0!important;padding:5px 12px!important;opacity:1!important;color:#fffdf6!important}.pc-art .cheat-view>:not(.cheats){display:none!important}",
+  },
+  agents: {
+    fig: "refusals",
+    part: ".refusal-view",
+    head: "Every square is a reason to refuse, and *each has a code*",
+    lay: 460,
+    // One square for each refusal, in one field.
+    css: ".pc-art .refusal-view{display:flex!important;flex-wrap:wrap;gap:5px!important}.pc-art .refusal-view :is(div,ul,li){display:contents!important}.pc-art .refusal-view p{display:none!important}.pc-art .refusal-view button{width:22.7px!important;height:22.7px!important;min-width:0!important;min-height:0!important;border-radius:5px!important}",
+  },
+  outside: { fig: "rail", part: ".rail-view", lay: 420, say: { 0: "If the quarry makes little", 1: "If it makes a lot", 2: "The answer flips at" } },
 };
 
 const server = serve(0);
@@ -35,6 +77,15 @@ const open = async (browser: Browser, width: number, height: number, scale: numb
   await page.goto(base, { waitUntil: "load" });
   return page;
 };
+/** Taken at twice the size and scaled down, which keeps thin lines and small type clean. */
+async function shrink(browser: Browser, page: Page, h: number, file: string) {
+  const png = (await page.screenshot({ type: "png" })).toString("base64");
+  const small = await browser.newPage({ viewport: { width: 1200, height: h }, deviceScaleFactor: 1 });
+  await small.setContent(`<body style="margin:0;background:#0a0a08"><img src="data:image/png;base64,${png}" style="display:block;width:1200px;height:${h}px">`);
+  await small.locator("img").evaluate((el: HTMLImageElement) => el.decode());
+  await small.screenshot({ path: join(media, "share", file), type: "jpeg", quality: 90 });
+  await small.close();
+}
 
 async function yard(browser: Browser) {
   for (const [file, w, h, scale] of [["yard.jpg", 1440, 900, 1.5], ["yard-small.jpg", 820, 1180, 1.5]] as const) {
@@ -48,61 +99,131 @@ async function yard(browser: Browser) {
   }
 }
 
+/** The frame every preview shares: brand, address, headline, tiles, corner ticks and the base line. */
+const FRAME = `
+.top,.end,.finder{display:none!important}
+html{scroll-behavior:auto!important}
+body{width:1200px;height:var(--h);min-height:0!important;overflow:hidden!important;background:#0a0a08}
+.poster-card{position:fixed;inset:0;z-index:60;width:1200px;height:var(--h);overflow:hidden;pointer-events:none;color:#fffdf6}
+.poster-card.solid{background:radial-gradient(760px 560px at 86% 34%,color-mix(in srgb,var(--c) 17%,transparent),transparent),radial-gradient(620px 420px at 0 0,color-mix(in srgb,var(--c) 12%,transparent),transparent),#0a0a08}
+.poster-card.solid::before{content:"";position:absolute;inset:0;background:linear-gradient(rgb(255 244 214/.045) 1px,transparent 1px) 0 -1px/48px 48px,linear-gradient(90deg,rgb(255 244 214/.045) 1px,transparent 1px) -1px 0/48px 48px;-webkit-mask-image:radial-gradient(900px 600px at 80% 30%,#000,transparent)}
+.pc-shade{position:absolute;inset:0;background:linear-gradient(90deg,#0a0a08 0,rgb(10 10 8/.93) 26%,rgb(10 10 8/.5) 46%,transparent 64%),linear-gradient(0deg,rgb(10 10 8/.94) 0,rgb(10 10 8/.5) 22%,transparent 40%),linear-gradient(180deg,rgb(10 10 8/.72),transparent 20%)}
+.pc-brand{position:absolute;left:56px;top:42px;display:flex;align-items:center;gap:13px;font:800 27px/1 var(--sans);letter-spacing:-.035em}
+.pc-brand svg{width:42px;height:auto}.pc-brand path{opacity:1!important}
+.pc-url{position:absolute;right:52px;top:38px;padding:9px 15px 10px;border:1px solid rgb(255 244 214/.24);border-radius:11px;background:rgb(12 11 9/.82);font:500 19px/1.2 var(--mono);letter-spacing:-.03em;color:#d8d1c2}.pc-url b{font-weight:600;color:color-mix(in srgb,var(--c) 78%,#fff)}
+.pc-kick{position:absolute;left:58px;top:118px;display:flex;align-items:center;gap:13px;font:600 19px/1 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:color-mix(in srgb,var(--c) 66%,#fff)}
+.pc-kick i{width:11px;height:11px;border-radius:2px;transform:rotate(45deg);background:var(--c);box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 26%,transparent),0 0 22px var(--c)}
+.pc-title{position:absolute;left:54px;top:156px;margin:0;font:800 80px/.98 var(--sans);letter-spacing:-.055em;text-wrap:balance}
+.pc-title em{font-style:normal;background:linear-gradient(98deg,color-mix(in srgb,var(--c) 58%,#fff),var(--c) 70%);-webkit-background-clip:text;background-clip:text;color:transparent;padding:0 .08em .12em 0;margin-right:-.08em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.pc-line{position:absolute;left:58px;font:500 23px/1.36 var(--sans);letter-spacing:-.015em;color:#d8d1c2}
+.pc-tiles{position:absolute;left:56px;bottom:46px;display:flex;gap:12px;margin:0;padding:0;list-style:none}
+.pc-tiles li{padding:13px 20px 14px;border:1px solid color-mix(in srgb,var(--c) 32%,rgb(255 244 214/.12));border-top:2px solid var(--c);border-radius:15px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 11%,transparent),transparent),rgb(13 12 9/.9)}
+.pc-tiles small{display:block;font:500 15.5px/1.25 var(--mono);letter-spacing:-.01em;color:#cfc8b9;white-space:nowrap}
+.pc-tiles b{display:block;margin-top:5px;font:800 38px/1 var(--sans);letter-spacing:-.05em;white-space:nowrap}
+.pc-tiles .bad{border-top-color:#ff6f61}.pc-tiles .bad b{color:#ff8f82}
+.pc-base{position:absolute;inset:auto 0 0;height:7px;background:linear-gradient(90deg,#ff8a3d,#d7ff3e,#f2c14e,#6fc8ff,#ff9e8a,#bda8ff,#6ee7b0,#5ce1d2,#9ab4ff)}
+.pc-tick{position:absolute;width:20px;height:20px;border:solid rgb(255 244 214/.4);border-width:1.5px 0 0 1.5px;left:20px;top:20px}.pc-tick+.pc-tick{left:auto;right:20px;border-width:1.5px 1.5px 0 0}`;
+const words = (o: { kick: string; head: string; path?: string; line?: string; tiles: string }) =>
+  `<div class="pc-brand">${mark}FrankenAggregates</div><p class="pc-url">${host.replace("https://", "")}<b>${o.path ?? ""}</b></p><p class="pc-kick"><i></i>${o.kick}</p><h1 class="pc-title">${title(o.head)}</h1>${o.line ? `<p class="pc-line">${o.line}</p>` : ""}<ul class="pc-tiles">${o.tiles}</ul><i class="pc-tick"></i><i class="pc-tick"></i><i class="pc-base"></i>`;
+const tile = (label: string, value: string, bad = false) => `<li${bad ? ' class="bad"' : ""}><small>${label}</small><b>${value}</b></li>`;
+/** Shrinks the headline until it clears the tiles. */
+const settle = (page: Page, wide: number, tall: number) =>
+  page.evaluate(
+    ({ wide, tall }) => {
+      const el = document.querySelector<HTMLElement>(".pc-title")!;
+      el.style.width = `${wide}px`;
+      let size = 86;
+      while (size > 44 && (el.scrollHeight > tall || el.scrollWidth > wide + 6)) el.style.fontSize = `${--size}px`;
+      const line = document.querySelector<HTMLElement>(".pc-line");
+      if (line) line.style.top = `${el.offsetTop + el.offsetHeight + 8}px`;
+    },
+    { wide, tall },
+  );
+
 async function home(browser: Browser) {
-  const page = await open(browser, 1200, 630, 1);
-  await page.addStyleTag({
-    content: `.top,.hero .cta,.hero .pill,.console-wrap{display:none!important}.hero .lede{position:absolute;left:56px;width:510px;visibility:hidden}.hero{min-height:630px!important;height:630px;padding:0!important}
-      .hero-copy{position:absolute;left:0;top:0;height:630px;display:grid;align-content:center;padding:0 0 0 56px!important;margin:0!important}
-      .hero .d1{font-size:78px!important;max-width:520px!important}.pins-title{top:44px!important;right:48px!important}
-      .card-brand{position:absolute;left:56px;top:46px;display:flex;align-items:center;gap:12px;font:800 25px var(--display);font-stretch:108%;letter-spacing:-.03em;color:#fffdf6}.card-brand svg{width:40px}.card-brand path{opacity:1!important}
-      .card-line{position:absolute;left:58px;bottom:50px;max-width:470px;font:500 23px/1.4 var(--sans);color:#d0c9ba}`,
-  });
-  await page.evaluate((m) => {
-    document.querySelector(".hero")!.insertAdjacentHTML("beforeend", `<div class="card-brand">${m}FrankenAggregates</div><p class="card-line">An open-source simulator for running a crushed stone, sand and gravel business.</p>`);
-  }, mark);
-  await page.waitForSelector(".hero.lit");
-  await page.waitForTimeout(2600);
-  await page.screenshot({ path: join(media, "share/home.jpg"), type: "jpeg", quality: 88 });
-  await page.close();
+  const running = chapters.reduce((n, c) => n + (c.body.match(/badge on/g)?.length ?? 0), 0);
+  for (const [tail, h] of SIZES) {
+    const page = await open(browser, 1200, h, 2);
+    await page.addStyleTag({
+      content: `:root{--h:${h}px}${FRAME}
+      .hero{min-height:${h}px!important;height:${h}px;padding:0!important;gap:0!important}.console-wrap,.pill,.hero .lede,.hero .cta{display:none!important}
+      .hero-copy{position:absolute!important;left:0;top:0;margin:0!important;padding:0!important;visibility:hidden}.hero .d1{margin:156px 0 0 54px;width:480px;font-size:86px!important}
+      .stage::after{background:linear-gradient(90deg,#0a0a08 0,rgb(10 10 8/.9) 24%,rgb(10 10 8/.45) 42%,transparent 58%),linear-gradient(0deg,rgb(10 10 8/.95) 0,rgb(10 10 8/.45) 22%,transparent 38%)!important}
+      .pins-title{display:none}.yard-pins{z-index:61}.pin{padding:7px 14px!important}.pin small{font-size:15px!important}.pin b{font-size:19px!important}
+      .poster-card{--c:#d7ff3e}.pc-title em{background:linear-gradient(98deg,#efffa8 0%,#d7ff3e 28%,#f2c14e 66%,#ff8a3d 100%);-webkit-background-clip:text;background-clip:text}`,
+    });
+    await page.evaluate(
+      (html) => document.body.insertAdjacentHTML("beforeend", `<div class="poster-card">${html}</div>`),
+      words({
+        kick: "Quarry simulator",
+        head: "Know what the *next ton* is worth.",
+        line: "Open source, in Rust, for people who<br>make, haul and sell crushed stone.",
+        tiles: tile("Premium’s margin", "$12.00") + tile("One more ton adds", "+$1.08") + tile("Models to try in the browser", String(running)),
+      }),
+    );
+    await settle(page, 500, h - 384);
+    await page.waitForSelector(".hero.lit");
+    await page.evaluate(() => dispatchEvent(new Event("resize")));
+    await page.waitForTimeout(2600);
+    await shrink(browser, page, h, `home${tail}.jpg`);
+    await page.close();
+  }
 }
 
 async function card(browser: Browser, c: Chapter) {
-  const page = await open(browser, 1440, 1000, 2);
-  const fig = page.locator(`#${c.id} .fig`, { has: page.locator(c.shot.crop) });
-  await fig.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
-  await fig.and(page.locator("[data-ready]")).waitFor();
-  const pose = POSE[c.id];
-  for (const [name, value] of pose?.set ?? []) {
-    await fig.locator(`[data-range="${name}"] input`).evaluate((el: HTMLInputElement, v) => {
-      el.value = String(v);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    }, value);
+  const art = ART[c.id]!;
+  for (const [tail, h] of SIZES) {
+    const page = await open(browser, 1200, h, 2);
+    const fig = page.locator(`#fig-${art.fig}`);
+    await fig.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await fig.and(page.locator("[data-ready]")).waitFor();
+    for (const [name, value] of art.set ?? []) {
+      await fig.locator(`[data-range="${name}"] input`).evaluate((el: HTMLInputElement, v) => {
+        el.value = String(v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }, value);
+    }
+    // The figure itself moves onto the card, still running, with only the wanted part showing.
+    const scene = art.from !== undefined;
+    const box = scene
+      ? `.pc-art .fig{position:absolute;inset:0;margin:0;border:0;background:none;box-shadow:none;overflow:visible}.pc-art .fig-head{display:none!important}
+      .pc-art ${art.part}{position:absolute!important;left:${art.from}px;top:0;width:${1200 - art.from!}px!important;max-width:none!important;height:${h}px!important;margin:0!important;border:0!important;border-radius:0!important;-webkit-mask-image:linear-gradient(90deg,transparent,#000 34%)}`
+      : `.pc-art .fig{position:absolute;left:640px;top:106px;width:508px;height:${h - 270}px;margin:0;padding:20px 24px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);border-radius:22px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 9%,transparent),transparent 60%),rgb(15 14 11/.92);box-shadow:0 0 0 1px rgb(0 0 0/.5),0 26px 90px color-mix(in srgb,var(--c) 24%,transparent);overflow:hidden;display:flex;flex-direction:column;gap:12px}
+      .pc-art .fig-head{display:block!important;padding:0!important;margin:0!important;border:0!important}.pc-art .fig-head :is(.hint,.tags){display:none!important}.pc-art .fig-head h4{font:750 21px/1.22 var(--sans)!important;letter-spacing:-.03em;max-width:none!important}
+      .pc-art .fig-body{flex:1;position:relative!important;min-height:0}.pc-art ${art.part}{position:absolute!important;left:0;top:0;width:${art.lay}px!important;max-width:none!important;margin:0!important;transform-origin:0 0}`;
+    await page.addStyleTag({
+      content: `:root{--h:${h}px}${FRAME}
+      .pc-art{position:absolute;inset:0}.pc-art .fig::before,.pc-art .fig::after{display:none!important}
+      .pc-art .fig>:not(.fig-body,.fig-head),.pc-art .fig-body>:not(${art.part}){display:none!important}.pc-art .fig-body{display:block!important;padding:0!important;position:static}
+      ${box}
+      .pc-art .scene canvas,.pc-art .reach-view canvas{height:100%!important}.pc-art .glass{display:none!important}${art.css ?? ""}`,
+    });
+    await page.evaluate(
+      ({ html, colour, id, scene, head }) => {
+        document.body.insertAdjacentHTML("beforeend", `<div class="poster-card solid" style="--c:${colour}"><div class="pc-art"></div>${scene ? '<div class="pc-shade"></div>' : ""}${html}</div>`);
+        document.querySelector(".pc-art")!.append(document.getElementById(id)!);
+        if (head) document.querySelector(".pc-art h4")!.innerHTML = head;
+      },
+      {
+        html: words({ kick: `${c.number}&nbsp; ${c.label}`, head: c.title, path: `/${c.id}`, tiles: c.tiles.map((t, i) => tile(art.say?.[i] ?? t.label, t.value, art.bad?.includes(i))).join("") }),
+        colour: c.colour,
+        id: `fig-${art.fig}`,
+        scene,
+        head: art.head && title(art.head),
+      },
+    );
+    await settle(page, art.words ?? 555, h - 156 - 46 - 108 - 16);
+    await page.waitForTimeout(art.wait ?? 1200);
+    if (!scene) {
+      await fig.locator(art.part).evaluate((el: HTMLElement) => {
+        const room = el.parentElement!;
+        const k = Math.min(room.clientWidth / el.offsetWidth, room.clientHeight / el.offsetHeight);
+        el.style.transform = `translate(${(room.clientWidth - el.offsetWidth * k) / 2}px,${(room.clientHeight - el.offsetHeight * k) / 2}px) scale(${k})`;
+      });
+    }
+    await shrink(browser, page, h, `${c.id}${tail}.jpg`);
+    await page.close();
   }
-  if (pose?.press) await fig.locator(pose.press).click();
-  await page.waitForTimeout(2200);
-  const view = fig.locator(c.shot.crop);
-  const box = (await view.boundingBox())!;
-  const shot = (await view.screenshot({ type: "png" })).toString("base64");
-  // The card borrows the site's own page for its fonts and colors.
-  await page.setViewportSize({ width: 1200, height: 630 });
-  await page.evaluate(
-    ({ html, colour }) => {
-      document.body.innerHTML = html;
-      document.body.style.cssText = `--c:${colour};width:1200px;height:630px;min-height:0;overflow:hidden;position:relative;background:radial-gradient(900px 620px at 100% 0,color-mix(in srgb,${colour} 20%,#0a0a08),#0a0a08 72%)`;
-      scrollTo(0, 0);
-    },
-    {
-      colour: c.colour,
-      html: `<style>.k{position:absolute;left:56px;top:48px;display:flex;align-items:center;gap:12px;font:800 25px var(--display);font-stretch:108%;letter-spacing:-.03em;color:#fffdf6}.k svg{width:40px}.k path{opacity:1!important}
-        .t{position:absolute;left:56px;top:132px;width:480px;font:800 53px/1.02 var(--display);font-stretch:107%;letter-spacing:-.045em;color:#fffdf6;text-wrap:balance}.t em{font-style:normal;color:var(--c)}
-        .l{position:absolute;left:58px;bottom:50px;width:440px;font:500 21.5px/1.42 var(--sans);color:#d0c9ba;text-wrap:pretty}
-        .p{position:absolute;left:576px;top:50%;transform:translateY(-50%);width:700px;padding:26px;border-radius:26px;background:#14130f;border:1px solid rgb(255 244 214/.2);box-shadow:0 30px 90px rgb(0 0 0/.6)}.p img{display:block;width:100%;border-radius:12px}</style>
-        <div class="k">${mark}FrankenAggregates</div><h1 class="t">${title(c.title)}</h1><p class="l">${c.shot.line}</p><div class="p"><img alt="" src="data:image/png;base64,${shot}" width="${box.width}" height="${box.height}" style="height:auto"></div>`,
-    },
-  );
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: join(media, `share/${c.id}.jpg`), type: "jpeg", quality: 88 });
-  await page.close();
 }
 
 const browser = await chromium.launch({ executablePath: chrome, args: ["--use-angle=metal", "--ignore-gpu-blocklist"] });

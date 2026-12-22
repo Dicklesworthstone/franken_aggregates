@@ -1,7 +1,7 @@
 /** A map of who delivers the cheapest ton, with quarries and a job to drag. The engine prices each mile. */
 import { latest } from "../client/engine";
 import { OPEN } from "../client/open";
-import { $, $$, clamp, failed, fit, fmt, INK, judge, loop, range, reduced, smooth, usd } from "./lib";
+import { $, $$, clamp, failed, finding, fit, fmt, INK, judge, loop, range, reduced, smooth, usd } from "./lib";
 
 /** Miles across the map, on every screen, so a phone and a desktop open on the same answer. */
 const WIDE = 88;
@@ -16,13 +16,14 @@ export default function (root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(view, "canvas");
   const offers = $(root, "[data-offers]");
   const verdict = judge(root);
+  const title = finding(root);
   const nodes = $$<HTMLButtonElement>(view, ".node");
-  /** Miles east and south of the middle of the map. A is 20 miles from the job and B is 32. */
+  /** Miles east and south of the middle of the map. A is 20 miles from the job, B is 32 and C is 26. */
   const place = [
     { x: -7, y: -4 }, // The job
     { x: -21, y: 10.28 },
     { x: 22.24, y: -17 },
-    { x: 3, y: 20 },
+    { x: 9, y: 16.494 },
   ];
   const gates = [0, 1, 2].map((i) => range(root, `gate${i}`, (v) => usd(v, 2), () => send()));
   const truck = range(root, "truck", (v) => usd(v), () => send());
@@ -50,6 +51,8 @@ export default function (root: HTMLElement) {
       .join("");
     const [first, second] = list as [(typeof list)[0], (typeof list)[0]];
     const cheap = [...list].sort((a, b) => a.gate - b.gate)[0]!;
+    const name = (o: { i: number }) => "ABC"[o.i]!;
+    title(cheap.gate < first.gate ? `Quarry ${name(first)} wins at *${usd(first.cost / 100, 2)}*, though ${name(cheap)} is ${usd(first.gate - cheap.gate, (first.gate - cheap.gate) % 1 ? 2 : 0)} cheaper at the gate` : `Quarry ${name(first)} wins at *${usd(first.cost / 100, 2)}* a ton`);
     const by = usd((second.cost - first.cost) / 100, 2);
     if (first.cost === second.cost) verdict("maybe", "A dead heat", "Two quarries can land a ton here for the same price.");
     else if (cheap.gate < first.gate) verdict("maybe", `Quarry ${"ABC"[first.i]} wins by ${by} a ton`, `Quarry ${"ABC"[cheap.i]} has the lowest price at the gate, and loses it on the road.`);

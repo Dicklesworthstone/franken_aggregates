@@ -1,5 +1,7 @@
 import { escape } from "./layout";
 
+import { tidy } from "./money";
+
 export { grouped, usd } from "./money";
 
 const ICONS = {
@@ -31,7 +33,7 @@ export const icon = (name: Icon) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
 /** A heading with one phrase picked out: `Know what the *next ton* is worth.` */
-export const title = (s: string) => escape(s).replace(/\*(.+?)\*/g, "<em>$1</em>");
+export const title = (s: string) => escape(tidy(s)).replace(/\*(.+?)\*/g, "<em>$1</em>");
 export const plain = (s: string) => s.replace(/\*|`/g, "").replace(/\[(.+?)\]\(.+?\)/g, "$1");
 /** Inline copy: `code`, **bold** and [links](url). */
 export const copy = (s: string) =>

@@ -4,7 +4,7 @@ import { refusalCard, sourceCard } from "./client/cards";
 import { CHEATS } from "./client/cheats";
 import { shellText, stepList, STEPS, tankList } from "./client/durable";
 import { blendRequest, deskRequest, evidenceRequest, MARGIN, MIX, mixRequest, OPEN, pileRequest, PRODUCTS, SETTINGS } from "./client/open";
-import { cited, commands, KIND, lanes, LICENCE, RETRY, refusals, sources, statement, tier, TOPICS } from "./facts";
+import { about, cited, commands, KIND, lanes, LICENCE, RETRY, refusals, sources, statement, tier, TOPICS } from "./facts";
 import { crateUrl, escape, registry, repo } from "./layout";
 import { bars, figure, grouped, icon, key, range, read, section, seg, toggle, usd, verdict, type Chapter } from "./parts";
 import { heat, perTonne, STATES } from "./states";
@@ -51,7 +51,7 @@ const blast: Chapter = {
       from: ["fquarry-verify"],
       live: true,
       className: "stage-fig",
-      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass tr" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><p class="scene-note" aria-hidden="true">Synthetic bench. Charges are shown through the rock.</p></div>
+      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass br" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><p class="scene-note" aria-hidden="true">Synthetic bench. Charges are shown through the rock.</p></div>
 <div class="shot-view"><canvas role="img" aria-label="Pounds of explosive that could fire in the 8 milliseconds around each moment, against the limit."></canvas></div>
 <div class="panel row"><div class="controls three">${range("scatter", "Detonator scatter", 0, 3, 0.1, O.shot.scatter, `±${O.shot.scatter} ms`)}${range("charge", "Explosive per hole", 20, 120, 5, O.shot.charge, `${O.shot.charge} lb`)}${range("distance", "Nearest house", 300, 1000, 10, O.shot.distance, `${O.shot.distance} ft`)}</div>${verdict("yes", "Within the limit", `The worst window uses ${pct(shot.share)} of what’s allowed.`)}</div>`,
       caption: "A worked reference, not blasting advice. Quarry limits come from state rules and permits.",
@@ -111,7 +111,7 @@ const plant: Chapter = {
         className: "wide-fig",
         body: `<div class="flow-view"><svg role="img" aria-label="Rock flows from the feed through two crusher settings into four products, and on to what sells and what does not."></svg></div>
 <div class="panel row"><div class="flow-set">${seg("case", "Example seasons", [["a", "This season"], ["b", "Sand doubles"], ["c", "No limits"], ["d", "Base backs up"]], "a")}<div class="controls three">${range("hours", "Plant hours", 1000, 3000, 50, O.slate.hours, `${grouped(O.slate.hours)} h`)}${range("sand", "Sand market", 0, 600, 10, 150, "150k tons", "--k:var(--p2)")}${range("base", "Base market", 0, 600, 10, 300, "300k tons", "--k:var(--p3)")}</div></div>
-<div class="reads three">${read("profit", "Season margin", usd(best.profit), "", "good")}${read("hour", "One more plant hour", usd(best.hour[0]))}${read("unsold", "Made and not sold", "0 tons")}</div></div>`,
+<div class="reads three">${read("profit", "Season margin", usd(best.profit), "", "good")}${read("hour", "Next plant hour", usd(best.hour[0]))}${read("unsold", "Made and not sold", "0 tons")}</div></div>`,
         caption: "Synthetic plant. About 5% of the feed ends up in none of the four products.",
         how: {
           rules: [
@@ -152,7 +152,7 @@ const plant: Chapter = {
       text: "Split the season between two crusher settings. Brighter ground earns more, and each dashed line marks where a market fills up.",
       body: figure({
         name: "map",
-        finding: `The best plan is ${grouped(hours[0]!)} hours on A and ${grouped(hours[1]!)} on B`,
+        finding: `This plan is *${usd(Number(best.profit) - Number(planned.profit))}* short of the best one`,
         hint: "Drag the white marker, or use the arrow keys.",
         from: ["fquarry-verify"],
         live: true,
@@ -304,7 +304,7 @@ const haul: Chapter = {
       body: figure({
         name: "states",
         finding: "North Carolina’s stone averaged *$28.87* a tonne and Missouri’s $9.23",
-        hint: "Point at a state, or switch to tonnage.",
+        hint: "Pick a state, or switch to tonnage.",
         from: ["USGS, 2nd quarter 2026"],
         badge: "Public data",
         body: `<div class="states-view"><ul class="tilemap">${STATES.map(([code, name, col, row, kt, kusd]) => {
@@ -469,7 +469,7 @@ const practice: Chapter = {
   tiles: [
     { to: "fig-cheats", label: "Planted cheats caught", value: "20 of 20", note: "with the checks on" },
     { to: "fig-clean", label: "After 60 clean runs", value: `${(Number(clean.bound) * 100).toFixed(1)}%`, note: "of runs could still fail, at 95% confidence" },
-    { to: "fig-clean", label: "After 300 clean runs", value: `${(Number(many.bound) * 100).toFixed(1)}%`, note: "could still fail. Trust is slow to earn." },
+    { to: "fig-clean", label: "After 300 clean runs", value: `${(Number(many.bound) * 100).toFixed(1)}%`, note: "could still fail, after five times the runs" },
   ],
   body:
     section({
@@ -607,7 +607,7 @@ const agents: Chapter = {
       body: figure({
         name: "refusals",
         finding: `*${refusals.filter((r) => r.kind === "claim_limit").length}* stop a number from claiming more than its evidence supports`,
-        hint: "Point at a square to read the refusal.",
+        hint: "Pick a square to read the refusal.",
         from: ["registries/refusals.toml"],
         badge: "From the repository",
         body: `<div class="refusal-view">${Object.entries(KIND)
@@ -681,7 +681,7 @@ const outside: Chapter = {
       body: figure({
         name: "records",
         finding: `*${tier("T1")}* are public domain, and ${tier("T3")} may be used for facts only`,
-        hint: "Point at a source, or pick a licence.",
+        hint: "Pick a source, or a licence.",
         from: ["registries/sources.toml"],
         badge: "From the repository",
         body: `<div class="records-view">${TOPICS.map(([name, rows]) => `<div><p>${name}</p><ul>${rows
@@ -690,7 +690,7 @@ const outside: Chapter = {
             return `<li><button type="button" data-tier="${t}" data-id="${id}" style="--k:${LICENCE[t]![1]}">${escape(what)}</button></li>`;
           })
           .join("")}</ul></div>`).join("")}</div>
-<div class="panel">${seg("tier", "Show sources by licence", [["all", "All"], ...Object.entries(LICENCE).map(([t, [, , short]]) => [t, short] as [string, string])], "all")}<div class="rec-card" data-rec-card aria-live="polite">${sourceCard("U.S. mines", "Public domain", [first.publisher, first.cadence, first.canonical_url])}</div></div>`,
+<div class="panel">${seg("tier", "Show sources by licence", [["all", "All"], ...Object.entries(LICENCE).map(([t, [, , short]]) => [t, short] as [string, string])], "all")}<div class="rec-card" data-rec-card aria-live="polite">${sourceCard("U.S. mines", "Public domain", about(first))}</div></div>`,
       }),
     }) +
     section({

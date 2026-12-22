@@ -1,7 +1,7 @@
 /** What a rail slot is worth at each level of output, and how much of that range the public record allows. */
 import { ask, latest } from "../client/engine";
 import { OPEN } from "../client/open";
-import { $, clamp, fmt, failed, INK, judge, mix, onWidth, range, reader, usd } from "./lib";
+import { $, clamp, failed, finding, fmt, INK, judge, mix, onWidth, range, reader, usd } from "./lib";
 import { draw, HALO, line, n, path, text } from "./_svg";
 
 const [LO, HI] = [20000, 40000];
@@ -9,6 +9,7 @@ const STEPS = Array.from({ length: 41 }, (_, i) => LO + i * 500);
 export default async function (root: HTMLElement) {
   const view = $(root, ".rail-view");
   const el = $<SVGSVGElement>(view, "svg");
+  const title = finding(root);
   const most = reader(root, "most");
   const least = reader(root, "least");
   const verdict = judge(root);
@@ -22,6 +23,7 @@ export default async function (root: HTMLElement) {
     const [best, worst] = [Math.max(...ends), Math.min(...ends)];
     most(usd(best, 0, true), undefined, best > 0 ? "good" : "bad");
     least(usd(worst, 0, true), undefined, worst < 0 ? "bad" : "good");
+    title(best === worst ? `At this output the option is worth *${usd(best, 0, true)}*` : `The same records make the option worth *${usd(best, 0, true)} or ${usd(worst, 0, true)}*`);
     if (worst > 0) verdict("yes", "Buy the slot", "It pays at every level of output the records allow.");
     else if (best <= 0) verdict("no", "Leave it", "It doesn’t pay at any level of output the records allow.");
     else verdict("maybe", "The records can’t decide", "Find out whether it makes more than 29,000 tons.");
@@ -63,7 +65,7 @@ export default async function (root: HTMLElement) {
       w,
       h,
       `<rect x="${n(x(low.value))}" y="${box.t - 14}" width="${n(Math.max(2, x(high.value) - x(low.value)))}" height="${n(box.b - box.t + 14)}" fill="rgba(154,208,255,.09)" rx="6"/>
-${text(clamp((x(low.value) + x(high.value)) / 2, box.l + 80, box.r - 80), box.t + 4, small ? "what records allow" : "what the public records allow", 'text-anchor="middle" font-weight="600"', "#9ad0ff")}
+${small ? text(box.r - 6, box.t + 4, "what records allow", 'text-anchor="end" font-weight="600"', "#9ad0ff") : text(clamp((x(low.value) + x(high.value)) / 2, box.l + 80, box.r - 80), box.t + 4, "what the public records allow", 'text-anchor="middle" font-weight="600"', "#9ad0ff")}
 ${[20000, 0, -20000].map((v) => text(box.l - 9, y(v) + 4, v ? `${v > 0 ? "+" : "−"}$${Math.abs(v) / 1000}k` : "$0", 'text-anchor="end" class="n"', INK.muted, 12)).join("")}
 ${[20000, 25000, 30000, 35000, 40000].map((v) => text(x(v), box.b + 19, small ? `${v / 1000}k` : fmt(v), `text-anchor="${v === HI ? "end" : "middle"}" class="n"`, INK.muted, 12)).join("")}
 ${text(box.l, h - 6, "Tons the quarry can make", "", INK.soft)}

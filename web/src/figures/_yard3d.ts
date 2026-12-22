@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { quarryFace } from "./_face";
 import { clamp, loop, mix, PRODUCT, reduced, rng } from "./lib";
+import { box, glowTexture, noise, pileGeometry, SLOPE, speckle } from "./_studio";
 
 export interface Yard {
   /** Tons made and tons the market takes, by product. */
@@ -23,92 +24,8 @@ const SPOTS = [
 ] as const;
 /** Volume follows tons, so the radius follows their cube root. */
 const radius = (tons: number) => 4.35 * Math.cbrt(Math.max(tons, 400) / 300_000);
-const SLOPE = 0.76;
 
 const random = rng(7);
-const grid = Array.from({ length: 64 * 64 }, random);
-function noise(x: number, y: number) {
-  const [xi, yi] = [Math.floor(x), Math.floor(y)];
-  const [fx, fy] = [x - xi, y - yi];
-  const [u, v] = [fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)];
-  const at = (a: number, b: number) => grid[(a & 63) + (b & 63) * 64]!;
-  return mix(mix(at(xi, yi), at(xi + 1, yi), u), mix(at(xi, yi + 1), at(xi + 1, yi + 1), u), v);
-}
-const fbm = (x: number, y: number) => noise(x, y) * 0.55 + noise(x * 2.1 + 7, y * 2.1 + 3) * 0.3 + noise(x * 4.3 + 1, y * 4.3 + 9) * 0.15;
-
-function speckle(size: number, contrast: number, repeat: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  const image = ctx.createImageData(size, size);
-  const lots = rng(11);
-  for (let i = 0; i < size * size; i++) {
-    const v = clamp(128 + (lots() - 0.5) * contrast + (fbm((i % size) / 16, Math.floor(i / size) / 16) - 0.5) * contrast, 0, 255);
-    image.data.set([v, v, v, 255], i * 4);
-  }
-  ctx.putImageData(image, 0, 0);
-  const t = new THREE.CanvasTexture(canvas);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
-  t.anisotropy = 4;
-  return t;
-}
-function glowTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const ctx = canvas.getContext("2d")!;
-  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.25, "rgba(255,255,255,0.42)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
-}
-
-/** A box, optionally tilted, ready to merge with others. */
-function box(w: number, h: number, d: number, x: number, y: number, z: number, tilt = 0) {
-  const g = new THREE.BoxGeometry(w, h, d);
-  if (tilt) g.rotateX(tilt);
-  return g.translate(x, y, z);
-}
-
-/** A pile of unit radius: straight sides at the angle of repose, a blunt top and an uneven skin. */
-function pileGeometry(seed: number, rough: number, tint: THREE.Color) {
-  const [rings, segs] = [34, 110];
-  const at: number[] = [];
-  const colours: number[] = [];
-  const index: number[] = [];
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
-    for (let s = 0; s <= segs; s++) {
-      const a = ((s % segs) / segs) * Math.PI * 2;
-      const [cx, cz] = [Math.cos(a), Math.sin(a)];
-      const lump = fbm(cx * t * 5 + seed, cz * t * 5 + seed) - 0.5;
-      const gully = noise(a * 7 + seed, t * 2) - 0.5;
-      const reach = t * (1 + (noise(cx * 2 + seed, cz * 2) - 0.5) * 0.09 * t);
-      const body = SLOPE * (1 - Math.sqrt(t * t + 0.0025) + 0.05 * 0.5);
-      const y = Math.max(t > 0.985 ? -0.03 : 0, body + (lump * rough + gully * rough * 0.5) * (t < 0.96 ? 1 : 0.2));
-      at.push(cx * reach, y, cz * reach);
-      const shade = 0.8 + lump * 0.5 + (1 - t) * 0.12;
-      colours.push(tint.r * shade, tint.g * shade, tint.b * shade);
-    }
-  }
-  for (let r = 0; r < rings; r++) {
-    for (let s = 0; s < segs; s++) {
-      const a = r * (segs + 1) + s;
-      const b = a + segs + 1;
-      index.push(a, a + 1, b, b, a + 1, b + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(at.flatMap((_, i) => (i % 3 === 1 ? [] : [at[i]! * 3])), 2));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return g;
-}
 
 export function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: Place, onFirst: () => void): Yard {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -437,14 +354,15 @@ export function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: Place,
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     // The yard is about 40 m across. On a wide screen it fills the room beside the copy; on a phone, all of it.
-    const copy = root.querySelector(".hero-copy .lede")?.getBoundingClientRect().right ?? w * 0.4;
-    const room = wide() ? clamp((w - copy) / w, 0.4, 0.62) : 1;
+    const words = document.createRange();
+    words.selectNodeContents(root.querySelector("h1")!);
+    const room = wide() ? clamp((w - words.getBoundingClientRect().right) / w, 0.46, 0.62) : 1;
     const across = wide() ? 42.5 / room : 40.5;
     dist = across / (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
     dist = Math.max(dist, 62);
     fog.near = dist * 0.92;
     fog.far = dist * 2.15;
-    if (wide()) camera.setViewOffset(w, h, -w * (0.5 - room / 2), h * 0.075, w, h);
+    if (wide()) camera.setViewOffset(w, h, -w * (0.5 - room / 2), h * 0.012, w, h);
     else camera.clearViewOffset();
     camera.updateProjectionMatrix();
     frame.poke();

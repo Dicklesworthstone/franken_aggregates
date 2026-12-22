@@ -143,7 +143,7 @@ export function bench(root: HTMLElement, canvas: HTMLCanvasElement): Bench {
     collar.position.copy(spot);
     name.sprite.position.set(spot.x, 1.55, spot.z);
     scene.add(pipe, charge, collar, flash, name.sprite);
-    return { spot, charge, flash };
+    return { spot, charge, flash, name };
   });
 
   /* ---------- The house ---------- */
@@ -160,10 +160,8 @@ export function bench(root: HTMLElement, canvas: HTMLCanvasElement): Bench {
   add(box(0.42, 1.2, 0.42, 1, 3.5, -0.4), new THREE.MeshStandardMaterial({ color: "#7d5a49" }));
   add(mergeGeometries([box(0.72, 0.8, 0.06, -1.05, 1.4, 1.42), box(0.72, 0.8, 0.06, 1.05, 1.4, 1.42), box(0.06, 0.8, 0.8, -1.82, 1.4, 0)]), pane).castShadow = false;
   add(box(0.62, 1.45, 0.06, 0, 0.72, 1.42), new THREE.MeshStandardMaterial({ color: "#4b3529" }));
-  const feet = tag(1.3);
-  feet.sprite.position.y = 5.6;
-  house.add(feet.sprite);
-  scene.add(house);
+  const feet = tag(1.15);
+  scene.add(house, feet.sprite);
   const leaf = new THREE.MeshStandardMaterial({ color: "#38432a", roughness: 1, flatShading: true });
   for (let i = 0; i < 26; i++) {
     const tall = 2.2 + noise(i * 1.7, 8) * 2.6;
@@ -218,12 +216,16 @@ export function bench(root: HTMLElement, canvas: HTMLCanvasElement): Bench {
     const line = tape.geometry.attributes.position as THREE.BufferAttribute;
     line.setXYZ(0, HOLES[7]!.x + 1.4, 0.1, -7.5);
     line.setXYZ(1, now.house - 2.4, 0.1, -7.5);
+    feet.sprite.position.set((HOLES[7]!.x + now.house - 1) / 2, 1.1, -7.5);
     line.needsUpdate = true;
     tape.computeLineDistances();
     // Framed on the bench and the house, wherever the house stands.
     const span = Math.max(34, now.house + 24) * (wide < 1.7 ? 1.02 : 1.1);
     const dist = Math.max(span / (2 * Math.tan((camera.fov * Math.PI) / 360) * wide), 34);
     const mid = (now.house - 17) / 2;
+    const k = wide < 1.7 ? 1.75 : 1;
+    feet.grow(k);
+    for (const h of holes) h.name.grow(k);
     const swing = 0.2 + s.lean.x * 0.07;
     const tilt = 0.4 + s.lean.y * 0.04;
     camera.position.set(mid + Math.sin(swing) * dist * Math.cos(tilt), Math.sin(tilt) * dist - 1, Math.cos(swing) * dist * Math.cos(tilt));

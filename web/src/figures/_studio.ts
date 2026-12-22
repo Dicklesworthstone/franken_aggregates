@@ -102,6 +102,10 @@ export function tag(size: number, colour = "#fffdf6") {
   let last = "";
   return {
     sprite,
+    /** Larger on a small screen, where the same label would be too small to read. */
+    grow(k: number) {
+      sprite.scale.set((size * k * 512) / 96, size * k, 1);
+    },
     set(text: string, tone = colour) {
       if (last === text + tone) return;
       last = text + tone;

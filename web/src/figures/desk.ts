@@ -1,7 +1,7 @@
 /** Two desks, one stockpile: every request goes through the project's own authorization code. */
 import { latest } from "../client/engine";
 import { deskRequest, OPEN } from "../client/open";
-import { $, range, seg } from "./lib";
+import { $, finding, range, seg } from "./lib";
 
 /** What a refusal means here, in plain words. The code and the reason under it come from the engine. */
 const WHY: Record<string, string> = {
@@ -12,10 +12,12 @@ const WHY: Record<string, string> = {
 };
 export default function (root: HTMLElement) {
   const view = $(root, ".desk-view");
+  const title = finding(root);
   const [held, want] = [$(view, ".stock-bar .held"), $(view, ".stock-bar .want")];
   const out = $(view, "[data-reply]");
   const ask = latest("desk", (reply, q: { tons: number; used_yard: number }) => {
     view.classList.toggle("refused", !reply.ok);
+    title(q.used_yard ? `${q.used_yard} tons are promised, so a request for ${q.tons} is *${reply.ok ? "reserved" : "refused"}*` : `Nothing is promised yet, and a request for ${q.tons} is *${reply.ok ? "reserved" : "refused"}*`);
     $(out, "b").textContent = reply.ok ? "Reserved" : "Refused";
     if (reply.ok) {
       $(out, "code").textContent = "";

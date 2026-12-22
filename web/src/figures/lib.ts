@@ -12,6 +12,8 @@ export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const smooth = (t: number) => ((t = clamp(t, 0, 1)), t * t * (3 - 2 * t));
 export const fmt = (v: number | string, digits = 0) =>
   Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace("-", "−");
+import { tidy } from "../money";
+
 export { short, usd } from "../money";
 
 /** mulberry32: anything drawn by lot repeats from its seed. */
@@ -189,7 +191,7 @@ export function finding(root: ParentNode) {
   return (text: string) => {
     if (text === last) return;
     last = text;
-    el.innerHTML = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\*(.+?)\*/g, "<em>$1</em>");
+    el.innerHTML = tidy(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\*(.+?)\*/g, "<em>$1</em>");
   };
 }
 /** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
