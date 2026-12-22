@@ -20,6 +20,7 @@ use asupersync::types::CancelKind;
 use fquarry_core::contract::authority::{
     AuthorityError, HoldState, ReceiptQuery, UsageAccount, authorize_receipt,
 };
+use fquarry_core::contract::economic::EconomicEvent;
 use fquarry_core::contract::obligation::{ObligationContext, ObligationError};
 use fquarry_core::ids::{IdError, OccurrenceId, WorldRef};
 use fquarry_core::time::AvailabilityBound;
@@ -347,15 +348,17 @@ where
                         authority: current.authority, obligations: Some(current.obligations),
                     })
                 },
-                || { before_publish(); control.checkpoint(&child, started) },
-                |events| {
-                    crate::economics::project(
-                        scenario.economic_scope(), scenario.config.context().cut(), events,
-                    ).map(|_| ()).map_err(|error| {
-                        economic_refusal.replace(Some(error));
-                        CasError::Integrity("prospective economic fold refused").into()
-                    })
-                },
+                (
+                    || { before_publish(); control.checkpoint(&child, started) },
+                    |events: &[EconomicEvent]| {
+                        crate::economics::project(
+                            scenario.economic_scope(), scenario.config.context().cut(), events,
+                        ).map(|_| ()).map_err(|error| {
+                            economic_refusal.replace(Some(error));
+                            CasError::Integrity("prospective economic fold refused").into()
+                        })
+                    },
+                ),
             );
             let committed = result.map_err(|error| {
                 economic_refusal.into_inner().unwrap_or_else(|| error.into())

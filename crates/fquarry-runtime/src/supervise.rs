@@ -1019,7 +1019,7 @@ fn is_path_allowed(
     }))
 }
 
-fn is_file_flag(flag: &str) -> bool {
+pub(crate) fn is_file_flag(flag: &str) -> bool {
     matches!(
         flag,
         "--read-file"
@@ -1037,10 +1037,16 @@ fn is_file_flag(flag: &str) -> bool {
     )
 }
 
-fn is_scalar_value_flag(flag: &str) -> bool {
+/// Flags whose value is one word of data. A value that looks like a path is still checked as one.
+pub(crate) fn is_scalar_value_flag(flag: &str) -> bool {
     matches!(flag, "--mode" | "--sleep-ms" | "--bytes"
-        | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256"
-        | "--workbook-table-json")
+        | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256")
+}
+
+/// Flags whose value is one JSON object and never a path. Its text may hold a `/`, as in the
+/// RFC 6901 pointer `/records` or the header `TONS/YEAR` (BD-019.08).
+pub(crate) fn is_json_value_flag(flag: &str) -> bool {
+    matches!(flag, "--workbook-table-json" | "--json-table-json")
 }
 
 fn looks_like_filesystem_path(token: &str) -> bool {
@@ -1079,6 +1085,7 @@ fn validate_worker_paths(spec: &WorkerSpec) -> Result<(), RuntimeError> {
 
     let mut expect_file_arg = false;
     let mut expect_scalar_arg = false;
+    let mut expect_json_arg = false;
     for token in &spec.argv {
         if expect_file_arg {
             expect_file_arg = false;
@@ -1102,9 +1109,22 @@ fn validate_worker_paths(spec: &WorkerSpec) -> Result<(), RuntimeError> {
             }
             continue;
         }
+        if expect_json_arg {
+            expect_json_arg = false;
+            if serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(token).is_err() {
+                return Err(RuntimeError::denied(
+                    "worker argv selection is not one JSON object",
+                ));
+            }
+            continue;
+        }
 
         if is_file_flag(token) {
             expect_file_arg = true;
+            continue;
+        }
+        if is_json_value_flag(token) {
+            expect_json_arg = true;
             continue;
         }
         if is_scalar_value_flag(token) {
@@ -1159,6 +1179,11 @@ fn validate_worker_paths(spec: &WorkerSpec) -> Result<(), RuntimeError> {
     if expect_file_arg {
         return Err(RuntimeError::usage(
             "worker file flag is missing its path argument",
+        ));
+    }
+    if expect_json_arg {
+        return Err(RuntimeError::usage(
+            "worker selection flag is missing its JSON argument",
         ));
     }
 

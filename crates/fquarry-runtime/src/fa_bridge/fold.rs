@@ -36,6 +36,7 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::{ExactI128, ExactU128};
 use fquarry_wire::noclaim::NoClaimFlags;
+use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
@@ -207,22 +208,22 @@ pub enum SeveranceStage {
 impl SeveranceTrigger {
     /// Returns whether `stage` triggers severance tax imposition under this statutory trigger.
     pub const fn fires_on(self, stage: SeveranceStage) -> bool {
-        match (self, stage) {
-            (Self::AtExtraction, SeveranceStage::Extraction) => true,
-            (Self::AtTransportFromSite, SeveranceStage::TransportFromSite) => true,
-            (Self::AtSale, SeveranceStage::Sale) => true,
-            (
-                Self::FirstOfTransportOrSale,
-                SeveranceStage::TransportFromSite | SeveranceStage::Sale,
-            ) => true,
-            (
-                Self::FirstOfStockpileSaleRemovalOrUse,
-                SeveranceStage::TransportFromSite
-                | SeveranceStage::Sale
-                | SeveranceStage::UseFromStockpile,
-            ) => true,
-            _ => false,
-        }
+        matches!(
+            (self, stage),
+            (Self::AtExtraction, SeveranceStage::Extraction)
+                | (Self::AtTransportFromSite, SeveranceStage::TransportFromSite)
+                | (Self::AtSale, SeveranceStage::Sale)
+                | (
+                    Self::FirstOfTransportOrSale,
+                    SeveranceStage::TransportFromSite | SeveranceStage::Sale,
+                )
+                | (
+                    Self::FirstOfStockpileSaleRemovalOrUse,
+                    SeveranceStage::TransportFromSite
+                        | SeveranceStage::Sale
+                        | SeveranceStage::UseFromStockpile,
+                )
+        )
     }
 }
 
@@ -373,28 +374,38 @@ impl CloseDisposition {
 
 impl<'de> Deserialize<'de> for CloseDisposition {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum RawDisposition {
-            Tag(String),
-            Map(BTreeMap<String, serde_json::Value>),
-        }
-        match RawDisposition::deserialize(deserializer)? {
-            RawDisposition::Tag(tag) => match tag.as_str() {
-                "NotClosedSimFold" => Ok(Self::NotClosedSimFold),
-                "OpenPendingReceipts" => Ok(Self::OpenPendingReceipts),
-                "BlockedIncompleteCoverage" => Ok(Self::BlockedIncompleteCoverage),
-                "ClosedVerified" => Err(serde::de::Error::custom(
-                    "FQUARRY-REF-507: CloseDisposition::ClosedVerified cannot be deserialized without an authenticated VerifiedCloseReceipt",
-                )),
-                other => Err(serde::de::Error::custom(format!(
-                    "unknown CloseDisposition variant `{other}`"
-                ))),
-            },
-            RawDisposition::Map(_) => Err(serde::de::Error::custom(
-                "FQUARRY-REF-507: CloseDisposition::ClosedVerified cannot be constructed from untrusted JSON",
+        deserializer.deserialize_any(OpenDispositionVisitor)
+    }
+}
+
+/// Reads the three open tags. A closed state refuses in both of its JSON shapes.
+struct OpenDispositionVisitor;
+
+impl<'de> Visitor<'de> for OpenDispositionVisitor {
+    type Value = CloseDisposition;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an open CloseDisposition tag")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, tag: &str) -> Result<Self::Value, E> {
+        match tag {
+            "NotClosedSimFold" => Ok(CloseDisposition::NotClosedSimFold),
+            "OpenPendingReceipts" => Ok(CloseDisposition::OpenPendingReceipts),
+            "BlockedIncompleteCoverage" => Ok(CloseDisposition::BlockedIncompleteCoverage),
+            "ClosedVerified" => Err(E::custom(
+                "FQUARRY-REF-507: CloseDisposition::ClosedVerified cannot be deserialized without an authenticated VerifiedCloseReceipt",
             )),
+            other => Err(E::custom(format!(
+                "unknown CloseDisposition variant `{other}`"
+            ))),
         }
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+        Err(serde::de::Error::custom(
+            "FQUARRY-REF-507: CloseDisposition::ClosedVerified cannot be constructed from untrusted JSON",
+        ))
     }
 }
 
@@ -1197,5 +1208,28 @@ mod tests {
         let error = fold(&[maximum, one_cent]).unwrap_err();
         assert!(matches!(error, FoldError::Money(MoneyError::Overflow)));
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-104", 3));
+    }
+
+    #[test]
+    fn untrusted_json_yields_only_open_dispositions() {
+        for open in [
+            CloseDisposition::NotClosedSimFold,
+            CloseDisposition::OpenPendingReceipts,
+            CloseDisposition::BlockedIncompleteCoverage,
+        ] {
+            let text = serde_json::to_string(&open).unwrap();
+            assert_eq!(serde_json::from_str::<CloseDisposition>(&text).unwrap(), open);
+        }
+        for closed in [
+            r#""ClosedVerified""#,
+            r#"{"ClosedVerified":{"verified_effect_count":"1"}}"#,
+            "{}",
+        ] {
+            let error = serde_json::from_str::<CloseDisposition>(closed).unwrap_err();
+            assert!(error.to_string().contains("FQUARRY-REF-507"), "{closed}: {error}");
+        }
+        for malformed in [r#""Closed""#, "1", "null", "true", r#"["NotClosedSimFold"]"#] {
+            assert!(serde_json::from_str::<CloseDisposition>(malformed).is_err(), "{malformed}");
+        }
     }
 }
