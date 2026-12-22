@@ -2,6 +2,7 @@
 import type { Op, Reply } from "./ops";
 
 declare const ENGINE_WASM: string;
+declare const BENCH_WASM: string;
 declare const ENGINE_WORKER: string;
 
 let worker: Worker | undefined;
@@ -22,7 +23,8 @@ function start() {
   };
   return worker;
 }
-const url = () => new URL(ENGINE_WASM, location.href).href;
+/** The test bench is a program of its own, fetched the first time someone runs it. */
+const url = (op?: Op) => new URL(op === "bench" ? BENCH_WASM : ENGINE_WASM, location.href).href;
 
 /** Fetches and compiles the engine before the first request needs it. */
 export const warm = () => start().postMessage({ id: 0, url: url() });
@@ -31,7 +33,7 @@ export function ask<K extends Op>(op: K, request: object = {}): Promise<Reply<K>
   return new Promise((done) => {
     const id = next++;
     waiting.set(id, done);
-    start().postMessage({ id, url: url(), request: JSON.stringify({ op, ...request }) });
+    start().postMessage({ id, url: url(op), request: JSON.stringify({ op, ...request }) });
   });
 }
 

@@ -795,7 +795,7 @@ impl Cell {
         let file = OpenOptions::new()
             .read(true)
             .write(exclusive)
-            .open(path)
+            .open(&path)
             .map_err(|e| CasError::io("open permanent cell lock", e))?;
         let metadata = file
             .metadata()

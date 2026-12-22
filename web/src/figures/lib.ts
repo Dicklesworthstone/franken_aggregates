@@ -194,6 +194,13 @@ export function finding(root: ParentNode) {
     el.innerHTML = tidy(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\*(.+?)\*/g, "<em>$1</em>");
   };
 }
+/** Says how long the engine took, on this device, for the answer being shown. */
+export function took(root: ParentNode) {
+  const el = root.querySelector<HTMLElement>("[data-ms]");
+  return (ms?: number) => {
+    if (el && ms !== undefined) el.textContent = ms < 1 ? "Solved in under 1 ms on your device" : `Solved in ${fmt(ms, ms < 10 ? 1 : 0)} ms on your device`;
+  };
+}
 /** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
 export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promise<T | undefined> {
   const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;

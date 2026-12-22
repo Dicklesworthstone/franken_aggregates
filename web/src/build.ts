@@ -1,7 +1,8 @@
 /** Builds the site into out/: the engine, the scripts, one page for the whole and one for each chapter. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { enginePath } from "./answers";
+import { benchPath, enginePath } from "./answers";
+import { checks, demos } from "./demos";
 import { chapters, foot, home, index, nav } from "./home";
 import { origin, shell, type Shell } from "./layout";
 import { icon, plain, title } from "./parts";
@@ -25,6 +26,9 @@ const walk = (dir: string): string[] =>
 const engine = readFileSync(enginePath);
 const wasm = `/wasm/engine.${hash(engine)}.wasm`;
 emit(wasm, engine);
+const bench = readFileSync(benchPath);
+const benchWasm = `/wasm/bench.${hash(bench)}.wasm`;
+emit(benchWasm, bench);
 
 async function bundle(entry: string, options: Partial<Parameters<typeof Bun.build>[0]>) {
   const built = await Bun.build({
@@ -50,7 +54,7 @@ const figureDir = join(root, "src/figures");
 const names = readdirSync(figureDir).filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts");
 const client = await bundle("src/client/home.ts", {
   splitting: true,
-  define: { ENGINE_WASM: JSON.stringify(wasm), ENGINE_WORKER: JSON.stringify(worker) },
+  define: { ENGINE_WASM: JSON.stringify(wasm), BENCH_WASM: JSON.stringify(benchWasm), ENGINE_WORKER: JSON.stringify(worker) },
   plugins: [
     {
       name: "figures",
@@ -80,6 +84,8 @@ for (const [name, pkg, file] of [
   emit(`fonts/${name}.woff2`, readFileSync(join(dir, "files", `${file}.woff2`)));
   emit(`fonts/${pkg}-license.txt`, readFileSync(join(dir, "LICENSE")));
 }
+// The state outlines in the page are drawn from us-atlas.
+emit("data/us-atlas-license.txt", readFileSync(join(root, "node_modules/us-atlas/LICENSE")));
 
 /* ---------- Pages ---------- */
 const version = (file: string) => `${file}?v=${hash(readFileSync(join(out, file)))}`;
@@ -111,6 +117,9 @@ page({
 for (const c of chapters) {
   page({ path: `/${c.id}/`, title: plain(c.title).replace(/\.$/, ""), description: c.blurb, share: share(c.id, `${plain(c.title)} ${c.tiles.map((t) => `${t.label}: ${t.value}`).join(". ")}.`), body, nav, foot, head, index: indexed, start: c.id });
 }
+for (const d of [...demos.map((d) => ({ ...d, alt: `${plain(d.title)} ${d.value} ${d.note}.` })), { ...checks, alt: plain(checks.title) }]) {
+  page({ path: `/${d.id}/`, title: plain(d.title).replace(/\.$/, ""), description: d.blurb, share: share(d.id, d.alt), body, nav, foot, head, index: indexed, start: d.id });
+}
 page({
   path: "/404/",
   title: "Page not found",
@@ -120,7 +129,7 @@ page({
   body: `<section class="missing"><div class="wrap"><h1 class="d1">${title("Nothing in *this pile*.")}</h1><p class="lede">There’s no page at this address. It may have moved, or the link may have lost a letter.</p><div class="cta"><a class="btn go" href="/">Back to the yard${icon("right")}</a></div></div></section>`,
 });
 
-const urls = ["/", ...chapters.map((c) => `/${c.id}/`)].map((p) => `<url><loc>${origin}${p}</loc></url>`).join("");
+const urls = ["/", ...demos.map((d) => `/${d.id}/`), `/${checks.id}/`, ...chapters.map((c) => `/${c.id}/`)].map((p) => `<url><loc>${origin}${p}</loc></url>`).join("");
 emit("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`);
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 emit(

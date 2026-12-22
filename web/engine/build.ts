@@ -1,9 +1,10 @@
 /**
- * Builds the site's WebAssembly engine from engine.rs and the repository's own libraries.
+ * Builds the site's two WebAssembly programs, engine.rs and bench.rs, from the repository's own
+ * libraries.
  *
- * The product workspace has a closed list of crates, so the engine is not one: cargo builds
- * `fquarry-core` and `fquarry-verify` for wasm32-wasip1 from the workspace's own Cargo.lock,
- * and rustc compiles the one file here against the libraries cargo reports.
+ * The product workspace has a closed list of crates, so neither is one: cargo builds
+ * `fquarry-core`, `fquarry-ledger` and `fquarry-verify` for wasm32-wasip1 from the workspace's own
+ * Cargo.lock, and rustc compiles these files against the libraries cargo reports.
  */
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -31,7 +32,7 @@ const messages = await run(
   // prettier-ignore
   ["rch", "exec", "--", "cargo", "build", "--locked", "--release", "--lib", "--target", triple,
     "--manifest-path", join(repo, "Cargo.toml"), "--target-dir", target,
-    "-p", "fquarry-core", "-p", "fquarry-verify", "--message-format", "json"],
+    "-p", "fquarry-core", "-p", "fquarry-ledger", "-p", "fquarry-verify", "--message-format", "json"],
   scratch,
 );
 const libs = new Map<string, string>();
@@ -45,7 +46,7 @@ for (const line of messages.split("\n")) {
   const lib = m.filenames.find((f: string) => f.endsWith(".rlib") && f.includes(triple));
   if (lib) libs.set(m.target.name.replaceAll("-", "_"), lib);
 }
-const externs = ["fquarry_core", "fquarry_verify", "fquarry_wire", "serde_json"].flatMap((name) => {
+const externs = ["fquarry_core", "fquarry_ledger", "fquarry_verify", "fquarry_wire", "serde_json"].flatMap((name) => {
   const lib = libs.get(name);
   if (!lib) throw Error(`cargo did not report a library for ${name}`);
   return ["--extern", `${name}=${lib}`];
@@ -53,20 +54,25 @@ const externs = ["fquarry_core", "fquarry_verify", "fquarry_wire", "serde_json"]
 
 const dist = join(here, "dist");
 mkdirSync(dist, { recursive: true });
-const raw = join(target, "engine.wasm");
-await run(
-  // prettier-ignore
-  ["rustc", "--edition", "2024", "--crate-name", "engine", "--crate-type", "bin", "--target", triple,
-    "-C", "opt-level=s", "-C", "panic=abort", "-C", "strip=symbols", "-C", "overflow-checks=on", "-D", "warnings",
-    "-F", "unsafe_code", ...[...dirs].flatMap((d) => ["-L", `dependency=${d}`]), ...externs,
-    "-o", raw, join(here, "engine.rs")],
-  scratch,
-);
-const out = join(dist, "engine.wasm");
-if (Bun.which("wasm-opt")) {
-  // prettier-ignore
-  await run(["wasm-opt", "-Oz", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
-    "--enable-mutable-globals", "--enable-multivalue", "--enable-reference-types", raw, "-o", out], scratch);
-} else copyFileSync(raw, out);
-if (!existsSync(out)) throw Error("no engine was written");
-console.log(`${out.slice(dirname(repo).length + 1)}: ${(statSync(out).size / 1024).toFixed(0)} KB`);
+/** One program from one Rust file: compiled, shrunk and left where the site picks it up. */
+async function program(name: string) {
+  const raw = join(target, `${name}.wasm`);
+  await run(
+    // prettier-ignore
+    ["rustc", "--edition", "2024", "--crate-name", name, "--crate-type", "bin", "--target", triple,
+      "-C", "opt-level=s", "-C", "panic=abort", "-C", "strip=symbols", "-C", "overflow-checks=on", "-D", "warnings",
+      "-F", "unsafe_code", ...[...dirs].flatMap((d) => ["-L", `dependency=${d}`]), ...externs,
+      "-o", raw, join(here, `${name}.rs`)],
+    scratch,
+  );
+  const out = join(dist, `${name}.wasm`);
+  if (Bun.which("wasm-opt")) {
+    // prettier-ignore
+    await run(["wasm-opt", "-Oz", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
+      "--enable-mutable-globals", "--enable-multivalue", "--enable-reference-types", raw, "-o", out], scratch);
+  } else copyFileSync(raw, out);
+  if (!existsSync(out)) throw Error(`${name}.wasm was not written`);
+  return `${out.slice(dirname(repo).length + 1)}: ${(statSync(out).size / 1024).toFixed(0)} KB`;
+}
+// The bench carries every fixture, so it is a program of its own that the page fetches on request.
+console.log((await Promise.all(["engine", "bench"].map(program))).join("\n"));

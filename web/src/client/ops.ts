@@ -68,7 +68,69 @@ export interface Probe {
   scored: string | null;
   refusal: null | { code: string; why: string };
 }
+export interface Truck {
+  /** Pounds: all of it, the load, and the load on each axle. */
+  gross: number;
+  payload: number;
+  carried: number;
+  axles: number[];
+  legal: boolean;
+  why: string | null;
+  rule: string;
+  /** Why one more pound is refused. */
+  next: string | null;
+  groups: { from: number; to: number; load: number; limit: number; span: string }[];
+  limited_by: "weight" | "cube" | "tied";
+  wet: string;
+  dry: string;
+  water: string;
+  loads: number;
+}
+export interface Filing {
+  fits: boolean;
+  /** Tons, in millions, that every figure agrees on. */
+  joint: [string, string] | null;
+  width_tons: string;
+  bands: [string, string][];
+  /** For each rate, whether it fits with its last digit moved by -3 to +3. */
+  near: boolean[][];
+  culprits: number[];
+  example: { tons: string; rates: string[] } | null;
+}
+export interface Road {
+  tons: string;
+  loads: number;
+  haul: string;
+  mile: string;
+  states: { gate: string; stone: string; delivered: string; reach: string }[];
+}
+export interface Entry {
+  outcome: "booked" | "refused" | "same";
+  refusal: null | { code: string; exit: number };
+  seal: string;
+  free: string;
+  reserved: string;
+  physical: string;
+}
+export interface Ledger {
+  log: Entry[];
+  seals: string[];
+  checker: { ok: true; free: string; reserved: string; physical: string } | { ok: false; code: string; exit: number; why: string };
+  bytes: number;
+}
+export interface Check {
+  id: string;
+  title: string;
+  ok: boolean;
+  /** A digest of the result, or what went wrong. */
+  seal: string;
+}
 export interface Ops {
+  truck: Truck;
+  filing: Filing;
+  road: Road;
+  ledger: Ledger;
+  bench: { cases: Check[]; faults: Check[] };
   slate: Slate;
   plan: { profit: string; produced: string[]; overflow: string[] };
   bottleneck: { gain_tph: string; gain: string; naive: string };
@@ -91,5 +153,5 @@ export interface Refusal {
   why: string;
 }
 export type Reply<K extends Op> =
-  | { ok: true; synthetic: true; data: Ops[K]; ms?: number }
+  | { ok: true; synthetic: boolean; data: Ops[K]; ms?: number }
   | { ok: false; refusal?: Refusal; error?: string; ms?: number };

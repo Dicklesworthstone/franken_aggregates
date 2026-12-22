@@ -1,7 +1,7 @@
 /** Runs the engine off the main thread, so a figure's arithmetic never drops a frame of another. */
 import { run } from "./wasi";
 
-let module: Promise<WebAssembly.Module> | undefined;
+const modules = new Map<string, Promise<WebAssembly.Module>>();
 async function load(url: string) {
   try {
     return await WebAssembly.compileStreaming(fetch(url));
@@ -13,15 +13,15 @@ async function load(url: string) {
 self.onmessage = async (event: MessageEvent<{ id: number; url: string; request?: string }>) => {
   const { id, url, request } = event.data;
   try {
-    module ??= load(url);
-    const compiled = await module;
+    if (!modules.has(url)) modules.set(url, load(url));
+    const compiled = await modules.get(url)!;
     if (request === undefined) return;
     const t = performance.now();
     const reply = JSON.parse(await run(compiled, request));
     reply.ms = performance.now() - t;
     postMessage({ id, reply });
   } catch (error) {
-    module = undefined;
+    modules.delete(url);
     postMessage({ id, reply: { ok: false, error: String(error) } });
   }
 };

@@ -1,11 +1,15 @@
 //! The website's in-browser engine: one JSON request on stdin, one JSON reply on stdout.
 //!
-//! Every number a figure shows is computed here by the repository's own code, `fquarry-core`
-//! and the reference calculators in `fquarry-verify`. This file only parses decimals, calls
-//! those functions and formats what they return. It is not a crate: `build.ts` compiles it
-//! against the workspace's locked libraries, so it adds nothing to the product closures.
+//! Every number a figure shows is computed here by the repository's own code: `fquarry-core`,
+//! `fquarry-ledger` and the reference calculators in `fquarry-verify`. This file and `live.rs`
+//! only parse decimals, call those functions and format what they return. They are not a crate:
+//! `build.ts` compiles them against the workspace's locked libraries, so they add nothing to the
+//! product closures.
 //!
-//! All inputs are synthetic. A reply is an illustration, never a claim about a real site.
+//! Inputs are synthetic except in `filing` and `road`, which take published figures the page
+//! cites. A reply is an illustration, never a claim about a real site.
+
+mod live;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -24,7 +28,9 @@ use fquarry_core::time::{AggClock, HalfOpenInterval};
 use fquarry_core::units::sales::{SaleLine, SalesCohort, SalesTotals};
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_verify::exploits::probes::{evaluate_probe, frozen_m0_px_roster};
-use fquarry_verify::known_answers::{blast, dep, disp, int_num, mkt, plant, qual, tally, twin};
+use fquarry_verify::known_answers::{
+    acct, blast, dep, disp, haul, int_num, mkt, plant, qual, tally, twin,
+};
 use fquarry_wire::WireDigest;
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use serde_json::{Value, json};
@@ -52,9 +58,11 @@ macro_rules! refusals {
     )+};
 }
 refusals!(
+    acct::AcctRefusal,
     blast::BlastRefusal,
     dep::DepRefusal,
     disp::DispRefusal,
+    haul::HaulRefusal,
     int_num::IntNumRefusal,
     mkt::MktRefusal,
     plant::PlantRefusal,
@@ -744,15 +752,23 @@ fn answer(q: &Value) -> Out {
         "desk" => desk(q),
         "rail" => rail(q),
         "ticket" => ticket(q),
+        "truck" => live::truck(q),
+        "filing" => live::filing(q),
+        "road" => live::road(q),
+        "ledger" => live::ledger(q),
         other => Err(bad(format!("unknown op {other}"))),
     }
 }
 
 fn main() {
     let mut raw = String::new();
+    let mut synthetic = true;
     let reply = match std::io::stdin().read_to_string(&mut raw) {
         Ok(_) => match serde_json::from_str::<Value>(&raw) {
-            Ok(q) => answer(&q),
+            Ok(q) => {
+                synthetic = !matches!(q.get("op").and_then(Value::as_str), Some("filing" | "road"));
+                answer(&q)
+            }
             Err(e) => Err(bad(e.to_string())),
         },
         Err(e) => Err(bad(e.to_string())),
@@ -760,7 +776,7 @@ fn main() {
     println!(
         "{}",
         match reply {
-            Ok(data) => json!({"ok": true, "synthetic": true, "data": data}),
+            Ok(data) => json!({"ok": true, "synthetic": synthetic, "data": data}),
             Err(Fail::Refused { code, exit, why }) =>
                 json!({"ok": false, "refusal": {"code": code, "exit": exit, "why": why}}),
             Err(Fail::Bad(why)) => json!({"ok": false, "error": why}),
