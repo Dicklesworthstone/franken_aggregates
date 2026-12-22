@@ -3,8 +3,8 @@
 //! disposition coverage audit, and Day-1 tape sealer (WP-09, plan §11.4–§11.7).
 //!
 //! Design boundaries:
-//! - Self-contained (`std`, `blake3`, `serde`, `serde_json`, `toml`, and verify-only
-//!   `ed25519-dalek`) so it runs before WP-03 (`fquarry-ledger`) exists and
+//! - Self-contained (`std`, `blake3`, `serde`, `serde_json`, `toml`, verify-only `ed25519-dalek`
+//!   and the leaf crate `fquarry-wire`) so it runs before WP-03 (`fquarry-ledger`) exists and
 //!   recomputes identically in BD-020.
 //! - Implements strict RFC 8785 JCS UTF-8 canonicalization and strict RFC 8259
 //!   decoding: rejects duplicate keys at every nesting level (including escaped
@@ -18,8 +18,11 @@
 //!   the tape retrospective-only / pending per OPEN-FCST-1's fail-closed default.
 //! - A live (non-synthetic) trust root admits a witness only on an Ed25519
 //!   signature that passes `VerifyingKey::verify_strict` over
-//!   [`witness_signing_preimage`]. Synthetic fixture trust roots are checked on
-//!   metadata only and can admit commitments only on a synthetic-labelled roster.
+//!   [`witness_signing_preimage`], and only with time evidence from which this module
+//!   recomputes the signed upper time bound (BD-048.01). The signature says who accepted
+//!   the commitment; a holder of the key could still sign an earlier time.
+//! - Synthetic fixture trust roots are checked on metadata only and can admit commitments
+//!   only on a synthetic-labelled roster.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -28,6 +31,9 @@ use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use fquarry_wire::commitment_log::{CommitmentKind, TimeEvidence};
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorPolicy};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 // ---------------------------------------------------------------------------
@@ -1609,9 +1615,12 @@ pub enum TimeProofSource {
     HostClock,
 }
 
-/// Owner-provisioned trust-root configuration for the independent intake witness (OPEN-FCST-1).
+/// Trust-root configuration for the independent intake witness (OPEN-FCST-1).
 ///
-/// Read from external configuration only; never generated or signed by an agent.
+/// The owner delegated this decision on 2026-12-22: the trust root is the witness service, which runs
+/// as its own OS account on the mirror host. `xtask time-witness keygen` writes this file there, next to
+/// a private key that no author account can read. A trust root alone admits nothing: a live witness
+/// record also needs time evidence (see [`verify_intake_witness`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WitnessTrustConfig {
@@ -1853,6 +1862,67 @@ fn verify_witness_signature(
         })
 }
 
+/// Recompute the upper time bound of a signed record from its time evidence (ADR-FCST-02, BD-048.01).
+/// Every failure is `FQUARRY-REF-308` (exit 8).
+fn verify_time_evidence(
+    witness: &IntakeWitnessRecord,
+    evidence: Option<&[u8]>,
+    trust_config: &WitnessTrustConfig,
+    policy: &AnchorPolicy,
+) -> Result<(), ForecastError> {
+    let refused = |e: fquarry_wire::WireError| {
+        ForecastError::unwitnessed_or_late(format!("time evidence refused: {}", e.message))
+    };
+    let raw = evidence.ok_or_else(|| {
+        ForecastError::unwitnessed_or_late(format!(
+            "witness `{}` has no time evidence; its signature alone does not show when the commitment existed",
+            witness.witness_id
+        ))
+    })?;
+    let evidence = TimeEvidence::decode(raw).map_err(refused)?;
+    let key = parse_ed25519_verification_key(&trust_config.verification_endpoint_or_key)?;
+    let preimage = evidence.manifest.signing_preimage().map_err(refused)?;
+    key.verify_strict(
+        &preimage,
+        &Signature::from_bytes(&evidence.manifest_signature.0),
+    )
+    .map_err(|e| {
+        ForecastError::unwitnessed_or_late(format!("time evidence manifest signature: {e}"))
+    })?;
+    if evidence.proof.digest().map_err(refused)?.0 != *witness.proof_digest.as_bytes() {
+        return Err(ForecastError::unwitnessed_or_late(
+            "time evidence holds another proof than the one the witness signed",
+        ));
+    }
+    let verdict = evidence
+        .verify(
+            CommitmentKind::Forecast,
+            &HexBytes(*witness.commitment_digest.as_bytes()),
+            policy,
+        )
+        .map_err(refused)?;
+    if witness.upper_time_bound_ns != Some(ObservationTime(verdict.upper_time_bound.0)) {
+        return Err(ForecastError::unwitnessed_or_late(format!(
+            "witness upper time bound differs from the recomputed {}",
+            verdict.upper_time_bound.0
+        )));
+    }
+    Ok(())
+}
+
+/// Read `<opportunity>.time.json` next to a witness record; `None` when there is no such file.
+fn read_time_evidence(witness_path: &Path) -> Result<Option<Vec<u8>>, ForecastError> {
+    let path = witness_path.with_extension("time.json");
+    match fs::read(&path) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ForecastError::io(format!(
+            "read `{}`: {e}",
+            path.display()
+        ))),
+    }
+}
+
 /// Verify an externally provided `IntakeWitnessRecord` against its trust config,
 /// commitment digest, and roster row time bounds. Never produces a witness.
 ///
@@ -1861,11 +1931,15 @@ fn verify_witness_signature(
 /// trust root (`synthetic_fixture_only == false`) the record must also carry an Ed25519
 /// signature that passes `verify_strict` over [`witness_signing_preimage`] with the key
 /// parsed from `verification_endpoint_or_key`; otherwise it refuses with `FQUARRY-REF-308`
-/// (exit 8) before any chronology is judged. A synthetic fixture trust root checks metadata
-/// only.
+/// (exit 8) before any chronology is judged. A record that claims an independent time proof must
+/// then come with `evidence`, the bytes of a [`TimeEvidence`] from which its upper bound is
+/// recomputed under `policy`. A host-clock record needs none, because it is never eligible (E136).
+/// A synthetic fixture trust root checks metadata only.
 pub fn verify_intake_witness(
     witness: &IntakeWitnessRecord,
+    evidence: Option<&[u8]>,
     trust_config: &WitnessTrustConfig,
+    policy: &AnchorPolicy,
     commitment: &ForecastCommitment,
     commitment_digest: Digest,
     row: &OpportunityRow,
@@ -1902,6 +1976,9 @@ pub fn verify_intake_witness(
     }
     if !trust_config.synthetic_fixture_only {
         verify_witness_signature(witness, trust_config)?;
+        if witness.time_proof_source == TimeProofSource::IndependentWitness {
+            verify_time_evidence(witness, evidence, trust_config, policy)?;
+        }
     }
     Ok(evaluate_chronology(
         witness.upper_time_bound_ns.map(|t| t.0),
@@ -1921,9 +1998,10 @@ pub fn verify_intake_witness(
 fn verify_intake_witness_for_roster(
     roster: &OpportunityRoster,
     witness: &IntakeWitnessRecord,
+    evidence: Option<&[u8]>,
     trust_config: &WitnessTrustConfig,
+    policy: &AnchorPolicy,
     commitment: &ForecastCommitment,
-    commitment_digest: Digest,
     row: &OpportunityRow,
 ) -> Result<ChronologyVerdict, ForecastError> {
     if trust_config.synthetic_fixture_only && !roster.synthetic {
@@ -1932,7 +2010,16 @@ fn verify_intake_witness_for_roster(
             commitment.opportunity, roster.roster_id
         )));
     }
-    verify_intake_witness(witness, trust_config, commitment, commitment_digest, row)
+    let (_, commitment_digest) = commitment.canonical_bytes_and_digest()?;
+    verify_intake_witness(
+        witness,
+        evidence,
+        trust_config,
+        policy,
+        commitment,
+        commitment_digest,
+        row,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2212,7 +2299,28 @@ pub fn write_commitment_artifacts(
 /// Seal a Day-1 tape directory by verifying the lanes file, frozen roster,
 /// every commitment + its three pinned streams (+ optional verified witness),
 /// every disposition, and overall roster coverage, then emitting `tape_header.json`.
+///
+/// Under a live trust root each witness `witnesses/<opportunity>.json` needs its time evidence in
+/// `witnesses/<opportunity>.time.json`. The header does not list that file: the signed witness record
+/// already fixes the proof by digest.
 pub fn seal_day1_tape(
+    lanes_path: &Path,
+    tape_dir: &Path,
+    witness_config: Option<&WitnessTrustConfig>,
+    allow_synthetic: bool,
+) -> Result<(Day1TapeHeader, Vec<u8>, Digest), ForecastError> {
+    seal_day1_tape_under(
+        &ANCHOR_POLICY,
+        lanes_path,
+        tape_dir,
+        witness_config,
+        allow_synthetic,
+    )
+}
+
+/// [`seal_day1_tape`] under an explicit time-proof policy.
+pub fn seal_day1_tape_under(
+    policy: &AnchorPolicy,
     lanes_path: &Path,
     tape_dir: &Path,
     witness_config: Option<&WitnessTrustConfig>,
@@ -2324,9 +2432,10 @@ pub fn seal_day1_tape(
                 let verdict = verify_intake_witness_for_roster(
                     &roster,
                     &witness,
+                    read_time_evidence(&wit_path)?.as_deref(),
                     cfg,
+                    policy,
                     &commitment,
-                    comm_digest,
                     matched_row,
                 )?;
                 if !verdict.is_eligible() {
@@ -2432,6 +2541,23 @@ pub fn seal_day1_tape(
 /// `(roster.synthetic, witness_config)` exactly as sealing computes it; any mismatch
 /// refuses with `FQUARRY-REF-222` (exit 8), so a returned header carries a verified status.
 pub fn verify_day1_tape(
+    lanes_path: &Path,
+    tape_dir: &Path,
+    witness_config: Option<&WitnessTrustConfig>,
+    allow_synthetic: bool,
+) -> Result<(Day1TapeHeader, Digest), ForecastError> {
+    verify_day1_tape_under(
+        &ANCHOR_POLICY,
+        lanes_path,
+        tape_dir,
+        witness_config,
+        allow_synthetic,
+    )
+}
+
+/// [`verify_day1_tape`] under an explicit time-proof policy.
+pub fn verify_day1_tape_under(
+    policy: &AnchorPolicy,
     lanes_path: &Path,
     tape_dir: &Path,
     witness_config: Option<&WitnessTrustConfig>,
@@ -2545,7 +2671,8 @@ pub fn verify_day1_tape(
                         "witness_config required to verify witnessed commitments",
                     )
                 })?;
-                let raw_wit = fs::read(tape_dir.join(validate_safe_tape_rel_path(wit_p)?))
+                let wit_path = tape_dir.join(validate_safe_tape_rel_path(wit_p)?);
+                let raw_wit = fs::read(&wit_path)
                     .map_err(|e| ForecastError::io(format!("read {wit_p}: {e}")))?;
                 let (wit_jcs, wit_digest) = canonicalize_strict_json_bytes(&raw_wit)?;
                 if wit_digest != expected_wit_digest {
@@ -2561,9 +2688,10 @@ pub fn verify_day1_tape(
                 let verdict = verify_intake_witness_for_roster(
                     &roster,
                     &witness,
+                    read_time_evidence(&wit_path)?.as_deref(),
                     cfg,
+                    policy,
                     &comm,
-                    comm_digest,
                     row,
                 )?;
                 if !verdict.is_eligible() {
@@ -2632,7 +2760,7 @@ struct CliErrorOutput<'a> {
     next_action: &'a str,
 }
 
-fn print_error(err: &ForecastError) -> i32 {
+pub(crate) fn print_error(err: &ForecastError) -> i32 {
     let payload = CliErrorOutput {
         status: "refused",
         exit_code: err.exit_code,
@@ -2653,7 +2781,7 @@ fn print_error(err: &ForecastError) -> i32 {
     err.exit_code
 }
 
-fn print_ok<T: Serialize>(value: &T) -> i32 {
+pub(crate) fn print_ok<T: Serialize>(value: &T) -> i32 {
     match encode_jcs_and_digest(value) {
         Ok((bytes, _)) => match String::from_utf8(bytes) {
             Ok(s) => {
@@ -2666,7 +2794,10 @@ fn print_ok<T: Serialize>(value: &T) -> i32 {
     }
 }
 
-fn parse_flag_value(args: &[String], flag: &str) -> Result<Option<String>, ForecastError> {
+pub(crate) fn parse_flag_value(
+    args: &[String],
+    flag: &str,
+) -> Result<Option<String>, ForecastError> {
     let mut found: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -2698,7 +2829,7 @@ fn has_flag(args: &[String], flag: &str) -> bool {
 /// - `check-lanes --file <path> [--expected-digest <hex>]`
 /// - `freeze-roster --lanes <path> --roster <path> --out <path>`
 /// - `write-commitment --roster <path> --spec <path> --dist <path> --baseline <path> --inputs <path> --out-dir <dir>`
-/// - `check-witness --commitment <path> --roster <path> [--witness-config <path>] [--witness-record <path>] [--allow-synthetic-fixture]`
+/// - `check-witness --commitment <path> --roster <path> [--witness-config <path>] [--witness-record <path>] [--time-evidence <path>] [--allow-synthetic-fixture]`
 /// - `record-disposition --roster <path> --disposition <path> --out <path>`
 /// - `seal-tape --lanes <path> --tape-dir <dir> [--witness-config <path>] [--allow-synthetic-fixture]`
 pub fn run_cli(args: &[String]) -> i32 {
@@ -2856,6 +2987,11 @@ fn run_cli_inner(args: &[String]) -> Result<i32, ForecastError> {
                 .ok_or_else(|| ForecastError::cli_usage("--roster is required"))?;
             let witness_cfg_flag = parse_flag_value(rest, "--witness-config")?;
             let witness_rec_flag = parse_flag_value(rest, "--witness-record")?;
+            let evidence = parse_flag_value(rest, "--time-evidence")?
+                .map(|path| {
+                    fs::read(&path).map_err(|e| ForecastError::io(format!("read `{path}`: {e}")))
+                })
+                .transpose()?;
             let allow_synthetic = has_flag(rest, "--allow-synthetic-fixture");
 
             let env_cfg = std::env::var(WITNESS_CONFIG_ENV_VAR).ok();
@@ -2890,9 +3026,10 @@ fn run_cli_inner(args: &[String]) -> Result<i32, ForecastError> {
             let verdict = verify_intake_witness_for_roster(
                 &roster,
                 &witness,
+                evidence.as_deref(),
                 &trust_cfg,
+                &ANCHOR_POLICY,
                 &commitment,
-                comm_digest,
                 row,
             )?;
             match verdict {

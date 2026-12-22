@@ -85,6 +85,13 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         gate: "INT-SLICE-001..005",
         kill_criterion: "Retire only if superseded by a verifier-native vertical-slice harness with byte-identical M0/M1 disposition receipts.",
     },
+    XtaskCommandSpec {
+        name: "time-witness",
+        owner: "WP-09/BD-048.01",
+        consumer: "BD-048.01, BD-020, BD-037.01, witness service on the mirror host, tests/e2e/bd-048.01.sh",
+        gate: "GATE-FCST-01",
+        kill_criterion: "Retire only if superseded by a dedicated witness binary under its own OS user that reads the same commitment log and issues byte-identical records.",
+    },
 ];
 
 /// Look up a command name in the `xtask` allowlist.

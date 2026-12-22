@@ -1,0 +1,828 @@
+//! `xtask time-witness` — daily commitment manifest, witness signatures and time proofs (BD-048.01).
+//!
+//! The witness service on the mirror host runs `cut` and `complete` as the `fqauditor` account. This
+//! module opens no socket: stamping and the header download are a separate process
+//! (`tools/witness/fquarry_witness.py`), and what that process fetches is checked here by proof of
+//! work before it is used.
+//!
+//! The signature says which service accepted a commitment. The proof says when. A service clock is
+//! never written into a record.
+
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
+use fquarry_wire::commitment_log::{
+    CommitmentKind, CommitmentLog, CommitmentManifest, LogRecord, MAX_MANIFEST_ENTRIES,
+    TIME_EVIDENCE_SCHEMA, TimeEvidence, commitment_entry,
+};
+use fquarry_wire::hex::{HexBytes, encode_hex};
+use fquarry_wire::time_anchor::{
+    ANCHOR_POLICY, AnchorPolicy, AnchorStep, AnchorVerdict, BlockHeader, TIME_ANCHOR_SCHEMA,
+    TimeAnchorProof, verify_time_anchor,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::forecast_day1::{
+    COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
+    ObservationTime, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
+    WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig,
+    decode_commitment_strict, decode_roster_strict, encode_jcs_and_digest,
+    load_witness_trust_config, parse_ed25519_verification_key, parse_flag_value, print_error,
+    print_ok, validate_safe_opportunity_id, witness_signing_preimage,
+};
+use crate::sign_collection::load_signing_key;
+
+pub const SUBMISSION_SCHEMA: &str = "fquarry.commitment_submission.v1";
+/// An entry can wait a day for the next manifest, and its proof then takes hours.
+pub const REGISTRATION_LEAD_NS: i128 = 48 * 3_600 * 1_000_000_000;
+
+const MAX_SMALL_FILE: u64 = 1 << 16;
+const MAX_LOG_FILE: u64 = 1 << 28;
+const SUBMISSION_BUDGET: DecodeBudget = DecodeBudget::new(4_096, 4_096, 2, 8);
+
+type Result<T, E = ForecastError> = std::result::Result<T, E>;
+
+/// What an author hands to the service. The author keeps a copy: `salt` opens the entry later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Submission {
+    pub schema: String,
+    pub kind: CommitmentKind,
+    pub author: String,
+    /// The opportunity of a forecast; for the other kinds, a name of the author's choice.
+    pub label: String,
+    pub commitment_digest: HexBytes<32>,
+    pub salt: HexBytes<32>,
+}
+
+impl Submission {
+    pub fn entry(&self) -> HexBytes<32> {
+        commitment_entry(self.kind, &self.salt, &self.commitment_digest)
+    }
+}
+
+/// Whether a commitment registered at `now_ns` may get its proof only after `deadline_ns`.
+pub fn may_end_retrospective(now_ns: i128, deadline_ns: i128) -> bool {
+    deadline_ns - now_ns < REGISTRATION_LEAD_NS
+}
+
+/// The service's private folder.
+pub struct ServiceState {
+    root: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CutReport {
+    pub sequence: u64,
+    pub entry_count: u64,
+    pub subject: HexBytes<32>,
+    pub manifest: PathBuf,
+    /// File name and reason of every submission that was turned down.
+    pub refused: Vec<(String, String)>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CompletionReport {
+    pub sequence: u64,
+    pub upper_time_bound_ns: ObservationTime,
+    pub proof_digest: HexBytes<32>,
+    pub issued: Vec<PathBuf>,
+    /// File name and reason of every entry that got no record.
+    pub refused: Vec<(String, String)>,
+}
+
+impl ServiceState {
+    pub fn open(root: &Path) -> Result<Self> {
+        for dir in [
+            "inbox",
+            "refused",
+            "entries",
+            "manifests",
+            "proofs",
+            "issued",
+            "days",
+        ] {
+            fs::create_dir_all(root.join(dir)).map_err(|e| io_error("create", root, &e))?;
+        }
+        Ok(Self {
+            root: root.to_path_buf(),
+        })
+    }
+
+    pub fn log_path(&self) -> PathBuf {
+        self.root.join("log.jsonl")
+    }
+
+    pub fn manifest_path(&self, sequence: u64) -> PathBuf {
+        self.root.join(format!("manifests/{sequence:06}.json"))
+    }
+
+    fn read_log(&self, key: &VerifyingKey) -> Result<CommitmentLog> {
+        let path = self.log_path();
+        if !path.exists() {
+            return Ok(CommitmentLog::default());
+        }
+        read_log_file(&path, key)
+    }
+
+    fn append_log(&self, log: &mut CommitmentLog, record: LogRecord) -> Result<()> {
+        let line = log.append(record).map_err(refused)?;
+        let path = self.log_path();
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| io_error("open", &path, &e))?;
+        file.write_all(line.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|e| io_error("append", &path, &e))
+    }
+
+    /// Take the waiting submissions, then write, sign and log the next manifest.
+    ///
+    /// `day` only stops a second manifest on the same day. It is not evidence of time.
+    /// The log line is the commit point: a submission leaves `inbox` after it, never before.
+    pub fn cut(
+        &self,
+        drop_dir: &Path,
+        day: &str,
+        key: &SigningKey,
+        principal: &str,
+    ) -> Result<Option<CutReport>> {
+        validate_safe_opportunity_id(day)?;
+        let day_path = self.root.join("days").join(day);
+        let mut log = self.read_log(&key.verifying_key())?;
+        if day_path.exists() {
+            return Ok(None);
+        }
+
+        let inbox = self.root.join("inbox");
+        for name in file_names(drop_dir)? {
+            rename(&drop_dir.join(&name), &inbox.join(&name))?;
+        }
+        let mut waiting = Vec::new();
+        let mut turned_down = Vec::new();
+        for name in file_names(&inbox)? {
+            let path = inbox.join(&name);
+            match read_submission(&path, principal) {
+                Ok(submission) => {
+                    let entry = submission.entry();
+                    // An earlier run may have stopped between its log line and this move.
+                    let logged = log
+                        .manifests()
+                        .find(|manifest| manifest.entries.binary_search(&entry).is_ok());
+                    match logged {
+                        Some(manifest) => self.file_entry(&path, manifest.sequence, &entry)?,
+                        None => waiting.push((path, entry)),
+                    }
+                }
+                Err(reason) => {
+                    rename(&path, &self.root.join("refused").join(&name))?;
+                    turned_down.push((name, reason.message));
+                }
+            }
+        }
+        waiting.truncate(MAX_MANIFEST_ENTRIES);
+
+        let entries = waiting.iter().map(|(_, entry)| *entry).collect();
+        let manifest = CommitmentManifest::after(log.manifests().last(), entries).map_err(refused)?;
+        let signature = key.sign(&manifest.signing_preimage().map_err(refused)?);
+        let manifest_path = self.manifest_path(manifest.sequence);
+        write_replacing(&manifest_path, &manifest.to_bytes().map_err(refused)?)?;
+        let report = CutReport {
+            sequence: manifest.sequence,
+            entry_count: manifest.entry_count,
+            subject: manifest.subject().map_err(refused)?,
+            manifest: manifest_path,
+            refused: turned_down,
+        };
+        self.append_log(
+            &mut log,
+            LogRecord::Manifest {
+                manifest,
+                signature: HexBytes(signature.to_bytes()),
+            },
+        )?;
+        for (path, entry) in waiting {
+            self.file_entry(&path, report.sequence, &entry)?;
+        }
+        write_replacing(&day_path, format!("{}\n", report.sequence).as_bytes())?;
+        Ok(Some(report))
+    }
+
+    fn entry_dir(&self, sequence: u64) -> PathBuf {
+        self.root.join(format!("entries/{sequence:06}"))
+    }
+
+    fn file_entry(&self, path: &Path, sequence: u64, entry: &HexBytes<32>) -> Result<()> {
+        let dir = self.entry_dir(sequence);
+        fs::create_dir_all(&dir).map_err(|e| io_error("create", &dir, &e))?;
+        rename(path, &dir.join(format!("{entry}.json")))
+    }
+
+    /// Turn the finished `.ots` file of one manifest plus 13 downloaded headers into a proof, log it,
+    /// and issue a signed witness record with its evidence for every forecast in that manifest.
+    pub fn complete(
+        &self,
+        sequence: u64,
+        headers: &[BlockHeader],
+        key: &SigningKey,
+        trust: &WitnessTrustConfig,
+        policy: &AnchorPolicy,
+    ) -> Result<CompletionReport> {
+        let mut log = self.read_log(&key.verifying_key())?;
+        let (manifest, manifest_signature) = log
+            .manifest(sequence)
+            .cloned()
+            .ok_or_else(|| refuse(format!("the log holds no manifest {sequence}")))?;
+        let subject = manifest.subject().map_err(refused)?;
+        let ots_path = self.manifest_path(sequence).with_extension("json.ots");
+        let ots = OtsFile::read(&read_file(&ots_path, MAX_SMALL_FILE)?)?;
+        if ots.subject != subject {
+            return Err(refuse(format!(
+                "`{}` stamps another file than manifest {sequence}",
+                ots_path.display()
+            )));
+        }
+
+        let mut result = Err(refuse("the time stamp is not anchored in a block yet"));
+        for path in ots.bitcoin {
+            let proof = TimeAnchorProof {
+                schema: TIME_ANCHOR_SCHEMA.to_string(),
+                subject,
+                steps: path.steps,
+                headers: headers.to_vec(),
+            };
+            result = verify_time_anchor(&proof, policy)
+                .map(|verdict| (proof, verdict))
+                .map_err(refused);
+            if result.is_ok() {
+                break;
+            }
+        }
+        let (proof, verdict) = result?;
+        let proof_digest = proof.digest().map_err(refused)?;
+        write_replacing(
+            &self.root.join(format!("proofs/{sequence:06}.json")),
+            &proof.to_bytes().map_err(refused)?,
+        )?;
+        match log.proof_digest(sequence) {
+            None => self.append_log(
+                &mut log,
+                LogRecord::Proof {
+                    sequence,
+                    proof_digest,
+                },
+            )?,
+            Some(logged) if *logged == proof_digest => {}
+            Some(_) => return Err(refuse(format!("manifest {sequence} has another proof"))),
+        }
+
+        let mut issued = Vec::new();
+        let mut turned_down = Vec::new();
+        let dir = self.entry_dir(sequence);
+        let names = if dir.exists() {
+            file_names(&dir)?
+        } else {
+            Vec::new()
+        };
+        for name in names {
+            let submission = match read_submission(&dir.join(&name), &trust.witness_principal) {
+                Ok(submission) if submission.kind == CommitmentKind::Forecast => submission,
+                Ok(_) => continue,
+                Err(reason) => {
+                    turned_down.push((name, reason.message));
+                    continue;
+                }
+            };
+            let evidence = TimeEvidence {
+                schema: TIME_EVIDENCE_SCHEMA.to_string(),
+                manifest: manifest.clone(),
+                manifest_signature,
+                salt: submission.salt,
+                proof: proof.clone(),
+            };
+            // The author may have had the file open since before the cut and may have changed it.
+            let commitment = &submission.commitment_digest;
+            if let Err(e) = evidence.verify(CommitmentKind::Forecast, commitment, policy) {
+                turned_down.push((name, e.message));
+                continue;
+            }
+            let record = witness_record(&submission, &verdict, proof_digest, sequence, key, trust)?;
+            let out = self
+                .root
+                .join("issued")
+                .join(submission.commitment_digest.to_string());
+            fs::create_dir_all(&out).map_err(|e| io_error("create", &out, &e))?;
+            let record_path = out.join(format!("{}.json", submission.label));
+            write_replacing(&record_path, &encode_jcs_and_digest(&record)?.0)?;
+            write_replacing(
+                &record_path.with_extension("time.json"),
+                &evidence.to_bytes().map_err(refused)?,
+            )?;
+            issued.push(record_path);
+        }
+        Ok(CompletionReport {
+            sequence,
+            upper_time_bound_ns: ObservationTime(verdict.upper_time_bound.0),
+            proof_digest,
+            issued,
+            refused: turned_down,
+        })
+    }
+}
+
+fn witness_record(
+    submission: &Submission,
+    verdict: &AnchorVerdict,
+    proof_digest: HexBytes<32>,
+    sequence: u64,
+    key: &SigningKey,
+    trust: &WitnessTrustConfig,
+) -> Result<IntakeWitnessRecord> {
+    let mut record = IntakeWitnessRecord {
+        witness_id: format!("{}.{sequence}.{}", trust.trust_root_id, submission.entry()),
+        witness_principal: trust.witness_principal.clone(),
+        trust_root_id: trust.trust_root_id.clone(),
+        commitment_digest: Digest::parse_hex(&submission.commitment_digest.to_string())?,
+        purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
+        time_proof_source: TimeProofSource::IndependentWitness,
+        upper_time_bound_ns: Some(ObservationTime(verdict.upper_time_bound.0)),
+        proof_digest: Digest::parse_hex(&proof_digest.to_string())?,
+        signature: None,
+    };
+    let signature = key.sign(&witness_signing_preimage(&record)?);
+    record.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.to_string(),
+        signature_hex: encode_hex(&signature.to_bytes()),
+    });
+    Ok(record)
+}
+
+fn read_submission(path: &Path, principal: &str) -> Result<Submission> {
+    let raw = read_file(path, SUBMISSION_BUDGET.max_encoded_bytes as u64)?;
+    let (submission, _): (Submission, _) =
+        from_strict_json(&raw, SUBMISSION_BUDGET).map_err(refused)?;
+    validate_safe_opportunity_id(&submission.label)?;
+    if submission.schema != SUBMISSION_SCHEMA {
+        return Err(refuse("unknown submission schema"));
+    }
+    if submission.author.trim().is_empty() || submission.author == principal {
+        return Err(refuse("the witness cannot witness its own commitment"));
+    }
+    Ok(submission)
+}
+
+// ---------------------------------------------------------------------------
+// Importer for detached OpenTimestamps files, version 1
+// ---------------------------------------------------------------------------
+
+/// One path from the stamped file to a Bitcoin block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtsPath {
+    pub height: u64,
+    pub steps: Vec<AnchorStep>,
+}
+
+/// The parts of a detached `.ots` file that a time proof uses.
+///
+/// Layout read in `opentimestamps` 0.5.0 (`core/timestamp.py`, `core/op.py`, `core/notary.py`): magic,
+/// version, hash operation, file digest, then a tree. A node is a list of items, each but the last
+/// preceded by `ff`. An item is `00` and an attestation, or an operation and the node after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtsFile {
+    pub subject: HexBytes<32>,
+    /// Lowest block first.
+    pub bitcoin: Vec<OtsPath>,
+}
+
+const OTS_MAGIC: &[u8] = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94\x01";
+const OTS_BITCOIN: [u8; 8] = [0x05, 0x88, 0x96, 0x0d, 0x73, 0xd7, 0x19, 0x01];
+const OTS_MAX_DEPTH: usize = 256;
+const OTS_MAX_ARGUMENT: usize = 4_096;
+const OTS_MAX_ATTESTATION: usize = 8_192;
+const OTS_MAX_ANCHORS: usize = 16;
+
+impl OtsFile {
+    /// Read a file. Only append, prepend and SHA-256 are accepted; any other operation refuses it all.
+    pub fn read(raw: &[u8]) -> Result<Self> {
+        let mut reader = OtsReader {
+            rest: raw,
+            steps: Vec::new(),
+            anchors: Vec::new(),
+        };
+        if reader.take(OTS_MAGIC.len())? != OTS_MAGIC || reader.byte()? != 0x08 {
+            return Err(refuse("not a version 1 time stamp of a SHA-256 file digest"));
+        }
+        let subject = HexBytes(reader.array()?);
+        reader.node()?;
+        if !reader.rest.is_empty() {
+            return Err(refuse("the time stamp has bytes after its end"));
+        }
+        reader.anchors.sort_by_key(|path| path.height);
+        Ok(Self {
+            subject,
+            bitcoin: reader.anchors,
+        })
+    }
+}
+
+struct OtsReader<'a> {
+    rest: &'a [u8],
+    steps: Vec<AnchorStep>,
+    anchors: Vec<OtsPath>,
+}
+
+impl<'a> OtsReader<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8]> {
+        let (head, rest) = self
+            .rest
+            .split_at_checked(len)
+            .ok_or_else(|| refuse("the time stamp ends too early"))?;
+        self.rest = rest;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let bytes = self.take(N)?;
+        Ok(std::array::from_fn(|i| bytes[i]))
+    }
+
+    fn byte(&mut self) -> Result<u8> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    /// Little-endian base 128, at most 9 bytes.
+    fn varuint(&mut self) -> Result<u64> {
+        let mut value = 0u64;
+        for shift in (0..63).step_by(7) {
+            let byte = self.byte()?;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(refuse("a number in the time stamp is too long"))
+    }
+
+    fn varbytes(&mut self, max: usize) -> Result<&'a [u8]> {
+        match usize::try_from(self.varuint()?) {
+            Ok(len) if len <= max => self.take(len),
+            _ => Err(refuse("a field in the time stamp is too long")),
+        }
+    }
+
+    fn node(&mut self) -> Result<()> {
+        loop {
+            let tag = self.byte()?;
+            if tag != 0xff {
+                return self.item(tag);
+            }
+            let tag = self.byte()?;
+            self.item(tag)?;
+        }
+    }
+
+    fn item(&mut self, tag: u8) -> Result<()> {
+        let step = match tag {
+            0x00 => return self.attestation(),
+            0x08 => AnchorStep::Sha256,
+            0xf0 => AnchorStep::Append(self.varbytes(OTS_MAX_ARGUMENT)?.to_vec()),
+            0xf1 => AnchorStep::Prepend(self.varbytes(OTS_MAX_ARGUMENT)?.to_vec()),
+            other => {
+                return Err(refuse(format!(
+                    "time stamp operation 0x{other:02x} is not append, prepend or SHA-256"
+                )));
+            }
+        };
+        if self.steps.len() == OTS_MAX_DEPTH {
+            return Err(refuse("the time stamp is nested too deeply"));
+        }
+        self.steps.push(step);
+        self.node()?;
+        self.steps.pop();
+        Ok(())
+    }
+
+    fn attestation(&mut self) -> Result<()> {
+        let tag: [u8; 8] = self.array()?;
+        let payload = self.varbytes(OTS_MAX_ATTESTATION)?;
+        if tag != OTS_BITCOIN {
+            return Ok(());
+        }
+        let after = std::mem::replace(&mut self.rest, payload);
+        let height = self.varuint()?;
+        if !std::mem::replace(&mut self.rest, after).is_empty() || height > u64::from(u32::MAX) {
+            return Err(refuse("a block attestation in the time stamp is malformed"));
+        }
+        if self.anchors.len() == OTS_MAX_ANCHORS {
+            return Err(refuse("the time stamp has too many block attestations"));
+        }
+        self.anchors.push(OtsPath {
+            height,
+            steps: self.steps.clone(),
+        });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+fn refuse(message: impl Into<String>) -> ForecastError {
+    ForecastError::unwitnessed_or_late(message)
+}
+
+fn refused(error: fquarry_wire::WireError) -> ForecastError {
+    refuse(error.message)
+}
+
+fn io_error(what: &str, path: &Path, error: &io::Error) -> ForecastError {
+    ForecastError::io(format!("{what} `{}`: {error}", path.display()))
+}
+
+/// Read a regular file, never through a symbolic link, up to `max` bytes.
+fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).map_err(|e| io_error("stat", path, &e))?;
+    if !meta.is_file() {
+        return Err(refuse(format!("`{}` is not a regular file", path.display())));
+    }
+    let mut raw = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(max + 1).read_to_end(&mut raw))
+        .map_err(|e| io_error("read", path, &e))?;
+    if raw.len() as u64 > max {
+        return Err(refuse(format!("`{}` is too long", path.display())));
+    }
+    Ok(raw)
+}
+
+fn read_log_file(path: &Path, key: &VerifyingKey) -> Result<CommitmentLog> {
+    let raw = String::from_utf8(read_file(path, MAX_LOG_FILE)?)
+        .map_err(|_| refuse("the commitment log is not UTF-8"))?;
+    CommitmentLog::read(&raw, |message, signature| {
+        key.verify_strict(message, &Signature::from_bytes(&signature.0))
+            .is_ok()
+    })
+    .map_err(refused)
+}
+
+/// Names in `dir`, sorted. Names that start with a dot are unfinished writes.
+fn file_names(dir: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| io_error("list", dir, &e))? {
+        let entry = entry.map_err(|e| io_error("list", dir, &e))?;
+        match entry.file_name().into_string() {
+            Ok(name) if name.starts_with('.') => {}
+            Ok(name) => names.push(name),
+            Err(name) => eprintln!("time-witness: ignored a file with an unreadable name {name:?}"),
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+fn rename(from: &Path, to: &Path) -> Result<()> {
+    fs::rename(from, to).map_err(|e| io_error("move", from, &e))
+}
+
+fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let unfinished = path.with_file_name(format!(".{name}.new"));
+    File::create(&unfinished)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .map_err(|e| io_error("write", &unfinished, &e))?;
+    rename(&unfinished, path)
+}
+
+fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .map_err(|e| io_error("create", path, &e))
+}
+
+fn random_32() -> Result<[u8; 32]> {
+    let mut out = [0u8; 32];
+    let source = Path::new("/dev/urandom");
+    File::open(source)
+        .and_then(|mut file| file.read_exact(&mut out))
+        .map_err(|e| io_error("read", source, &e))?;
+    Ok(out)
+}
+
+fn read_headers(path: &Path) -> Result<Vec<BlockHeader>> {
+    let raw = String::from_utf8(read_file(path, MAX_SMALL_FILE)?)
+        .map_err(|_| refuse("the header file is not text"))?;
+    raw.lines()
+        .map(|line| HexBytes::parse(line).map(BlockHeader).map_err(refused))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Command line
+// ---------------------------------------------------------------------------
+
+const USAGE: &str = "xtask time-witness <keygen|submit|cut|heights|complete|check-log|verify>";
+
+/// Entry point for `xtask time-witness <subcommand> ...`.
+///
+/// - `keygen --key <new file> --trust-root-id <id> --principal <name> --trust-config-out <new file>`
+/// - `submit --commitment <path> --roster <path> --drop-dir <dir> --opening-out <new file>`
+/// - `cut --state-dir <dir> --drop-dir <dir> --day <YYYY-MM-DD> --key <path> --witness-config <path>`
+/// - `heights --ots <path>`
+/// - `complete --state-dir <dir> --sequence <n> --headers <path> --key <path> --witness-config <path>`
+/// - `check-log --log <path> --witness-config <path>`
+/// - `verify --log <path> --sequence <n> --proof <path> --witness-config <path>`
+pub fn run_cli(args: &[String]) -> i32 {
+    match run_cli_inner(args) {
+        Ok(code) => code,
+        Err(err) => print_error(&err),
+    }
+}
+
+fn run_cli_inner(args: &[String]) -> Result<i32> {
+    let (command, rest) = args
+        .split_first()
+        .ok_or_else(|| ForecastError::cli_usage(USAGE))?;
+    let flag = |name: &str| {
+        parse_flag_value(rest, name)?
+            .ok_or_else(|| ForecastError::cli_usage(format!("{name} is required")))
+    };
+    let path = |name: &str| flag(name).map(PathBuf::from);
+    let trust = || load_witness_trust_config(Some(&path("--witness-config")?), None, false);
+    let sequence = || {
+        flag("--sequence")?
+            .parse::<u64>()
+            .map_err(|_| ForecastError::cli_usage("--sequence needs a whole number"))
+    };
+    let signer = || {
+        let key = load_signing_key(&path("--key")?).map_err(|e| ForecastError {
+            code: Some(e.refusal_code().to_string()),
+            exit_code: e.exit_code(),
+            message: e.message().to_string(),
+            next_action: "fquarry doctor --json".to_string(),
+        })?;
+        let trust = trust()?;
+        if parse_ed25519_verification_key(&trust.verification_endpoint_or_key)?
+            != key.verifying_key()
+        {
+            return Err(refuse("the signing key is not the trust root's key"));
+        }
+        Ok((key, trust))
+    };
+
+    match command.as_str() {
+        "keygen" => {
+            let seed = random_32()?;
+            let public = SigningKey::from_bytes(&seed).verifying_key();
+            let config = WitnessTrustConfig {
+                trust_root_id: flag("--trust-root-id")?,
+                witness_principal: flag("--principal")?,
+                verification_endpoint_or_key: format!(
+                    "{WITNESS_KEY_PREFIX_ED25519}{}",
+                    encode_hex(public.as_bytes())
+                ),
+                synthetic_fixture_only: false,
+            };
+            config.validate(false)?;
+            write_new(&path("--key")?, encode_hex(&seed).as_bytes(), 0o400)?;
+            write_new(
+                &path("--trust-config-out")?,
+                &encode_jcs_and_digest(&config)?.0,
+                0o644,
+            )?;
+            Ok(print_ok(&json!({ "status": "ok", "trust_config": config })))
+        }
+        "submit" => submit(
+            &path("--commitment")?,
+            &path("--roster")?,
+            &path("--drop-dir")?,
+            &path("--opening-out")?,
+        ),
+        "cut" => {
+            let (key, trust) = signer()?;
+            let state = ServiceState::open(&path("--state-dir")?)?;
+            let report = state.cut(
+                &path("--drop-dir")?,
+                &flag("--day")?,
+                &key,
+                &trust.witness_principal,
+            )?;
+            Ok(print_ok(&json!({ "status": "ok", "cut": report })))
+        }
+        "heights" => {
+            let ots = OtsFile::read(&read_file(&path("--ots")?, MAX_SMALL_FILE)?)?;
+            let heights: Vec<u64> = ots.bitcoin.iter().map(|path| path.height).collect();
+            Ok(print_ok(
+                &json!({ "status": "ok", "subject": ots.subject, "heights": heights }),
+            ))
+        }
+        "complete" => {
+            let (key, trust) = signer()?;
+            let state = ServiceState::open(&path("--state-dir")?)?;
+            let headers = read_headers(&path("--headers")?)?;
+            let report = state.complete(sequence()?, &headers, &key, &trust, &ANCHOR_POLICY)?;
+            Ok(print_ok(&json!({ "status": "ok", "completed": report })))
+        }
+        "check-log" => {
+            let key = parse_ed25519_verification_key(&trust()?.verification_endpoint_or_key)?;
+            let log = read_log_file(&path("--log")?, &key)?;
+            let manifests = log.manifests().count() as u64;
+            let without_proof: Vec<u64> = (1..=manifests)
+                .filter(|sequence| log.proof_digest(*sequence).is_none())
+                .collect();
+            Ok(print_ok(&json!({
+                "status": "ok",
+                "manifests": manifests,
+                "entries": log.manifests().map(|manifest| manifest.entry_count).sum::<u64>(),
+                "without_proof": without_proof,
+                "head": log.head(),
+                "uniqueness_starts_at": "the first public push that contains the entry",
+            })))
+        }
+        "verify" => {
+            let key = parse_ed25519_verification_key(&trust()?.verification_endpoint_or_key)?;
+            let log = read_log_file(&path("--log")?, &key)?;
+            let sequence = sequence()?;
+            let (manifest, _) = log
+                .manifest(sequence)
+                .ok_or_else(|| refuse(format!("the log holds no manifest {sequence}")))?;
+            let proof = TimeAnchorProof::decode(&read_file(&path("--proof")?, MAX_SMALL_FILE)?)
+                .map_err(refused)?;
+            if proof.subject != manifest.subject().map_err(refused)? {
+                return Err(refuse(format!("the proof is not for manifest {sequence}")));
+            }
+            if log.proof_digest(sequence) != Some(&proof.digest().map_err(refused)?) {
+                return Err(refuse(format!("the log names another proof for {sequence}")));
+            }
+            let verdict = verify_time_anchor(&proof, &ANCHOR_POLICY).map_err(refused)?;
+            Ok(print_ok(&json!({
+                "status": "ok",
+                "sequence": sequence,
+                "entry_count": manifest.entry_count,
+                "upper_time_bound_ns": ObservationTime(verdict.upper_time_bound.0),
+                "anchor_block": verdict.anchor_block,
+            })))
+        }
+        _ => Err(ForecastError::cli_usage(USAGE)),
+    }
+}
+
+/// Author side: salt one forecast commitment, keep the opening, and drop a copy for the service.
+fn submit(commitment: &Path, roster: &Path, drop_dir: &Path, opening: &Path) -> Result<i32> {
+    let roster = decode_roster_strict(&read_file(roster, MAX_LOG_FILE)?)?;
+    let (_, roster_digest) = roster.canonical_bytes_and_digest(None)?;
+    let (commitment, _, digest) = decode_commitment_strict(&read_file(commitment, MAX_LOG_FILE)?)?;
+    let deadline = commitment
+        .validate_against_roster(&roster, roster_digest)?
+        .intake_deadline_ns;
+    let submission = Submission {
+        schema: SUBMISSION_SCHEMA.to_string(),
+        kind: CommitmentKind::Forecast,
+        author: commitment.author.clone(),
+        label: commitment.opportunity.clone(),
+        commitment_digest: HexBytes(*digest.as_bytes()),
+        salt: HexBytes(random_32()?),
+    };
+    let bytes = to_jcs_bytes(&submission, SUBMISSION_BUDGET).map_err(refused)?;
+    write_new(opening, &bytes, 0o600)?;
+    let entry = submission.entry();
+    let dropped = drop_dir.join(format!("{entry}.json"));
+    let unfinished = drop_dir.join(format!(".{entry}.new"));
+    write_new(&unfinished, &bytes, 0o640)?;
+    // The service reads the file through the drop folder's group, whatever the author's umask is.
+    fs::set_permissions(&unfinished, Permissions::from_mode(0o640))
+        .map_err(|e| io_error("set the mode of", &unfinished, &e))?;
+    rename(&unfinished, &dropped)?;
+
+    // The local clock only decides whether to warn. It never enters a record.
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as i128);
+    let late = may_end_retrospective(now, deadline.0);
+    if late {
+        eprintln!(
+            "warning: less than 48 hours are left before the deadline of `{}`; its time proof may \
+             come too late, and the forecast would then count as retrospective",
+            submission.label
+        );
+    }
+    print_ok(&json!({
+        "status": "ok",
+        "entry": entry,
+        "commitment_digest": submission.commitment_digest,
+        "may_end_retrospective": late,
+    }));
+    Ok(EXIT_OK)
+}

@@ -195,6 +195,27 @@ fn full_passing_m0_input() -> LiveStackAdmissionInput {
             behavior_witness: Some(ReceiptRef("rcpt:consume:ed25519-dalek".into())),
             kill_sub_runtime_std_witness: None,
         },
+        ConsumeRowEvidence {
+            crate_name: "zip".into(),
+            exact_release_checked: true,
+            normal_route_checked: true,
+            behavior_witness: Some(ReceiptRef("rcpt:consume:zip".into())),
+            kill_sub_runtime_std_witness: None,
+        },
+        ConsumeRowEvidence {
+            crate_name: "roxmltree".into(),
+            exact_release_checked: true,
+            normal_route_checked: true,
+            behavior_witness: Some(ReceiptRef("rcpt:consume:roxmltree".into())),
+            kill_sub_runtime_std_witness: None,
+        },
+        ConsumeRowEvidence {
+            crate_name: "serde_json".into(),
+            exact_release_checked: true,
+            normal_route_checked: true,
+            behavior_witness: Some(ReceiptRef("rcpt:consume:serde_json".into())),
+            kill_sub_runtime_std_witness: None,
+        },
     ];
     LiveStackAdmissionInput {
         lock,

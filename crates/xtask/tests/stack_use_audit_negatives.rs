@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Audit negative controls and positive contrasts for BD-001.02 (`fq-9fw`, #42209):
 //! 1. `allow_fallback_nightly`: `nightly-2026-08-31` is accepted only with the flag,
-//!    any other nightly is refused, and `stable` requires no flag.
+//!    any other nightly is refused, and the exact stable pin requires no flag.
 //! 2. The 4 previously uncovered `StackViolationKind` variants (`WorkingTreePinDisallowed`,
 //!    `MissingRuntimePackageId`, `MissingRequiredM0Row`, `GithubWorkflowsPathDetected`),
 //!    each asserting `FQUARRY-REF-530` exit `8` with a positive contrast.
@@ -11,19 +11,26 @@
 //!      and exits `8`;
 //!    - unset `FQUARRY_RUNNER_KIND` / `--runner-kind` fails closed without fabricating `RchWorker`
 //!      or `rch-bd-001-02`.
+//! 4. BD-001.03: both stable closures name one exact release with rustfmt and clippy; a floating
+//!    or incomplete pin refuses `FQUARRY-REF-530` exit `8`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use proptest::prelude::*;
+
 use xtask::canonical::Digest;
 use xtask::scope::{ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, TargetTriple};
 use xtask::stack_use::{
-    FALLBACK_NIGHTLY_CHANNEL, REFUSAL_STACK_USE_FAILED, ResolvedGraphInput, ResolvedGraphNode,
-    SUITE_LICENSE_BLAKE3, StackCheckOptions, StackViolationKind,
-    build_candidate_receipt_with_options, run_stack_use_check,
+    FALLBACK_NIGHTLY_CHANNEL, REFUSAL_STACK_USE_FAILED, REQUIRED_TOOLCHAIN_COMPONENTS,
+    ResolvedGraphInput, ResolvedGraphNode, SUITE_LICENSE_BLAKE3, StackCheckOptions,
+    StackCheckReport, StackViolationKind, build_candidate_receipt_with_options,
+    check_exact_toolchain_pin, run_stack_use_check,
 };
+
+const PINNED_CHANNEL: &str = "1.100.0";
 
 fn repo_root() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -137,11 +144,15 @@ kill_ref = "KILL-SUB-RUNTIME"
     )
 }
 
+fn toolchain_text(channel: &str) -> String {
+    format!("[toolchain]\nchannel = \"{channel}\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+}
+
 fn stage_isolated_stack_dir(toolchain_channel: &str, lock_toml: &str) -> tempfile::TempDir {
     let tmp = isolated_tempdir_outside_repo();
     fs::write(
         tmp.path().join("rust-toolchain.toml"),
-        format!("[toolchain]\nchannel = \"{toolchain_channel}\"\n"),
+        toolchain_text(toolchain_channel),
     )
     .expect("write rust-toolchain.toml");
     fs::write(tmp.path().join("franken-stack.lock"), lock_toml).expect("write franken-stack.lock");
@@ -149,11 +160,11 @@ fn stage_isolated_stack_dir(toolchain_channel: &str, lock_toml: &str) -> tempfil
 }
 
 #[test]
-fn allow_fallback_nightly_accepts_only_recorded_pin_with_flag_and_stable_needs_no_flag() {
+fn allow_fallback_nightly_accepts_only_recorded_pin_with_flag_and_exact_stable_needs_no_flag() {
     let lock_toml = required_asupersync_lock_toml();
 
-    // 1. `stable` succeeds without `--allow-fallback-nightly`.
-    let stable_dir = stage_isolated_stack_dir("stable", &lock_toml);
+    // 1. The exact stable pin succeeds without `--allow-fallback-nightly`.
+    let stable_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &lock_toml);
     let mut stable_opts = StackCheckOptions::for_repo(
         stable_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -166,7 +177,10 @@ fn allow_fallback_nightly_accepts_only_recorded_pin_with_flag_and_stable_needs_n
         "stable toolchain needs no fallback flag: {:?}",
         stable_rep.violations
     );
-    assert_eq!(stable_rep.target_graphs[0].toolchain.channel, "stable");
+    assert_eq!(
+        stable_rep.target_graphs[0].toolchain.channel,
+        PINNED_CHANNEL
+    );
 
     // 2. Recorded pin `nightly-2026-08-31` is REFUSED without `allow_fallback_nightly`.
     let nightly_dir = stage_isolated_stack_dir(FALLBACK_NIGHTLY_CHANNEL, &lock_toml);
@@ -270,7 +284,7 @@ fn allow_fallback_nightly_accepts_only_recorded_pin_with_flag_and_stable_needs_n
     );
 
     // 6. On the live repo, a fallback candidate receipt attests `nightly-2026-08-31` while
-    //    `build_manifest.toolchain` stays `stable` and `admitted` stays `false`.
+    //    `build_manifest.toolchain` keeps the exact stable pin and `admitted` stays `false`.
     let mut live_fallback_opts = StackCheckOptions::for_repo(
         repo_root(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -288,7 +302,7 @@ fn allow_fallback_nightly_accepts_only_recorded_pin_with_flag_and_stable_needs_n
         receipt.target_graph.toolchain.channel,
         FALLBACK_NIGHTLY_CHANNEL
     );
-    assert_eq!(receipt.build_manifest.toolchain.channel, "stable");
+    assert_eq!(receipt.build_manifest.toolchain.channel, PINNED_CHANNEL);
     assert!(!receipt.admitted);
 }
 
@@ -322,7 +336,7 @@ fallback = "Bounded std supervisor"
 kill_ref = "KILL-SUB-RUNTIME"
 "#
     );
-    let neg_dir = stage_isolated_stack_dir("stable", &bad_lock);
+    let neg_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &bad_lock);
     let mut neg_opts = StackCheckOptions::for_repo(
         neg_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -371,7 +385,7 @@ fallback = "Owned architecture patterns"
 "#,
         required_asupersync_lock_toml()
     );
-    let pos_dir = stage_isolated_stack_dir("stable", &good_lock);
+    let pos_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &good_lock);
     let mut pos_opts = StackCheckOptions::for_repo(
         pos_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -388,7 +402,7 @@ fallback = "Owned architecture patterns"
 
 #[test]
 fn missing_runtime_package_id_refuses_ref_530_with_positive_contrast() {
-    let dir = stage_isolated_stack_dir("stable", &required_asupersync_lock_toml());
+    let dir = stage_isolated_stack_dir(PINNED_CHANNEL, &required_asupersync_lock_toml());
 
     // Negative: `fquarry-runtime` is present in `main` graph, but 0 `asupersync` nodes resolved.
     let missing_runtime_graph = ResolvedGraphInput {
@@ -464,7 +478,7 @@ row_class = "Optional"
 fallback = "Owned core contract types"
 "#
     );
-    let neg_dir = stage_isolated_stack_dir("stable", &optional_only_lock);
+    let neg_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &optional_only_lock);
     let mut neg_opts = StackCheckOptions::for_repo(
         neg_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -487,7 +501,7 @@ fallback = "Owned core contract types"
     );
 
     // Positive contrast: Required M0 `asupersync` row present -> exit 0.
-    let pos_dir = stage_isolated_stack_dir("stable", &required_asupersync_lock_toml());
+    let pos_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &required_asupersync_lock_toml());
     let mut pos_opts = StackCheckOptions::for_repo(
         pos_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -504,7 +518,7 @@ fallback = "Owned core contract types"
 
 #[test]
 fn github_workflows_path_detected_in_stack_check_refuses_ref_530_with_positive_contrast() {
-    let dir = stage_isolated_stack_dir("stable", &required_asupersync_lock_toml());
+    let dir = stage_isolated_stack_dir(PINNED_CHANNEL, &required_asupersync_lock_toml());
     let workflows_dir = dir.path().join(".github/workflows");
     fs::create_dir_all(&workflows_dir).expect("mkdir .github/workflows");
     fs::write(workflows_dir.join("ci.yml"), "name: disallowed\n").expect("write ci.yml");
@@ -532,7 +546,7 @@ fn github_workflows_path_detected_in_stack_check_refuses_ref_530_with_positive_c
     );
 
     // Positive contrast: clean isolated directory without `.github/workflows` -> exit 0.
-    let clean_dir = stage_isolated_stack_dir("stable", &required_asupersync_lock_toml());
+    let clean_dir = stage_isolated_stack_dir(PINNED_CHANNEL, &required_asupersync_lock_toml());
     let mut pos_opts = StackCheckOptions::for_repo(
         clean_dir.path().to_path_buf(),
         TargetTriple("x86_64-unknown-linux-gnu".to_string()),
@@ -1159,5 +1173,99 @@ fn smoke_script_planted_negatives_wrong_triple_dispatch_failure_local_fallback_a
             "expected PendingRunnerBuild for {step}, got {}",
             rec["detail"]["build_status"]
         );
+    }
+}
+
+/// Run the stack check on a clean staged tree whose toolchain files hold the given texts.
+fn check_with_toolchain(main: Option<&str>, ingest: Option<&str>) -> StackCheckReport {
+    let dir = stage_isolated_stack_dir(PINNED_CHANNEL, &required_asupersync_lock_toml());
+    let main_path = dir.path().join("rust-toolchain.toml");
+    match main {
+        Some(text) => fs::write(&main_path, text).expect("write main pin"),
+        None => fs::remove_file(&main_path).expect("remove staged main pin"),
+    }
+    if let Some(text) = ingest {
+        fs::create_dir(dir.path().join("ingest")).expect("mkdir ingest");
+        fs::write(dir.path().join("ingest/Cargo.toml"), "[workspace]\n").expect("write manifest");
+        fs::write(dir.path().join("ingest/rust-toolchain.toml"), text).expect("write ingest pin");
+    }
+    let mut options = StackCheckOptions::for_repo(
+        dir.path().to_path_buf(),
+        TargetTriple("x86_64-unknown-linux-gnu".to_string()),
+        clean_env(),
+    );
+    options.graph_override = Some(clean_asupersync_graph());
+    run_stack_use_check(&options)
+}
+
+fn assert_pin_refused(report: &StackCheckReport, file: &str) {
+    assert_eq!(report.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        report.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+    assert!(
+        report
+            .violations
+            .iter()
+            .any(|v| v.kind == StackViolationKind::FloatingToolchainPin
+                && v.detail.starts_with(&format!("`{file}`"))),
+        "no pin violation for `{file}`: {:?}",
+        report.violations
+    );
+}
+
+#[test]
+fn exact_toolchain_pin_is_accepted_in_both_stable_closures() {
+    let good = toolchain_text(PINNED_CHANNEL);
+    let report = check_with_toolchain(Some(&good), Some(&good));
+    assert_eq!(report.exit_code, EXIT_OK, "{:?}", report.violations);
+    for file in ["rust-toolchain.toml", "ingest/rust-toolchain.toml"] {
+        let text = fs::read_to_string(repo_root().join(file)).expect(file);
+        assert_eq!(check_exact_toolchain_pin(&text).as_deref(), Ok(PINNED_CHANNEL), "{file}");
+    }
+}
+
+#[test]
+fn floating_or_incomplete_toolchain_pin_refuses_ref_530() {
+    let good = toolchain_text(PINNED_CHANNEL);
+    // The main file as it stood before BD-001.03.
+    let before = "# Main targets stable Rust (GATE-SUB-STABLE-01).\n[toolchain]\nchannel = \"stable\"\n";
+    let mut bad: Vec<String> = ["stable", "beta", "1.98", "1.100.0-beta.1", "01.100.0", "", "nightly-2026-08-31"]
+        .iter()
+        .map(|channel| toolchain_text(channel))
+        .collect();
+    bad.extend([
+        before.to_string(),
+        "[toolchain]\ncomponents = [\"rustfmt\", \"clippy\"]\n".to_string(),
+        "channel = \"1.100.0\"\n".to_string(),
+        "[toolchain\n".to_string(),
+        "[toolchain]\nchannel = \"1.100.0\"\n".to_string(),
+    ]);
+    for missing in REQUIRED_TOOLCHAIN_COMPONENTS {
+        bad.push(good.replace(&format!("\"{missing}\""), "\"rust-src\""));
+    }
+    for text in &bad {
+        assert_pin_refused(&check_with_toolchain(Some(text), None), "rust-toolchain.toml");
+        assert_pin_refused(
+            &check_with_toolchain(Some(&good), Some(text)),
+            "ingest/rust-toolchain.toml",
+        );
+    }
+    assert_pin_refused(&check_with_toolchain(None, None), "rust-toolchain.toml");
+}
+
+proptest! {
+    #[test]
+    fn only_full_releases_are_exact_pins(
+        parts in prop::collection::vec("[0-9]{1,3}|[a-z]{0,2}", 1..=4),
+        suffix in prop_oneof![4 => Just(""), 1 => Just("-beta"), 1 => Just("."), 1 => Just(" ")],
+    ) {
+        let channel = format!("{}{suffix}", parts.join("."));
+        // Independent oracle: three numbers that print back to the same text.
+        let numbers: Vec<u32> = channel.split('.').filter_map(|part| part.parse().ok()).collect();
+        let exact = numbers.len() == 3
+            && format!("{}.{}.{}", numbers[0], numbers[1], numbers[2]) == channel;
+        prop_assert_eq!(check_exact_toolchain_pin(&toolchain_text(&channel)).is_ok(), exact);
     }
 }

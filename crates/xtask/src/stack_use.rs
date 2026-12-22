@@ -45,6 +45,21 @@ pub const ED25519_DALEK_BSD3_LICENSE_BLAKE3: &str =
 pub const TOML_MIT_LICENSE_BLAKE3: &str =
     "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2";
 
+/// Verified BLAKE3-256 digest of `zip =2.6.1`'s `LICENSE` (MIT, no rider; BD-019.03, ingest only).
+pub const ZIP_MIT_LICENSE_BLAKE3: &str =
+    "57847694d40b096ce03087f5cf0b3a485d3625658cbdbe8b5a6110cd6cce0681";
+
+/// Verified BLAKE3-256 digest of `roxmltree =0.20.0`'s `LICENSE-MIT` (MIT OR Apache-2.0, no rider; BD-019.03, ingest only).
+pub const ROXMLTREE_MIT_LICENSE_BLAKE3: &str =
+    "cc7e7a3a2909bcb4c255d45cd222657802bc9b0abff1bbd89ef62fa80caf35d3";
+
+/// Verified BLAKE3-256 digest of `serde_json =1.0.154`'s `LICENSE-MIT` (MIT OR Apache-2.0, no rider; BD-019.03, ingest only).
+pub const SERDE_JSON_MIT_LICENSE_BLAKE3: &str =
+    "e236a4d5f14aab8594aa14bb1c7e535f9531925b1fc21d4ab21d322da13cd108";
+
+/// Components that every pinned toolchain file installs, so clippy and rustfmt match rustc.
+pub const REQUIRED_TOOLCHAIN_COMPONENTS: [&str; 2] = ["rustfmt", "clippy"];
+
 /// Recorded M0 fallback nightly toolchain channel (§35.7, ADR-SUB-03, AGENTS.md Pins).
 pub const FALLBACK_NIGHTLY_CHANNEL: &str = "nightly-2026-08-31";
 
@@ -356,6 +371,7 @@ pub enum StackViolationKind {
     BannedStackEdge,
     FeatureUnionDigestDrift,
     InvalidRunnerIdentity,
+    FloatingToolchainPin,
     GithubWorkflowsPathDetected,
     MissingRequiredM0Row,
     CandidateBuildFailed,
@@ -1557,6 +1573,91 @@ pub fn validate_resolved_graph(
     }
 }
 
+/// Require one exact stable release and both lint components in a `rust-toolchain.toml` text.
+///
+/// `stable`, `beta` and `1.98` mean whatever a worker installed last. The same commit then passes
+/// or fails by worker, and a receipt cannot say which compiler it covers. Returns the version.
+pub fn check_exact_toolchain_pin(text: &str) -> Result<String, String> {
+    let parsed: toml::Value = toml::from_str(text).map_err(|e| format!("invalid TOML: {e}"))?;
+    let toolchain = parsed
+        .get("toolchain")
+        .ok_or("missing `[toolchain]` table")?;
+    let channel = toolchain
+        .get("channel")
+        .and_then(toml::Value::as_str)
+        .ok_or("missing `toolchain.channel` string")?;
+    if !is_exact_release(channel) {
+        return Err(format!(
+            "channel `{channel}` is not one exact `major.minor.patch` release"
+        ));
+    }
+    check_toolchain_components(toolchain)?;
+    Ok(channel.to_owned())
+}
+
+fn is_exact_release(channel: &str) -> bool {
+    let parts: Vec<&str> = channel.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|b| b.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+        })
+}
+
+fn check_toolchain_components(toolchain: &toml::Value) -> Result<(), String> {
+    let listed: Vec<&str> = toolchain
+        .get("components")
+        .and_then(toml::Value::as_array)
+        .map(|items| items.iter().filter_map(toml::Value::as_str).collect())
+        .unwrap_or_default();
+    for required in REQUIRED_TOOLCHAIN_COMPONENTS {
+        if !listed.contains(&required) {
+            return Err(format!("missing toolchain component `{required}`"));
+        }
+    }
+    Ok(())
+}
+
+/// Check the pin files of the two stable closures. The ingest file is required once its closure
+/// exists. The recorded nightly on `main` stays legal only under `--allow-fallback-nightly`.
+fn check_toolchain_pin_files(options: &StackCheckOptions, violations: &mut Vec<StackViolation>) {
+    let mut files = vec!["rust-toolchain.toml"];
+    if options.root.join("ingest/Cargo.toml").exists() {
+        files.push("ingest/rust-toolchain.toml");
+    }
+    for file in files {
+        let result = fs::read_to_string(options.root.join(file))
+            .map_err(|e| format!("cannot read: {e}"))
+            .and_then(|text| match check_exact_toolchain_pin(&text) {
+                Err(_)
+                    if options.allow_fallback_nightly
+                        && file == "rust-toolchain.toml"
+                        && declares_fallback_nightly(&text) =>
+                {
+                    Ok(FALLBACK_NIGHTLY_CHANNEL.to_owned())
+                }
+                other => other,
+            });
+        if let Err(detail) = result {
+            violations.push(StackViolation::new(
+                StackViolationKind::FloatingToolchainPin,
+                format!("`{file}`: {detail} (ADR-SUB-03, BD-001.03)"),
+            ));
+        }
+    }
+}
+
+fn declares_fallback_nightly(text: &str) -> bool {
+    toml::from_str::<toml::Value>(text).is_ok_and(|parsed| {
+        parsed
+            .get("toolchain")
+            .and_then(|t| t.get("channel"))
+            .and_then(toml::Value::as_str)
+            == Some(FALLBACK_NIGHTLY_CHANNEL)
+    })
+}
+
 /// Run the full `xtask check-stack-use` verification (G-SUB-1, FQUARRY-REF-530 exit 8).
 pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
     let mut violations = Vec::new();
@@ -1615,6 +1716,7 @@ pub fn run_stack_use_check(options: &StackCheckOptions) -> StackCheckReport {
             sv.detail,
         ));
     }
+    check_toolchain_pin_files(options, &mut violations);
 
     let validated_runner = validated_runner_kind.map(|kind| RunnerReceipt {
         kind,

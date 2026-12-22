@@ -568,7 +568,8 @@ fn test_closure_resolution_uses_resolved_license_bytes_over_spdx_e261_e579() {
     // `cross_check_stack_lock` planted negatives:
     // (1) Deleting `franken-kernel` (shares commit d6364ac4... with `asupersync`) MUST fail!
     // (2) Deleting `frankensim_data` (shares commit 1db0c116... with `frankensim_lift`) MUST fail!
-    // (3) Modifying `licence_digest` by 1 byte in `franken-stack.lock` MUST fail!
+    // (3) Modifying `licence_digest` by 1 digit in any row of `franken-stack.lock` MUST fail, the
+    //     permissively licensed rows included!
     let raw_lock = fs::read_to_string(&lock_path).expect("read franken-stack.lock");
     let lock = parse_and_validate_stack_lock(&raw_lock).expect("valid franken-stack.lock");
     cross_check_stack_lock(&reg, &lock).expect("unmodified lock cross-checks cleanly");
@@ -586,27 +587,24 @@ fn test_closure_resolution_uses_resolved_license_bytes_over_spdx_e261_e579() {
         );
     }
 
-    let mut mutated_lock = lock;
-    let first_digest = mutated_lock.records[0].licence_digest.to_hex();
-    let flipped = format!(
-        "{}{}",
-        if first_digest.starts_with('0') {
-            '1'
-        } else {
-            '0'
-        },
-        &first_digest[1..]
-    );
-    mutated_lock.records[0].licence_digest =
-        xtask::canonical::Digest::parse_hex(&flipped).expect("mutated hex digest");
-    let err_lock_digest = cross_check_stack_lock(&reg, &mutated_lock)
-        .expect_err("1-byte modified licence_digest in franken-stack.lock must fail closed");
-    assert_eq!(err_lock_digest.code, FQUARRY_REF_269);
-    assert_eq!(err_lock_digest.exit_code, FQUARRY_REF_269_EXIT);
-    assert_eq!(
-        err_lock_digest.reason,
-        RiderRefusalReason::DependencyManifestMismatch
-    );
+    for index in 0..lock.records.len() {
+        let mut mutated_lock = lock.clone();
+        let record = &mut mutated_lock.records[index];
+        let digest = record.licence_digest.to_hex();
+        let first = if digest.starts_with('0') { '1' } else { '0' };
+        record.licence_digest =
+            xtask::canonical::Digest::parse_hex(&format!("{first}{}", &digest[1..]))
+                .expect("mutated hex digest");
+        let locator = record.pin.locator.0.clone();
+        let err_lock_digest = cross_check_stack_lock(&reg, &mutated_lock)
+            .expect_err("a changed licence_digest must fail closed in every row");
+        assert_eq!(err_lock_digest.code, FQUARRY_REF_269, "{locator}");
+        assert_eq!(err_lock_digest.exit_code, FQUARRY_REF_269_EXIT);
+        assert_eq!(
+            err_lock_digest.reason,
+            RiderRefusalReason::DependencyManifestMismatch
+        );
+    }
 }
 
 #[test]

@@ -120,7 +120,7 @@ fn current_repo_tree_passes_in_bootstrap_mode_and_emits_clean_build_manifest() {
     assert_eq!(evidence.passed, 1);
     assert_eq!(evidence.attempted, 1);
     assert_eq!(evidence.required, 1);
-    assert_eq!(evidence.build_manifest.toolchain.channel, "stable");
+    assert_eq!(evidence.build_manifest.toolchain.channel, "1.100.0");
     assert_eq!(evidence.build_manifest.runner.kind, RunnerKind::RchWorker);
     assert_eq!(evidence.build_manifest.runner.clean_input_manifest, None);
 
@@ -719,7 +719,7 @@ fn clean_build_manifest_captures_all_input_classes_and_build_scripts_proc_macros
             .any(|p| p.path == "crates/fquarry-verify/src/lib.rs")
     );
     assert!(!manifest.allowlisted_env.is_empty());
-    assert_eq!(manifest.toolchain.channel, "stable");
+    assert_eq!(manifest.toolchain.channel, "1.100.0");
     assert_eq!(manifest.runner.clean_input_manifest, None);
 }
 

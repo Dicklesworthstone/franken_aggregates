@@ -1,11 +1,21 @@
 //! BD-048 golden, unit and property tests for `registries/forecast_lanes.toml`
 //! and the Day-1 standalone forecast manifest writer (`xtask::forecast_day1`).
 
+mod mined_chain;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use fquarry_wire::commitment_log::{
+    CommitmentKind, CommitmentManifest, TIME_EVIDENCE_SCHEMA, TimeEvidence, commitment_entry,
+};
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::{
+    ANCHOR_POLICY, AnchorPolicy, AnchorStep, TIME_ANCHOR_SCHEMA, TimeAnchorProof,
+};
+use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
 use proptest::prelude::*;
 use tempfile::TempDir;
 use xtask::forecast_day1::{
@@ -20,9 +30,9 @@ use xtask::forecast_day1::{
     TapeTrustStatus, TimeProofSource, WitnessSignature, WitnessTrustConfig, audit_roster_coverage,
     canonicalize_strict_json_bytes, decode_commitment_strict, decode_roster_strict,
     encode_jcs_and_digest, evaluate_chronology, load_witness_trust_config,
-    parse_ed25519_verification_key, parse_strict_json, run_cli, seal_day1_tape,
-    validate_forecast_lanes_toml, validate_safe_opportunity_id, verify_day1_tape,
-    verify_intake_witness, witness_signing_preimage, write_commitment_artifacts,
+    parse_ed25519_verification_key, parse_strict_json, run_cli, seal_day1_tape, seal_day1_tape_under,
+    validate_forecast_lanes_toml, validate_safe_opportunity_id, verify_day1_tape, verify_day1_tape_under,
+    witness_signing_preimage, write_commitment_artifacts,
 };
 
 /// Golden BLAKE3-256 digest and byte length of `registries/forecast_lanes.toml`
@@ -891,6 +901,71 @@ fn test_live_witness_config_for_seed(seed: [u8; 32]) -> (SigningKey, WitnessTrus
     (signing_key, cfg)
 }
 
+/// Time evidence for one commitment: a manifest signed by `signing_key`, under a chain mined here whose
+/// median later block time is `upper_bound_ns`.
+fn mined_time_evidence(
+    signing_key: &SigningKey,
+    commitment_digest: Digest,
+    upper_bound_ns: i128,
+) -> TimeEvidence {
+    let salt = HexBytes([0x42; 32]);
+    let entry = commitment_entry(
+        CommitmentKind::Forecast,
+        &salt,
+        &HexBytes(*commitment_digest.as_bytes()),
+    );
+    let manifest = CommitmentManifest::after(None, vec![entry]).unwrap();
+    let subject = manifest.subject().unwrap();
+    let median = u32::try_from(upper_bound_ns / 1_000_000_000).unwrap();
+    let signature = signing_key.sign(&manifest.signing_preimage().unwrap());
+    TimeEvidence {
+        schema: TIME_EVIDENCE_SCHEMA.to_string(),
+        manifest,
+        manifest_signature: HexBytes(signature.to_bytes()),
+        salt,
+        proof: TimeAnchorProof {
+            schema: TIME_ANCHOR_SCHEMA.to_string(),
+            subject,
+            steps: vec![AnchorStep::Sha256],
+            headers: mine_on(sha256(&subject.0), median),
+        },
+    }
+}
+
+/// [`mined_time_evidence`] from the live test witness.
+fn live_time_evidence(commitment_digest: Digest, upper_bound_ns: i128) -> TimeEvidence {
+    let signing_key = SigningKey::from_bytes(&LIVE_WITNESS_SEED);
+    mined_time_evidence(&signing_key, commitment_digest, upper_bound_ns)
+}
+
+fn proof_digest(evidence: &TimeEvidence) -> Digest {
+    Digest::parse_hex(&evidence.proof.digest().unwrap().to_string()).unwrap()
+}
+
+/// The library check with honest time evidence for the bound that the record claims, so that a refusal
+/// comes from the record itself.
+fn verify_intake_witness(
+    witness: &IntakeWitnessRecord,
+    trust_config: &WitnessTrustConfig,
+    commitment: &ForecastCommitment,
+    commitment_digest: Digest,
+    row: &OpportunityRow,
+) -> Result<ChronologyVerdict, ForecastError> {
+    let bound = witness
+        .upper_time_bound_ns
+        .map_or(LIVE_UPPER_BOUND_NS, |t| t.0);
+    let evidence = live_time_evidence(commitment_digest, bound);
+    xtask::forecast_day1::verify_intake_witness(
+        witness,
+        Some(&evidence.to_bytes().unwrap()),
+        trust_config,
+        &TEST_ANCHOR_POLICY,
+        commitment,
+        commitment_digest,
+        row,
+    )
+}
+
 #[test]
 fn forged_self_authored_witness_refused_in_non_synthetic_mode() {
     // SWEEP finding 1 reproduction: with synthetic_fixture_only = false, a self-authored
@@ -1126,7 +1201,7 @@ fn unsigned_live_witness(
         purpose: COMMITMENT_SIGNING_PURPOSE.to_string(),
         time_proof_source: TimeProofSource::IndependentWitness,
         upper_time_bound_ns: Some(ObservationTime(upper_bound_ns)),
-        proof_digest: Digest::of_bytes(b"test-witness-time-proof-0001"),
+        proof_digest: proof_digest(&live_time_evidence(commitment_digest, upper_bound_ns)),
         signature: None,
     }
 }
@@ -1203,6 +1278,18 @@ fn assert_refused_308(result: Result<ChronologyVerdict, ForecastError>, what: &s
         "{what}: {err}"
     );
     assert_eq!(err.exit_code, 8, "{what}");
+}
+
+/// A refusal by the signature check itself. Time evidence would also refuse these records, so the test
+/// has to see which check spoke.
+fn assert_signature_refused(result: Result<ChronologyVerdict, ForecastError>, what: &str) {
+    if let Err(err) = &result {
+        assert!(
+            err.message.contains("verify_strict failed"),
+            "{what}: {err}"
+        );
+    }
+    assert_refused_308(result, what);
 }
 
 fn write_declined_disposition(tape_dir: &Path, opportunity: &str) {
@@ -1337,8 +1424,22 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
         &commitment,
         &witness,
     );
+    // Without the evidence file the tape is refused, although the signature is genuine.
+    let err =
+        seal_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
+            .unwrap_err();
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+    assert!(err.message.contains("no time evidence"), "{err}");
+    fs::write(
+        tape_dir.join(format!("witnesses/{}.time.json", commitment.opportunity)),
+        live_time_evidence(comm_digest, LIVE_UPPER_BOUND_NS)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
     let (header, _, seal_digest) =
-        seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap();
+        seal_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
+            .unwrap();
     assert!(!header.synthetic);
     assert_eq!(
         header.trust_status,
@@ -1350,11 +1451,20 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
     assert_eq!(header.open_rows, 0);
 
     let (verified, verified_digest) =
-        verify_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap();
+        verify_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
+            .unwrap();
     assert_eq!(verified, header);
     assert_eq!(verified_digest, seal_digest);
 
-    // The CLI verify-tape path accepts the same tape under the same live trust root file.
+    // The live policy refuses the same tape, because its chain cost nothing. The CLI has no other
+    // policy, so it refuses too; `bd_048_01_time_witness.rs` covers its acceptance of a real proof.
+    for refused in [
+        seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err(),
+        verify_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err(),
+    ] {
+        assert_eq!(refused.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
+        assert!(refused.message.contains("easier than the policy"), "{refused}");
+    }
     let cfg_path = dir.path().join("live_witness_cfg.json");
     fs::write(&cfg_path, encode_jcs_and_digest(&cfg).unwrap().0).unwrap();
     let verify_args = [
@@ -1366,7 +1476,7 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
         "--witness-config".to_string(),
         cfg_path.display().to_string(),
     ];
-    assert_eq!(run_cli(&verify_args), 0);
+    assert_eq!(run_cli(&verify_args), 8);
 
     // Any hand edit of trust_status, including a downgrade, disagrees with the recomputed
     // status and is refused by both the library and the CLI (FQUARRY-REF-222, exit 8).
@@ -1381,6 +1491,86 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
     assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
     assert_eq!(err.exit_code, 8);
     assert_eq!(run_cli(&verify_args), 8);
+}
+
+#[test]
+fn genuine_signature_without_matching_time_evidence_refused() {
+    // The key holder signs every record here, so each refusal comes from the time evidence alone.
+    let (roster, _, commitment, comm_digest) = live_commitment_fixture();
+    let (sk, cfg) = test_live_witness_config_for_seed(LIVE_WITNESS_SEED);
+    let honest = live_time_evidence(comm_digest, LIVE_UPPER_BOUND_NS);
+    let record = unsigned_live_witness(&cfg, comm_digest, LIVE_UPPER_BOUND_NS);
+    let check = |record: &IntakeWitnessRecord, evidence: Option<&[u8]>, policy: &AnchorPolicy| {
+        xtask::forecast_day1::verify_intake_witness(
+            &sign_witness(&sk, record),
+            evidence,
+            &cfg,
+            policy,
+            &commitment,
+            comm_digest,
+            &roster.rows[0],
+        )
+    };
+    let refuse = |record: &IntakeWitnessRecord, evidence: Option<&[u8]>, reason: &str| {
+        let result = check(record, evidence, &TEST_ANCHOR_POLICY);
+        let message = result.as_ref().map_or_else(ToString::to_string, |v| format!("{v:?}"));
+        assert!(message.contains(reason), "expected `{reason}`, got `{message}`");
+        assert_refused_308(result, reason);
+    };
+    let bytes = honest.to_bytes().unwrap();
+    assert!(
+        check(&record, Some(&bytes), &TEST_ANCHOR_POLICY)
+            .unwrap()
+            .is_eligible()
+    );
+
+    refuse(&record, None, "no time evidence");
+    refuse(&record, Some(b"{}"), "time evidence refused");
+
+    // A bound one second earlier than the proof gives, signed with the genuine key.
+    let mut earlier = record.clone();
+    earlier.upper_time_bound_ns = Some(ObservationTime(LIVE_UPPER_BOUND_NS - 1_000_000_000));
+    refuse(&earlier, Some(&bytes), "differs from the recomputed");
+    let mut unbounded = record.clone();
+    unbounded.upper_time_bound_ns = None;
+    refuse(&unbounded, Some(&bytes), "differs from the recomputed");
+
+    // A manifest for another commitment, with its own valid proof.
+    let other = live_time_evidence(Digest::of_bytes(b"another forecast"), LIVE_UPPER_BOUND_NS);
+    let mut names_other = record.clone();
+    names_other.proof_digest = proof_digest(&other);
+    refuse(
+        &names_other,
+        Some(&other.to_bytes().unwrap()),
+        "does not hold this commitment",
+    );
+    refuse(&record, Some(&other.to_bytes().unwrap()), "another proof");
+
+    // The right manifest under the proof of another one.
+    let mut mixed = honest.clone();
+    mixed.proof = other.proof;
+    refuse(
+        &names_other,
+        Some(&mixed.to_bytes().unwrap()),
+        "not for manifest 1",
+    );
+
+    // The same manifest signed by a key that is not the trust root's.
+    let stranger = mined_time_evidence(
+        &SigningKey::from_bytes(&OTHER_WITNESS_SEED),
+        comm_digest,
+        LIVE_UPPER_BOUND_NS,
+    );
+    refuse(
+        &record,
+        Some(&stranger.to_bytes().unwrap()),
+        "manifest signature",
+    );
+
+    // The live policy does not accept the test chain.
+    let err = check(&record, Some(&bytes), &ANCHOR_POLICY).unwrap_err();
+    assert!(err.message.contains("easier than the policy"), "{err}");
+    assert_refused_308(Err(err), "cheap chain under the live policy");
 }
 
 #[test]
@@ -1406,7 +1596,7 @@ fn signed_witness_replayed_with_backdated_upper_bound_refused() {
     // Backdating the bound under the same signature is refused before chronology is judged.
     let mut backdated = late.clone();
     backdated.upper_time_bound_ns = Some(ObservationTime(LIVE_UPPER_BOUND_NS));
-    assert_refused_308(
+    assert_signature_refused(
         verify_intake_witness(&backdated, &cfg, &commitment, comm_digest, &roster.rows[0]),
         "backdated upper_time_bound_ns under a replayed signature",
     );
@@ -1473,7 +1663,7 @@ fn signed_witness_replayed_with_upgraded_time_source_or_swapped_proof_refused() 
     );
     let mut swapped = signed.clone();
     swapped.proof_digest = Digest::of_bytes(b"substituted-time-proof");
-    assert_refused_308(
+    assert_signature_refused(
         verify_intake_witness(&swapped, &cfg, &commitment, comm_digest, &roster.rows[0]),
         "proof_digest swapped under a replayed signature",
     );

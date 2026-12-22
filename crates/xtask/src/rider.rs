@@ -357,7 +357,7 @@ pub fn resolve_target_from_source_dir(
 /// Verified non-Franken-suite permissive third-party crates pinned in `franken-stack.lock`
 /// (`(locator, licence_blake3)`). Any record outside this table MUST carry the exact pinned
 /// suite rider `licence_digest` and match an entry in `registries/rider_dispositions.toml`.
-const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 4] = [
+const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 7] = [
     (
         "registry+https://github.com/rust-lang/crates.io-index#blake3",
         "b7a6a1ef44aa3647db780392b4fa023c613fd9fa482678bb7a729e5fe385ca00",
@@ -373,6 +373,20 @@ const VERIFIED_PERMISSIVE_STACK_LOCK_RECORDS: [(&str, &str); 4] = [
     (
         "registry+https://github.com/rust-lang/crates.io-index#toml",
         "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2",
+    ),
+    // The three ingest parsers below: MIT text read at the source commit named in the lock on
+    // 2026-12-22 and hashed there (1,217, 1,083 and 1,023 bytes).
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#zip",
+        "57847694d40b096ce03087f5cf0b3a485d3625658cbdbe8b5a6110cd6cce0681",
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#roxmltree",
+        "cc7e7a3a2909bcb4c255d45cd222657802bc9b0abff1bbd89ef62fa80caf35d3",
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#serde_json",
+        "e236a4d5f14aab8594aa14bb1c7e535f9531925b1fc21d4ab21d322da13cd108",
     ),
 ];
 

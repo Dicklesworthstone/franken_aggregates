@@ -17,7 +17,8 @@ use xtask::stack_use::{
     BANNED_ASUPERSYNC_FEATURES, BLAKE3_CC0_LICENSE_BLAKE3, CandidateBuildStatus, CommitId,
     ConsumerId, DispositionRef, ED25519_DALEK_BSD3_LICENSE_BLAKE3, EvidenceStatus,
     FullCommitOrVersion, Posture, REFUSAL_STACK_USE_FAILED, RepoOrRegistryLocator,
-    ResolvedGraphInput, ResolvedGraphNode, RowClass, SHA2_MIT_LICENSE_BLAKE3,
+    ROXMLTREE_MIT_LICENSE_BLAKE3, ResolvedGraphInput, ResolvedGraphNode, RowClass,
+    SERDE_JSON_MIT_LICENSE_BLAKE3, SHA2_MIT_LICENSE_BLAKE3, ZIP_MIT_LICENSE_BLAKE3,
     STACK_LOCK_SCHEMA_VERSION, STACK_NEGATIVE_CONTROL_IDS, SUITE_LICENSE_BLAKE3, SourcePin,
     StackAdmissionState, StackCheckOptions, StackLockFile, StackUseRecord, StackViolationKind,
     TOML_MIT_LICENSE_BLAKE3, UseScopeRef, build_candidate_receipt, evaluate_candidate_receipt,
@@ -66,6 +67,18 @@ const EXPECTED_REGISTRY_LICENSE_DIGESTS: &[(&str, &str)] = &[
     (
         "registry+https://github.com/rust-lang/crates.io-index#toml",
         TOML_MIT_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#zip",
+        ZIP_MIT_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#roxmltree",
+        ROXMLTREE_MIT_LICENSE_BLAKE3,
+    ),
+    (
+        "registry+https://github.com/rust-lang/crates.io-index#serde_json",
+        SERDE_JSON_MIT_LICENSE_BLAKE3,
     ),
 ];
 
@@ -1202,7 +1215,7 @@ fn stage_minimal_offline_workspace(
     let tmp = isolated_tempdir_outside_repo();
     fs::write(
         tmp.path().join("rust-toolchain.toml"),
-        "[toolchain]\nchannel = \"stable\"\n",
+        "[toolchain]\nchannel = \"1.100.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
     )
     .expect("write rust-toolchain.toml");
     fs::write(
@@ -1633,7 +1646,7 @@ fn empty_or_whitespace_admission_witness_is_refused_and_never_sets_admitted_with
     let tmp = isolated_tempdir_outside_repo();
     fs::write(
         tmp.path().join("rust-toolchain.toml"),
-        "[toolchain]\nchannel = \"stable\"\n",
+        "[toolchain]\nchannel = \"1.100.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
     )
     .expect("write rust-toolchain.toml");
 

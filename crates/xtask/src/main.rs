@@ -92,6 +92,7 @@ fn run() -> i32 {
         "registry-check" => xtask::gen_refusals::run_registry_check_cli(&args[1..]),
         "slices" => run_slices_cmd(&args[1..]),
         "sign-collection-receipt" => xtask::sign_collection::run_cli(&args[1..]),
+        "time-witness" => xtask::time_witness::run_cli(&args[1..]),
         other => {
             emit_refusal(
                 REFUSAL_CLI_USAGE,
