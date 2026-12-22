@@ -62,6 +62,7 @@ const blast: Chapter = {
         ],
         text: "The limit is the federal scaled-distance formula for surface coal mines, 30 CFR 816.67. The holes fire at 0, 10, 35, 45, 70, 80, 105 and 115 ms.",
       },
+      motion: "The bench is cut into hundreds of pieces that fit together. An eighth of the energy in each hole goes into throwing the rock around it, and FrankenSim’s rigid-body solver follows every piece until it lies still.",
     }),
   }),
 };
@@ -134,7 +135,8 @@ const plant: Chapter = {
         hint: "Widen the screen and watch the crusher start to pay.",
         from: ["fquarry-verify"],
         live: true,
-        body: `<div class="pipe-view"><canvas role="img" aria-label="Rock flowing through a crusher and then a screen. Each machine is as tall as its capacity, and the part that can’t be used is hatched."></canvas></div>
+        body: `<div class="plant-view"><div class="scene" data-scene><canvas role="img" aria-label="A crushing line at work: a feeder drops rock into a jaw crusher, a belt carries it to a three-deck screen, and four belts take the products away. Drag to turn it."></canvas><div class="pin" data-pin="crusher">Crusher <span>230 t/h idle</span></div><div class="pin" data-pin="screen">Screen <span>running full</span></div><div class="glass br"><small>Weighed on the belts</small><b data-weighed>520 tons/h</b><span>shown 4 times slower</span></div></div>
+${seg("look", "Where to look", [["line", "Whole line"], ["jaw", "Crusher"], ["screen", "Screen"], ["gears", "Gears"], ["belts", "Belts"]], "line")}</div>
 <div class="panel"><div class="controls">${range("crusher", "Crusher", 600, 900, 10, O.bottleneck.new, `${O.bottleneck.new} tons/h`)}${range("screen", "Screen", 520, 900, 10, O.bottleneck.screen, `${O.bottleneck.screen} tons/h`)}</div>
 <div class="reads">${read("naive", "The crusher alone promises", `+${grouped(neck.naive)}`, "tons a year, over 1,800 hours")}${read("gain", "The line delivers", `+${grouped(neck.gain)}`, `tons a year, or ${neck.gain_tph} an hour`, "good")}</div></div>`,
         caption: "In the project’s worked case, a $2.0 million crusher and a $0.4 million screening change both take this line to 520 tons an hour.",
@@ -142,6 +144,7 @@ const plant: Chapter = {
           rules: [["Added tons", "(min(crusher, screen) − 500) × 1,800 hours"], ["Promised tons", "(new crusher − 600) × 1,800 hours"]],
           text: "The old crusher ran at 600 tons an hour, already faster than the line. The plant model carries this limit into every season it plans.",
         },
+        motion: "Every stone in the picture has its own shape and weight. FrankenSim drives the crusher through its eccentric and toggle, shakes the screen with two geared shafts, and moves every stone. A stone splits when the jaws squeeze it past what granite of its size can bear, and drops through a screen deck only where it fits.",
       }),
     }) +
     section({
@@ -207,7 +210,7 @@ const yard: Chapter = {
         from: ["fquarry-verify"],
         live: true,
         className: "duo-fig",
-        body: `<div class="scene short" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl"><small>Drone survey</small><b data-shell>±${grouped(O.pile.pile_sd)} tons</b><span>shell drawn 8 times too thick</span></div></div>
+        body: `<div class="scene short" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl"><small>Drone survey</small><b data-shell>±${grouped(O.pile.pile_sd)} tons</b><span>shell drawn 8 times too thick</span></div><div class="lens" data-lens><span data-flight>Survey drone</span></div></div>
 <div class="bell-view"><svg role="img" aria-label="The spread of gaps that measurement error alone would produce, with this month’s gap marked on it."></svg></div>
 <div class="panel row"><div class="controls three">${range("gap", "Tons missing", 0, 20000, 250, O.pile.gap, `${grouped(O.pile.gap)} tons`)}${range("survey", "Pile survey error", 500, 5000, 100, O.pile.pile_sd, `±${grouped(O.pile.pile_sd)} tons`)}${range("moisture", "Moisture test error", 0, 1, 0.05, 0.2, "±0.2 points")}</div>
 <div class="reads">${read("detect", "Smallest gap you’d catch", `${grouped(count.detectable)} tons`, "four times out of five")}${read("ship", "Error in tons shipped", `±${grouped(Math.round(Number(count.ship_sd)))} tons`, "scale and moisture together")}</div>${verdict("maybe", "Can’t tell", `Measurement error alone produces a gap this big ${pct(count.p)} of the time.`)}</div>`,
@@ -220,6 +223,7 @@ const yard: Chapter = {
           ],
           text: "Tickets are weighed wet, so the moisture test’s error enters the tons shipped. The truck scale here is good to 0.1%.",
         },
+        motion: "The survey drone flies on the thrust of its four rotors. FrankenSim works out how it leans, drifts in the wind and turns onto each new line.",
       }),
     }) +
     section({

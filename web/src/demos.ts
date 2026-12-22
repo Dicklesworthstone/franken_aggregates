@@ -49,7 +49,7 @@ const truckDemo: Demo = {
   value: reads.load[0]!,
   note: "is all a 51-foot semi may load",
   body: `<div class="demo-scene" data-scene><canvas aria-hidden="true"></canvas></div>
-<div class="wrap demo-over">${head(T, chips([["23 CFR 658.17", rule], ["The truck model", `${repo}/blob/main/crates/fquarry-verify/src/known_answers/haul.rs`]], 1))}
+<div class="wrap demo-over">${head(T, chips([["23 CFR 658.17", rule], ["The truck model", `${repo}/blob/main/crates/fquarry-verify/src/known_answers/haul.rs`], ["Springs by FrankenSim", "https://github.com/Dicklesworthstone/frankensim"]], 1))}
 <div class="demo-side">${read("load", "Legal load", reads.load[0]!, reads.load[1]!, "good")}${read("trips", "Loads needed", reads.trips[0]!, reads.trips[1]!)}</div></div>
 <div class="wrap"><div class="console three"><div><p class="micro">The truck</p>${seg("rig", "Truck", Object.entries(RIGS).map(([k, r]) => [k, r.name] as [string, string]), "semi")}<div class="controls">${range("gap", "Gap to the rear axles", semi.range[0], semi.range[1], 1, semi.gaps[semi.slide], `${semi.gaps[semi.slide]} ft`)}${range("water", "Water in the stone", 0, 10, 0.5, 4, "4%")}</div></div>
 <div><p class="micro">Axle groups nearest their limit, in pounds</p><ul class="groups" data-groups>${groupBars(truck)}</ul></div>

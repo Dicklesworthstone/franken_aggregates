@@ -65,7 +65,7 @@ export default function (root: HTMLElement) {
   send();
   void stage(view, async () => {
     const { bridge: build } = await import("./_truck3d");
-    bridge = build(view, $<HTMLCanvasElement>(view, "canvas"), (feet) => {
+    bridge = await build(view, $<HTMLCanvasElement>(view, "canvas"), (feet) => {
       const [lo, hi] = rig().range;
       const to = clamp(Math.round(gap.value + feet), lo, hi);
       if (to === gap.value) return;

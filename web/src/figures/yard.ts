@@ -58,7 +58,7 @@ export default async function (root: HTMLElement) {
   if (saving) return void root.classList.add("flat");
   try {
     const { yard } = await import("./_yard3d");
-    scene = yard(
+    scene = await yard(
       root,
       $<HTMLCanvasElement>(root, "canvas"),
       (i, x, y, stem) => {

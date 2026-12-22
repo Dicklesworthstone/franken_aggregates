@@ -97,17 +97,19 @@ export interface Figure {
   caption?: string;
   /** How the numbers are worked out: rules, one to a line, then a sentence or two. */
   how?: { rules?: [name: string, rule: string][]; text: string };
+  /** What moves the scene, where the motion program works it out. */
+  motion?: string;
   className?: string;
   /** A picture only: no script draws it. */
   still?: boolean;
 }
 export const figure = (o: Figure) => `<figure class="fig ${o.className ?? ""}" id="fig-${o.name}"${o.still ? "" : ` data-fig="${o.name}"`} aria-labelledby="fig-${o.name}-h">
-<header class="fig-head"><div><h4 id="fig-${o.name}-h" data-finding>${title(o.finding)}</h4>${o.hint ? `<p class="hint">${escape(o.hint)}</p>` : ""}</div><p class="tags">${o.from.map((f) => `<span class="src"><i></i>${escape(f)}</span>`).join("")}<span class="badge${o.live ? " on" : ""}">${o.live ? "Rust in your browser" : escape(o.badge ?? "Drawn at build")}</span></p></header>
+<header class="fig-head"><div><h4 id="fig-${o.name}-h" data-finding>${title(o.finding)}</h4>${o.hint ? `<p class="hint">${escape(o.hint)}</p>` : ""}</div><p class="tags">${[...o.from, ...(o.motion ? ["FrankenSim"] : [])].map((f) => `<span class="src"><i></i>${escape(f)}</span>`).join("")}<span class="badge${o.live ? " on" : ""}">${o.live ? "Rust in your browser" : escape(o.badge ?? "Drawn at build")}</span></p></header>
 <div class="fig-body">${o.body}</div>${
   o.caption || o.how
     ? `<figcaption>${o.caption ? `<p>${copy(o.caption)}</p>` : ""}${
         o.how
-          ? `<details class="how"><summary>How it’s worked out</summary><div>${o.how.rules ? `<dl>${o.how.rules.map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join("")}</dl>` : ""}<p>${copy(o.how.text)}</p></div></details>`
+          ? `<details class="how"><summary>How it’s worked out</summary><div>${o.how.rules ? `<dl>${o.how.rules.map(([k, v]) => `<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join("")}</dl>` : ""}<p>${copy(o.how.text)}</p>${o.motion ? `<p>${copy(o.motion)}</p>` : ""}</div></details>`
           : ""
       }</figcaption>`
     : ""

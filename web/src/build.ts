@@ -49,12 +49,24 @@ async function bundle(entry: string, options: Partial<Parameters<typeof Bun.buil
   return main;
 }
 const worker = await bundle("src/client/engine-worker.ts", {});
+// What moves the pictures. `--still` builds without it, and then nothing in them moves.
+const still = process.argv.includes("--still");
+let [motionWasm, motionWorker, plantState] = ["", "", ""];
+if (!still) {
+  const motion = readFileSync(join(root, "engine/dist/motion_bg.wasm"));
+  motionWasm = `/wasm/motion.${hash(motion)}.wasm`;
+  emit(motionWasm, motion);
+  motionWorker = await bundle("src/client/motion-worker.ts", {});
+  const settled = readFileSync(join(root, "engine/dist/plant.bin"));
+  plantState = `/data/plant.${hash(settled)}.bin`;
+  emit(plantState, settled);
+}
 // Each module in src/figures/ draws the figure of the same name; lib.ts and _*.ts are shared.
 const figureDir = join(root, "src/figures");
 const names = readdirSync(figureDir).filter((f) => f.endsWith(".ts") && !f.startsWith("_") && f !== "lib.ts");
 const client = await bundle("src/client/home.ts", {
   splitting: true,
-  define: { ENGINE_WASM: JSON.stringify(wasm), BENCH_WASM: JSON.stringify(benchWasm), ENGINE_WORKER: JSON.stringify(worker) },
+  define: { ENGINE_WASM: JSON.stringify(wasm), BENCH_WASM: JSON.stringify(benchWasm), ENGINE_WORKER: JSON.stringify(worker), MOTION_WASM: JSON.stringify(motionWasm), MOTION_WORKER: JSON.stringify(motionWorker), PLANT_STATE: JSON.stringify(plantState) },
   plugins: [
     {
       name: "figures",

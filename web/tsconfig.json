@@ -13,5 +13,5 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "engine/build.ts"]
+  "include": ["src", "engine/build.ts", "engine/motion/build.ts"]
 }

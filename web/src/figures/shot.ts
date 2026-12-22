@@ -8,8 +8,11 @@ import { $, clamp, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range
 const TIMES = OPEN.shot.times;
 const SPAN = [-11, 126] as const;
 const WINDOW = 8;
-/** One pass of the shot clock: these milliseconds, 80 times slower than they happen, and a pause. */
-const [FROM, UNTIL, SLOW, REST] = [-9, 124, 80, 1.6] as const;
+/**
+ * One pass of the shot clock: these milliseconds, 80 times slower than they happen; then the rock
+ * falls, two and a half times slower than it would; then a pause.
+ */
+const [FROM, UNTIL, SLOW, FALLS, FALL, REST] = [-9, 124, 80, 2900, 2.5, 2.2] as const;
 
 export default function (root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, ".shot-view canvas");
@@ -19,6 +22,8 @@ export default function (root: HTMLElement) {
   const limit = reader(root, "limit");
   const meter = $(root, "[data-meter]");
   const dial = $(root, "[data-clock] b");
+  const pace = $(root, "[data-clock] span");
+  const note = $(root, ".scene-note");
   const verdict = judge(root);
   let bench: Bench | undefined;
   let shot: Shot | undefined;
@@ -29,8 +34,10 @@ export default function (root: HTMLElement) {
   // Each pass, every hole fires a little early or late, by lot, inside its band.
   const lots = rng(17);
   let luck = TIMES.map(() => lots() * 2 - 1);
-  let clock = 0;
-  const lasts = ((UNTIL - FROM) / 1000) * SLOW;
+  let clock: number = FROM;
+  let still = 0;
+  let round = 0;
+  let fired = TIMES.map((t, i) => t + luck[i]! * now.scatter);
 
   const ask = latest("shot", (reply, q: { charge: number; distance: number; scatter: number }) => {
     if (!reply.ok) return failed(root, reply.error);
@@ -66,16 +73,23 @@ export default function (root: HTMLElement) {
     if (!w) return;
     const k = reduced ? 1 : 1 - Math.exp(-dt * 10);
     for (const key of ["scatter", "charge", "limit"] as const) now[key] = mix(now[key], goal[key], k);
-    clock += dt;
-    if (clock > lasts + REST) {
-      clock = 0;
+    // Once the last hole has fired, time runs up to the speed of the fall.
+    const rate = Math.min(1000 / FALL, 1000 / SLOW + Math.max(0, clock - UNTIL) * 3.2);
+    clock = Math.min(UNTIL + FALLS, clock + dt * rate);
+    if (clock >= UNTIL + FALLS && (still += dt) > REST) {
+      [clock, still] = [FROM, 0];
+      round++;
       luck = TIMES.map(() => lots() * 2 - 1);
     }
+    // What a slider changes takes hold with the next shot, as it would in the pit.
+    if (clock <= FROM + dt * rate || reduced) fired = TIMES.map((t, i) => t + luck[i]! * goal.scatter);
     // Held still for anyone who has asked for less motion.
-    const ms = reduced ? 46 : FROM + (clock * 1000) / SLOW;
-    const fired = TIMES.map((t, i) => t + luck[i]! * now.scatter);
-    bench?.at(ms, fired);
-    const said = `${fmt(clamp(ms, 0, UNTIL))} ms`;
+    const ms = reduced ? 46 : clock;
+    bench?.at(ms, fired, round);
+    const slow = ms > UNTIL + 60 ? `slowed ${FALL} times` : `slowed about ${SLOW} times`;
+    if (pace.textContent !== slow) pace.textContent = slow;
+    const said = ms > UNTIL + 60 ? `${(ms / 1000).toFixed(1)} s` : `${fmt(Math.max(0, ms))} ms`;
+    note.style.opacity = ms > UNTIL ? "0" : "";
     if (dial.textContent !== said) dial.textContent = said;
     paint(ms, fired);
   });
@@ -183,7 +197,7 @@ export default function (root: HTMLElement) {
   send();
   void stage(view, async () => {
     const { bench: build } = await import("./_bench3d");
-    bench = build(view, $<HTMLCanvasElement>(view, "canvas"));
+    bench = await build(view, $<HTMLCanvasElement>(view, "canvas"));
     bench.set(charge.value, distance.value, shot?.refusal != null);
     return bench;
   });

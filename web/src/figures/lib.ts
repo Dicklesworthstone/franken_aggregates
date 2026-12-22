@@ -211,6 +211,8 @@ export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promis
   }
   box.classList.add("flat");
 }
+/** Lets the page answer a tap or a scroll in the middle of a long piece of work. */
+export const breathe = () => new Promise<void>((go) => setTimeout(go));
 /** Shown when the engine cannot answer, in place of a stale number. */
 export function failed(root: HTMLElement, why = "") {
   root.dataset.failed = "";

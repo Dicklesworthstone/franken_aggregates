@@ -815,6 +815,7 @@ html:not(.js) .find {
   }
   .pin small {
     font-size: 0.72rem;
+    color: #ebe4d6;
   }
   .pin b {
     margin-top: 0.15rem;
@@ -1442,36 +1443,54 @@ html:not(.js) .find {
   scrollbar-width: thin;
 }
 .road-scene {
-  display: block;
+  position: relative;
   width: 100%;
   min-width: 62rem;
-  height: auto;
+  aspect-ratio: 4.2;
+  overflow: hidden;
 }
 @media (min-width: 700px) and (max-width: 1099px) {
   .road-scene {
     min-width: 0;
-  }
-  .road-scene text {
-    font-size: 15px;
+    aspect-ratio: 3.4;
   }
 }
-.road-scene text {
-  font: 500 11px/1 var(--mono);
-  letter-spacing: 0.1em;
+.road-scene :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+.road-scene canvas {
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+.road-scene.lit canvas {
+  opacity: 1;
+}
+.road-scene ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.road-scene li {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 0.75rem;
+  background: linear-gradient(0deg, rgb(10 10 8 / 0.82), transparent 24%);
+  font: 600 0.72rem/1 var(--mono);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  fill: var(--muted);
-}
-.road-scene .sign {
-  font: 700 12px/1 var(--sans);
-  letter-spacing: 0;
-  text-transform: none;
-  fill: #fff;
-}
-.road-scene [data-stage] {
-  transition: opacity 0.3s;
+  color: #fff;
+  transition: background-color 0.3s;
 }
 .questions:has([data-lights]:is(:hover, :focus-visible)) [data-stage] {
-  opacity: 0.22;
+  background-color: rgb(10 10 8 / 0.72);
 }
 .questions:has([data-lights~="face"]:is(:hover, :focus-visible)) [data-stage="face"],
 .questions:has([data-lights~="crush"]:is(:hover, :focus-visible)) [data-stage="crush"],
@@ -1480,70 +1499,16 @@ html:not(.js) .find {
 .questions:has([data-lights~="scale"]:is(:hover, :focus-visible)) [data-stage="scale"],
 .questions:has([data-lights~="road"]:is(:hover, :focus-visible)) [data-stage="road"],
 .questions:has([data-lights~="job"]:is(:hover, :focus-visible)) [data-stage="job"] {
-  opacity: 1;
-}
-.flash {
-  opacity: 0.35;
+  background-color: transparent;
 }
 @media (prefers-reduced-motion: no-preference) {
   .run {
     animation: run 0.9s linear infinite;
   }
-  .flash {
-    animation: flash 4.5s ease-out infinite;
-  }
-  .charge {
-    animation: charge 4.5s linear infinite;
-  }
-  .drive {
-    animation: drive 9s cubic-bezier(0.4, 0, 0.5, 1) infinite;
-  }
 }
 @keyframes run {
   to {
     stroke-dashoffset: -18;
-  }
-}
-@keyframes flash {
-  0%,
-  8% {
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  40%,
-  100% {
-    opacity: 0.12;
-  }
-}
-@keyframes charge {
-  0%,
-  7% {
-    stroke: #ff8a3d;
-  }
-  9% {
-    stroke: #fff2cf;
-  }
-  18%,
-  100% {
-    stroke: #ff8a3d;
-  }
-}
-@keyframes drive {
-  0% {
-    transform: translateX(-34px);
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  86% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(104px);
-    opacity: 0;
   }
 }
 .cards {
@@ -2348,7 +2313,7 @@ html:not(.js) .share {
 }
 /* On a phone the picture stays in view while the sliders under it move. */
 @media (max-width: 999px) and (min-height: 560px) {
-  .fig:not(.slim, .tall, .wide-fig, .stage-fig, .duo-fig) .fig-body > :first-child:is(.pipe-view, .map-view, .mix-view, .rail-view),
+  .fig:not(.slim, .tall, .wide-fig, .stage-fig, .duo-fig) .fig-body > :first-child:is(.map-view, .mix-view, .rail-view),
   .stage-fig .shot-view,
   .duo-fig .bell-view {
     position: sticky;
@@ -2382,10 +2347,12 @@ html:not(.js) .share {
   visibility: hidden;
 }
 /* No WebGL, or data saver on: the readings stay and the picture goes. */
-.scene.flat {
+.fig .scene.flat {
   height: auto;
+  min-height: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 0.7rem;
   padding: 0.8rem;
 }
@@ -2457,10 +2424,13 @@ html:not(.js) .share {
 .scene-note {
   position: absolute;
   left: 1rem;
-  right: 1rem;
-  bottom: 0.7rem;
+  bottom: 1rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.3rem 0.65rem 0.35rem;
+  border-radius: 0.6rem;
+  background: rgb(14 13 10 / 0.72);
   font-size: 0.76rem;
-  color: rgb(244 239 228 / 0.72);
+  color: var(--soft);
 }
 @media (max-width: 639px) {
   .scene-note {
@@ -2472,15 +2442,97 @@ html:not(.js) .share {
   .glass span:not(.meter, .read span) {
     display: none;
   }
+  /* Left, so that it does not cover what leaves the crusher. */
+  .plant-view .glass.br {
+    right: auto;
+    left: 0.6rem;
+    bottom: 0.6rem;
+    text-align: left;
+  }
 }
 
 .shot-view canvas {
   width: 100%;
   height: clamp(12rem, 20vw, 15rem);
 }
-.pipe-view canvas {
+.plant-view {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: center;
+}
+.plant-view .scene {
   width: 100%;
-  height: clamp(12.5rem, 28vw, 20rem);
+  height: clamp(19rem, 40vw, 34rem);
+}
+.plant-view canvas {
+  cursor: grab;
+  touch-action: pan-y;
+}
+.plant-view canvas:active {
+  cursor: grabbing;
+}
+/* A label that keeps to its machine while the view turns. */
+.pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0.35rem 0.7rem 0.4rem;
+  border: 1px solid var(--line-2);
+  border-radius: 0.7rem;
+  background: rgb(14 13 10 / 0.82);
+  font-size: 0.86rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.pin span {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--soft);
+}
+.pin.full {
+  border-color: var(--hot);
+}
+.pin.full span {
+  color: var(--hot);
+}
+.scene.flat .pin {
+  position: static;
+  opacity: 1;
+}
+.scene.flat + .seg {
+  display: none;
+}
+/* A second camera's picture, drawn by the scene inside this frame. */
+.lens {
+  position: absolute;
+  right: 0.8rem;
+  bottom: 0.8rem;
+  width: clamp(8.5rem, 38%, 15rem);
+  aspect-ratio: 1.5;
+  outline: 2px solid var(--text);
+  pointer-events: none;
+}
+.lens span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  padding: 0.15rem 0.45rem;
+  background: rgb(14 13 10 / 0.8);
+  font-size: 0.72rem;
+  color: var(--text);
+}
+/* Notes about a picture go when the picture does. */
+.scene.flat .lens,
+.scene.flat .scene-note,
+.scene.flat .pin::after,
+.scene.flat [data-shell] + span,
+.scene.flat [data-weighed] + span {
+  display: none;
 }
 .flow-view,
 .map-view,
@@ -4458,6 +4510,14 @@ html:not(.js) .demo-truck .demo-scene {
   background:
     radial-gradient(60rem 40rem at 75% 10%, rgb(56 130 180 / 0.22), transparent 70%),
     #0a0d11;
+}
+/* The words stand on the picture, over trees and sky. */
+@media (min-width: 1000px) {
+  .demo-truck > .demo-scene:not(.flat)::after {
+    background:
+      linear-gradient(0deg, #0a0a08 0, transparent 9%),
+      linear-gradient(180deg, rgb(10 10 8 / 0.86) 0, rgb(10 10 8 / 0.74) 24%, rgb(10 10 8 / 0.3) 38%, transparent 50%);
+  }
 }
 .demo-road > .demo-scene::after {
   background: linear-gradient(0deg, #0a0d11 0, transparent 20%);

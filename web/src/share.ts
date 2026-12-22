@@ -37,6 +37,8 @@ interface Art {
   /** A heading for the panel, where the figure's own finding is about one detail. */
   head?: string;
   wait?: number;
+  /** Shoots when the scene's own clock reads one of these. */
+  clock?: string[];
   css?: string;
   /** Which of the chapter's tiles are bad news. */
   bad?: number[];
@@ -46,9 +48,9 @@ interface Art {
   words?: number;
 }
 const ART: Record<string, Art> = {
-  blast: { fig: "shot", part: ".scene", from: 330, set: [["scatter", 1]], wait: 1650, bad: [2], say: { 0: "Limit at 500 ft" }, words: 440 },
-  plant: { fig: "bottleneck", part: ".pipe-view", lay: 410, say: { 1: "Tons a year it adds" }, css: ".pc-art .pipe-view canvas{height:225px!important}" },
-  stockpile: { fig: "bell", part: ".scene", from: 400, say: { 0: "Happens by error alone", 2: "Sellable once blended" }, words: 600 },
+  blast: { fig: "shot", part: ".scene", from: 330, set: [["scatter", 1]], clock: ["0.7 s", "0.8 s", "0.9 s"], css: ".pc-art .scene{top:88px!important;-webkit-mask-image:linear-gradient(90deg,transparent,#000 34%),linear-gradient(180deg,transparent 3.5%,#000 17%)!important;-webkit-mask-composite:source-in!important;mask-composite:intersect!important}", bad: [2], say: { 0: "Limit at 500 ft" }, words: 440 },
+  plant: { fig: "bottleneck", part: ".plant-view", lay: 410, say: { 1: "Tons a year it adds" }, css: ".pc-art .plant-view .scene{height:300px!important}.pc-art .plant-view .seg{display:none}" },
+  stockpile: { fig: "bell", part: ".scene", from: 400, css: ".pc-art .lens{display:none}", say: { 0: "Happens by error alone", 2: "Sellable once blended" }, words: 600 },
   haul: { fig: "reach", part: ".reach-view", from: 470, words: 520 },
   price: { fig: "mix", part: ".mix-view", lay: 440, bad: [2], say: { 1: "Same product, both years" } },
   decide: { fig: "worth", part: ".worth-view", lay: 400, say: { 0: "Worth if 95% accurate", 1: "Worth if 80% accurate", 2: "Worth if it’s late" }, css: ".pc-art .regrets{display:none!important}" },
@@ -88,14 +90,26 @@ async function shrink(browser: Browser, page: Page, h: number, file: string) {
   await small.close();
 }
 
+/** The long view from rock to road, which the page shows until its live copy is ready. */
+async function strip(browser: Browser) {
+  const page = await open(browser, 1440, 900, 1.8);
+  const scene = page.locator(".road-scene");
+  await scene.scrollIntoViewIfNeeded();
+  await page.waitForSelector(".road-scene.lit");
+  await page.waitForTimeout(4000);
+  await page.addStyleTag({ content: ".top,.road-scene ol{visibility:hidden!important}.road-wrap{border:0!important;border-radius:0!important}" });
+  await scene.screenshot({ path: join(media, "strip.jpg"), type: "jpeg", quality: 76 });
+  await page.close();
+}
+
 async function yard(browser: Browser) {
-  for (const [file, w, h, scale] of [["yard.jpg", 1440, 900, 1.5], ["yard-small.jpg", 820, 1180, 1.5]] as const) {
+  for (const [file, w, h, scale] of [["yard.jpg", 1440, 900, 1.2], ["yard-small.jpg", 820, 1180, 1.2]] as const) {
     const page = await open(browser, w, h, scale);
     await page.waitForSelector(".hero.lit");
     await page.waitForTimeout(2500);
     // Only the picture: everything laid over it is hidden, in place.
     await page.addStyleTag({ content: ".top,.hero-copy,.yard-pins,.console-wrap{visibility:hidden!important}.stage::after,.stage::before{display:none!important}" });
-    await page.locator(".stage").screenshot({ path: join(media, file), type: "jpeg", quality: 74 });
+    await page.locator(".stage").screenshot({ path: join(media, file), type: "jpeg", quality: 66 });
     await page.close();
   }
 }
@@ -216,6 +230,7 @@ async function card(browser: Browser, c: Chapter) {
     );
     await settle(page, art.words ?? 555, h - 156 - 46 - 108 - 16);
     await page.waitForTimeout(art.wait ?? 1200);
+    if (art.clock) await page.waitForFunction((at) => at.includes(document.querySelector(".pc-art [data-clock] b")!.textContent!), art.clock, { timeout: 60_000 });
     if (!scene) {
       await fig.locator(art.part).evaluate((el: HTMLElement) => {
         const room = el.parentElement!;
@@ -337,6 +352,7 @@ async function stage(browser: Browser, d: { id: string; title: string; colour: s
 const browser = await chromium.launch({ executablePath: chrome, args: ["--use-angle=metal", "--ignore-gpu-blocklist"] });
 try {
   if (wanted("yard")) await yard(browser);
+  if (wanted("strip")) await strip(browser);
   if (wanted("home")) await home(browser);
   const stages = [...demos, { ...checks, colour: "#d7ff3e" }].filter((d) => wanted(d.id));
   for (let i = 0; i < stages.length; i += 3) await Promise.all(stages.slice(i, i + 3).map((d) => stage(browser, d)));

@@ -94,7 +94,7 @@ ${ticks}`,
   send();
   void stage(scene, async () => {
     const { scan: build } = await import("./_pile3d");
-    scan = build(scene, $<HTMLCanvasElement>(scene, "canvas"));
+    scan = await build(scene, $<HTMLCanvasElement>(scene, "canvas"));
     scan.set(survey.value, gap.value, pile ? !pile.agrees : false);
     return scan;
   });

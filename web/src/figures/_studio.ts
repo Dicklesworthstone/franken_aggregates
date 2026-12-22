@@ -132,6 +132,24 @@ export interface Studio {
   /** Where the pointer is over the figure, eased, from -1 to 1. */
   lean: { x: number; y: number };
   frame: Loop;
+  /** Drawn over the finished picture, such as a view from a second camera. */
+  after?: () => void;
+  /** Set while the scene is still being put together, when there is nothing to draw. */
+  hold?: boolean;
+  /** Settles once the first picture is on the canvas. */
+  first: Promise<void>;
+}
+/** Compiles a scene's shaders in the background and says when a frame can be drawn without a stall. */
+export function warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, poke: () => void): () => boolean {
+  let at: "cold" | "warming" | "ready" = "cold";
+  return () => {
+    if (at === "cold") {
+      at = "warming";
+      const done = () => ((at = "ready"), poke());
+      renderer.compileAsync(scene, camera).then(done, done);
+    }
+    return at === "ready";
+  };
 }
 /** Sets up a renderer that follows its box, draws only on screen, and survives a lost context. */
 export function studio(box: HTMLElement, canvas: HTMLCanvasElement, fov: number, draw: (dt: number, s: Studio) => void, size: (w: number, h: number) => void): Studio {
@@ -143,20 +161,25 @@ export function studio(box: HTMLElement, canvas: HTMLCanvasElement, fov: number,
   const lean = { x: 0, y: 0 };
   const to = { x: 0, y: 0 };
   let [w, h] = [0, 0];
+  let drawn = () => {};
   const s: Studio = {
+    first: new Promise((done) => (drawn = done)),
     scene: new THREE.Scene(),
     camera: new THREE.PerspectiveCamera(fov, 1, 0.5, 400),
     renderer,
     lean,
     frame: loop(box, (dt) => {
-      if (!w) return;
+      if (!w || s.hold || !ready()) return;
       const k = Math.min(1, dt * 3);
       lean.x = mix(lean.x, to.x, k);
       lean.y = mix(lean.y, to.y, k);
       draw(dt, s);
       renderer.render(s.scene, s.camera);
+      s.after?.();
+      drawn();
     }),
   };
+  const ready = warm(renderer, s.scene, s.camera, () => s.frame.poke());
   new ResizeObserver(() => {
     [w, h] = [box.clientWidth, box.clientHeight];
     if (!w || !h) return;

@@ -1,24 +1,117 @@
 /**
- * A truck on a bridge at dusk. One unit is one foot. Under the deck there is an arch for every group
- * of neighbouring axles the bridge rule weighs, as wide as the group and coloured by how near it is
- * to its limit.
+ * A truck on a steel girder bridge over a river. Under the deck there is an arch for every group of
+ * neighbouring axles the bridge rule weighs, as wide as the group and coloured by how near it is to
+ * its limit. Metres, with x running back along the truck and the road surface at zero.
+ *
+ * frankensim drives the truck: it brakes to the mark, dips, and rocks on its springs. The loads its
+ * axles carry there are the ones the engine worked out.
  */
 import * as THREE from "three";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Rig } from "../client/open";
 import type { Truck } from "../client/ops";
-import { clamp, fmt, mix, reduced, rng, smooth } from "./lib";
-import { box, fbm, glowTexture, speckle, studio, tag } from "./_studio";
+import type { Ride } from "../client/motion-worker";
+import { sunlit } from "./_camera";
+import { field, scatter } from "./_ground";
+import { Bakery, clad, daylight } from "./_matter";
+import { Act } from "./_motion";
+import { bar, beam, bolts, Kit, plate, slab, type G } from "./_parts";
+import { rig as model, rigFinishes, type RigModel } from "./_rig";
+import { studio, tag } from "./_studio";
+import { forest, type Planted } from "./_trees";
+import { water } from "./_water";
+import { breathe, clamp, fmt, mix, reduced, rng, smooth } from "./lib";
 
 export interface Bridge {
   rig(r: Rig, gap: number): void;
   set(t: Truck, gap: number, full: number): void;
 }
-const [DECK, FRONT, WATER] = [1.15, 8.6, -17.5];
-const ROLL_IN = 74;
+const FT = 0.3048;
+const LB = 0.45359237;
+/** The deck: its near and far edges, and its thickness. The truck runs along z = 0. */
+const [NEAR, FAR, SLAB, GIRDER] = [2.35, -8.4, 0.24, 1.45];
+const WATER = -9.4;
+/** Where the truck comes from, and how fast. */
+const [AWAY, SPEED] = [27, 13];
 
-export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (feet: number) => void): Bridge {
+/* ---------- The bridge ---------- */
+type Finish = "road" | "concrete" | "steel" | "rail" | "white" | "yellow" | "rubber";
+function overpass(bake: Bakery, small: boolean) {
+  const size = small ? 512 : 1024;
+  const f: Record<Finish, THREE.Material> = {
+    road: clad(bake.get("asphalt", size), { color: "#77736d", tiles: 0.42, dust: 0.25, dustColour: "#8f8674" }),
+    concrete: clad(bake.get("concrete", size), { color: "#c3c0b8", tiles: 0.34, dust: 0.3, dustColour: "#7d776c" }),
+    // Weathering steel: bare, and brown with its own tight rust.
+    steel: clad(bake.get("patina", size), { color: "#b9a9a0", metalness: 0.1, tiles: 0.42, dust: 0.18, dustColour: "#5d5146" }),
+    rail: clad(bake.get("machined", 512), { color: "#b3b9bb", metalness: 0.85, tiles: 0.8, dust: 0.25 }),
+    white: new THREE.MeshStandardMaterial({ color: "#dedbd0", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }),
+    yellow: new THREE.MeshStandardMaterial({ color: "#d79e1e", roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }),
+    rubber: clad(bake.get("rubber", 512), { color: "#bbb8b2", tiles: 1 }),
+  };
+  const kit = new Kit<Finish>();
+  const [from, to] = [-78, 92];
+  const mid = (from + to) / 2;
+  const long = to - from;
+  const wide = NEAR - FAR;
+  const zc = (NEAR + FAR) / 2;
+  kit.add("road", slab(long, 0.07, wide - 0.7, mid, -0.035, zc - 0.02, 0.002));
+  kit.add("concrete", slab(long, SLAB, wide, mid, -0.07 - SLAB / 2, zc, 0.02));
+  // Kerb with a two-tube steel rail on the near side; a safety-shape barrier on the far one.
+  kit.add("concrete", slab(long, 0.2, 0.34, mid, 0.1, NEAR - 0.17, 0.02));
+  const barrier: [number, number][] = [[-0.21, 0], [0.21, 0], [0.21, 0.08], [0.09, 0.33], [0.075, 0.82], [-0.075, 0.82], [-0.09, 0.33], [-0.21, 0.08]];
+  kit.add("concrete", plate(barrier, long, 0, [], 0.012).rotateY(Math.PI / 2).translate(mid, 0, FAR + 0.24));
+  for (let x = from; x < to; x += 2.44) {
+    kit.add("rail", slab(0.09, 0.62, 0.09, x, 0.5, NEAR - 0.13, 0.008), slab(0.24, 0.02, 0.24, x, 0.21, NEAR - 0.15, 0.004));
+    kit.add("rail", ...bolts(0.014, [[-0.08, -0.08], [0.08, -0.08], [0.08, 0.08], [-0.08, 0.08]], 0).map((b) => b.rotateX(-Math.PI / 2).translate(x, 0.22, NEAR - 0.15)));
+  }
+  for (const y of [0.48, 0.76]) kit.add("rail", bar(0.042, long, 0, 0, 0, 14).rotateY(Math.PI / 2).translate(mid, y, NEAR - 0.2));
+  // Four plate girders under the slab, with stiffeners where the webs need them.
+  const girders = [NEAR - 0.75, NEAR - 3.85, NEAR - 6.95, FAR + 0.75];
+  const top = -0.07 - SLAB;
+  for (const [i, z] of girders.entries()) {
+    kit.add("steel", slab(long, GIRDER, 0.016, mid, top - GIRDER / 2, z, 0.002), slab(long, 0.032, 0.42, mid, top - 0.016, z, 0.004), slab(long, 0.045, 0.5, mid, top - GIRDER, z, 0.006));
+    if (i === 0) {
+      for (let x = from; x < to; x += 1.52) kit.add("steel", slab(0.014, GIRDER - 0.08, 0.17, x, top - GIRDER / 2, z + 0.093, 0.002));
+      // Field splices, bolted.
+      for (const x of [-34, -9.5, 15, 39.5]) {
+        kit.add("steel", slab(0.62, GIRDER - 0.2, 0.014, x + 0.7, top - GIRDER / 2, z + 0.015, 0.002));
+        const holes: [number, number][] = [];
+        for (let r = 0; r < 14; r++) for (const c of [-0.24, -0.16, -0.08, 0.08, 0.16, 0.24]) holes.push([x + 0.7 + c, top - 0.17 - r * 0.0855]);
+        kit.add("steel", ...bolts(0.022, holes, z + 0.022));
+      }
+    }
+  }
+  for (let x = from + 2; x < to; x += 7.6) {
+    for (let i = 0; i < 3; i++) {
+      const [a, b] = [girders[i]! - 0.05, girders[i + 1]! + 0.05];
+      kit.add("steel", beam([x, top - 0.2, a], [x, top - GIRDER + 0.2, b], 0.09, "L"), beam([x, top - GIRDER + 0.2, a], [x, top - 0.2, b], 0.09, "L"), beam([x, top - GIRDER + 0.16, a], [x, top - GIRDER + 0.16, b], 0.09, "L"));
+    }
+  }
+  // Drains, bearings, and piers of three columns under a cap.
+  for (let x = from + 6; x < to; x += 12.2) kit.add("rail", bar(0.075, 1.75, 0, 0, 0, 14).rotateX(Math.PI / 2).translate(x, top - 0.75, NEAR - 0.28));
+  for (const x of [-22, 27, 70, -65]) {
+    const cap = top - GIRDER - 0.16;
+    kit.add("concrete", slab(1.35, 1.15, wide - 0.5, x, cap - 0.575, zc, 0.03));
+    for (const z of girders) kit.add("rubber", slab(0.46, 0.1, 0.42, x, cap + 0.06, z)), kit.add("steel", slab(0.6, 0.035, 0.52, x, cap + 0.125, z));
+    for (const z of [NEAR - 1.5, zc, FAR + 1.5]) kit.add("concrete", bar(0.56, 12, 0, 0, 0, 36).rotateX(Math.PI / 2).translate(x, cap - 7.1, z));
+  }
+  // Paint: an edge line each side and a double yellow between the lanes.
+  kit.add("white", slab(long, 0.004, 0.1, mid, 0.002, NEAR - 0.62, 0), slab(long, 0.004, 0.1, mid, 0.002, FAR + 0.78, 0));
+  for (const z of [-3.0, -3.2]) kit.add("yellow", slab(long, 0.004, 0.1, mid, 0.002, z, 0));
+  return kit.build(f);
+}
+
+/** The valley floor: a river between banks that climb to the road. */
+const land = field(12);
+const course = (z: number) => 3 + Math.sin(z * 0.021 + 0.8) * 13 - Math.sin(0.8) * 13;
+function height(x: number, z: number) {
+  const off = Math.abs(x - course(z)) - 12.5 - (land.fbm(z * 0.05, 3, 2) - 0.5) * 7;
+  const bank = off < 0 ? -1.6 * smooth(-off / 5) : 2.1 * smooth(off / 3.2) + smooth((off - 6) / 62) * 8.4;
+  const back = Math.max(0, -z - 120) / 150;
+  return WATER + bank + (land.fbm(x * 0.045, z * 0.045, 4) - 0.5) * 2.6 * smooth((off + 2) / 14) + back * back * 30 * (0.35 + land.fbm(x * 0.011, 7, 2));
+}
+
+export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (feet: number) => void): Promise<Bridge> {
+  const small = innerWidth < 760;
   let wide = 2;
   let time = 0;
   let perFoot = 10;
@@ -28,277 +121,158 @@ export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (fe
     if (innerWidth >= 1000) s.camera.setViewOffset(w, h, 0, h * -0.15, w, h);
     else s.camera.clearViewOffset();
   });
+  s.hold = true;
   const { scene, camera, renderer } = s;
-  camera.far = 900;
-  renderer.toneMappingExposure = 1.12;
-  const env = new THREE.PMREMGenerator(renderer);
-  scene.environment = env.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.34;
+  camera.near = 1;
+  camera.far = 1500;
+  renderer.toneMappingExposure = 0.5;
+  const bake = new Bakery(renderer);
+  const day = daylight(renderer, scene, { azimuth: 222, elevation: 13, haze: 3.4, cloud: 0.75 });
+  sunlit(day.sun, day.toSun, [2, 0, small ? -4 : -14], small ? 60 : 104, small ? 40 : 70, small ? 2048 : 4096);
+  scene.fog = new THREE.FogExp2(day.horizon(0, -1).multiplyScalar(0.7), 0.0034);
+  scene.add(overpass(bake, small));
 
-  /* ---------- Sky, hills and water ---------- */
-  const sky = document.createElement("canvas");
-  [sky.width, sky.height] = [16, 512];
-  const paint = sky.getContext("2d")!;
-  const fade = paint.createLinearGradient(0, 0, 0, 512);
-  for (const [at, colour] of [[0, "#0a0a08"], [0.3, "#14141a"], [0.44, "#2c2430"], [0.53, "#6b3c33"], [0.585, "#d9793f"], [0.615, "#f5b465"], [0.63, "#3a2418"], [1, "#0b0a08"]] as const) fade.addColorStop(at, colour);
-  paint.fillStyle = fade;
-  paint.fillRect(0, 0, 16, 512);
-  const dusk = new THREE.CanvasTexture(sky);
-  dusk.colorSpace = THREE.SRGBColorSpace;
-  const dome = new THREE.Mesh(new THREE.PlaneGeometry(1400, 260), new THREE.MeshBasicMaterial({ map: dusk, fog: false, toneMapped: false }));
-  dome.position.set(20, 13, -190);
-  scene.add(dome);
-  for (const [z, high, seed, colour] of [[-170, 15, 3, "#2a1d1c"], [-130, 10, 9, "#1b1512"], [-96, 6, 17, "#110e0b"]] as const) {
-    const shape = new THREE.Shape();
-    shape.moveTo(-320, -40);
-    for (let x = -320; x <= 360; x += 5) shape.lineTo(x, WATER + 13 + fbm(x * 0.022 + seed, seed) * high * 2.1 - (z === -96 ? 6 : 0));
-    shape.lineTo(360, -40);
-    const hill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: colour, fog: false }));
-    hill.position.z = z;
-    scene.add(hill);
+  await breathe();
+  /* ---------- The valley ---------- */
+  const g = new THREE.PlaneGeometry(420, 330, small ? 110 : 210, small ? 90 : 170).rotateX(-Math.PI / 2).translate(10, 0, -130);
+  const p = g.getAttribute("position") as THREE.BufferAttribute;
+  const tint = new Float32Array(p.count * 3);
+  const [grass, dry, mud, c] = ["#8c9a5c", "#b3a56c", "#6c5d48", "#000"].map((v) => new THREE.Color(v)) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+  for (let i = 0; i < p.count; i++) {
+    const [x, z] = [p.getX(i), p.getZ(i)];
+    const y = height(x, z);
+    p.setY(i, y);
+    c.copy(grass).lerp(dry, smooth(land.fbm(x * 0.06 + 20, z * 0.06, 3) * 2.4 - 0.75)).lerp(mud, smooth((WATER + 1.5 - y) / 1.1)).toArray(tint, i * 3);
   }
-  const lots = rng(5);
-  const lamps: number[] = [];
-  for (let i = 0; i < 90; i++) lamps.push(-150 + lots() * 330, WATER + 8 + lots() * 5.5, -93);
-  const town = new THREE.Points(
-    new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lamps, 3)),
-    new THREE.PointsMaterial({ color: "#ffcf8a", size: 1.5, map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  g.setAttribute("color", new THREE.BufferAttribute(tint, 3));
+  g.computeVertexNormals();
+  const ground = new THREE.Mesh(g, clad(bake.get("turf", small ? 512 : 1024), { tiles: 0.22, vertexColors: true }));
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const river = water(150, 330, { flow: [0.05, 0.55], chop: 0.75, mirror: small ? undefined : renderer });
+  river.mesh.position.set(3, WATER, -130);
+  scene.add(river.mesh);
+  scene.add(
+    scatter(bake, small ? 420 : 1900, 31, (lots) => {
+      const z = 14 - lots() ** 1.6 * 90;
+      const x = course(z) + (lots() < 0.5 ? -1 : 1) * (10.6 + lots() * 5);
+      const size = 0.12 + lots() ** 2.4 * 0.62;
+      return { x, y: height(x, z) - size * 0.3, z, size };
+    }, "#8d877c"),
   );
-  scene.add(town);
-  const lake = new THREE.Mesh(
-    new THREE.PlaneGeometry(900, 230),
-    new THREE.ShaderMaterial({
-      transparent: true,
-      uniforms: { t: { value: 0 } },
-      vertexShader: "varying vec3 v; void main(){ v=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(v,1.); }",
-      fragmentShader: `varying vec3 v; uniform float t;
-        void main(){
-          float w=sin(v.x*.55+v.z*1.1+t*1.1)+sin(v.x*-.31+v.z*1.7+t*.8)+sin(v.x*1.3-v.z*2.3-t*1.4)*.6;
-          float far=smoothstep(30.,-95.,v.z);
-          vec3 c=mix(vec3(.006,.007,.009),vec3(.52,.23,.10),far*far*far*.75);
-          c+=vec3(.9,.5,.24)*smoothstep(1.9,2.6,w)*(.012+far*far*.4);
-          gl_FragColor=vec4(pow(c,vec3(1./2.2)),mix(.62,1.,far));
-        }`,
-    }),
-  );
-  lake.rotation.x = -Math.PI / 2;
-  lake.position.set(20, WATER, -20);
-  lake.renderOrder = 3;
-  scene.add(lake);
-
-  /* ---------- Light ---------- */
-  scene.add(new THREE.HemisphereLight("#ffd3a8", "#20242c", 0.7));
-  const sun = new THREE.DirectionalLight("#ffc48a", 2.7);
-  sun.position.set(-34, 34, 44);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 1024);
-  Object.assign(sun.shadow.camera, { left: -46, right: 46, top: 26, bottom: -20, near: 5, far: 130 });
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.05;
-  scene.add(sun);
-  const back = new THREE.DirectionalLight("#ff8a4c", 3);
-  back.position.set(26, 12, -50);
-  scene.add(back);
-
-  /* ---------- The bridge ---------- */
-  const grit = speckle(256, 150, 1);
-  const road = new THREE.MeshStandardMaterial({ color: "#33302b", roughness: 0.95, bumpMap: grit, bumpScale: 0.7 });
-  const concrete = new THREE.MeshStandardMaterial({ color: "#8b8375", roughness: 0.92, bumpMap: grit, bumpScale: 1.4 });
-  const steel = new THREE.MeshStandardMaterial({ color: "#5d6268", roughness: 0.42, metalness: 0.75 });
-  const solid = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = scene) => {
-    const mesh = new THREE.Mesh(g, m);
-    mesh.castShadow = mesh.receiveShadow = true;
-    to.add(mesh);
-    return mesh;
-  };
-  solid(box(320, DECK * 0.5, FRONT * 2, 30, -DECK * 0.25, 0), road);
-  solid(box(320, DECK * 0.62, 0.9, 30, -DECK * 0.62, FRONT - 0.2), concrete);
-  solid(box(320, 0.55, 0.7, 30, 0.2, FRONT - 0.4), concrete);
-  solid(box(320, 0.8, 0.8, 30, 0.35, -FRONT + 0.4), concrete);
-  const posts: THREE.BufferGeometry[] = [];
-  for (let x = -128; x <= 188; x += 8) posts.push(box(0.36, 2.7, 0.36, x, 1.7, -FRONT + 0.4));
-  for (const y of [1.35, 2.15, 2.95]) posts.push(box(320, 0.2, 0.26, 30, y, -FRONT + 0.4));
-  solid(mergeGeometries(posts), steel);
-  const dashes: THREE.BufferGeometry[] = [];
-  for (let x = -124; x < 188; x += 14) dashes.push(box(6, 0.02, 0.34, x, 0.015, 5.4));
-  scene.add(new THREE.Mesh(mergeGeometries(dashes), new THREE.MeshBasicMaterial({ color: "#c9a545" })));
-
-  /* ---------- Truck materials ---------- */
-  const paintwork = new THREE.MeshPhysicalMaterial({ color: "#e9e2d2", roughness: 0.32, metalness: 0.1, clearcoat: 0.9, clearcoatRoughness: 0.16 });
-  const stripe = new THREE.MeshPhysicalMaterial({ color: "#b9dc22", roughness: 0.35, clearcoat: 0.8 });
-  const chrome = new THREE.MeshStandardMaterial({ color: "#dfe3e6", roughness: 0.14, metalness: 1, envMapIntensity: 2.4 });
-  const alloy = new THREE.MeshStandardMaterial({ color: "#c6cbce", roughness: 0.36, metalness: 0.82, side: THREE.DoubleSide, envMapIntensity: 1.9 });
-  const rib = new THREE.MeshStandardMaterial({ color: "#c9cdcf", roughness: 0.3, metalness: 0.85, envMapIntensity: 1.9 });
-  const black = new THREE.MeshStandardMaterial({ color: "#16161a", roughness: 0.6, metalness: 0.3 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: "#0f1a22", roughness: 0.06, metalness: 0.3, clearcoat: 1, envMapIntensity: 2.6 });
-  const rubber = new THREE.MeshStandardMaterial({ color: "#1a1917", roughness: 0.92 });
-  const lamp = new THREE.MeshBasicMaterial({ color: "#fff2cf", toneMapped: false });
-  const amber = new THREE.MeshBasicMaterial({ color: "#ffa53d", toneMapped: false });
-  const rock = new THREE.MeshStandardMaterial({ color: "#b7a88f", roughness: 1, flatShading: true });
-
-  // A tyre and its rim, turned on a lathe, the axle along z.
-  const tyre = new THREE.LatheGeometry([[0.98, -0.4], [1.42, -0.45], [1.66, -0.37], [1.72, -0.2], [1.72, 0.2], [1.66, 0.37], [1.42, 0.45], [0.98, 0.4]].map(([r, y]) => new THREE.Vector2(r, y)), 40).rotateX(Math.PI / 2);
-  const spots: THREE.BufferGeometry[] = [new THREE.LatheGeometry([[0, 0.3], [0.34, 0.34], [0.4, 0.12], [0.72, 0.06], [0.9, 0.3], [1.02, 0.42], [1, -0.4]].map(([r, y]) => new THREE.Vector2(r, y)), 32).rotateX(Math.PI / 2)];
-  for (let i = 0; i < 10; i++) spots.push(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 6).rotateX(Math.PI / 2).translate(Math.cos((i / 10) * 6.283) * 0.56, Math.sin((i / 10) * 6.283) * 0.56, 0.15));
-  const rim = mergeGeometries(spots.map((g) => (g.index ? g.toNonIndexed() : g)));
-
-  /** A side view, given depth across the truck. */
-  const slab = (points: [number, number][], width: number, bevel = 0.18) => {
-    const g = new THREE.ExtrudeGeometry(new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y))), { depth: width - bevel * 2, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 4, curveSegments: 8 });
-    return g.translate(0, 0, -(width - bevel * 2) / 2);
-  };
-  function tractor(rear: number) {
-    const g = new THREE.Group();
-    solid(slab([[-3.3, 2.5], [-3.35, 5.35], [-2.6, 5.75], [2.3, 6.5], [2.3, 2.5]], 6.3, 0.3), paintwork, g);
-    solid(slab([[1.9, 2.3], [1.9, 6.55], [3.35, 9.75], [4, 10.2], [7.7, 10.45], [8, 10.1], [8, 2.3]], 7.6, 0.26), paintwork, g);
-    solid(slab([[2.75, 6.75], [3.85, 9.3], [6.3, 9.45], [6.3, 6.75]], 7.68, 0.02), glass, g);
-    const screen = solid(new THREE.BoxGeometry(0.1, 3.1, 6.6).rotateZ(-0.42).translate(2.55, 8.25, 0), glass, g);
-    screen.castShadow = false;
-    solid(mergeGeometries([box(10.8, 0.34, 7.72, 2.45, 4.15, 0), box(10.8, 0.12, 7.72, 2.45, 3.75, 0)]), stripe, g).scale.set(0.985, 1, 0.985);
-    // Bumper, grille, tanks, stacks and mirrors
-    const bright = [
-      box(0.7, 1.15, 7.7, -3.9, 2.05, 0),
-      box(0.16, 2.7, 3.5, -3.62, 4.05, 0),
-      ...[-2.7, 2.7].map((z) => new THREE.CylinderGeometry(0.26, 0.26, 8.2, 18).translate(8.7, 8.6, z * 1.2)),
-      ...[-3.35, 3.35].map((z) => new THREE.CylinderGeometry(0.95, 0.95, 4.1, 26).rotateZ(Math.PI / 2).translate(5.4, 2.55, z)),
-      ...[-4.4, 4.4].map((z) => box(0.28, 1.7, 0.75, 2.5, 7.6, z)),
-      box(0.5, 0.5, 6.7, 3.9, 10.35, 0),
-    ];
-    solid(mergeGeometries(bright.map((b) => b.toNonIndexed())), chrome, g);
-    const slots: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 9; i++) slots.push(box(0.05, 2.4, 0.16, -3.73, 4.05, -1.45 + i * 0.362));
-    solid(mergeGeometries(slots), black, g);
-    for (const z of [-2.65, 2.65]) {
-      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 1).translate(-3.62, 3.55, z), lamp);
-      g.add(bulb);
-    }
-    g.add(new THREE.Mesh(mergeGeometries([-2.6, -1.3, 0, 1.3, 2.6].map((z) => new THREE.SphereGeometry(0.15, 10, 8).translate(3.75, 10.72, z))), amber));
-    // Fenders over the steering wheels
-    const arc = new THREE.TorusGeometry(2.05, 0.2, 8, 22, Math.PI * 0.94).scale(1, 1, 1);
-    for (const z of [-3.35, 3.35]) {
-      const f = solid(arc.clone().rotateZ(0.09).scale(1, 1, 4.6).translate(0, 1.72, z), paintwork, g);
-      f.castShadow = false;
-    }
-    solid(mergeGeometries([box(rear + 6, 0.7, 1, rear / 2, 2.95, -1.5), box(rear + 6, 0.7, 1, rear / 2, 2.95, 1.5)]), black, g);
-    return g;
+  const plant = rng(91);
+  const planted: Planted[] = [];
+  for (let i = 0; i < 4000 && planted.length < (small ? 22 : 74); i++) {
+    const near = planted.length < (small ? 5 : 12);
+    const [x, z] = near ? [-46 + plant() * 104, -17 - plant() * 24] : [-95 + plant() * 210, -40 - plant() * 118];
+    const off = Math.abs(x - course(z));
+    if (off < 19 || planted.some((t) => Math.hypot(t.x - x, t.z - z) < (near ? 7 : 5.5))) continue;
+    // Oaks keep to the damp ground by the river and pines take the slope.
+    planted.push({ species: off < 30 ? (plant() < 0.8 ? "oak" : "pine") : plant() < 0.72 ? "pine" : "oak", x, y: height(x, z) - 0.1, z, size: 0.62 + plant() * 0.42 });
   }
-  /** The box, one unit long for every foot of `long`, open at the top. */
-  function tub(long: number, semi: boolean) {
-    const g = new THREE.Group();
-    const [low, high] = semi ? [3.9, 9.4] : [4, 9];
-    const side: [number, number][] = semi ? [[1.6, low + 0.9], [4, low], [long - 2.6, low], [long, high - 0.6], [long, high], [0, high], [0, low + 2.6]] : [[0.5, low], [long - 1.4, low], [long, low + 1.6], [long, high], [0, high], [0, low + 0.6]];
-    for (const z of [-4.1, 4.1]) solid(slab(side, 0.2, 0.03).translate(0, 0, z), alloy, g);
-    const ribs: THREE.BufferGeometry[] = [box(long + 0.3, 0.42, 0.5, long / 2, high, 4.15), box(long + 0.3, 0.42, 0.5, long / 2, high, -4.15), box(0.42, 0.42, 8.4, 0, high, 0), box(0.42, 0.42, 8.4, long, high, 0)];
-    const count = Math.round(long / 3);
-    for (let i = 1; i < count; i++) {
-      const x = (i / count) * long;
-      const foot = semi ? low + Math.max(0, 1.4 - x * 0.35) + Math.max(0, x - long + 2.6) * 2 : low + 0.15;
-      ribs.push(box(0.3, high - foot, 0.3, x, (high + foot) / 2, 4.3), box(0.3, high - foot, 0.3, x, (high + foot) / 2, -4.3));
-    }
-    solid(mergeGeometries(ribs), rib, g);
-    solid(box(long - 3.4, 0.25, 8.2, long / 2, low + 0.05, 0), alloy, g);
-    solid(box(0.2, high - low - 1.4, 8.2, 0.1, (high + low + 1.4) / 2, 0), alloy, g);
-    solid(box(0.2, high - low - 1.2, 8.2, long - 0.1, (high + low + 1.2) / 2, 0), alloy, g);
-    const beads: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 6; i++) beads.push(box(0.4, 0.2, 0.1, 1.5 + (i / 5) * (long - 3), high - 0.75, 4.48));
-    g.add(new THREE.Mesh(mergeGeometries(beads), amber));
-    // Stone, heaped along the middle
-    const [nx, nz] = [90, 26];
-    const heap = new THREE.PlaneGeometry(long - 0.8, 7.9, nx, nz).rotateX(-Math.PI / 2);
-    const p = heap.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const [x, z] = [p.getX(i), p.getZ(i)];
-      const u = Math.abs(x) / (long / 2 - 0.4);
-      const v = Math.abs(z) / 3.95;
-      const crown = (1 - v ** 1.7) * (1 - u ** 5) * (0.72 + 0.28 * Math.cos((x / long) * Math.PI * 4));
-      p.setY(i, crown * 1.7 + (fbm(x * 1.5 + 20, z * 1.5 + 9) - 0.5) * 0.9);
-    }
-    heap.computeVertexNormals();
-    const load = new THREE.Group();
-    solid(heap, new THREE.MeshStandardMaterial({ color: "#a89a82", roughness: 1, bumpMap: speckle(128, 220, 6), bumpScale: 4 }), load);
-    const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.3, 0), rock, 420);
-    const [m, q, e] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Euler()];
-    const tone = new THREE.Color();
-    const toss = rng(31);
-    for (let i = 0; i < 420; i++) {
-      const k = Math.floor(toss() * p.count);
-      e.set(toss() * 6, toss() * 6, toss() * 6);
-      const size = 0.45 + toss() * 1.1;
-      m.compose(new THREE.Vector3(p.getX(k) + (toss() - 0.5) * 0.3, p.getY(k) + 0.05, p.getZ(k)), q.setFromEuler(e), new THREE.Vector3(size, size * 0.8, size));
-      stones.setMatrixAt(i, m);
-      stones.setColorAt(i, tone.set("#b7a88f").multiplyScalar(0.72 + toss() * 0.6));
-    }
-    stones.castShadow = stones.receiveShadow = true;
-    load.add(stones);
-    load.position.set(long / 2, high - 0.7, 0);
-    g.add(load);
-    return { group: g, load, low, high };
-  }
+  const trees = forest(renderer, bake, planted, small, small ? 2 : 3);
+  scene.add(trees.group);
 
+  await breathe();
   /* ---------- One truck at a time ---------- */
+  const paint = rigFinishes(bake, "#ece7db", small);
   const truck = new THREE.Group();
   scene.add(truck);
-  let body: THREE.Group | undefined;
-  let bed: ReturnType<typeof tub> | undefined;
-  let bedAt = 0;
-  let bedLong = 1;
-  let sprung = new THREE.Group();
-  const tyres = new THREE.InstancedMesh(tyre, rubber, 24);
-  const rims = new THREE.InstancedMesh(rim, chrome, 24);
-  tyres.castShadow = rims.castShadow = true;
-  tyres.frustumCulled = rims.frustumCulled = false;
-  truck.add(tyres, rims);
-  // The name on the side of the box.
+  // The name on the side of the box, on a painted panel.
   const board = document.createElement("canvas");
-  [board.width, board.height] = [1400, 170];
+  [board.width, board.height] = [1400, 190];
   const ink = board.getContext("2d")!;
+  ink.fillStyle = "#f0ecdf";
+  ink.fillRect(0, 0, 1400, 190);
   ink.fillStyle = "#1c1d17";
   ink.font = "800 128px Inter, sans-serif";
   ink.letterSpacing = "-6px";
   ink.textBaseline = "middle";
-  ink.fillText("FrankenAggregates", 176, 92);
-  for (const [x0, x1, y, colour] of [[52, 88, 30, "#6c7f13"], [36, 104, 66, "#4c5a0c"], [18, 122, 102, "#323c06"], [0, 140, 138, "#1c1d17"]] as const) {
+  ink.fillText("FrankenAggregates", 196, 102);
+  for (const [x0, x1, y, colour] of [[52, 88, 40, "#6c7f13"], [36, 104, 76, "#4c5a0c"], [18, 122, 112, "#323c06"], [0, 140, 148, "#1c1d17"]] as const) {
     ink.fillStyle = colour;
     ink.beginPath();
-    ink.moveTo(x0 + 14, y - 12);
-    ink.lineTo(x1 - 14, y - 12);
-    ink.lineTo(x1, y + 14);
-    ink.lineTo(x0, y + 14);
+    ink.moveTo(x0 + 34, y - 12);
+    ink.lineTo(x1 + 6, y - 12);
+    ink.lineTo(x1 + 20, y + 14);
+    ink.lineTo(x0 + 20, y + 14);
     ink.fill();
   }
   const lettering = new THREE.CanvasTexture(board);
   lettering.colorSpace = THREE.SRGBColorSpace;
   lettering.anisotropy = 8;
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1, 170 / 1400), new THREE.MeshStandardMaterial({ map: lettering, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }));
-  truck.add(sign);
-  let shape: Rig | undefined;
-  const now = { gap: 32, full: 1, roll: 1, long: 51 };
-  const goal = { gap: 32, full: 1 };
-  let reply: Truck | undefined;
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(1, 190 / 1400, 0.004), new THREE.MeshPhysicalMaterial({ map: lettering, roughness: 0.4, clearcoat: 0.6 }));
+  sign.castShadow = sign.receiveShadow = true;
 
-  /** Feet back from the steering axle to each axle. */
+  let shape: Rig | undefined;
+  let body: RigModel | undefined;
+  let builtAt = 0;
+  let ride: Act<object> | undefined;
+  const now = { gap: 32, full: 1, long: 15.5 };
+  const goal = { gap: 32, full: 1 };
+  let changed = 0;
+  let reply: Truck | undefined;
+  /** Metres still to go, as last shown. */
+  let left = 0;
+  /** Metres back from the steering axle to each axle. */
   const places = (gap: number) => {
     const at = [0];
-    shape!.gaps.forEach((g, i) => at.push(at[i]! + (i === shape!.slide ? gap : g)));
+    shape!.gaps.forEach((v, i) => at.push(at[i]! + (i === shape!.slide ? gap : v) * FT));
     return at;
   };
-  function build(r: Rig, gap: number) {
-    shape = r;
-    truck.remove(sprung);
-    sprung.traverse((o) => o instanceof THREE.Mesh && o.geometry.dispose());
-    sprung = new THREE.Group();
-    const at = places(gap);
-    body = tractor(r.kind === "semi" ? 15 : at.at(-1)!);
-    bedAt = r.kind === "semi" ? 10.4 : 8.3;
-    bedLong = at.at(-1)! + 3 - bedAt;
-    bed = tub(bedLong, r.kind === "semi");
-    bed.group.position.x = bedAt;
-    sprung.add(body, bed.group);
-    truck.add(sprung);
+  function build() {
+    const at = places(goal.gap);
+    body?.group.removeFromParent();
+    body?.dispose();
+    body = model(paint, bake, { kind: shape!.kind, axles: at });
+    builtAt = goal.gap;
+    const { from, to, low, high, half } = body.bed;
+    const size = Math.min(6.4, (to - from) * 0.52);
+    sign.scale.setScalar(size);
+    sign.position.set((from + to) / 2 - (shape!.kind === "semi" ? body.fifth : 0), (low + high) / 2 + 0.12, half + 0.078);
+    // It rides on whatever carries the bed.
+    body.group.children[shape!.kind === "semi" ? 1 : 0]!.add(sign);
+    truck.add(body.group);
+  }
+  /** Sprung masses and their centres, worked back from the load the engine puts on every axle. */
+  function bodies(at: readonly number[], t: Truck): number[] {
+    const semi = shape!.kind === "semi";
+    const own = at.map((_, i) => (i === 0 ? 540 : semi && i > 2 ? 680 : 980));
+    const load = at.map((_, i) => t.axles[i]! * LB - own[i]!);
+    const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+    const cargo = t.carried * LB;
+    if (!semi) return [sum(load), sum(load.map((l, i) => l * at[i]!)) / sum(load), 1.5 + 0.25 * goal.full, 1.25 + at.at(-1)! * 0.12];
+    const fifth = body!.fifth;
+    const rear = 4050 + cargo;
+    const tail = sum(load.slice(3));
+    const centre = sum(load.slice(3).map((l, i) => l * (at[i + 3]! - fifth))) / rear;
+    const front = sum(load) - rear;
+    const pin = rear - tail;
+    const mid = (sum(load.slice(0, 3).map((l, i) => l * at[i]!)) - pin * fifth) / front;
+    return [front, mid, 1.15, 1.5, rear, centre, 1.45 + 0.5 * goal.full, 0.29 * (at.at(-1)! - fifth + 1.7)];
+  }
+  const inputs = () => {
+    const at = places(now.gap);
+    const list = reply ? bodies(at, reply) : [];
+    return Object.fromEntries([...at.map((v, i) => [`axle${i}`, v] as const), ...list.map((v, i) => [`body${i}`, v] as const)]);
+  };
+  /** Sends a new truck down the road, once its loads are known. */
+  function start() {
+    if (reduced || ride || !reply || !shape || !body) return;
+    const at = places(goal.gap);
+    left = AWAY;
+    const spec: Ride = { axles: at, fifth: shape.kind === "semi" ? body.fifth : 0, bodies: bodies(at, reply), mark: AWAY, speed: SPEED };
+    const mine = new Act<object>(1 / 60, 5);
+    ride = mine;
+    mine.open("truck", spec).catch(() => {
+      // Without the program the truck simply stands on its mark.
+      if (ride === mine) left = 0;
+    });
   }
 
-  /* ---------- Arches, their reflections, and labels ---------- */
-  const [ALONG, AROUND] = [56, 7];
+  await breathe();
+  /* ---------- Arches and labels ---------- */
+  const [ALONG, AROUND] = [64, 9];
   const index: number[] = [];
   for (let i = 0; i < ALONG; i++) {
     for (let k = 0; k < AROUND; k++) {
@@ -312,155 +286,155 @@ export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (fe
     geometry.setIndex(index);
     const material = new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false, fog: false, side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(geometry, material);
-    const twin = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
-    twin.scale.y = -1;
-    twin.position.y = WATER * 2;
-    twin.renderOrder = 4;
     mesh.renderOrder = 5;
-    mesh.frustumCulled = twin.frustumCulled = false;
-    scene.add(mesh, twin);
-    return { geometry, material, mesh, twin, share: 0, from: 0, to: 0 };
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return { geometry, material, mesh, share: 0 };
   });
+  const BASE = -0.07 - SLAB - 0.04;
   function arch(a: (typeof arches)[number], x0: number, x1: number, deep: number, fat: number) {
-    const p = a.geometry.attributes.position as THREE.BufferAttribute;
+    const at = a.geometry.attributes.position as THREE.BufferAttribute;
     const [mid, half] = [(x0 + x1) / 2, (x1 - x0) / 2];
     let v = 0;
     for (let i = 0; i <= ALONG; i++) {
       const t = (i / ALONG) * Math.PI;
-      const [cx, cy] = [mid - Math.cos(t) * half, -DECK - Math.sin(t) * deep];
+      const [cx, cy] = [mid - Math.cos(t) * half, BASE - Math.sin(t) * deep];
       const [tx, ty] = [Math.sin(t) * half, -Math.cos(t) * deep];
       const len = Math.hypot(tx, ty) || 1;
       for (let k = 0; k <= AROUND; k++) {
         const u = (k / AROUND) * Math.PI * 2;
-        p.setXYZ(v++, cx + (-ty / len) * Math.cos(u) * fat, cy + (tx / len) * Math.cos(u) * fat, FRONT - 0.2 + Math.sin(u) * fat);
+        at.setXYZ(v++, cx + (-ty / len) * Math.cos(u) * fat, cy + (tx / len) * Math.cos(u) * fat, NEAR + 0.14 + Math.sin(u) * fat);
       }
     }
-    p.needsUpdate = true;
+    at.needsUpdate = true;
   }
-  const [calm, near, tight, over] = ["#4d6a78", "#9ec7d8", "#d7ff3e", "#ff5a4a"].map((c) => new THREE.Color(c)) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
-  const tint = (share: number, into: THREE.Color) => (share > 1.000001 ? into.copy(over) : share > 0.985 ? into.copy(tight) : into.copy(calm).lerp(near, smooth((share - 0.55) / 0.43)));
+  const [calm, near, tight, over] = ["#7fa3b5", "#c5e6f4", "#d7ff3e", "#ff5a4a"].map((v) => new THREE.Color(v)) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+  const hue = (share: number, into: THREE.Color) => (share > 1.000001 ? into.copy(over) : share > 0.985 ? into.copy(tight) : into.copy(calm).lerp(near, smooth((share - 0.55) / 0.43)));
   const feet = Array.from({ length: 5 }, () => {
-    const label = tag(1.75);
+    const label = tag(0.54);
     scene.add(label.sprite);
     return label;
   });
-  const call = tag(2.2, "#d7ff3e");
+  const call = tag(0.68, "#d7ff3e");
   scene.add(call.sprite);
-  const flare = new THREE.PointLight("#ff5a4a", 0, 60, 1.4);
-  flare.position.set(0, 4, 13);
-  scene.add(flare);
 
-  const m = new THREE.Matrix4();
-  const spin = new THREE.Quaternion();
-  const zAxis = new THREE.Vector3(0, 0, 1);
-  const one = new THREE.Vector3(1, 1, 1);
-  const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  let open = 0;
+  let frames = 0;
   function step(dt: number) {
-    if (!shape || !bed) return;
+    if (!shape || !body) return;
     time += dt;
     const k = reduced ? 1 : 1 - Math.exp(-dt * 8);
     now.gap = mix(now.gap, goal.gap, k);
     now.full = mix(now.full, goal.full, k * 0.6);
-    now.roll = reduced ? 0 : Math.max(0, now.roll - dt / 1.9);
-    const eased = 1 - (1 - now.roll) ** 3;
+    // The bed stretches while the axles are dragged, and is built afresh once they stop.
+    changed += dt;
+    if (builtAt !== goal.gap && changed > 0.4 && Math.abs(now.gap - goal.gap) < 0.05) build();
     const at = places(now.gap);
     const long = at.at(-1)!;
     now.long = mix(now.long, long, k);
-    const off = -now.long / 2 + (now.roll > 0 ? eased * ROLL_IN : 0);
+    body.slide(at);
+    body.load(now.full);
+
+    const play = ride?.play(dt, inputs());
+    const still = { bounce: 0, pitch: 0, trailer: 0, hops: at.map(() => -0.02), gone: AWAY };
+    if (play) {
+      const [a, b] = [play.a.ride!, play.b.ride!];
+      const v = (i: number) => mix(a[i]!, b[i]!, play.t);
+      left = AWAY - v(0);
+      body.pose({ gone: v(0), bounce: v(1), pitch: v(2), trailer: v(3), hops: at.map((_, i) => v(4 + i * 2)) });
+    } else body.pose({ ...still, gone: AWAY - left });
+    const off = -now.long / 2 + (reduced ? 0 : left);
     truck.position.x = off;
-    bed.group.scale.x = (long + 3 - bedAt) / bedLong;
-    sign.scale.setScalar(Math.min(23, (long + 3 - bedAt) * 0.62));
-    sign.position.set(bedAt + (long + 3 - bedAt) / 2, bed.high - 2.6 + sprung.position.y, 4.5);
-    bed.load.position.y = mix(bed.low + 0.2, bed.high + 0.45, clamp(now.full, 0, 1) ** 0.5);
-    sprung.position.y = -0.24 * now.full + Math.sin(time * 21) * 0.03 * Math.min(1, now.roll * 3);
-    let n = 0;
-    at.forEach((x, i) => {
-      spin.setFromAxisAngle(zAxis, (off + x) / 1.72);
-      for (const z of i ? [-3.75, -2.7, 2.7, 3.75] : [-3.45, 3.45]) {
-        m.compose(new THREE.Vector3(x, 1.72, z), z < 0 ? spin.clone().multiply(flip) : spin, one);
-        tyres.setMatrixAt(n, m);
-        rims.setMatrixAt(n++, m);
-      }
-    });
-    tyres.count = rims.count = n;
-    tyres.instanceMatrix.needsUpdate = rims.instanceMatrix.needsUpdate = true;
 
     // Arches open once the truck has stopped.
-    const open = smooth(1 - now.roll * 1.6);
+    const parked = reduced || (left < 0.4 && !!reply);
+    open = reduced ? 1 : clamp(open + (parked ? dt / 0.7 : -dt / 0.2), 0, 1);
+    const wideOpen = smooth(open);
     const groups = reply?.groups ?? [];
-    const worst = groups.reduce((b, g, i) => (g.load / g.limit > (groups[b]?.load ?? 0) / (groups[b]?.limit ?? 1) + 1e-9 ? i : b), 0);
+    const worst = groups.reduce((b, v, i) => (v.load / v.limit > (groups[b]?.load ?? 0) / (groups[b]?.limit ?? 1) + 1e-9 ? i : b), 0);
+    const narrow = root.clientWidth < 700;
     arches.forEach((a, i) => {
-      const g = groups[i];
-      const shown = !!g && open > 0.01;
-      a.mesh.visible = a.twin.visible = shown;
-      if (!g || !shown) return;
-      a.share = mix(a.share, g.load / g.limit, k);
-      const [x0, x1] = [off + at[g.from]!, off + at[g.to]!];
-      const deep = (1.1 + (x1 - x0) * 0.165) * open;
-      const share = Math.abs(a.share - g.load / g.limit) < 0.004 ? g.load / g.limit : a.share;
+      const v = groups[i];
+      const shown = !!v && wideOpen > 0.01 && at[v.to] !== undefined;
+      a.mesh.visible = shown;
+      if (!v || !shown) return;
+      a.share = mix(a.share, v.load / v.limit, k);
+      const [x0, x1] = [off + at[v.from]!, off + at[v.to]!];
+      const deep = (0.34 + (x1 - x0) * 0.165) * wideOpen;
+      const share = Math.abs(a.share - v.load / v.limit) < 0.004 ? v.load / v.limit : a.share;
       const hot = share > 0.985;
       const pulse = share > 1.000001 ? 1 + Math.sin(time * 9) * 0.25 : 1;
-      arch(a, x0, x1, deep, (hot ? 0.3 : 0.15) * pulse);
-      tint(share, a.material.color);
-      a.material.opacity = hot ? 1 : 0.8;
-      a.twin.material.color.copy(a.material.color);
-      a.twin.material.opacity = (hot ? 0.42 : 0.16) * open;
+      arch(a, x0, x1, deep, (hot ? 0.085 : 0.042) * pulse);
+      hue(share, a.material.color);
+      a.material.opacity = hot ? 1 : 0.88;
       if (i === worst) {
-        call.sprite.position.set((x0 + x1) / 2, -DECK - deep - 1.7, FRONT + 0.5);
-        call.set(`${fmt(g.load)} of ${fmt(g.limit)} lb`, share > 1.000001 ? "#ff8f82" : share > 0.985 ? "#d7ff3e" : "#fffdf6");
+        call.sprite.position.set((x0 + x1) / 2, BASE - deep - 0.55, NEAR + 0.3);
+        call.set(`${fmt(v.load)} of ${fmt(v.limit)} lb`, share > 1.000001 ? "#ff8f82" : share > 0.985 ? "#d7ff3e" : "#fffdf6");
       }
     });
-    call.sprite.visible = open > 0.9 && groups.length > 0;
-    flare.intensity = reply && !reply.legal && open > 0.9 ? 420 + Math.sin(time * 9) * 160 : 0;
-    const small = root.clientWidth < 700;
+    call.sprite.visible = wideOpen > 0.9 && groups.length > 0;
     feet.forEach((label, i) => {
       const load = reply?.axles[i];
-      label.sprite.visible = open > 0.6 && load !== undefined && at[i] !== undefined && !small;
+      label.sprite.visible = wideOpen > 0.6 && load !== undefined && at[i] !== undefined && !narrow;
       if (!label.sprite.visible) return;
       label.set(fmt(load!));
-      label.sprite.position.set(off + at[i]!, -DECK * 0.45, FRONT + 0.6);
+      label.sprite.position.set(off + at[i]!, -0.16, NEAR + 0.35);
     });
-    call.grow(small ? 1.7 : 1);
-    (lake.material as THREE.ShaderMaterial).uniforms.t!.value = time;
+    call.grow(narrow ? 1.7 : 1);
+    trees.sway(0.35, 0.12, time);
 
     // Wide enough for the truck, with room under it for its arches.
-    const span = Math.max(now.long, small ? 34 : 44) + (small ? 9 : 30);
+    const span = Math.max(now.long, narrow ? 10.4 : 13.4) + (narrow ? 2.7 : 9.1);
     const lens = 2 * Math.tan((camera.fov * Math.PI) / 360);
-    const dist = Math.max(span / (lens * Math.min(wide, 1.66)), 34 / lens) * (small ? 1 : 1.02);
+    const dist = Math.max(span / (lens * Math.min(wide, 1.66)), 10.4 / lens) * (narrow ? 1 : 1.02);
     const yaw = -0.3 + s.lean.x * 0.06;
-    const tilt = 0.105 + s.lean.y * 0.02;
-    const aim = small ? -1.6 : -0.9;
+    const tilt = 0.1 + s.lean.y * 0.02;
+    const aim = narrow ? -0.5 : -0.28;
     camera.position.set(Math.sin(yaw) * dist * Math.cos(tilt), aim + Math.sin(tilt) * dist, Math.cos(yaw) * dist * Math.cos(tilt));
     camera.lookAt(0, aim, 0);
-    perFoot = root.clientWidth / (dist * lens * wide);
+    perFoot = (root.clientWidth / (dist * lens * wide)) * FT;
+    river.time.value = time;
+    if (frames++ % 2 === 0) river.reflect(scene, camera);
   }
 
   // Dragging along the bridge moves the rear axles.
   let held: number | undefined;
+  canvas.style.touchAction = "pan-y";
   canvas.addEventListener("pointerdown", (e) => {
     held = e.clientX;
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", (e) => {
     if (held === undefined) return;
-    const feet = (e.clientX - held) / perFoot;
-    if (Math.abs(feet) < 1) return;
+    const moved = (e.clientX - held) / perFoot;
+    if (Math.abs(moved) < 1) return;
     held = e.clientX;
-    onDrag(feet);
+    onDrag(moved);
   });
   for (const kind of ["pointerup", "pointercancel"]) canvas.addEventListener(kind, () => (held = undefined));
 
+  s.hold = false;
+  s.frame.poke();
   return {
     rig(r, gap) {
+      shape = r;
       goal.gap = now.gap = gap;
-      build(r, gap);
-      now.roll = 1;
+      build();
+      // The engine's answer for this truck sends it down the road.
+      reply = undefined;
+      ride?.close();
+      ride = undefined;
+      left = reduced ? 0 : AWAY;
+      open = 0;
       s.frame.poke();
     },
     set(t, gap, full) {
+      if (t.axles.length !== (shape?.gaps.length ?? 0) + 1) return;
       reply = t;
+      if (goal.gap !== gap) changed = 0;
       goal.gap = gap;
       goal.full = full;
+      start();
       s.frame.poke();
     },
   };
