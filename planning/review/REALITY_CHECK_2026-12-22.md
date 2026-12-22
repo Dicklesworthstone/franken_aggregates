@@ -11,7 +11,7 @@ commit is not green.
 
 - FACT: none of the five M1 product crates exists (`materials`, `plant`, `tally`, `market`, `gym`). No production
   kernel for a slate, a stockpile, a haul or a dispatch choice was found.
-- FACT: at least eleven checks fail on `main` (§4.1). One target does not compile, so `cargo test` in the verifier crate runs no
+- FACT: at least eleven checks and 16 unit or integration tests fail on `main` (§4.1). One target does not compile, so `cargo test` in the verifier crate runs no
   tests. Another is an M0 exit gate that refuses the repository's own lock file.
 - FACT: 49 of 57 open M0 beads have comments that mention landed code (keyword match). Yet 1 bead is closed, and no
   acceptance box is ticked on any bead that is not deferred.
@@ -97,6 +97,7 @@ No stage has an independent receipt. This table says what stands between each st
 | Clippy, 1.100.0 | 12 warnings in 5 crates of the main closure: ledger 4, core 3, wire 2, runtime 2, cli 1. The gate runs with `-D warnings`, so each is an error | Mostly new lints. `gate_geo_04_case.rs` cannot be linted until it compiles; the ingest closure was not linted | BD-001.04 |
 | README JSON-table example | Exit 7, REF-301 | A pointer such as `/records` is treated as a file path (`supervise.rs`, `is_scalar_value_flag`). The four tests that cover this route are marked `#[ignore]` | BD-019.08 |
 | Five more e2e scripts, first run on 2026-12-22 | `bd-019.02`, `bd-019.03`, `bd-020`, `bd-024.03` and `bd-054` fail on `ovh-a` | `bd-054.sh` has a Python syntax error, so it never passed. In `bd-019.03` and `bd-020` the script and the code now disagree about an exit code. The completions file looks out of date. For `bd-019.02` the cause is only a hypothesis | BD-001.04 |
+| 16 tests of the main closure | First full run since 2026-12-04: 1,281 pass, 20 fail, 5 ignored. 4 of the 20 fail because of the worker | The largest group: `forecast score` refuses `--witness-config`, because the verb registry never listed it. Also: `triage --cell` on an empty cell refuses its own answer. Full table on the bead | BD-001.04, 020 |
 | Plan fact check | `plan_lint.py --check-facts` exits 8 | 14 FACTs without an anchor and 1 undated URL | BD-014 |
 
 These share one cause. **A check that never meets the real thing cannot fail.** The two scripts were landed without being
@@ -516,7 +517,8 @@ Repeat when BD-019.07 closes, or in four weeks.
 | Longest chains after the four new beads | Unchanged: M0 exit 18, wedge 20, M1 exit 25; 0 cycles |
 | `partner_package_bd056.rs` after its edit on 2026-12-22 | **Not run**: no worker was free. It parses (`rustfmt`), and its text rules were replayed on the real record and on five filled-in copies |
 | 41 e2e scripts, `ovh-a`, 1.100.0, one OS user | 30 pass (`PassSelfVerified`), 9 **fail** (§4.1, and `bd-024.02`, whose last step is not built yet). `bd-003` and `bd-017` call `rch` themselves, so running them inside a worker proves nothing |
-| Per-crate tests; the other 12 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
+| `cargo test`, main closure without examples, `ts1`, 1.100.0 | **Fail**: 1,281 passed, 20 failed, 5 ignored; 4 of the 20 are the worker's doing |
+| Ingest and oracle tests; the other 12 e2e scripts | **No result** when this was written. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
 
 ## 8. Corrections to earlier drafts
 
