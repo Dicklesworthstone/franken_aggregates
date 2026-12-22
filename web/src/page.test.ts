@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { chapters } from "./chapters";
+import { checks, demos } from "./demos";
 import { KIND, refusals, RETRY, sources, TOPICS } from "./facts";
 import { index } from "./home";
 import { short, tidy, usd } from "./money";
@@ -40,7 +41,7 @@ test("search finds every chapter, figure, state, source and refusal", () => {
   expect(entries.filter(([, name]) => !name.trim())).toEqual([]);
 });
 
-test("each chapter has its own link previews", () => {
+test("each demo and chapter has its own link previews", () => {
   const share = join(import.meta.dir, "../media/share");
-  for (const id of ["home", ...chapters.map((c) => c.id)]) for (const tail of ["", "-x"]) expect(existsSync(join(share, `${id}${tail}.jpg`))).toBe(true);
+  for (const id of ["home", checks.id, ...demos.map((d) => d.id), ...chapters.map((c) => c.id)]) for (const tail of ["", "-x"]) expect(existsSync(join(share, `${id}${tail}.jpg`))).toBe(true);
 });

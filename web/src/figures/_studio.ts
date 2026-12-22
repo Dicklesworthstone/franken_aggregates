@@ -90,36 +90,36 @@ export function pileGeometry(seed: number, rough: number, tint: THREE.Color) {
 }
 
 /** A small dark label that always faces the reader. `size` is its height in scene units. */
-export function tag(size: number, colour = "#fffdf6") {
+export function tag(size: number, colour = "#fffdf6", long = 512) {
   const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [512, 96];
+  [canvas.width, canvas.height] = [long, 96];
   const ctx = canvas.getContext("2d")!;
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
-  sprite.scale.set((size * 512) / 96, size, 1);
+  sprite.scale.set((size * long) / 96, size, 1);
   sprite.renderOrder = 20;
   let last = "";
   return {
     sprite,
     /** Larger on a small screen, where the same label would be too small to read. */
     grow(k: number) {
-      sprite.scale.set((size * k * 512) / 96, size * k, 1);
+      sprite.scale.set((size * k * long) / 96, size * k, 1);
     },
     set(text: string, tone = colour) {
       if (last === text + tone) return;
       last = text + tone;
-      ctx.clearRect(0, 0, 512, 96);
+      ctx.clearRect(0, 0, long, 96);
       ctx.font = "700 52px Inter, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const wide = ctx.measureText(text).width + 52;
       ctx.fillStyle = "rgba(12,11,8,0.86)";
       ctx.beginPath();
-      ctx.roundRect(256 - wide / 2, 6, wide, 84, 28);
+      ctx.roundRect(long / 2 - wide / 2, 6, wide, 84, 28);
       ctx.fill();
       ctx.fillStyle = tone;
-      ctx.fillText(text, 256, 51);
+      ctx.fillText(text, long / 2, 51);
       map.needsUpdate = true;
     },
   };

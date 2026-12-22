@@ -40,7 +40,7 @@ export interface Shell {
 }
 
 export const tagline =
-  "An open-source simulator and practice ground for running a crushed stone, sand and gravel business. It works out what one more ton, plant hour or test is worth, with exact math that runs in your browser.";
+  "The crushed stone, sand and gravel business in open-source Rust. It prices the next ton, plant hour or test, proves the answer, and runs on real numbers right in your browser.";
 
 export function shell(o: Shell) {
   const description = o.description ?? tagline;
@@ -73,5 +73,5 @@ export function shell(o: Shell) {
     .join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0a0a08"><title>${escape(full)}</title><meta name="description" content="${escape(description)}">${o.path === "/404/" ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${origin + o.path}">`}${meta}${twitter}<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/mono.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${o.version("/site.css")}">${o.head ?? ""}<script type="module" src="${o.version("/site.js")}"></script></head>
 <body${o.start ? ` data-start="${o.start}"` : ""}${o.index ? ` data-index="${o.index}"` : ""}><a class="skip" href="#${o.start ?? "main"}">Skip to content</a><header class="top"><div class="bar"><a href="/" class="brand">${mark}<span>FrankenAggregates</span></a>${o.nav ? `<nav class="chapters" aria-label="Chapters">${o.nav}</nav>` : ""}<div class="tools">${o.index ? `<button type="button" class="btn sm find" data-find aria-label="Search this page" aria-haspopup="dialog">${icon("search")}<span>Search</span><kbd>/</kbd></button>` : ""}<a class="btn go sm hub" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${o.nav ?? ""}<div class="menu-more"><a href="${planUrl}">The plan</a><a href="${readmeUrl}">README</a><a href="${repo}">GitHub</a></div></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>
-<main id="main">${o.body}</main><footer class="end"><div class="wrap"><div class="end-brand"><a href="/" class="brand">${mark}<span>FrankenAggregates</span></a><p>Every quarry, price and customer on this page is made up, except where a public source is linked. Nothing here is engineering, legal or investment advice.</p></div>${o.foot ?? ""}</div></footer></body></html>`;
+<main id="main">${o.body}</main><footer class="end"><div class="wrap"><div class="end-brand"><a href="/" class="brand">${mark}<span>FrankenAggregates</span></a><p>The crushed stone, sand and gravel business, from the blast to the sale, in open-source Rust. Quarries on this page are examples, and public figures link to their source.</p></div>${o.foot ?? ""}</div></footer></body></html>`;
 }

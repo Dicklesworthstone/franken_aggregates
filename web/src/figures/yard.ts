@@ -3,7 +3,7 @@ import { latest, warm } from "../client/engine";
 import { insight, limit } from "../client/insight";
 import { MARGIN, OPEN } from "../client/open";
 import type { Slate } from "../client/ops";
-import { $, $$, failed, range, reader, seg, usd } from "./lib";
+import { $, $$, failed, range, reader, seg, took, usd } from "./lib";
 import type { Yard } from "./_yard3d";
 
 const CASES: Record<string, number[]> = {
@@ -19,12 +19,14 @@ export default async function (root: HTMLElement) {
   const profit = reader(root, "profit");
   const hour = reader(root, "hour");
   const line = $(root, "[data-insight]");
+  const ms = took(root);
   let scene: Yard | undefined;
   let shown: { made: number[]; caps: number[] } | undefined;
 
   const ask = latest("slate", (reply, q: { caps: number[]; hours: number }) => {
     if (!reply.ok) return failed(root, reply.error);
     const s: Slate = reply.data;
+    ms(reply.ms);
     profit(usd(s.profit), "the best plan for these markets");
     hour(usd(s.hour[0]), limit(s));
     s.ton.forEach((v, i) => {

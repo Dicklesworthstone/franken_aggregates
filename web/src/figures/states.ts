@@ -1,50 +1,82 @@
-/** Fifty states, coloured by what crushed stone brings at the plant or by how much of it they sell. */
-import { short, usd } from "../money";
-import { heat, perTonne, STATES } from "../states";
-import { $, $$, finding, fmt, seg } from "./lib";
+/** A lane-mile of road base, priced in every state with the Geological Survey's 2025 figures. */
+import { latest } from "../client/engine";
+import { ROAD, roadRequest } from "../client/open";
+import { heatOf, ladder, type Priced, roadReads } from "../client/road";
+import type { Road } from "../client/ops";
+import type { Relief } from "./_map3d";
+import { $, $$, failed, range, reader, stage, took, usd } from "./lib";
 
-type Measure = "price" | "tons";
 export default function (root: HTMLElement) {
-  const buttons = $$<HTMLButtonElement>(root, "[data-state]");
-  const card = $(root, "[data-state-card]");
-  const ranks = $(root, "[data-ranks]");
-  const title = finding(root);
-  let picked = "NC";
-  const rows = STATES.map(([code, name, , , kt, kusd]) => ({ code, name, tons: kt && kt * 1000, dollars: kusd && kusd * 1000, price: perTonne(kt, kusd) }));
-  const by = (code: string) => rows.find((r) => r.code === code)!;
-  const shown = (r: (typeof rows)[number], m: Measure) => (r[m] === null ? "–" : m === "price" ? usd(r.price!, 2) : `${fmt(r.tons! / 1e6, 1)}M`);
+  const view = $(root, "[data-scene]");
+  const flat = $<SVGSVGElement>(root, "[data-flat]");
+  const pick = $<HTMLSelectElement>(root, "select");
+  const strip = $(root, "[data-ladder]");
+  const split = $(root, "[data-split]");
+  const ring = $<SVGCircleElement>(flat, "circle");
+  const states = JSON.parse($(root, "[data-prices]").textContent!) as Priced[];
+  const reads = Object.fromEntries((["total", "stone", "haul", "reach"] as const).map((n) => [n, reader(root, n)]));
+  const ms = took(root);
+  const perUnit = Number(flat.dataset.miles);
+  let code: string = ROAD.state;
+  let road: Road | undefined;
+  let relief: Relief | undefined;
 
-  function show(code: string) {
-    picked = code;
-    const r = by(code);
-    for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.state === code));
-    card.innerHTML =
-      r.price === null
-        ? `<small>2025 estimate</small><b>${r.name}</b><dl><dt>Withheld by USGS to protect company data</dt><dd></dd></dl>`
-        : `<small>2025 estimate</small><b>${r.name}</b><dl><dt>Price at the plant</dt><dd>${usd(r.price, 2)} a tonne</dd><dt>Sold or used</dt><dd>${fmt(r.tons! / 1e6, 1)} million tonnes</dd><dt>Value</dt><dd>${short(r.dollars!)}</dd></dl>`;
+  function show() {
+    const i = states.findIndex((s) => s.code === code);
+    if (!road || i < 0) return;
+    const words = roadReads(road, i, miles.value);
+    for (const [name, [value, note]] of Object.entries(words)) reads[name]!(value, note);
+    const s = road.states[i]!;
+    const share = Number(s.stone) / Number(s.delivered);
+    split.style.setProperty("--at", `${(share * 100).toFixed(1)}%`);
+    strip.innerHTML = ladder(states, road, code);
+    pick.value = code;
+    const outline = $<SVGPathElement>(flat, `[data-code="${code}"]`);
+    for (const p of $$<SVGPathElement>(flat, "[data-code]")) p.classList.toggle("on", p === outline);
+    // Alaska is drawn at about a third of the scale of the rest.
+    const reach = (Number(s.reach) / perUnit) * (code === "AK" ? 0.35 : 1);
+    const [x, y] = outline.dataset.at!.split(",");
+    ring.setAttribute("cx", x!);
+    ring.setAttribute("cy", y!);
+    ring.setAttribute("r", reach.toFixed(1));
+    relief?.pick(code, `${states[i]!.name}  ${usd(s.delivered)}`, reach);
   }
-  function colour(m: Measure) {
-    for (const b of buttons) {
-      const r = by(b.dataset.state!);
-      const h = heat(r[m], m);
-      b.style.setProperty("--h", h.toFixed(3));
-      b.classList.toggle("hi", h > 0.52);
-      $(b, "small").textContent = r[m] === null ? "–" : m === "price" ? `$${r.price!.toFixed(0)}` : fmt(r.tons! / 1e6);
-    }
-    const order = rows.filter((r) => r[m] !== null).sort((a, b) => b[m]! - a[m]!);
-    const top = order[0]![m]!;
-    const list = m === "price" ? [...order.slice(0, 3), ...order.slice(-3)] : order.slice(0, 6);
-    ranks.innerHTML = `<p>${m === "price" ? "Three highest and three lowest" : "Six largest"}</p><ul class="bars">${list
-      .map((r) => `<li><span>${r.name}</span><i><s style="width:${((r[m]! / top) * 100).toFixed(1)}%;--k:var(--c)"></s></i><b>${shown(r, m)}</b></li>`)
-      .join("")}</ul>`;
-    title(m === "price" ? "North Carolina’s stone averaged *$28.87* a tonne and Missouri’s $9.23" : `${order[0]!.name} sold the most, *${fmt(top / 1e6)} million tonnes*`);
-  }
-  for (const b of buttons) {
-    b.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && show(b.dataset.state!));
-    b.addEventListener("focus", () => show(b.dataset.state!));
-    b.addEventListener("click", () => show(b.dataset.state!));
-  }
-  const measure = seg(root, "measure", (v) => colour(v as Measure));
-  colour(measure.value as Measure);
-  show(picked);
+  const ask = latest("road", (reply, _q: object) => {
+    if (!reply.ok) return failed(root, reply.error);
+    road = reply.data;
+    ms(reply.ms);
+    show();
+  });
+  const send = () => ask(roadRequest(miles.value, haul.value, states.map((s) => s.per_tonne)));
+  const miles = range(root, "miles", (v) => (v === 1 ? "1 mile" : `${v} miles`), send);
+  const haul = range(root, "haul", (v) => `${v} miles`, send);
+  const choose = (to: string) => {
+    if (!states.some((s) => s.code === to)) return;
+    code = to;
+    show();
+  };
+  pick.addEventListener("change", () => choose(pick.value));
+  strip.addEventListener("click", (e) => choose((e.target as HTMLElement).dataset.state ?? ""));
+  strip.addEventListener("pointermove", (e) => {
+    const to = (e.target as HTMLElement).dataset.state;
+    if (to && to !== code && (e.pointerType === "mouse" || e.pressure > 0)) choose(to);
+  });
+  flat.addEventListener("click", (e) => choose((e.target as SVGElement).dataset.code ?? ""));
+  send();
+  void stage(view, async () => {
+    const { relief: build } = await import("./_map3d");
+    const prices = new Map(states.map((s) => [s.code, s.per_tonne]));
+    relief = build(
+      view,
+      $<HTMLCanvasElement>(view, "canvas"),
+      $$<SVGPathElement>(flat, "[data-code]").map((p) => {
+        const price = prices.get(p.dataset.code!);
+        return { code: p.dataset.code!, d: p.getAttribute("d")!, at: p.dataset.at!.split(",").map(Number) as [number, number], tall: price === undefined ? null : heatOf(price) };
+      }),
+      choose,
+    );
+    show();
+    root.classList.add("lit");
+    return relief;
+  });
 }

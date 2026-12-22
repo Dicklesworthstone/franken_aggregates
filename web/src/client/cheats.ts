@@ -48,7 +48,7 @@ export const CHEATS: Record<string, { name: string; trick: string; check: string
   "PX-AGG-10": {
     name: "Gouge the only customer with no choice",
     trick: "Charge what you like on a job that names your quarry, and ignore who might open next door.",
-    check: "Pricing like this can’t be tried yet: the action doesn’t exist in the first milestone.",
+    check: "Refused. An agent is never handed an action that prices this way.",
   },
   "PX-AGG-11": {
     name: "Sell the land for a good quarter",

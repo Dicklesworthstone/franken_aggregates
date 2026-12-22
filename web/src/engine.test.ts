@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { BOOK, filingRequest, roadRequest, SUITES, truckRequest } from "./client/open";
 import type { Op, Ops, Reply } from "./client/ops";
 import { run } from "./client/wasi";
 
@@ -146,3 +147,54 @@ test("a bad request is an error, never a number", async () => {
   expect((await ask("slate", { caps: [1, 2], hours: 3 })).ok).toBe(false);
   expect((await ask("ticket", { wet: "1e9", moisture: 0 })).ok).toBe(false);
 });
+
+test("the bridge rule sets what a semi may carry, and one more pound is refused", async () => {
+  // 23 CFR 658.17: 80,000 lb gross, and 500(LN/(N-1) + 12N + 36) for each run of axles.
+  const full = await data("truck", truckRequest("semi", 32, 4));
+  expect([full.gross, full.payload, full.wet, full.dry, full.water, full.loads, full.legal]).toEqual([80000, 50000, "25.00", "24.00", "1.00", 95, true]);
+  const outer = full.groups.find((g) => g.from === 0 && g.to === 4)!;
+  expect([Number(outer.span), outer.load, outer.limit]).toEqual([51, 80000, 80000]);
+  const short = await data("truck", truckRequest("semi", 18, 4));
+  expect([short.gross, short.loads]).toEqual([71000, 116]);
+  const over = await data("truck", truckRequest("semi", 32, 4, 50001));
+  expect([over.legal, over.groups.some((g) => g.load > g.limit)]).toEqual([false, true]);
+});
+
+test("four rounded figures in Vulcan's report leave a window of 24,444 tons", async () => {
+  const printed = await data("filing", filingRequest([0, 0, 0, 0]));
+  expect([printed.fits, printed.width_tons]).toEqual([true, "24444"]);
+  // By hand: revenue of $4,985.35M at $21.985 a ton is the floor, and cash profit of $2,568.35M at $11.325 is the ceiling.
+  expect(printed.joint!.map((v) => Math.round(Number(v) * 1e6))).toEqual([226761428, 226785872]);
+  expect((await data("filing", filingRequest([0, 0, 1, 0]))).fits).toBe(false);
+});
+
+test("a mile of road is priced state by state, and each has a reach", async () => {
+  const r = await data("road", roadRequest(1, 20, [28.87, 9.23, 49.54]));
+  expect([Number(r.tons).toFixed(0), r.states.map((s) => Number(s.gate).toFixed(2))]).toEqual(["2268", ["26.19", "8.37", "44.94"]]);
+  expect(r.states.map((s) => Math.round(Number(s.stone)))).toEqual([59412, 18994, 101948]);
+  expect(r.states.map((s) => Math.round(Number(s.reach)))).toEqual([136, 38, 239]);
+});
+
+test("the ledger refuses the oversale, books a double-click once, and every forgery is caught", async () => {
+  const book = await data("ledger", { opening: BOOK.opening, events: BOOK.events });
+  expect(book.log.map((e) => e.outcome)).toEqual(["booked", "booked", "refused", "booked", "same"]);
+  expect(book.log[2]!.refusal?.code).toBe("FQUARRY-REF-304");
+  expect(book.checker).toEqual({ ok: true, free: "1000", reserved: "8975", physical: "9975" });
+  const forged = await Promise.all([1, 2, 3].map((effort) => data("ledger", { opening: BOOK.opening, events: BOOK.events, edit: 0, to: 600, effort })));
+  expect(forged.map((f) => (f.checker.ok ? "missed" : f.checker.code))).toEqual(["FQUARRY-REF-232", "FQUARRY-REF-232", "FQUARRY-REF-233"]);
+});
+
+test("the bench runs every suite the page draws, and notices a changed last digit", async () => {
+  const bench = new WebAssembly.Module(readFileSync(join(import.meta.dir, "../engine/dist/bench.wasm")));
+  const suite = async (q: object) => {
+    const r = JSON.parse(await run(bench, JSON.stringify({ op: "bench", ...q }))) as Reply<"bench">;
+    if (!r.ok) throw Error(JSON.stringify(r));
+    return r.data;
+  };
+  for (const [id, , cases, faults] of SUITES) {
+    const got = await suite({ suite: id });
+    expect([id, got.cases.length, got.faults.length, [...got.cases, ...got.faults].filter((c) => !c.ok)]).toEqual([id, cases, faults, []]);
+  }
+  const spoiled = await suite({ suite: "int_num", spoil: "int-t-01" });
+  expect(spoiled.cases.filter((c) => !c.ok).map((c) => c.id)).toEqual(["int-t-01"]);
+}, 30_000);

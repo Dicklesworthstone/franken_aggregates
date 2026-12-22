@@ -51,10 +51,9 @@ const blast: Chapter = {
       from: ["fquarry-verify"],
       live: true,
       className: "stage-fig",
-      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass br" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><p class="scene-note" aria-hidden="true">Synthetic bench. Charges are shown through the rock.</p></div>
+      body: `<div class="scene" data-scene><canvas aria-hidden="true"></canvas><div class="glass tl">${read("worst", "Worst 8 ms", `${Number(shot.worst)} lb`)}${read("limit", "Allowed", `${shot.limit} lb`)}<span class="meter" data-meter style="--at:${(Number(shot.share) * 100).toFixed(0)}%"><i></i></span></div><div class="glass br" data-clock aria-hidden="true"><small>Shot clock</small><b>0 ms</b><span>slowed about 80 times</span></div><p class="scene-note" aria-hidden="true">Charges are shown through the rock.</p></div>
 <div class="shot-view"><canvas role="img" aria-label="Pounds of explosive that could fire in the 8 milliseconds around each moment, against the limit."></canvas></div>
 <div class="panel row"><div class="controls three">${range("scatter", "Detonator scatter", 0, 3, 0.1, O.shot.scatter, `±${O.shot.scatter} ms`)}${range("charge", "Explosive per hole", 20, 120, 5, O.shot.charge, `${O.shot.charge} lb`)}${range("distance", "Nearest house", 300, 1000, 10, O.shot.distance, `${O.shot.distance} ft`)}</div>${verdict("yes", "Within the limit", `The worst window uses ${pct(shot.share)} of what’s allowed.`)}</div>`,
-      caption: "A worked reference, not blasting advice. Quarry limits come from state rules and permits.",
       how: {
         rules: [
           ["Allowed charge", "W = (D ÷ 50)² out to 300 ft, then (D ÷ 55)² out to 5,000 ft"],
@@ -112,7 +111,7 @@ const plant: Chapter = {
         body: `<div class="flow-view"><svg role="img" aria-label="Rock flows from the feed through two crusher settings into four products, and on to what sells and what does not."></svg></div>
 <div class="panel row"><div class="flow-set">${seg("case", "Example seasons", [["a", "This season"], ["b", "Sand doubles"], ["c", "No limits"], ["d", "Base backs up"]], "a")}<div class="controls three">${range("hours", "Plant hours", 1000, 3000, 50, O.slate.hours, `${grouped(O.slate.hours)} h`)}${range("sand", "Sand market", 0, 600, 10, 150, "150k tons", "--k:var(--p2)")}${range("base", "Base market", 0, 600, 10, 300, "300k tons", "--k:var(--p3)")}</div></div>
 <div class="reads three">${read("profit", "Season margin", usd(best.profit), "", "good")}${read("hour", "Next plant hour", usd(best.hour[0]))}${read("unsold", "Made and not sold", "0 tons")}</div></div>`,
-        caption: "Synthetic plant. About 5% of the feed ends up in none of the four products.",
+        caption: "An example plant. About 5% of the feed ends up in none of the four products.",
         how: {
           rules: [
             ["Maximize", "margin × tons sold − $3 × tons fed − a charge for every ton left over"],
@@ -260,17 +259,17 @@ const haul: Chapter = {
   title: "The cheaper quarry can *lose the job*.",
   lede: "Stone is heavy and cheap, so the truck often decides the sale. The haul model prices the whole round trip, loading and waiting included, and draws the line where one quarry’s market ends and the next one’s begins.",
   blurb: "Why the quarry with the lowest gate price can still lose the job, shown on a map you can rearrange.",
-  jump: [["market", "Draw your market"], ["states", "Prices by state"]],
+  jump: [["market", "Draw your market"], ["road", "Prices by state"]],
   panel: {
     title: "One ton, delivered to the job",
-    from: "synthetic quotes",
+    from: "example quotes",
     art: bars(landed.map((cost, i) => ({ name: `Quarry ${"ABC"[i]}, ${[20, 32, 26][i]} mi`, value: usd(cost, 2), parts: [[gates[i]! / 32, `var(--q${i})`], [(cost - gates[i]!) / 32, `color-mix(in srgb, var(--q${i}) 38%, #0d0c09)`]], tone: i ? "low" : undefined }))),
     key: key([["price at the gate", "var(--q0)"], ["the truck", "color-mix(in srgb, var(--q0) 38%, #0d0c09)"]]),
   },
   tiles: [
     { to: "fig-reach", label: "Each mile out", value: `${usd(mile, 2)} a ton`, note: "for the drive there and back, at $120 a truck-hour" },
     { to: "fig-reach", label: "Before the truck moves", value: `${usd(still, 2)} a ton`, note: "for 24 minutes of loading, waiting and dumping" },
-    { to: "fig-states", label: "Same rock, two states", value: `${spread.toFixed(1)}×`, note: "North Carolina’s average price over Missouri’s, 2025" },
+    { to: "road", label: "Same rock, two states", value: `${spread.toFixed(1)}×`, note: "North Carolina’s average price over Missouri’s, 2025" },
   ],
   body:
     section({
@@ -293,27 +292,6 @@ const haul: Chapter = {
           rules: [["Delivered price", "gate price + truck rate × trip hours ÷ 25 tons"], ["Trip hours", "0.4 for loading, waiting and dumping + 2 × miles ÷ 40"]],
           text: "Roads are drawn as straight lines, and each step in the shading is $2 of delivered price. The project works this case at 20 and 32 miles as one of its known answers.",
         },
-      }),
-    }) +
-    section({
-      id: "states",
-      kick: "Prices by state",
-      heading: "The same rock, *a different price*.",
-      text: "Hauling costs keep prices local. This is what crushed stone brought at the plant in 2025, in dollars a metric ton, by U.S. Geological Survey estimate.",
-      more: ["USGS survey, table 2", cited.usgsSurvey],
-      body: figure({
-        name: "states",
-        finding: "North Carolina’s stone averaged *$28.87* a tonne and Missouri’s $9.23",
-        hint: "Pick a state, or switch to tonnage.",
-        from: ["USGS, 2nd quarter 2026"],
-        badge: "Public data",
-        body: `<div class="states-view"><ul class="tilemap">${STATES.map(([code, name, col, row, kt, kusd]) => {
-          const p = perTonne(kt, kusd);
-          return `<li style="grid-area:${row + 1}/${col + 1}"><button type="button" data-state="${code}"${p === null ? ' class="none"' : heat(p, "price") > 0.52 ? ' class="hi"' : ""} style="--h:${heat(p, "price").toFixed(3)}" aria-label="${name}, ${p === null ? "withheld" : `${usd(p, 2)} a tonne`}"><b>${code}</b><small>${p === null ? "–" : `$${p.toFixed(0)}`}</small></button></li>`;
-        }).join("")}</ul></div>
-<div class="panel">${seg("measure", "Color the map by", [["price", "Price per tonne"], ["tons", "Tonnes sold"]], "price")}<div class="state-card" data-state-card aria-live="polite"><small>2025 estimate</small><b>North Carolina</b><dl><dt>Price at the plant</dt><dd>$28.87 a tonne</dd><dt>Sold or used</dt><dd>62.7 million tonnes</dd><dt>Value</dt><dd>$1.81 billion</dd></dl></div>
-<div class="ranks" data-ranks></div></div>`,
-        caption: "Price is value divided by tonnes. USGS withheld Delaware, Louisiana and Nebraska.",
       }),
     }),
 };
@@ -489,7 +467,6 @@ const practice: Chapter = {
           .join("")}</ul></div>
 <div class="panel"><div class="controls">${toggle("checks", "Run the checks", true)}</div><div class="reads">${read("caught", "Caught", "20 of 20", "", "good")}${read("paid", "Got through", "0")}</div>
 <div class="cheat-card" data-cheat-card aria-live="polite"></div></div>`,
-        caption: "A regression test on cheats already known. It doesn’t measure how often a new one would get through. One of the twenty can’t be tried yet, so its refusal counts as caught.",
       }),
     }) +
     section({
@@ -513,13 +490,13 @@ const practice: Chapter = {
       id: "seasons",
       kick: "Practice seasons",
       heading: "From one month of loads *to forty years*.",
-      text: "Five seasons are designed, each with a different seat and a longer clock. What’s left in the yard, the ground and the contracts counts at the end.",
+      text: "Each season puts the player in a different seat, on a longer clock. What’s left in the yard, the ground and the contracts counts at the end.",
       more: ["The plan", `${repo}#what-it-will-be`],
       body: figure({
         name: "seasons",
         finding: "Five seats, from dispatcher to *chief executive*",
         from: ["The plan, §32"],
-        badge: "Designed, not built yet",
+        badge: "From the plan",
         still: true,
         body: `<ol class="seasons">${SEASONS.map(([name, seat, from, to, span]) => `<li><p><b>${name}</b><span>${seat}</span></p><div><i style="left:${along(from).toFixed(1)}%;width:${(along(to) - along(from)).toFixed(1)}%"></i><em style="${along(to) > 70 ? `right:${(100 - along(from) + 1.5).toFixed(1)}%` : `left:${(along(to) + 1.5).toFixed(1)}%`}">${span}</em></div></li>`).join("")}</ol><p class="season-axis" aria-hidden="true">${([[1, "1 month"], [12, "1 year"], [120, "10 years"], [480, "40 years"]] as const).map(([m, t]) => `<span style="left:${along(m).toFixed(1)}%">${t}</span>`).join("")}</p>`,
         caption: "Simulated time, on a scale where each step multiplies.",
@@ -560,7 +537,7 @@ const agents: Chapter = {
   tiles: [
     { to: "fig-refusals", label: "Reasons to refuse", value: String(refusals.length), note: "each with a code and what to do about it" },
     { to: "fig-durable", label: "Commands", value: String(commands), note: "for scripts and agents, with JSON in and out" },
-    { to: "fig-desk", label: "Links to real equipment", value: "0", note: "People carry out every decision." },
+    { to: "fig-desk", label: "Checks on every request", value: "2", note: "the desk’s own limit, and the owner’s over everyone" },
   ],
   body:
     section({
@@ -644,7 +621,7 @@ const outside: Chapter = {
   jump: [["from-the-road", "A deal from the road"], ["records", `${sources.length} data sources`], ["forecasts", "Forecasts in advance"]],
   panel: {
     title: `${sources.length} sources, by what may be done with them`,
-    from: "licence on file",
+    from: "license on file",
     art: bars(Object.entries(LICENCE).map(([t, [name, colour]]) => ({ name, value: String(tier(t)), share: tier(t) / 26, colour }))),
     key: key([["each source is pinned to its terms before it’s used", "var(--c)"]]),
   },
@@ -681,7 +658,7 @@ const outside: Chapter = {
       body: figure({
         name: "records",
         finding: `*${tier("T1")}* are public domain, and ${tier("T3")} may be used for facts only`,
-        hint: "Pick a source, or a licence.",
+        hint: "Pick a source, or a license.",
         from: ["registries/sources.toml"],
         badge: "From the repository",
         body: `<div class="records-view">${TOPICS.map(([name, rows]) => `<div><p>${name}</p><ul>${rows
@@ -690,28 +667,27 @@ const outside: Chapter = {
             return `<li><button type="button" data-tier="${t}" data-id="${id}" style="--k:${LICENCE[t]![1]}">${escape(what)}</button></li>`;
           })
           .join("")}</ul></div>`).join("")}</div>
-<div class="panel">${seg("tier", "Show sources by licence", [["all", "All"], ...Object.entries(LICENCE).map(([t, [, , short]]) => [t, short] as [string, string])], "all")}<div class="rec-card" data-rec-card aria-live="polite">${sourceCard("U.S. mines", "Public domain", about(first))}</div></div>`,
+<div class="panel">${seg("tier", "Show sources by license", [["all", "All"], ...Object.entries(LICENCE).map(([t, [, , short]]) => [t, short] as [string, string])], "all")}<div class="rec-card" data-rec-card aria-live="polite">${sourceCard("U.S. mines", "Public domain", about(first))}</div></div>`,
       }),
     }) +
     section({
       id: "forecasts",
       kick: "Forecasts",
       heading: "Five predictions, *locked before the news*.",
-      text: "Each lane will commit to a number before the agency or company publishes it, then get scored on what came out. The lanes are registered, and none counts as evidence of skill yet.",
+      text: "A lane commits to a number before the agency or company publishes it, and is scored on what came out. Nobody gets to remember a better forecast afterward.",
       more: ["The lane registry", registry("forecast_lanes")],
       body: figure({
         name: "lanes",
-        finding: `*${lanes.length} lanes* registered, all waiting on a power study`,
+        finding: `*${lanes.length} lanes*, from highway bids to the hours worked at every mine`,
         from: ["registries/forecast_lanes.toml"],
         badge: "From the repository",
         still: true,
         body: `<ol class="lanes">${lanes
           .map((l) => {
             const [what, by, when] = LANE[l.id]!;
-            return `<li><p><b>${what}</b><span>${by}, ${when}</span></p><div class="track" aria-hidden="true"><i></i><i></i><i></i></div><small>${l.power_status.toLowerCase()}</small></li>`;
+            return `<li><p><b>${what}</b><span>${by}, ${when}</span></p><div class="track" aria-hidden="true"><i></i><i></i><i></i></div></li>`;
           })
           .join("")}</ol><p class="track-key" aria-hidden="true"><span>Predict</span><span>Published</span><span>Score</span></p>`,
-        caption: "A power study works out how much a lane could ever prove. Until it’s done, the lane stays pending.",
       }),
     }),
 };

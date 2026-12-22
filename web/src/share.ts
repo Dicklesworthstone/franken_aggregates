@@ -1,16 +1,17 @@
 /**
  * Photographs the built site in Chrome: the hero's still pictures (media/yard*.jpg), and a link preview
- * for the page and for each chapter, at 1200x630 for Open Graph (media/share/<id>.jpg) and 1200x600 for
- * X (media/share/<id>-x.jpg). Each preview is the chapter's own figure, running, at poster size, so
- * every number in one is the engine's.
+ * for the page, each live demo and each chapter, at 1200x630 for Open Graph (media/share/<id>.jpg) and
+ * 1200x600 for X (media/share/<id>-x.jpg). Each preview is the page's own figure, running, at poster
+ * size, so every number in one is the engine's.
  *
- *   bun run build && bun src/share.ts [yard] [home] [chapter ids...] && bun run build
+ *   bun run build && bun src/share.ts [yard] [home] [demo and chapter ids...] && bun run build
  *
  * CHROME picks the browser binary.
  */
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { checks, demos } from "./demos";
 import { chapters } from "./home";
 import { host, mark } from "./layout";
 import { title, type Chapter } from "./parts";
@@ -127,17 +128,18 @@ const words = (o: { kick: string; head: string; path?: string; line?: string; ti
   `<div class="pc-brand">${mark}FrankenAggregates</div><p class="pc-url">${host.replace("https://", "")}<b>${o.path ?? ""}</b></p><p class="pc-kick"><i></i>${o.kick}</p><h1 class="pc-title">${title(o.head)}</h1>${o.line ? `<p class="pc-line">${o.line}</p>` : ""}<ul class="pc-tiles">${o.tiles}</ul><i class="pc-tick"></i><i class="pc-tick"></i><i class="pc-base"></i>`;
 const tile = (label: string, value: string, bad = false) => `<li${bad ? ' class="bad"' : ""}><small>${label}</small><b>${value}</b></li>`;
 /** Shrinks the headline until it clears the tiles. */
-const settle = (page: Page, wide: number, tall: number) =>
+const settle = (page: Page, wide: number, tall: number, most = 86) =>
   page.evaluate(
-    ({ wide, tall }) => {
+    ({ wide, tall, most }) => {
       const el = document.querySelector<HTMLElement>(".pc-title")!;
       el.style.width = `${wide}px`;
-      let size = 86;
+      let size = most;
+      el.style.fontSize = `${Math.min(80, size)}px`;
       while (size > 44 && (el.scrollHeight > tall || el.scrollWidth > wide + 6)) el.style.fontSize = `${--size}px`;
       const line = document.querySelector<HTMLElement>(".pc-line");
       if (line) line.style.top = `${el.offsetTop + el.offsetHeight + 8}px`;
     },
-    { wide, tall },
+    { wide, tall, most },
   );
 
 async function home(browser: Browser) {
@@ -226,10 +228,118 @@ async function card(browser: Browser, c: Chapter) {
   }
 }
 
+/** How a live demo sits in its preview. The section itself moves onto the card, still running, and only `part` shows. */
+interface Stage {
+  kick: string;
+  part: string;
+  /** Where the part goes, and anything else it needs at this size. */
+  css: (h: number) => string;
+  /** The headline's width, its largest size and the lowest it may reach, measured up from the bottom edge. */
+  words: number;
+  size?: number;
+  floor?: number;
+  shade?: string;
+  paper?: boolean;
+  /** Run in the page once the demo is ready. */
+  act?: string;
+  /** Each value is read off the running demo when it starts with "[". */
+  tiles: [label: string, value: string, bad?: boolean][];
+}
+const STAGES: Record<string, Stage> = {
+  truck: {
+    kick: "Federal weight law, live",
+    part: ".demo-scene",
+    words: 1080,
+    size: 66,
+    floor: 366,
+    css: (h) => `.pc-tiles{right:56px;justify-content:space-between}.pc-art .demo-scene{inset:0!important;height:${h}px!important;max-height:none!important;margin:0!important;background:none!important}`,
+    shade: "linear-gradient(180deg,rgb(10 10 8/.9),rgb(10 10 8/.35) 34%,transparent 48%),linear-gradient(0deg,rgb(10 10 8/.35),transparent 20%)",
+    tiles: [["Legal load", '[data-read="load"] b'], ["Loads for a lane-mile", '[data-read="trips"] b']],
+  },
+  filing: {
+    kick: "Vulcan Materials, 2025",
+    part: ".bands-view",
+    words: 500,
+    size: 76,
+    floor: 250,
+    paper: true,
+    css: (h) => `.pc-art .bands-view{position:absolute;zoom:1.5;left:394px;top:70px;width:372px;height:${(h - 150) / 1.5}px;padding:18px 20px;border-radius:20px;background:#fffdf7;box-shadow:0 0 0 1px rgb(40 30 6/.12),0 40px 80px -40px rgb(60 44 10/.7)}.pc-art .bands-view svg{height:100%!important;width:100%!important}`,
+    tiles: [["Tons, as printed", "226.8 million"], ["The only tonnages that fit every figure", "[data-answer] b"]],
+  },
+  road: {
+    kick: "Government price data, live",
+    part: ".demo-scene",
+    words: 470,
+    size: 72,
+    css: (h) => `.pc-art .demo-scene{inset:0!important;height:${h}px!important;margin:0!important}`,
+    shade: "linear-gradient(90deg,#0a0d11 0,rgb(10 13 17/.85) 26%,transparent 48%),linear-gradient(0deg,rgb(10 13 17/.95),transparent 26%)",
+    tiles: [["A North Carolina lane-mile", '[data-read="total"] b'], ["The rock", '[data-read="stone"] b'], ["The trucks", '[data-read="haul"] b']],
+  },
+  ledger: {
+    kick: "The project’s own ledger, live",
+    part: ".pages",
+    words: 1080,
+    size: 78,
+    floor: 380,
+    act: `document.querySelector('.demo-ledger [data-range],.demo-ledger [data-seg="effort"] [data-v="2"]')?.click()`,
+    css: (h) => `.pc-art .pages{position:absolute;left:0;top:${h - 372}px;width:1200px;margin:0!important;padding:0 56px!important;gap:26px!important;overflow:visible!important}.pc-art .page{flex:1 1 0!important}.pc-art .page button{min-height:158px!important}`,
+    tiles: [["Tons sold twice", "0"], ["Page 1, forged and resealed", "Caught", true], ["Checked by", "A second program"]],
+  },
+  checks: {
+    kick: "The test bench, live",
+    part: ".suites",
+    words: 470,
+    size: 78,
+    act: `document.querySelector(".bench [data-go]").click()`,
+    css: (h) => `.pc-art .suites{position:absolute;left:566px;top:104px;width:588px;margin:0!important;gap:13px 18px!important;padding:22px 24px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);border-radius:22px;background:rgb(15 14 11/.92);transform-origin:0 0;align-content:space-between;height:${h - 150}px}.pc-art .suites li{flex:0 0 calc(25% - 14px)!important}.pc-art .suites li:last-child{flex:1 1 40%!important}.pc-art .suites p b{display:none}.pc-art .suites p{margin-bottom:6px!important;font-size:15px!important;white-space:nowrap}.pc-art .suites i{width:11.5px!important;height:11.5px!important}`,
+    tiles: [["Known answers", "221"], ["Planted mistakes", "118"]],
+  },
+};
+
+async function stage(browser: Browser, d: { id: string; title: string; colour: string }) {
+  const art = STAGES[d.id]!;
+  for (const [tail, h] of SIZES) {
+    const page = await open(browser, 1200, h, 2);
+    const root = page.locator(d.id === "checks" ? ".bench" : `#${d.id}`);
+    await root.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await root.and(page.locator("[data-ready]")).waitFor();
+    if (art.part === ".demo-scene") await page.waitForSelector(`#${d.id}.lit`);
+    if (art.act) await page.evaluate(art.act);
+    if (d.id === "checks") await page.waitForSelector(".bench.ran");
+    const tiles = await page.evaluate(
+      ({ id, tiles }) => tiles.map(([label, value, bad]) => [label, value.startsWith("[") ? document.querySelector(`#${id} ${value}`)!.textContent! : value, bad] as [string, string, boolean?]),
+      { id: d.id, tiles: art.tiles },
+    );
+    const paper = `.poster-card.paper{color:#14110a;background:radial-gradient(760px 460px at 92% 0,#fbf6ea,transparent),linear-gradient(rgb(40 30 6/.05) 1px,transparent 1px) 0 0/100% 34px,#ece4d2}.paper .pc-kick{color:#4b5a14}.paper .pc-kick i{background:#6d8a00;box-shadow:0 0 0 5px rgb(109 138 0/.22)}.paper .pc-url{color:#3d3729;background:rgb(255 253 246/.8);border-color:rgb(40 30 6/.24)}.paper .pc-url b{color:#4b5f00}.paper .pc-title em{background:linear-gradient(96deg,#3f5200,#6d8a00);-webkit-background-clip:text;background-clip:text}.paper .pc-tick{border-color:rgb(40 30 6/.4)}.paper .pc-tiles{flex-direction:column;align-items:flex-start}.paper .pc-tiles li{background:#14130d;border-color:#14130d;border-top-color:#d7ff3e;color:#e4ff7a}`;
+    await page.addStyleTag({
+      content: `:root{--h:${h}px}${FRAME}${paper}
+      .pc-art,.pc-art>*{position:absolute!important;inset:0!important;margin:0!important;padding:0!important;border:0!important;background:none!important;box-shadow:none!important;overflow:visible!important;isolation:auto}
+      .pc-art *:not(${art.part},${art.part} *):not(:has(${art.part})){display:none!important}
+      .pc-art :has(${art.part}){position:static!important;display:block!important;max-width:none!important;margin:0!important;padding:0!important}
+      .pc-art ${art.part}{z-index:0!important}.pc-art .demo-scene::after{display:none!important}
+      .pc-shade{background:${art.shade ?? "none"}}${art.css(h)}`,
+    });
+    await page.evaluate(
+      ({ html, colour, sel, paper }) => {
+        document.body.insertAdjacentHTML("beforeend", `<div class="poster-card ${paper ? "paper" : "solid"}" style="--c:${colour}"><div class="pc-art"></div><div class="pc-shade"></div>${html}</div>`);
+        document.querySelector(".pc-art")!.append(document.querySelector(sel)!);
+        dispatchEvent(new Event("resize"));
+      },
+      { html: words({ kick: art.kick, head: d.title, path: `/${d.id}`, tiles: tiles.map(([label, value, bad]) => tile(label, value, bad)).join("") }), colour: d.colour, sel: d.id === "checks" ? ".bench" : `#${d.id}`, paper: !!art.paper },
+    );
+    await settle(page, art.words, h - 156 - (art.floor ?? 170), art.size);
+    await page.waitForTimeout(art.part === ".demo-scene" ? 5200 : 1400);
+    await shrink(browser, page, h, `${d.id}${tail}.jpg`);
+    await page.close();
+  }
+}
+
 const browser = await chromium.launch({ executablePath: chrome, args: ["--use-angle=metal", "--ignore-gpu-blocklist"] });
 try {
   if (wanted("yard")) await yard(browser);
   if (wanted("home")) await home(browser);
+  const stages = [...demos, { ...checks, colour: "#d7ff3e" }].filter((d) => wanted(d.id));
+  for (let i = 0; i < stages.length; i += 3) await Promise.all(stages.slice(i, i + 3).map((d) => stage(browser, d)));
   const cards = chapters.filter((c) => wanted(c.id));
   for (let i = 0; i < cards.length; i += 3) await Promise.all(cards.slice(i, i + 3).map((c) => card(browser, c)));
 } finally {

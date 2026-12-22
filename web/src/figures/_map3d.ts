@@ -163,7 +163,7 @@ export function relief(root: HTMLElement, canvas: HTMLCanvasElement, states: Sta
     flag.sprite.visible = pole.visible = grown > 0.75 && !!at;
     // Framed on the lower 48, from the south and a little above.
     const lens = 2 * Math.tan((camera.fov * Math.PI) / 360);
-    const dist = Math.max((desk ? 1560 : small ? 930 : 1010) / (lens * wide), (small ? 560 : 640) / lens) * (reduced ? 1 : mix(1.16, 1, smooth(grown)));
+    const dist = Math.max((desk ? 1560 : small ? 930 : 1010) / (lens * (desk ? Math.min(wide, 1.92) : wide)), (small ? 560 : 640) / lens) * (reduced ? 1 : mix(1.16, 1, smooth(grown)));
     const yaw = s.lean.x * 0.13 + (reduced ? 0 : Math.sin(time * 0.16) * 0.03);
     const tilt = 0.86 + s.lean.y * 0.06;
     camera.position.set(Math.sin(yaw) * dist * Math.cos(tilt), Math.sin(tilt) * dist, Math.cos(yaw) * dist * Math.cos(tilt));

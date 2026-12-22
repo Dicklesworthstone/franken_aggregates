@@ -29,6 +29,7 @@ export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (fe
     else s.camera.clearViewOffset();
   });
   const { scene, camera, renderer } = s;
+  camera.far = 900;
   renderer.toneMappingExposure = 1.12;
   const env = new THREE.PMREMGenerator(renderer);
   scene.environment = env.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -44,7 +45,7 @@ export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (fe
   paint.fillRect(0, 0, 16, 512);
   const dusk = new THREE.CanvasTexture(sky);
   dusk.colorSpace = THREE.SRGBColorSpace;
-  const dome = new THREE.Mesh(new THREE.PlaneGeometry(900, 260), new THREE.MeshBasicMaterial({ map: dusk, fog: false, toneMapped: false }));
+  const dome = new THREE.Mesh(new THREE.PlaneGeometry(1400, 260), new THREE.MeshBasicMaterial({ map: dusk, fog: false, toneMapped: false }));
   dome.position.set(20, 13, -190);
   scene.add(dome);
   for (const [z, high, seed, colour] of [[-170, 15, 3, "#2a1d1c"], [-130, 10, 9, "#1b1512"], [-96, 6, 17, "#110e0b"]] as const) {
@@ -423,9 +424,9 @@ export function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDrag: (fe
     (lake.material as THREE.ShaderMaterial).uniforms.t!.value = time;
 
     // Wide enough for the truck, with room under it for its arches.
-    const span = Math.max(now.long, 34) + (small ? 9 : 30);
+    const span = Math.max(now.long, small ? 34 : 44) + (small ? 9 : 30);
     const lens = 2 * Math.tan((camera.fov * Math.PI) / 360);
-    const dist = Math.max(span / (lens * wide), 34 / lens) * (small ? 1 : 1.02);
+    const dist = Math.max(span / (lens * Math.min(wide, 1.66)), 34 / lens) * (small ? 1 : 1.02);
     const yaw = -0.3 + s.lean.x * 0.06;
     const tilt = 0.105 + s.lean.y * 0.02;
     const aim = small ? -1.6 : -0.9;
