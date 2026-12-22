@@ -705,8 +705,8 @@ fn smoke_script_records_nightly_2026_08_31_fallback_without_overwriting_failed_s
     assert!(
         stable_rec["detail"]["toolchain_identity"]
             .as_str()
-            .is_some_and(|s| s.starts_with("stable:")),
-        "stable step must record stable toolchain: {}",
+            .is_some_and(|s| s.starts_with(&format!("{PINNED_CHANNEL}:"))),
+        "stable step must record the exact pinned toolchain: {}",
         stable_rec["detail"]["toolchain_identity"]
     );
     assert!(

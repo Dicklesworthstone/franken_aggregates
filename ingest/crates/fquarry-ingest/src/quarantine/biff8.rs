@@ -223,7 +223,7 @@ fn unicode(bytes: &[u8], count: usize, wide: bool) -> Result<String, IngestError
         return Err(refusal("invalid_biff8_unicode_length"));
     }
     let units: Vec<u16> = if wide {
-        bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect()
+        bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect()
     } else {
         bytes.iter().map(|byte| u16::from(*byte)).collect()
     };
@@ -477,7 +477,7 @@ fn selected_table(
                 if data.len() != 2 + count * 8 {
                     return Err(refusal("invalid_biff8_merged_cells"));
                 }
-                for range in data[2..].chunks_exact(8) {
+                for range in data[2..].as_chunks::<8>().0 {
                     let (first_row, last_row) = (u32::from(word(range, 0)?) + 1, u32::from(word(range, 2)?) + 1);
                     let (first_col, last_col) = (u32::from(word(range, 4)?) + 1, u32::from(word(range, 6)?) + 1);
                     if first_row > last_row || first_col > last_col || last_col > 256 {

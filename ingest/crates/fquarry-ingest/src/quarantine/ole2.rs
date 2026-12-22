@@ -25,7 +25,7 @@ pub(super) struct WorkbookStream {
 
 pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError> {
     if raw.len() < 3 * SECTOR_BYTES || raw.len() > MAX_CONTAINER_BYTES
-        || raw.len() % SECTOR_BYTES != 0 || !raw.starts_with(&OLE2_BIFF8_MAGIC)
+        || !raw.len().is_multiple_of(SECTOR_BYTES) || !raw.starts_with(&OLE2_BIFF8_MAGIC)
     {
         return Err(refusal("invalid_or_over_budget_ole2_container"));
     }
@@ -81,8 +81,8 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
     let mut fat = Vec::with_capacity(sectors);
     for &id in &fat_sectors {
         claim(&mut claimed, id)?;
-        for bytes in sector(raw, id)?.chunks_exact(4) {
-            let value = u32::from_le_bytes(bytes.try_into().expect("four bytes"));
+        for bytes in sector(raw, id)?.as_chunks::<4>().0 {
+            let value = u32::from_le_bytes(*bytes);
             if fat.len() < sectors {
                 fat.push(value);
             } else if value != FREE {
@@ -102,7 +102,7 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
     }
     let mut reader = ChainReader { raw, fat, claimed };
     let directory = reader.read(dword(raw, 48)?, None, MAX_DIRECTORY_BYTES)?;
-    let entries = directory.chunks_exact(128).map(Entry::decode)
+    let entries = directory.as_chunks::<128>().0.iter().map(|entry| Entry::decode(entry))
         .collect::<Result<Vec<_>, _>>()?;
     let root = entries.first().filter(|entry| entry.kind == 5)
         .ok_or_else(|| refusal("missing_ole2_root_directory"))?;
@@ -243,13 +243,13 @@ impl Entry {
             String::new()
         } else {
             let len = word(bytes, 64)? as usize;
-            if !matches!(kind, 1 | 2 | 5) || !(2..=64).contains(&len) || len % 2 != 0
+            if !matches!(kind, 1 | 2 | 5) || !(2..=64).contains(&len) || !len.is_multiple_of(2)
                 || word(bytes, len - 2)? != 0
             {
                 return Err(refusal("invalid_ole2_directory_entry"));
             }
-            let units: Vec<u16> = bytes[..len - 2].chunks_exact(2)
-                .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]])).collect();
+            let units: Vec<u16> = bytes[..len - 2].as_chunks::<2>().0.iter()
+                .map(|pair| u16::from_le_bytes(*pair)).collect();
             if units.contains(&0) {
                 return Err(refusal("invalid_ole2_directory_name"));
             }

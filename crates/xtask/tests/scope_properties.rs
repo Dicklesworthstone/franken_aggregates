@@ -31,10 +31,15 @@ fn controls_dir() -> PathBuf {
 }
 
 fn isolated_tempdir() -> TempDir {
+    let canon_root = fs::canonicalize(repo_root()).unwrap_or_else(|_| repo_root());
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     fs::create_dir_all(&base).expect("create CARGO_TARGET_TMPDIR");
-    let dir = tempfile::tempdir_in(&base).expect("tempdir in CARGO_TARGET_TMPDIR");
-    let canon_root = fs::canonicalize(repo_root()).unwrap_or_else(|_| repo_root());
+    // Cargo's own folder lies inside the repository when the target directory does.
+    let base = match fs::canonicalize(&base) {
+        Ok(canon) if !canon.starts_with(&canon_root) => canon,
+        _ => std::env::temp_dir(),
+    };
+    let dir = tempfile::tempdir_in(&base).expect("tempdir outside the repository");
     let canon_dir = fs::canonicalize(dir.path()).unwrap_or_else(|_| dir.path().to_path_buf());
     assert!(
         !canon_dir.starts_with(&canon_root),
