@@ -4070,7 +4070,7 @@ svg .n {
 }
 @media (min-width: 1100px) {
   .doors {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .doors a {
     grid-template-columns: minmax(0, 1fr);
@@ -4300,24 +4300,24 @@ svg .n {
   .demo-truck > .demo-scene {
     height: 55rem;
   }
-  .demo:not(.demo-road) .demo-head {
+  .demo:not(.demo-road, .demo-quarries) .demo-head {
     display: grid;
     flex: 1;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     column-gap: 2.5rem;
   }
-  .demo:not(.demo-road) .demo-head > .kick {
+  .demo:not(.demo-road, .demo-quarries) .demo-head > .kick {
     grid-column: 1 / -1;
   }
-  .demo:not(.demo-road) .demo-head > .d2 {
+  .demo:not(.demo-road, .demo-quarries) .demo-head > .d2 {
     grid-row: 2 / 4;
   }
-  .demo:not(.demo-road) .demo-head > .lede {
+  .demo:not(.demo-road, .demo-quarries) .demo-head > .lede {
     margin-top: 0.3rem;
     font-size: 1.08rem;
   }
-  .demo-road .demo-head > .lede,
-  .demo-road .chips {
+  :is(.demo-road, .demo-quarries) .demo-head > .lede,
+  :is(.demo-road, .demo-quarries) .chips {
     max-width: min(30rem, 36vw);
   }
   .demo-road > .demo-scene {
@@ -5629,5 +5629,226 @@ svg.flat circle {
   }
   .against td {
     white-space: normal;
+  }
+}
+
+/* Every quarry in the country */
+.demo-quarries {
+  background:
+    radial-gradient(60rem 34rem at 72% 12%, rgb(64 120 168 / 0.2), transparent 70%),
+    #070b10;
+}
+.demo-quarries > .demo-scene {
+  height: clamp(17rem, 82vw, 32rem);
+}
+.demo-quarries > .demo-scene canvas {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.demo-quarries > .demo-scene::after {
+  background: linear-gradient(0deg, #070b10 0, transparent 14%);
+}
+.map-do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem 1.2rem;
+  margin-top: 1.3rem;
+}
+.map-do .op-key {
+  margin: 0;
+}
+.demo-quarries .btn.sm svg {
+  width: 1rem;
+  height: 1rem;
+}
+.demo-quarries .btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--c) 60%, transparent);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.demo-quarries [data-here],
+.demo-quarries [data-play] {
+  justify-self: start;
+}
+.spot {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  display: grid;
+  gap: 0.1rem;
+  width: max-content;
+  max-width: 19rem;
+  padding: 0.65rem 0.85rem 0.7rem;
+  border: 1px solid var(--line-2);
+  border-radius: 0.8rem;
+  background: rgb(8 12 17 / 0.9);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--soft);
+  pointer-events: none;
+}
+.spot[hidden] {
+  display: none;
+}
+.spot b {
+  font-size: 0.95rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.spot small {
+  margin-top: 0.2rem;
+  font: 500 0.72rem/1.4 var(--mono);
+  letter-spacing: -0.02em;
+  color: color-mix(in srgb, var(--k) 55%, var(--soft));
+}
+.offers-map {
+  display: grid;
+}
+.offers-map li {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  transition: background-color 0.2s;
+}
+.offers-map li:first-child {
+  padding-top: 0;
+}
+.offers-map li:hover {
+  background: linear-gradient(90deg, transparent, rgb(255 244 214 / 0.05), transparent);
+}
+.offers-map i {
+  display: grid;
+  place-items: center;
+  height: 1.6rem;
+  border-radius: 0.45rem;
+  background: rgb(255 244 214 / 0.12);
+  font-size: 0.86rem;
+  font-weight: 800;
+  font-style: normal;
+  color: var(--soft);
+}
+.offers-map li:first-child i {
+  background: var(--go);
+  color: #0d0c08;
+}
+.offers-map span {
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+.offers-map small {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 450;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.offers-map p {
+  text-align: right;
+}
+.offers-map b {
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.offers-map li:first-child b {
+  color: var(--go);
+}
+.offers-map p small {
+  font-family: var(--mono);
+  letter-spacing: -0.04em;
+}
+.years {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 4.6rem;
+}
+.years i {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+  opacity: 0.42;
+  transition: opacity 0.2s;
+}
+.years i.on {
+  opacity: 1;
+}
+.years s {
+  flex: none;
+  background: var(--k);
+}
+.years s:first-child {
+  border-radius: 2px 2px 0 0;
+}
+.map-how {
+  margin-top: 0.9rem;
+}
+.map-how summary {
+  margin-left: 0;
+}
+.map-how p {
+  max-width: 62rem;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+.map-how p + p {
+  margin-top: 0.7rem;
+}
+@media (min-width: 1000px) {
+  .demo-quarries > .demo-scene {
+    height: 50rem;
+  }
+  .demo-quarries .demo-over {
+    min-height: 47rem;
+  }
+}
+/* Up close the map runs under the words, so it dims behind them. */
+.demo-quarries > .demo-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, rgb(7 11 16 / 0.94) 12%, rgb(7 11 16 / 0.82) 32%, transparent 52%);
+  transition: opacity 0.8s;
+}
+@media (min-width: 1000px) {
+  .demo-quarries.close > .demo-scene::before {
+    opacity: 1;
+  }
+}
+html:not(.js) .demo-quarries .demo-scene,
+html:not(.js) .map-do .btn {
+  display: none;
+}
+html:not(.js) .demo-quarries .demo-over {
+  min-height: 0;
+  padding-bottom: 2.4rem;
+}
+.map-do .op-key {
+  flex: 1 0 100%;
+}
+.map-do .op-key small {
+  font-size: inherit;
+}
+.map-do .op-key b {
+  margin-right: 0.3em;
+  color: var(--text);
+}
+@media (min-width: 1000px) {
+  .map-do {
+    max-width: min(34rem, 35vw);
   }
 }

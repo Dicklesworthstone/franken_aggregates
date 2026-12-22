@@ -7,6 +7,7 @@ import { chapters, foot, home, index, nav } from "./home";
 import { origin, shell, type Shell } from "./layout";
 import { machines } from "./machines";
 import { icon, plain, title } from "./parts";
+import { files as quarryFiles } from "./quarries";
 
 const root = resolve(import.meta.dir, "..");
 const out = resolve(root, process.env.OUT_DIR ?? "out");
@@ -105,6 +106,7 @@ for (const [name, pkg, file] of [
 }
 // The state outlines in the page are drawn from us-atlas.
 emit("data/us-atlas-license.txt", readFileSync(join(root, "node_modules/us-atlas/LICENSE")));
+for (const [path, data] of quarryFiles) emit(path, data);
 
 /* ---------- Pages ---------- */
 const version = (file: string) => `${file}?v=${hash(readFileSync(join(out, file)))}`;

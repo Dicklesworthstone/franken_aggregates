@@ -1,4 +1,4 @@
-/** The live demos under the hero: four questions put to the project's own Rust with real rules and published numbers. */
+/** The live demos under the hero: questions put to the project's own Rust with real rules and published numbers. */
 import { answer } from "./answers";
 import { bookVerdict, pages, stock } from "./client/book";
 import { digits, filingChart, filingFinding } from "./client/filing";
@@ -9,6 +9,7 @@ import { cited } from "./facts";
 import { MILES, SHAPES } from "./geography";
 import { crateUrl, escape, repo } from "./layout";
 import { copy, icon, kick, range, read, seg, title, usd, verdict, type Icon } from "./parts";
+import { quarryDemo } from "./quarries";
 import { perTonne, STATES } from "./states";
 
 export interface Demo {
@@ -135,8 +136,11 @@ const ledgerDemo: Demo = {
 <div class="ledger-foot"><div><p class="micro">Pick a page above, then choose how far you’ll go to hide the change</p>${seg("effort", "How far to go", [["0", "Leave it alone"], ["1", "Change the number"], ["2", "And reseal that page"], ["3", "And reseal every page after it"]], "0")}</div>${verdict(...bookVerdict(book, honest))}</div></div></div>`,
 };
 
-export const demos: Demo[] = [truckDemo, filingDemo, roadDemo, ledgerDemo];
-const section = (d: Demo) => `<section class="demo demo-${d.id}" id="${d.id}" data-fig="${{ truck: "truck", filing: "filing", road: "states", ledger: "book" }[d.id]}" data-chapter="live" style="--c:${d.colour}" aria-labelledby="${d.id}-title">${d.body}</section>`;
+/* ---------- Every quarry on a map ---------- */
+const mapDemo: Demo = await quarryDemo(Object.fromEntries(PRICED.map((s, i) => [s.code, road.states[i]!.gate])), head, chips);
+
+export const demos: Demo[] = [mapDemo, truckDemo, filingDemo, roadDemo, ledgerDemo];
+const section = (d: Demo) => `<section class="demo demo-${d.id}" id="${d.id}" data-fig="${{ quarries: "quarries", truck: "truck", filing: "filing", road: "states", ledger: "book" }[d.id]}" data-chapter="live" style="--c:${d.colour}" aria-labelledby="${d.id}-title">${d.body}</section>`;
 
 /** The bench: every known answer and planted mistake as a square, grouped by what it is about. */
 export const checks = {
@@ -152,6 +156,6 @@ const tiles: [to: string, icon: Icon, colour: string, label: string, value: stri
   ...demos.map((d): [string, Icon, string, string, string, string] => [d.id, d.icon, d.id === "filing" ? "#d7ff3e" : d.colour, d.label, d.value, d.note]),
   ["checks", "practice", "#bda8ff", "The test bench", `${CASES + FAULTS} checks`, "run right here, in your browser"],
 ];
-export const live = `<section class="live" id="live" data-chapter="live" aria-labelledby="live-title"><div class="wrap"><header class="plainhead">${kick("Live demos")}<h2 class="d2" id="live-title">${title("Put *real numbers* through it.")}</h2><p class="lede">Federal weight law, a public company’s annual report and government stone prices, worked by the same Rust that’s in the repository. It’s compiled to WebAssembly and runs on your device, so nothing you try leaves the page.</p></header>
+export const live = `<section class="live" id="live" data-chapter="live" aria-labelledby="live-title"><div class="wrap"><header class="plainhead">${kick("Live demos")}<h2 class="d2" id="live-title">${title("Put *real numbers* through it.")}</h2><p class="lede">Federal mine records, weight law, a public company’s annual report and government stone prices, worked by the same Rust that’s in the repository. It’s compiled to WebAssembly and runs on your device, so nothing you try leaves the page.</p></header>
 <ul class="doors">${tiles.map(([to, i, colour, label, value, note]) => `<li style="--c:${colour}"><a href="#${to}">${icon(i)}<small>${escape(label)}</small><b>${escape(value)}</b><span>${escape(note)}</span></a></li>`).join("")}</ul></div></section>
 ${demos.map(section).join("\n")}`;

@@ -5,6 +5,7 @@
   "scripts": {
     "wasm": "bun engine/build.ts",
     "motion": "bun engine/motion/build.ts",
+    "quarries": "bun engine/quarries.ts",
     "twin": "bun engine/ground.ts && bun engine/dig.ts pile && bun engine/dig.ts && bun engine/measure.ts",
     "build": "bun src/build.ts && bun src/check.ts",
     "dev": "bun run build && bun src/serve.ts",

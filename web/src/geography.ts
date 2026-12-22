@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { feature } from "topojson-client";
+import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import { STATES } from "./states";
 
@@ -67,3 +67,10 @@ export const SHAPES: Shape[] = STATES.map(([code, name]) => {
     at: centre(rings[0]!).map((v) => Math.round(v)) as P,
   };
 });
+
+/** The lines between counties of the same state, thinned: x and y in turn, one list to a line. */
+export function countyLines(): number[][] {
+  const atlas = JSON.parse(readFileSync(join(import.meta.dir, "../node_modules/us-atlas/counties-albers-10m.json"), "utf8")) as Topology<{ counties: GeometryCollection<{ name: string }> }>;
+  const lines = mesh(atlas, atlas.objects.counties as Parameters<typeof mesh>[1], (a, b) => a !== b && String(a.id).slice(0, 2) === String(b.id).slice(0, 2));
+  return (lines.coordinates as P[][]).map((line) => thin(line, 0.3).flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]));
+}

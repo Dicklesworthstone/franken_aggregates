@@ -289,6 +289,15 @@ interface Stage {
   tiles: [label: string, value: string, bad?: boolean][];
 }
 const STAGES: Record<string, Stage> = {
+  quarries: {
+    kick: "Federal mine records, live",
+    part: ".demo-scene",
+    words: 450,
+    size: 65,
+    css: (h) => `.pc-art .demo-scene{inset:-26px auto auto 62px!important;width:1138px!important;height:${h}px!important;margin:0!important}`,
+    shade: "linear-gradient(90deg,#070b10 0,rgb(7 11 16/.7) 30%,transparent 46%),linear-gradient(0deg,rgb(7 11 16/.95),transparent 24%)",
+    tiles: [["Quarries and pits, open today", "[data-open]"], ["Best price landed in St. Louis", '[data-read="land"] b']],
+  },
   machines: {
     kick: "The digital twin",
     part: ".dig-scene",
