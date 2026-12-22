@@ -484,7 +484,8 @@ fn binding_worlds(
         .states
         .iter()
         .zip(values)
-        .filter_map(|(state, value)| (*value == worst).then(|| state.world.clone()))
+        .filter(|(_, value)| **value == worst)
+        .map(|(state, _)| state.world.clone())
         .collect()
 }
 
@@ -567,9 +568,8 @@ pub fn evaluate_finite_evidence(
                 .states
                 .iter()
                 .zip(&branch.probabilities)
-                .filter_map(|(state, probability)| {
-                    (probability.num() > 0).then(|| state.world.clone())
-                })
+                .filter(|(_, probability)| probability.num() > 0)
+                .map(|(state, _)| state.world.clone())
                 .collect(),
             eligible_actions: branch
                 .choices

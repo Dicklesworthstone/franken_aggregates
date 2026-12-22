@@ -482,7 +482,7 @@ where V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
         |_| Ok(ObligationAuthoritySnapshot {
             authority: fixture.snapshot.clone(), obligations: Some(obligations.clone()),
         }),
-        || Ok(()), check,
+        (|| Ok(()), check),
     )
 }
 
@@ -542,12 +542,12 @@ fn economic_draft_bounds_and_unsupported_transition_types_refuse_before_admissio
     let draft = economic_draft("product", 200);
     let reserve = fixture.request_with_economics(
         "reserve", "shipment", "reserve-shipment", None,
-        ReservationOperation::Reserve { amounts: amounts(40, 45, 8) }, &[draft.clone()],
+        ReservationOperation::Reserve { amounts: amounts(40, 45, 8) }, std::slice::from_ref(&draft),
     ).unwrap_err();
     assert_eq!(reserve.code(), "FQUARRY-REF-232");
     let release = fixture.request_with_economics(
         "release", "shipment", "release-shipment", Some("reserve-shipment"),
-        ReservationOperation::Release { amounts: amounts(1, 0, 0) }, &[draft.clone()],
+        ReservationOperation::Release { amounts: amounts(1, 0, 0) }, std::slice::from_ref(&draft),
     ).unwrap_err();
     assert_eq!(release.code(), "FQUARRY-REF-232");
     let bounded = fixture.request_with_economics(

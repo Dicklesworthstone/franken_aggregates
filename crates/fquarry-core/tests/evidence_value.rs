@@ -383,9 +383,12 @@ fn overflow_refuses_without_wrapping_or_partial_result() {
     );
 }
 
+/// One named edit that makes a valid study illegal.
+type IllegalEdit = (&'static str, fn(&mut FiniteEvidenceStudy));
+
 #[test]
 fn incomplete_diagnostics_rosters_and_illegal_time_models_refuse() {
-    let cases: &[(&str, fn(&mut FiniteEvidenceStudy))] = &[
+    let cases: &[IllegalEdit] = &[
         ("missing likelihood", |s| {
             s.outcomes[0].likelihoods.remove(&world("H"));
         }),

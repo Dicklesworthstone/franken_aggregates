@@ -497,6 +497,13 @@ fn live_reimport_reverifies_witnesses_of_later_registrations() {
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
 }
 
+/// Committed stream bytes as a submitter could send them. Our canonical encoder refuses floats,
+/// so malformed fixtures fall back to plain JSON: the reader must refuse them, not the fixture.
+fn submitted_bytes(value: &Value) -> Vec<u8> {
+    to_jcs_bytes(value, FORECAST_BUDGET)
+        .unwrap_or_else(|_| serde_json::to_vec(value).unwrap())
+}
+
 fn build_signed_brier_tape(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
@@ -518,10 +525,8 @@ fn build_signed_brier_tape(
     tape.roster_raw_bytes = roster_bytes;
 
     let entry = &mut tape.entries[0];
-    entry.distribution_bytes =
-        to_jcs_bytes(&json!({"probability": forecast_probability}), budget).unwrap();
-    entry.baseline_bytes =
-        to_jcs_bytes(&json!({"probability": baseline_probability}), budget).unwrap();
+    entry.distribution_bytes = submitted_bytes(&json!({"probability": forecast_probability}));
+    entry.baseline_bytes = submitted_bytes(&json!({"probability": baseline_probability}));
     let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
     commitment.roster_digest = roster_digest;
     commitment.unit = "binary_event".into();
@@ -572,8 +577,8 @@ fn build_signed_crps_tape(
     tape.roster_raw_bytes = roster_bytes;
 
     let entry = &mut tape.entries[0];
-    entry.distribution_bytes = to_jcs_bytes(&forecast, FORECAST_BUDGET).unwrap();
-    entry.baseline_bytes = to_jcs_bytes(&baseline, FORECAST_BUDGET).unwrap();
+    entry.distribution_bytes = submitted_bytes(&forecast);
+    entry.baseline_bytes = submitted_bytes(&baseline);
     let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
     commitment.roster_digest = roster_digest;
     commitment.target_vintage = edition.into();

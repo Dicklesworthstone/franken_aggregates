@@ -503,8 +503,7 @@ where
             |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
-        (before_publish, None),
-        |_| Ok(()),
+        (before_publish, None, |_: &[EconomicEvent]| Ok(())),
     )
 }
 
@@ -532,8 +531,7 @@ where
             |journal: &VerifiedJournal| resolve(journal).map(|authority| (authority, ())),
             |_: &ActionIntent, _: &AuthoritySnapshot, ()| Ok(()),
         ),
-        (|| Ok(()), Some(fault)),
-        |_| Ok(()),
+        (|| Ok(()), Some(fault), |_: &[EconomicEvent]| Ok(())),
     )
 }
 
@@ -584,13 +582,15 @@ where
     P: FnOnce() -> Result<(), CellError>,
 {
     commit_obligation_checked_reservation_with_economic_check(
-        writer, config, request, limits, budget, resolve, before_publish, |_| Ok(()),
+        writer, config, request, limits, budget, resolve,
+        (before_publish, |_: &[EconomicEvent]| Ok(())),
     )
 }
 
 /// Check the complete prospective economic projection while the company-cell
-/// fence is held. The callback runs only for a new successful transition; aliases,
-/// exact retries and refused resource/authority admission do not invoke it.
+/// fence is held. The last argument is `(before_publish, check_economics)`. The
+/// economic check runs only for a new successful transition; aliases, exact
+/// retries and refused resource/authority admission do not invoke it.
 pub fn commit_obligation_checked_reservation_with_economic_check<R, P, V>(
     writer: &mut CellWriter,
     config: &ReservationConfig,
@@ -598,8 +598,7 @@ pub fn commit_obligation_checked_reservation_with_economic_check<R, P, V>(
     limits: ReservationLimits,
     budget: DecodeBudget,
     resolve: R,
-    before_publish: P,
-    check_economics: V,
+    (before_publish, check_economics): (P, V),
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<ObligationAuthoritySnapshot, CellError>,
@@ -647,8 +646,7 @@ where
                 Ok(())
             },
         ),
-        (before_publish, None),
-        check_economics,
+        (before_publish, None, check_economics),
     )
 }
 
@@ -659,8 +657,7 @@ fn commit_with_evidence<R, E, G, P, V>(
     limits: ReservationLimits,
     budget: DecodeBudget,
     checks: (R, G),
-    publish: (P, Option<&BoundaryFaultHook>),
-    check_economics: V,
+    publish: (P, Option<&BoundaryFaultHook>, V),
 ) -> Result<CommittedAppend, CellError>
 where
     R: FnOnce(&VerifiedJournal) -> Result<(AuthoritySnapshot, E), CellError>,
@@ -669,7 +666,7 @@ where
     V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
 {
     let (resolve, guard) = checks;
-    let (before_publish, fault) = publish;
+    let (before_publish, fault, check_economics) = publish;
     let decoded = decode_request(config, request, budget)?;
     let snapshot = RefCell::new(None);
     let receipt_guard = |journal: &VerifiedJournal, _: &EffectRequest| {
