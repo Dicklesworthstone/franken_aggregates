@@ -11,7 +11,7 @@ commit is not green.
 
 - FACT: none of the five M1 product crates exists (`materials`, `plant`, `tally`, `market`, `gym`). No production
   kernel for a slate, a stockpile, a haul or a dispatch choice was found.
-- FACT: at least six checks fail on `main` (§4.1). One target does not compile, so `cargo test` in the verifier crate runs no
+- FACT: at least eleven checks fail on `main` (§4.1). One target does not compile, so `cargo test` in the verifier crate runs no
   tests. Another is an M0 exit gate that refuses the repository's own lock file.
 - FACT: 49 of 57 open M0 beads have comments that mention landed code (keyword match). Yet 1 bead is closed, and no
   acceptance box is ticked on any bead that is not deferred.
@@ -96,6 +96,7 @@ No stage has an independent receipt. This table says what stands between each st
 | The replay verifier invents an evidence cut | `bd-009.sh` stops at its first step | Refusals carry `cut_id: "offline-verify-cut"` and a made-up head (`verdict.rs:1004`, `:1017`, `:1109`). The wire contract says a pre-read failure must not name a cut | BD-009, 001.04 |
 | Clippy, 1.100.0 | 12 warnings in 5 crates of the main closure: ledger 4, core 3, wire 2, runtime 2, cli 1. The gate runs with `-D warnings`, so each is an error | Mostly new lints. `gate_geo_04_case.rs` cannot be linted until it compiles; the ingest closure was not linted | BD-001.04 |
 | README JSON-table example | Exit 7, REF-301 | A pointer such as `/records` is treated as a file path (`supervise.rs`, `is_scalar_value_flag`). The four tests that cover this route are marked `#[ignore]` | BD-019.08 |
+| Five more e2e scripts, first run on 2026-12-22 | `bd-019.02`, `bd-019.03`, `bd-020`, `bd-024.03` and `bd-054` fail on `ovh-a` | `bd-054.sh` has a Python syntax error, so it never passed. In `bd-019.03` and `bd-020` the script and the code now disagree about an exit code. The completions file looks out of date. For `bd-019.02` the cause is only a hypothesis | BD-001.04 |
 | Plan fact check | `plan_lint.py --check-facts` exits 8 | 14 FACTs without an anchor and 1 undated URL | BD-014 |
 
 These share one cause. **A check that never meets the real thing cannot fail.** The two scripts were landed without being
@@ -472,7 +473,7 @@ Repeat when BD-019.07 closes, or in four weeks.
 | Measure | 2026-12-22 |
 |---|---|
 | Beads closed on a receipt or an allowed smoke log | 1 |
-| e2e scripts that pass on the current commit | 5 of 7 run; 49 not yet run |
+| e2e scripts that pass on the current code | 33 of 56; 9 fail, 14 have no usable result |
 | Targets in the main closure that fail to compile | 1 (`gate_geo_04_case.rs`) |
 | Captured real files parsed end to end | 0 |
 | Typed claims whose bytes came from the mirror | 0 |
@@ -514,7 +515,8 @@ Repeat when BD-019.07 closes, or in four weeks.
 | BLS pages from the mirror host, two contact strings | 403 with today's string, 200 with the approved one (§6.6) |
 | Longest chains after the four new beads | Unchanged: M0 exit 18, wedge 20, M1 exit 25; 0 cycles |
 | `partner_package_bd056.rs` after its edit on 2026-12-22 | **Not run**: no worker was free. It parses (`rustfmt`), and its text rules were replayed on the real record and on five filled-in copies |
-| Per-crate tests; the other 49 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
+| 41 e2e scripts, `ovh-a`, 1.100.0, one OS user | 30 pass (`PassSelfVerified`), 9 **fail** (§4.1, and `bd-024.02`, whose last step is not built yet). `bd-003` and `bd-017` call `rch` themselves, so running them inside a worker proves nothing |
+| Per-crate tests; the other 12 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
 
 ## 8. Corrections to earlier drafts
 
