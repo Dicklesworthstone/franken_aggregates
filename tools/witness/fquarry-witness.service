@@ -1,0 +1,20 @@
+[Unit]
+Description=FrankenAggregates witness service (BD-048.01): daily manifest, time stamp, time proofs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fqauditor
+Group=fqauditor
+SupplementaryGroups=fqwitness
+ExecStart=/usr/local/lib/fquarry-witness/venv/bin/python3 -I /usr/local/lib/fquarry-witness/fquarry_witness.py run
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/fquarry-witness /var/spool/fquarry-witness

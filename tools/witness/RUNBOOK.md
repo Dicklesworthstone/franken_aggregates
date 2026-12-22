@@ -1,0 +1,90 @@
+# Witness service runbook (BD-048.01)
+
+The service proves that a forecast commitment existed before a given time. Once a UTC day it writes a numbered manifest of the
+commitments it received, signs it, and has its hash stamped into a Bitcoin block through public OpenTimestamps servers. When the
+stamp is finished it issues one signed witness record and one time-evidence file per forecast.
+
+The signature says which service accepted the entry. The block says when. The service's own clock is never evidence.
+
+## What it cannot do
+
+- Root on the host can read the signing key. That is why the time does not rest on the signature.
+- A stamp shows that a manifest existed, not that it was the only one. The claim "this was the only forecast" starts at the first
+  public push that contains the entry in `registries/commitment_log.jsonl`. The service never pushes.
+- The author name in a submission is whatever the author writes. `forecast-day1 check-witness` compares the author inside the
+  commitment itself with the witness and refuses when they are the same.
+- The proof is an upper bound, about 2.5 hours after the anchor block. With the daily manifest and the wait for a block, an entry
+  can take more than a day. Register at least 48 hours before the deadline. A later entry may end up `Retrospective`.
+
+## Where things are
+
+Host `vmi1152480`, the mirror host. The service runs as `fqauditor`.
+
+| Path | Content | Access |
+|---|---|---|
+| `/usr/local/lib/fquarry-witness/` | `fquarry_witness.py`, `xtask`, `requirements.txt`, `venv/` | root writes, all read |
+| `/etc/fquarry-witness/trust.json` | the public trust root (`WitnessTrustConfig`) | root writes, all read |
+| `/var/spool/fquarry-witness/` | drop folder for submissions | group `fqwitness` (`fqprod`, `fqauditor`) |
+| `/var/lib/fquarry-witness/key/witness.key` | the private key, mode 0400, never copied or printed | `fqauditor` only |
+| `/var/lib/fquarry-witness/state/` | log, manifests, `.ots` files, proofs, issued records | `fqauditor` only |
+| `/var/lib/fquarry-witness/requests.jsonl` | every request, written before it is sent | `fqauditor` only |
+| `/etc/systemd/system/fquarry-witness.{service,timer}` | unit and hourly timer | root |
+
+Versions: Python 3.14, opentimestamps-client 0.8.0 and opentimestamps 0.5.0. `requirements.txt` locks every package by hash.
+
+## Hosts it may contact
+
+This is a narrow exception to "automated web access belongs to `fquarry-mirror`" (ADR-DATA-02), decided under the owner's
+delegation of 2026-12-22. Nothing it fetches enters `mirror/` or supports a claim about aggregates.
+
+| Purpose | Hosts | What is sent |
+|---|---|---|
+| Stamping | `a.pool.opentimestamps.org`, `b.pool.opentimestamps.org`, `a.pool.eternitywall.com`, `ots.btc.catallaxy.com` | a salted hash |
+| Fetching the finished stamp | `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com`, `ots.btc.catallaxy.com` | a hash in the URL |
+| Block headers | `blockstream.info` | a block height or a block hash |
+
+`fquarry_witness.py` refuses every other host, for itself and for the stamping client, and logs each request. The refusal is in the
+Python process, not in the kernel: the unit limits address families but cannot filter by host name. Headers may come from anyone,
+because `xtask` checks their proof of work.
+
+## Install
+
+As root, from a folder with this directory's files and a Linux `xtask` built through `rch`:
+
+1. Create the group, folders and environment. The commands are in `host_setup.sh`, which only adds what is missing.
+2. Copy `xtask` and `fquarry_witness.py` to `/usr/local/lib/fquarry-witness/`.
+3. Make the key as the service account, then publish its public half:
+
+       runuser -u fqauditor -- /usr/local/lib/fquarry-witness/xtask time-witness keygen \
+         --key /var/lib/fquarry-witness/key/witness.key --trust-root-id <id> --principal fqauditor \
+         --trust-config-out /var/lib/fquarry-witness/trust.json
+       install -o root -g root -m 0644 /var/lib/fquarry-witness/trust.json /etc/fquarry-witness/trust.json
+
+4. Copy the unit and the timer to `/etc/systemd/system/`, then `systemctl daemon-reload` and
+   `systemctl enable --now fquarry-witness.timer`.
+
+## Use
+
+- Register a forecast, as `fqprod`. Keep the opening file: without it nobody can show what the entry holds.
+
+      xtask time-witness submit --commitment commitment.json --roster roster.json \
+        --drop-dir /var/spool/fquarry-witness --opening-out opening.json
+
+- Look at the last run: `journalctl -u fquarry-witness -n 50`. Run it now: `systemctl start fquarry-witness`.
+- Collect the results as root from `state/issued/<commitment digest>/`: `<opportunity>.json` is the witness record and
+  `<opportunity>.time.json` the evidence.
+- Copy new lines of `state/log.jsonl` to `registries/commitment_log.jsonl`. Old lines never change.
+- Check a manifest offline, on any machine:
+
+      xtask time-witness check-log --log registries/commitment_log.jsonl --witness-config trust.json
+      xtask time-witness verify --log registries/commitment_log.jsonl --sequence <n> --proof <n>.json --witness-config trust.json
+
+## When something fails
+
+| Sign | Meaning | Do |
+|---|---|---|
+| `not stamped, will try again` | fewer than two servers answered | nothing; the next run tries again |
+| `waiting (no block yet)` | the servers have not anchored the hash | nothing; it takes hours |
+| `waiting (12 later blocks)` | the anchor block is too young | nothing; about two hours |
+| `check-log: exit 8` | the log is damaged | stop the timer and compare the log with the published copy; never edit it |
+| the key is lost or was read by someone | new signatures prove nothing | stop the timer, make a new trust root, and say so publicly; finished time proofs stay valid |
