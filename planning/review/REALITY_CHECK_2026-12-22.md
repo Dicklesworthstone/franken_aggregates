@@ -301,7 +301,7 @@ Repeat when BD-019.07 closes, or in four weeks.
 |---|---|
 | Beads closed on a receipt or an allowed smoke log | 1 |
 | e2e scripts that pass on the current commit | 5 of 7 run; 49 not yet run |
-| Targets that compile in the main closure | Not all: 1 example known broken |
+| Targets in the main closure that fail to compile | 1 (`gate_geo_04_case.rs`) |
 | Captured real files parsed end to end | 0 |
 | Typed claims whose bytes came from the mirror | 0 |
 | Live prospective forecasts under a witness | 0 |
@@ -336,7 +336,8 @@ Repeat when BD-019.07 closes, or in four weeks.
 | MSHA mines with quotes neutralised, debug worker | 24,000 rows accepted, 0 dropped; full file REF-532 at 30 s |
 | `corpus build --tier mvc-0 --real-only` | Refused REF-267, no staged inputs |
 | Stable `rustfmt` on 361 `.rs` files | 83 differ |
-| All-target compile check; per-crate tests; the other 49 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
+| `cargo check --workspace --all-targets --keep-going`, main closure, 1.100.0, `vmi1152480` | **Fail**: exactly one target does not compile, `gate_geo_04_case.rs`, with 3 errors; 1 dead-code warning |
+| Per-crate tests; the other 49 e2e scripts | **No result.** Queued on the shared workers. Last recorded test run: `1b12c8d` (2026-12-04), 1,153 passed and 1 flaky failure |
 
 ## 8. Corrections to earlier drafts
 
