@@ -28,4 +28,5 @@ site_data/
 .env.*
 runs/
 out/
+node_modules/
 ws/
