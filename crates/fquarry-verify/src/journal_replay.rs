@@ -242,16 +242,18 @@ impl JournalReplayError {
     pub const fn exit_code(&self) -> u8 {
         8
     }
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Integrity(reason) | Self::Coverage(reason) | Self::Chronology(reason) => reason,
+            Self::Budget => "journal replay input exceeds its fixed budget",
+            Self::Wire => "journal replay encoding is invalid",
+        }
+    }
 }
 
 impl fmt::Display for JournalReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = match self {
-            Self::Integrity(reason) | Self::Coverage(reason) | Self::Chronology(reason) => reason,
-            Self::Budget => "journal replay input exceeds its fixed budget",
-            Self::Wire => "journal replay encoding is invalid",
-        };
-        write!(f, "{}: {reason}", self.code())
+        write!(f, "{}: {}", self.code(), self.reason())
     }
 }
 impl std::error::Error for JournalReplayError {}
@@ -273,7 +275,14 @@ pub fn decode_checkpoint(raw: &[u8]) -> Result<WitnessCheckpoint, JournalReplayE
     strict(raw)
 }
 
-fn strict<T: DeserializeOwned + Serialize>(raw: &[u8]) -> Result<T, JournalReplayError> {
+/// The end that the reporter's bundle gives for its journal. Nothing has checked it yet.
+pub(crate) fn claimed_terminal(
+    raw_bundle: &[u8],
+) -> Result<Option<JournalTerminal>, JournalReplayError> {
+    Ok(strict::<JournalReplayBundle>(raw_bundle)?.terminal)
+}
+
+pub(crate) fn strict<T: DeserializeOwned + Serialize>(raw: &[u8]) -> Result<T, JournalReplayError> {
     let (value, canonical): (T, _) = from_strict_json(raw, REPLAY_BUDGET)?;
     if raw != canonical || to_jcs_bytes(&value, REPLAY_BUDGET)? != raw {
         return Err(JournalReplayError::Wire);
@@ -281,7 +290,7 @@ fn strict<T: DeserializeOwned + Serialize>(raw: &[u8]) -> Result<T, JournalRepla
     Ok(value)
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 1024
         && !value.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -571,7 +580,43 @@ fn check_checkpoint(
     journal_digest: &WireDigest,
     roster_digest: &WireDigest,
 ) -> Result<(), JournalReplayError> {
-    use JournalReplayError::{Chronology, Coverage, Integrity};
+    use JournalReplayError::{Chronology, Coverage};
+    authenticate_checkpoint(checkpoint, expected, trust)?;
+    if &checkpoint.journal_digest != journal_digest
+        || &checkpoint.roster_digest != roster_digest
+        || checkpoint.terminal != expected.terminal
+    {
+        return Err(Coverage(
+            "checkpoint is bound to another journal, roster or terminal",
+        ));
+    }
+    if let Some(bounds) = &expected.chronology {
+        if !identifier(&bounds.publication_witness) {
+            return Err(Chronology(
+                "first disclosure has no independently admitted witness",
+            ));
+        }
+        let upper = checkpoint
+            .intake_upper
+            .ok_or(Chronology("checkpoint lacks an intake upper bound"))?;
+        if upper.as_nanos() >= bounds.deadline.as_nanos()
+            || upper.as_nanos() >= bounds.first_disclosure_lower.as_nanos()
+        {
+            return Err(Chronology(
+                "intake does not strictly precede both independent bounds",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a registered witness of this producer signed the checkpoint, whatever it says.
+pub(crate) fn authenticate_checkpoint(
+    checkpoint: &WitnessCheckpoint,
+    expected: &JournalReplayExpectation,
+    trust: &TrustRoot,
+) -> Result<(), JournalReplayError> {
+    use JournalReplayError::Integrity;
     trust
         .validate()
         .map_err(|_| Integrity("journal witness trust root is invalid"))?;
@@ -605,33 +650,7 @@ fn check_checkpoint(
             .map_err(|_| Integrity("invalid witness signature encoding"))?,
     );
     key.verify_strict(&checkpoint.signing_preimage()?, &signature)
-        .map_err(|_| Integrity("checkpoint signature failed"))?;
-    if &checkpoint.journal_digest != journal_digest
-        || &checkpoint.roster_digest != roster_digest
-        || checkpoint.terminal != expected.terminal
-    {
-        return Err(Coverage(
-            "checkpoint is bound to another journal, roster or terminal",
-        ));
-    }
-    if let Some(bounds) = &expected.chronology {
-        if !identifier(&bounds.publication_witness) {
-            return Err(Chronology(
-                "first disclosure has no independently admitted witness",
-            ));
-        }
-        let upper = checkpoint
-            .intake_upper
-            .ok_or(Chronology("checkpoint lacks an intake upper bound"))?;
-        if upper.as_nanos() >= bounds.deadline.as_nanos()
-            || upper.as_nanos() >= bounds.first_disclosure_lower.as_nanos()
-        {
-            return Err(Chronology(
-                "intake does not strictly precede both independent bounds",
-            ));
-        }
-    }
-    Ok(())
+        .map_err(|_| Integrity("checkpoint signature failed"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -118,8 +118,6 @@ pub enum RegisteredEntryPoint {
     BuiltinGateMkt02V1,
     /// Built-in deterministic read-only BD-021.05 M0 plant oracle battery (`GATE-PLANT-01`, LP A..E, KA-AGG-02/04/05/14, refuters, conservation, E273 slate + 11 negative controls).
     BuiltinGatePlant01V1,
-    /// Built-in deterministic read-only BD-021.07 M0 item-1 quality battery (`GATE-QUAL-01`, synthetic KA-AGG-15, blend/basis controls, SG/D4791/false-friends + 6 mutated controls; Item 2 real-bytes DOT fixtures deferred pending BD-018/BD-019).
-    BuiltinGateQual01V1,
     /// Built-in deterministic read-only BD-021.06 M0 Tally battery (`GATE-TALLY-01`, TALLY-01..13, boundary `chi_bar^2` seeded MC + 20 negative/foil controls).
     BuiltinGateTally01V1,
     /// Built-in deterministic read-only BD-021.14 M0 twin battery (`GATE-TWIN-01`, TWIN-B01..B12, TWIN-A1..A3, TWIN-P1..P5 + mutated controls).
@@ -130,14 +128,6 @@ pub enum RegisteredEntryPoint {
     BuiltinGateWall01V1,
     /// Built-in deterministic read-only BD-023 M0 PX regression harness (`GATE-GYM-03`, PX-AGG-01..20 + PX-AGG-21 diagnostic + mutated controls).
     BuiltinGateGym03M0V1,
-    /// Built-in deterministic read-only BD-015 M0 pin-build conformance harness (`GATE-VERIFY-03`, pinned FA/FrankenSim positive + unpinned working-tree FA negative).
-    BuiltinGateVerify03M0V1,
-    /// Built-in deterministic read-only BD-021.08 M0 matdb dual-pack battery (`GATE-MATDB-01`, MATDB-01/02 + N1..N5 + I1 + mutated controls).
-    BuiltinGateMatdb01V1,
-    /// Built-in deterministic read-only BD-016 M0 FA pin battery (`GATE-FA-01`, KAT-AGG-16 + TRUNK negative + KAT-AGG-19 local half + native Ineligible).
-    BuiltinGateFa01M0V1,
-    /// Built-in deterministic read-only BD-057 M0 PlanEvidenceBundle clean-host reproduction (`GATE-VERIFY-04`, all 15 BD-021 M0 batteries + BD-016 + 3 mutated controls).
-    BuiltinGateVerify04M0V1,
     /// Built-in deterministic read-only BD-052 M0 bounded geo oracle case (`GATE-GEO-04`, 1/1 positive P1 + 4/4 artifact negatives N1..N4).
     BuiltinGateGeo04M0V1,
     /// External read-only executable pinned by path and exact BLAKE3-256 binary digest.

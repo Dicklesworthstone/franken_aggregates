@@ -201,6 +201,67 @@ impl Inputs {
         args
     }
 
+    /// One forecast and its retry: .90 that `print:one` is above 100, against a comparator of .50. The first print is
+    /// 98, so the forecast scores .81 and loses .25 - .81 = -.56 (§11).
+    fn forecast() -> Self {
+        let ratio = |num: &str, den: &str| json!({"num":num,"den":den});
+        let semantics = canonical(
+            &json!({"schema":"fquarry.forecast-record.v1","author":"author:a",
+            "opportunity":"print:one","probability":ratio("9","10"),"claimed_at":"5"}),
+        );
+        let inputs = Self::with_semantics(std::str::from_utf8(&semantics).unwrap());
+        let release = |vintage: &str, value: &str, known_from: &str| {
+            json!({"opportunity":"print:one","vintage":vintage,"unit":"index","value":ratio(value,"1"),
+                "known_from":known_from,"source":"synthetic-print-log"})
+        };
+        for (name, value) in [
+            (
+                "panel.json",
+                json!({"schema":"fquarry.forecast-panel.v1",
+                    "context":{"cell":"synthetic-company","world":{"Sim":["run:cli","world:cli"]},"cut":"cut:cli"},
+                    "opportunities":[{"id":"print:one","authors":["author:a"],"unit":"index",
+                        "threshold":ratio("100","1"),"baseline":ratio("1","2"),"deadline":"1000"}]}),
+            ),
+            (
+                "releases.json",
+                json!({"schema":"fquarry.release-archive.v1",
+                    "releases":[release("1","98","900"),release("2","102","2000")]}),
+            ),
+            (
+                "revision-only.json",
+                json!({"schema":"fquarry.release-archive.v1","releases":[release("2","102","2000")]}),
+            ),
+            (
+                "scorecard.json",
+                json!({"schema":"fquarry.forecast-scorecard.v1","scores":[{"author":"author:a",
+                    "opportunity":"print:one","vintage":"1","unit":"index","value":ratio("98","1"),
+                    "brier":ratio("81","100"),"gain":ratio("-14","25")}]}),
+            ),
+        ] {
+            fs::write(inputs.path(name), canonical(&value)).unwrap();
+        }
+        inputs
+    }
+
+    /// The flags of a forecast check with this archive, both files pinned to the bytes that they have now.
+    fn forecast_args(&self, witnessed: bool, releases: &str) -> Vec<String> {
+        let pin = |name: &str| digest(&fs::read(self.path(name)).unwrap());
+        let mut args = self.args(witnessed);
+        args.extend([
+            "--panel".into(),
+            self.path("panel.json"),
+            "--panel-digest".into(),
+            pin("panel.json"),
+            "--releases".into(),
+            self.path(releases),
+            "--releases-digest".into(),
+            pin(releases),
+            "--scorecard".into(),
+            self.path("scorecard.json"),
+        ]);
+        args
+    }
+
     fn args(&self, witnessed: bool) -> Vec<String> {
         let mut args = vec![
             "journal".into(),
@@ -287,6 +348,70 @@ fn journal_cli_rejects_replaced_expectation_and_missing_or_malformed_inputs() {
 
     fs::write(inputs.path("bundle.json"), b"{}").unwrap();
     assert_refusal(&inputs.args(false), 8, "FQUARRY-REF-491");
+}
+
+#[test]
+fn journal_cli_reproduces_a_forecast_score_or_names_why_not() {
+    let inputs = Inputs::forecast();
+    let (output, envelope) = run(&inputs.forecast_args(true, "releases.json"));
+    assert_eq!(output.status.code(), Some(0), "{envelope}");
+    let forecast = &envelope["data"]["forecast"];
+    assert_eq!(forecast["outcome"], "VerifiedWithinScope");
+    assert_eq!(forecast["scores"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        forecast["scores"][0]["gain"],
+        json!({"num":"-14","den":"25"})
+    );
+    assert_eq!(envelope["data"]["replay"]["aliases"], "1");
+    assert_eq!(envelope["data"]["gate_status"], "Pending");
+
+    for (witnessed, releases, exit, code, outcome) in [
+        (
+            false,
+            "releases.json",
+            8,
+            "FQUARRY-REF-233",
+            "outcome:MissingTrustedTerminal",
+        ),
+        (
+            true,
+            "revision-only.json",
+            4,
+            "FQUARRY-REF-309",
+            "outcome:SourceUnavailable",
+        ),
+    ] {
+        let (output, envelope) = run(&inputs.forecast_args(witnessed, releases));
+        assert_eq!(output.status.code(), Some(exit), "{envelope}");
+        assert_eq!(envelope["refusal"]["code"], code);
+        assert_eq!(envelope["refusal"]["evidence"], json!([outcome]));
+        assert_eq!(envelope["data"], Value::Null);
+    }
+}
+
+#[test]
+fn journal_cli_takes_the_forecast_inputs_together_and_pinned() {
+    let inputs = Inputs::forecast();
+    let whole = inputs.forecast_args(true, "releases.json");
+    let first = whole.iter().position(|word| word == "--panel").unwrap();
+    for flag in (first..whole.len()).step_by(2) {
+        let mut partial = whole.clone();
+        partial.drain(flag..flag + 2);
+        assert_refusal(&partial, 2, "FQUARRY-REF-492");
+    }
+    let mut both = whole.clone();
+    both.extend(["--resources".into(), inputs.path("panel.json")]);
+    both.extend(["--resources-digest".into(), "0".repeat(64)]);
+    assert_refusal(&both, 2, "FQUARRY-REF-492");
+
+    for flag in ["--panel-digest", "--releases-digest"] {
+        let mut replaced = whole.clone();
+        let at = replaced.iter().position(|word| word == flag).unwrap();
+        replaced[at + 1] = "0".repeat(64);
+        let (_, envelope) = run(&replaced);
+        assert_eq!(envelope["refusal"]["code"], "FQUARRY-REF-232", "{envelope}");
+        assert_eq!(envelope["refusal"]["evidence"], json!([]));
+    }
 }
 
 #[test]
@@ -676,6 +801,63 @@ fn journal_cli_emits_valid_envelope_for_empty_genesis_journal() {
         assert!(envelope["as_of"]["committed_head"].is_null());
         assert_eq!(envelope["data"]["replay"]["occurrences"], "0");
         assert!(envelope["data"]["replay"]["terminal"].is_null());
+    }
+}
+
+/// The whole `as_of` of a refusal raised before any evidence was read: no cut, no head, no time.
+fn attests_nothing(as_of: &Value) -> bool {
+    *as_of
+        == json!({"cut_id": null, "committed_head": null, "valid_at": null, "known_at": null,
+            "freshness_lag_ms": null, "completeness": "Unavailable"})
+}
+
+#[test]
+fn a_refusal_before_any_evidence_names_no_cut_in_every_subcommand() {
+    let directory = tempfile::tempdir().unwrap();
+    let absent = directory.path().join("absent").display().to_string();
+    let pin = "a".repeat(64);
+    let cases: [&[&str]; 10] = [
+        &[],
+        &["frobnicate"],
+        &["bundle"],
+        &["bundle", "--trust", &absent, &absent],
+        &["journal"],
+        &[
+            "journal",
+            "--trust",
+            &absent,
+            "--expect",
+            &absent,
+            "--expect-digest",
+            &pin,
+            "--json",
+            &absent,
+        ],
+        &["collect"],
+        &["collect", "--milestone", "M0", "--input", &absent],
+        &["assemble"],
+        &["assemble", "--milestone", "M0", "--input", &absent],
+    ];
+    for args in cases {
+        let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+        let (output, envelope) = run(&args);
+        assert_ne!(output.status.code(), Some(0), "{args:?}");
+        assert!(envelope["refusal"]["code"].is_string(), "{args:?}");
+        assert!(attests_nothing(&envelope["as_of"]), "{args:?}: {envelope}");
+
+        // Planted: the same refusal with one invented field.
+        for (field, invented) in [
+            ("cut_id", json!("cut.invented")),
+            ("committed_head", json!(pin)),
+            ("valid_at", json!("0")),
+            ("known_at", json!("0")),
+            ("freshness_lag_ms", json!(0)),
+            ("completeness", json!("Unknown")),
+        ] {
+            let mut planted = envelope["as_of"].clone();
+            planted[field] = invented;
+            assert!(!attests_nothing(&planted), "{field}");
+        }
     }
 }
 

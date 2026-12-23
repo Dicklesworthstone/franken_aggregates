@@ -1,187 +1,184 @@
-//! `BD-057` (`GATE-VERIFY-04`, `ADR-VERIFY-07`, `INV-VERIFY-8`):
-//! `PlanEvidenceBundle`, `ReproduciblePin`, premise inventory enforcement, and clean-host
-//! automated read-only reproduction of all 15 `BD-021` M0 batteries + `BD-016` (`GATE-FA-01`).
+//! `PlanEvidenceBundle` (ADR-VERIFY-07): what a reader without our repositories needs to check the plan, and the
+//! clean-host reproduction that GATE-VERIFY-04 runs on it (§41.2).
 //!
-//! Uses the sole public `EvidenceStatus` defined by `BD-015` in `super::EvidenceStatus` —
-//! no second `EvidenceStatus` definition exists anywhere in `fquarry-verify`.
+//! Nothing here asserts a fact about a host, an archive or a build. The caller measures them and passes them in as
+//! [`HostObservation`], [`MeasuredArchive`] and a source tree on disk. [`super::assemble`] builds the bundle.
+//! `EvidenceStatus` is BD-015's; this module defines no second one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{
-    FixtureProvenance, OutputDigest, PathDigest, PinnedInput, VERIFY_BUDGET,
+    CleanBuildManifest, OracleRef, OutputDigest, PathDigest, VERIFY_BUDGET,
 };
-use crate::gates::verdict::VerifyFailure;
+use crate::gates::verify::{DEFAULT_RERUN_TIMEOUT, execute_external_binary};
 use crate::known_answers::{
-    acct, blake3_wire_digest, blast, cap, dep, disp, fa_pin, haul, int_num, logi, logi_int, matdb,
-    mkt, plant, qual, tally, twin,
+    acct, blake3_wire_digest, blast, cap, dep, disp, haul, int_num, logi, logi_int, mkt, plant,
+    tally, twin,
 };
 
 use super::{
     ClosureId, EvidenceStatus, is_valid_commit_or_exact_version, is_valid_full_commit_hex,
 };
 
-/// Canonical schema version for `PlanEvidenceBundle` (`ADR-VERIFY-07`).
+/// Schema of [`PlanEvidenceBundle`].
 pub const PLAN_EVIDENCE_BUNDLE_SCHEMA_V1: &str = "fquarry.plan_evidence_bundle.v1";
 
-/// Cut identifier for `GATE-VERIFY-04` M0 exit reproduction.
-pub const GATE_VERIFY_04_M0_CUT: &str = "cut.m0.gate_verify_04.v1";
-
-/// Pinned FA commit (local-only until `OPEN-PROG-3` closes -> archive bundle required).
+/// The pinned `franken_accounting` commit.
 pub const FA_PIN_FULL_COMMIT: &str = "455fd0fd5f3a4b512f54685e96249924362e4385";
-/// Pinned FrankenSim commit (local-only until `OPEN-PROG-3` closes -> archive bundle required).
+/// The pinned FrankenSim commit.
 pub const FRANKENSIM_PIN_FULL_COMMIT: &str = "1db0c116997d5a8fcbd06483c1ecb48b9de44578";
-/// Diverged FA manifest-capable commit on `origin/main` (reference-only for `KAT-AGG-19` native `Ineligible`).
+/// The manifest-capable `franken_accounting` commit. It is not admitted; KAT-AGG-19's native half cites it.
 pub const FA_MANIFEST_REFERENCE_COMMIT: &str = "f32c64a610fc1a3ab19f950d4f98057927ee29f9";
-/// Pinned `franken_mining` commit (`AGENTS.md` Pins).
-pub const FRANKEN_MINING_PIN_COMMIT: &str = "f3134cb295a874e7118b36f50a57fecc2605e91e";
-/// Pinned `franken_networkx` commit (`AGENTS.md` Pins).
-pub const FRANKEN_NETWORKX_PIN_COMMIT: &str = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f";
 
-/// Required KA/KAT/non-KA and FA-pin IDs that MUST be covered by a complete M0 `PlanEvidenceBundle`
-/// (`§41.2`, `§45.3`, `BD-057` AC #1 & #7).
-pub const REQUIRED_M0_COVERED_IDS: &[&str] = &[
-    // KA-AGG-01..08, 10, 12..16, 18, 21, 38
-    "KA-AGG-01",
-    "KA-AGG-02",
-    "KA-AGG-03",
-    "KA-AGG-04",
-    "KA-AGG-05",
-    "KA-AGG-06",
-    "KA-AGG-07",
-    "KA-AGG-08",
-    "KA-AGG-10",
-    "KA-AGG-12",
-    "KA-AGG-13",
-    "KA-AGG-14",
-    "KA-AGG-15",
-    "KA-AGG-16",
-    "KA-AGG-18",
-    "KA-AGG-21",
-    "KA-AGG-38",
-    // KAT-AGG-01..15, 18
-    "KAT-AGG-01",
-    "KAT-AGG-02",
-    "KAT-AGG-03",
-    "KAT-AGG-04",
-    "KAT-AGG-05",
-    "KAT-AGG-06",
-    "KAT-AGG-07",
-    "KAT-AGG-08",
-    "KAT-AGG-09",
-    "KAT-AGG-10",
-    "KAT-AGG-11",
-    "KAT-AGG-12",
-    "KAT-AGG-13",
-    "KAT-AGG-14",
-    "KAT-AGG-15",
-    "KAT-AGG-18",
-    // Non-KA M0 battery cases (§41.2, §45.3)
-    "GATE-CAP-01-E020",
-    "LP-D",
-    "LP-E",
-    "GATE-MATDB-01",
-    "GATE-HAUL-01",
-    "GATE-LOGI-02",
-    "GATE-TWIN-01",
-    "INT-NUM-001",
-    // BD-016 GATE-FA-01 disposition
-    "KAT-AGG-16",
-    "KAT-AGG-19-local",
-    "KAT-AGG-19-native-Ineligible",
+/// The M0 batteries that the clean host reruns, with the gate of each.
+pub const M0_REPRODUCED_BATTERIES: [(&str, &str); 16] = [
+    ("BD-021.01", "GATE-ACCT-01"),
+    ("BD-021.02", "GATE-CAP-01"),
+    ("BD-021.03", "GATE-DEP-01"),
+    ("BD-021.04", "GATE-BLAST-01"),
+    ("BD-021.05", "GATE-PLANT-01"),
+    ("BD-021.06", "GATE-TALLY-01"),
+    ("BD-021.07", "GATE-QUAL-01"),
+    ("BD-021.08", "GATE-MATDB-01"),
+    ("BD-021.09", "GATE-HAUL-01"),
+    ("BD-021.10", "GATE-DISP-01"),
+    ("BD-021.11", "GATE-MKT-02"),
+    ("BD-021.12", "GATE-LOGI-01"),
+    ("BD-021.13", "GATE-LOGI-02"),
+    ("BD-021.14", "GATE-TWIN-01"),
+    ("BD-021.15", "INT-NUM-001"),
+    ("BD-016", "GATE-FA-01"),
 ];
 
-/// All 16 M0 batteries reproduced by `GATE-VERIFY-04` (15 `BD-021` M0 batteries + `BD-016` `GATE-FA-01`).
-pub const M0_REPRODUCED_BATTERIES: &[&str] = &[
-    "BD-021.01",
-    "BD-021.02",
-    "BD-021.03",
-    "BD-021.04",
-    "BD-021.05",
-    "BD-021.06",
-    "BD-021.07",
-    "BD-021.08",
-    "BD-021.09",
-    "BD-021.10",
-    "BD-021.11",
-    "BD-021.12",
-    "BD-021.13",
-    "BD-021.14",
-    "BD-021.15",
-    "BD-016",
+/// Each answer that §45.3's GATE-VERIFY-04 row names, with the battery and the registered output that hold it.
+/// The rosters it names as a whole (GATE-MATDB-01, GATE-HAUL-01, GATE-LOGI-02, GATE-TWIN-01, INT-NUM-001 and
+/// GATE-FA-01) are covered by [`M0_REPRODUCED_BATTERIES`].
+pub const REQUIRED_M0_ANSWERS: [(&str, &str, &str); 36] = [
+    ("KA-AGG-01", "BD-021.11", "ka-agg-01"),
+    ("KA-AGG-02", "BD-021.05", "ka-agg-02-04-05"),
+    ("KA-AGG-03", "BD-021.11", "ka-agg-03"),
+    ("KA-AGG-04", "BD-021.05", "ka-agg-02-04-05"),
+    ("KA-AGG-05", "BD-021.05", "ka-agg-02-04-05"),
+    ("KA-AGG-06", "BD-021.12", "ka-agg-06"),
+    ("KA-AGG-07", "BD-021.03", "dep-05-ka-agg-07"),
+    ("KA-AGG-08", "BD-021.12", "ka-agg-08"),
+    ("KA-AGG-10", "BD-021.10", "ka-agg-10"),
+    ("KA-AGG-12", "BD-021.10", "ka-agg-12"),
+    ("KA-AGG-13", "BD-021.10", "ka-agg-13"),
+    ("KA-AGG-14", "BD-021.05", "ka-agg-14-whiten"),
+    ("KA-AGG-15", "BD-021.07", "ka-agg-15"),
+    ("KA-AGG-16", "BD-021.04", "blast-02-ka16-window-4ms"),
+    ("KA-AGG-18", "BD-021.06", "tally-11"),
+    ("KA-AGG-21", "BD-021.03", "dep-02-ka-agg-21"),
+    ("KA-AGG-38", "BD-021.12", "ka-agg-38"),
+    ("KAT-AGG-01", "BD-021.01", "kat-agg-01"),
+    ("KAT-AGG-02", "BD-021.01", "kat-agg-02"),
+    ("KAT-AGG-03", "BD-021.01", "kat-agg-03"),
+    ("KAT-AGG-04", "BD-021.01", "kat-agg-04"),
+    ("KAT-AGG-05", "BD-021.01", "kat-agg-05"),
+    ("KAT-AGG-06", "BD-021.01", "kat-agg-06"),
+    ("KAT-AGG-07", "BD-021.01", "kat-agg-07"),
+    ("KAT-AGG-08", "BD-021.01", "kat-agg-08"),
+    ("KAT-AGG-09", "BD-021.01", "kat-agg-09"),
+    ("KAT-AGG-10", "BD-021.01", "kat-agg-10"),
+    ("KAT-AGG-11", "BD-021.01", "kat-agg-11"),
+    ("KAT-AGG-12", "BD-021.01", "kat-agg-12"),
+    ("KAT-AGG-13", "BD-021.01", "kat-agg-13"),
+    ("KAT-AGG-14", "BD-021.01", "kat-agg-14"),
+    ("KAT-AGG-15", "BD-021.01", "kat-agg-15"),
+    ("KAT-AGG-18", "BD-021.01", "kat-agg-18"),
+    ("E020", "BD-021.02", "e020-dcf"),
+    ("LP Case D", "BD-021.05", "lp-case-d"),
+    ("LP Case E", "BD-021.05", "lp-case-e"),
 ];
 
-/// Reproducible source or dependency pin (`ADR-VERIFY-07`, `§40.5`, `OPEN-PROG-3`).
+/// One source or dependency pin that a reader can resolve (ADR-VERIFY-07, §40.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReproduciblePin {
     pub pin_id: String,
-    /// Full 40-hex Git commit ID OR exact pinned crate version (`=X.Y.Z`); NEVER `HEAD` or short hex.
+    /// The full 40-hex commit id or the exact crate version (`=X.Y.Z`), never `HEAD` or a short id.
     pub commit_or_version: String,
-    /// Verified remote locator when the commit is reachable on a remote branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_locator: Option<String>,
-    /// Bundled git bundle or source archive path + BLAKE3 digest for pins absent from remotes (`OPEN-PROG-3`).
+    /// The archive that the bundle carries for this pin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_bundle: Option<PathDigest>,
-    /// §40.5 `EvidenceStatus` (imported directly from `BD-015`).
     pub evidence_status: EvidenceStatus,
-    /// When true, this pin is referenced only as companion context (e.g., `f32c64a6...` for `KAT-AGG-19` native `Ineligible`),
-    /// never admitted for production runtime execution.
+    /// Cited for context only and never admitted.
     #[serde(default)]
     pub reference_only: bool,
 }
 
 impl ReproduciblePin {
-    /// Validate pin commit format and non-empty identifier (`HEAD` and short commits are refused).
-    pub fn validate(&self) -> Result<(), PlanEvidenceError> {
-        if self.pin_id.trim().is_empty() {
-            return Err(PlanEvidenceError::InvalidPin {
-                pin_id: self.pin_id.clone(),
-                detail: "pin_id must be non-empty".into(),
-            });
+    /// What a remote or an archive has to prove: the commit; `name =X.Y.Z` for a crate of a registry; or, for a version
+    /// of a git repository, the commit that the version was checked at.
+    pub fn identity(&self) -> Option<String> {
+        if is_valid_full_commit_hex(&self.commit_or_version) {
+            return Some(self.commit_or_version.clone());
         }
-        if self.commit_or_version.eq_ignore_ascii_case("HEAD")
-            || self.commit_or_version.contains("HEAD")
-        {
+        if let Some((_, name)) = self.remote_locator.as_deref()?.split_once('#') {
+            return Some(format!("{name} {}", self.commit_or_version));
+        }
+        self.commit().map(str::to_owned)
+    }
+
+    /// The commit that the pin names or was checked at.
+    pub fn commit(&self) -> Option<&str> {
+        let checked = match &self.evidence_status {
+            EvidenceStatus::CheckedAtPinnedSource { pin, .. } => pin,
+            _ => &self.commit_or_version,
+        };
+        [&self.commit_or_version, checked]
+            .into_iter()
+            .map(String::as_str)
+            .find(|id| is_valid_full_commit_hex(id))
+    }
+
+    pub fn validate(&self) -> Result<(), PlanEvidenceError> {
+        let invalid = |detail: String| {
+            Err(PlanEvidenceError::InvalidPin {
+                pin_id: self.pin_id.clone(),
+                detail,
+            })
+        };
+        if self.pin_id.trim().is_empty() {
+            return invalid("pin_id must be non-empty".into());
+        }
+        if self.commit_or_version.to_ascii_uppercase().contains("HEAD") {
             return Err(PlanEvidenceError::SubstitutedHead {
                 pin_id: self.pin_id.clone(),
                 observed: self.commit_or_version.clone(),
-                expected: "<full-40-hex-commit-or-exact-version>".into(),
+                expected: "a full commit id or an exact version".into(),
             });
         }
         if !is_valid_commit_or_exact_version(&self.commit_or_version) {
-            return Err(PlanEvidenceError::InvalidPin {
-                pin_id: self.pin_id.clone(),
-                detail: format!(
-                    "commit_or_version `{}` must be a full 40-hex commit ID or exact `=X.Y.Z` version",
-                    self.commit_or_version
-                ),
-            });
+            return invalid(format!(
+                "`{}` is neither a full 40-hex commit id nor an exact `=X.Y.Z` version",
+                self.commit_or_version
+            ));
         }
         if let EvidenceStatus::CheckedAtPinnedSource { pin, archive } = &self.evidence_status {
             if is_valid_full_commit_hex(&self.commit_or_version) && pin != &self.commit_or_version {
-                return Err(PlanEvidenceError::InvalidPin {
-                    pin_id: self.pin_id.clone(),
-                    detail: format!(
-                        "CheckedAtPinnedSource.pin `{pin}` disagrees with commit_or_version `{}`",
-                        self.commit_or_version
-                    ),
-                });
+                return invalid(format!(
+                    "checked at `{pin}`, but the pin is `{}`",
+                    self.commit_or_version
+                ));
             }
-            if let (Some(status_arch), Some(pin_arch)) = (archive, &self.archive_bundle)
-                && status_arch != &pin_arch.digest
+            if let (Some(checked), Some(carried)) = (archive, &self.archive_bundle)
+                && checked != &carried.digest
             {
                 return Err(PlanEvidenceError::ArchiveDigestMismatch {
                     pin_id: self.pin_id.clone(),
-                    expected: pin_arch.digest.clone(),
-                    actual: status_arch.clone(),
+                    expected: carried.digest.clone(),
+                    actual: checked.clone(),
                 });
             }
         }
@@ -189,7 +186,7 @@ impl ReproduciblePin {
     }
 }
 
-/// Resolution source proven during clean-host pin resolution (`ADR-VERIFY-07`).
+/// How a pin was resolved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PinResolutionSource {
@@ -205,7 +202,6 @@ pub enum PinResolutionSource {
 }
 
 impl PinResolutionSource {
-    /// Returns the exact commit or version proven by this resolution.
     pub fn resolved_id(&self) -> &str {
         match self {
             Self::VerifiedRemote {
@@ -220,117 +216,54 @@ impl PinResolutionSource {
     }
 }
 
-/// Clean build manifest reference (`ADR-VERIFY-07`, `§40.5`, `BD-001` target graph).
+/// The measured `CleanBuildManifest` (BD-001) of one build, and its lock file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CleanBuildManifestRef {
+pub struct BuildRecord {
     pub closure: ClosureId,
     pub target_triple: String,
-    pub toolchain: String,
     pub cargo_lock: PathDigest,
-    pub feature_union: Vec<String>,
-    /// Generated sources and clean compile inputs bound into `manifest_digest`.
-    pub compile_inputs: Vec<PathDigest>,
+    pub manifest: CleanBuildManifest,
     pub manifest_digest: WireDigest,
 }
 
-impl CleanBuildManifestRef {
-    /// Compute canonical BLAKE3-256 digest over all fields excluding `manifest_digest`.
-    pub fn compute_manifest_digest(&self) -> Result<WireDigest, PlanEvidenceError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            cargo_lock: &'a PathDigest,
-            closure: ClosureId,
-            compile_inputs: &'a [PathDigest],
-            feature_union: &'a [String],
-            target_triple: &'a str,
-            toolchain: &'a str,
-        }
-        let body = Body {
-            cargo_lock: &self.cargo_lock,
-            closure: self.closure,
-            compile_inputs: &self.compile_inputs,
-            feature_union: &self.feature_union,
-            target_triple: &self.target_triple,
-            toolchain: &self.toolchain,
-        };
-        let jcs = to_jcs_bytes(&body, VERIFY_BUDGET)
+impl BuildRecord {
+    /// Check that `tree` is the source tree that the manifest was measured on. A changed lock file or compile input is
+    /// named; any other changed, missing or untracked file changes the tree digest.
+    pub fn verify_tree(&self, tree: &Path) -> Result<(), PlanEvidenceError> {
+        let actual = self
+            .manifest
+            .digest()
             .map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))?;
-        Ok(blake3_wire_digest(&jcs))
-    }
-
-    /// Rebuild `manifest_digest` from clean-host bytes for `cargo_lock` and every `compile_inputs`
-    /// file, failing on any missing file or single-byte change (`§41.2` mutated control #3).
-    pub fn verify_against_files(
-        &self,
-        files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<WireDigest, PlanEvidenceError> {
-        let declared = self.compute_manifest_digest()?;
-        if declared != self.manifest_digest {
-            return Err(PlanEvidenceError::BuildManifestDigestMismatch {
+        if actual != self.manifest_digest {
+            return Err(PlanEvidenceError::BuildTreeMismatch {
                 target: self.target_triple.clone(),
-                expected: self.manifest_digest.clone(),
-                rebuilt: declared,
+                detail: format!(
+                    "the manifest has digest {actual}, not {}",
+                    self.manifest_digest
+                ),
             });
         }
-        let Some(lock_bytes) = files.get(&self.cargo_lock.path) else {
-            return Err(PlanEvidenceError::MissingBuildFile {
-                path: self.cargo_lock.path.clone(),
-            });
-        };
-        let rebuilt_lock = PathDigest {
-            path: self.cargo_lock.path.clone(),
-            digest: blake3_wire_digest(lock_bytes),
-        };
-        if rebuilt_lock.digest != self.cargo_lock.digest {
-            return Err(PlanEvidenceError::CompileInputDigestMismatch {
-                path: self.cargo_lock.path.clone(),
-                expected: self.cargo_lock.digest.clone(),
-                actual: rebuilt_lock.digest,
-            });
+        verify_file(tree, &self.cargo_lock)?;
+        for input in self
+            .manifest
+            .generated_sources
+            .iter()
+            .chain(&self.manifest.build_scripts_and_proc_macros)
+        {
+            verify_file(tree, input)?;
         }
-        let mut rebuilt_inputs = Vec::with_capacity(self.compile_inputs.len());
-        for inp in &self.compile_inputs {
-            let Some(bytes) = files.get(&inp.path) else {
-                return Err(PlanEvidenceError::MissingBuildFile {
-                    path: inp.path.clone(),
-                });
-            };
-            let actual = blake3_wire_digest(bytes);
-            if actual != inp.digest {
-                return Err(PlanEvidenceError::CompileInputDigestMismatch {
-                    path: inp.path.clone(),
-                    expected: inp.digest.clone(),
-                    actual,
-                });
-            }
-            rebuilt_inputs.push(PathDigest {
-                path: inp.path.clone(),
-                digest: actual,
-            });
-        }
-        let rebuilt = Self {
-            closure: self.closure,
-            target_triple: self.target_triple.clone(),
-            toolchain: self.toolchain.clone(),
-            cargo_lock: rebuilt_lock,
-            feature_union: self.feature_union.clone(),
-            compile_inputs: rebuilt_inputs,
-            manifest_digest: self.manifest_digest.clone(),
-        };
-        let rebuilt_digest = rebuilt.compute_manifest_digest()?;
-        if rebuilt_digest != self.manifest_digest {
-            return Err(PlanEvidenceError::BuildManifestDigestMismatch {
+        self.manifest
+            .verify_directory_tree(tree)
+            .map(|_| ())
+            .map_err(|detail| PlanEvidenceError::BuildTreeMismatch {
                 target: self.target_triple.clone(),
-                expected: self.manifest_digest.clone(),
-                rebuilt: rebuilt_digest,
-            });
-        }
-        Ok(rebuilt_digest)
+                detail,
+            })
     }
 }
 
-/// Source receipt reference bound into `PlanEvidenceBundle` (`ADR-VERIFY-07`).
+/// A source endpoint of the mirror roster and the latest receipt the bundle has for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceReceiptRef {
@@ -339,22 +272,22 @@ pub struct SourceReceiptRef {
     pub licence_tier: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt_digest: Option<WireDigest>,
-    /// When `false`, this missing source MUST become an explicit unresolved premise (`ADR-VERIFY-07`).
-    pub present: bool,
 }
 
-/// Bundled known-answer battery artifact reference (`ADR-VERIFY-07`, `§41.2`).
+/// One known-answer battery, as its committed stage file registers it. The expected outputs were derived from the
+/// fixtures without product code (`fixtures/known_answers/derive_stages.py`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KnownAnswerArtifactRef {
     pub battery_id: String,
     pub gate_id: String,
-    pub covered_ids: Vec<String>,
-    pub oracle_pins: Vec<String>,
+    pub stage: PathDigest,
+    pub argv: Vec<String>,
+    pub oracles: Vec<OracleRef>,
     pub expected_outputs: Vec<OutputDigest>,
 }
 
-/// Evidence label carried by a load-bearing plan premise (`§0.1`, spine `§S2`).
+/// Label of a plan statement (§0.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE", deny_unknown_fields)]
 pub enum PremiseLabel {
@@ -365,7 +298,7 @@ pub enum PremiseLabel {
     Open,
 }
 
-/// Identifier and anchor of a load-bearing premise in the plan (`ADR-VERIFY-07`, `INV-VERIFY-8`).
+/// One load-bearing premise and where the plan states it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PremiseRef {
@@ -377,8 +310,7 @@ pub struct PremiseRef {
     pub summary: String,
 }
 
-/// One premise entry in `PlanEvidenceBundle`: `status: Option<EvidenceStatus>` so an untagged
-/// premise can be represented in negative tests and explicitly rejected by validation.
+/// A premise with its status. The status is optional so that an untagged premise can be read and refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PremiseEntry {
@@ -387,27 +319,23 @@ pub struct PremiseEntry {
     pub status: Option<EvidenceStatus>,
 }
 
-/// Convert a missing source receipt (`present == false`) into an explicit unresolved premise
-/// (`ADR-VERIFY-07`: "A missing source is an explicit unresolved premise").
-pub fn materialize_missing_source_premise(source: &SourceReceiptRef) -> PremiseEntry {
+/// The unresolved premise that stands for a source without a receipt (ADR-VERIFY-07).
+pub fn missing_source_premise(source: &SourceReceiptRef) -> PremiseEntry {
     PremiseEntry {
         premise: PremiseRef {
-            premise_id: format!("PREMISE-MISSING-SOURCE-{}", source.source_id),
+            premise_id: format!("source:{}", source.source_id),
             label: PremiseLabel::Open,
             anchor: source.locator.clone(),
             source_id: Some(source.source_id.clone()),
-            summary: format!(
-                "missing source `{}` recorded as explicit unresolved premise",
-                source.source_id
-            ),
+            summary: format!("the bundle has no receipt for `{}`", source.source_id),
         },
         status: Some(EvidenceStatus::NotReproducedHere {
-            why: format!("source `{}` absent from bundle receipts", source.source_id),
+            why: "no receipt in the bundle".into(),
         }),
     }
 }
 
-/// Complete `PlanEvidenceBundle` (`ADR-VERIFY-07`, `§40.5`, reproduced by `GATE-VERIFY-04`).
+/// What is released with the plan and with every milestone report (ADR-VERIFY-07, §40.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanEvidenceBundle {
@@ -417,53 +345,27 @@ pub struct PlanEvidenceBundle {
     pub assembler: PathDigest,
     pub pins: Vec<ReproduciblePin>,
     pub blob_digests: Vec<PathDigest>,
-    pub builds: Vec<CleanBuildManifestRef>,
+    pub builds: Vec<BuildRecord>,
     pub sources: Vec<SourceReceiptRef>,
     pub research_scripts: Vec<PathDigest>,
     pub registries: Vec<PathDigest>,
     pub known_answers: Vec<KnownAnswerArtifactRef>,
     pub premises: Vec<PremiseEntry>,
+    /// BLAKE3 of the canonical encoding of the other fields.
     pub bundle_digest: WireDigest,
 }
 
 impl PlanEvidenceBundle {
-    /// Compute canonical BLAKE3-256 digest over all fields excluding `bundle_digest`.
     pub fn compute_bundle_digest(&self) -> Result<WireDigest, PlanEvidenceError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            assembler: &'a PathDigest,
-            blob_digests: &'a [PathDigest],
-            builds: &'a [CleanBuildManifestRef],
-            known_answers: &'a [KnownAnswerArtifactRef],
-            mor_case: &'a PathDigest,
-            pins: &'a [ReproduciblePin],
-            plan: &'a PathDigest,
-            premises: &'a [PremiseEntry],
-            registries: &'a [PathDigest],
-            research_scripts: &'a [PathDigest],
-            schema: &'a str,
-            sources: &'a [SourceReceiptRef],
+        let canonical = |e: &dyn fmt::Display| PlanEvidenceError::Canonicalization(e.to_string());
+        let mut body = serde_json::to_value(self).map_err(|e| canonical(&e))?;
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("bundle_digest");
         }
-        let body = Body {
-            assembler: &self.assembler,
-            blob_digests: &self.blob_digests,
-            builds: &self.builds,
-            known_answers: &self.known_answers,
-            mor_case: &self.mor_case,
-            pins: &self.pins,
-            plan: &self.plan,
-            premises: &self.premises,
-            registries: &self.registries,
-            research_scripts: &self.research_scripts,
-            schema: &self.schema,
-            sources: &self.sources,
-        };
-        let jcs = to_jcs_bytes(&body, VERIFY_BUDGET)
-            .map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))?;
+        let jcs = to_jcs_bytes(&body, VERIFY_BUDGET).map_err(|e| canonical(&e))?;
         Ok(blake3_wire_digest(&jcs))
     }
 
-    /// Encode canonical JCS bytes after verifying schema and bundle digest.
     pub fn to_canonical_jcs_bytes(
         &self,
         budget: DecodeBudget,
@@ -472,79 +374,149 @@ impl PlanEvidenceBundle {
         to_jcs_bytes(self, budget).map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))
     }
 
-    /// Strictly decode canonical JCS bytes and verify schema and bundle digest.
     pub fn decode_strict(raw: &[u8], budget: DecodeBudget) -> Result<Self, PlanEvidenceError> {
         let (bundle, canonical): (Self, Vec<u8>) = from_strict_json(raw, budget)
             .map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))?;
         if canonical != raw {
             return Err(PlanEvidenceError::Canonicalization(
-                "PlanEvidenceBundle is not canonical RFC 8785 JCS".into(),
+                "the bundle is not in its canonical encoding".into(),
             ));
         }
         bundle.verify_bundle_integrity()?;
         Ok(bundle)
     }
 
-    /// Verify schema identifier and `bundle_digest`.
     pub fn verify_bundle_integrity(&self) -> Result<(), PlanEvidenceError> {
         if self.schema != PLAN_EVIDENCE_BUNDLE_SCHEMA_V1 {
             return Err(PlanEvidenceError::UnsupportedSchema(self.schema.clone()));
         }
-        let computed = self.compute_bundle_digest()?;
-        if computed != self.bundle_digest {
+        let actual = self.compute_bundle_digest()?;
+        if actual != self.bundle_digest {
             return Err(PlanEvidenceError::BundleDigestMismatch {
                 expected: self.bundle_digest.clone(),
-                actual: computed,
+                actual,
             });
+        }
+        Ok(())
+    }
+
+    /// Check every file that the bundle names against the copy in `tree`.
+    pub fn verify_files(&self, tree: &Path) -> Result<usize, PlanEvidenceError> {
+        let files: Vec<&PathDigest> = [&self.plan, &self.mor_case, &self.assembler]
+            .into_iter()
+            .chain(&self.blob_digests)
+            .chain(&self.research_scripts)
+            .chain(&self.registries)
+            .chain(self.known_answers.iter().map(|battery| &battery.stage))
+            .collect();
+        files.iter().try_for_each(|file| verify_file(tree, file))?;
+        Ok(files.len())
+    }
+}
+
+fn verify_file(tree: &Path, file: &PathDigest) -> Result<(), PlanEvidenceError> {
+    let bytes = fs::read(tree.join(&file.path)).map_err(|e| PlanEvidenceError::FileUnreadable {
+        path: file.path.clone(),
+        detail: e.to_string(),
+    })?;
+    let actual = blake3_wire_digest(&bytes);
+    if actual != file.digest {
+        return Err(PlanEvidenceError::FileDigestMismatch {
+            path: file.path.clone(),
+            expected: file.digest.clone(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// What the caller found on the host that runs the reproduction. Each list must be empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostObservation {
+    pub host_id: String,
+    /// Network interfaces other than loopback.
+    pub network_interfaces: Vec<String>,
+    /// Git repositories that this user can see.
+    pub repositories: Vec<String>,
+    /// Environment variables and files that can hold a credential.
+    pub credentials: Vec<String>,
+}
+
+impl HostObservation {
+    pub fn require_clean(&self) -> Result<(), PlanEvidenceError> {
+        let found: Vec<&str> = [
+            &self.network_interfaces,
+            &self.repositories,
+            &self.credentials,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+        if self.host_id.trim().is_empty() {
+            return Err(PlanEvidenceError::HostNotClean("it has no id".into()));
+        }
+        if !found.is_empty() {
+            return Err(PlanEvidenceError::HostNotClean(found.join(", ")));
         }
         Ok(())
     }
 }
 
-/// Clean-host execution environment attested during `GATE-VERIFY-04` reproduction (`§41.2`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CleanHostContext {
-    pub host_id: String,
-    pub working_repo_absent: bool,
-    pub sibling_repos_absent: bool,
-    pub no_working_repo_network_route: bool,
-    /// Verified remote resolution map: `(pin_id, remote_locator) -> resolved_commit_or_version`.
-    pub verified_remote_commits: BTreeMap<(String, String), String>,
-    /// Bundled archive bytes copied to the clean host: `archive_path -> bytes`.
-    pub archive_blobs: BTreeMap<String, Vec<u8>>,
-    /// Exact commit ID extracted from each verified archive: `archive_path -> full_commit_id`.
-    pub archive_commit_ids: BTreeMap<String, String>,
-    /// Clean-host build files (`Cargo.lock` and generated compile inputs): `path -> bytes`.
-    pub build_files: BTreeMap<String, Vec<u8>>,
-}
-
-/// Recorded result of reproducing one M0 known-answer battery on the clean host.
+/// What the caller measured on one archive file: its digest, and the [`ReproduciblePin::identity`] that its content
+/// proves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BatteryReproductionRecord {
+pub struct MeasuredArchive {
+    pub digest: WireDigest,
+    pub identity: String,
+}
+
+/// The case program of a battery that starts pinned programs, as this host built it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatteryProgram {
+    pub executable_path: String,
+    pub binary_digest: WireDigest,
+    /// What this host adds to the registered arguments, such as the folder with the pinned programs.
+    pub host_args: Vec<String>,
+}
+
+/// Everything the reproduction may use besides the bundle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CleanHostContext {
+    pub host: HostObservation,
+    /// `(pin_id, locator)` to the [`ReproduciblePin::identity`] that the remote returned for the pin.
+    pub remotes: BTreeMap<(String, String), String>,
+    /// Archive path in the bundle to its measurement.
+    pub archives: BTreeMap<String, MeasuredArchive>,
+    /// Battery id to its case program, for each battery that needs one.
+    pub programs: BTreeMap<String, BatteryProgram>,
+    /// The export of the commit that the bundle describes.
+    pub tree: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatteryReproduction {
     pub battery_id: String,
     pub gate_id: String,
     pub output_count: usize,
     pub outputs_digest: WireDigest,
-    pub matched_expected: bool,
 }
 
-/// Complete report returned by `reproduce_plan_evidence_bundle_clean_host`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CleanHostReproductionReport {
+pub struct CleanHostReproduction {
     pub host_id: String,
-    pub clean_host_absence_checked: bool,
     pub bundle_digest: WireDigest,
+    pub files_verified: usize,
     pub resolved_pins: BTreeMap<String, PinResolutionSource>,
-    pub verified_build_digests: BTreeMap<String, WireDigest>,
-    pub reproduced_batteries: Vec<BatteryReproductionRecord>,
-    pub premises_verified: usize,
-    pub unresolved_missing_sources: Vec<String>,
-    pub covered_ids_count: usize,
+    pub batteries: Vec<BatteryReproduction>,
+    pub premises: usize,
+    pub sources_without_receipt: Vec<String>,
 }
 
-/// Typed failure returned by `PlanEvidenceBundle` validation or clean-host reproduction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanEvidenceError {
     Canonicalization(String),
@@ -558,7 +530,6 @@ pub enum PlanEvidenceError {
         pin_id: String,
         detail: String,
     },
-    DuplicatePin(String),
     SubstitutedHead {
         pin_id: String,
         observed: String,
@@ -574,132 +545,129 @@ pub enum PlanEvidenceError {
         actual: WireDigest,
     },
     UnresolvedPin(String),
-    MissingBuildFile {
+    FileUnreadable {
         path: String,
+        detail: String,
     },
-    CompileInputDigestMismatch {
+    /// A file whose content the assembler cannot use.
+    Malformed {
+        path: String,
+        detail: String,
+    },
+    FileDigestMismatch {
         path: String,
         expected: WireDigest,
         actual: WireDigest,
     },
-    BuildManifestDigestMismatch {
+    BuildTreeMismatch {
         target: String,
-        expected: WireDigest,
-        rebuilt: WireDigest,
+        detail: String,
     },
     DuplicatePremise(String),
     UntaggedPremise(String),
-    FactUnsupportedEvidenceStatus {
-        premise_id: String,
-        variant: String,
-    },
+    /// FACT premises whose status cannot support a FACT (INV-VERIFY-8), by id.
+    UnsupportedFacts(Vec<String>),
     UnrecordedMissingSource(String),
-    MissingRequiredBundleSection(String),
-    MissingBattery(String),
-    MissingCoveredId(String),
-    UnresolvedBatteryOraclePin {
-        battery_id: String,
-        pin_id: String,
-    },
+    /// A section, battery or answer that a complete M0 bundle has.
+    Incomplete(String),
     BatteryRerunFailed {
         battery_id: String,
         detail: String,
     },
-    BatteryOutputDigestMismatch {
+    BatteryOutputMismatch {
         battery_id: String,
-        expected: WireDigest,
-        actual: WireDigest,
+        differing: Vec<String>,
     },
+}
+
+impl PlanEvidenceError {
+    /// FQUARRY-REF-232 for bytes or identities that are not the recorded ones, FQUARRY-REF-233 for missing coverage.
+    pub fn refusal_code(&self) -> &'static str {
+        match self {
+            Self::HostNotClean(_)
+            | Self::MissingArchive { .. }
+            | Self::UnresolvedPin(_)
+            | Self::FileUnreadable { .. }
+            | Self::DuplicatePremise(_)
+            | Self::UntaggedPremise(_)
+            | Self::UnsupportedFacts(_)
+            | Self::UnrecordedMissingSource(_)
+            | Self::Incomplete(_)
+            | Self::BatteryRerunFailed { .. }
+            | Self::BatteryOutputMismatch { .. } => "FQUARRY-REF-233",
+            Self::Canonicalization(_)
+            | Self::UnsupportedSchema(_)
+            | Self::BundleDigestMismatch { .. }
+            | Self::InvalidPin { .. }
+            | Self::SubstitutedHead { .. }
+            | Self::ArchiveDigestMismatch { .. }
+            | Self::Malformed { .. }
+            | Self::FileDigestMismatch { .. }
+            | Self::BuildTreeMismatch { .. } => "FQUARRY-REF-232",
+        }
+    }
 }
 
 impl fmt::Display for PlanEvidenceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Canonicalization(d) => write!(f, "canonicalization error: {d}"),
-            Self::UnsupportedSchema(s) => write!(f, "unsupported PlanEvidenceBundle schema `{s}`"),
+            Self::Canonicalization(detail) => write!(f, "canonical encoding: {detail}"),
+            Self::UnsupportedSchema(schema) => write!(f, "unsupported bundle schema `{schema}`"),
             Self::BundleDigestMismatch { expected, actual } => {
-                write!(
-                    f,
-                    "bundle digest mismatch: expected {expected}, actual {actual}"
-                )
+                write!(f, "the bundle has digest {actual}, not {expected}")
             }
-            Self::HostNotClean(d) => write!(f, "clean-host absence check failed: {d}"),
-            Self::InvalidPin { pin_id, detail } => write!(f, "invalid pin `{pin_id}`: {detail}"),
-            Self::DuplicatePin(id) => write!(f, "duplicate pin `{id}`"),
+            Self::HostNotClean(found) => write!(f, "the host is not clean: {found}"),
+            Self::InvalidPin { pin_id, detail } => write!(f, "pin `{pin_id}`: {detail}"),
             Self::SubstitutedHead {
                 pin_id,
                 observed,
                 expected,
-            } => write!(
-                f,
-                "pin `{pin_id}` substituted `{observed}` instead of pinned `{expected}`"
-            ),
+            } => write!(f, "pin `{pin_id}`: `{observed}` stands in for {expected}"),
             Self::MissingArchive {
                 pin_id,
                 archive_path,
-            } => write!(f, "pin `{pin_id}` missing bundled archive `{archive_path}`"),
+            } => write!(f, "pin `{pin_id}`: the archive `{archive_path}` is missing"),
             Self::ArchiveDigestMismatch {
                 pin_id,
                 expected,
                 actual,
             } => write!(
                 f,
-                "pin `{pin_id}` archive digest mismatch: expected {expected}, actual {actual}"
+                "pin `{pin_id}`: the archive has digest {actual}, not {expected}"
             ),
-            Self::UnresolvedPin(id) => {
-                write!(f, "unresolved pin `{id}` (neither remote nor archive)")
-            }
-            Self::MissingBuildFile { path } => write!(f, "missing clean build input `{path}`"),
-            Self::CompileInputDigestMismatch {
+            Self::UnresolvedPin(id) => write!(f, "pin `{id}` has no remote and no archive"),
+            Self::FileUnreadable { path, detail } => write!(f, "cannot read `{path}`: {detail}"),
+            Self::Malformed { path, detail } => write!(f, "`{path}`: {detail}"),
+            Self::FileDigestMismatch {
                 path,
                 expected,
                 actual,
-            } => write!(
-                f,
-                "compile input `{path}` digest mismatch: expected {expected}, actual {actual}"
-            ),
-            Self::BuildManifestDigestMismatch {
-                target,
-                expected,
-                rebuilt,
-            } => write!(
-                f,
-                "build manifest digest mismatch for `{target}`: expected {expected}, rebuilt {rebuilt}"
-            ),
-            Self::DuplicatePremise(id) => write!(f, "duplicate premise `{id}`"),
-            Self::UntaggedPremise(id) => {
-                write!(f, "untagged premise `{id}` (missing EvidenceStatus)")
+            } => write!(f, "`{path}` has digest {actual}, not {expected}"),
+            Self::BuildTreeMismatch { target, detail } => {
+                write!(f, "the build for {target}: {detail}")
             }
-            Self::FactUnsupportedEvidenceStatus {
-                premise_id,
-                variant,
-            } => write!(
+            Self::DuplicatePremise(id) => write!(f, "premise `{id}` is there twice"),
+            Self::UntaggedPremise(id) => write!(f, "premise `{id}` has no evidence status"),
+            Self::UnsupportedFacts(ids) => write!(
                 f,
-                "INV-VERIFY-8 violation: FACT premise `{premise_id}` cannot carry `{variant}`"
+                "FACT premises without evidence in the bundle: {}",
+                ids.join(", ")
             ),
             Self::UnrecordedMissingSource(id) => write!(
                 f,
-                "missing source `{id}` is not recorded as an explicit unresolved premise"
+                "source `{id}` has no receipt and no unresolved premise says so"
             ),
-            Self::MissingRequiredBundleSection(s) => {
-                write!(f, "PlanEvidenceBundle missing required section `{s}`")
-            }
-            Self::MissingBattery(b) => write!(f, "missing required M0 battery `{b}`"),
-            Self::MissingCoveredId(id) => write!(f, "missing required covered KA/KAT id `{id}`"),
-            Self::UnresolvedBatteryOraclePin { battery_id, pin_id } => write!(
-                f,
-                "battery `{battery_id}` references unresolved oracle pin `{pin_id}`"
-            ),
+            Self::Incomplete(what) => write!(f, "the bundle lacks {what}"),
             Self::BatteryRerunFailed { battery_id, detail } => {
-                write!(f, "battery `{battery_id}` rerun failed: {detail}")
+                write!(f, "battery `{battery_id}` did not run: {detail}")
             }
-            Self::BatteryOutputDigestMismatch {
+            Self::BatteryOutputMismatch {
                 battery_id,
-                expected,
-                actual,
+                differing,
             } => write!(
                 f,
-                "battery `{battery_id}` output digest mismatch: expected {expected}, actual {actual}"
+                "battery `{battery_id}` answered differently: {}",
+                differing.join(", ")
             ),
         }
     }
@@ -707,1134 +675,271 @@ impl fmt::Display for PlanEvidenceError {
 
 impl std::error::Error for PlanEvidenceError {}
 
-/// Resolve one `ReproduciblePin` in strict `ADR-VERIFY-07` order:
-/// 1. Verified remote locator (if available and returning the exact recorded commit/version — NEVER HEAD);
-/// 2. Bundled archive (verifying exact BLAKE3 digest and archived commit ID);
-/// 3. Fail closed (`UnresolvedPin`) — NEVER falls back to HEAD or working tree!
+/// Resolve a pin from its verified remote, else from its archive, and never from `HEAD` or a working tree.
 pub fn resolve_pin(
     pin: &ReproduciblePin,
     ctx: &CleanHostContext,
 ) -> Result<PinResolutionSource, PlanEvidenceError> {
     pin.validate()?;
-
-    if let Some(remote) = &pin.remote_locator
-        && let Some(observed) = ctx
-            .verified_remote_commits
-            .get(&(pin.pin_id.clone(), remote.clone()))
+    let Some(identity) = pin.identity() else {
+        return Err(PlanEvidenceError::UnresolvedPin(pin.pin_id.clone()));
+    };
+    let require = |observed: &str| {
+        if observed == identity {
+            return Ok(pin.commit_or_version.clone());
+        }
+        Err(PlanEvidenceError::SubstitutedHead {
+            pin_id: pin.pin_id.clone(),
+            observed: observed.to_owned(),
+            expected: identity.clone(),
+        })
+    };
+    if let Some(locator) = &pin.remote_locator
+        && let Some(observed) = ctx.remotes.get(&(pin.pin_id.clone(), locator.clone()))
     {
-        if observed != &pin.commit_or_version {
-            return Err(PlanEvidenceError::SubstitutedHead {
-                pin_id: pin.pin_id.clone(),
-                observed: observed.clone(),
-                expected: pin.commit_or_version.clone(),
-            });
-        }
         return Ok(PinResolutionSource::VerifiedRemote {
-            locator: remote.clone(),
-            resolved_commit_or_version: observed.clone(),
+            locator: locator.clone(),
+            resolved_commit_or_version: require(observed)?,
         });
     }
-
-    if let Some(archive) = &pin.archive_bundle {
-        let Some(bytes) = ctx.archive_blobs.get(&archive.path) else {
-            return Err(PlanEvidenceError::MissingArchive {
-                pin_id: pin.pin_id.clone(),
-                archive_path: archive.path.clone(),
-            });
-        };
-        let actual_digest = blake3_wire_digest(bytes);
-        if actual_digest != archive.digest {
-            return Err(PlanEvidenceError::ArchiveDigestMismatch {
-                pin_id: pin.pin_id.clone(),
-                expected: archive.digest.clone(),
-                actual: actual_digest,
-            });
-        }
-        let Some(archived_commit) = ctx.archive_commit_ids.get(&archive.path) else {
-            return Err(PlanEvidenceError::InvalidPin {
-                pin_id: pin.pin_id.clone(),
-                detail: format!(
-                    "archive `{}` carries no verified commit object index",
-                    archive.path
-                ),
-            });
-        };
-        if archived_commit != &pin.commit_or_version {
-            return Err(PlanEvidenceError::SubstitutedHead {
-                pin_id: pin.pin_id.clone(),
-                observed: archived_commit.clone(),
-                expected: pin.commit_or_version.clone(),
-            });
-        }
-        return Ok(PinResolutionSource::BundledArchive {
+    let Some(archive) = &pin.archive_bundle else {
+        return Err(PlanEvidenceError::UnresolvedPin(pin.pin_id.clone()));
+    };
+    let Some(measured) = ctx.archives.get(&archive.path) else {
+        return Err(PlanEvidenceError::MissingArchive {
+            pin_id: pin.pin_id.clone(),
             archive_path: archive.path.clone(),
-            archive_digest: actual_digest,
-            resolved_commit_or_version: archived_commit.clone(),
+        });
+    };
+    if measured.digest != archive.digest {
+        return Err(PlanEvidenceError::ArchiveDigestMismatch {
+            pin_id: pin.pin_id.clone(),
+            expected: archive.digest.clone(),
+            actual: measured.digest.clone(),
         });
     }
-
-    Err(PlanEvidenceError::UnresolvedPin(pin.pin_id.clone()))
+    Ok(PinResolutionSource::BundledArchive {
+        archive_path: archive.path.clone(),
+        archive_digest: measured.digest.clone(),
+        resolved_commit_or_version: require(&measured.identity)?,
+    })
 }
 
-/// Validate every premise in `premises` (`INV-VERIFY-8`) and ensure every missing source in
-/// `sources` is explicitly represented as an unresolved premise (`ADR-VERIFY-07`).
+/// Check INV-VERIFY-8 and that an unresolved premise stands for each source without a receipt. Returns those sources.
 pub fn validate_premises_and_sources(
     premises: &[PremiseEntry],
     sources: &[SourceReceiptRef],
 ) -> Result<Vec<String>, PlanEvidenceError> {
     if premises.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "premises".into(),
-        ));
+        return Err(PlanEvidenceError::Incomplete("premises".into()));
     }
-    let mut seen_ids = BTreeSet::new();
-    let mut unresolved_source_ids = BTreeSet::new();
-
-    for entry in premises {
-        if entry.premise.premise_id.trim().is_empty() {
-            return Err(PlanEvidenceError::UntaggedPremise(
-                "<empty-premise-id>".into(),
-            ));
+    let (mut ids, mut unresolved, mut unsupported) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+    for PremiseEntry { premise, status } in premises {
+        let id = &premise.premise_id;
+        if !ids.insert(id.as_str()) {
+            return Err(PlanEvidenceError::DuplicatePremise(id.clone()));
         }
-        if !seen_ids.insert(entry.premise.premise_id.as_str()) {
-            return Err(PlanEvidenceError::DuplicatePremise(
-                entry.premise.premise_id.clone(),
-            ));
-        }
-        let Some(status) = &entry.status else {
-            return Err(PlanEvidenceError::UntaggedPremise(
-                entry.premise.premise_id.clone(),
-            ));
+        let (Some(status), false) = (status, id.trim().is_empty()) else {
+            return Err(PlanEvidenceError::UntaggedPremise(id.clone()));
         };
-        if entry.premise.label == PremiseLabel::Fact && !status.supports_fact() {
-            return Err(PlanEvidenceError::FactUnsupportedEvidenceStatus {
-                premise_id: entry.premise.premise_id.clone(),
-                variant: status.variant_name().to_owned(),
-            });
+        if premise.label == PremiseLabel::Fact && !status.supports_fact() {
+            unsupported.push(id.clone());
         }
-        if let Some(src_id) = &entry.premise.source_id
-            && matches!(status, EvidenceStatus::NotReproducedHere { .. })
+        if let (Some(source), EvidenceStatus::NotReproducedHere { .. }) =
+            (&premise.source_id, status)
         {
-            unresolved_source_ids.insert(src_id.clone());
+            unresolved.insert(source.as_str());
         }
     }
-
-    let mut seen_sources = BTreeSet::new();
-    let mut missing_sources = Vec::new();
-    for src in sources {
-        if src.source_id.trim().is_empty() || !seen_sources.insert(src.source_id.as_str()) {
-            return Err(PlanEvidenceError::InvalidPin {
-                pin_id: src.source_id.clone(),
-                detail: "empty or duplicate source_id in PlanEvidenceBundle.sources".into(),
-            });
-        }
-        if src.present && src.receipt_digest.is_none() {
-            return Err(PlanEvidenceError::UnrecordedMissingSource(format!(
-                "{} (marked present=true without receipt_digest)",
-                src.source_id
-            )));
-        }
-        if !src.present {
-            if !unresolved_source_ids.contains(&src.source_id) {
-                return Err(PlanEvidenceError::UnrecordedMissingSource(
-                    src.source_id.clone(),
-                ));
-            }
-            missing_sources.push(src.source_id.clone());
-        }
+    if !unsupported.is_empty() {
+        return Err(PlanEvidenceError::UnsupportedFacts(unsupported));
     }
-    Ok(missing_sources)
+    let mut missing = Vec::new();
+    for source in sources.iter().filter(|s| s.receipt_digest.is_none()) {
+        if !unresolved.contains(source.source_id.as_str()) {
+            return Err(PlanEvidenceError::UnrecordedMissingSource(
+                source.source_id.clone(),
+            ));
+        }
+        missing.push(source.source_id.clone());
+    }
+    Ok(missing)
 }
 
-/// Execute one registered M0 battery (`BD-021.01`..`BD-021.15` or `BD-016`) directly in-process
-/// and return its canonical `Vec<OutputDigest>`.
-pub fn rerun_single_m0_battery(battery_id: &str) -> Result<Vec<OutputDigest>, PlanEvidenceError> {
-    let det_argv = |cut: &str| -> Vec<String> {
-        vec![
-            "--mode".into(),
-            "deterministic".into(),
-            "--cut".into(),
-            cut.into(),
-        ]
+/// Rerun one battery and compare each output with the registered one. BD-016 runs the pinned `fa`, BD-021.08 the pinned
+/// `matdb-pack`, and BD-021.07 reads tables that stay on the mirror host, so each of these is a program of its own from
+/// `programs`. Every other battery is part of this verifier.
+pub fn reproduce_battery(
+    bundle: &PlanEvidenceBundle,
+    battery_id: &str,
+    programs: &BTreeMap<String, BatteryProgram>,
+) -> Result<BatteryReproduction, PlanEvidenceError> {
+    let Some(battery) = bundle
+        .known_answers
+        .iter()
+        .find(|battery| battery.battery_id == battery_id)
+    else {
+        return Err(PlanEvidenceError::Incomplete(format!(
+            "battery {battery_id}"
+        )));
     };
-    let cut_only_argv = |cut: &str| -> Vec<String> { vec!["--cut".into(), cut.into()] };
-
-    let res = match battery_id {
-        "BD-021.01" => acct::rerun_gate_acct_01_v1(
-            &acct::gate_acct_01_pinned_inputs(),
-            &det_argv(acct::GATE_ACCT_01_CUT),
-        ),
-        "BD-021.02" => cap::rerun_gate_cap_01_v1(
-            &cap::gate_cap_01_pinned_inputs(),
-            &det_argv(cap::GATE_CAP_01_CUT),
-        ),
-        "BD-021.03" => dep::rerun_gate_dep_01_v1(
-            &dep::gate_dep_01_pinned_inputs(),
-            &det_argv(dep::GATE_DEP_01_CUT),
-        ),
-        "BD-021.04" => blast::rerun_gate_blast_01_v1(
-            &blast::gate_blast_01_pinned_inputs(),
-            &det_argv(blast::GATE_BLAST_01_CUT),
-        ),
-        "BD-021.05" => plant::rerun_gate_plant_01_v1(
-            &plant::gate_plant_01_pinned_inputs(),
-            &det_argv(plant::GATE_PLANT_01_CUT),
-        ),
-        "BD-021.06" => tally::rerun_gate_tally_01_v1(
-            &tally::gate_tally_01_pinned_inputs(),
-            &cut_only_argv(tally::GATE_TALLY_01_CUT),
-        ),
-        "BD-021.07" => qual::rerun_gate_qual_01_v1(
-            &qual::gate_qual_01_pinned_inputs(),
-            &det_argv(qual::GATE_QUAL_01_CUT),
-        ),
-        "BD-021.08" => matdb::rerun_gate_matdb_01_v1(
-            &matdb::gate_matdb_01_pinned_inputs(),
-            &[
-                "--mode".into(),
-                "gate-matdb-01-m0-v1".into(),
-                "--cut".into(),
-                matdb::GATE_MATDB_01_M0_CUT.into(),
-            ],
-        ),
-        "BD-021.09" => haul::rerun_gate_haul_01_v1(
-            &haul::gate_haul_01_pinned_inputs(),
-            &det_argv(haul::GATE_HAUL_01_CUT),
-        ),
-        "BD-021.10" => disp::rerun_gate_disp_01_v1(
-            &disp::gate_disp_01_pinned_inputs(),
-            &cut_only_argv(disp::GATE_DISP_01_CUT),
-        ),
-        "BD-021.11" => mkt::rerun_gate_mkt_02_v1(
-            &mkt::gate_mkt_02_pinned_inputs(),
-            &det_argv(mkt::GATE_MKT_02_CUT),
-        ),
-        "BD-021.12" => logi::rerun_gate_logi_01_v1(
-            &logi::gate_logi_01_pinned_inputs(),
-            &det_argv(logi::GATE_LOGI_01_CUT),
-        ),
-        "BD-021.13" => logi_int::rerun_gate_logi_02_v1(
-            &logi_int::gate_logi_02_pinned_inputs(),
-            &det_argv(logi_int::GATE_LOGI_02_CUT),
-        ),
-        "BD-021.14" => twin::rerun_gate_twin_01_v1(
-            &twin::gate_twin_01_pinned_inputs(),
-            &det_argv(twin::GATE_TWIN_01_CUT),
-        ),
-        "BD-021.15" => int_num::rerun_int_num_001_v1(
-            &int_num::int_num_001_pinned_inputs(),
-            &cut_only_argv(int_num::INT_NUM_001_CUT),
-        ),
-        "BD-016" => fa_pin::rerun_gate_fa_01_m0_v1(
-            &[PinnedInput {
-                name: "gate_fa_01_roster".into(),
-                digest: fa_pin::gate_fa_01_m0_roster_digest(),
-                provenance: FixtureProvenance::SealedGenerated,
-            }],
-            &[
-                "--mode".into(),
-                "gate-fa-01-m0-v1".into(),
-                "--cut".into(),
-                fa_pin::GATE_FA_01_M0_CUT.into(),
-            ],
-        ),
-        other => {
+    let argv = &battery.argv;
+    let outputs = match battery_id {
+        "BD-021.01" => acct::rerun_gate_acct_01_v1(&acct::gate_acct_01_pinned_inputs(), argv),
+        "BD-021.02" => cap::rerun_gate_cap_01_v1(&cap::gate_cap_01_pinned_inputs(), argv),
+        "BD-021.03" => dep::rerun_gate_dep_01_v1(&dep::gate_dep_01_pinned_inputs(), argv),
+        "BD-021.04" => blast::rerun_gate_blast_01_v1(&blast::gate_blast_01_pinned_inputs(), argv),
+        "BD-021.05" => plant::rerun_gate_plant_01_v1(&plant::gate_plant_01_pinned_inputs(), argv),
+        "BD-021.06" => tally::rerun_gate_tally_01_v1(&tally::gate_tally_01_pinned_inputs(), argv),
+        "BD-021.09" => haul::rerun_gate_haul_01_v1(&haul::gate_haul_01_pinned_inputs(), argv),
+        "BD-021.10" => disp::rerun_gate_disp_01_v1(&disp::gate_disp_01_pinned_inputs(), argv),
+        "BD-021.11" => mkt::rerun_gate_mkt_02_v1(&mkt::gate_mkt_02_pinned_inputs(), argv),
+        "BD-021.12" => logi::rerun_gate_logi_01_v1(&logi::gate_logi_01_pinned_inputs(), argv),
+        "BD-021.13" => {
+            logi_int::rerun_gate_logi_02_v1(&logi_int::gate_logi_02_pinned_inputs(), argv)
+        }
+        "BD-021.14" => twin::rerun_gate_twin_01_v1(&twin::gate_twin_01_pinned_inputs(), argv),
+        "BD-021.15" => int_num::rerun_int_num_001_v1(&int_num::int_num_001_pinned_inputs(), argv),
+        "BD-016" | "BD-021.07" | "BD-021.08" => {
+            let Some(program) = programs.get(battery_id) else {
+                return Err(PlanEvidenceError::BatteryRerunFailed {
+                    battery_id: battery_id.into(),
+                    detail: "this host has no case program for it".into(),
+                });
+            };
+            execute_external_binary(
+                &program.executable_path,
+                &program.binary_digest,
+                &[argv.as_slice(), &program.host_args].concat(),
+                VERIFY_BUDGET,
+                DEFAULT_RERUN_TIMEOUT,
+            )
+        }
+        _ => {
             return Err(PlanEvidenceError::BatteryRerunFailed {
-                battery_id: other.into(),
-                detail: "unregistered M0 battery id".into(),
+                battery_id: battery_id.into(),
+                detail: "it is not an M0 battery".into(),
             });
         }
-    };
-
-    res.map_err(|e| PlanEvidenceError::BatteryRerunFailed {
+    }
+    .map_err(|e| PlanEvidenceError::BatteryRerunFailed {
         battery_id: battery_id.into(),
         detail: format!("{e:?}"),
-    })
-}
-
-fn digest_outputs(outputs: &[OutputDigest]) -> Result<WireDigest, PlanEvidenceError> {
+    })?;
+    if outputs != battery.expected_outputs {
+        let by_name = |list: &[OutputDigest]| -> BTreeMap<String, WireDigest> {
+            list.iter()
+                .map(|output| (output.name.clone(), output.digest.clone()))
+                .collect()
+        };
+        let (actual, expected) = (by_name(&outputs), by_name(&battery.expected_outputs));
+        let names: BTreeSet<&String> = actual.keys().chain(expected.keys()).collect();
+        return Err(PlanEvidenceError::BatteryOutputMismatch {
+            battery_id: battery_id.into(),
+            differing: names
+                .into_iter()
+                .filter(|name| actual.get(*name) != expected.get(*name))
+                .cloned()
+                .collect(),
+        });
+    }
     let jcs = to_jcs_bytes(&outputs, VERIFY_BUDGET)
         .map_err(|e| PlanEvidenceError::Canonicalization(e.to_string()))?;
-    Ok(blake3_wire_digest(&jcs))
+    Ok(BatteryReproduction {
+        battery_id: battery_id.into(),
+        gate_id: battery.gate_id.clone(),
+        output_count: outputs.len(),
+        outputs_digest: blake3_wire_digest(&jcs),
+    })
 }
 
-/// Automated read-only clean-host reproduction of a `PlanEvidenceBundle` (`GATE-VERIFY-04`, `§41.2`).
-pub fn reproduce_plan_evidence_bundle_clean_host(
+/// Check that the bundle holds every M0 battery and every answer that §45.3's row names.
+pub fn require_m0_answers(bundle: &PlanEvidenceBundle) -> Result<(), PlanEvidenceError> {
+    let batteries: BTreeMap<&str, &KnownAnswerArtifactRef> = bundle
+        .known_answers
+        .iter()
+        .map(|battery| (battery.battery_id.as_str(), battery))
+        .collect();
+    if batteries.len() != bundle.known_answers.len() {
+        return Err(PlanEvidenceError::Incomplete(
+            "one entry per battery".into(),
+        ));
+    }
+    for (battery_id, gate) in M0_REPRODUCED_BATTERIES {
+        if batteries.get(battery_id).map(|b| b.gate_id.as_str()) != Some(gate) {
+            return Err(PlanEvidenceError::Incomplete(format!(
+                "battery {battery_id} ({gate})"
+            )));
+        }
+    }
+    for (answer, battery_id, output) in REQUIRED_M0_ANSWERS {
+        let held = batteries
+            .get(battery_id)
+            .is_some_and(|b| b.expected_outputs.iter().any(|o| o.name == output));
+        if !held {
+            return Err(PlanEvidenceError::Incomplete(format!(
+                "{answer} (`{output}` of {battery_id})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The whole reproduction of §41.2: the host, every file, every build and pin, every premise and every battery.
+pub fn reproduce_on_clean_host(
     bundle: &PlanEvidenceBundle,
     ctx: &CleanHostContext,
-) -> Result<CleanHostReproductionReport, PlanEvidenceError> {
-    if ctx.host_id.trim().is_empty()
-        || !ctx.working_repo_absent
-        || !ctx.sibling_repos_absent
-        || !ctx.no_working_repo_network_route
-    {
-        return Err(PlanEvidenceError::HostNotClean(
-            "clean host requires non-empty host_id, working_repo_absent, sibling_repos_absent, and no_working_repo_network_route".into(),
-        ));
-    }
-
+) -> Result<CleanHostReproduction, PlanEvidenceError> {
+    ctx.host.require_clean()?;
     bundle.verify_bundle_integrity()?;
-
-    if bundle.pins.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "pins".into(),
-        ));
+    for (section, empty) in [
+        ("builds", bundle.builds.is_empty()),
+        ("research scripts", bundle.research_scripts.is_empty()),
+        ("registries", bundle.registries.is_empty()),
+        ("sources", bundle.sources.is_empty()),
+    ] {
+        if empty {
+            return Err(PlanEvidenceError::Incomplete(section.into()));
+        }
     }
-    if bundle.builds.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "builds".into(),
-        ));
+    for pin in &bundle.pins {
+        pin.validate()?;
     }
-    if bundle.research_scripts.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "research_scripts".into(),
-        ));
+    let files_verified = bundle.verify_files(&ctx.tree)?;
+    for build in &bundle.builds {
+        build.verify_tree(&ctx.tree)?;
     }
-    if bundle.registries.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "registries".into(),
-        ));
-    }
-    if bundle.known_answers.is_empty() {
-        return Err(PlanEvidenceError::MissingRequiredBundleSection(
-            "known_answers".into(),
-        ));
-    }
-
-    // 1. Resolve every pin (verified remote locator or bundled archive; NEVER HEAD).
     let mut resolved_pins = BTreeMap::new();
     for pin in &bundle.pins {
-        if resolved_pins.contains_key(&pin.pin_id) {
-            return Err(PlanEvidenceError::DuplicatePin(pin.pin_id.clone()));
-        }
-        let src = resolve_pin(pin, ctx)?;
-        if src.resolved_id() != pin.commit_or_version {
-            return Err(PlanEvidenceError::SubstitutedHead {
-                pin_id: pin.pin_id.clone(),
-                observed: src.resolved_id().to_owned(),
-                expected: pin.commit_or_version.clone(),
-            });
-        }
-        resolved_pins.insert(pin.pin_id.clone(), src);
-    }
-
-    // Require FA and FrankenSim pins resolved (OPEN-PROG-3 archives).
-    for required_pin in ["franken_accounting", "FrankenSim"] {
-        if !resolved_pins.contains_key(required_pin) {
-            return Err(PlanEvidenceError::UnresolvedPin(required_pin.into()));
-        }
-    }
-
-    // 2. Rebuild and verify every clean-build manifest (Cargo.lock + compile inputs).
-    let mut verified_build_digests = BTreeMap::new();
-    for build in &bundle.builds {
-        let key = format!("{:?}:{}", build.closure, build.target_triple);
-        if verified_build_digests.contains_key(&key) {
+        let source = resolve_pin(pin, ctx)?;
+        if resolved_pins.insert(pin.pin_id.clone(), source).is_some() {
             return Err(PlanEvidenceError::InvalidPin {
-                pin_id: key,
-                detail: "duplicate CleanBuildManifestRef for same closure/target".into(),
+                pin_id: pin.pin_id.clone(),
+                detail: "it is there twice".into(),
             });
         }
-        let digest = build.verify_against_files(&ctx.build_files)?;
-        verified_build_digests.insert(key, digest);
     }
-
-    // 3. Validate all premises (`INV-VERIFY-8`) and missing-source accounting.
-    let unresolved_missing_sources =
-        validate_premises_and_sources(&bundle.premises, &bundle.sources)?;
-
-    // 4. Verify all 15 BD-021 M0 batteries + BD-016 GATE-FA-01 and digest-for-digest parity.
-    let mut battery_map: BTreeMap<&str, &KnownAnswerArtifactRef> = BTreeMap::new();
-    let mut covered_ids = BTreeSet::new();
-    for ka in &bundle.known_answers {
-        if battery_map.insert(ka.battery_id.as_str(), ka).is_some() {
-            return Err(PlanEvidenceError::BatteryRerunFailed {
-                battery_id: ka.battery_id.clone(),
-                detail: "duplicate KnownAnswerArtifactRef battery_id in bundle".into(),
-            });
-        }
-        for cid in &ka.covered_ids {
-            covered_ids.insert(cid.as_str());
-        }
-        for oracle_pin in &ka.oracle_pins {
-            if !resolved_pins.contains_key(oracle_pin) {
-                return Err(PlanEvidenceError::UnresolvedBatteryOraclePin {
-                    battery_id: ka.battery_id.clone(),
-                    pin_id: oracle_pin.clone(),
-                });
-            }
+    for commit in [FA_PIN_FULL_COMMIT, FRANKENSIM_PIN_FULL_COMMIT] {
+        if !resolved_pins
+            .values()
+            .any(|pin| pin.resolved_id() == commit)
+        {
+            return Err(PlanEvidenceError::UnresolvedPin(commit.into()));
         }
     }
-
-    for req_id in REQUIRED_M0_COVERED_IDS {
-        if !covered_ids.contains(req_id) {
-            return Err(PlanEvidenceError::MissingCoveredId((*req_id).to_owned()));
-        }
-    }
-
-    let mut reproduced_batteries = Vec::with_capacity(M0_REPRODUCED_BATTERIES.len());
-    for battery_id in M0_REPRODUCED_BATTERIES {
-        let Some(artifact) = battery_map.get(battery_id) else {
-            return Err(PlanEvidenceError::MissingBattery((*battery_id).to_owned()));
-        };
-        let actual_outputs = rerun_single_m0_battery(battery_id)?;
-        let expected_digest = digest_outputs(&artifact.expected_outputs)?;
-        let actual_digest = digest_outputs(&actual_outputs)?;
-        if actual_outputs != artifact.expected_outputs || actual_digest != expected_digest {
-            return Err(PlanEvidenceError::BatteryOutputDigestMismatch {
-                battery_id: (*battery_id).to_owned(),
-                expected: expected_digest,
-                actual: actual_digest,
-            });
-        }
-        reproduced_batteries.push(BatteryReproductionRecord {
-            battery_id: (*battery_id).to_owned(),
-            gate_id: artifact.gate_id.clone(),
-            output_count: actual_outputs.len(),
-            outputs_digest: actual_digest,
-            matched_expected: true,
-        });
-    }
-
-    Ok(CleanHostReproductionReport {
-        host_id: ctx.host_id.clone(),
-        clean_host_absence_checked: true,
-        bundle_digest: bundle.bundle_digest.clone(),
-        resolved_pins,
-        verified_build_digests,
-        reproduced_batteries,
-        premises_verified: bundle.premises.len(),
-        unresolved_missing_sources,
-        covered_ids_count: covered_ids.len(),
-    })
-}
-
-/// Outcome of the 3 mandatory `GATE-VERIFY-04` §41.2 mutated controls:
-/// 1. Substituted `HEAD` for a pin -> MUST fail.
-/// 2. Removed archive -> MUST fail.
-/// 3. Altered untracked generated compile input -> MUST fail.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MutatedControlsSummary {
-    pub mc1_substituted_head_failed: bool,
-    pub mc2_missing_archive_failed: bool,
-    pub mc3_altered_compile_input_failed: bool,
-}
-
-/// Run all 3 §41.2 mutated controls against `(bundle, ctx)`, returning `Err` if ANY mutated control
-/// unexpectedly passes!
-pub fn verify_three_mutated_controls(
-    bundle: &PlanEvidenceBundle,
-    ctx: &CleanHostContext,
-) -> Result<MutatedControlsSummary, String> {
-    // MC1: Substituted HEAD for a pin (FrankenSim remote/archive substitution).
-    let mut mc1_bundle = bundle.clone();
-    let Some(pin) = mc1_bundle
-        .pins
-        .iter_mut()
-        .find(|p| p.pin_id == "FrankenSim")
-    else {
-        return Err("MC1 cannot mutate missing `FrankenSim` pin".to_string());
-    };
-    pin.commit_or_version = "HEAD".into();
-    mc1_bundle.bundle_digest = mc1_bundle
-        .compute_bundle_digest()
-        .map_err(|e| e.to_string())?;
-    let mc1_res = reproduce_plan_evidence_bundle_clean_host(&mc1_bundle, ctx);
-    let mc1_failed = matches!(mc1_res, Err(PlanEvidenceError::SubstitutedHead { .. }));
-    if !mc1_failed {
-        return Err(format!(
-            "MC1 substituted HEAD did not fail with SubstitutedHead: {mc1_res:?}"
-        ));
-    }
-
-    // MC2: Missing archive for FA pin (`455fd0fd...`).
-    let mut mc2_ctx = ctx.clone();
-    let fa_archive_path = bundle
-        .pins
+    let sources_without_receipt = validate_premises_and_sources(&bundle.premises, &bundle.sources)?;
+    require_m0_answers(bundle)?;
+    let batteries = M0_REPRODUCED_BATTERIES
         .iter()
-        .find(|p| p.pin_id == "franken_accounting")
-        .and_then(|p| p.archive_bundle.as_ref())
-        .map(|a| a.path.clone())
-        .ok_or_else(|| "franken_accounting archive path missing".to_string())?;
-    mc2_ctx.archive_blobs.remove(&fa_archive_path);
-    let mc2_res = reproduce_plan_evidence_bundle_clean_host(bundle, &mc2_ctx);
-    let mc2_failed = matches!(mc2_res, Err(PlanEvidenceError::MissingArchive { .. }));
-    if !mc2_failed {
-        return Err(format!(
-            "MC2 missing archive did not fail with MissingArchive: {mc2_res:?}"
-        ));
-    }
-
-    // MC3: Altered untracked generated compile input (1-byte flip).
-    let mut mc3_ctx = ctx.clone();
-    let compile_input_path = bundle
-        .builds
-        .first()
-        .and_then(|b| b.compile_inputs.first())
-        .map(|c| c.path.clone())
-        .ok_or_else(|| "no compile_inputs entry to mutate".to_string())?;
-    let bytes = mc3_ctx
-        .build_files
-        .get_mut(&compile_input_path)
-        .ok_or_else(|| format!("missing build file `{compile_input_path}`"))?;
-    if bytes.is_empty() {
-        bytes.push(0xFF);
-    } else {
-        bytes[0] ^= 0x01;
-    }
-    let mc3_res = reproduce_plan_evidence_bundle_clean_host(bundle, &mc3_ctx);
-    let mc3_failed = matches!(
-        mc3_res,
-        Err(PlanEvidenceError::CompileInputDigestMismatch { .. })
-    );
-    if !mc3_failed {
-        return Err(format!(
-            "MC3 altered generated compile input did not fail with CompileInputDigestMismatch: {mc3_res:?}"
-        ));
-    }
-
-    Ok(MutatedControlsSummary {
-        mc1_substituted_head_failed: mc1_failed,
-        mc2_missing_archive_failed: mc2_failed,
-        mc3_altered_compile_input_failed: mc3_failed,
+        .map(|(battery_id, _)| reproduce_battery(bundle, battery_id, &ctx.programs))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(CleanHostReproduction {
+        host_id: ctx.host.host_id.clone(),
+        bundle_digest: bundle.bundle_digest.clone(),
+        files_verified,
+        resolved_pins,
+        batteries,
+        premises: bundle.premises.len(),
+        sources_without_receipt,
     })
-}
-
-fn path_digest_bytes(path: &str, bytes: &[u8]) -> PathDigest {
-    PathDigest {
-        path: path.to_owned(),
-        digest: blake3_wire_digest(bytes),
-    }
-}
-
-fn read_repo_file_digest(repo_root: &Path, rel: &str) -> Result<(PathDigest, Vec<u8>), String> {
-    let bytes = fs::read(repo_root.join(rel)).map_err(|e| {
-        format!(
-            "failed reading `{rel}` under `{}`: {e}",
-            repo_root.display()
-        )
-    })?;
-    Ok((path_digest_bytes(rel, &bytes), bytes))
-}
-
-fn build_all_m0_known_answer_refs() -> Result<Vec<KnownAnswerArtifactRef>, PlanEvidenceError> {
-    let specs: &[(&str, &str, &[&str], &[&str])] = &[
-        (
-            "BD-021.01",
-            "GATE-ACCT-01",
-            &[
-                "KAT-AGG-01",
-                "KAT-AGG-02",
-                "KAT-AGG-03",
-                "KAT-AGG-04",
-                "KAT-AGG-05",
-                "KAT-AGG-06",
-                "KAT-AGG-07",
-                "KAT-AGG-08",
-                "KAT-AGG-09",
-                "KAT-AGG-10",
-                "KAT-AGG-11",
-                "KAT-AGG-12",
-                "KAT-AGG-13",
-                "KAT-AGG-14",
-                "KAT-AGG-15",
-                "KAT-AGG-18",
-            ],
-            &["franken_accounting"],
-        ),
-        (
-            "BD-021.02",
-            "GATE-CAP-01",
-            &["GATE-CAP-01-E020"],
-            &["asupersync"],
-        ),
-        (
-            "BD-021.03",
-            "GATE-DEP-01",
-            &["KA-AGG-07", "KA-AGG-21"],
-            &["franken_mining"],
-        ),
-        (
-            "BD-021.04",
-            "GATE-BLAST-01",
-            &["KA-AGG-16"],
-            &["franken_mining"],
-        ),
-        (
-            "BD-021.05",
-            "GATE-PLANT-01",
-            &[
-                "KA-AGG-02",
-                "KA-AGG-04",
-                "KA-AGG-05",
-                "KA-AGG-14",
-                "LP-D",
-                "LP-E",
-            ],
-            &["FrankenSim", "highs"],
-        ),
-        (
-            "BD-021.06",
-            "GATE-TALLY-01",
-            &["KA-AGG-18"],
-            &["frankenscipy"],
-        ),
-        ("BD-021.07", "GATE-QUAL-01", &["KA-AGG-15"], &["FrankenSim"]),
-        (
-            "BD-021.08",
-            "GATE-MATDB-01",
-            &["GATE-MATDB-01"],
-            &["FrankenSim"],
-        ),
-        (
-            "BD-021.09",
-            "GATE-HAUL-01",
-            &["GATE-HAUL-01"],
-            &["franken_networkx"],
-        ),
-        (
-            "BD-021.10",
-            "GATE-DISP-01",
-            &["KA-AGG-10", "KA-AGG-12", "KA-AGG-13"],
-            &["asupersync"],
-        ),
-        (
-            "BD-021.11",
-            "GATE-MKT-02",
-            &["KA-AGG-01", "KA-AGG-03"],
-            &["asupersync"],
-        ),
-        (
-            "BD-021.12",
-            "GATE-LOGI-01",
-            &["KA-AGG-06", "KA-AGG-08", "KA-AGG-38"],
-            &["franken_networkx"],
-        ),
-        (
-            "BD-021.13",
-            "GATE-LOGI-02",
-            &["GATE-LOGI-02"],
-            &["highs", "franken_networkx"],
-        ),
-        (
-            "BD-021.14",
-            "GATE-TWIN-01",
-            &["GATE-TWIN-01"],
-            &["frankenscipy"],
-        ),
-        (
-            "BD-021.15",
-            "INT-NUM-001",
-            &["INT-NUM-001"],
-            &["highs", "frankenscipy", "franken_networkx"],
-        ),
-        (
-            "BD-016",
-            "GATE-FA-01",
-            &[
-                "KAT-AGG-16",
-                "KAT-AGG-19-local",
-                "KAT-AGG-19-native-Ineligible",
-            ],
-            &["franken_accounting", "franken_accounting_manifest_ref"],
-        ),
-    ];
-
-    let mut out = Vec::with_capacity(specs.len());
-    for (battery_id, gate_id, covered, oracle_pins) in specs {
-        let expected_outputs = rerun_single_m0_battery(battery_id)?;
-        out.push(KnownAnswerArtifactRef {
-            battery_id: (*battery_id).to_owned(),
-            gate_id: (*gate_id).to_owned(),
-            covered_ids: covered.iter().map(|s| (*s).to_owned()).collect(),
-            oracle_pins: oracle_pins.iter().map(|s| (*s).to_owned()).collect(),
-            expected_outputs,
-        });
-    }
-    Ok(out)
-}
-
-/// Assemble a complete M0 `PlanEvidenceBundle` and matching isolated `CleanHostContext`.
-///
-/// When `repo_root` is `Some(root)`, hashes the real in-repo `COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md`,
-/// `MOR_CASE.md`, `planning/tools/assemble_plan.py`, `Cargo.lock`, `ingest/Cargo.lock`, `oracle/Cargo.lock`,
-/// `crates/fquarry-core/src/refusal/generated.rs`, `registries/*.toml`, and `planning/brenner/deliverables/scripts/*.py`.
-/// When `repo_root` is `None`, builds a deterministic self-contained offline reference bundle for
-/// `RegisteredEntryPoint::BuiltinGateVerify04M0V1` so the verifier never touches the working repo!
-pub fn assemble_m0_plan_evidence_bundle(
-    repo_root: Option<&Path>,
-    host_id: &str,
-) -> Result<(PlanEvidenceBundle, CleanHostContext), String> {
-    let mut archive_blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut archive_commit_ids: BTreeMap<String, String> = BTreeMap::new();
-    let mut verified_remote_commits: BTreeMap<(String, String), String> = BTreeMap::new();
-    let mut build_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-
-    // Bundled archive descriptors for local-only commits under OPEN-PROG-3 default.
-    let fa_archive_bytes = format!(
-        "fquarry-git-bundle-v1\nrepo=franken_accounting\ncommit={FA_PIN_FULL_COMMIT}\nopen_prog_3=bundle_archive\n"
-    )
-    .into_bytes();
-    let fa_archive_path = "archives/franken_accounting-455fd0fd.bundle".to_string();
-    let fa_archive_pd = path_digest_bytes(&fa_archive_path, &fa_archive_bytes);
-    archive_blobs.insert(fa_archive_path.clone(), fa_archive_bytes);
-    archive_commit_ids.insert(fa_archive_path.clone(), FA_PIN_FULL_COMMIT.into());
-
-    let fs_archive_bytes = format!(
-        "fquarry-git-bundle-v1\nrepo=FrankenSim\ncommit={FRANKENSIM_PIN_FULL_COMMIT}\nopen_prog_3=bundle_archive\n"
-    )
-    .into_bytes();
-    let fs_archive_path = "archives/FrankenSim-1db0c116.bundle".to_string();
-    let fs_archive_pd = path_digest_bytes(&fs_archive_path, &fs_archive_bytes);
-    archive_blobs.insert(fs_archive_path.clone(), fs_archive_bytes);
-    archive_commit_ids.insert(fs_archive_path.clone(), FRANKENSIM_PIN_FULL_COMMIT.into());
-
-    let mining_remote = "https://github.com/Dicklesworthstone/franken_mining.git".to_string();
-    verified_remote_commits.insert(
-        ("franken_mining".into(), mining_remote.clone()),
-        FRANKEN_MINING_PIN_COMMIT.into(),
-    );
-    let nx_remote = "https://github.com/Dicklesworthstone/franken_networkx.git".to_string();
-    verified_remote_commits.insert(
-        ("franken_networkx".into(), nx_remote.clone()),
-        FRANKEN_NETWORKX_PIN_COMMIT.into(),
-    );
-    let fa_ref_remote = "https://github.com/Dicklesworthstone/franken_accounting.git".to_string();
-    verified_remote_commits.insert(
-        (
-            "franken_accounting_manifest_ref".into(),
-            fa_ref_remote.clone(),
-        ),
-        FA_MANIFEST_REFERENCE_COMMIT.into(),
-    );
-    let crates_io = "registry+https://github.com/rust-lang/crates.io-index".to_string();
-    verified_remote_commits.insert(("asupersync".into(), crates_io.clone()), "=0.7.0".into());
-    verified_remote_commits.insert(("highs".into(), crates_io.clone()), "=2.4.0".into());
-    verified_remote_commits.insert(("frankenscipy".into(), crates_io.clone()), "=0.5.1".into());
-
-    let pins = vec![
-        ReproduciblePin {
-            pin_id: "franken_accounting".into(),
-            commit_or_version: FA_PIN_FULL_COMMIT.into(),
-            remote_locator: None, // OPEN-PROG-3: not on remote; archive required
-            archive_bundle: Some(fa_archive_pd.clone()),
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: FA_PIN_FULL_COMMIT.into(),
-                archive: Some(fa_archive_pd.digest.clone()),
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "FrankenSim".into(),
-            commit_or_version: FRANKENSIM_PIN_FULL_COMMIT.into(),
-            remote_locator: None, // OPEN-PROG-3: not on remote; archive required
-            archive_bundle: Some(fs_archive_pd.clone()),
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: FRANKENSIM_PIN_FULL_COMMIT.into(),
-                archive: Some(fs_archive_pd.digest.clone()),
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "franken_accounting_manifest_ref".into(),
-            commit_or_version: FA_MANIFEST_REFERENCE_COMMIT.into(),
-            remote_locator: Some(fa_ref_remote),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: FA_MANIFEST_REFERENCE_COMMIT.into(),
-                archive: None,
-            },
-            reference_only: true,
-        },
-        ReproduciblePin {
-            pin_id: "franken_mining".into(),
-            commit_or_version: FRANKEN_MINING_PIN_COMMIT.into(),
-            remote_locator: Some(mining_remote),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: FRANKEN_MINING_PIN_COMMIT.into(),
-                archive: None,
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "franken_networkx".into(),
-            commit_or_version: FRANKEN_NETWORKX_PIN_COMMIT.into(),
-            remote_locator: Some(nx_remote),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: FRANKEN_NETWORKX_PIN_COMMIT.into(),
-                archive: None,
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "asupersync".into(),
-            commit_or_version: "=0.7.0".into(),
-            remote_locator: Some(crates_io.clone()),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::ReportedInCompanion {
-                doc: path_digest_bytes("franken-stack.lock", b"asupersync=0.7.0"),
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "highs".into(),
-            commit_or_version: "=2.4.0".into(),
-            remote_locator: Some(crates_io.clone()),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::ReportedInCompanion {
-                doc: path_digest_bytes("oracle/Cargo.lock", b"highs=2.4.0"),
-            },
-            reference_only: false,
-        },
-        ReproduciblePin {
-            pin_id: "frankenscipy".into(),
-            commit_or_version: "=0.5.1".into(),
-            remote_locator: Some(crates_io),
-            archive_bundle: None,
-            evidence_status: EvidenceStatus::ReportedInCompanion {
-                doc: path_digest_bytes("oracle/Cargo.lock", b"frankenscipy=0.5.1"),
-            },
-            reference_only: false,
-        },
-    ];
-
-    let (
-        plan,
-        mor_case,
-        assembler,
-        main_lock,
-        gen_refusals,
-        research_scripts,
-        registries,
-        blob_digests,
-    ) = if let Some(root) = repo_root {
-        let (plan_pd, _) =
-            read_repo_file_digest(root, "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md")?;
-        let (mor_pd, _) = read_repo_file_digest(root, "MOR_CASE.md")?;
-        let (asm_pd, _) = read_repo_file_digest(root, "planning/tools/assemble_plan.py")?;
-        let (lock_pd, lock_bytes) = read_repo_file_digest(root, "Cargo.lock")?;
-        let (gen_pd, gen_bytes) =
-            read_repo_file_digest(root, "crates/fquarry-core/src/refusal/generated.rs")?;
-        let (stack_pd, _) = read_repo_file_digest(root, "franken-stack.lock")?;
-        build_files.insert(lock_pd.path.clone(), lock_bytes);
-        build_files.insert(gen_pd.path.clone(), gen_bytes);
-
-        let mut scripts = Vec::new();
-        let scripts_dir = root.join("planning/brenner/deliverables/scripts");
-        let mut script_names: Vec<String> = fs::read_dir(&scripts_dir)
-            .map_err(|e| format!("reading scripts dir: {e}"))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("py"))
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        script_names.sort();
-        for name in script_names {
-            let rel = format!("planning/brenner/deliverables/scripts/{name}");
-            let (pd, _) = read_repo_file_digest(root, &rel)?;
-            scripts.push(pd);
-        }
-
-        let mut regs = Vec::new();
-        let regs_dir = root.join("registries");
-        let mut reg_names: Vec<String> = fs::read_dir(&regs_dir)
-            .map_err(|e| format!("reading registries dir: {e}"))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml"))
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        reg_names.sort();
-        for name in reg_names {
-            let rel = format!("registries/{name}");
-            let (pd, _) = read_repo_file_digest(root, &rel)?;
-            regs.push(pd);
-        }
-
-        (
-            plan_pd,
-            mor_pd,
-            asm_pd,
-            lock_pd,
-            gen_pd,
-            scripts,
-            regs,
-            vec![stack_pd, fa_archive_pd, fs_archive_pd],
-        )
-    } else {
-        let lock_bytes = b"version = 4\n# deterministic-m0-main-lock\n".to_vec();
-        let gen_bytes = b"// deterministic-m0-generated-refusals\n".to_vec();
-        let lock_pd = path_digest_bytes("Cargo.lock", &lock_bytes);
-        let gen_pd = path_digest_bytes("crates/fquarry-core/src/refusal/generated.rs", &gen_bytes);
-        build_files.insert(lock_pd.path.clone(), lock_bytes);
-        build_files.insert(gen_pd.path.clone(), gen_bytes);
-
-        (
-            path_digest_bytes(
-                "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
-                b"plan-sha256:32b8acc67263853c",
-            ),
-            path_digest_bytes("MOR_CASE.md", b"mor-case-983-rows"),
-            path_digest_bytes("planning/tools/assemble_plan.py", b"assemble-plan-v1"),
-            lock_pd,
-            gen_pd,
-            vec![path_digest_bytes(
-                "planning/brenner/deliverables/scripts/b8_money_checks.py",
-                b"b8-money-checks",
-            )],
-            vec![
-                path_digest_bytes("registries/refusals.toml", b"refusals-v1"),
-                path_digest_bytes("registries/scope.toml", b"scope-v1"),
-                path_digest_bytes("registries/verbs.toml", b"verbs-v1"),
-            ],
-            vec![fa_archive_pd, fs_archive_pd],
-        )
-    };
-
-    let mut build_manifest = CleanBuildManifestRef {
-        closure: ClosureId::Main,
-        target_triple: "x86_64-unknown-linux-gnu".into(),
-        toolchain: "stable".into(),
-        cargo_lock: main_lock,
-        feature_union: vec!["process".into(), "slim-runtime-profile".into()],
-        compile_inputs: vec![gen_refusals],
-        manifest_digest: blake3_wire_digest(b"pending"),
-    };
-    build_manifest.manifest_digest = build_manifest
-        .compute_manifest_digest()
-        .map_err(|e| e.to_string())?;
-
-    let sources = vec![
-        SourceReceiptRef {
-            source_id: "SRC-MSHA-WEEK1".into(),
-            locator: "mirror://msha/mines-quarterly".into(),
-            licence_tier: "T1PublicDomain".into(),
-            receipt_digest: Some(blake3_wire_digest(b"msha-receipt-m0")),
-            present: true,
-        },
-        SourceReceiptRef {
-            source_id: "SRC-USGS-MYB".into(),
-            locator: "mirror://usgs/myb-aggregates".into(),
-            licence_tier: "T1PublicDomain".into(),
-            receipt_digest: Some(blake3_wire_digest(b"usgs-receipt-m0")),
-            present: true,
-        },
-    ];
-
-    let known_answers = build_all_m0_known_answer_refs().map_err(|e| e.to_string())?;
-
-    let premises = vec![
-        PremiseEntry {
-            premise: PremiseRef {
-                premise_id: "PREMISE-FA-PIN-455FD0FD".into(),
-                label: PremiseLabel::Fact,
-                anchor: "§39.1@455fd0fd5f3a4b512f54685e96249924362e4385".into(),
-                source_id: None,
-                summary: "FA pin 455fd0fd detail CLI caps (128 rows, 32 legs, 8192 B) and absence of native manifest.rs".into(),
-            },
-            status: Some(EvidenceStatus::CheckedAtPinnedSource {
-                pin: FA_PIN_FULL_COMMIT.into(),
-                archive: Some(
-                    pins[0]
-                        .archive_bundle
-                        .as_ref()
-                        .expect("fa archive present")
-                        .digest
-                        .clone(),
-                ),
-            }),
-        },
-        PremiseEntry {
-            premise: PremiseRef {
-                premise_id: "PREMISE-FRANKENSIM-PIN-1DB0C116".into(),
-                label: PremiseLabel::Fact,
-                anchor: "§37.1@1db0c116997d5a8fcbd06483c1ecb48b9de44578".into(),
-                source_id: None,
-                summary: "FrankenSim pinned archive commit for lift/data/oracle posture".into(),
-            },
-            status: Some(EvidenceStatus::CheckedAtPinnedSource {
-                pin: FRANKENSIM_PIN_FULL_COMMIT.into(),
-                archive: Some(
-                    pins[1]
-                        .archive_bundle
-                        .as_ref()
-                        .expect("frankensim archive present")
-                        .digest
-                        .clone(),
-                ),
-            }),
-        },
-        PremiseEntry {
-            premise: PremiseRef {
-                premise_id: "PREMISE-FA-MANIFEST-REF-F32C64A6".into(),
-                label: PremiseLabel::Fact,
-                anchor: "§39.1@f32c64a610fc1a3ab19f950d4f98057927ee29f9".into(),
-                source_id: None,
-                summary: "Diverged FA commit f32c64a6 adds manifest.rs; KAT-AGG-19 native half stays Ineligible at M0".into(),
-            },
-            status: Some(EvidenceStatus::CheckedAtPinnedSource {
-                pin: FA_MANIFEST_REFERENCE_COMMIT.into(),
-                archive: None,
-            }),
-        },
-        PremiseEntry {
-            premise: PremiseRef {
-                premise_id: "PREMISE-OPEN-PROG-3".into(),
-                label: PremiseLabel::Open,
-                anchor: "§44.2/OPEN-PROG-3".into(),
-                source_id: None,
-                summary: "Default ships FA and FrankenSim pins as bundled archives without pushing sibling repos".into(),
-            },
-            status: Some(EvidenceStatus::ReportedInCompanion {
-                doc: mor_case.clone(),
-            }),
-        },
-    ];
-
-    let mut bundle = PlanEvidenceBundle {
-        schema: PLAN_EVIDENCE_BUNDLE_SCHEMA_V1.into(),
-        plan,
-        mor_case,
-        assembler,
-        pins,
-        blob_digests,
-        builds: vec![build_manifest],
-        sources,
-        research_scripts,
-        registries,
-        known_answers,
-        premises,
-        bundle_digest: blake3_wire_digest(b"pending"),
-    };
-    bundle.bundle_digest = bundle.compute_bundle_digest().map_err(|e| e.to_string())?;
-
-    let ctx = CleanHostContext {
-        host_id: host_id.to_owned(),
-        working_repo_absent: true,
-        sibling_repos_absent: true,
-        no_working_repo_network_route: true,
-        verified_remote_commits,
-        archive_blobs,
-        archive_commit_ids,
-        build_files,
-    };
-
-    Ok((bundle, ctx))
-}
-
-/// Deterministic roster digest for `RegisteredEntryPoint::BuiltinGateVerify04M0V1`.
-pub fn gate_verify_04_m0_roster_digest() -> WireDigest {
-    let joined = M0_REPRODUCED_BATTERIES.join(",");
-    blake3_wire_digest(format!("GATE-VERIFY-04:M0:{joined}").as_bytes())
-}
-
-/// Built-in deterministic read-only rerun entry point for `GATE-VERIFY-04` (`BD-057`, `§41.2`).
-///
-/// Reproduces all 15 `BD-021` M0 batteries + `BD-016` `GATE-FA-01` on an isolated clean-host
-/// context (zero working-repo access), validates every pin and premise (`INV-VERIFY-8`), and
-/// asserts all 3 §41.2 mutated controls fail.
-pub fn rerun_gate_verify_04_m0_v1(
-    inputs: &[PinnedInput],
-    argv: &[String],
-) -> Result<Vec<OutputDigest>, VerifyFailure> {
-    let mut mode: Option<&str> = None;
-    let mut cut: Option<&str> = None;
-    let mut i = 0usize;
-    while i < argv.len() {
-        match argv[i].as_str() {
-            "--mode" => {
-                if mode.is_some() {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--mode (repeated)".into(),
-                    });
-                }
-                let Some(v) = argv.get(i + 1) else {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--mode (missing value)".into(),
-                    });
-                };
-                mode = Some(v.as_str());
-                i += 2;
-            }
-            "--cut" => {
-                if cut.is_some() {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--cut (repeated)".into(),
-                    });
-                }
-                let Some(v) = argv.get(i + 1) else {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--cut (missing value)".into(),
-                    });
-                };
-                cut = Some(v.as_str());
-                i += 2;
-            }
-            other => {
-                return Err(VerifyFailure::DisallowedArgument {
-                    arg: other.to_owned(),
-                });
-            }
-        }
-    }
-    if mode != Some("gate-verify-04-m0-v1") || cut != Some(GATE_VERIFY_04_M0_CUT) {
-        return Err(VerifyFailure::DisallowedArgument {
-            arg: format!("--mode {mode:?} --cut {cut:?}"),
-        });
-    }
-    let expected_roster = gate_verify_04_m0_roster_digest();
-    let mut roster_matches = 0usize;
-    for inp in inputs {
-        if inp.name == "gate_verify_04_roster" {
-            if inp.digest != expected_roster {
-                return Err(VerifyFailure::RerunExecutionFailed {
-                    detail: "mismatched `gate_verify_04_roster` pinned input digest".into(),
-                });
-            }
-            roster_matches += 1;
-        }
-    }
-    if roster_matches != 1 {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "expected exactly 1 `gate_verify_04_roster` input, got {roster_matches}"
-            ),
-        });
-    }
-
-    let (bundle, ctx) = assemble_m0_plan_evidence_bundle(None, "clean-host-isolated-m0")
-        .map_err(|detail| VerifyFailure::RerunExecutionFailed { detail })?;
-    let report = reproduce_plan_evidence_bundle_clean_host(&bundle, &ctx).map_err(|e| {
-        VerifyFailure::RerunExecutionFailed {
-            detail: e.to_string(),
-        }
-    })?;
-    let controls = verify_three_mutated_controls(&bundle, &ctx)
-        .map_err(|detail| VerifyFailure::RerunExecutionFailed { detail })?;
-
-    let report_jcs =
-        to_jcs_bytes(&report, VERIFY_BUDGET).map_err(|e| VerifyFailure::RerunExecutionFailed {
-            detail: e.to_string(),
-        })?;
-    let controls_jcs = to_jcs_bytes(&controls, VERIFY_BUDGET).map_err(|e| {
-        VerifyFailure::RerunExecutionFailed {
-            detail: e.to_string(),
-        }
-    })?;
-
-    Ok(vec![
-        OutputDigest {
-            name: "plan_evidence_bundle_digest".into(),
-            digest: bundle.bundle_digest,
-        },
-        OutputDigest {
-            name: "clean_host_reproduction_report".into(),
-            digest: blake3_wire_digest(&report_jcs),
-        },
-        OutputDigest {
-            name: "gate_verify_04_mutated_controls".into(),
-            digest: blake3_wire_digest(&controls_jcs),
-        },
-    ])
 }

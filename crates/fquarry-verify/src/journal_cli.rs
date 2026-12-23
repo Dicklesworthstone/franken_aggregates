@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
 use fquarry_verify::authority_replay::verify_authority_replay;
+use fquarry_verify::forecast_replay::{
+    ForecastReplayError, decode_forecast_input, verify_forecast_replay,
+};
 use fquarry_verify::gates::trust_root::{TrustRoot, TrustRootLoadError, load_trust_root};
 use fquarry_verify::gates::verdict::build_operational_error_envelope;
 use fquarry_verify::journal_replay::{
-    JournalReplayExpectation, JournalReplayReport, REPLAY_BUDGET, decode_checkpoint,
-    decode_expectation, verify_journal_replay,
+    JournalReplayError, JournalReplayExpectation, JournalReplayReport, REPLAY_BUDGET,
+    decode_checkpoint, decode_expectation, verify_journal_replay,
 };
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_verify::resource_replay::{decode_resource_configuration, verify_resource_replay};
@@ -24,11 +27,11 @@ use serde_json::{Value, json};
 
 use super::{build_digest, emit_json_and_exit};
 
-pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX [--authority-history]] [--json] BUNDLE";
+pub const USAGE: &str = "fquarry-verify journal --trust FILE --expect FILE --expect-digest HEX [--checkpoint FILE] [--resources FILE --resources-digest HEX [--authority-history] | --panel FILE --panel-digest HEX --releases FILE --releases-digest HEX --scorecard FILE] [--json] BUNDLE";
 
 enum Command {
     Help { json: bool },
-    Verify(Args),
+    Verify(Box<Args>),
 }
 
 struct Args {
@@ -36,37 +39,66 @@ struct Args {
     expectation: PathBuf,
     expectation_digest: WireDigest,
     checkpoint: Option<PathBuf>,
-    resources: Option<(PathBuf, WireDigest)>,
+    resources: Option<PinnedFile>,
     authority_history: bool,
+    forecast: Option<ForecastInputs>,
     bundle: PathBuf,
+}
+
+/// A file and the digest that the caller supplies from outside the reporter's control.
+type PinnedFile = (PathBuf, WireDigest);
+
+/// Who owed which forecast, what was published, and the scores that the reporter claims.
+struct ForecastInputs {
+    panel: PinnedFile,
+    releases: PinnedFile,
+    scorecard: PathBuf,
 }
 
 struct Failure {
     code: &'static str,
     exit: ExitCode,
     message: String,
+    /// The §33.5 outcome of a forecast check.
+    outcome: Option<&'static str>,
 }
 
 impl Failure {
-    fn usage(message: &str) -> Self {
-        Self {
-            code: "FQUARRY-REF-492",
-            exit: ExitCode::Usage,
-            message: message.into(),
-        }
-    }
-    fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: &'static str, exit: ExitCode, message: impl Into<String>) -> Self {
         Self {
             code,
-            exit: ExitCode::VerificationFailure,
+            exit,
             message: message.into(),
+            outcome: None,
         }
     }
+    fn usage(message: &str) -> Self {
+        Self::new("FQUARRY-REF-492", ExitCode::Usage, message)
+    }
+    fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(code, ExitCode::VerificationFailure, message)
+    }
     fn io() -> Self {
+        Self::new(
+            "FQUARRY-REF-235",
+            ExitCode::FoundationIo,
+            "journal verification input could not be read",
+        )
+    }
+}
+
+impl From<JournalReplayError> for Failure {
+    fn from(error: JournalReplayError) -> Self {
+        Self::invalid(error.code(), error.to_string())
+    }
+}
+
+impl From<ForecastReplayError> for Failure {
+    fn from(error: ForecastReplayError) -> Self {
+        let exit = ExitCode::from_u8(error.exit_code()).unwrap_or(ExitCode::VerificationFailure);
         Self {
-            code: "FQUARRY-REF-235",
-            exit: ExitCode::FoundationIo,
-            message: "journal verification input could not be read".into(),
+            outcome: error.outcome(),
+            ..Self::new(error.code(), exit, error.to_string())
         }
     }
 }
@@ -81,7 +113,8 @@ fn parse(args: &[String]) -> Result<Command, Failure> {
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
             "--trust" | "--expect" | "--expect-digest" | "--checkpoint" | "--resources"
-            | "--resources-digest" => {
+            | "--resources-digest" | "--panel" | "--panel-digest" | "--releases"
+            | "--releases-digest" | "--scorecard" => {
                 let value = args
                     .get(index + 1)
                     .filter(|value| !value.starts_with('-'))
@@ -137,29 +170,46 @@ fn parse(args: &[String]) -> Result<Command, Failure> {
             .copied()
             .ok_or_else(|| Failure::usage(USAGE))
     };
-    let resources = match (
-        options.get("--resources"),
-        options.get("--resources-digest"),
-    ) {
-        (Some(path), Some(pin)) => Some((
-            PathBuf::from(path),
-            WireDigest::parse_hex(pin).map_err(|_| {
-                Failure::usage("--resources-digest requires 64 lowercase hexadecimal digits")
-            })?,
-        )),
-        (None, None) => None,
-        _ => {
-            return Err(Failure::usage(
-                "--resources and --resources-digest must be supplied together",
-            ));
-        }
+    let pinned = |file: &str, pin: &str| match (options.get(file), options.get(pin)) {
+        (Some(path), Some(digest)) => WireDigest::parse_hex(digest)
+            .map(|digest| Some((PathBuf::from(path), digest)))
+            .map_err(|_| {
+                Failure::usage(&format!("{pin} requires 64 lowercase hexadecimal digits"))
+            }),
+        (None, None) => Ok(None),
+        _ => Err(Failure::usage(&format!(
+            "{file} and {pin} must be supplied together"
+        ))),
     };
+    let resources = pinned("--resources", "--resources-digest")?;
     if authority_history && resources.is_none() {
         return Err(Failure::usage(
             "--authority-history requires --resources and --resources-digest",
         ));
     }
-    Ok(Command::Verify(Args {
+    let forecast = match (
+        pinned("--panel", "--panel-digest")?,
+        pinned("--releases", "--releases-digest")?,
+        options.get("--scorecard"),
+    ) {
+        (Some(panel), Some(releases), Some(scorecard)) => Some(ForecastInputs {
+            panel,
+            releases,
+            scorecard: PathBuf::from(scorecard),
+        }),
+        (None, None, None) => None,
+        _ => {
+            return Err(Failure::usage(
+                "--panel, --releases and --scorecard must be supplied together",
+            ));
+        }
+    };
+    if forecast.is_some() && resources.is_some() {
+        return Err(Failure::usage(
+            "a journal is checked either for its forecasts or for its resources",
+        ));
+    }
+    Ok(Command::Verify(Box::new(Args {
         trust: PathBuf::from(required("--trust")?),
         expectation: PathBuf::from(required("--expect")?),
         expectation_digest: WireDigest::parse_hex(required("--expect-digest")?).map_err(|_| {
@@ -168,8 +218,9 @@ fn parse(args: &[String]) -> Result<Command, Failure> {
         checkpoint: options.get("--checkpoint").map(PathBuf::from),
         resources,
         authority_history,
+        forecast,
         bundle: bundle.ok_or_else(|| Failure::usage(USAGE))?,
-    }))
+    })))
 }
 
 /// Open once, reject symlinks/special files, and cap bytes even if a regular file
@@ -219,96 +270,93 @@ fn bounded_input(path: &Path) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
-    let expected_bytes = bounded_input(&args.expectation)?;
-    if blake3_wire_digest(&expected_bytes) != args.expectation_digest {
+/// An input whose bytes have to be the ones that the caller pinned.
+fn pinned_input(path: &Path, pin: &WireDigest, name: &str) -> Result<Vec<u8>, Failure> {
+    let bytes = bounded_input(path)?;
+    if &blake3_wire_digest(&bytes) != pin {
         return Err(Failure::invalid(
             "FQUARRY-REF-232",
-            "expectation bytes do not match the externally supplied pin",
+            format!("{name} bytes do not match the externally supplied pin"),
         ));
     }
-    let expected = decode_expectation(&expected_bytes)
-        .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
+    Ok(bytes)
+}
+
+fn execute(args: Args) -> Result<Envelope<Value>, Failure> {
+    let expected_bytes = pinned_input(&args.expectation, &args.expectation_digest, "expectation")?;
+    let expected = decode_expectation(&expected_bytes)?;
     let trust = load_trust_root(&args.trust, REPLAY_BUDGET).map_err(|error| match error {
-        TrustRootLoadError::PermissionDenied(_) => Failure {
-            code: "FQUARRY-REF-301",
-            exit: ExitCode::SafetyOrAuthDenied,
-            message: "trust root custody or access check failed".into(),
-        },
+        TrustRootLoadError::PermissionDenied(_) => Failure::new(
+            "FQUARRY-REF-301",
+            ExitCode::SafetyOrAuthDenied,
+            "trust root custody or access check failed",
+        ),
         TrustRootLoadError::Io(_) => Failure::io(),
         TrustRootLoadError::Invalid(_) => {
             Failure::invalid("FQUARRY-REF-232", "trust root is invalid")
         }
     })?;
-    let checkpoint = args
-        .checkpoint
-        .as_ref()
-        .map(|path| {
-            decode_checkpoint(&bounded_input(path)?)
-                .map_err(|e| Failure::invalid(e.code(), e.to_string()))
-        })
-        .transpose()?;
+    let checkpoint = match &args.checkpoint {
+        Some(path) => Some(decode_checkpoint(&bounded_input(path)?)?),
+        None => None,
+    };
+    let checkpoint = checkpoint.as_ref();
     let bundle = bounded_input(&args.bundle)?;
-    if let Some((path, configuration_digest)) = args.resources {
-        let configuration = decode_resource_configuration(&bounded_input(&path)?)
-            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-        if args.authority_history {
-            let report = verify_authority_replay(
-                &bundle,
-                &expected,
-                &trust,
-                checkpoint.as_ref(),
-                &configuration,
-                &configuration_digest,
-            )
-            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-            return render(
-                &expected,
-                &trust,
-                &args.expectation_digest,
-                report.resources().journal(),
-                Some(json!(report.resources())),
-                Some(json!(report)),
-            );
-        }
-        let report = verify_resource_replay(
+    let show = |report: &JournalReplayReport, parts: &[(&str, Value)]| {
+        render(&expected, &trust, &args.expectation_digest, report, parts)
+    };
+    if let Some(inputs) = &args.forecast {
+        let (panel, releases) = (&inputs.panel, &inputs.releases);
+        let report = verify_forecast_replay(
             &bundle,
             &expected,
             &trust,
-            checkpoint.as_ref(),
-            &configuration,
-            &configuration_digest,
-        )
-        .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-        render(
-            &expected,
-            &trust,
-            &args.expectation_digest,
-            report.journal(),
-            Some(json!(report)),
-            None,
-        )
-    } else {
-        let report = verify_journal_replay(&bundle, &expected, &trust, checkpoint.as_ref())
-            .map_err(|e| Failure::invalid(e.code(), e.to_string()))?;
-        render(
-            &expected,
-            &trust,
-            &args.expectation_digest,
-            &report,
-            None,
-            None,
-        )
+            checkpoint,
+            &decode_forecast_input(&pinned_input(&panel.0, &panel.1, "panel")?)?,
+            &decode_forecast_input(&pinned_input(&releases.0, &releases.1, "release")?)?,
+            &decode_forecast_input(&bounded_input(&inputs.scorecard)?)?,
+        )?;
+        return show(report.journal(), &[("forecast", json!(report))]);
     }
+    let Some((path, configuration_digest)) = &args.resources else {
+        let report = verify_journal_replay(&bundle, &expected, &trust, checkpoint)?;
+        return show(&report, &[]);
+    };
+    let configuration = decode_resource_configuration(&bounded_input(path)?)?;
+    if args.authority_history {
+        let report = verify_authority_replay(
+            &bundle,
+            &expected,
+            &trust,
+            checkpoint,
+            &configuration,
+            configuration_digest,
+        )?;
+        let resources = report.resources();
+        let parts = [
+            ("resources", json!(resources)),
+            ("authority", json!(report)),
+        ];
+        return show(resources.journal(), &parts);
+    }
+    let report = verify_resource_replay(
+        &bundle,
+        &expected,
+        &trust,
+        checkpoint,
+        &configuration,
+        configuration_digest,
+    )?;
+    show(report.journal(), &[("resources", json!(report))])
 }
 
+/// The journal's own report, and what else was checked under a name of its own.
 fn render(
     expected: &JournalReplayExpectation,
     trust: &TrustRoot,
     expectation_digest: &WireDigest,
     report: &JournalReplayReport,
-    resources: Option<Value>,
-    authority: Option<Value>,
+    parts: &[(&str, Value)],
 ) -> Result<Envelope<Value>, Failure> {
     let as_of = match report.terminal() {
         Some(terminal) => EvidenceCutView {
@@ -324,11 +372,8 @@ fn render(
     let mut data = json!({"replay":report,"expectation_digest":expectation_digest,
         "trust_root":trust.trust_root_id,"verifier_principal":trust.verifier_principal,
         "provisioning":"CallerSuppliedExternalPinAndVerifierOwnedTrustRoot","gate_status":"Pending"});
-    if let Some(resources) = resources {
-        data["resources"] = resources;
-    }
-    if let Some(authority) = authority {
-        data["authority"] = authority;
+    for (name, part) in parts {
+        data[*name] = part.clone();
     }
     let envelope = Envelope {
         schema: ENVELOPE_SCHEMA_V1.into(),
@@ -396,6 +441,9 @@ fn emit_failure(error: Failure) -> ProcessExitCode {
             envelope.verb = "journal replay".into();
             envelope.world = WorldRef::Sim;
             envelope.synthetic = true;
+            if let (Some(outcome), Some(refusal)) = (error.outcome, &mut envelope.refusal) {
+                refusal.evidence.push(format!("outcome:{outcome}"));
+            }
             if envelope.validate().is_err() {
                 return ProcessExitCode::from(ExitCode::VerificationFailure.as_u8());
             }
@@ -418,7 +466,7 @@ pub fn run(args: &[String]) -> ProcessExitCode {
             Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
             Err(error) => emit_failure(error),
         },
-        Ok(Command::Verify(args)) => match execute(args) {
+        Ok(Command::Verify(args)) => match execute(*args) {
             Ok(envelope) => emit_json_and_exit(&envelope, ExitCode::Ok),
             Err(error) => emit_failure(error),
         },

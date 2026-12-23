@@ -14,6 +14,7 @@ use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::envelope::ExitCode;
 use serde::Serialize;
 
+use crate::exploits::runner::rerun_gate_gym_03_m0_v1;
 use crate::gates::bundle::{
     FixtureProvenance, OutputDigest, PrincipalId, VERIFY_BUDGET, VerifyBundle,
 };
@@ -26,22 +27,18 @@ use crate::gates::verdict::{
     Ineligibility, ReceiptRef, VerificationReport, VerificationScopeLabel, VerifiedPassProof,
     VerifyFailure,
 };
-use crate::exploits::runner::rerun_gate_gym_03_m0_v1;
 use crate::known_answers::acct::rerun_gate_acct_01_v1;
 use crate::known_answers::blast::rerun_gate_blast_01_v1;
 use crate::known_answers::cap::rerun_gate_cap_01_v1;
 use crate::known_answers::dep::rerun_gate_dep_01_v1;
 use crate::known_answers::disp::rerun_gate_disp_01_v1;
-use crate::known_answers::fa_pin::rerun_gate_fa_01_m0_v1;
 use crate::known_answers::geo_m0::rerun_gate_geo_04_m0_v1;
 use crate::known_answers::haul::rerun_gate_haul_01_v1;
 use crate::known_answers::int_num::rerun_int_num_001_v1;
 use crate::known_answers::logi::rerun_gate_logi_01_v1;
 use crate::known_answers::logi_int::rerun_gate_logi_02_v1;
-use crate::known_answers::matdb::rerun_gate_matdb_01_v1;
 use crate::known_answers::mkt::rerun_gate_mkt_02_v1;
 use crate::known_answers::plant::rerun_gate_plant_01_v1;
-use crate::known_answers::qual::rerun_gate_qual_01_v1;
 use crate::known_answers::tally::rerun_gate_tally_01_v1;
 use crate::known_answers::twin::rerun_gate_twin_01_v1;
 use crate::known_answers::wall::rerun_gate_wall_01_v1;
@@ -50,15 +47,14 @@ use crate::monitors::{
     WitnessCheckOutcome, check_coverage_witness, check_witness_content_binding,
     check_witness_run_binding,
 };
-use crate::oracles::pin_build::rerun_gate_verify_03_m0_v1;
-use crate::plan_evidence::rerun_gate_verify_04_m0_v1;
 use crate::oracles::{
     ComparisonRule, VerifiedIndependence, check_required_independence, validate_independence_claims,
 };
 use crate::scores::validate_operating_characteristic;
 
-/// Default wall-clock deadline for an external registered rerun binary (30 seconds).
-pub const DEFAULT_RERUN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default wall-clock deadline for an external registered rerun binary. It only ends a program that hangs, so it leaves
+/// room for the longest registered rerun, GATE-VERIFY-04's: it proves 415 MB of archives and reruns every M0 battery.
+pub const DEFAULT_RERUN_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Upper bound on registered external binary size read during digest verification (64 MiB).
 const MAX_EXTERNAL_BINARY_BYTES: u64 = 64 * 1024 * 1024;
@@ -396,16 +392,11 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGateLogi02V1
             | RegisteredEntryPoint::BuiltinGateMkt02V1
             | RegisteredEntryPoint::BuiltinGatePlant01V1
-            | RegisteredEntryPoint::BuiltinGateQual01V1
             | RegisteredEntryPoint::BuiltinGateTally01V1
             | RegisteredEntryPoint::BuiltinGateTwin01V1
             | RegisteredEntryPoint::BuiltinIntNum001V1
             | RegisteredEntryPoint::BuiltinGateWall01V1
             | RegisteredEntryPoint::BuiltinGateGym03M0V1
-            | RegisteredEntryPoint::BuiltinGateVerify03M0V1
-            | RegisteredEntryPoint::BuiltinGateMatdb01V1
-            | RegisteredEntryPoint::BuiltinGateFa01M0V1
-            | RegisteredEntryPoint::BuiltinGateVerify04M0V1
             | RegisteredEntryPoint::BuiltinGateGeo04M0V1
     ) {
         is_synthetic = true;
@@ -1107,9 +1098,6 @@ fn execute_registered_rerun(
         RegisteredEntryPoint::BuiltinGatePlant01V1 => {
             rerun_gate_plant_01_v1(&bundle.inputs, &bundle.argv)
         }
-        RegisteredEntryPoint::BuiltinGateQual01V1 => {
-            rerun_gate_qual_01_v1(&bundle.inputs, &bundle.argv)
-        }
         RegisteredEntryPoint::BuiltinGateTally01V1 => {
             rerun_gate_tally_01_v1(&bundle.inputs, &bundle.argv)
         }
@@ -1124,18 +1112,6 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateGym03M0V1 => {
             rerun_gate_gym_03_m0_v1(&bundle.inputs, &bundle.argv)
-        }
-        RegisteredEntryPoint::BuiltinGateVerify03M0V1 => {
-            rerun_gate_verify_03_m0_v1(&bundle.inputs, &bundle.argv)
-        }
-        RegisteredEntryPoint::BuiltinGateMatdb01V1 => {
-            rerun_gate_matdb_01_v1(&bundle.inputs, &bundle.argv)
-        }
-        RegisteredEntryPoint::BuiltinGateFa01M0V1 => {
-            rerun_gate_fa_01_m0_v1(&bundle.inputs, &bundle.argv)
-        }
-        RegisteredEntryPoint::BuiltinGateVerify04M0V1 => {
-            rerun_gate_verify_04_m0_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::BuiltinGateGeo04M0V1 => {
             rerun_gate_geo_04_m0_v1(&bundle.inputs, &bundle.argv)
@@ -1153,7 +1129,7 @@ fn execute_registered_rerun(
     }
 }
 
-fn execute_external_binary(
+pub(crate) fn execute_external_binary(
     executable_path: &str,
     binary_digest: &WireDigest,
     argv: &[String],

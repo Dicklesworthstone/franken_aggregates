@@ -1,11 +1,16 @@
-[
-  {
-    "claim_id": "claim.m0.synth.constitutive.limestone.bond_wi",
-    "model": "bond_work_index_v1",
-    "parameter": "wi_kwh_per_st",
-    "source_locator": "synthetic://m0/constitutive/project_authored_v1#row=1",
-    "unit": "kWh/st",
-    "validity_range": "50..1500_um",
-    "value_raw": "12.5"
-  }
-]
+{
+  "pack": {
+    "synthetic": true,
+    "pack_id": "aggdb-m0-synthetic-constitutive",
+    "compiler": "frankensim-matdb-constitutive-model-pack-compiler-v1",
+    "terms": "Synthetic law written for this repository; its LICENSE file permits its redistribution",
+    "licence": "LicenseRef-franken-aggregates-LICENSE",
+    "source": "Synthetic Bond crushing work index of GATE-MATDB-01; not a measurement of any rock [model:limestone-crushing]"
+  },
+  "law": "bond-crushing-work-index",
+  "law_version": 1,
+  "parameter": "work_index",
+  "reported": "13.75",
+  "unit": "kW*h/Mg",
+  "validity": { "axis": "feed_size", "unit": "m", "lower": "0.05", "upper": "0.1" }
+}

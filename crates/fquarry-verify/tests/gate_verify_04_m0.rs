@@ -1,530 +1,875 @@
-//! `BD-057` (`GATE-VERIFY-04`, `ADR-VERIFY-07`, `INV-VERIFY-8`) unit, known-answer,
-//! clean-host reproduction, mutated-control, single-owner, and property tests.
+//! BD-057 (GATE-VERIFY-04, ADR-VERIFY-07, INV-VERIFY-8): the assembler, pin resolution, premises, builds, the three
+//! mutated controls of §41.2 and the rerun of each committed M0 battery.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use fquarry_verify::gates::bundle::{FixtureProvenance, PathDigest, PinnedInput, VERIFY_BUDGET};
+use fquarry_verify::gates::bundle::{
+    CleanBuildManifest, PathDigest, RunnerKind, RunnerReceipt, ToolchainDigest, VERIFY_BUDGET,
+};
 use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_verify::plan_evidence::assemble::{
+    ASSEMBLER_PATH, AssemblyInputs, MOR_CASE_PATH, MeasuredBuild, PLAN_PATH, STACK_LOCK_PATH,
+    assemble_plan_evidence_bundle,
+};
 use fquarry_verify::plan_evidence::{
-    CleanBuildManifestRef, CleanHostContext, ClosureId, EvidenceStatus, FA_PIN_FULL_COMMIT,
-    FRANKENSIM_PIN_FULL_COMMIT, GATE_VERIFY_04_M0_CUT, M0_REPRODUCED_BATTERIES,
-    PinResolutionSource, PlanEvidenceBundle, PlanEvidenceError, PremiseEntry, PremiseLabel,
-    PremiseRef, REQUIRED_M0_COVERED_IDS, ReproduciblePin, SourceReceiptRef,
-    assemble_m0_plan_evidence_bundle, decode_stack_lock_toml, gate_verify_04_m0_roster_digest,
-    materialize_missing_source_premise, reproduce_plan_evidence_bundle_clean_host,
-    rerun_gate_verify_04_m0_v1, resolve_pin, validate_premises_and_sources,
-    verify_three_mutated_controls,
+    BatteryProgram, CleanHostContext, ClosureId, EvidenceStatus, FA_MANIFEST_REFERENCE_COMMIT,
+    FA_PIN_FULL_COMMIT, FRANKENSIM_PIN_FULL_COMMIT, HostObservation, M0_REPRODUCED_BATTERIES,
+    MeasuredArchive, PinResolutionSource, PlanEvidenceBundle, PlanEvidenceError, PremiseEntry,
+    PremiseLabel, PremiseRef, ReproduciblePin, SourceReceiptRef, missing_source_premise,
+    reproduce_battery, reproduce_on_clean_host, require_m0_answers, resolve_pin,
+    validate_premises_and_sources,
 };
 use proptest::prelude::*;
 
+const FA_ARCHIVE: &str = "archives/franken_accounting.pack";
+const GENERATED: &str = "src/generated.rs";
+const RULING_PATH: &str = "planning/brenner/analyses/ADJ_lead_X1-X8.md";
+
+/// Four FACTs, one for each kind of evidence that the bundle can hold, then statements that need none.
+const PLAN: &str = "\
+# A plan
+
+- FACT. A row says so (E001).
+- FACT. The pinned source says so (`src/lib.rs:3@455fd0f`), and a row
+  agrees (E001).
+- FACT. The lead ruled so (ADJ-X7-1).
+
+**FACT.** A script computes it (`python3 -I tools/oc/suite.py --check`).
+
+```text
+FACT. An example in a code block states nothing (E999).
+```
+
+DESIGN. A choice needs no evidence (E999).
+";
+
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates/")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repository root")
 }
 
-#[test]
-fn plan_evidence_bundle_canonical_round_trip_and_repo_reproduction() {
-    let root = repo_root();
-    let (bundle, ctx) =
-        assemble_m0_plan_evidence_bundle(Some(&root), "clean-host-ts1-m0").expect("assemble");
+fn write(tree: &Path, path: &str, bytes: impl AsRef<[u8]>) {
+    let path = tree.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, bytes).expect("write");
+}
 
-    // Canonical JCS round-trip for PlanEvidenceBundle, ReproduciblePin, EvidenceStatus.
-    let jcs = bundle
-        .to_canonical_jcs_bytes(VERIFY_BUDGET)
-        .expect("canonical JCS");
-    let decoded = PlanEvidenceBundle::decode_strict(&jcs, VERIFY_BUDGET).expect("decode strict");
-    assert_eq!(decoded, bundle);
+fn source_row(id: &str, tier: &str) -> String {
+    format!(
+        "[[sources]]\nsource_id = \"{id}\"\ncanonical_url = \"https://example.org/{id}\"\n\
+         licence = {{ tier = \"{tier}\" }}\n\n"
+    )
+}
 
-    // Every ADR-VERIFY-07 section is populated from the real repository.
-    assert!(bundle.research_scripts.len() >= 10);
-    assert!(bundle.registries.len() >= 10);
-    assert_eq!(bundle.known_answers.len(), 16);
-
-    // Full clean-host reproduction of all 15 BD-021 M0 batteries + BD-016 GATE-FA-01.
-    let report =
-        reproduce_plan_evidence_bundle_clean_host(&bundle, &ctx).expect("clean-host repro");
-    assert!(report.clean_host_absence_checked);
-    assert_eq!(
-        report.reproduced_batteries.len(),
-        M0_REPRODUCED_BATTERIES.len()
+/// A small tree with every file that the assembler reads. Its stack lock is the repository's.
+fn small_tree() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let tree = tmp.path();
+    write(tree, PLAN_PATH, PLAN);
+    write(
+        tree,
+        MOR_CASE_PATH,
+        "| Id | Status |\n|---|---|\n| E001 | FACT |\n",
     );
-    assert!(report.reproduced_batteries.iter().all(|b| b.matched_expected));
-    assert!(report.covered_ids_count >= REQUIRED_M0_COVERED_IDS.len());
-
-    // FA and FrankenSim resolve from bundled archives under OPEN-PROG-3 default.
-    assert!(matches!(
-        report.resolved_pins.get("franken_accounting"),
-        Some(PinResolutionSource::BundledArchive { resolved_commit_or_version, .. })
-            if resolved_commit_or_version == FA_PIN_FULL_COMMIT
-    ));
-    assert!(matches!(
-        report.resolved_pins.get("FrankenSim"),
-        Some(PinResolutionSource::BundledArchive { resolved_commit_or_version, .. })
-            if resolved_commit_or_version == FRANKENSIM_PIN_FULL_COMMIT
-    ));
-
-    // All 3 §41.2 mutated controls must fail.
-    let controls = verify_three_mutated_controls(&bundle, &ctx).expect("3/3 controls fail");
-    assert!(controls.mc1_substituted_head_failed);
-    assert!(controls.mc2_missing_archive_failed);
-    assert!(controls.mc3_altered_compile_input_failed);
-
-    // Non-clean host fails immediately.
-    let mut dirty_ctx = ctx.clone();
-    dirty_ctx.working_repo_absent = false;
-    assert!(matches!(
-        reproduce_plan_evidence_bundle_clean_host(&bundle, &dirty_ctx),
-        Err(PlanEvidenceError::HostNotClean(_))
-    ));
-}
-
-#[test]
-fn pin_resolution_order_archive_mismatch_and_never_head() {
-    let commit = "0123456789abcdef0123456789abcdef01234567".to_string();
-    let other_commit = "fedcba9876543210fedcba9876543210fedcba98".to_string();
-    let archive_bytes = b"real-archive-bytes".to_vec();
-    let archive_digest = blake3_wire_digest(&archive_bytes);
-
-    let pin_both = ReproduciblePin {
-        pin_id: "sample_pin".into(),
-        commit_or_version: commit.clone(),
-        remote_locator: Some("https://example.invalid/repo.git".into()),
-        archive_bundle: Some(PathDigest {
-            path: "archives/sample.bundle".into(),
-            digest: archive_digest.clone(),
-        }),
-        evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-            pin: commit.clone(),
-            archive: Some(archive_digest.clone()),
-        },
-        reference_only: false,
-    };
-
-    // 1. Verified remote wins over archive when available and matching.
-    let mut ctx = CleanHostContext {
-        host_id: "h1".into(),
-        working_repo_absent: true,
-        sibling_repos_absent: true,
-        no_working_repo_network_route: true,
-        verified_remote_commits: BTreeMap::from([(
-            ("sample_pin".into(), "https://example.invalid/repo.git".into()),
-            commit.clone(),
-        )]),
-        archive_blobs: BTreeMap::from([("archives/sample.bundle".into(), archive_bytes.clone())]),
-        archive_commit_ids: BTreeMap::from([("archives/sample.bundle".into(), commit.clone())]),
-        build_files: BTreeMap::new(),
-    };
-    let res1 = resolve_pin(&pin_both, &ctx).expect("verified remote resolves first");
-    assert!(matches!(res1, PinResolutionSource::VerifiedRemote { .. }));
-
-    // 2. When remote is unavailable, falls back to bundled archive digest.
-    ctx.verified_remote_commits.clear();
-    let res2 = resolve_pin(&pin_both, &ctx).expect("archive resolves second");
-    assert!(matches!(res2, PinResolutionSource::BundledArchive { .. }));
-
-    // 3. Archive digest mismatch is refused.
-    let mut bad_archive_ctx = ctx.clone();
-    bad_archive_ctx
-        .archive_blobs
-        .insert("archives/sample.bundle".into(), b"tampered-bytes".to_vec());
-    assert!(matches!(
-        resolve_pin(&pin_both, &bad_archive_ctx),
-        Err(PlanEvidenceError::ArchiveDigestMismatch { .. })
-    ));
-
-    // 4. Remote returning a different commit (HEAD substitution) is refused.
-    let mut bad_remote_ctx = ctx.clone();
-    bad_remote_ctx.verified_remote_commits.insert(
-        ("sample_pin".into(), "https://example.invalid/repo.git".into()),
-        other_commit,
+    write(tree, RULING_PATH, "- **ADJ-X7-1 (binary).** A ruling.\n");
+    write(tree, ASSEMBLER_PATH, "print('assembled')\n");
+    write(tree, "tools/oc/suite.py", "print('checked')\n");
+    write(
+        tree,
+        "planning/brenner/deliverables/scripts/probe.py",
+        "print('probed')\n",
     );
-    assert!(matches!(
-        resolve_pin(&pin_both, &bad_remote_ctx),
-        Err(PlanEvidenceError::SubstitutedHead { .. })
-    ));
-
-    // 5. Pin literal `HEAD` is refused.
-    let mut head_pin = pin_both;
-    head_pin.commit_or_version = "HEAD".into();
-    assert!(matches!(
-        resolve_pin(&head_pin, &ctx),
-        Err(PlanEvidenceError::SubstitutedHead { .. })
-    ));
+    let lock = fs::read(repo_root().join(STACK_LOCK_PATH)).expect("the stack lock");
+    write(tree, STACK_LOCK_PATH, lock);
+    write(
+        tree,
+        "registries/sources.toml",
+        source_row("one", "T1PublicDomain") + &source_row("banned", "T4Banned"),
+    );
+    write(
+        tree,
+        "registries/m0_week1_mirror_r2.toml",
+        source_row("one", "T1PublicDomain") + &source_row("two", "T2OpenAttribution"),
+    );
+    write(
+        tree,
+        "crates/fquarry-verify/fixtures/known_answers/README.md",
+        "No battery here.\n",
+    );
+    write(tree, "Cargo.lock", "version = 4\n");
+    write(tree, GENERATED, "pub const N: u8 = 1;\n");
+    tmp
 }
 
-#[test]
-fn premise_validation_inv_verify_8_and_missing_source_handling() {
-    let valid_fact = PremiseEntry {
-        premise: PremiseRef {
-            premise_id: "P1".into(),
-            label: PremiseLabel::Fact,
-            anchor: "§39.1".into(),
-            source_id: None,
-            summary: "verified at pin".into(),
-        },
-        status: Some(EvidenceStatus::CheckedAtPinnedSource {
-            pin: FA_PIN_FULL_COMMIT.into(),
-            archive: None,
-        }),
-    };
-
-    // Untagged premise fails.
-    let untagged = PremiseEntry {
-        premise: PremiseRef {
-            premise_id: "P2".into(),
-            label: PremiseLabel::Design,
-            anchor: "§40.5".into(),
-            source_id: None,
-            summary: "missing status".into(),
-        },
-        status: None,
-    };
-    assert!(matches!(
-        validate_premises_and_sources(&[valid_fact.clone(), untagged], &[]),
-        Err(PlanEvidenceError::UntaggedPremise(_))
-    ));
-
-    // FACT with ObservedWorkingTree fails INV-VERIFY-8.
-    let fact_wt = PremiseEntry {
-        premise: PremiseRef {
-            premise_id: "P3".into(),
-            label: PremiseLabel::Fact,
-            anchor: "§39.1".into(),
-            source_id: None,
-            summary: "working tree fact".into(),
-        },
-        status: Some(EvidenceStatus::ObservedWorkingTree {
-            repo: "franken_accounting".into(),
-            tree: blake3_wire_digest(b"wt"),
-        }),
-    };
-    assert!(matches!(
-        validate_premises_and_sources(&[fact_wt], &[]),
-        Err(PlanEvidenceError::FactUnsupportedEvidenceStatus { .. })
-    ));
-
-    // FACT with NotReproducedHere fails INV-VERIFY-8.
-    let fact_nr = PremiseEntry {
-        premise: PremiseRef {
-            premise_id: "P4".into(),
-            label: PremiseLabel::Fact,
-            anchor: "§39.1".into(),
-            source_id: None,
-            summary: "not reproduced fact".into(),
-        },
-        status: Some(EvidenceStatus::NotReproducedHere {
-            why: "missing archive".into(),
-        }),
-    };
-    assert!(matches!(
-        validate_premises_and_sources(&[fact_nr], &[]),
-        Err(PlanEvidenceError::FactUnsupportedEvidenceStatus { .. })
-    ));
-
-    // Missing source without an explicit unresolved premise fails; materializing it passes.
-    let missing_src = SourceReceiptRef {
-        source_id: "SRC-ABSENT-01".into(),
-        locator: "mirror://absent/source".into(),
-        licence_tier: "T1PublicDomain".into(),
-        receipt_digest: None,
-        present: false,
-    };
-    assert!(matches!(
-        validate_premises_and_sources(std::slice::from_ref(&valid_fact), std::slice::from_ref(&missing_src)),
-        Err(PlanEvidenceError::UnrecordedMissingSource(_))
-    ));
-    let unresolved_premise = materialize_missing_source_premise(&missing_src);
-    let missing_list =
-        validate_premises_and_sources(&[valid_fact, unresolved_premise], &[missing_src])
-            .expect("explicit unresolved premise satisfies missing source");
-    assert_eq!(missing_list, vec!["SRC-ABSENT-01".to_string()]);
-}
-
-#[test]
-fn single_evidence_status_owner_and_builtin_gate_verify_04_rerun() {
-    let root = repo_root();
-
-    // Verify only ONE `pub enum EvidenceStatus` exists in `crates/fquarry-verify/src/`.
-    let mut definitions = Vec::new();
-    let mut stack = vec![root.join("crates/fquarry-verify/src")];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).expect("read dir").flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-                let text = fs::read_to_string(&p).expect("read rs");
-                if text.contains("pub enum EvidenceStatus") {
-                    definitions.push(p);
-                }
-            }
+fn tree_files(tree: &Path, folder: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in fs::read_dir(folder).expect("read_dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            tree_files(tree, &path, out);
+        } else {
+            let name = path.strip_prefix(tree).expect("inside").to_str();
+            out.insert(
+                name.expect("utf-8").to_owned(),
+                fs::read(&path).expect("read"),
+            );
         }
     }
+}
+
+fn manifest_of(tree: &Path) -> CleanBuildManifest {
+    let mut files = BTreeMap::new();
+    tree_files(tree, tree, &mut files);
+    let digests: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, bytes)| (path.clone(), blake3_wire_digest(bytes)))
+        .collect();
+    let toolchain = ToolchainDigest {
+        channel: "1.100.0".into(),
+        digest: blake3_wire_digest(b"toolchain"),
+    };
+    CleanBuildManifest {
+        source_tree: CleanBuildManifest::compute_source_tree_digest(&digests).expect("digest"),
+        generated_sources: vec![PathDigest {
+            path: GENERATED.into(),
+            digest: digests[GENERATED].clone(),
+        }],
+        allowlisted_env: vec![],
+        build_scripts_and_proc_macros: vec![],
+        toolchain: toolchain.clone(),
+        lock_checksums: digests["Cargo.lock"].clone(),
+        feature_union: blake3_wire_digest(b"features"),
+        runner: RunnerReceipt {
+            kind: RunnerKind::RchWorker,
+            host: "worker-1".into(),
+            toolchain,
+            clean_input_manifest: None,
+        },
+    }
+}
+
+fn fa_archive() -> MeasuredArchive {
+    MeasuredArchive {
+        digest: blake3_wire_digest(b"the FA archive"),
+        identity: FA_PIN_FULL_COMMIT.into(),
+    }
+}
+
+/// The bundle of the small tree, and a clean host on which every pin resolves.
+fn small_bundle(tree: &Path) -> (PlanEvidenceBundle, CleanHostContext) {
+    let inputs = AssemblyInputs {
+        archives: [(FA_ARCHIVE.to_owned(), fa_archive())].into(),
+        builds: vec![MeasuredBuild {
+            closure: ClosureId::Main,
+            target_triple: "x86_64-unknown-linux-gnu".into(),
+            cargo_lock: "Cargo.lock".into(),
+            manifest: manifest_of(tree),
+        }],
+        receipts: [("one".to_owned(), blake3_wire_digest(b"receipt of one"))].into(),
+    };
+    let bundle = assemble_plan_evidence_bundle(tree, &inputs).expect("assemble");
+    let remotes = bundle
+        .pins
+        .iter()
+        .filter_map(|pin| {
+            let locator = pin.remote_locator.clone()?;
+            Some(((pin.pin_id.clone(), locator), pin.identity()?))
+        })
+        .collect();
+    let ctx = CleanHostContext {
+        host: HostObservation {
+            host_id: "clean-1".into(),
+            ..HostObservation::default()
+        },
+        remotes,
+        archives: inputs.archives,
+        programs: BTreeMap::new(),
+        tree: tree.to_owned(),
+    };
+    (bundle, ctx)
+}
+
+fn resealed(mut bundle: PlanEvidenceBundle) -> PlanEvidenceBundle {
+    bundle.bundle_digest = bundle.compute_bundle_digest().expect("digest");
+    bundle
+}
+
+fn pin<'a>(bundle: &'a PlanEvidenceBundle, id: &str) -> &'a ReproduciblePin {
+    let found = bundle.pins.iter().find(|pin| pin.pin_id == id);
+    found.unwrap_or_else(|| panic!("no pin {id}"))
+}
+
+fn doc(tree: &Path, path: &str) -> EvidenceStatus {
+    EvidenceStatus::ReportedInCompanion {
+        doc: PathDigest {
+            path: path.into(),
+            digest: blake3_wire_digest(&fs::read(tree.join(path)).expect("read")),
+        },
+    }
+}
+
+#[test]
+fn assembler_tags_each_fact_with_the_evidence_that_it_names() {
+    let tmp = small_tree();
+    let (bundle, _) = small_bundle(tmp.path());
+    let tagged: Vec<(&str, &str, &EvidenceStatus)> = bundle
+        .premises
+        .iter()
+        .map(|entry| {
+            let status = entry.status.as_ref().expect("tagged");
+            (
+                entry.premise.premise_id.as_str(),
+                entry.premise.anchor.as_str(),
+                status,
+            )
+        })
+        .collect();
+    let pinned = EvidenceStatus::CheckedAtPinnedSource {
+        pin: FA_PIN_FULL_COMMIT.into(),
+        archive: Some(fa_archive().digest),
+    };
+    let no_receipt = EvidenceStatus::NotReproducedHere {
+        why: "no receipt in the bundle".into(),
+    };
     assert_eq!(
-        definitions.len(),
-        1,
-        "expected exactly one public EvidenceStatus definition in fquarry-verify, found {definitions:?}"
+        tagged,
+        [
+            ("plan:3", "E001", &doc(tmp.path(), MOR_CASE_PATH)),
+            ("plan:4", "src/lib.rs:3@455fd0f", &pinned),
+            ("plan:6", "ADJ-X7-1", &doc(tmp.path(), RULING_PATH)),
+            (
+                "plan:8",
+                "tools/oc/suite.py",
+                &doc(tmp.path(), "tools/oc/suite.py")
+            ),
+            ("source:two", "https://example.org/two", &no_receipt),
+        ]
     );
-    assert!(definitions[0].ends_with("crates/fquarry-verify/src/plan_evidence.rs"));
-
-    // Confirm real `franken-stack.lock` uses ONLY the four §40.5 EvidenceStatus variants.
-    let lock_text = fs::read_to_string(root.join("franken-stack.lock")).expect("read lock");
-    let doc = decode_stack_lock_toml(&lock_text).expect("decode franken-stack.lock");
-    assert!(!doc.records.is_empty());
-
-    // Confirm BuiltinGateVerify04M0V1 runs cleanly offline with zero working-repo access.
-    let out1 = rerun_gate_verify_04_m0_v1(
-        &[PinnedInput {
-            name: "gate_verify_04_roster".into(),
-            digest: gate_verify_04_m0_roster_digest(),
-            provenance: FixtureProvenance::SealedGenerated,
-        }],
-        &[
-            "--mode".into(),
-            "gate-verify-04-m0-v1".into(),
-            "--cut".into(),
-            GATE_VERIFY_04_M0_CUT.into(),
-        ],
-    )
-    .expect("builtin GATE-VERIFY-04 rerun");
-    let out2 = rerun_gate_verify_04_m0_v1(
-        &[PinnedInput {
-            name: "gate_verify_04_roster".into(),
-            digest: gate_verify_04_m0_roster_digest(),
-            provenance: FixtureProvenance::SealedGenerated,
-        }],
-        &[
-            "--mode".into(),
-            "gate-verify-04-m0-v1".into(),
-            "--cut".into(),
-            GATE_VERIFY_04_M0_CUT.into(),
-        ],
-    )
-    .expect("second deterministic rerun");
-    assert_eq!(out1, out2);
-    assert_eq!(out1.len(), 3);
+    let sources: Vec<(&str, bool)> = bundle
+        .sources
+        .iter()
+        .map(|source| (source.source_id.as_str(), source.receipt_digest.is_some()))
+        .collect();
+    assert_eq!(sources, [("one", true), ("two", false)]);
+    assert_eq!(
+        validate_premises_and_sources(&bundle.premises, &bundle.sources).expect("valid"),
+        ["two"]
+    );
 }
 
-fn arb_premise_label() -> impl Strategy<Value = PremiseLabel> {
-    prop_oneof![
-        Just(PremiseLabel::Fact),
-        Just(PremiseLabel::Design),
-        Just(PremiseLabel::Hypothesis),
-        Just(PremiseLabel::Target),
-        Just(PremiseLabel::Open),
-    ]
+/// A FACT whose anchor leads nowhere, or that gives only a URL, stops the gate by its id.
+#[test]
+fn facts_without_evidence_in_the_bundle_are_refused_by_name() {
+    let tmp = small_tree();
+    let plan = "FACT. No such row (E002).\n\nFACT. No such pin, though a row exists (`a.rs:1@deadbee`, E001).\n\n\
+                FACT. A page says so (https://example.org, accessed 2026-11-28).\n\nFACT. A row says so (E001).\n";
+    write(tmp.path(), PLAN_PATH, plan);
+    let (bundle, _) = small_bundle(tmp.path());
+    assert_eq!(
+        validate_premises_and_sources(&bundle.premises, &bundle.sources),
+        Err(PlanEvidenceError::UnsupportedFacts(
+            ["plan:1", "plan:3", "plan:5"].map(String::from).into()
+        ))
+    );
 }
 
-fn arb_opt_status() -> impl Strategy<Value = Option<EvidenceStatus>> {
+#[test]
+fn assembler_takes_every_pin_of_the_lock_and_the_cited_commits() {
+    let tmp = small_tree();
+    let (bundle, _) = small_bundle(tmp.path());
+    let ids: Vec<&str> = bundle.pins.iter().map(|pin| pin.pin_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "asupersync@0.7.0",
+            "blake3@1.8.8",
+            "ed25519-dalek@2.2.0",
+            "franken-decision@0.7.0",
+            "franken-evidence@0.7.0",
+            "franken-kernel@0.7.0",
+            "franken_accounting@455fd0fd",
+            "franken_accounting@f32c64a6",
+            "franken_aggregates@a597fdfd",
+            "franken_mining@f3134cb2",
+            "franken_networkx@0.4.1",
+            "franken_networkx@16d42659",
+            "frankenscipy@0.5.1",
+            "frankensim@1db0c116",
+            "fsqlite@0.5.1",
+            "roxmltree@0.20.0",
+            "serde_json@1.0.154",
+            "sha2@0.10.9",
+            "toml@0.8.23",
+            "zip@2.6.1",
+        ]
+    );
+    let reference_only: Vec<&str> = bundle
+        .pins
+        .iter()
+        .filter(|pin| pin.reference_only)
+        .map(|pin| pin.commit_or_version.as_str())
+        .collect();
+    assert_eq!(
+        reference_only,
+        [
+            FA_MANIFEST_REFERENCE_COMMIT,
+            "a597fdfda24642172b0f9502b94f45d4208211f1"
+        ]
+    );
+
+    // The archive proves the FA pin, which the lock could not resolve.
+    let fa = pin(&bundle, "franken_accounting@455fd0fd");
+    assert_eq!(fa.remote_locator, None);
+    assert_eq!(
+        fa.evidence_status,
+        EvidenceStatus::CheckedAtPinnedSource {
+            pin: FA_PIN_FULL_COMMIT.into(),
+            archive: Some(fa_archive().digest)
+        }
+    );
+    let identity = |id| pin(&bundle, id).identity().expect("identity");
+    assert_eq!(identity("blake3@1.8.8"), "blake3 =1.8.8");
+    assert_eq!(identity("frankensim@1db0c116"), FRANKENSIM_PIN_FULL_COMMIT);
+    assert_eq!(
+        identity("franken_networkx@0.4.1"),
+        "9b566128fc0feedc18b610b77cf5029d84f974fd"
+    );
+}
+
+#[test]
+fn bundle_round_trips_in_its_canonical_encoding_only() {
+    let tmp = small_tree();
+    let (bundle, _) = small_bundle(tmp.path());
+    let bytes = bundle.to_canonical_jcs_bytes(VERIFY_BUDGET).expect("JCS");
+    let decoded = PlanEvidenceBundle::decode_strict(&bytes, VERIFY_BUDGET).expect("decode");
+    assert_eq!(decoded, bundle);
+
+    let spaced = serde_json::to_vec_pretty(&bundle).expect("json");
+    assert!(matches!(
+        PlanEvidenceBundle::decode_strict(&spaced, VERIFY_BUDGET),
+        Err(PlanEvidenceError::Canonicalization(_))
+    ));
+    let mut changed = bundle.clone();
+    changed.pins.pop();
+    assert!(matches!(
+        changed.to_canonical_jcs_bytes(VERIFY_BUDGET),
+        Err(PlanEvidenceError::BundleDigestMismatch { .. })
+    ));
+    changed = bundle;
+    changed.schema = "fquarry.plan_evidence_bundle.v2".into();
+    assert!(matches!(
+        resealed(changed).verify_bundle_integrity(),
+        Err(PlanEvidenceError::UnsupportedSchema(_))
+    ));
+}
+
+/// First the remote, then the archive, and nothing else.
+#[test]
+fn pin_resolution_uses_the_remote_then_the_archive() {
+    let digest = blake3_wire_digest(b"archive");
+    let locator = "https://example.org/repo.git";
+    let mut pin = ReproduciblePin {
+        pin_id: "repo".into(),
+        commit_or_version: FA_PIN_FULL_COMMIT.into(),
+        remote_locator: Some(locator.into()),
+        archive_bundle: Some(PathDigest {
+            path: "repo.pack".into(),
+            digest: digest.clone(),
+        }),
+        evidence_status: EvidenceStatus::NotReproducedHere { why: "new".into() },
+        reference_only: false,
+    };
+    let remote = ("repo".to_owned(), locator.to_owned());
+    let mut ctx = CleanHostContext::default();
+    ctx.archives.insert(
+        "repo.pack".into(),
+        MeasuredArchive {
+            digest: digest.clone(),
+            identity: FA_PIN_FULL_COMMIT.into(),
+        },
+    );
+    ctx.remotes
+        .insert(remote.clone(), FA_PIN_FULL_COMMIT.into());
+    assert_eq!(
+        resolve_pin(&pin, &ctx),
+        Ok(PinResolutionSource::VerifiedRemote {
+            locator: locator.into(),
+            resolved_commit_or_version: FA_PIN_FULL_COMMIT.into()
+        })
+    );
+    ctx.remotes.clear();
+    assert_eq!(
+        resolve_pin(&pin, &ctx),
+        Ok(PinResolutionSource::BundledArchive {
+            archive_path: "repo.pack".into(),
+            archive_digest: digest.clone(),
+            resolved_commit_or_version: FA_PIN_FULL_COMMIT.into()
+        })
+    );
+
+    // A remote that answers with its current head is refused, even though the archive would do.
+    ctx.remotes
+        .insert(remote, FRANKENSIM_PIN_FULL_COMMIT.into());
+    let refused = resolve_pin(&pin, &ctx).expect_err("another commit");
+    assert!(matches!(refused, PlanEvidenceError::SubstitutedHead { .. }));
+    ctx.remotes.clear();
+
+    // So is an archive that holds another commit.
+    let archive = ctx.archives.get_mut("repo.pack").expect("archive");
+    archive.identity = FRANKENSIM_PIN_FULL_COMMIT.into();
+    let refused = resolve_pin(&pin, &ctx).expect_err("another commit");
+    assert!(matches!(refused, PlanEvidenceError::SubstitutedHead { .. }));
+
+    // And an archive with other bytes, a missing archive, and a pin with neither.
+    let archive = ctx.archives.get_mut("repo.pack").expect("archive");
+    archive.digest = blake3_wire_digest(b"other bytes");
+    let refused = resolve_pin(&pin, &ctx).expect_err("other bytes");
+    assert!(matches!(
+        refused,
+        PlanEvidenceError::ArchiveDigestMismatch { .. }
+    ));
+    assert_eq!(refused.refusal_code(), "FQUARRY-REF-232");
+    ctx.archives.clear();
+    let refused = resolve_pin(&pin, &ctx).expect_err("no archive");
+    assert!(matches!(refused, PlanEvidenceError::MissingArchive { .. }));
+    assert_eq!(refused.refusal_code(), "FQUARRY-REF-233");
+    pin.archive_bundle = None;
+    assert_eq!(
+        resolve_pin(&pin, &ctx),
+        Err(PlanEvidenceError::UnresolvedPin("repo".into()))
+    );
+}
+
+#[test]
+fn a_pin_is_a_full_commit_or_an_exact_version() {
+    let pin = |id: &str| ReproduciblePin {
+        pin_id: "repo".into(),
+        commit_or_version: id.into(),
+        remote_locator: None,
+        archive_bundle: None,
+        evidence_status: EvidenceStatus::NotReproducedHere { why: "new".into() },
+        reference_only: false,
+    };
+    for id in [FA_PIN_FULL_COMMIT, "=1.2.3"] {
+        assert_eq!(pin(id).validate(), Ok(()));
+    }
+    for id in ["HEAD", "head", "refs/remotes/origin/HEAD"] {
+        assert!(matches!(
+            pin(id).validate(),
+            Err(PlanEvidenceError::SubstitutedHead { .. })
+        ));
+    }
+    for id in ["455fd0fd", "main", "1.2.3", ""] {
+        assert!(matches!(
+            pin(id).validate(),
+            Err(PlanEvidenceError::InvalidPin { .. })
+        ));
+    }
+    let mut elsewhere = pin(FA_PIN_FULL_COMMIT);
+    elsewhere.evidence_status = EvidenceStatus::CheckedAtPinnedSource {
+        pin: FRANKENSIM_PIN_FULL_COMMIT.into(),
+        archive: None,
+    };
+    assert!(matches!(
+        elsewhere.validate(),
+        Err(PlanEvidenceError::InvalidPin { .. })
+    ));
+}
+
+fn premise(id: &str, label: PremiseLabel, status: Option<EvidenceStatus>) -> PremiseEntry {
+    PremiseEntry {
+        premise: PremiseRef {
+            premise_id: id.into(),
+            label,
+            anchor: "E001".into(),
+            source_id: None,
+            summary: "a statement".into(),
+        },
+        status,
+    }
+}
+
+#[test]
+fn every_premise_needs_one_status_and_a_fact_needs_one_that_supports_it() {
+    let not_here = || EvidenceStatus::NotReproducedHere {
+        why: "no copy".into(),
+    };
+    let working_tree = EvidenceStatus::ObservedWorkingTree {
+        repo: "franken_accounting".into(),
+        tree: blake3_wire_digest(b"tree"),
+    };
+    let check = |premises: &[PremiseEntry]| validate_premises_and_sources(premises, &[]);
+    let open = premise("p1", PremiseLabel::Open, Some(not_here()));
+    assert_eq!(check(std::slice::from_ref(&open)), Ok(vec![]));
+    assert_eq!(
+        check(&[]),
+        Err(PlanEvidenceError::Incomplete("premises".into()))
+    );
+    assert_eq!(
+        check(&[premise("p1", PremiseLabel::Design, None)]),
+        Err(PlanEvidenceError::UntaggedPremise("p1".into()))
+    );
+    assert_eq!(
+        check(&[open.clone(), open]),
+        Err(PlanEvidenceError::DuplicatePremise("p1".into()))
+    );
+    for status in [not_here(), working_tree] {
+        assert_eq!(
+            check(&[premise("p1", PremiseLabel::Fact, Some(status))]),
+            Err(PlanEvidenceError::UnsupportedFacts(vec!["p1".into()]))
+        );
+    }
+}
+
+#[test]
+fn a_source_without_a_receipt_is_an_explicit_unresolved_premise() {
+    let source = SourceReceiptRef {
+        source_id: "msha.mines".into(),
+        locator: "https://example.org/mines".into(),
+        licence_tier: "T1PublicDomain".into(),
+        receipt_digest: None,
+    };
+    let sources = std::slice::from_ref(&source);
+    let unresolved = missing_source_premise(&source);
+    assert_eq!(unresolved.premise.label, PremiseLabel::Open);
+    assert_eq!(
+        validate_premises_and_sources(&[unresolved], sources),
+        Ok(vec!["msha.mines".into()])
+    );
+    let other = premise(
+        "p1",
+        PremiseLabel::Open,
+        Some(EvidenceStatus::NotReproducedHere { why: "?".into() }),
+    );
+    assert_eq!(
+        validate_premises_and_sources(&[other], sources),
+        Err(PlanEvidenceError::UnrecordedMissingSource(
+            "msha.mines".into()
+        ))
+    );
+}
+
+/// On a clean host the small bundle passes every check up to the batteries, which its tree does not have.
+#[test]
+fn reproduction_checks_host_files_builds_pins_and_premises_before_the_batteries() {
+    let tmp = small_tree();
+    let (bundle, ctx) = small_bundle(tmp.path());
+    assert_eq!(
+        reproduce_on_clean_host(&bundle, &ctx),
+        Err(PlanEvidenceError::Incomplete(
+            "battery BD-021.01 (GATE-ACCT-01)".into()
+        ))
+    );
+    for dirty in ["network", "repository", "credential"] {
+        let mut ctx = ctx.clone();
+        let list = match dirty {
+            "network" => &mut ctx.host.network_interfaces,
+            "repository" => &mut ctx.host.repositories,
+            _ => &mut ctx.host.credentials,
+        };
+        list.push(dirty.into());
+        assert_eq!(
+            reproduce_on_clean_host(&bundle, &ctx),
+            Err(PlanEvidenceError::HostNotClean(dirty.into()))
+        );
+    }
+    let mut unnamed = ctx.clone();
+    unnamed.host.host_id.clear();
+    assert!(matches!(
+        reproduce_on_clean_host(&bundle, &unnamed),
+        Err(PlanEvidenceError::HostNotClean(_))
+    ));
+    write(tmp.path(), MOR_CASE_PATH, "| E001 | CORRECTED |\n");
+    assert!(matches!(
+        reproduce_on_clean_host(&bundle, &ctx),
+        Err(PlanEvidenceError::FileDigestMismatch { path, .. }) if path == MOR_CASE_PATH
+    ));
+}
+
+/// §41.2: a HEAD substituted for a pin, a removed archive and an altered generated compile input must each fail.
+#[test]
+fn the_three_mutated_controls_fail() {
+    let tmp = small_tree();
+    let (bundle, ctx) = small_bundle(tmp.path());
+
+    let mut head = bundle.clone();
+    let fa = head
+        .pins
+        .iter_mut()
+        .find(|pin| pin.commit_or_version == FA_PIN_FULL_COMMIT)
+        .expect("the FA pin");
+    fa.commit_or_version = "HEAD".into();
+    let refused = reproduce_on_clean_host(&resealed(head), &ctx).expect_err("HEAD");
+    assert!(
+        matches!(&refused, PlanEvidenceError::SubstitutedHead { observed, .. } if observed == "HEAD")
+    );
+    assert_eq!(refused.refusal_code(), "FQUARRY-REF-232");
+
+    let mut without_archive = ctx.clone();
+    without_archive.archives.clear();
+    let refused = reproduce_on_clean_host(&bundle, &without_archive).expect_err("no archive");
+    assert!(
+        matches!(&refused, PlanEvidenceError::MissingArchive { archive_path, .. } if archive_path == FA_ARCHIVE)
+    );
+    assert_eq!(refused.refusal_code(), "FQUARRY-REF-233");
+
+    write(tmp.path(), GENERATED, "pub const N: u8 = 2;\n");
+    let refused = reproduce_on_clean_host(&bundle, &ctx).expect_err("altered input");
+    assert!(
+        matches!(&refused, PlanEvidenceError::FileDigestMismatch { path, .. } if path == GENERATED)
+    );
+    assert_eq!(refused.refusal_code(), "FQUARRY-REF-232");
+
+    // An untracked file beside the recorded ones changes the tree digest.
+    write(tmp.path(), GENERATED, "pub const N: u8 = 1;\n");
+    write(tmp.path(), "src/untracked.rs", "pub const M: u8 = 1;\n");
+    assert!(matches!(
+        reproduce_on_clean_host(&bundle, &ctx),
+        Err(PlanEvidenceError::BuildTreeMismatch { .. })
+    ));
+}
+
+/// The bundle of this repository: every FACT of the plan has evidence, and every committed battery gives the answers
+/// that `derive_stages.py` derived without product code.
+#[test]
+fn this_repository_has_evidence_for_every_fact_and_reproduces_its_batteries() {
+    let root = repo_root();
+    let bundle = assemble_plan_evidence_bundle(&root, &AssemblyInputs::default()).expect("bundle");
+    bundle.verify_files(&root).expect("files");
+    let missing = validate_premises_and_sources(&bundle.premises, &bundle.sources).expect("facts");
+    assert_eq!(missing.len(), bundle.sources.len());
+    let facts = bundle
+        .premises
+        .iter()
+        .filter(|entry| entry.premise.label == PremiseLabel::Fact)
+        .count();
+    assert!(facts > 50, "the plan has {facts} FACTs");
+
+    let committed: BTreeSet<&str> = bundle
+        .known_answers
+        .iter()
+        .map(|battery| battery.battery_id.as_str())
+        .collect();
+    // `cargo test` has no pinned program and no captured table: these run in tests/e2e/bd-016.sh, bd-021.07.sh and
+    // bd-021.08.sh.
+    let elsewhere = ["BD-016", "BD-021.07", "BD-021.08"];
+    assert!(committed.contains("BD-021.01") && elsewhere.iter().all(|id| committed.contains(id)));
+    for battery in committed
+        .iter()
+        .filter(|battery| !elsewhere.contains(battery))
+    {
+        let run =
+            reproduce_battery(&bundle, battery, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(run.output_count > 0);
+    }
+    // The gate stays open until each M0 battery has its stage file.
+    let first_absent = M0_REPRODUCED_BATTERIES
+        .iter()
+        .find(|(battery, _)| !committed.contains(battery));
+    assert_eq!(
+        require_m0_answers(&bundle),
+        first_absent.map_or(Ok(()), |(battery, gate)| {
+            Err(PlanEvidenceError::Incomplete(format!(
+                "battery {battery} ({gate})"
+            )))
+        })
+    );
+}
+
+/// A battery whose registered answer differs is refused by the name of that answer.
+#[test]
+fn a_battery_that_answers_differently_is_refused() {
+    let mut bundle =
+        assemble_plan_evidence_bundle(&repo_root(), &AssemblyInputs::default()).expect("bundle");
+    let battery = bundle
+        .known_answers
+        .iter_mut()
+        .find(|battery| battery.battery_id == "BD-021.01")
+        .expect("GATE-ACCT-01");
+    battery.expected_outputs[0].digest = blake3_wire_digest(b"another answer");
+    let name = battery.expected_outputs[0].name.clone();
+    assert_eq!(
+        reproduce_battery(&bundle, "BD-021.01", &BTreeMap::new()),
+        Err(PlanEvidenceError::BatteryOutputMismatch {
+            battery_id: "BD-021.01".into(),
+            differing: vec![name]
+        })
+    );
+    assert!(matches!(
+        reproduce_battery(&bundle, "BD-099", &BTreeMap::new()),
+        Err(PlanEvidenceError::Incomplete(_))
+    ));
+}
+
+/// BD-016's battery is the program that the host names, with the registered arguments and then the host's own.
+#[cfg(unix)]
+#[test]
+fn a_battery_with_its_own_program_is_refused_without_it_and_runs_the_measured_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bundle =
+        assemble_plan_evidence_bundle(&repo_root(), &AssemblyInputs::default()).expect("bundle");
+    let run = |programs: &BTreeMap<String, BatteryProgram>| {
+        reproduce_battery(&bundle, "BD-016", programs)
+    };
+    let failed = |result| match result {
+        Err(PlanEvidenceError::BatteryRerunFailed { detail, .. }) => detail,
+        other => panic!("{other:?}"),
+    };
+    assert!(failed(run(&BTreeMap::new())).contains("no case program"));
+
+    // A stand-in that says which arguments it got, as the name of its only output.
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("stand-in");
+    let script = "#!/bin/sh\nprintf '[{\"digest\":\"%064d\",\"name\":\"%s\"}]' 0 \"$*\"\n";
+    fs::write(&path, script).expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("chmod");
+    let mut program = BatteryProgram {
+        executable_path: path.to_str().expect("UTF-8").into(),
+        binary_digest: blake3_wire_digest(script.as_bytes()),
+        host_args: vec!["--pins".into(), "/pins".into()],
+    };
+    let programs = BTreeMap::from([("BD-016".to_owned(), program.clone())]);
+    let Err(PlanEvidenceError::BatteryOutputMismatch { differing, .. }) = run(&programs) else {
+        panic!("the stand-in gives none of the registered answers");
+    };
+    let argv = "--mode gate-fa-01-m0-v1 --cut cut.m0.gate_fa_01.v1 --pins /pins";
+    assert!(differing.iter().any(|name| name == argv), "{differing:?}");
+    assert!(differing.iter().any(|name| name == "kat16-rows-111"));
+
+    program.binary_digest = blake3_wire_digest(b"another program");
+    let programs = BTreeMap::from([("BD-016".to_owned(), program)]);
+    assert!(failed(run(&programs)).contains("UnregisteredRunner"));
+}
+
+/// §40.5: BD-015 owns `EvidenceStatus`, and the verifier has no second definition.
+#[test]
+fn evidence_status_has_one_definition() {
+    let mut sources = BTreeMap::new();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    tree_files(&src, &src, &mut sources);
+    let owners: Vec<&String> = sources
+        .iter()
+        .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains("enum EvidenceStatus"))
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(owners, ["plan_evidence.rs"]);
+}
+
+fn any_status() -> impl Strategy<Value = Option<EvidenceStatus>> {
     prop_oneof![
         Just(None),
         Just(Some(EvidenceStatus::CheckedAtPinnedSource {
             pin: FA_PIN_FULL_COMMIT.into(),
-            archive: None,
+            archive: None
         })),
         Just(Some(EvidenceStatus::ObservedWorkingTree {
-            repo: "r".into(),
-            tree: blake3_wire_digest(b"wt"),
+            repo: "repo".into(),
+            tree: blake3_wire_digest(b"tree")
         })),
         Just(Some(EvidenceStatus::ReportedInCompanion {
             doc: PathDigest {
-                path: "MOR_CASE.md".into(),
-                digest: blake3_wire_digest(b"mor"),
-            },
+                path: MOR_CASE_PATH.into(),
+                digest: blake3_wire_digest(b"doc")
+            }
         })),
-        Just(Some(EvidenceStatus::NotReproducedHere {
-            why: "absent".into(),
-        })),
+        Just(Some(EvidenceStatus::NotReproducedHere { why: "?".into() })),
     ]
 }
 
 proptest! {
-    /// Property (a): for any generated premise set and status assignment, validation passes IFF
-    /// every premise has a status and NO `FACT` premise carries `ObservedWorkingTree` or
-    /// `NotReproducedHere` (`INV-VERIFY-8`).
+    /// The premises pass only if each has one status and no FACT rests on a working tree or on nothing.
     #[test]
-    fn prop_premises_pass_iff_all_tagged_and_no_fact_unsupported(
-        items in prop::collection::vec((arb_premise_label(), arb_opt_status()), 1..12)
+    fn premises_pass_only_with_one_supporting_status_each(
+        rows in prop::collection::vec((0u8..12, any::<bool>(), any_status()), 0..8)
     ) {
-        let entries: Vec<PremiseEntry> = items
+        let premises: Vec<PremiseEntry> = rows
             .iter()
-            .enumerate()
-            .map(|(idx, (label, status))| PremiseEntry {
-                premise: PremiseRef {
-                    premise_id: format!("P-{idx}"),
-                    label: *label,
-                    anchor: format!("§40.{idx}"),
-                    source_id: None,
-                    summary: format!("premise {idx}"),
-                },
-                status: status.clone(),
+            .map(|(id, fact, status)| {
+                let label = if *fact { PremiseLabel::Fact } else { PremiseLabel::Target };
+                premise(&format!("p{id}"), label, status.clone())
             })
             .collect();
-
-        let should_pass = entries.iter().all(|e| match &e.status {
-            None => false,
-            Some(st) => e.premise.label != PremiseLabel::Fact || st.supports_fact(),
-        });
-
-        let res = validate_premises_and_sources(&entries, &[]);
-        prop_assert_eq!(res.is_ok(), should_pass);
+        let ids: BTreeSet<u8> = rows.iter().map(|(id, ..)| *id).collect();
+        let sound = !rows.is_empty()
+            && ids.len() == rows.len()
+            && rows.iter().all(|(_, fact, status)| match status {
+                None => false,
+                Some(EvidenceStatus::ObservedWorkingTree { .. } | EvidenceStatus::NotReproducedHere { .. }) => !fact,
+                Some(_) => true,
+            });
+        prop_assert_eq!(validate_premises_and_sources(&premises, &[]).is_ok(), sound);
     }
 
-    /// Property (b): for any generated 40-hex pin and offered remote/archive commit, resolution
-    /// NEVER returns a commit other than the recorded full ID.
+    /// Whatever a remote or an archive holds, a pin resolves to its recorded commit or not at all.
     #[test]
-    fn prop_pin_resolution_never_returns_non_recorded_commit(
-        recorded_bytes in prop::array::uniform20(any::<u8>()),
-        offered_bytes in prop::array::uniform20(any::<u8>()),
-        use_remote in any::<bool>(),
+    fn a_pin_never_resolves_to_another_commit(
+        recorded in "[0-9a-f]{40}",
+        observed in prop_oneof!["[0-9a-f]{40}", Just("HEAD".to_owned())],
+        same in any::<bool>(),
+        by_remote in any::<bool>(),
     ) {
-        let hex = |b: &[u8; 20]| -> String {
-            let mut s = String::with_capacity(40);
-            for byte in b {
-                s.push_str(&format!("{byte:02x}"));
-            }
-            s
-        };
-        let recorded = hex(&recorded_bytes);
-        let offered = hex(&offered_bytes);
-        let archive_bytes = format!("bundle:{offered}").into_bytes();
-        let archive_digest = blake3_wire_digest(&archive_bytes);
-
+        let identity = if same { recorded.clone() } else { observed };
+        let digest = blake3_wire_digest(b"archive");
         let pin = ReproduciblePin {
-            pin_id: "gen_pin".into(),
+            pin_id: "repo".into(),
             commit_or_version: recorded.clone(),
-            remote_locator: use_remote.then(|| "https://example.invalid/r.git".into()),
-            archive_bundle: (!use_remote).then(|| PathDigest {
-                path: "archives/gen.bundle".into(),
-                digest: archive_digest.clone(),
-            }),
-            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                pin: recorded.clone(),
-                archive: (!use_remote).then_some(archive_digest),
-            },
+            remote_locator: Some("https://example.org/repo.git".into()),
+            archive_bundle: Some(PathDigest { path: "repo.pack".into(), digest: digest.clone() }),
+            evidence_status: EvidenceStatus::NotReproducedHere { why: "new".into() },
             reference_only: false,
         };
-        let mut ctx = CleanHostContext {
-            host_id: "h-prop".into(),
-            working_repo_absent: true,
-            sibling_repos_absent: true,
-            no_working_repo_network_route: true,
-            verified_remote_commits: BTreeMap::new(),
-            archive_blobs: BTreeMap::new(),
-            archive_commit_ids: BTreeMap::new(),
-            build_files: BTreeMap::new(),
-        };
-        if use_remote {
-            ctx.verified_remote_commits.insert(
-                ("gen_pin".into(), "https://example.invalid/r.git".into()),
-                offered.clone(),
-            );
+        let mut ctx = CleanHostContext::default();
+        if by_remote {
+            let key = ("repo".to_owned(), "https://example.org/repo.git".to_owned());
+            ctx.remotes.insert(key, identity.clone());
         } else {
-            ctx.archive_blobs.insert("archives/gen.bundle".into(), archive_bytes);
-            ctx.archive_commit_ids.insert("archives/gen.bundle".into(), offered.clone());
+            let measured = MeasuredArchive { digest, identity: identity.clone() };
+            ctx.archives.insert("repo.pack".into(), measured);
         }
-
         match resolve_pin(&pin, &ctx) {
-            Ok(src) => {
-                prop_assert_eq!(src.resolved_id(), recorded.as_str());
-                prop_assert_eq!(recorded, offered);
-            }
-            Err(_) => {
-                prop_assert_ne!(recorded, offered);
+            Ok(source) => prop_assert!(source.resolved_id() == recorded && identity == recorded),
+            Err(e) => {
+                let substituted = matches!(e, PlanEvidenceError::SubstitutedHead { .. });
+                prop_assert!(substituted && identity != recorded);
             }
         }
     }
+}
 
-    /// Property (c): for any single-byte change to an archive, a Cargo.lock, or a generated
-    /// compile input, the rebuilt digest differs from the bundled digest and verification fails.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// One changed byte in an archive, the lock file or a generated input is refused, and the manifest measured on the
+    /// changed tree is another one.
     #[test]
-    fn prop_single_byte_change_to_archive_lock_or_compile_input_changes_digest(
-        lock_bytes in prop::collection::vec(any::<u8>(), 1..128),
-        compile_bytes in prop::collection::vec(any::<u8>(), 1..128),
-        archive_bytes in prop::collection::vec(any::<u8>(), 1..128),
-        target_which in 0u8..3,
-        pos_seed in any::<usize>(),
-        xor_mask in 1u8..=255u8,
-    ) {
-        let mut build = CleanBuildManifestRef {
-            closure: ClosureId::Main,
-            target_triple: "x86_64-unknown-linux-gnu".into(),
-            toolchain: "stable".into(),
-            cargo_lock: PathDigest {
-                path: "Cargo.lock".into(),
-                digest: blake3_wire_digest(&lock_bytes),
-            },
-            feature_union: vec!["process".into(), "slim-runtime-profile".into()],
-            compile_inputs: vec![PathDigest {
-                path: "crates/fquarry-core/src/refusal/generated.rs".into(),
-                digest: blake3_wire_digest(&compile_bytes),
-            }],
-            manifest_digest: blake3_wire_digest(b"pending"),
+    fn one_changed_byte_is_refused(at in any::<prop::sample::Index>(), flip in 1u8..) {
+        let changed = |bytes: &[u8]| {
+            let mut bytes = bytes.to_vec();
+            let at = at.index(bytes.len());
+            bytes[at] ^= flip;
+            bytes
         };
-        build.manifest_digest = build.compute_manifest_digest().expect("digest");
-
-        match target_which {
-            0 => {
-                // Mutate 1 byte of Cargo.lock.
-                let mut mutated = lock_bytes.clone();
-                let idx = pos_seed % mutated.len();
-                mutated[idx] ^= xor_mask;
-                let files = BTreeMap::from([
-                    ("Cargo.lock".into(), mutated),
-                    ("crates/fquarry-core/src/refusal/generated.rs".into(), compile_bytes),
-                ]);
-                prop_assert!(build.verify_against_files(&files).is_err());
-            }
-            1 => {
-                // Mutate 1 byte of generated compile input.
-                let mut mutated = compile_bytes.clone();
-                let idx = pos_seed % mutated.len();
-                mutated[idx] ^= xor_mask;
-                let files = BTreeMap::from([
-                    ("Cargo.lock".into(), lock_bytes),
-                    ("crates/fquarry-core/src/refusal/generated.rs".into(), mutated),
-                ]);
-                prop_assert!(build.verify_against_files(&files).is_err());
-            }
-            _ => {
-                // Mutate 1 byte of archive blob.
-                let mut mutated = archive_bytes.clone();
-                let idx = pos_seed % mutated.len();
-                mutated[idx] ^= xor_mask;
-                let commit = FA_PIN_FULL_COMMIT.to_string();
-                let archive_digest = blake3_wire_digest(&archive_bytes);
-                let pin = ReproduciblePin {
-                    pin_id: "franken_accounting".into(),
-                    commit_or_version: commit.clone(),
-                    remote_locator: None,
-                    archive_bundle: Some(PathDigest {
-                        path: "archives/fa.bundle".into(),
-                        digest: archive_digest.clone(),
-                    }),
-                    evidence_status: EvidenceStatus::CheckedAtPinnedSource {
-                        pin: commit.clone(),
-                        archive: Some(archive_digest),
-                    },
-                    reference_only: false,
-                };
-                let ctx = CleanHostContext {
-                    host_id: "h-prop".into(),
-                    working_repo_absent: true,
-                    sibling_repos_absent: true,
-                    no_working_repo_network_route: true,
-                    verified_remote_commits: BTreeMap::new(),
-                    archive_blobs: BTreeMap::from([("archives/fa.bundle".into(), mutated)]),
-                    archive_commit_ids: BTreeMap::from([("archives/fa.bundle".into(), commit)]),
-                    build_files: BTreeMap::new(),
-                };
-                prop_assert!(resolve_pin(&pin, &ctx).is_err());
-            }
+        let tmp = small_tree();
+        let (bundle, mut ctx) = small_bundle(tmp.path());
+        for path in ["Cargo.lock", GENERATED] {
+            let bytes = fs::read(tmp.path().join(path)).expect("read");
+            write(tmp.path(), path, changed(&bytes));
+            let build = &bundle.builds[0];
+            let refused = build.verify_tree(tmp.path());
+            let named = matches!(&refused, Err(PlanEvidenceError::FileDigestMismatch { path: p, .. }) if p == path);
+            prop_assert!(named, "{:?}", refused);
+            prop_assert_ne!(manifest_of(tmp.path()).digest().expect("digest"), build.manifest_digest.clone());
+            write(tmp.path(), path, bytes);
         }
+        prop_assert_eq!(bundle.builds[0].verify_tree(tmp.path()), Ok(()));
+        let archive = ctx.archives.get_mut(FA_ARCHIVE).expect("archive");
+        archive.digest = blake3_wire_digest(&changed(b"the FA archive"));
+        let refused = resolve_pin(pin(&bundle, "franken_accounting@455fd0fd"), &ctx);
+        let named = matches!(refused, Err(PlanEvidenceError::ArchiveDigestMismatch { .. }));
+        prop_assert!(named);
     }
 }

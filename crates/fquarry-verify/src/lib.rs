@@ -17,6 +17,7 @@
 
 pub mod authority_replay;
 pub mod exploits;
+pub mod forecast_replay;
 pub mod gates;
 pub mod journal_replay;
 pub mod known_answers;

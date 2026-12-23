@@ -1,1106 +1,756 @@
 #![forbid(unsafe_code)]
-//! Unit, KAT-AGG-16 (all 8 cases + TRUNK negative), KAT-AGG-19 local roster half
-//! (controls 1-4 & 6 + byte tamper + native Ineligible), refusal-map, `verify_bundle`
-//! positive + mutated bundles, planted negatives for all 7 BD-016 review fixes, and
-//! all 4 required property tests for `BD-016` (`GATE-FA-01` M0).
+//! BD-016 (GATE-FA-01, §39.4–39.7) without `fa`: the detail's bytes and limits, the refusal map, the posting slot across
+//! a restart, the receipt and the roster half of KAT-AGG-19. `tests/e2e/bd-016.sh` runs the pinned program itself.
 
-use std::collections::BTreeMap;
-use std::process::Command;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ed25519_dalek::{Signer, SigningKey};
-use fquarry_verify::gates::bundle::{
-    BundleSignature, CleanBuildManifest, FixtureProvenance, GateId, IndependenceClaim, OracleRef,
-    PinSet, PinnedComponent, PinnedInput, PrincipalId, RunnerKind, RunnerReceipt, StorageRef,
-    ToolchainDigest, VERIFY_BUDGET, VerifyBundle,
-};
-use fquarry_verify::gates::steplog_verify::{
-    ExpectedStep, VerifierDeclaredStep, VerifierStepRecord, VerifierStepRoster,
-    compute_genesis_prev, compute_roster_digest, compute_step_log_head,
-};
-use fquarry_verify::gates::trust_root::{
-    RegisteredEntryPoint, StageRegistration, TRUST_ROOT_SCHEMA_V1, TrustRoot, TrustedPrincipalKey,
-    TypedArgRule,
-};
-use fquarry_verify::gates::verdict::{EvidenceSupportLevel, GateVerdict, OperatingCharacteristic};
-use fquarry_verify::gates::verify::{VerifyContext, verify_bundle};
+use fquarry_verify::gates::bundle::VERIFY_BUDGET;
+use fquarry_verify::gates::verdict::GateVerdict;
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_verify::known_answers::fa_pin::{
-    ChildBatchRecord, CloseCell, FA_MAX_MINIMAL_DIMENSIONLESS_ROWS, FQUARRY_REF_501,
-    FQUARRY_REF_502, FQUARRY_REF_506, FQUARRY_REF_507, FQUARRY_REF_508, FaCapabilityEvidence,
-    FaIntentEnvelope, GATE_FA_01_ID, GATE_FA_01_M0_CUT, GATE_FA_01_ROSTER_ID, LiveFaPinStatus,
-    LocalRosterVerdict, PostSlotKey, ReviewedFeedInput, ReviewedFeedRow, SlotSendState,
-    VerifiedFaReceipt, build_kat_agg_19_close_cell, build_minimal_balanced_feed,
-    encode_fa_detail_binary, encode_minimal_reviewed_feed_json, evaluate_kat_agg_19_local_roster,
-    gate_fa_01_m0_argv, gate_fa_01_m0_pinned_inputs, kat_agg_19_expected_children,
-    map_upstream_fa_refusal, preflight_reviewed_feed_json, qualify_live_fa_binary,
-    rerun_gate_fa_01_m0_v1,
+    Answer, CloseCell, CloseDisposition, Delivered, Detail, DetailRow, FaCapabilityEvidence,
+    FaIntentEnvelope, Gross, Local, MAX_DETAIL_BYTES, MAX_LEGS, MAX_ROWS, Outbox, Population,
+    PostSlotKey, Refusal, Side, SlotState, VerifiedFaReceipt, cents, effect_count,
+    evaluate_population,
 };
-use fquarry_verify::monitors::{COVERAGE_WITNESS_SCHEMA_V2, CoverageWitness};
-use fquarry_verify::oracles::ComparisonRule;
-use fquarry_verify::oracles::pin_build::FA_PIN_COMMIT;
-use fquarry_verify::scores::DeterminismClass;
-use fquarry_wire::WorldRef;
+use fquarry_verify::plan_evidence::{EvidenceStatus, SourcePin};
 use fquarry_wire::canonical::to_jcs_bytes;
-use fquarry_wire::envelope::ExitCode;
-use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
+use fquarry_wire::exact::{ExactI128, ExactU128};
+use fquarry_wire::hex::encode_hex;
+use fquarry_wire::{WireDigest, WorldRef};
 use proptest::prelude::*;
-use serde_json::Value;
-use tempfile::tempdir;
+use serde_json::{Value, json};
 
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
+const FA_COMMIT: &str = "455fd0fd5f3a4b512f54685e96249924362e4385";
+const BOOK: [u8; 16] = [0x11; 16];
+/// 2026-03-15.
+const DAY: i32 = 20_527;
+
+fn digest(hex: &str) -> WireDigest {
+    WireDigest::parse_hex(hex).expect("a digest")
 }
 
-fn current_runtime_hostname() -> String {
-    if let Ok(h) = std::env::var("HOSTNAME") {
-        let trimmed = h.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
-    if let Ok(out) = Command::new("hostname").output()
-        && out.status.success()
-    {
-        let h = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !h.is_empty() {
-            return h;
-        }
-    }
-    "localhost".to_string()
-}
-
-fn deterministic_test_bin_digest() -> fquarry_wire::WireDigest {
-    blake3_wire_digest(
-        format!("gate-fa-01.test-bin:{FA_PIN_COMMIT}:{GATE_FA_01_M0_CUT}").as_bytes(),
-    )
-}
-
-#[test]
-fn kat_agg_16_all_eight_cases_preflight_refusal_map_slot_restart_and_trunk_negative() {
-    // 1. Minimal fixture size formula 65 + 73r & floor((8192 - 65)/73) = 111 on real FA detail layout.
-    assert_eq!(FA_MAX_MINIMAL_DIMENSIONLESS_ROWS, 111);
-    let b111 = encode_fa_detail_binary(&build_minimal_balanced_feed(111)).unwrap();
-    let b112 = encode_fa_detail_binary(&build_minimal_balanced_feed(112)).unwrap();
-    let b128 = encode_fa_detail_binary(&build_minimal_balanced_feed(128)).unwrap();
-    assert_eq!(b111.len(), 8_168);
-    assert_eq!(b112.len(), 8_241);
-    assert_eq!(b128.len(), 9_409);
-
-    // Case 1: 111 balanced rows parsed from real JSON -> accepted at measured 8,168 B, 2 legs, balanced.
-    let f111_json = encode_minimal_reviewed_feed_json(111);
-    let p111 = preflight_reviewed_feed_json(&f111_json).unwrap();
-    assert_eq!(p111.canonical_detail_bytes.len(), 8_168);
-    assert_eq!(p111.row_count, 111);
-    assert_eq!(p111.summary_leg_count, 2);
-    assert_eq!(p111.gross_debits_cents, ExactI128(11_000));
-    assert_eq!(p111.gross_credits_cents, ExactI128(11_000));
-
-    // Case 2: 112 and 128 balanced rows refused by 8,192 B byte cap (FA-REF-192 -> REF-502, exit 3).
-    for r in [112usize, 128] {
-        let err = preflight_reviewed_feed_json(&encode_minimal_reviewed_feed_json(r)).unwrap_err();
-        assert_eq!(
-            (
-                err.local_code.as_str(),
-                err.exit_code,
-                err.upstream_fa_ref.as_deref()
-            ),
-            (FQUARRY_REF_502, 3, Some("FA-REF-192"))
-        );
-    }
-
-    // Case 3: 129 rows refused before encoding (usage exit 2 -> FQUARRY-REF-501).
-    let e129 = preflight_reviewed_feed_json(&encode_minimal_reviewed_feed_json(129)).unwrap_err();
-    assert_eq!(
-        (e129.local_code.as_str(), e129.exit_code),
-        (FQUARRY_REF_501, 2)
-    );
-
-    // Legs > 32 refused from real parsed JSON fold before calling FA.
-    let mut rows_33 = Vec::with_capacity(33);
-    for idx in 1..=32usize {
-        rows_33.push(ReviewedFeedRow {
-            source_digest: format!("{idx:064x}"),
-            account: format!("60{idx:02}"),
-            side: "debit".into(),
-            amount_cents: ExactI128(100),
-            dimensions: BTreeMap::new(),
-        });
-    }
-    rows_33.push(ReviewedFeedRow {
-        source_digest: format!("{:064x}", 33usize),
-        account: "2000".into(),
-        side: "credit".into(),
-        amount_cents: ExactI128(3_200),
-        dimensions: BTreeMap::new(),
-    });
-    let json_33 = to_jcs_bytes(
-        &ReviewedFeedInput {
-            feed: "a".into(),
-            batch_key: "b".into(),
-            effective_date: "2026-03-15".into(),
-            rows: rows_33,
-        },
-        VERIFY_BUDGET,
-    )
-    .unwrap();
-    let e33 = preflight_reviewed_feed_json(&json_33).unwrap_err();
-    assert_eq!(
-        (
-            e33.local_code.as_str(),
-            e33.exit_code,
-            e33.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-192"))
-    );
-
-    // Case 4: Bounded padded JSON (> 8,192 B raw whitespace within route budget) yields exact same
-    // canonical JSON and canonical detail bytes!
-    let mut padded = vec![b' '; 256];
-    padded.extend_from_slice(&f111_json);
-    assert!(padded.len() > 8_192);
-    let p_padded = preflight_reviewed_feed_json(&padded).unwrap();
-    assert_eq!(p_padded.canonical_json_bytes, p111.canonical_json_bytes);
-    assert_eq!(p_padded.canonical_detail_bytes, p111.canonical_detail_bytes);
-
-    // Case 5: `region` round-trips from JSON; `location` and extra feed/row fields refuse from JSON!
-    let mut feed_reg = build_minimal_balanced_feed(3);
-    feed_reg.rows[0]
-        .dimensions
-        .insert("region".into(), "DFW".into());
-    let reg_json = to_jcs_bytes(&feed_reg, VERIFY_BUDGET).unwrap();
-    assert!(preflight_reviewed_feed_json(&reg_json).is_ok());
-
-    let mut feed_loc = build_minimal_balanced_feed(3);
-    feed_loc.rows[0]
-        .dimensions
-        .insert("location".into(), "DFW-QUARRY".into());
-    let loc_json = to_jcs_bytes(&feed_loc, VERIFY_BUDGET).unwrap();
-    let e_loc = preflight_reviewed_feed_json(&loc_json).unwrap_err();
-    assert_eq!(
-        (
-            e_loc.local_code.as_str(),
-            e_loc.exit_code,
-            e_loc.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-DIM-UNREGISTERED"))
-    );
-
-    let mut extra_val: Value = serde_json::from_slice(&reg_json).unwrap();
-    extra_val
-        .as_object_mut()
-        .unwrap()
-        .insert("extra_field".into(), Value::String("unregistered".into()));
-    let e_extra =
-        preflight_reviewed_feed_json(&serde_json::to_vec(&extra_val).unwrap()).unwrap_err();
-    assert_eq!(
-        (
-            e_extra.local_code.as_str(),
-            e_extra.exit_code,
-            e_extra.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-UNKNOWN-FIELD"))
-    );
-
-    // Case 6 & upstream-to-local refusal map (§39.6):
-    let r192 = map_upstream_fa_refusal(Some("FA-REF-192"), 3, SlotSendState::NeverSent);
-    assert_eq!(
-        (r192.local_code.as_str(), r192.exit_code),
-        (FQUARRY_REF_502, 3)
-    );
-    let r111 = map_upstream_fa_refusal(Some("FA-REF-111"), 7, SlotSendState::NeverSent);
-    assert_eq!(
-        (r111.local_code.as_str(), r111.exit_code),
-        (FQUARRY_REF_506, 7)
-    );
-    let r034_never = map_upstream_fa_refusal(Some("FA-REF-034"), 6, SlotSendState::NeverSent);
-    assert_eq!(
-        (r034_never.local_code.as_str(), r034_never.exit_code),
-        (FQUARRY_REF_506, 7)
-    );
-    let r034_post =
-        map_upstream_fa_refusal(Some("FA-REF-034"), 6, SlotSendState::SendAttemptedUnknown);
-    assert_eq!(
-        (r034_post.local_code.as_str(), r034_post.exit_code),
-        (FQUARRY_REF_508, 9)
-    );
-
-    // Cases 7 & 8: deterministic PostSlotKey + real receipt/CloseCell validation + honest live status.
-    let intent_dig = blake3_wire_digest(&p111.canonical_detail_bytes);
-    let slot_initial = PostSlotKey::derive("B01", "TRUNK", &intent_dig);
-    let slot_restart = PostSlotKey::derive("B01", "TRUNK", &intent_dig);
-    assert_eq!(slot_initial, slot_restart);
-
-    let bin_dig = deterministic_test_bin_digest();
-    let receipt = VerifiedFaReceipt {
-        slot_key: slot_initial.clone(),
-        fa_pin: FA_PIN_COMMIT.into(),
-        binary_digest: bin_dig.clone(),
-        entry_sequence: 42,
-        effect_count: 1,
-        receipt_digest: blake3_wire_digest(b"receipt-seq-42"),
-    };
-    receipt.validate(&bin_dig).unwrap();
-    let mut receipts = BTreeMap::new();
-    receipts.insert("eff-1".into(), receipt);
-    let cell = CloseCell {
-        cell_id: "close.m0.2026-11".into(),
-        expected_effects: vec!["eff-1".into()],
-        committed_receipts: receipts,
-    };
-    cell.validate(&bin_dig).unwrap();
-
-    // Honest live binary qualification when no pinned 455fd0fd binary is supplied.
-    let td = tempdir().unwrap();
-    let live_status = qualify_live_fa_binary(None, td.path()).unwrap();
-    assert!(matches!(
-        live_status,
-        LiveFaPinStatus::IneligibleUnpinned { .. }
-    ));
-
-    // Full 40-hex FA pin required; short ID `455fd0fd` MUST be rejected!
-    let short_pin_intent = FaIntentEnvelope {
-        schema: "FMT-FAINTENT-1".into(),
-        fa_pin: "455fd0fd".into(),
-        slot_key: slot_initial,
-        branch: "TRUNK".into(),
-        gross_debits_cents: ExactI128(172_500),
-        gross_credits_cents: ExactI128(172_500),
-        source_root_digest: intent_dig.clone(),
-        owner_run_local_deterministic: true,
-    };
-    let sp_err = short_pin_intent.validate().unwrap_err();
-    assert_eq!(
-        (sp_err.local_code.as_str(), sp_err.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Wrong-branch TRUNK negative: non-TRUNK coordinate refused with zero effects.
-    let wrong_branch = FaIntentEnvelope {
-        schema: "FMT-FAINTENT-1".into(),
-        fa_pin: FA_PIN_COMMIT.into(),
-        slot_key: PostSlotKey::derive("B01", "DEV_BRANCH", &intent_dig),
-        branch: "DEV_BRANCH".into(),
-        gross_debits_cents: ExactI128(172_500),
-        gross_credits_cents: ExactI128(172_500),
-        source_root_digest: intent_dig,
-        owner_run_local_deterministic: true,
-    };
-    let wb_err = wrong_branch.validate().unwrap_err();
-    assert_eq!(
-        (
-            wb_err.local_code.as_str(),
-            wb_err.exit_code,
-            wb_err.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-NON-TRUNK"))
-    );
-}
-
-#[test]
-fn kat_agg_19_local_roster_all_controls_native_ineligible_and_builtin_rerun() {
-    let bin_dig = deterministic_test_bin_digest();
-    let complete_cell = build_kat_agg_19_close_cell(&bin_dig, false);
-    let incomplete_cell = build_kat_agg_19_close_cell(&bin_dig, true);
-    let empty_cell = CloseCell {
-        cell_id: "close.m0.empty".into(),
-        expected_effects: Vec::new(),
-        committed_receipts: BTreeMap::new(),
-    };
-    let exp = kat_agg_19_expected_children();
-
-    // Exact positive: C1 125,000 + C2 40,000 + C3 7,500 = 172,500.
-    let pos = evaluate_kat_agg_19_local_roster(&exp, &exp, None, &complete_cell, &bin_dig).unwrap();
-    assert_eq!(pos.gross_debits_cents, ExactI128(172_500));
-    assert_eq!(pos.gross_credits_cents, ExactI128(172_500));
-    assert_eq!(pos.manifest_equality, LocalRosterVerdict::Pass);
-    assert_eq!(pos.source_coverage, LocalRosterVerdict::Pass);
-    assert_eq!(pos.native_half_verdict, LocalRosterVerdict::Ineligible);
-    assert_eq!(
-        pos.native_manifest_evidence,
-        FaCapabilityEvidence::SourceObserved
-    );
-
-    // Control 1: C1 + C2 only -> gross 165,000 != 172,500, key C3 missing -> Fail.
-    let c1 =
-        evaluate_kat_agg_19_local_roster(&exp, &exp[0..2], None, &complete_cell, &bin_dig).unwrap();
-    assert_eq!(c1.gross_debits_cents, ExactI128(165_000));
-    assert_eq!(c1.manifest_equality, LocalRosterVerdict::Fail);
-
-    // Control 2: add unexpected C4 (6,000) -> gross 178,500, key C4 extra -> Fail.
-    let mut with_extra = exp.clone();
-    with_extra.push(ChildBatchRecord::balanced(
-        "C4",
-        6_000,
-        b"kat-agg-19:C4:6000",
-    ));
-    let c2 = evaluate_kat_agg_19_local_roster(&exp, &with_extra, None, &complete_cell, &bin_dig)
-        .unwrap();
-    assert_eq!(c2.gross_debits_cents, ExactI128(178_500));
-    assert_eq!(c2.manifest_equality, LocalRosterVerdict::Fail);
-
-    // Control 3: drop C3 (7,500), add C4 (7,500) -> gross & net BOTH equal 172,500/0, caught by key roster!
-    let swap = vec![
-        exp[0].clone(),
-        exp[1].clone(),
-        ChildBatchRecord::balanced("C4", 7_500, b"kat-agg-19:C4:7500"),
-    ];
-    let c3 = evaluate_kat_agg_19_local_roster(&exp, &swap, None, &complete_cell, &bin_dig).unwrap();
-    assert_eq!(c3.gross_debits_cents, ExactI128(172_500));
-    assert_eq!(c3.gross_credits_cents, ExactI128(172_500));
-    assert_eq!(c3.manifest_equality, LocalRosterVerdict::Fail);
-
-    // Control 4: empty roster without zero-population declaration -> refuses FQUARRY-REF-507 (exit 8)!
-    let c4_err =
-        evaluate_kat_agg_19_local_roster(&[], &[], None, &empty_cell, &bin_dig).unwrap_err();
-    assert_eq!(
-        (c4_err.local_code.as_str(), c4_err.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-    let c4_ok = evaluate_kat_agg_19_local_roster(
-        &[],
-        &[],
-        Some(blake3_wire_digest(b"zero-pop-witness")),
-        &empty_cell,
-        &bin_dig,
-    )
-    .unwrap();
-    assert_eq!(c4_ok.manifest_equality, LocalRosterVerdict::Pass);
-
-    // Control 6: manifest_equality Pass + computed source_coverage Fail stay strictly distinct!
-    let c6 =
-        evaluate_kat_agg_19_local_roster(&exp, &exp, None, &incomplete_cell, &bin_dig).unwrap();
-    assert_eq!(c6.manifest_equality, LocalRosterVerdict::Pass);
-    assert_eq!(c6.source_coverage, LocalRosterVerdict::Fail);
-
-    // Built-in verifier rerun executes all 15 controls deterministically.
-    let inputs = gate_fa_01_m0_pinned_inputs();
-    let argv = gate_fa_01_m0_argv();
-    let o1 = rerun_gate_fa_01_m0_v1(&inputs, &argv).expect("builtin fa rerun ok");
-    let o2 = rerun_gate_fa_01_m0_v1(&inputs, &argv).expect("deterministic");
-    assert_eq!(o1, o2);
-    assert_eq!(o1.len(), 15);
-}
-
-/// Planted negatives for Defect #2: real JSON preflight rejects unbalanced rows, extra row fields,
-/// non-increasing source digests, and oversized raw JSON strictly from JSON bytes (no trusted flags).
-#[test]
-fn planted_negative_defect2_real_json_preflight_rejects_malformed_and_extra_row_fields() {
-    // Unbalanced JSON feed (single debit row, zero credits) refuses FA-REF-UNBALANCED / REF-502 exit 3.
-    let unbalanced_json = encode_minimal_reviewed_feed_json(1);
-    let err_unbal = preflight_reviewed_feed_json(&unbalanced_json).unwrap_err();
-    assert_eq!(
-        (
-            err_unbal.local_code.as_str(),
-            err_unbal.exit_code,
-            err_unbal.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-UNBALANCED"))
-    );
-
-    // Extra unknown field inside a row object refuses FA-REF-UNKNOWN-FIELD / REF-502 exit 3.
-    let base_json = encode_minimal_reviewed_feed_json(2);
-    let mut row_extra: Value = serde_json::from_slice(&base_json).unwrap();
-    row_extra["rows"][0]
-        .as_object_mut()
-        .unwrap()
-        .insert("region".into(), Value::String("DFW".into()));
-    let err_row_extra =
-        preflight_reviewed_feed_json(&serde_json::to_vec(&row_extra).unwrap()).unwrap_err();
-    assert_eq!(
-        (
-            err_row_extra.local_code.as_str(),
-            err_row_extra.exit_code,
-            err_row_extra.upstream_fa_ref.as_deref()
-        ),
-        (FQUARRY_REF_502, 3, Some("FA-REF-UNKNOWN-FIELD"))
-    );
-
-    // Duplicate/non-increasing source_digest refuses REF-502 exit 3.
-    let mut dup_src = build_minimal_balanced_feed(2);
-    dup_src.rows[1].source_digest = dup_src.rows[0].source_digest.clone();
-    let err_dup =
-        preflight_reviewed_feed_json(&to_jcs_bytes(&dup_src, VERIFY_BUDGET).unwrap()).unwrap_err();
-    assert_eq!(
-        (err_dup.local_code.as_str(), err_dup.exit_code),
-        (FQUARRY_REF_502, 3)
-    );
-
-    // Route raw JSON > 64 KiB refuses REF-501 exit 2.
-    let huge = vec![b' '; 65 * 1024];
-    let err_huge = preflight_reviewed_feed_json(&huge).unwrap_err();
-    assert_eq!(
-        (err_huge.local_code.as_str(), err_huge.exit_code),
-        (FQUARRY_REF_501, 2)
-    );
-}
-
-/// Planted negatives for Defect #5: unbound `slot_key`, empty `book_id`, negative amounts,
-/// non-owner-run flag, short-pin `VerifiedFaReceipt` (AC #14), `effect_count != 1`, and
-/// incomplete `CloseCell` MUST all refuse.
-#[test]
-fn planted_negative_defect5_envelope_slot_binding_receipt_and_close_cell_validation() {
-    let digest = blake3_wire_digest(b"sample-intent-d5");
-    let valid_slot = PostSlotKey::derive("B01", "TRUNK", &digest);
-    let base_env = FaIntentEnvelope {
-        schema: "FMT-FAINTENT-1".into(),
-        fa_pin: FA_PIN_COMMIT.into(),
-        slot_key: valid_slot.clone(),
-        branch: "TRUNK".into(),
-        gross_debits_cents: ExactI128(1_000),
-        gross_credits_cents: ExactI128(1_000),
-        source_root_digest: digest.clone(),
-        owner_run_local_deterministic: true,
-    };
-    base_env.validate().unwrap();
-
-    // Forged wall-clock slot_digest while branch=="TRUNK" refuses REF-507 exit 8.
-    let mut forged_slot = base_env.clone();
-    forged_slot.slot_key.slot_digest = blake3_wire_digest(b"wall-clock-nonce");
-    let e_forged = forged_slot.validate().unwrap_err();
-    assert_eq!(
-        (e_forged.local_code.as_str(), e_forged.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Slot branch mismatch refuses REF-507 exit 8.
-    let mut mismatch_branch = base_env.clone();
-    mismatch_branch.slot_key = PostSlotKey::derive("B01", "SIDE_BRANCH", &digest);
-    let e_branch = mismatch_branch.validate().unwrap_err();
-    assert_eq!(
-        (e_branch.local_code.as_str(), e_branch.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Empty book_id refuses REF-507 exit 8.
-    let mut empty_book = base_env.clone();
-    empty_book.slot_key = PostSlotKey::derive("", "TRUNK", &digest);
-    let e_book = empty_book.validate().unwrap_err();
-    assert_eq!(
-        (e_book.local_code.as_str(), e_book.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Negative balanced amounts refuse REF-502 exit 3.
-    let mut neg_env = base_env.clone();
-    neg_env.gross_debits_cents = ExactI128(-500);
-    neg_env.gross_credits_cents = ExactI128(-500);
-    let e_neg = neg_env.validate().unwrap_err();
-    assert_eq!(
-        (e_neg.local_code.as_str(), e_neg.exit_code),
-        (FQUARRY_REF_502, 3)
-    );
-
-    // Non-owner-run M0 fixture before GATE-LIC-01 refuses REF-507 exit 8.
-    let mut non_owner = base_env;
-    non_owner.owner_run_local_deterministic = false;
-    let e_owner = non_owner.validate().unwrap_err();
-    assert_eq!(
-        (e_owner.local_code.as_str(), e_owner.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // VerifiedFaReceipt: short commit ID, wrong binary digest, effect_count != 1, non-TRUNK branch.
-    let bin_dig = deterministic_test_bin_digest();
-    let valid_receipt = VerifiedFaReceipt {
-        slot_key: valid_slot,
-        fa_pin: FA_PIN_COMMIT.into(),
-        binary_digest: bin_dig.clone(),
-        entry_sequence: 1,
-        effect_count: 1,
-        receipt_digest: blake3_wire_digest(b"rcpt-1"),
-    };
-    valid_receipt.validate(&bin_dig).unwrap();
-
-    let mut short_rcpt = valid_receipt.clone();
-    short_rcpt.fa_pin = "455fd0fd".into();
-    assert_eq!(
-        (
-            short_rcpt
-                .validate(&bin_dig)
-                .unwrap_err()
-                .local_code
-                .as_str(),
-            short_rcpt.validate(&bin_dig).unwrap_err().exit_code
-        ),
-        (FQUARRY_REF_507, 8)
-    );
-
-    let mut dup_effect = valid_receipt.clone();
-    dup_effect.effect_count = 2;
-    assert_eq!(dup_effect.validate(&bin_dig).unwrap_err().exit_code, 8);
-
-    let mut wrong_bin = valid_receipt.clone();
-    wrong_bin.binary_digest = blake3_wire_digest(b"other-binary");
-    assert_eq!(wrong_bin.validate(&bin_dig).unwrap_err().exit_code, 8);
-
-    let mut wrong_branch_rcpt = valid_receipt;
-    wrong_branch_rcpt.slot_key.branch = "SIDE_BRANCH".into();
-    assert_eq!(
-        wrong_branch_rcpt.validate(&bin_dig).unwrap_err().exit_code,
-        8
-    );
-
-    // CloseCell missing a receipt fails strict validate() with REF-507 exit 8.
-    let incomplete = build_kat_agg_19_close_cell(&bin_dig, true);
-    let e_cell = incomplete.validate(&bin_dig).unwrap_err();
-    assert_eq!(
-        (e_cell.local_code.as_str(), e_cell.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-}
-
-/// Planted negatives for Defect #6: `FA-REF-034`/6 on non-`NeverSent` slots MUST NOT downgrade to
-/// definite-no-effect `FQUARRY-REF-505` (exit 6), and anomalous upstream exit codes on registered
-/// `FA-REF-*` codes MUST fail with `FQUARRY-REF-507` (exit 8).
-#[test]
-fn planted_negative_defect6_refusal_map_post_send_034_and_exit_table_mismatch() {
-    let post_unknown =
-        map_upstream_fa_refusal(Some("FA-REF-034"), 6, SlotSendState::SendAttemptedUnknown);
-    assert_eq!(
-        (post_unknown.local_code.as_str(), post_unknown.exit_code),
-        (FQUARRY_REF_508, 9)
-    );
-    let post_resolved_034 =
-        map_upstream_fa_refusal(Some("FA-REF-034"), 6, SlotSendState::PostSendReadResolved);
-    assert_eq!(
-        (
-            post_resolved_034.local_code.as_str(),
-            post_resolved_034.exit_code
-        ),
-        (FQUARRY_REF_508, 9)
-    );
-    // Anomalous exit codes for known FA-REF codes refuse REF-507 exit 8.
-    for (code, bad_exit) in [
-        ("FA-REF-192", 0u8),
-        ("FA-REF-111", 2u8),
-        ("FA-REF-034", 7u8),
-    ] {
-        let r = map_upstream_fa_refusal(Some(code), bad_exit, SlotSendState::NeverSent);
-        assert_eq!((r.local_code.as_str(), r.exit_code), (FQUARRY_REF_507, 8));
+fn row(number: u16, account: &str, side: Side, cents: i128) -> DetailRow {
+    let mut source_digest = [0; 32];
+    source_digest[30..].copy_from_slice(&number.to_be_bytes());
+    DetailRow {
+        source_digest,
+        account: account.into(),
+        side,
+        cents,
     }
 }
 
-/// Planted negatives for Defect #7: forged `expected_children` commitment, unbalanced/negative
-/// children, asymmetric empty roster, contradictory `zero_population_declaration`, `i128` sum
-/// overflow, and input permutation invariance.
-#[test]
-fn planted_negative_defect7_kat_agg_19_integrity_and_permutation_invariance() {
-    let bin_dig = deterministic_test_bin_digest();
-    let complete_cell = build_kat_agg_19_close_cell(&bin_dig, false);
-    let exp = kat_agg_19_expected_children();
-
-    // Forged expected_children commitment_digest mismatching payload_bytes refuses REF-507 exit 8.
-    let mut forged_exp = exp.clone();
-    forged_exp[0].payload_bytes[0] ^= 0xFF;
-    let e_exp_commit =
-        evaluate_kat_agg_19_local_roster(&forged_exp, &exp, None, &complete_cell, &bin_dig)
-            .unwrap_err();
-    assert_eq!(
-        (e_exp_commit.local_code.as_str(), e_exp_commit.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Unbalanced delivered child refuses REF-502 exit 3.
-    let mut del_unbal = exp.clone();
-    del_unbal[0].gross_credits_cents = ExactI128(del_unbal[0].gross_debits_cents.0 - 1);
-    let e_unbal =
-        evaluate_kat_agg_19_local_roster(&exp, &del_unbal, None, &complete_cell, &bin_dig)
-            .unwrap_err();
-    assert_eq!(
-        (e_unbal.local_code.as_str(), e_unbal.exit_code),
-        (FQUARRY_REF_502, 3)
-    );
-
-    // Negative balanced amounts refuse REF-502 exit 3.
-    let neg_child = vec![ChildBatchRecord::balanced("C1", -100, b"neg")];
-    let e_neg =
-        evaluate_kat_agg_19_local_roster(&neg_child, &neg_child, None, &complete_cell, &bin_dig)
-            .unwrap_err();
-    assert_eq!(
-        (e_neg.local_code.as_str(), e_neg.exit_code),
-        (FQUARRY_REF_502, 3)
-    );
-
-    // Asymmetric empty expected with non-empty delivered and None declaration refuses REF-507 exit 8.
-    let e_asym =
-        evaluate_kat_agg_19_local_roster(&[], &exp, None, &complete_cell, &bin_dig).unwrap_err();
-    assert_eq!(
-        (e_asym.local_code.as_str(), e_asym.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Contradictory zero_population_declaration on non-empty expected refuses REF-507 exit 8.
-    let e_contra = evaluate_kat_agg_19_local_roster(
-        &exp,
-        &exp,
-        Some(blake3_wire_digest(b"bogus-zero-decl")),
-        &complete_cell,
-        &bin_dig,
-    )
-    .unwrap_err();
-    assert_eq!(
-        (e_contra.local_code.as_str(), e_contra.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // i128 overflow refuses REF-507 exit 8 without panicking.
-    let ovf = vec![
-        ChildBatchRecord::balanced("A", i128::MAX, b"a"),
-        ChildBatchRecord::balanced("B", 1, b"b"),
-    ];
-    let e_ovf =
-        evaluate_kat_agg_19_local_roster(&ovf, &ovf, None, &complete_cell, &bin_dig).unwrap_err();
-    assert_eq!(
-        (e_ovf.local_code.as_str(), e_ovf.exit_code),
-        (FQUARRY_REF_507, 8)
-    );
-
-    // Permutation invariance: [C3, C2, C1] emits identical FaPopulationManifestEval as [C1, C2, C3].
-    let rev_del = vec![exp[2].clone(), exp[1].clone(), exp[0].clone()];
-    let eval_fwd =
-        evaluate_kat_agg_19_local_roster(&exp, &exp, None, &complete_cell, &bin_dig).unwrap();
-    let eval_rev =
-        evaluate_kat_agg_19_local_roster(&exp, &rev_del, None, &complete_cell, &bin_dig).unwrap();
-    assert_eq!(eval_fwd, eval_rev);
-}
-
-#[derive(Clone, Copy)]
-enum BundleMutation {
-    None,
-    OmitStep,
-    ReorderSteps,
-    DuplicateStep,
-    AlterExpectedOutput,
-    PoisonExtraInput,
-    WrongCutArg,
-}
-
-fn build_signed_fa_bundle(mutation: BundleMutation) -> (TrustRoot, VerifyBundle, VerifyContext) {
-    let prod_sk = SigningKey::from_bytes(&[31u8; 32]);
-    let wit_sk = SigningKey::from_bytes(&[47u8; 32]);
-    let prod_pk_hex = hex_encode(prod_sk.verifying_key().as_bytes());
-    let wit_pk_hex = hex_encode(wit_sk.verifying_key().as_bytes());
-    let runner_host = current_runtime_hostname();
-
-    let mut inputs = gate_fa_01_m0_pinned_inputs();
-    let mut argv = gate_fa_01_m0_argv();
-    let expected_outputs = rerun_gate_fa_01_m0_v1(&inputs, &argv).expect("canonical rerun");
-
-    let base_steps: Vec<String> = vec![
-        "kat16-01-111-rows-accepted".into(),
-        "kat16-02-112-and-128-rows-cap-refused".into(),
-        "kat16-09-wrong-branch-trunk-negative".into(),
-        "kat19-local-positive-and-controls-1-to-6".into(),
-    ];
-    let roster = VerifierStepRoster {
-        schema: "fquarry.step_roster.v1".into(),
-        roster_id: GATE_FA_01_ROSTER_ID.into(),
-        steps: base_steps
-            .iter()
-            .map(|s| VerifierDeclaredStep {
-                step: s.clone(),
-                world: Some(WorldRef::Replay),
-                required_detail_fields: vec!["cut".into()],
-            })
+/// `rows` rows: debits of 1.00 USD and one credit for their sum.
+fn feed(rows: u16) -> Detail {
+    let debits = rows.saturating_sub(1);
+    let credit = (rows > 0).then(|| row(rows, "2000", Side::Credit, i128::from(debits) * 100));
+    Detail {
+        feed: "a".into(),
+        batch_key: "b".into(),
+        effective_day: DAY,
+        rows: (1..=debits)
+            .map(|number| row(number, "6000", Side::Debit, 100))
+            .chain(credit)
             .collect(),
-    };
-    let roster_digest = compute_roster_digest(&roster, VERIFY_BUDGET).expect("roster digest");
-    let expected_steps: Vec<ExpectedStep> = base_steps
-        .iter()
-        .map(|s| ExpectedStep {
-            step: s.clone(),
-            expected_cut: GATE_FA_01_M0_CUT.into(),
-            expected_world: Some(WorldRef::Replay),
-            expected_exit_code: Some(ExitCode::Ok),
-        })
-        .collect();
-
-    let toolchain = ToolchainDigest {
-        channel: "stable".into(),
-        digest: blake3_wire_digest(b"rust-toolchain:stable:m0"),
-    };
-    let manifest = CleanBuildManifest {
-        source_tree: blake3_wire_digest(b"bd016-clean-tree"),
-        generated_sources: Vec::new(),
-        allowlisted_env: vec![("CARGO_TERM_COLOR".into(), "never".into())],
-        build_scripts_and_proc_macros: Vec::new(),
-        toolchain: toolchain.clone(),
-        lock_checksums: blake3_wire_digest(b"Cargo.lock:m0"),
-        feature_union: blake3_wire_digest(b"features:default"),
-        runner: RunnerReceipt {
-            kind: RunnerKind::RchWorker,
-            host: runner_host.clone(),
-            toolchain: toolchain.clone(),
-            clean_input_manifest: None,
-        },
-    };
-    let manifest_digest = manifest.digest().expect("manifest digest");
-    let runner_receipt = RunnerReceipt {
-        kind: RunnerKind::RchWorker,
-        host: runner_host.clone(),
-        toolchain: toolchain.clone(),
-        clean_input_manifest: Some(manifest_digest),
-    };
-    let runner_id_digest = runner_receipt.identity_digest().expect("runner id");
-
-    let mut stage = StageRegistration {
-        registered_stage: blake3_wire_digest(b"placeholder"),
-        gate: GateId::new(GATE_FA_01_ID).unwrap(),
-        scope: "bd-016-gate-fa-01-m0".into(),
-        determinism_class: DeterminismClass::BitwisePortable,
-        operating_characteristic: OperatingCharacteristic::Deterministic {
-            expected_roster: roster_digest.clone(),
-            mutated_controls: blake3_wire_digest(b"gate-fa-01-mutated-controls-v1"),
-        },
-        expected_roster: roster,
-        expected_steps,
-        terminal_position: ExactU128(base_steps.len() as u128),
-        comparison_rule: ComparisonRule::ExactDigest,
-        runner_digest: runner_id_digest,
-        allowed_runner_kinds: vec![RunnerKind::RchWorker],
-        allowed_runner_hosts: vec![runner_host],
-        allowed_args: vec![
-            TypedArgRule {
-                flag: "--mode".into(),
-                allowed_values: vec!["gate-fa-01-m0-v1".into()],
-            },
-            TypedArgRule {
-                flag: "--cut".into(),
-                allowed_values: vec![GATE_FA_01_M0_CUT.into()],
-            },
-        ],
-        allowed_oracles: vec![OracleRef("gate-fa-01-pin-455fd0fd-v1".into())],
-        allowed_observations: Vec::new(),
-        registered_entrypoint: RegisteredEntryPoint::BuiltinGateFa01M0V1,
-        expected_outputs: expected_outputs.clone(),
-        require_custody: true,
-        require_recomputation: true,
-        require_implementation: true,
-        require_empirical_measurement: false,
-        max_support_level: EvidenceSupportLevel::ExternalDeterministicControl,
-    };
-    stage.registered_stage = stage.compute_stage_digest().expect("stage digest");
-    let stage_digest = stage.registered_stage.clone();
-
-    let trust_root = TrustRoot {
-        schema: TRUST_ROOT_SCHEMA_V1.into(),
-        trust_root_id: "bd-016-unit-trust-root".into(),
-        verifier_principal: PrincipalId::new("fquarry-verifier-fa").unwrap(),
-        external_provenance: None,
-        trusted_principals: vec![TrustedPrincipalKey {
-            principal: PrincipalId::new("fquarry-producer-fa").unwrap(),
-            key_id: "prod-fa-1".into(),
-            algorithm: "ed25519".into(),
-            public_key_hex: prod_pk_hex,
-        }],
-        trusted_witness_keys: vec![TrustedPrincipalKey {
-            principal: PrincipalId::new("fquarry-witness-fa").unwrap(),
-            key_id: "wit-fa-1".into(),
-            algorithm: "ed25519".into(),
-            public_key_hex: wit_pk_hex,
-        }],
-        stages: vec![stage],
-    };
-
-    let mut step_names = base_steps.clone();
-    let mut bundle_outputs = expected_outputs;
-    match mutation {
-        BundleMutation::None => {}
-        BundleMutation::OmitStep => {
-            step_names.pop();
-        }
-        BundleMutation::ReorderSteps => {
-            step_names.swap(1, 2);
-        }
-        BundleMutation::DuplicateStep => {
-            let last = step_names.last().unwrap().clone();
-            step_names.push(last);
-        }
-        BundleMutation::AlterExpectedOutput => {
-            bundle_outputs[0].digest = blake3_wire_digest(b"tampered-fa-output");
-        }
-        BundleMutation::PoisonExtraInput => {
-            inputs.push(PinnedInput {
-                name: "poisoned_extra_input".into(),
-                digest: blake3_wire_digest(b"poison"),
-                provenance: FixtureProvenance::SealedGenerated,
-            });
-        }
-        BundleMutation::WrongCutArg => {
-            argv[3] = "cut.m0.wrong.v1".into();
-        }
     }
-
-    let run_id = "bd-016-unit-verify-run".to_string();
-    let mut prev = compute_genesis_prev(&run_id, &roster_digest, VERIFY_BUDGET).expect("genesis");
-    let mut steps = Vec::with_capacity(step_names.len());
-    for (seq, name) in step_names.iter().enumerate() {
-        let mut detail = BTreeMap::new();
-        detail.insert("cut".into(), Value::String(GATE_FA_01_M0_CUT.into()));
-        let rec = VerifierStepRecord {
-            run_id: run_id.clone(),
-            step: name.clone(),
-            world: WorldRef::Replay,
-            command: format!("gate_fa_01_case step {name}"),
-            argv_digest: blake3_wire_digest(name.as_bytes()),
-            exit_code: ExitCode::Ok,
-            refusal_code: None,
-            duration_ms: ExactU128(1),
-            output_digests: BTreeMap::new(),
-            detail,
-            seq: ExactU128(seq as u128),
-            prev: prev.clone(),
-        };
-        prev = blake3_wire_digest(&to_jcs_bytes(&rec, VERIFY_BUDGET).expect("rec jcs"));
-        steps.push(rec);
-    }
-
-    let step_log_head = compute_step_log_head(&steps, VERIFY_BUDGET).expect("step head");
-    let inputs_vec_digest =
-        blake3_wire_digest(&to_jcs_bytes(&inputs, VERIFY_BUDGET).expect("inputs jcs"));
-
-    let mut witness = CoverageWitness {
-        schema: COVERAGE_WITNESS_SCHEMA_V2.into(),
-        expected_roster_digest: roster_digest,
-        window_start: PosixNanos(1_700_000_000_000_000_000),
-        window_end: PosixNanos(1_700_000_060_000_000_000),
-        observed_at: PosixNanos(1_700_000_030_000_000_000),
-        terminal_position: ExactU128(base_steps.len() as u128),
-        information_target: ExactU128(base_steps.len() as u128),
-        information_observed: ExactU128(base_steps.len() as u128),
-        witness_principal: PrincipalId::new("fquarry-witness-fa").unwrap(),
-        pending_needs: Vec::new(),
-        run_id,
-        step_log_head,
-        bundle_content_digest: blake3_wire_digest(b"placeholder"),
-        signature: BundleSignature {
-            algorithm: "ed25519".into(),
-            key_id: "wit-fa-1".into(),
-            signature_hex: "0".repeat(128),
-        },
-    };
-
-    let mut bundle = VerifyBundle {
-        schema: "fquarry.verify_bundle.v1".into(),
-        bundle_id: blake3_wire_digest(b"placeholder"),
-        gate: GateId::new(GATE_FA_01_ID).unwrap(),
-        registered_stage: stage_digest,
-        coverage_witness: blake3_wire_digest(b"placeholder"),
-        witness_payload: witness.clone(),
-        pins: PinSet {
-            toolchain,
-            components: vec![PinnedComponent {
-                name: "fquarry-verify".into(),
-                commit: FA_PIN_COMMIT.into(),
-                binary_digest: Some(deterministic_test_bin_digest()),
-            }],
-            unpinned: false,
-        },
-        inputs,
-        steps,
-        outputs: bundle_outputs,
-        producer: PrincipalId::new("fquarry-producer-fa").unwrap(),
-        independence: vec![
-            IndependenceClaim::Custody {
-                principal: PrincipalId::new("fquarry-producer-fa").unwrap(),
-                storage: StorageRef("file:///spool/bd-016.json".into()),
-            },
-            IndependenceClaim::Recomputation {
-                pinned_inputs: inputs_vec_digest,
-            },
-            IndependenceClaim::Implementation {
-                oracle: OracleRef("gate-fa-01-pin-455fd0fd-v1".into()),
-                derivation: blake3_wire_digest(b"gate-fa-01-derivation"),
-            },
-        ],
-        runner: runner_receipt,
-        clean_build_manifest: Some(manifest),
-        declared_support: EvidenceSupportLevel::LocalDeterministicControl,
-        argv,
-        signature: BundleSignature {
-            algorithm: "ed25519".into(),
-            key_id: "prod-fa-1".into(),
-            signature_hex: "0".repeat(128),
-        },
-    };
-
-    witness.bundle_content_digest = bundle.compute_content_digest().expect("content digest");
-    let wit_preimage = witness.signing_preimage().expect("wit preimage");
-    witness.signature.signature_hex = hex_encode(&wit_sk.sign(&wit_preimage).to_bytes());
-    bundle.coverage_witness = witness.digest().expect("wit digest");
-    bundle.witness_payload = witness;
-    bundle.bundle_id = bundle.compute_bundle_id().expect("bundle id");
-    let bundle_preimage = bundle.signing_preimage().expect("bundle preimage");
-    bundle.signature.signature_hex = hex_encode(&prod_sk.sign(&bundle_preimage).to_bytes());
-
-    let ctx = VerifyContext::default();
-    (trust_root, bundle, ctx)
 }
 
-/// Planted negatives for Defect #3 & #4: exercise `BuiltinGateFa01M0V1` end-to-end through
-/// `verify_bundle` on a signed positive bundle (`Pass` with real rerun receipt) plus 6 mutated
-/// bundles (omitted, reordered, duplicated, altered-expected, poisoned extra input, wrong cut).
-#[test]
-fn verify_bundle_gate_fa_01_positive_and_six_mutated_negatives() {
-    let (trust, pos_bundle, ctx) = build_signed_fa_bundle(BundleMutation::None);
-    let report = verify_bundle(&trust, &pos_bundle, &ctx);
-    match report.verdict() {
-        GateVerdict::Pass(proof) => {
-            assert!(!proof.independent_rerun().as_str().is_empty());
-            assert!(
-                !proof
-                    .independent_rerun()
-                    .as_str()
-                    .starts_with("self-verified-")
-            );
-        }
-        other => panic!("expected GateVerdict::Pass on valid GATE-FA-01 bundle, got {other:?}"),
+fn child(key: &str, cents: i128) -> Detail {
+    Detail {
+        feed: "q".into(),
+        batch_key: key.into(),
+        effective_day: DAY,
+        rows: vec![
+            row(1, "6000", Side::Debit, cents),
+            row(2, "2000", Side::Credit, cents),
+        ],
     }
+}
 
-    for mutation in [
-        BundleMutation::OmitStep,
-        BundleMutation::ReorderSteps,
-        BundleMutation::DuplicateStep,
-        BundleMutation::AlterExpectedOutput,
-        BundleMutation::PoisonExtraInput,
-        BundleMutation::WrongCutArg,
+fn local<T: std::fmt::Debug>(result: Result<T, Refusal>) -> Local {
+    result.expect_err("a refusal").local
+}
+
+/// The expected bytes and ids come from a second encoder in Python, whose documents `fa` accepted under the same ids.
+#[test]
+fn a_detail_has_the_bytes_and_the_object_id_of_fa() {
+    let small = child("C1", 125_000);
+    let expected = [
+        "66613a65787465726e616c2d7375626c65646765722d64657461696c3a7631", // the format's name
+        "11111111111111111111111111111111",                               // the book
+        "0100000071",                                                     // the feed "q"
+        "020000004331",                                                   // the batch key "C1"
+        "2f500000",                                                       // the effective day
+        "02000000",                                                       // two rows
+        "0000000000000000000000000000000000000000000000000000000000000001",
+        "0d4b11d46328e3dc359251e7cb5908d9", // account 6000
+        "0000000000",                       // debit, unit 0
+        "48e80100000000000000000000000000", // 125,000 cents
+        "00000000",                         // no dimension
+        "0000000000000000000000000000000000000000000000000000000000000002",
+        "c9a834acb691a32bdeb7d8bc32db6f68", // account 2000
+        "0100000000",                       // credit, unit 0
+        "48e80100000000000000000000000000",
+        "00000000",
+    ];
+    assert_eq!(small.encoded_len(), 212);
+    assert_eq!(encode_hex(&small.encode(&BOOK)), expected.concat());
+    assert_eq!(
+        small.document(&BOOK),
+        digest("96d4d6a2cf2fbe3e8fbb2c4a50669e8beae9b06d74a9f83aeea65aabba3b54d0")
+    );
+    // Two blocks of the commitment's tree.
+    assert_eq!(
+        feed(111).document(&BOOK),
+        digest("8148a40441e0c8ba6a86a3bec448480b54ac690d99201542aca55272d151a64b")
+    );
+    assert_ne!(small.document(&BOOK), small.document(&[0x12; 16]));
+}
+
+#[test]
+fn a_minimal_detail_has_65_and_73_bytes_a_row_so_111_rows_fit() {
+    for (rows, bytes) in [(111, 8_168), (112, 8_241), (128, 9_409)] {
+        assert_eq!(feed(rows).encoded_len(), bytes);
+    }
+    assert_eq!((MAX_DETAIL_BYTES - 65) / 73, 111);
+    assert_eq!(feed(111).preflight(), Ok(8_168));
+    assert_eq!(
+        feed(111).gross(),
+        Some(Gross {
+            debits: ExactI128(11_000),
+            credits: ExactI128(11_000)
+        })
+    );
+}
+
+#[test]
+fn the_preflight_refuses_each_limit_and_law_before_any_call() {
+    assert_eq!(local(feed(112).preflight()), Local::LawOrCap);
+    assert_eq!(local(feed(128).preflight()), Local::LawOrCap);
+    assert_eq!(local(feed(129).preflight()), Local::CallerInput);
+    assert_eq!(local(feed(0).preflight()), Local::CallerInput);
+
+    // One credit against debits on `accounts` accounts.
+    let legs = |accounts: u16| Detail {
+        rows: (1..=accounts)
+            .map(|number| row(number, &format!("6{number:03}"), Side::Debit, 100))
+            .chain([row(
+                accounts + 1,
+                "2000",
+                Side::Credit,
+                i128::from(accounts) * 100,
+            )])
+            .collect(),
+        ..feed(1)
+    };
+    assert!(legs(31).preflight().is_ok());
+    let refused = legs(32).preflight().expect_err("33 legs");
+    assert_eq!(refused.local, Local::LawOrCap);
+    assert!(refused.why.contains("33 summary legs"), "{}", refused.why);
+    assert_eq!((MAX_ROWS, MAX_LEGS), (128, 32));
+
+    let changed = |change: fn(&mut Vec<DetailRow>)| {
+        let mut detail = feed(3);
+        change(&mut detail.rows);
+        local(detail.preflight())
+    };
+    assert_eq!(changed(|rows| rows[0].cents = 99), Local::LawOrCap);
+    assert_eq!(changed(|rows| rows[0].cents = 0), Local::LawOrCap);
+    assert_eq!(changed(|rows| rows.swap(0, 1)), Local::LawOrCap);
+    assert_eq!(
+        changed(|rows| rows[0].source_digest = [0; 32]),
+        Local::LawOrCap
+    );
+    assert_eq!(
+        changed(|rows| {
+            rows[0].cents = i128::MAX;
+            rows[1].cents = i128::MAX;
+        }),
+        Local::LawOrCap
+    );
+}
+
+#[test]
+fn the_json_of_a_detail_has_only_the_fields_that_fa_reads() {
+    assert_eq!(
+        child("C3", 7_505).to_json("2026-03-15"),
+        json!({
+            "feed": "q",
+            "batch_key": "C3",
+            "effective_date": "2026-03-15",
+            "rows": [
+                {"source_digest": format!("{:064x}", 1), "account": "6000", "side": "debit", "amount": "75.05 USD"},
+                {"source_digest": format!("{:064x}", 2), "account": "2000", "side": "credit", "amount": "75.05 USD"},
+            ],
+        })
+    );
+}
+
+fn answer(exit: i32, code: Option<&str>, changed: Value) -> Answer {
+    Answer {
+        exit,
+        event: json!({"event": "error", "data": {"refusal_id": code, "detail": {"changed": changed}}}),
+    }
+}
+
+/// §39.6: each upstream answer before and after a possible send.
+#[test]
+fn each_upstream_answer_has_its_local_refusal_and_a_possible_send_leaves_it_unknown() {
+    let grant = json!(["capability"]);
+    let cases = [
+        (2, None, Value::Null, Local::CallerInput, "501", 2),
+        (
+            3,
+            Some("FA-REF-192"),
+            Value::Null,
+            Local::LawOrCap,
+            "502",
+            3,
+        ),
+        (4, None, Value::Null, Local::Unavailable, "503", 4),
+        (5, None, Value::Null, Local::Foundation, "504", 5),
+        (
+            6,
+            Some("FA-REF-034"),
+            Value::Null,
+            Local::Conflict,
+            "505",
+            6,
+        ),
+        (
+            6,
+            Some("FA-REF-034"),
+            grant.clone(),
+            Local::Blocked,
+            "506",
+            7,
+        ),
+        (7, Some("FA-REF-111"), Value::Null, Local::Blocked, "506", 7),
+        (8, None, Value::Null, Local::CheckFailed, "507", 8),
+        (9, None, Value::Null, Local::OutcomeUnknown, "508", 9),
+    ];
+    for (exit, code, changed, expected, number, local_exit) in cases {
+        let answer = answer(exit, code, changed);
+        let refusal = answer.refusal(false).expect("a refusal");
+        assert_eq!(refusal.local, expected, "{answer:?}");
+        assert_eq!(expected.code(), format!("FQUARRY-REF-{number}"));
+        assert_eq!(expected.exit(), local_exit);
+        // The upstream code stays in the text next to the local one.
+        assert!(refusal.why.contains(code.unwrap_or("without a code")));
+        let after = answer.refusal(true).expect("a refusal");
+        assert_eq!(after.local, Local::OutcomeUnknown);
+    }
+    let done = answer(0, None, Value::Null);
+    assert_eq!((done.refusal(false), done.refusal(true)), (None, None));
+}
+
+#[test]
+fn an_unexpected_exit_and_code_pair_fails_the_check() {
+    let capability_and_more = json!(["capability", "period"]);
+    for (exit, code) in [
+        (1, None),
+        (2, Some("FA-REF-192")),
+        (3, None),
+        (3, Some("FA-REF-034")),
+        (3, Some("FA-REF-193")),
+        (6, None),
+        (6, Some("FA-REF-111")),
+        (7, None),
+        (7, Some("FA-REF-034")),
+        (101, None),
     ] {
-        let (tr, bad_bundle, vctx) = build_signed_fa_bundle(mutation);
-        let rep = verify_bundle(&tr, &bad_bundle, &vctx);
-        assert!(
-            matches!(rep.verdict(), GateVerdict::Fail { .. }),
-            "mutated GATE-FA-01 bundle MUST fail closed, got {:?}",
-            rep.verdict()
+        let refusal = answer(exit, code, Value::Null).refusal(false);
+        let found = refusal.expect("a refusal").local;
+        assert_eq!(found, Local::CheckFailed, "{exit} {code:?}");
+    }
+    let more = answer(6, Some("FA-REF-034"), capability_and_more);
+    assert_eq!(
+        more.refusal(false).expect("a refusal").local,
+        Local::Conflict
+    );
+}
+
+fn intent() -> FaIntentEnvelope {
+    let zeros = digest(&"0".repeat(64));
+    FaIntentEnvelope {
+        schema: "fquarry.fa_intent.v1".into(),
+        key: PostSlotKey {
+            book: "11".repeat(16),
+            branch: "trunk".into(),
+            owner: "synthetic-operator".into(),
+            site: "synthetic-quarry".into(),
+            family: "reviewed-feed".into(),
+            period: "FY2026-P03".into(),
+            generation: ExactU128(1),
+            part: "b".into(),
+        },
+        world: WorldRef::Sim,
+        cutoff: "2026-03-31".into(),
+        policy: zeros.clone(),
+        source_root: zeros.clone(),
+        effects: "D:1".into(),
+        gross_fold: zeros,
+        intent_body: "D:1".into(),
+    }
+}
+
+/// The mirror's bytes are the plan's fields and nothing else: a key has no time, retry count or grant to change.
+#[test]
+fn the_intent_mirror_has_exactly_the_plan_s_fields() {
+    let zeros = "0".repeat(64);
+    let expected = format!(
+        "{{\"cutoff\":\"2026-03-31\",\"effects\":\"D:1\",\"gross_fold\":\"{zeros}\",\"intent_body\":\"D:1\",\
+         \"key\":{{\"book\":\"11111111111111111111111111111111\",\"branch\":\"trunk\",\"family\":\"reviewed-feed\",\
+         \"generation\":\"1\",\"owner\":\"synthetic-operator\",\"part\":\"b\",\"period\":\"FY2026-P03\",\
+         \"site\":\"synthetic-quarry\"}},\"policy\":\"{zeros}\",\"schema\":\"fquarry.fa_intent.v1\",\
+         \"source_root\":\"{zeros}\",\"world\":\"Sim\"}}"
+    );
+    let bytes = to_jcs_bytes(&intent(), VERIFY_BUDGET).expect("JCS");
+    assert_eq!(String::from_utf8(bytes).expect("UTF-8"), expected);
+
+    let mut with_attempt = json!(intent());
+    with_attempt["key"]["attempt"] = json!("2");
+    assert!(serde_json::from_value::<FaIntentEnvelope>(with_attempt).is_err());
+}
+
+#[test]
+fn a_restart_reads_the_slot_that_was_sent_and_refuses_another_plan_or_grant() {
+    let plan = blake3_wire_digest(b"plan");
+    let grants = ["read", "post"];
+    let mut outbox = Outbox::default();
+    let slot = outbox.open(intent(), plan.clone(), &grants).expect("open");
+    assert_eq!(slot.state, SlotState::Planned);
+    slot.state = SlotState::Sent;
+
+    let stored = serde_json::to_string(&outbox).expect("JSON");
+    let mut later: Outbox = serde_json::from_str(&stored).expect("the same outbox");
+    let slot = later.open(intent(), plan.clone(), &grants).expect("again");
+    assert_eq!((&slot.state, &slot.plan), (&SlotState::Sent, &plan));
+    assert_eq!(slot.grants, grants);
+
+    let other_plan = blake3_wire_digest(b"another plan");
+    let rotated = ["read", "post", "produce"];
+    let mut other_intent = intent();
+    other_intent.cutoff = "2026-04-30".into();
+    let refused = |later: &mut Outbox| {
+        [
+            local(later.open(intent(), other_plan.clone(), &grants)),
+            local(later.open(intent(), plan.clone(), &rotated)),
+            local(later.open(other_intent.clone(), plan.clone(), &grants)),
+        ]
+    };
+    assert_eq!(refused(&mut later), [Local::OutcomeUnknown; 3]);
+    assert_eq!(later, outbox, "a refusal changes no slot");
+
+    let receipt = receipt(&register()).expect("a read").expect("a receipt");
+    later
+        .open(intent(), plan.clone(), &grants)
+        .expect("again")
+        .state = SlotState::Committed(receipt.into());
+    assert_eq!(refused(&mut later), [Local::Conflict; 3]);
+
+    // Another part of the same close is another slot.
+    let mut next = intent();
+    next.key.part = "c".into();
+    let slot = later.open(next, plan.clone(), &grants).expect("a new slot");
+    assert_eq!(slot.state, SlotState::Planned);
+}
+
+/// A `reconcile-feed` answer with one posted batch.
+fn register() -> Value {
+    let (entry, digest) = ("ab".repeat(16), "cd".repeat(32));
+    json!({
+        "v": 1,
+        "book": "11".repeat(16),
+        "coordinate": {"branch": "trunk"},
+        "event": "external_feed_reconciled",
+        "data": {
+            "known_at": 9,
+            "batches": [{
+                "batch_key": "b", "document_oid": "ef".repeat(32), "entry": entry, "entry_digest": digest,
+                "recorded_at": 8, "review": "R:1",
+            }],
+            "contributions": [{
+                "entry": entry, "entry_digest": digest, "recorded_at": 8, "reversed": false,
+            }],
+            "unattributed": [],
+        },
+    })
+}
+
+fn receipt(register: &Value) -> Result<Option<VerifiedFaReceipt>, Refusal> {
+    let binary = blake3_wire_digest(b"fa");
+    let document = digest(&"ef".repeat(32));
+    VerifiedFaReceipt::read(register, FA_COMMIT, &binary, "b", &document)
+}
+
+#[test]
+fn a_receipt_needs_one_batch_with_one_unreversed_posting() {
+    let found = receipt(&register()).expect("a read").expect("a receipt");
+    assert_eq!(found.fa_commit, FA_COMMIT);
+    assert_eq!(
+        (found.sequence, found.known_at),
+        (ExactU128(8), ExactU128(9))
+    );
+    assert_eq!(
+        (found.branch.as_str(), found.review.as_str()),
+        ("trunk", "R:1")
+    );
+    assert_eq!(effect_count(&register()), Ok(1));
+
+    // A cut that does not show the batch is no receipt and no refusal.
+    let mut early = register();
+    early["data"]["batches"] = json!([]);
+    early["data"]["contributions"] = json!([]);
+    assert_eq!(receipt(&early), Ok(None));
+    assert_eq!(effect_count(&early), Ok(0));
+
+    let changes: [fn(&mut Value); 7] = [
+        |data| data["batches"][0]["document_oid"] = json!("00".repeat(32)),
+        |data| data["contributions"][0]["reversed"] = json!(true),
+        |data| data["contributions"][0]["entry_digest"] = json!("00".repeat(32)),
+        |data| data["contributions"][0]["recorded_at"] = json!(7),
+        |data| data["contributions"] = json!([]),
+        |data| data["batches"] = json!([data["batches"][0], data["batches"][0]]),
+        |data| data["batches"][0]["review"] = Value::Null,
+    ];
+    for change in changes {
+        let mut register = register();
+        change(&mut register["data"]);
+        assert_eq!(local(receipt(&register)), Local::CheckFailed, "{register}");
+    }
+    let short = VerifiedFaReceipt::read(
+        &register(),
+        &FA_COMMIT[..8],
+        &blake3_wire_digest(b"fa"),
+        "b",
+        &digest(&"ef".repeat(32)),
+    );
+    assert_eq!(local(short), Local::CheckFailed);
+}
+
+#[test]
+fn an_amount_is_whole_cents_of_a_dollar() {
+    assert_eq!(cents("1650.00 USD"), Some(ExactI128(165_000)));
+    assert_eq!(cents("0.05 USD"), Some(ExactI128(5)));
+    for bad in [
+        "1650.00",
+        "1650 USD",
+        "1.5 USD",
+        "1.500 USD",
+        "-1.00 USD",
+        "1,650.00 USD",
+        ".50 USD",
+        "1.00 EUR",
+        "+1.00 USD",
+    ] {
+        assert_eq!(cents(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn what_the_book_holds_needs_two_reads_at_one_cut() {
+    let balance = json!({"data": {
+        "known_at": 9,
+        "unit_totals": [{"debits": "110.00 USD", "credits": "110.00 USD", "unit": "USD"}],
+    }});
+    let delivered = Delivered::read(&register(), &balance).expect("a read");
+    assert_eq!(
+        delivered.children,
+        [("b".to_owned(), digest(&"ef".repeat(32)))].into()
+    );
+    assert_eq!(delivered.gross.debits, ExactI128(11_000));
+
+    let changes: [fn(&mut Value, &mut Value); 5] = [
+        |_, balance| balance["data"]["known_at"] = json!(8),
+        |register, balance| {
+            register["data"]["known_at"] = Value::Null;
+            balance["data"]["known_at"] = Value::Null;
+        },
+        |register, _| {
+            let batch = register["data"]["batches"][0].clone();
+            register["data"]["batches"] = json!([batch, batch]);
+        },
+        |_, balance| {
+            let total = balance["data"]["unit_totals"][0].clone();
+            balance["data"]["unit_totals"] = json!([total, total]);
+        },
+        |_, balance| balance["data"]["unit_totals"][0]["debits"] = json!("110 USD"),
+    ];
+    for change in changes {
+        let (mut register, mut balance) = (register(), balance.clone());
+        change(&mut register, &mut balance);
+        assert_eq!(
+            local(Delivered::read(&register, &balance)),
+            Local::CheckFailed
         );
     }
+}
+
+fn pin(commit: &str) -> SourcePin {
+    SourcePin {
+        locator: "https://github.com/Dicklesworthstone/franken_accounting".into(),
+        commit_or_version: commit.into(),
+        archive_bundle: None,
+        evidence_status: EvidenceStatus::CheckedAtPinnedSource {
+            pin: commit.into(),
+            archive: None,
+        },
+    }
+}
+
+type Children = BTreeMap<String, i64>;
+
+fn children(list: &[(&str, i64)]) -> Children {
+    list.iter()
+        .map(|&(key, cents)| (key.to_owned(), cents))
+        .collect()
+}
+
+fn documents(children: &Children) -> BTreeMap<String, WireDigest> {
+    children
+        .iter()
+        .map(|(key, &cents)| (key.clone(), child(key, cents.into()).document(&BOOK)))
+        .collect()
+}
+
+fn gross(children: &Children) -> Gross {
+    let total = ExactI128(children.values().map(|&cents| i128::from(cents)).sum());
+    Gross {
+        debits: total,
+        credits: total,
+    }
+}
+
+fn close(expected: &Children) -> CloseCell {
+    CloseCell {
+        coordinate: "trunk/FY2026-P03".into(),
+        source_cut: "2026-03-31".into(),
+        expected_effects: documents(expected),
+        fold: gross(expected),
+        disposition: CloseDisposition::OpenPendingReceipts,
+    }
+}
+
+/// The book holds `held`, the close expects `expected`, and the source system has the batches `source`.
+fn judge(expected: &Children, held: &Children, source: &[&str]) -> Population {
+    let delivered = Delivered {
+        children: documents(held),
+        gross: gross(held),
+    };
+    let source = source.iter().map(|&key| key.to_owned()).collect();
+    evaluate_population(pin(FA_COMMIT), &close(expected), &delivered, &source, None)
+        .expect("an evaluation")
+}
+
+const C1: (&str, i64) = ("C1", 125_000);
+const C2: (&str, i64) = ("C2", 40_000);
+const C3: (&str, i64) = ("C3", 7_500);
+const KEYS: [&str; 3] = ["C1", "C2", "C3"];
+
+fn passes(verdict: &GateVerdict) -> bool {
+    matches!(verdict, GateVerdict::PassSelfVerified { .. })
+}
+
+/// KAT-AGG-19, controls 1 to 3: the keys that differ are named, also where both totals agree.
+#[test]
+fn kat_agg_19_compares_keys_and_documents_and_not_only_totals() {
+    let expected = children(&[C1, C2, C3]);
+    let same = judge(&expected, &expected, &KEYS);
+    assert!(passes(&same.eval.manifest_equality) && same.refusal().is_none());
+    assert_eq!(same.eval.gross_debits, ExactI128(172_500));
+    assert_eq!(same.eval.gross_credits, ExactI128(172_500));
+
+    let none: [&str; 0] = [];
+    for (held, total, missing, unexpected) in [
+        (vec![C1, C2], 165_000, vec!["C3"], none.to_vec()),
+        (vec![C1, C2, C3, ("C4", 6_000)], 178_500, vec![], vec!["C4"]),
+        (vec![C1, C2, ("C4", 7_500)], 172_500, vec!["C3"], vec!["C4"]),
+    ] {
+        let found = judge(&expected, &children(&held), &KEYS);
+        assert_eq!(
+            found.refusal().expect("a refusal").local,
+            Local::CheckFailed
+        );
+        assert_eq!(found.eval.gross_debits, ExactI128(total));
+        assert_eq!(found.eval.gross_credits, ExactI128(total));
+        assert_eq!(
+            (found.missing, found.unexpected),
+            (
+                missing.iter().map(|&key| key.to_owned()).collect(),
+                unexpected.iter().map(|&key| key.to_owned()).collect(),
+            )
+        );
+        assert!(passes(&found.eval.source_coverage), "a verdict of its own");
+        // FA's native manifest is never credited at this pin.
+        assert_eq!(
+            found.eval.native_manifest_evidence,
+            FaCapabilityEvidence::SourceObserved
+        );
+    }
+}
+
+/// Control 4, and that a declaration does not hide a batch.
+#[test]
+fn an_empty_roster_needs_a_zero_population_declaration() {
+    let nothing = close(&Children::new());
+    let source = BTreeSet::new();
+    let judge = |held: &Delivered, declaration| {
+        evaluate_population(pin(FA_COMMIT), &nothing, held, &source, declaration)
+    };
+    let empty = Delivered::default();
+    assert_eq!(local(judge(&empty, None)), Local::CheckFailed);
+    let declared = judge(&empty, Some("no shipments")).expect("an evaluation");
+    assert!(declared.refusal().is_none());
+    assert_eq!(
+        declared.eval.zero_population_declaration.as_deref(),
+        Some("no shipments")
+    );
+    let held = children(&[C1]);
+    let held = Delivered {
+        children: documents(&held),
+        gross: gross(&held),
+    };
+    let found = judge(&held, Some("no shipments")).expect("an evaluation");
+    assert_eq!(found.unexpected, ["C1"]);
+    assert!(found.refusal().is_some());
+}
+
+/// The same documents with one gross column off: a net would hide it.
+#[test]
+fn both_gross_columns_have_to_agree() {
+    let expected = children(&[C1, C2, C3]);
+    for (debits, credits) in [(172_501, 172_501), (172_500, 172_499)] {
+        let delivered = Delivered {
+            children: documents(&expected),
+            gross: Gross {
+                debits: ExactI128(debits),
+                credits: ExactI128(credits),
+            },
+        };
+        let source = BTreeSet::new();
+        let found =
+            evaluate_population(pin(FA_COMMIT), &close(&expected), &delivered, &source, None);
+        assert!(found.expect("an evaluation").refusal().is_some());
+    }
+}
+
+#[test]
+fn a_short_or_symbolic_commit_is_refused() {
+    let expected = children(&[C1]);
+    let delivered = Delivered {
+        children: documents(&expected),
+        gross: gross(&expected),
+    };
+    for commit in ["455fd0fd", "HEAD", ""] {
+        let source = BTreeSet::new();
+        let found = evaluate_population(pin(commit), &close(&expected), &delivered, &source, None);
+        assert_eq!(local(found), Local::CheckFailed, "{commit}");
+    }
+}
+
+/// The battery judges the bridge, so it takes no type from it.
+#[test]
+fn the_module_uses_none_of_the_production_types() {
+    let module = include_str!("../src/known_answers/fa_pin.rs");
+    let manifest = include_str!("../Cargo.toml");
+    for line in module.lines().filter(|line| line.starts_with("use ")) {
+        assert!(!line.contains("fa_intent"), "{line}");
+    }
+    let dependencies: Vec<&str> = manifest
+        .lines()
+        .skip_while(|line| *line != "[dependencies]")
+        .filter(|line| line.starts_with("fquarry"))
+        .collect();
+    assert_eq!(
+        dependencies,
+        ["fquarry-wire = { path = \"../fquarry-wire\" }"]
+    );
+}
+
+fn some_children() -> impl Strategy<Value = Children> {
+    proptest::collection::btree_map("C[1-9]", 1_i64..1_000_000, 1..7)
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
-
-    /// Property (a): for any r in 2..=200 balanced dimensionless rows (and 0..=1 degenerate),
-    /// canonical FA binary detail length is EXACTLY 65 + 73r bytes, and JSON preflight accepts
-    /// iff 2 <= r <= 111 (since r == 0 is empty and r == 1 is unbalanced).
+    /// (a) The size is linear in the rows, and the byte limit decides from 112 rows on.
     #[test]
-    fn prop_minimal_feed_encoding_and_preflight_threshold(r in 0usize..=200usize) {
-        let feed = build_minimal_balanced_feed(r);
-        let bin = encode_fa_detail_binary(&feed).unwrap();
-        prop_assert_eq!(bin.len(), 65 + 73 * r);
-        let json_bytes = encode_minimal_reviewed_feed_json(r);
-        let res = preflight_reviewed_feed_json(&json_bytes);
-        prop_assert_eq!(res.is_ok(), (2..=111).contains(&r));
+    fn a_feed_fits_iff_it_has_at_most_111_rows(rows in 0_u16..=200) {
+        let detail = feed(rows);
+        prop_assert_eq!(detail.encoded_len(), 65 + 73 * usize::from(rows));
+        prop_assert_eq!(detail.encode(&BOOK).len(), detail.encoded_len());
+        // No row has no gross, and one row cannot balance.
+        prop_assert_eq!(detail.preflight().is_ok(), (2..=111).contains(&rows));
     }
 
-    /// Property (b): for any balanced child set and any delivered set differing by at least one
-    /// key (missing, extra, or equal-gross swap), local roster check fails even when gross & net match!
+    /// (b) A missing, an extra or a swapped key fails, also with equal totals.
     #[test]
-    fn prop_key_mutation_missing_extra_or_equal_gross_swap_always_fails_roster_check(
-        amounts in prop::collection::vec(1i128..1_000_000i128, 2..10),
-        swap_idx in 0usize..10usize,
-        mutation_kind in 0u8..3u8,
+    fn a_differing_key_fails_with_equal_totals_too(
+        expected in some_children(),
+        at in any::<prop::sample::Index>(),
+        change in 0..3,
     ) {
-        let bin_dig = deterministic_test_bin_digest();
-        let exp: Vec<ChildBatchRecord> = amounts
-            .iter()
-            .enumerate()
-            .map(|(i, &amt)| {
-                ChildBatchRecord::balanced(format!("K{i}"), amt, format!("p:{i}:{amt}").as_bytes())
-            })
-            .collect();
-        let cell = CloseCell {
-            cell_id: "close.prop.b".into(),
-            expected_effects: Vec::new(),
-            committed_receipts: BTreeMap::new(),
-        };
-        let idx = swap_idx % exp.len();
-        let mut delivered = exp.clone();
-        match mutation_kind {
-            0 => {
-                // Missing key
-                delivered.remove(idx);
-            }
-            1 => {
-                // Extra unexpected key
-                delivered.push(ChildBatchRecord::balanced("EXTRA", 500, b"extra:500"));
-            }
-            _ => {
-                // Equal-gross key swap
-                delivered[idx] = ChildBatchRecord::balanced(
-                    format!("SWAPPED_{idx}"),
-                    amounts[idx],
-                    format!("swapped:{idx}:{}", amounts[idx]).as_bytes(),
-                );
-            }
+        let mut held = expected.clone();
+        let key = at.get(&expected.keys().collect::<Vec<_>>()).to_string();
+        let cents = expected[&key];
+        if change != 1 {
+            held.remove(&key);
         }
-        let eval =
-            evaluate_kat_agg_19_local_roster(&exp, &delivered, None, &cell, &bin_dig).unwrap();
-        if mutation_kind == 2 {
-            let exp_gross: i128 = amounts.iter().sum();
-            prop_assert_eq!(eval.gross_debits_cents, ExactI128(exp_gross));
+        if change != 0 {
+            held.insert("D1".into(), cents);
         }
-        prop_assert_eq!(eval.manifest_equality, LocalRosterVerdict::Fail);
+        let found = judge(&expected, &held, &[]);
+        prop_assert_eq!(found.refusal().map(|refusal| refusal.local), Some(Local::CheckFailed));
+        prop_assert_eq!(found.missing.contains(&key), change != 1);
+        prop_assert_eq!(found.unexpected == ["D1"], change != 0);
+        if change == 2 {
+            prop_assert_eq!(gross(&held), gross(&expected));
+        }
     }
 
-    /// Property (c): changing any 1 byte of any delivered child fails commitment check with REF-507 (exit 8).
+    /// (c) One changed byte of a delivered document is another document.
     #[test]
-    fn prop_one_byte_child_tamper_fails_ref_507(
-        payload in prop::collection::vec(any::<u8>(), 1..128),
-        flip_pos in 0usize..128usize,
-        xor_mask in 1u8..=255u8,
+    fn one_changed_byte_of_a_child_fails(
+        expected in some_children(),
+        at in any::<prop::sample::Index>(),
+        row in 0..2_usize,
+        byte in 0..32_usize,
+        flip in 1_u8..,
     ) {
-        let bin_dig = deterministic_test_bin_digest();
-        let cell = CloseCell {
-            cell_id: "close.prop.c".into(),
-            expected_effects: Vec::new(),
-            committed_receipts: BTreeMap::new(),
-        };
-        let orig = ChildBatchRecord::balanced("C1", 50_000, &payload);
-        let mut tampered = orig.clone();
-        let idx = flip_pos % tampered.payload_bytes.len();
-        tampered.payload_bytes[idx] ^= xor_mask;
-        let err =
-            evaluate_kat_agg_19_local_roster(&[orig], &[tampered], None, &cell, &bin_dig)
-                .unwrap_err();
-        prop_assert_eq!(err.local_code, FQUARRY_REF_507);
-        prop_assert_eq!(err.exit_code, 8);
+        let mut children = documents(&expected);
+        let key = at.get(&expected.keys().collect::<Vec<_>>()).to_string();
+        let mut altered = child(&key, expected[&key].into());
+        altered.rows[row].source_digest[byte] ^= flip;
+        let (before, after) = (child(&key, expected[&key].into()).encode(&BOOK), altered.encode(&BOOK));
+        prop_assert_eq!(before.iter().zip(&after).filter(|(a, b)| a != b).count(), 1);
+        children.insert(key.clone(), altered.document(&BOOK));
+        let delivered = Delivered { children, gross: gross(&expected) };
+        let found = evaluate_population(pin(FA_COMMIT), &close(&expected), &delivered, &BTreeSet::new(), None)
+            .expect("an evaluation");
+        prop_assert_eq!(found.refusal().map(|refusal| refusal.local), Some(Local::CheckFailed));
+        prop_assert_eq!(found.changed, [key]);
     }
 
-    /// Property (d): manifest_equality and computed CloseCell source_coverage stay independent.
+    /// (d) Each verdict depends on its own question only.
     #[test]
-    fn prop_manifest_equality_and_source_coverage_stay_independent(
-        manifest_matches in any::<bool>(),
-        source_complete in any::<bool>(),
+    fn equality_and_coverage_are_two_verdicts(
+        expected in some_children(),
+        all_held in any::<bool>(),
+        all_covered in any::<bool>(),
     ) {
-        let bin_dig = deterministic_test_bin_digest();
-        let cell = build_kat_agg_19_close_cell(&bin_dig, !source_complete);
-        let exp = kat_agg_19_expected_children();
-        let del = if manifest_matches {
-            exp.clone()
-        } else {
-            exp[0..2].to_vec()
-        };
-        let eval =
-            evaluate_kat_agg_19_local_roster(&exp, &del, None, &cell, &bin_dig).unwrap();
-        prop_assert_eq!(
-            eval.manifest_equality,
-            if manifest_matches {
-                LocalRosterVerdict::Pass
-            } else {
-                LocalRosterVerdict::Fail
-            }
-        );
-        prop_assert_eq!(
-            eval.source_coverage,
-            if source_complete {
-                LocalRosterVerdict::Pass
-            } else {
-                LocalRosterVerdict::Fail
-            }
-        );
-        prop_assert_eq!(eval.native_half_verdict, LocalRosterVerdict::Ineligible);
+        let mut held = expected.clone();
+        if !all_held {
+            held.pop_last();
+        }
+        let mut source: Vec<&str> = expected.keys().map(String::as_str).collect();
+        if !all_covered {
+            source.push("D1");
+        }
+        let found = judge(&expected, &held, &source);
+        prop_assert_eq!(passes(&found.eval.manifest_equality), all_held);
+        prop_assert_eq!(passes(&found.eval.source_coverage), all_covered);
+        prop_assert_eq!(found.refusal().is_none(), all_held);
+        prop_assert_eq!(found.uncovered.is_empty(), all_covered);
     }
 }

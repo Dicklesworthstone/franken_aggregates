@@ -371,9 +371,9 @@ fn target_milestone_matches(row_ms: &str, target_ms: &str) -> bool {
 
 /// The stage registration behind a design's roster, if it has one, or why the roster does not hold.
 ///
-/// `expected_roster` names committed step-roster files, separated by commas, or one `stage.json`.
-/// `mutated_controls` names steps of those files, or repeats the digest that the registration in
-/// `stage.json` gives its controls. `tools/oc/plan_lint.py` applies the same rule.
+/// `expected_roster` names committed step-roster files, separated by commas. One of them may be a
+/// `stage.json`. `mutated_controls` then repeats the digest that its registration gives the controls,
+/// and otherwise names steps of those files. `tools/oc/plan_lint.py` applies the same rule.
 fn read_roster(
     repo_root: &Path,
     gate: &str,
@@ -726,7 +726,7 @@ pub fn lint_fact_anchors(markdown: &str, mor_ids: &BTreeSet<String>) -> Vec<Plan
         }
 
         let has_valid_e = !e_refs.is_empty();
-        let has_path_commit = has_path_line_commit_anchor(para);
+        let has_path_commit = path_line_commit_anchors(para).next().is_some();
         let has_cmd = has_command_anchor(para);
         let has_url = para.contains("https://") || para.contains("http://");
         let has_date = has_iso_or_named_date(para);
@@ -779,7 +779,7 @@ pub fn lint_fact_anchors(markdown: &str, mor_ids: &BTreeSet<String>) -> Vec<Plan
     failures
 }
 
-fn paragraph_has_fact_label(para: &str) -> bool {
+pub(crate) fn paragraph_has_fact_label(para: &str) -> bool {
     for prefix in [
         "FACT.",
         "FACT:",
@@ -800,7 +800,7 @@ fn paragraph_has_fact_label(para: &str) -> bool {
     false
 }
 
-fn extract_e_ids(para: &str) -> Vec<String> {
+pub(crate) fn extract_e_ids(para: &str) -> Vec<String> {
     let bytes = para.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -823,25 +823,21 @@ fn extract_e_ids(para: &str) -> Vec<String> {
     out
 }
 
-fn has_path_line_commit_anchor(para: &str) -> bool {
-    for tok in para.split(|c: char| {
+/// Each `path:line@commit` anchor of `para`, as `(path:line, commit)`.
+pub(crate) fn path_line_commit_anchors(para: &str) -> impl Iterator<Item = (&str, &str)> {
+    para.split(|c: char| {
         c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | '`' | '"' | '\'')
-    }) {
-        let tok = tok.trim_end_matches(['.', ':', ';']);
-        if let Some((left, commit)) = tok.split_once('@')
-            && commit.len() >= 7
-            && commit.len() <= 40
+    })
+    .filter_map(|tok| {
+        let (place, commit) = tok.trim_end_matches(['.', ':', ';']).split_once('@')?;
+        let (path, line) = place.rsplit_once(':')?;
+        let is_anchor = (7..=40).contains(&commit.len())
             && commit.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Some((path, line_s)) = left.rsplit_once(':')
-            && !path.is_empty()
             && path.contains('.')
-            && !line_s.is_empty()
-            && line_s.bytes().all(|b| b.is_ascii_digit())
-        {
-            return true;
-        }
-    }
-    false
+            && !line.is_empty()
+            && line.bytes().all(|b| b.is_ascii_digit());
+        is_anchor.then_some((place, commit))
+    })
 }
 
 fn has_command_anchor(para: &str) -> bool {

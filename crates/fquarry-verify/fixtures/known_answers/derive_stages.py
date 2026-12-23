@@ -15,14 +15,19 @@ or by a pinned oracle (see each gate's README), so a wrong product answer cannot
                                                      the recorded one with the recorded output
 """
 
+import hashlib
 import json
 import math
+import re
+import struct
 import subprocess
 import sys
 import tempfile
 import tomllib
+import zlib
 from decimal import Decimal, getcontext
 from fractions import Fraction
+from functools import partial
 from itertools import combinations, count, product
 from pathlib import Path
 from statistics import NormalDist
@@ -31,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 sys.dont_write_bytecode = True
 sys.path.append(str(REPO / "tests/e2e/lib"))
-from b3sum import blake3_hex as blake3  # noqa: E402
+from b3sum import blake3_hex as blake3, derive_key_hex  # noqa: E402
 getcontext().prec = 60
 
 
@@ -3749,10 +3754,1830 @@ def scope_01(_load, _digest):
     }
 
 
-GATES = {"gate-acct-01": acct_01, "gate-blast-01": blast_01, "gate-cap-01": cap_01, "gate-dep-01": dep_01,
-         "gate-disp-01": disp_01, "gate-geo-04": geo_04, "gate-haul-01": haul_01, "gate-logi-01": logi_01,
-         "gate-logi-02": logi_02, "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-scope-01": scope_01,
-         "gate-tally-01": tally_01, "gate-twin-01": twin_01, "gate-wall-01": wall_01, "int-num-001": num_001}
+# What BATTERY_PINS and BATTERY_ROWS add to a log's inputs.
+PINNED_BUILDS = ["fa-build", "frankensim-build"]
+TXDOT_TABLES = [f"{table}.{kind}" for table in ("crsqc", "brsqc", "brsqc_lightweight")
+                for kind in ("adoption.json", "rows")]
+
+
+def external_step(cut, name, found, refusal=None, exit_code=0):
+    """A case of a program on `xtask::external_case`. A refusal ends with the exit that the registry gives its code."""
+    exit_code = refusal_exits()[refusal] if refusal else exit_code
+    return Step(name, {"case": name, "cut": cut, "exit_code": exit_code, "found": found, "holds": True,
+                       "refusal_code": refusal}, exit_code, refusal)
+
+
+def verify_03(_load, _digest):
+    """What ADR-VERIFY-03, §35.6 and §39.6 say of each case: the registered build of a pin counts and answers, any other
+    program is ineligible, and a pin, build, worker or receipt that is not there is refused with its own code. No second
+    program implements these rules, so this stage has no oracle."""
+    cut = "cut.m0.gate_verify_03.v1"
+    step = partial(external_step, cut)
+    pin, absent, aborted, receipt = (f"FQUARRY-REF-{code}" for code in (530, 531, 532, 507))
+    controls = [
+        step("neg-working-tree-fa", "Ineligible", exit_code=8),
+        step("neg-features", "FeatureUnion", pin),
+        step("neg-runtime-witness", "RuntimeWitness", pin),
+        step("neg-missing-archive", "Refused", pin),
+        step("neg-altered-archive", "Refused", pin),
+        step("neg-worker-absent", "Refused", absent),
+        step("neg-worker-spawn", "Refused", aborted),
+        step("neg-worker-cancelled", "Refused", aborted),
+        step("neg-missing-receipt", "Refused", receipt),
+    ]
+    return {
+        "gate": "GATE-VERIFY-03",
+        "scope": "bd-015-gate-verify-03-m0",
+        "roster_id": "bd-015.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-verify-03-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["pins"],
+        "sources": {"stack-lock": "franken-stack.lock", "pin-builder": "tests/e2e/lib/build_pin.sh"},
+        "runner_inputs": PINNED_BUILDS,
+        "controls": [step.name for step in controls],
+        "steps": [
+            step("lock-rows", "Accepted"),
+            step("fa-build", "Eligible"),
+            step("frankensim-build", "Eligible"),
+            step("fa-worker", "Answered"),
+            step("frankensim-oracle", "Answered"),
+            *controls,
+        ],
+    }
+
+
+def fa_01(load, _digest):
+    """KAT-AGG-16, the off-trunk negative and the local half of KAT-AGG-19 (§39.7), with §39.6's code for each refusal.
+    Sizes and sums are worked out here from cases.toml. No second program implements the bridge's rules, so this stage
+    has no oracle."""
+    given = load("cases")
+    cut = "cut.m0.gate_fa_01.v1"
+    step = partial(external_step, cut)
+    caller, law, conflict, blocked, check, unknown = (f"FQUARRY-REF-{code}" for code in (501, 502, 505, 506, 507, 508))
+    feed, region, close = given["feed"], given["region"], given["close"]
+
+    def size(rows):
+        names = sum(4 + len(feed[name]) for name in ("name", "batch_key"))
+        return 31 + 16 + names + 4 + 4 + (32 + 16 + 1 + 4 + 16 + 4) * rows
+
+    def refused_rows(rows):
+        if rows > 128:
+            return step(f"kat16-rows-{rows}", f"{rows} rows, no FA-REF", caller)
+        assert size(rows) > 8192
+        return step(f"kat16-rows-{rows}", f"{size(rows)} bytes, FA-REF-192", law)
+
+    rows = feed["accepted_rows"]
+    assert size(rows) <= 8192 < size(rows + 1)
+    expected = {child["key"]: child["cents"] for child in close["expected"]}
+    *early, _last = expected
+    delivered_early = {key: expected[key] for key in early}
+
+    def roster(name, delivered):
+        gross = sum(delivered.values())
+        missing = " ".join(sorted(expected.keys() - delivered.keys())) or "none"
+        unexpected = " ".join(sorted(delivered.keys() - expected.keys())) or "none"
+        return step(name, f"{gross} debits, {gross} credits, missing {missing}, unexpected {unexpected}",
+                    None if delivered == expected else check)
+
+    def with_child(delivered, child):
+        return delivered | {child["key"]: child["cents"]}
+
+    steps = [
+        step(f"kat16-rows-{rows}", f"{size(rows)} bytes, {feed['debit_cents'] * (rows - 1)} cents each side, 1 effect"),
+        *(refused_rows(over) for over in [*feed["over_bytes"], feed["over_rows"]]),
+        step("kat16-padded-json", f"{size(rows)} bytes, same detail"),
+        step("kat16-region", f"{region['value']} {region['cents']} cents"),
+        step("kat16-location", "no FA-REF", caller),
+        step("kat16-extra-field", "no FA-REF", caller),
+        step("kat16-self-review", "FA-REF-111, 0 effects", blocked),
+        step("kat16-missing-grant", "FA-REF-034, 0 effects", blocked),
+        step("kat16-lost-ack-replay", "same entry and sequence, 1 effect"),
+        step("kat16-lost-ack-rotated", "FA-REF-034, receipt for 1 effect"),
+        step("kat16-stale-cut", "no receipt", unknown),
+        step("neg-off-trunk", "FA-REF-034, 0 effects", conflict),
+        roster("kat19-delivered", expected),
+        roster("kat19-missing-child", delivered_early),
+        roster("kat19-extra-child", with_child(expected, close["extra"])),
+        roster("kat19-equal-gross-swap", with_child(delivered_early, close["swap"])),
+        step("kat19-empty-roster", "no declaration", check),
+        step("kat19-source-truth", f"manifest equal, uncovered {close['source_only']}"),
+        step("kat19-native-half", "Ineligible, SourceObserved", exit_code=8),
+    ]
+    return {
+        "gate": "GATE-FA-01",
+        "scope": "bd-016-gate-fa-01-m0",
+        "roster_id": "bd-016.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-fa-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"pins": "crates/fquarry-verify/fixtures/known_answers/gate-verify-03/pins.toml"},
+        "runner_inputs": ["fa-build"],
+        "controls": [step.name for step in steps if step.refusal] + ["kat19-source-truth", "kat19-native-half"],
+        "steps": steps,
+    }
+
+
+def effect_fingerprint(record):
+    """What a request means (§13.4): its business effect, transition, phase, predecessor and body, but not its name."""
+    binding = jcs({key: record.get(key) for key in ("effect", "phase", "transition", "predecessor")})
+    framed = b"fquarry.effect-fingerprint.v1\0" + len(binding).to_bytes(8, "big") + binding
+    return blake3(framed + record["body"].encode())
+
+
+def ledger_03(load, _digest):
+    """The M0 exit of GATE-LEDGER-03 and its version and progress controls (§13.7), with §13.6's code for each refusal.
+    A fault happens in place of its boundary's operation, so its place in the publication order says which head is left,
+    whether the recovery marker is there and whether the commit was acknowledged. No second program implements the
+    ledger, so this stage has no oracle."""
+    given = load("cases")
+    schedule_path = "crates/fquarry-ledger/tests/fixtures/bd058_fault_schedule.json"
+    schedule = json.loads((REPO / schedule_path).read_text())["cases"]
+    cut = "cut.m0.gate_ledger_03.v1"
+    step = partial(external_step, cut)
+    overflow, corrupt, witness, storage, decode, work, unknown = (
+        f"FQUARRY-REF-{code}" for code in (104, 232, 233, 235, 236, 237, 310))
+
+    for effect in [*given["increments"], given["ticket"]["event"]]:
+        assert effect_fingerprint(effect) == effect["fingerprint"], effect["occurrence"]
+    value = json.loads(given["increments"][0]["body"])["delta"]
+
+    order = given["boundaries"]
+    marked, replaced, final, unmarked = map(order.index, (
+        "RecoveryMarkerInstall", "HeadAtomicRename", "FinalDirSync", "RecoveryMarkerCleanup"))
+
+    def scheduled(boundary, failure):
+        place, crash = order.index(boundary), failure == "ProcessCrash"
+        if place < replaced:
+            return "BeforeReplacement", "F1" if crash else "F4"
+        if place <= final:
+            return "BetweenReplacementAndFinalDurability", "F2" if crash else "F5"
+        return "AfterAck", "F3"
+
+    assert [(case["boundary"], case["failure"], case["side"], case["control"]) for case in schedule] == [
+        (boundary, failure, *scheduled(boundary, failure)) for boundary in order for failure in given["failures"]]
+
+    def fault(case):
+        place = order.index(case["boundary"])
+        new = place > replaced
+        if case["failure"] == "ProcessCrash":
+            # The next process may not use a head while the marker is there.
+            ended, refusal = "killed", unknown if marked < place <= unmarked else None
+        elif place > final:
+            ended, refusal = "acknowledged", None
+        else:
+            ended, refusal = "refused", unknown if place >= replaced else storage
+        head = f"new head, value {value}" if new else "old head, value 0"
+        retry = "finds the original" if new else "commits"
+        return step(case["case_id"], f"{ended}; {head}; the retry {retry}, value {value}, frames 1", refusal)
+
+    mass = Fraction(given["ticket"]["short_tons"])
+    quanta = [(mass / Fraction(rule["quantum"]), rule["quantum"]) for rule in given["rules"]]
+    assert all(number.denominator == 1 for number, _ in quanta)
+    limits = given["budget"]
+    cycle = given["cycle"]
+    assert len(cycle) == 2 and all(cycle[target] == [node] for node, [target] in cycle.items())
+
+    faults = [fault(case) for case in schedule]
+    controls = [
+        step("neg-missing-case", f"{len(schedule)} of {len(schedule)} refused", witness),
+        *(step(f"neg-corrupt-{part}", "quarantined", corrupt) for part in ("head", "frame", "body", "marker")),
+        *(step(name, "nothing restored", refusal) for name, refusal in (
+            ("neg-backup-signature", corrupt), ("neg-backup-altered", corrupt),
+            ("neg-reader-build", witness), ("neg-head-gap", witness))),
+        step("neg-decode-over-limit", "DecodeBudget", decode),
+        step("neg-reference-cycle", "ReferenceCycle", decode),
+        step("neg-arithmetic-over-quota", "ArithmeticBudget", work),
+        step("neg-overflow", "no replay fault", overflow),
+        step("neg-transitions-over-limit", "SameTimestampProgress", work),
+        step("neg-pivots-over-limit", "IterationBudget", work),
+    ]
+    return {
+        "gate": "GATE-LEDGER-03",
+        "scope": "bd-058-gate-ledger-03-m0",
+        "roster_id": "bd-058.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-ledger-03-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"fault-schedule": schedule_path},
+        "controls": [step.name for step in [*faults, *controls]],
+        "steps": [
+            *faults,
+            step("matrix-complete", f"{len(order)} boundaries in order, {len(schedule)} cases"),
+            step("restore-and-retry",
+                 f"witnessed head, value {value}; the retry finds the original, value {value}, frames 1"),
+            step("replay-two-rules",
+                 ", ".join(f"{number} of {quantum} st" for number, quantum in quanta) + f"; {len(quanta)} digests"),
+            step("decode-at-limit", f"{limits['decoded_bytes']} bytes"),
+            step("arithmetic-at-quota", f"{limits['checked_arithmetic_steps']} operations"),
+            step("transitions-at-limit", f"{limits['same_timestamp_transitions']} transitions"),
+            step("pivots-at-limit", f"{limits['pivots_or_iterations']} pivots"),
+            *controls,
+        ],
+    }
+
+
+def auth_journal(given, name):
+    """The frames that §13.4 publishes for a list of records, in order. The same occurrence again adds nothing, and a
+    known transition under another name is an alias that repeats the first disposition."""
+    scope, frames, named, first = given["scope"], [], set(), {}
+    names = ("occurrence", "effect", "transition", "phase", "predecessor")
+    world, previous = {"Sim": [scope["run"], scope["world"]]}, {"kind": "genesis"}
+    for record in (given["records"][record] for record in given["journals"][name]):
+        if record["occurrence"] in named:
+            continue
+        named.add(record["occurrence"])
+        sequence, original = str(len(frames)), first.get(record["transition"])
+        disposition = original["disposition"] if original else "Refused" if record.get("refused") else "Committed"
+        payload = jcs({"schema": "fquarry.journal-effect.v1", "semantics": record["body"], "original": original})
+        body = jcs({
+            "schema": "fquarry.journal-frame.v1", "cell": scope["cell"], "world": world, "cut": scope["cut"],
+            "epoch": "1", "sequence": sequence, "previous": previous, "body": blake3(payload),
+            "body_bytes": str(len(payload)), "disposition": disposition,
+            "identity": {key: record.get(key) for key in names},
+        })
+        framed = b"FQRY\0\1" + len(body).to_bytes(8, "big") + body
+        head = blake3(framed + zlib.crc32(framed).to_bytes(4, "big"))
+        if disposition == "Committed":
+            first.setdefault(record["transition"], {"frame": head, "sequence": sequence, "disposition": disposition})
+        frames.append({"head": head, "payload": payload, "occurrence": record["occurrence"], "alias": bool(original),
+                       "refused": disposition == "Refused", "says": json.loads(record["body"])})
+        previous = {"kind": "head", "digest": head}
+    return frames
+
+
+def auth_panel(given, case):
+    """§33.5's outcome of a forecast case, and its scores in panel order. The first that applies counts: who signed the
+    end of the journal, whether these are the signed bytes, whether every owed forecast is there and in time, and
+    whether the first prints give the reporter's scores."""
+    listed, shown, bodies = (auth_journal(given, case[key]) for key in (
+        "listed", "shown", "payloads" if "payloads" in case else "shown"))
+    if "signed" not in case:
+        return "MissingTrustedTerminal", []
+    signed = auth_journal(given, case["signed"])
+    if len(shown) > len(signed):
+        return "MissingTrustedTerminal", []
+    if len(shown) < len(signed):
+        return "UnverifiableScope", []
+    if [(frame["head"], frame["payload"]) for frame in signed] != [
+            (frame["head"], body["payload"]) for frame, body in zip(shown, bodies, strict=True)]:
+        return "LineageMismatch", []
+    if {frame["occurrence"] for frame in listed} != {frame["occurrence"] for frame in shown}:
+        return "UnverifiableScope", []
+    entered = {(frame["says"]["opportunity"], frame["says"]["author"]): frame for frame in shown if not frame["alias"]}
+    opportunities = {each["id"]: each for each in given["panel"]["opportunities"]}
+    owed = [(name, author) for name, each in opportunities.items() for author in each["authors"]]
+    if entered.keys() - set(owed):
+        return "LineageMismatch", []
+    if set(owed) - entered.keys():
+        return "UnverifiableScope", []
+    first = {each["opportunity"]: each for each in given["releases"][case["releases"]]["releases"]
+             if each["vintage"] == "1"}
+    bounds = [each["deadline"] for each in opportunities.values()] + [each["known_from"] for each in first.values()]
+    if int(case["intake"]) >= min(map(int, bounds)):
+        return "UnwitnessedTime", []
+    due = [key for key in owed if not entered[key]["refused"]]
+    claims = {(each["opportunity"], each["author"]): each for each in given["scores"][case["scores"]]["scores"]}
+    if set(due) - claims.keys():
+        return "UnverifiableScope", []
+    if {name for name, _ in due} - first.keys():
+        return "SourceUnavailable", []
+    if any(claims[key]["vintage"] != "1" for key in due):
+        return "VintageDiscrepancy", []
+
+    def ratio(wire):
+        return Fraction(int(wire["num"]), int(wire["den"]))
+
+    scores = []
+    for key in due:
+        event, claim = opportunities[key[0]], claims[key]
+        occurred = ratio(first[key[0]]["value"]) > ratio(event["threshold"])
+        own = (ratio(entered[key]["says"]["probability"]) - occurred) ** 2
+        gain = (ratio(event["baseline"]) - occurred) ** 2 - own
+        assert (ratio(claim["brier"]), ratio(claim["gain"])) == (own, gain), (case["name"], key)
+        assert claim["value"] == first[key[0]]["value"] and claim["unit"] == event["unit"], (case["name"], key)
+        scores.append(f"{key[1]} on {key[0]} {own}, gain {gain}")
+    assert claims.keys() == set(due), case["name"]
+    return "VerifiedWithinScope", scores
+
+
+def auth_shipment(given, case):
+    """The outcome of a scoped replay (G-REPLAY-1): the asked world has to be the recorded one, and the asked class no
+    stronger. Then what the stock is after each new ticket."""
+    order = ["Exact", "BitwisePortable", "DeterministicPerIsa"]
+    if case.get("world", given["scope"]["world"]) != given["scope"]["world"]:
+        return "UnverifiableScope", ""
+    if order.index(case.get("class", given["scope"]["class"])) < order.index(given["scope"]["class"]):
+        return "UnverifiableScope", ""
+    stock = given["reservation"]["resources"]["stock"]
+    opening = physical = int(stock["opening"])
+    reserved = tickets = 0
+    for frame in auth_journal(given, case["shown"]):
+        (operation, amounts), = frame["says"]["operation"].items()
+        tons = 0 if frame["alias"] else int(amounts["amounts"]["stock"])
+        if operation == "Reserve":
+            reserved += tons
+        else:
+            assert operation == "Fulfil"
+            physical, reserved, tickets = physical - tons, reserved - tons, tickets + (not frame["alias"])
+        assert 0 <= reserved <= physical
+    return "VerifiedWithinScope", f"{stock['unit']} {opening} to {physical}, {reserved} reserved, tickets {tickets}"
+
+
+def auth_04(load, _digest):
+    """The 14 cases of GATE-AUTH-04 (§33.9), three more of §33.5's outcomes, and the scoped replay of GATE-LEDGER-01's
+    shipment. The outcome of each case is written down in the fixture and worked out here from §33.5, together with
+    every frame that the ledger has to publish. No second program implements the witness, so there is no oracle."""
+    given = load("cases")
+    cut = "cut.m0.gate_auth_04.v1"
+    context = {"cell": given["scope"]["cell"], "world": {"Sim": [given["scope"]["run"], given["scope"]["world"]]},
+               "cut": given["scope"]["cut"]}
+    assert given["panel"]["context"] == context
+    assert {key: given["reservation"][key] for key in context} == context
+    configuration = blake3(b"fquarry.reservation-config.v1\0" + jcs(given["reservation"]))
+    for name, record in given["records"].items():
+        says = json.loads(record["body"])
+        assert jcs(says).decode() == record["body"], name
+        assert says.get("configuration", configuration) == configuration, (name, configuration)
+        assert effect_fingerprint(record) == record["fingerprint"], (name, effect_fingerprint(record))
+
+    codes = {outcome: f"FQUARRY-REF-{code}" for outcome, code in (
+        ("MissingTrustedTerminal", 233), ("UnverifiableScope", 233), ("LineageMismatch", 232), ("UnwitnessedTime", 308),
+        ("SourceUnavailable", 309), ("VintageDiscrepancy", 222), ("VerifiedWithinScope", None)) if code}
+
+    def replayed(case):
+        shown = auth_journal(given, case["shown"])
+        retries = sum(frame["alias"] for frame in shown)
+        if "scores" in case:
+            outcome, scores = auth_panel(given, case)
+            says = "; ".join([*scores, f"refused {sum(frame['refused'] for frame in shown)}"])
+        else:
+            outcome, says = auth_shipment(given, case)
+        assert outcome == case["outcome"], (case["name"], outcome)
+        if outcome in codes:
+            alone = "" if "signed" in case else ", LocalHistorical"
+            return external_step(cut, case["name"], outcome + alone, codes[outcome])
+        found = f"{outcome} at {shown[-1]['head']}: {says}; frames {len(shown)}, retries {retries}"
+        return external_step(cut, case["name"], found)
+
+    first = given["cases"][0]
+    roster = {"schema": "fquarry.journal-roster.v1", "context": context, "occurrences": [
+        {key: given["records"][name][key] for key in ("occurrence", "fingerprint")}
+        for name in given["journals"][first["listed"]]]}
+    roots = ", ".join(f"{name} {blake3(jcs(value))}" for name, value in (
+        ("roster", roster), ("panel", given["panel"]), ("releases", given["releases"][first["releases"]])))
+
+    return {
+        "gate": "GATE-AUTH-04",
+        "scope": "bd-009-gate-auth-04-m0",
+        "roster_id": "bd-009.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-auth-04-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "steps": [external_step(cut, "provisioned-roots", roots), *map(replayed, given["cases"])],
+    }
+
+
+def bitcoin_time(proof):
+    """The second before which the subject of a time proof existed (ADR-FCST-02). The steps have to lead to the Merkle
+    root of the first of 13 headers, each header has to name the one before it and to carry the work that it claims, at
+    least a quarter of the difficulty of December 2026, and the median time of the eleven after the first counts."""
+    assert proof["schema"] == "fquarry.time_anchor.v1"
+    reached = bytes.fromhex(proof["subject"])
+    for step in proof["steps"]:
+        if step == "sha256":
+            reached = hashlib.sha256(reached).digest()
+        else:
+            (side, text), = step.items()
+            reached = {"append": reached + bytes.fromhex(text), "prepend": bytes.fromhex(text) + reached}[side]
+    headers = [bytes.fromhex(header) for header in proof["headers"]]
+    assert len(headers) == 13 and reached == headers[0][36:68]
+
+    def target(bits):
+        return (bits & 0xFFFFFF) << 8 * ((bits >> 24) - 3)
+
+    previous = headers[0][4:36]
+    for header in headers:
+        own = target(int.from_bytes(header[72:76], "little"))
+        assert header[4:36] == previous and own <= target(0x17085C24)
+        previous = hashlib.sha256(hashlib.sha256(header).digest()).digest()
+        assert int.from_bytes(previous, "little") <= own
+    return sorted(int.from_bytes(header[68:72], "little") for header in headers[1:12])[5]
+
+
+def fcst_tape(given, tape, inputs=None):
+    """The rows of a tape's roster, its digest, and the digest of each forecast's commitment (§11.4)."""
+    dates = {"intake_deadline_ns": tape["intake_deadline"],
+             "earliest_disclosure_lower_bound_ns": tape["earliest_disclosure"]}
+    roster = given["roster"] | {"rows": [row | dates for row in given["roster"]["rows"]]}
+    digest, says = blake3(jcs(roster)), given["commitment"]
+
+    def stream(role, text):
+        return {"role": role, "byte_len": len(text.encode()), "blake3": blake3(text.encode())}
+
+    return roster["rows"], digest, [blake3(jcs({
+        **{key: says[key] for key in ("schema", "author", "segment", "model", "valid_at")},
+        **{key: row[key] for key in ("opportunity", "lane", "lead_class", "resolver")},
+        "roster_digest": digest,
+        "unit": row["publisher_unit"],
+        "target_vintage": row["outcome_vintage"],
+        "baseline": row["scoring_baseline"]["baseline_id"],
+        "distribution_manifest": stream("distribution", forecast["distribution"]),
+        "baseline_manifest": stream("baseline", forecast["baseline"]),
+        "input_manifest": stream("as_of_inputs", inputs or says["inputs"]),
+        "known_at": {"lower_bound_ns": says["known_from"], "upper_bound_ns": tape["known_until"]},
+    })) for row, forecast in zip(roster["rows"], given["forecasts"], strict=True)]
+
+
+def fcst_import(given, case, tape, proven):
+    """Why §11.4 refuses the tape of a case, or None: first who signed what, then when it existed."""
+    change, (rows, _, committed) = case.get("change"), fcst_tape(given, tape)
+    if change == "no-trust-file":
+        return 308, "independent witness trust root not configured"
+    if change == "other-forecast":
+        return 308, "pinned Distribution stream BLAKE3 digest mismatch"
+    shown = fcst_tape(given, tape, '{"as_of":"2026-12-31"}')[2][0] if change == "other-inputs" else committed[0]
+    if shown != committed[change == "witness-of-the-next-row"]:
+        return 308, "does not match recomputed commitment"
+    if change == "no-time-proof":
+        return 308, "absent; the signature alone does not show when"
+    if change == "proof-of-another-day":
+        return 308, "the time proof is not for manifest 2"
+    if change == "earlier-time":
+        return 308, "the stated upper bound differs"
+    for row in rows:
+        if proven >= int(row["intake_deadline_ns"]):
+            return 308, "late intake (N1)"
+        if proven >= int(row["earliest_disclosure_lower_bound_ns"]):
+            return 222, "early publication (N5)"
+        assert row["lead_class"] != "StrictForesight" or proven < int(given["commitment"]["valid_at"])
+        if proven < int(tape["known_until"]):
+            return 222, "future ancestor (N7)"
+    return None
+
+
+def fcst_01(load, _digest):
+    """GATE-FCST-01 (§11.7) on the fixture tape: P1, N1 to N7, the archive without a first print, and what else an
+    importer or a resolver could be told. Every outcome is written down in the fixture and worked out here, and the
+    commitments have to be the ones that Bitcoin carries. No second program implements these rules: no oracle."""
+    given = load("cases")
+    cut = "cut.m0.gate_fcst_01.v1"
+    sources = {"time-proof": "crates/fquarry-ledger/examples/gate_fcst_01_time_proof.json",
+               "forecast-lanes": "registries/forecast_lanes.toml"}
+    assert given["roster"]["lanes_file_digest"] == blake3((REPO / sources["forecast-lanes"]).read_bytes())
+    tapes = {tape["name"]: tape for tape in given["tapes"]}
+
+    def entry(commitment):
+        # Nothing in a fixture is secret, so each commitment is its own salt.
+        parts = [b"fquarry.commitment_entry.v1", b"Forecast", bytes.fromhex(commitment), bytes.fromhex(commitment)]
+        return hashlib.sha256(b"".join(len(part).to_bytes(8, "big") + part for part in parts)).hexdigest()
+
+    entries = sorted(entry(each) for tape in given["tapes"] for each in fcst_tape(given, tape)[2])
+    subject = hashlib.sha256(jcs({"schema": "fquarry.commitment_manifest.v1", "sequence": 1, "previous": None,
+                                  "entry_count": len(entries), "entries": entries})).hexdigest()
+    proof = json.loads((REPO / sources["time-proof"]).read_text())
+    proven = bitcoin_time(proof) * 10**9
+    assert (subject, str(proven)) == (given["proof"]["subject"], given["proof"]["upper_bound"])
+    assert subject == proof["subject"]
+
+    def misses(release):
+        """How far the forecast and the baseline of a release's row are from it, in hundredths."""
+        at = [row["opportunity"] for row in given["roster"]["rows"]].index(release["opportunity"])
+        return [abs(int(json.loads(given["forecasts"][at][which])["median_scaled"]) - int(release["value"]))
+                for which in ("distribution", "baseline")]
+
+    def outcome(case):
+        """What a case leaves, or the step that refuses it, the code, the reason and what is left then."""
+        tape = tapes[case.get("tape", "main")]
+        if refusal := fcst_import(given, case, tape, proven):
+            return "import", *refusal, "nothing is stored"
+        due = {row["opportunity"]: row for row in fcst_tape(given, tape)[0]}
+        closed, last = {}, ""
+        for number, name in enumerate(case.get("releases", []), 1):
+            release, change = given["releases"][name], case.get("change")
+            signed, row = release, due[release["opportunity"]]
+            if number == len(case["releases"]) and change:
+                signed = {"other-release-witnessed": given["releases"]["archive"], "release-unwitnessed": None,
+                          "first-print-denied": release, "last-row-omitted": release}[change]
+                release = release | ({"first_print_available": False} if change == "first-print-denied" else {})
+            at = release["opportunity"]
+            why = None
+            if at in closed:
+                return "resolve", 222, f"already closed as `{closed[at]}`", f"the row stays {closed[at]}"
+            if release["edition"] != row["outcome_vintage"]:
+                why = "wrong revision (N6)"
+            elif signed is None:
+                why = "missing independent publication_witness"
+            elif (signed["opportunity"], signed["cell"]) != (at, release["cell"]):
+                why = "publication witness covers opportunity"
+            elif signed["first_print_available"] != release["first_print_available"]:
+                why = "publication witness says first_print_available"
+            elif proven >= int(release["disclosed"]):
+                why = "early publication (N5)"
+            if why:
+                return "resolve", 222, why, "the first print still scores {} against {}".format(
+                    *misses(given["releases"]["first"]))
+            closed[at] = "Resolved" if release["first_print_available"] else "Unresolved"
+            last = f"Resolved: misses {release['value']} by {{}}, the baseline by {{}}".format(
+                *misses(release)) if release["first_print_available"] else "Unresolved: score withheld"
+        if not case.get("audit"):
+            return last
+        if case.get("change") == "last-row-omitted":
+            return "audit", 222, "pre-capture omission (N4)", f"{len(closed)} of {len(due)} due rows closed"
+        assert closed.keys() == due.keys()
+        return f"{len(closed)} of {len(due)} due rows closed: {', '.join(closed.values())}"
+
+    def step(case):
+        gives = outcome(case)
+        if isinstance(gives, str):
+            assert gives == case["outcome"], (case["name"], gives)
+            return external_step(cut, case["name"], gives)
+        at, code, because, left = gives
+        assert {"step": at, "code": code, "because": because} == case["refused"], (case["name"], gives)
+        return external_step(cut, case["name"], f"{at} refused: {because}; {left}", f"FQUARRY-REF-{code}")
+
+    _, roster, committed = fcst_tape(given, tapes["main"])
+    tape = f"roster {roster}, commitments {', '.join(committed)}, manifest {subject}, proven before {proven}"
+    return {
+        "gate": "GATE-FCST-01",
+        "scope": "bd-020-gate-fcst-01-m0",
+        "roster_id": "bd-020.verify-bundle.v2",
+        "cut": cut,
+        "mode": "gate-fcst-01-m0-v2",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": sources,
+        "steps": [external_step(cut, "provisioned-tape", tape), *map(step, given["cases"])],
+    }
+
+
+# The predicate kinds in the order of §38.4, which is the order inside a set.
+DATA_KINDS = ["CaPrc2207g", "ToarcMunicipal", "AgencySuppression", "PiiStripRequired", "TenantOperatorOnly",
+              "DealCleanRoom"]
+
+
+def data_digest(domain, payload) -> str:
+    """BLAKE3 over a payload behind its domain, which its length precedes."""
+    return blake3(len(domain).to_bytes(8, "big") + domain.encode() + payload)
+
+
+def data_predicates(given, names, revision=None) -> str:
+    """The digest of a predicate set."""
+    def place(predicate):
+        kind, *more = predicate["kind"].values()
+        return DATA_KINDS.index(kind), more, *(
+            predicate[key] for key in ("support", "applicability", "authority", "release_context"))
+    body = {"artifact_summary": sorted((given["predicates"][name] for name in set(names)), key=place),
+            "scoped_predicates": {}} | ({"revision_witness": revision} if revision else {})
+    return data_digest("fquarry.data_contract.predicate_set.v1", jcs(body))
+
+
+def data_notice(given, request, rows) -> str:
+    """The digest of the FMT-NOTICE-1 bundle that names every T2 record of a request."""
+    keys = ["source_id", "record_licence_id", "attribution_text", "terms_url"]
+    entries = [entry for entry in given["record_notices"] if entry["source_id"] in request["source_ids"]]
+    for row in rows:
+        if (tier := row["licence"])["tier"] == "T2OpenAttribution":
+            entry = [row["source_id"], tier["licence_id"], tier["required_notice"], row["terms_url"]]
+            changed = {"change_note": "Modified/derived for FrankenAggregates"} if tier["change_note"] else {}
+            entries.append(dict(zip(keys, entry, strict=True)) | changed)
+    entries.sort(key=lambda entry: [entry[key] for key in keys])
+    corpus, recipient = request["corpus_id"], request["recipient"]
+    text = (f"# FrankenAggregates FMT-NOTICE-1 Attribution Notice\ncorpus_id: {corpus}\nrecipient: {recipient}\n"
+            f"entry_count: {len(entries)}\n\n")
+    for entry in entries:
+        text += "- source_id: {}\n  licence_id: {}\n  attribution: {}\n  terms_url: {}\n".format(
+            *(entry[key] for key in keys))
+        text += f"  change_note: {entry['change_note']}\n" if "change_note" in entry else ""
+    names = {"format": "FMT-NOTICE-1", "corpus_id": corpus, "recipient": recipient, "entries": entries}
+    return data_digest("fquarry.data_contract.fmt_notice_1.v1", text.encode() + b"\0" + jcs(names))
+
+
+def data_rank(rows) -> int:
+    """The rank of a matrix of fractions."""
+    rows, rank = [list(row) for row in rows], 0
+    for column in range(len(rows[0]) if rows else 0):
+        pivot = next((row for row in rows[rank:] if row[column]), None)
+        if pivot:
+            rows.remove(pivot)
+            rows = [[a - b * row[column] / pivot[column] for a, b in zip(row, pivot, strict=True)] for row in rows]
+            rows.insert(rank, pivot)
+            rank += 1
+    return rank
+
+
+def data_recovered(totals, known):
+    """The operations that follow from the totals and the known ones: their unit vectors lie in the row space."""
+    pits = sorted({pit for total in totals for pit in total} - set(known))
+    rows = [[Fraction(pit in total) for pit in pits] for total in totals]
+    return [pit for pit in pits if data_rank([*rows, [Fraction(pit == each) for each in pits]]) == data_rank(rows)]
+
+
+def data_two_way(sums, left=(), right=()) -> bool:
+    """Whether the sums split into two families in each of which any two are nested or have no cell in common."""
+    if not sums:
+        return True
+    one, *rest = sums
+
+    def fits(family):
+        return all(one <= other or other <= one or not one & other for other in family)
+    return (fits(left) and data_two_way(rest, (*left, one), right)
+            or fits(right) and data_two_way(rest, left, (*right, one)))
+
+
+def data_fillings(sums):
+    """Every way to fill the cells of `sums`, pairs of cells and a total, with whole numbers from 0 up."""
+    if any(total < 0 or total and not cells for cells, total in sums):
+        return
+    if not (left := [each for each in sums if each[0]]):
+        yield {}
+        return
+    cells, total = min(left, key=lambda each: len(each[0]))
+    cell = min(cells)
+    most = min(total for cells, total in left if cell in cells)
+    for value in [total] if len(cells) == 1 else range(most + 1):
+        less = [(cells - {cell}, total - value) if cell in cells else (cells, total) for cells, total in left]
+        for filling in data_fillings(less):
+            yield filling | {cell: value}
+
+
+def data_table_refusal(given, names):
+    """What the releases of one table give away together: the reason and the cell of a refusal, or None."""
+    tables, sums = [given["tables"][name] for name in names], []
+    values = tables[0]["values"]
+    every = {(row, column) for row, line in enumerate(values) for column in range(len(line))}
+    for table in tables:
+        assert table["values"] == values and table["table_id"] == tables[0]["table_id"]
+        withheld = every if table["withheld"] == "all" else set(map(tuple, table["withheld"]))
+        printed = [frozenset(map(tuple, cells)) for cells in table.get("sums", [])]
+        if table.get("line_totals", True):
+            printed += [frozenset(cell for cell in every if cell[axis] == line)
+                        for axis in (0, 1) for line in {cell[axis] for cell in every}]
+        sums += [cells & withheld for cells in printed]
+    if not data_two_way(sums):
+        return "withheld_cells_not_auditable", ""
+    seen = {}
+    for filling in data_fillings([(cells, sum(values[row][column] for row, column in cells)) for cells in sums]):
+        for cell, value in filling.items():
+            low, high = seen.get(cell, (value, value))
+            seen[cell] = min(low, value), max(high, value)
+    # One value is left, or a range of at most a fifth of its upper end (BD-019.09).
+    exposed = [cell for cell, (low, high) in sorted(seen.items()) if low == high or 5 * (high - low) <= high]
+    return ("withheld_cell_exposed", "row {}, column {}".format(*exposed[0])) if exposed else None
+
+
+def data_broken(given, case, request, rows):
+    """Every rule that a request breaks: the code, the guard and the reason, with what the refusal has to name."""
+    broken, tiers = [], {row["source_id"]: row["licence"] for row in rows}
+    kinds = {given["predicates"][name]["kind"]["kind"]: given["predicates"][name]["kind"]
+             for name in case.get("predicates", [])}
+    public = request["release_purpose"] in ("public_export", "public_generator")
+
+    def breaks(code, because, names="", guard="G-DATA-CONF"):
+        broken.append((code, because, f"{guard}: {because}" + f", {names}" * bool(names)))
+
+    # §38.4 and §38.7: a banned source never enters; T3 leaves as facts and short quotations only; T2 leaves with a
+    # notice that names every licence and is bound to the recipient; every source needs a grant for this use and moment.
+    for row in rows:
+        if tiers[row["source_id"]]["tier"] == "T4Banned":
+            breaks(251, f"t4_banned_{row['licence']['reason']}", f"use {row['clean_alternative']}", "G-DATA-LIC")
+    if caps := [tier["max_verbatim_bytes"] for tier in tiers.values() if tier["tier"] == "T3IsolatedOrFactsOnly"]:
+        if request["export_mode"] == "raw_or_expressive":
+            breaks(264, "t3_raw_export_forbidden", guard="G-DATA-LIC")
+        if request.get("verbatim_bytes", 0) > min(caps):
+            breaks(264, "t3_verbatim_cap_exceeded", guard="G-DATA-LIC")
+    if any(tier["tier"] == "T2OpenAttribution" for tier in tiers.values()):
+        notice = case.get("notice", {})
+        named = [[each["source_id"], each["record_licence_id"]] for each in given["record_notices"]] + [
+            [source, tier.get("licence_id")] for source, tier in tiers.items()]
+        if not notice.get("bundle", True):
+            breaks(253, "missing_fmt_notice_1", guard="G-DATA-LIC")
+        if notice.get("recipient", request["recipient"]) != request["recipient"]:
+            breaks(253, "notice_recipient_changed", guard="G-DATA-LIC")
+        if "without" in notice:
+            breaks(253, "missing_required_notice", guard="G-DATA-LIC")
+        if any(licence not in named for licence in request.get("required_record_licences", [])):
+            breaks(253, "missing_per_record_licence", guard="G-DATA-LIC")
+    grant = given["grant"] | case.get("grant", {})
+    covered = int(grant["valid_start_ns"]) <= int(given["accessed"]) < int(grant["valid_end_ns"])
+    allowed = {source for source, tier in tiers.items() if tier["tier"] != "T4Banned"}
+    if allowed - set(case.get("granted", allowed)) or not covered:
+        breaks(253, "uncovered_source_grant", guard="G-DATA-LIC")
+
+    # §21, §26.4, ADJ-E1-22 and ADJ-E1-24: each compartment has its own code.
+    room = request.get("clean_room_admission")
+    if kind := kinds.get("DealCleanRoom"):
+        if not room:
+            breaks(462, "deal_clean_room_disabled_open_cap_4")
+        elif not (room["open_cap_4_enabled"] and room["active_not_withdrawn"]
+                  and room["clean_room_id"] == kind["clean_room"]):
+            breaks(462, "deal_clean_room_disabled_or_withdrawn")
+        elif (request["release_purpose"] != "clean_room_reviewer_valuation"
+              or request["recipient"] not in room["admitted_reviewer_principals"]):
+            breaks(462, "deal_clean_room_scope_escape")
+    if kind := kinds.get("TenantOperatorOnly"):
+        at_home = [request.get("recipient_tenant"), request.get("recipient_compartment")] == [
+            kind["tenant_id"], kind["compartment"]]
+        if public or not at_home:
+            breaks(*((460, "twin_calibration_compartment_escape") if kind["compartment"].startswith("TwinCalibration")
+                     else (252, "tenant_operator_only_blocked")))
+    if b"non_public_competitor_signal" in jcs(request.get("provenance_tags", [])) and not room:
+        breaks(701, "non_public_competitor_provenance", guard="Fence")
+
+    # ADR-DATA-03 and ADJ-E1-17: every predicate counts, whatever the others say.
+    if "AgencySuppression" in kinds and public:
+        breaks(252, "agency_suppression_active")
+    if "PiiStripRequired" in kinds and not request.get("pii_stripped_clean"):
+        breaks(265, "pii_strip_not_verified")
+    if "CaPrc2207g" in kinds:
+        totals, known = case.get("totals", []), case.get("known", [])
+        if any(len(set(total)) < 3 for total in totals):
+            breaks(252, "ca_prc_2207g_below_min_operations")
+        totals = case.get("earlier_totals", []) + totals
+        if recovered := data_recovered(totals, known):
+            plain = any(len(set(total) - set(known)) == 1 for total in totals)
+            breaks(252, f"ca_prc_2207g_{'' if plain else 'linear_'}differencing_recovery", " ".join(recovered))
+    if "ToarcMunicipal" in kinds and any(cell["client_count"] < 3 or cell["reporting_tonnage_count"] < 2
+                                         for cell in request.get("toarc_cells", [])):
+        breaks(252, "toarc_municipal_threshold_breach")
+    if tables := case.get("earlier_tables", []) + case.get("tables", []):
+        if refusal := data_table_refusal(given, tables):
+            breaks(252, *refusal)
+    return broken
+
+
+def data_01(load, _digest):
+    """GATE-DATA-01, its part on licences and confidentiality (BD-019.02). Each control of the fixture has to break the
+    one rule that it names, and every other case none. No second program implements these rules: no oracle."""
+    given = load("cases")
+    cut = "cut.m0.gate_data_01.v1"
+    catalogue = {row["source_id"]: row
+                 for row in tomllib.loads((REPO / "registries/sources.toml").read_text())["sources"]}
+
+    def outcome(case):
+        """What a cleared case gives, or the code and the words of its refusal."""
+        if join := case.get("join"):
+            return f"predicates {data_predicates(given, sum(join, []))} in either order"
+        if narrow := case.get("narrow"):
+            if set(narrow["from"]) - set(narrow["to"]) and "revision" not in narrow:
+                return 252, "predicate_narrowing_without_revision", "G-DATA-CONF: predicate_narrowing_without_revision"
+            return f"cleared, predicates {data_predicates(given, narrow['to'], narrow['revision'])}"
+        if row := case.get("row"):
+            # The catalogue has no such field for any source, so a row that has it is not a row (§38.4).
+            assert not any(row["says"].split()[0] in each for each in catalogue.values())
+            return 252, "strict_sources_toml_decode_failed", "G-DATA-CONF: strict_sources_toml_decode_failed"
+        request = given["document"] | case.get("document", {})
+        rows = [catalogue[source] for source in request["source_ids"]]
+        if race := case.get("race"):
+            assert not any(data_broken(given, case | {"totals": [each]}, request, rows) for each in race)
+            [(_, _, words)] = data_broken(given, case | {"earlier_totals": race[:1], "totals": race[1:]}, request, rows)
+            return f"{given['races']} races: one release admitted, and one refused by {words}"
+        if broken := data_broken(given, case, request, rows):
+            [refusal] = broken
+            return refusal
+        cleared = f"cleared, predicates {data_predicates(given, case.get('predicates', []))}"
+        if any(row["licence"]["tier"] == "T2OpenAttribution" for row in rows):
+            cleared += f", notice {data_notice(given, request, rows)}"
+        return cleared
+
+    def step(case):
+        gives = outcome(case)
+        if isinstance(gives, str):
+            assert "refused" not in case, (case["name"], gives)
+            return external_step(cut, case["name"], gives)
+        code, because, words = gives
+        assert {"code": code, "because": because} == case.get("refused"), (case["name"], gives)
+        return external_step(cut, case["name"], words, f"FQUARRY-REF-{code}")
+
+    return {
+        "gate": "GATE-DATA-01",
+        "scope": "bd-019.02-gate-data-01-m0",
+        "roster_id": "bd-019.02.verify-bundle.v2",
+        "cut": cut,
+        "mode": "gate-data-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"source-rights": "registries/sources.toml"},
+        "steps": list(map(step, given["cases"])),
+    }
+
+
+# GATE-LIC-01: the message that the owner signs for a workflow, and the rules of G-LIC-RIDER (§38.4, §38.5, App. F.1).
+def lic_target(given, key):
+    """What the dependency manifest of a workflow says of one target."""
+    commit, component, closure, posture, locator = given["targets"][key]
+    pin, licence = given["commits"][commit], given["licence"]
+    if locator == "github":
+        locator = f"https://github.com/Dicklesworthstone/{component}.git"
+    return {
+        "classification": licence["class"], "closure": closure, "component": component,
+        "identity_kind": "release_tag" if "tag" in pin else "inspected_head",
+        "license_blake3": licence["blake3"], "license_byte_len": licence["bytes"],
+        "license_sha256": licence["sha256"], "pin_commit": pin["id"], "posture": posture,
+        "release_tag": pin.get("tag"),
+        "source_locator": locator.replace("crates.io#", "registry+https://github.com/rust-lang/crates.io-index#"),
+    }
+
+
+def lic_message(given, name, flow, tag) -> str:
+    """The digest of what a key signs to permit a workflow. Lists are sets, so their order does not matter."""
+    targets = sorted((lic_target(given, key) for key in flow["targets"]), key=lambda each: (
+        each["component"], each["closure"], each["posture"], each["pin_commit"], each["release_tag"] is None))
+    parts = {
+        "resolved_manifest": {"closure": flow["closure"], "targets": targets, "workflow": name},
+        "access_plan": {"access_path": flow["access"], "external_harness_access": False,
+                        "network_egress": flow["network"]},
+        "artifact_allowlist": {"artifacts": sorted(set(flow["artifacts"]))},
+    }
+    manifest, access, artifacts = (
+        blake3(jcs(body | {"schema": f"fquarry.rider.{part}.v1"})) for part, body in parts.items())
+    return data_digest(tag, jcs({
+        "access_plan": access, "actors": sorted(set(flow["actors"])), "artifact_allowlist": artifacts,
+        "beneficiaries": sorted(set(flow["beneficiaries"])), "licensor_permission": None,
+        "resolved_dependency_manifest": manifest, "revocation_epoch": given["epoch"], "schema": "FMT-RIDER-1",
+        "validity": {"start_utc": given["valid"]["from"], "end_utc": given["valid"]["until"]}, "workflow": name,
+    }))
+
+
+def lic_restricted(flow) -> bool:
+    """Whether somebody else than the owner takes part. A wrapper is what it wraps."""
+    access = flow["access"]
+    while "inner" in access:
+        access = access["inner"]
+    people = flow["actors"] + flow["beneficiaries"]
+    return (not all(each.startswith("owner:") for each in people)
+            or not access["kind"].startswith("local_owner_") or flow.get("harness", False))
+
+
+def lic_refusal(given, case, flow):
+    """The first rule that a case breaks: the workflow against its row, then the signature, then the parties."""
+    change, signed = case.get("change", {}), case.get("signed", "owner")
+    has = flow | change
+    row = has if case.get("row_too") else flow
+    permission = case.get("permission", False)
+
+    def differs(*keys):
+        plain = [[sorted(set(each[key])) if isinstance(each.get(key), list) else each.get(key) for key in keys]
+                 for each in (has, row)]
+        return plain[0] != plain[1]
+
+    rules = {
+        "workflow_mismatch": differs("workflow"),
+        "short_commit_prefix_refused": "commit" in change and len(change["commit"]) != 40,
+        "dependency_manifest_mismatch": bool({"without", "commit", "licence_byte"} & change.keys()),
+        "actors_mismatch": differs("actors"),
+        "beneficiaries_mismatch": differs("beneficiaries"),
+        "access_plan_mismatch": differs("access", "harness", "network"),
+        "artifact_allowlist_mismatch": differs("artifacts"),
+        "outside_validity_window": not given["valid"]["from"] <= has["at"] < given["valid"]["until"],
+        "revocation_epoch_mismatch": differs("epoch"),
+        "test_trust_root_refused_in_production_mode": signed == "test-as-owner",
+        "untrusted_review_key": signed == "other",
+        "invalid_review_signature": signed in ("digit", "other-as-owner")
+        or signed == "owner" and (row != flow or permission),
+        "restricted_party_without_permission": lic_restricted(has),
+        "unverified_licensor_permission": permission,
+    }
+    return next((rule for rule, broken in rules.items() if broken), None)
+
+
+def lic_01(load, _digest):
+    """GATE-LIC-01 (BD-019.01). Each control has to break the rule that it names, and every other case none. No second
+    program implements these rules, so this stage has no oracle."""
+    given = load("cases")
+    cut = "cut.m0.gate_lic_01.v1"
+    code = "FQUARRY-REF-269"
+
+    def step(case):
+        name = case.get("workflow", "m0.main_build")
+        flow = given["workflows"][name] | {"workflow": name, "at": given["at"], "epoch": given["epoch"]}
+        because = lic_refusal(given, case, flow)
+        assert because == case.get("refused"), (case["name"], because)
+        receipts = len(flow.get("receipts", []))
+        if because:
+            return external_step(cut, case["name"], because + f", {receipts} receipts withdrawn" * bool(receipts), code)
+        tag = "fquarry.rider.disposition" + ".ephemeral_test_only" * (case.get("signed") == "test") + ".v1"
+        found = f"admitted, message {lic_message(given, name, flow, tag)}" + f", {receipts} receipts kept" * bool(receipts)
+        return external_step(cut, case["name"], found)
+
+    def licence(key):
+        said = given["commits"][given["targets"][key][0]].get("says", "")
+        manifest = ("permissive_no_rider" if said == "MIT" else
+                    given["licence"]["class"] if "Rider" in said else "unknown_or_modified_license_bytes")
+        return external_step(cut, f"licence-{key}", f"{given['licence']['class']} by LICENSE "
+                             f"{given['licence']['sha256']}, {manifest} by Cargo.toml")
+
+    tags = {(row[2], row[1]): given["commits"][row[0]].get("tag") for row in given["targets"].values()}
+    locked = []
+    for closure, packages in sorted(given["locked"].items()):
+        if closure != "suite":
+            assert all(package.startswith(tuple(given["locked"]["suite"])) for package in packages), closure
+            versions = [f"{package} {tags[closure, component][1:]}" for package, component in sorted(packages.items())]
+            locked.append(f"{closure}: {', '.join(versions) or 'none'}")
+    registered = f"targets {', '.join(sorted(given['targets']))}; workflows {', '.join(sorted(given['workflows']))}"
+    return {
+        "gate": "GATE-LIC-01",
+        "scope": "bd-019.01-gate-lic-01-m0",
+        "roster_id": "bd-019.01.verify-bundle.v2",
+        "cut": cut,
+        "mode": "gate-lic-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "runner_inputs": ["evidence"],
+        "steps": [
+            *map(licence, sorted(given["targets"])),
+            external_step(cut, "registered", registered),
+            external_step(cut, "locked-suite-packages", "; ".join(locked)),
+            external_step(cut, "stack-lock", "every pin has its licence target"),
+            external_step(cut, "neg-stack-lock-without-a-target", "dependency_manifest_mismatch", code),
+            *map(step, given["cases"]),
+            *(step({"name": f"admit-{name}", "workflow": name}) for name in sorted(given["workflows"])),
+            *map(step, given["with_owner"]),
+        ],
+    }
+
+
+# GATE-MATDB-01 predicts the packs that FrankenSim's `matdb-pack` has to write, from the compiler's rules at the pin
+# (xtask/src/matdb_pack.rs, xtask/src/matdb_pack/constitutive.rs, crates/fs-matdb/src/{lib,pack,cards,model_pack}.rs).
+MATDB = "org.frankensim.fs-matdb."
+MATDB_PACK = "org.frankensim.xtask.matdb-pack."
+# Scale to SI and the exponents of m, kg, s, K, A, mol.
+MATDB_UNITS = {
+    "%": (1e-2, (0, 0, 0, 0, 0, 0)),
+    "K": (1.0, (0, 0, 0, 1, 0, 0)),
+    "m": (1.0, (1, 0, 0, 0, 0, 0)),
+    "kW*h/Mg": (3600.0, (2, 0, -2, 0, 0, 0)),
+}
+
+
+def matdb_id(domain, payload):
+    """A native identity: BLAKE3 key derivation with the domain as its context."""
+    return bytes.fromhex(derive_key_hex(domain, payload))
+
+
+def matdb_parts(*items):
+    """The payload of an identity: each item after its length in 64 bits."""
+    items = [item.encode() if isinstance(item, str) else item for item in items]
+    return b"".join(struct.pack("<Q", len(item)) + item for item in items)
+
+
+def matdb_text(value):
+    return struct.pack("<I", len(value.encode())) + value.encode()
+
+
+def matdb_list(items):
+    return struct.pack("<I", len(items)) + b"".join(items)
+
+
+def matdb_quantity(dims, kind="dimensional"):
+    """The 12 bytes that type a number: its dimensions alone, or an absolute temperature."""
+    semantic = {"dimensional": bytes(5), "absolute-temperature": bytes([1, 1, 0, 0, 1])}[kind]
+    return struct.pack("<7b", 1, *dims) + semantic
+
+
+def matdb_receipt(target, number, unit):
+    """The conversion of one source number that a pack keeps beside the SI value."""
+    scale, dims = MATDB_UNITS[unit]
+    literal = matdb_id(MATDB_PACK + "source-literal.v1", matdb_parts(number, unit))
+    basis = matdb_text(unit) + matdb_text("SI-six-base[m,kg,s,K,A,mol]")
+    return target + literal + struct.pack("<6bdd", *dims, scale, 0.0) + basis + bytes(2)
+
+
+class MatdbInput:
+    """A manifest with its one source file, and the identities that the compiler takes from them before any record."""
+
+    def __init__(self, manifest, source):
+        header, *rows = [line.split("\t") for line in manifest.decode().splitlines()]
+        one = {row[0]: row[1:] for row in rows}
+        self.version = int(header[0].removeprefix("frankensim.matdb-manifest.v"))
+        (self.pack_id,), (_, self.terms) = one["pack_id"], one["redistribution"]
+        (self.citation,), (self.licence,) = one["citation"], one["license"]
+        self.source, _, profile = one["source"]
+        self.lines = source.decode().splitlines()[1:]
+        self.file = matdb_id(MATDB_PACK + "source-file.v1", source)
+        self.properties = {row[1]: row[2] for row in rows if row[0] == "property"}
+        self.axes = {row[1]: tuple(row[2:]) for row in rows if row[0] == "axis"}
+        envelope = b""
+        if self.version >= 2:
+            counts = (1, len(self.properties), len(self.axes))
+            envelope += matdb_parts(*(struct.pack("<Q", count) for count in counts))
+        envelope += matdb_parts(self.pack_id, self.terms, self.citation, self.licence, self.source, profile, source)
+        for name, target in sorted(self.properties.items()):
+            envelope += matdb_parts(name, target, "dimensional")
+        for name, (target, kind) in sorted(self.axes.items()):
+            token = kind if kind == "dimensional" else matdb_quantity(MATDB_UNITS["K"][1], kind)
+            envelope += matdb_parts(name, target, token)
+        self.envelope = matdb_id(f"{MATDB_PACK}source-envelope.v{self.version}", envelope)
+
+    def head(self, magic, schema, compiler):
+        names = matdb_text(self.pack_id) + matdb_text(compiler)
+        return magic + struct.pack("<I", schema) + names + self.envelope + matdb_text(self.terms)
+
+    def origin(self, label, artifact):
+        """The provenance of a record: its bytes in the pack and its part of an identity."""
+        source = f"{self.citation} [{label}]"
+        encoded = matdb_text(source) + matdb_text(self.licence) + b"\1" + artifact
+        return encoded, (source, self.licence, artifact)
+
+
+def matdb_material(given, compiler):
+    """The FSMATPK of constant scalar claims without a stated uncertainty, and their ids in source order."""
+    origin, parts = given.origin(f"source:{given.source}", given.file)
+    rows = [line.split("\t") for line in given.lines]
+    seen, observations = {}, {}
+    for line, row in zip(given.lines, rows):
+        if row[0] == "observation":
+            _, name, specimen, method, caveats = row
+            record = matdb_id(MATDB_PACK + "source-record.v1", line.encode())
+            payload = matdb_parts(specimen, method, record, caveats, *parts[:2]) + given.file
+            seen[name] = one = matdb_id(MATDB + "observation-dataset.v1", payload)
+            observations[one] = one + matdb_text(specimen) + matdb_text(method) + record + matdb_text(caveats) + origin
+    schema = 3 if given.axes and given.version >= 3 else 1
+    ids, claims, receipts = [], {}, {}
+    for word, name, *row in rows:
+        if word != "scalar":
+            continue
+        observation, prop, number, unit, policy = row
+        if policy != "constant" or ["uncertainty", name, "unstated", *"----"] not in rows:
+            raise ValueError(f"{name}: this derivation covers constant values without a stated uncertainty")
+        target, observed = given.properties.get(prop, prop), seen[observation]
+        scale, dims = MATDB_UNITS[unit]
+        value = struct.pack("<d", float(number) * scale)
+        bounds, typed = [], []
+        payload = matdb_parts(target, struct.pack("<6b", *dims), "scalar", value, struct.pack("<6b", *dims))
+        valid = [row[2:] for row in rows if row[:2] == ["validity", name]]
+        valid = sorted((*given.axes.get(axis, (axis, None)), *rest) for axis, *rest in valid)
+        for axis, kind, low, high, axis_unit in valid:
+            axis_scale, axis_dims = MATDB_UNITS[axis_unit]
+            ends = [struct.pack("<d", float(end) * axis_scale) for end in (low, high)]
+            payload += matdb_parts(axis, *ends)
+            token = b"" if kind is None else matdb_quantity(axis_dims, kind)
+            typed += [axis, token] if token else []
+            flag = b"" if schema < 3 else b"\1" if token else b"\0"
+            bounds.append(matdb_text(axis) + b"".join(ends) + flag + token)
+        payload += matdb_parts("unstated", "constant-within-validity", observed, *parts)
+        if typed:
+            payload += matdb_parts(matdb_quantity(dims), struct.pack("<Q", len(typed) // 2), *typed)
+        claim = matdb_id(f"{MATDB}property-claim.v{3 if typed else 1}", payload)
+        ids.append(claim.hex())
+        key = matdb_text(target) + struct.pack("<6b", *dims) + (matdb_quantity(dims) if schema >= 2 else b"")
+        claims[claim] = (claim + key + b"\0" + value + struct.pack("<6b", *dims) + matdb_list(bounds) + b"\0\1"
+                         + matdb_list([observed]) + origin)
+        receipts[0, claim] = matdb_receipt(b"\0" + claim + b"\0", number, unit)
+        for axis, _, *ends, axis_unit in valid:
+            for side, end in enumerate(ends):
+                receipts[2, claim, axis, side] = matdb_receipt(
+                    b"\2" + claim + matdb_text(axis) + bytes([side]), end, axis_unit)
+    pack = given.head(b"FSMATPK\0", schema, compiler)
+    for part in (observations, claims, {}, receipts):  # the empty one: joint statistics
+        pack += matdb_list([part[key] for key in sorted(part)])
+    return pack, matdb_id(f"{MATDB}normalized-pack.v{schema}", pack).hex(), ids
+
+
+def matdb_constitutive(given, compiler):
+    """The FSMODPK of one model without internal state, one parameter and one validity axis, and its model id."""
+    model, parameter, validity = (line.split("\t") for line in given.lines)
+    _, name, law, version, state, initial, bounded = model
+    if (initial, bounded) != ("zero", "bounded"):
+        raise ValueError("this derivation covers one bounded model without internal state")
+    origin, parts = given.origin(f"model:{name}", given.envelope)
+    _, _, field, number, unit = parameter
+    _, _, axis, *ends, axis_unit = validity
+    (scale, dims), (axis_scale, _) = MATDB_UNITS[unit], MATDB_UNITS[axis_unit]
+    value, dims = struct.pack("<d", float(number) * scale), struct.pack("<6b", *dims)
+    bounds = [struct.pack("<d", float(end) * axis_scale) for end in ends]
+    version, state = (struct.pack("<I", int(number)) for number in (version, state))
+    sources = sorted([given.envelope, given.file])
+    payload = matdb_parts(law, version, field, value, dims, state, "zero-internal-state", axis, *bounds, *sources,
+                          *parts)
+    one = matdb_id(MATDB + "constitutive-model-card.v1", payload)
+    card = (one + matdb_text(law) + version + matdb_list([matdb_text(field) + value + dims]) + state + b"\0"
+            + matdb_list([matdb_text(axis) + b"".join(bounds)]) + matdb_list(sources) + origin)
+    receipts = [matdb_receipt(b"\0" + one + matdb_text(field), number, unit)]
+    receipts += [matdb_receipt(b"\1" + one + matdb_text(axis) + bytes([side]), end, axis_unit)
+                 for side, end in enumerate(ends)]
+    pack = given.head(b"FSMODPK\0", 1, compiler) + matdb_list([card]) + matdb_list(receipts)
+    return pack, matdb_id(MATDB + "normalized-model-pack.v1", pack).hex(), one.hex()
+
+
+def matdb_01(load, _digest):
+    """MATDB-01/02, N1–N5, I1 and the mutated controls (§18.8, §37.4, §37.7). The packs are worked out here from the
+    four source files, and the readback from the transcribed records; `expected_packs.json` holds the same packs for
+    the unit tests of the reader."""
+    cut = "cut.m0.gate_matdb_01.v1"
+    step = partial(external_step, cut)
+    profile, selector, unit, ceiling, parity = (f"FQUARRY-REF-{code}" for code in (873, 872, 204, 210, 233))
+    folder = "crates/fquarry-verify/fixtures/known_answers/gate-matdb-01"
+    names = {"material": "properties.tsv", "constitutive": "constitutive.tsv"}
+    files = {f"{pack}/{name}": (REPO / folder / pack / name).read_bytes()
+             for pack, source in names.items() for name in ("manifest.tsv", source)}
+    rows, law, expected = load("material_records"), load("constitutive_records"), load("expected_packs")
+    material, constitutive = (MatdbInput(files[f"{pack}/manifest.tsv"], files[f"{pack}/{source}"])
+                              for pack, source in names.items())
+    material, material_digest, claims = matdb_material(material, rows["pack"]["compiler"])
+    constitutive, constitutive_digest, model = matdb_constitutive(constitutive, law["pack"]["compiler"])
+    numeric = [row for row in rows["records"] if row["claim"]]
+    raw, = [row for row in rows["records"] if not row["claim"]]
+    index = [{"identity": row["identity"], "property": row["property"], "pack": material_digest, "claim": claim}
+             for row, claim in zip(numeric, claims, strict=True)]
+    index.sort(key=lambda entry: ([str(value or "") for value in entry["identity"].values()], entry["property"]))
+    index = blake3(jcs(index))
+    sources = blake3(jcs({name: blake3(source) for name, source in files.items()}))
+
+    def read(record):
+        scale, _ = MATDB_UNITS[record["unit"]]
+        bits = struct.pack(">d", float(record["reported"]) * scale).hex()
+        return f"{record['reported']} {record['unit']} = {bits}"
+
+    scoped = [f"{row['identity']['agency_catalog_program']} {row['reported']}"
+              + " *" * row["identity"]["project_testing_flagged"] for row in numeric]
+    controls = [
+        step("neg-profile-version", "unsupported_manifest_profile", profile),
+        step("neg-profile-mixed", "mixed_source_profiles", profile),
+        step("neg-wrong-program", "Refused", selector),
+        step("neg-missing-selector", "Refused", selector),
+        step("neg-numeric-cote", f"raw {raw['reported']}", unit),
+        step("neg-validated-promotion", "Estimated", ceiling),
+        step("neg-swapped-claims", "both readbacks refused", selector),
+        step("neg-duplicate-key", "Refused", selector),
+        step("neg-ambiguous-key", "Refused", selector),
+        step("neg-dangling-claim", "Refused", selector),
+        step("neg-redistribution", "redistribution_refused", profile),
+        step("neg-digest-prefix", "Refused", parity),
+        step("neg-altered-pack", "Refused", parity),
+    ]
+    return {
+        "gate": "GATE-MATDB-01",
+        "scope": "bd-021.08-gate-matdb-01-m0",
+        "roster_id": "bd-021.08.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-matdb-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [Derivation([
+            (f"{name} pack", digest, matdb_id(domain, bytes.fromhex(expected[name])).hex())
+            for name, digest, domain in (
+                ("material", material_digest, MATDB + "normalized-pack.v3"),
+                ("constitutive", constitutive_digest, MATDB + "normalized-model-pack.v1"),
+            )
+        ])],
+        "fixtures": ["material_records", "constitutive_records", "expected_packs"],
+        "sources": {f"source-{name.replace('/', '-').removesuffix('.tsv')}": f"{folder}/{name}" for name in files}
+        | {"licence": "LICENSE", "pins": "crates/fquarry-verify/fixtures/known_answers/gate-verify-03/pins.toml"},
+        "runner_inputs": ["frankensim-build"],
+        "controls": [step.name for step in controls],
+        "steps": [
+            step("material-pack", f"FSMATPK v3 {material_digest}, claims {' '.join(sorted(claims))}"),
+            step("constitutive-pack", f"FSMODPK v1 {constitutive_digest}, model {model}"),
+            step("readback", ", ".join(map(read, [*numeric, law])) + "; Estimated"),
+            step("two-programs", f"{len(numeric)} entries: {', '.join(scoped)}"),
+            step("source-bundle", f"sources {sources}, index {index}"),
+            *controls,
+        ],
+    }
+
+
+def qual_sum(rows, mass, part):
+    """What the test found in a blend, the dry mass that it counts, and the share."""
+    whole = sum(Fraction(row[mass]) for row in rows)
+    found = sum(map(part, rows))
+    return found, whole, found / whole
+
+
+def qual_counts(counts):
+    return (f"{counts['keys']} keys, Los Angeles {counts['los_angeles']}, Micro-Deval {counts['micro_deval']}, "
+            f"acid-insoluble {counts['acid_insoluble']}, any {counts['any']}")
+
+
+def qual_01(load, _digest):
+    """KA-AGG-15 and QUAL-01 to QUAL-13 at M0 (§18.8). The blends are worked out here from the fixtures' inputs. What the
+    captured documents say is in `documents.toml`, and `gate-qual-01/read_sources.py` compares that with the documents."""
+    cut = "cut.m0.gate_qual_01.v1"
+    step = partial(external_step, cut)
+    blend, method, approval, criterion, catalogue, export = (
+        f"FQUARRY-REF-{code}" for code in (115, 116, 870, 871, 872, 264))
+    synthetic = ["qual-01-c117-fines", "qual-02-sand-equivalent", "qual-03-clay-mass", "qual-04-response-indices",
+                 "qual-05-d4791-shape", "qual-06-specific-gravity", "qual-07-durability-false-friends",
+                 "qual-13-no-claim-flags"]
+    fixtures = [load(name) for name in synthetic]
+    fines, sand, clay, _, shape, stones, durability, _ = (fixture["inputs"] for fixture in fixtures)
+    documents = load("documents")
+
+    washed = qual_sum(fines["components"], "dry_mass_st",
+                      lambda c: Fraction(c["dry_mass_st"]) * Fraction(c["fraction"]))
+    lumps = qual_sum(clay["components"], "dry_mass_st", lambda c: Fraction(c["clay_mass_st"]))
+    flat = qual_sum(shape["components"], "eligible_dry_mass_st",
+                    lambda c: Fraction(c["eligible_dry_mass_st"]) * Fraction(c["flagged_fraction"]))
+    average = qual_sum(sand["components"], "dry_mass_st",
+                       lambda c: Fraction(c["dry_mass_st"]) * Fraction(c["observed_value"]))[2]
+    # Mass, gravity and absorption of each stone: volumes add up, and so does the water in the pores.
+    parts = [tuple(Fraction(c[key]) for key in ("m_od_st", "g_sb_od", "absorption")) for c in stones["components"]]
+    dry = sum(mass for mass, _, _ in parts)
+    wet = sum(mass * (1 + water) for mass, _, water in parts)
+    volume = sum(mass / gravity for mass, gravity, _ in parts)
+    od, ssd = dry / volume, wet / volume
+    by_dry_mass = dry / sum(mass / (gravity * (1 + water)) for mass, gravity, water in parts)
+
+    report, specification = documents["pit_report"], documents["specification"]
+    measured = report["mineral_aggregate"]
+
+    def margins(criteria):
+        room = {}
+        for row in criteria:
+            (kind, limit), = row["limit"].items()
+            if row["property"] in measured:
+                spare = Fraction(measured[row["property"]]) - Fraction(limit)
+                room[row["property"]] = spare if kind == "at_least" else -spare
+        return ", ".join(f"{name} passes by {room[name]}" for name in sorted(room))
+
+    shipments, riprap = documents["shipments"], report["riprap"]
+    if not riprap["tested_on"] <= shipments["in_time"] <= riprap["expires_on"] < shipments["late"]:
+        raise ValueError("the riprap shipments are not on both sides of the last day")
+    missing = [row["property"] for row in specification["wearing"] if row["property"] not in measured]
+    means = {"EnvironmentalClearance": "EnvironmentalClearedOnly", "Directory": "DirectoryOnly"}
+    lists = {name: means[row["kind"]] for name, row in documents["lists"].items()}
+    flags, same = documents["flags"], documents["comparison"]
+
+    def other_test(basis, dimensions):
+        basis, dimensions = shape[basis], shape[dimensions]
+        return (f"`{basis} {dimensions} {shape['size_grouping']}` does not add to "
+                f"`{shape['shape_basis']} {shape['aspect_ratio_spec']} {shape['size_grouping']}`")
+
+    def no_law(name, which):
+        return step(name, f"{which} has no additive law; use an admitted response of this blend, or test a "
+                          "representative blend", blend)
+
+    cases = [
+        step("ka-agg-15", f"washed fines {washed[0]} of {washed[1]} dry st = {washed[2]}, "
+                          f"clay {lumps[0]} of {lumps[1]} dry st = {lumps[2]}"),
+        step("qual-05-shape", f"{flat[0]} of {flat[1]} eligible dry st = {flat[2]}"),
+        step("qual-06-gravity", f"displacement {volume}, absorption {wet / dry - 1}, oven-dry {od}, saturated {ssd}"),
+        step("qual-08-pit-report", f"wearing course: {margins(specification['wearing'])}; "
+                                   f"other courses: {margins(specification['other'])}; "
+                                   f"reactivity {report['reactivity']['days_14']} after 14 days, "
+                                   f"{report['reactivity']['one_year']} after a year"),
+        step("qual-08-riprap-in-time", f"approved on {shipments['in_time']}"),
+        step("qual-09-two-programs", f"{documents['crsqc']['rows']} and {documents['brsqc']['rows']} rows, "
+                                     f"{qual_counts(same)}; equal in two claims: {same['equal']} "
+                                     f"({' '.join(same['equal_ratings'])})"),
+        step("qual-10-flags", f"RSSHM {flags['hot_mix_soundness']}, RSSST {flags['surface_treatment_soundness']}, "
+                              f"RSSM {flags['concrete_soundness']}"),
+        step("qual-12-lists", ", ".join(f"{name} {lists[name]}" for name in sorted(lists))),
+    ]
+    controls = [
+        step("neg-c136-mix", f"`{fines['incompatible_method_id']}` does not add to `{fines['method_id']}`", blend),
+        no_law("neg-sand-equivalent", "SandEquivalent"),
+        no_law("neg-pi-average", "PlasticityIndex"),
+        no_law("neg-mbv-average", "MethyleneBlueValue"),
+        no_law("neg-organic-average", "OrganicImpurities"),
+        step("neg-non-plastic-zero", "non-plastic is not a number", method),
+        step("neg-shape-count", other_test("incompatible_basis", "aspect_ratio_spec"), blend),
+        step("neg-shape-ratio", other_test("shape_basis", "incompatible_aspect_ratio"), blend),
+        step("neg-gravity-dry-weights", f"{by_dry_mass} is not the Ssd gravity {ssd}", blend),
+        step("neg-gravity-mislabelled", f"{od} is not the Ssd gravity {ssd}", blend),
+        no_law("neg-la-average", "LosAngeles"),
+        no_law("neg-soundness-average", "SulfateSoundness"),
+        no_law("neg-micro-deval-average", "MicroDeval"),
+        no_law("neg-asr-average", "AlkaliSilicaReactivity"),
+        *(step(f"neg-swap-{swap['label'].replace('_', '-')}",
+               f"{swap['from_method']} does not answer for {swap['to_method']}", method)
+          for swap in durability["false_friend_swaps"]),
+        step("neg-hma-wearing", f"not reported: {', '.join(missing)}; test what is missing", criterion),
+        step("neg-riprap-expired", f"expired on {riprap['expires_on']}", approval),
+        step("neg-without-tables", "a row without its table or its columns; by position: "
+                                   + qual_counts(documents["without_tables"]), catalogue),
+        *(step(f"neg-no-{part}", f"no {part}", catalogue)
+          for part in ("program", "table", "column", "edition", "flag")),
+        *(step(f"neg-{name}-qualified", f"an entry is {lists[name]}, not Qualified", method)
+          for name in sorted(lists)),
+        step("neg-raw-export", "t3_raw_export_forbidden", export),
+    ]
+    answers = [fixture["expected"] for fixture in fixtures]
+    return {
+        "gate": "GATE-QUAL-01",
+        "scope": "bd-021.07-gate-qual-01-m0",
+        "roster_id": "bd-021.07.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-qual-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [Derivation([(label, pair(derived), pair(answers[which][key])) for label, derived, which, key in (
+            ("washed fines in dry st", washed[0], 0, "component_mass_st"),
+            ("share of washed fines", washed[2], 0, "blend_fraction"),
+            ("the Sand Equivalent that nobody may state", average, 1, "forbidden_naive_average"),
+            ("clay in dry st", lumps[0], 2, "total_clay_mass_st"),
+            ("share of clay", lumps[2], 2, "blend_clay_fraction"),
+            ("flat or elongated in dry st", flat[0], 4, "flagged_mass_st"),
+            ("share of flat or elongated", flat[2], 4, "blend_shape_fraction"),
+            ("displacement", volume, 5, "bulk_displacement_v"),
+            ("saturated mass", wet, 5, "m_ssd_total"),
+            ("absorption", wet / dry - 1, 5, "blend_absorption"),
+            ("oven-dry gravity", od, 5, "g_sb_od"),
+            ("saturated gravity", ssd, 5, "g_sb_ssd"),
+            ("saturated gravity by dry mass", by_dry_mass, 5, "wrong_od_harmonic_of_ssd"),
+        )])],
+        "fixtures": [*synthetic, "documents"],
+        "sources": {"second-reading": "crates/fquarry-verify/fixtures/known_answers/gate-qual-01/read_sources.py",
+                    "source-registry": "registries/sources.toml"},
+        "provenance": {"documents": "pinned_empirical"},  # facts of captured documents, by digest
+        "runner_inputs": TXDOT_TABLES,
+        "controls": [step.name for step in controls],
+        "steps": [
+            *cases,
+            step("qual-13-no-claim", f"{len(cases) + len(controls)} receipts, "
+                                     f"{answers[7]['no_claim_flag_count']} flags of "
+                                     f"{answers[7]['no_claim_zst_size_bytes']} bytes, all false"),
+            *controls,
+        ],
+    }
+
+
+def strict_json(text):
+    """The value of a text that §12.4 lets through. The error names the defect."""
+
+    def members(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate key")
+        return dict(pairs)
+
+    def integer(digits):
+        if digits == "-0":
+            raise ValueError("negative zero")
+        if abs(int(digits)) > 2**53 - 1:
+            raise ValueError(f"unsafe number {digits}")
+        return int(digits)
+
+    def other(token):
+        raise ValueError(f"{token} is not an integer")
+
+    value = json.loads(text, object_pairs_hook=members, parse_int=integer, parse_float=other, parse_constant=other)
+    json.dumps(value, ensure_ascii=False).encode()  # an unpaired surrogate has no UTF-8
+    return value
+
+
+def active_verbs():
+    """The rows of the commands that `fquarry` has at this milestone, as its answers show them, and the digest of the
+    active registry, which also holds the commands of the other programs."""
+    given, scope = (tomllib.loads((REPO / f"registries/{name}.toml").read_text()) for name in ("verbs", "scope"))
+    for row in given["verbs"]:
+        for each in ("flags", "worlds", "effects"):
+            row[each].sort()
+        row["options"] = sorted(({"values": None, "required": False} | option for option in row["options"]),
+                                key=lambda option: option["name"])
+        row["positionals"].setdefault("bind_option", None)
+    rows = sorted((row for row in given["verbs"] if row["active"] and row["unlock_milestone"] <= scope["milestone"]
+                   and row["id"] in scope["verbs"]), key=lambda row: row["id"])
+    return [row for row in rows if row["binary"] == "fquarry"], blake3(jcs({
+        "schema": given["schema"], "edition": given["edition"], "scope_edition": scope["edition"],
+        "milestone": scope["milestone"], "bindings": sorted(scope["verbs"]), "verbs": rows}))
+
+
+def evsi_26():
+    """KA-AGG-26 (§27.8): the regrets of the best deterministic policy without and with the study, before and after its
+    cost."""
+    payoff = {"act": {"H": 200, "L": -1200}, "fallback": {"H": 0, "L": 0}}
+    positive, cost = {"H": Fraction(95, 100), "L": Fraction(5, 100)}, 50
+    regret = {action: {state: max(each[state] for each in payoff.values()) - payoff[action][state] for state in "HL"}
+              for action in payoff}
+
+    def regrets(policy):
+        return {state: positive[state] * regret[policy["positive"]][state]
+                + (1 - positive[state]) * regret[policy["negative"]][state] for state in "HL"}
+
+    policies = [{"positive": first, "negative": second} for first in payoff for second in payoff]
+    policy = min(policies, key=lambda each: max(regrets(each).values()))
+    untested = Fraction(min(max(each.values()) for each in regret.values()))
+    before = max(regrets(policy).values())
+    assert (untested, regrets(policy), before + cost) == (200, {"H": 10, "L": 60}, 110)
+    return untested, policy, regrets(policy), before, before + cost
+
+
+def surf_01(load, _digest):
+    """§34.7, §34.8: what the shipped `fquarry` answers to the commands of BD-024.02 and BD-024.03. What it documents is
+    worked out from the registries, the read routes from the inputs by hand arithmetic, the decision from KA-AGG-26."""
+    given, shared = load("cases"), "crates/fquarry-verify/fixtures/known_answers/gate-surf-02/cases.toml"
+    surf = {name: strict_json(text) for name, text in tomllib.loads((REPO / shared).read_text())["inputs"].items()}
+    lane_file = (REPO / "registries/forecast_lanes.toml").read_bytes()
+    refusals = tomllib.loads((REPO / "registries/refusals.toml").read_text())["refusals"]
+    verbs, registry = active_verbs()
+    by_code = {row["code"]: row for row in refusals}
+    by_path = {path: row for row in verbs for path in (row["command"], *row["aliases"])}
+    by_id = {row["id"]: row for row in verbs}
+    at_m0 = [row for row in refusals if row["remedy_min_milestone"] == "M0"]
+    cut = "cut.m0.gate_surf_01.v1"
+    tour, same = ["fquarry", "robot-docs", "tour"], ["the same answer"]
+    nowhere = {"committed_head": None, "completeness": "Unavailable", "cut_id": None, "freshness_lag_ms": None,
+               "known_at": None, "valid_at": None}
+
+    def ok(*shown):
+        return [0, None, None, *shown]
+
+    def degraded(code, *shown):
+        return [by_code[code]["exit"], code, None, *shown]
+
+    def refusal(code, fix=None):
+        """A refusal suggests its row's page unless §12.5 names another command."""
+        return [by_code[code]["exit"], code, fix or by_code[code]["docs"].removeprefix("fquarry ")]
+
+    def usage(path=None):
+        return refusal("FQUARRY-REF-492", f"robot-docs verb {path}" if path else "robot-docs tour")
+
+    def option(row, name):
+        return next((each for each in row["options"] if name in (each["name"], *each.get("aliases", []))), None)
+
+    def route(command):
+        """The row that a command reaches. Its flags, options and positionals must all be in that row."""
+        words = command.split()
+        path = next(path for path in (" ".join(words[:end]) for end in range(len(words), 0, -1)) if path in by_path)
+        row, rest, positionals = by_path[path], words[len(path.split()):], 0
+        while rest:
+            word = rest.pop(0)
+            if word.startswith("--") and word not in row["flags"]:
+                assert option(row, word[2:]), command
+                rest.pop(0)
+            positionals += not word.startswith("--")
+        assert positionals <= row["positionals"]["maximum"], command
+        return ok(row["id"], row["handler_available"])
+
+    def amount(value):
+        return {"num": str(value.numerator), "den": str(value.denominator)}
+
+    def cut_id(fields):
+        return blake3(b"fquarry.evidence-cut.v1\0" + jcs(fields))
+
+    # The claim: 24 st on one ticket, at a cut and over a population that name themselves by their content.
+    claim = strict_json(given["inputs"]["claim"])
+    fields, (record,) = claim["cut"]["fields"], claim["claims"]
+    population = record["value"]["population"]
+    assert claim["cut"]["id"] == record["scope"]["cut"] == population["scope"]["cut"] == cut_id(fields)
+    assert record["value"]["expected_population"] == blake3(b"fquarry.counted-population.v1\0" + jcs(population))
+    quantity, state = record["value"]["quantity"], record["value"]["state"]
+    as_of = {"committed_head": fields["recorded_head"], "completeness": "CallerSuppliedVerified",
+             "cut_id": cut_id(fields), "freshness_lag_ms": None, "known_at": fields["known_at"]["Witnessed"]["at"],
+             "valid_at": fields["valid_at"]}
+    redacted = ok({"state": "Redacted"}, nowhere)
+
+    # §9.3: 1 st is 0.90718474 t, and moisture by wet mass splits it into oven-dry solids and water.
+    source, bridge = surf["moist"]["source"]["quantity"], surf["moist"]["moisture"]["bridge"]
+    fraction = bridge["card"]["fraction"]
+    wet = Fraction(int(source["amount"]["num"])) * Fraction(90718474, 10**8)
+    water = wet * Fraction(int(fraction["amount"]["num"]), int(fraction["amount"]["den"]))
+    metric = source["basis"] | {"unit": "Metric"}
+    dry = {"amount": amount(wet - water), "basis": metric | {"state": bridge["to"]}}
+
+    # The stamp is inside its cut: valid then, available before it was known, and recorded at the head of the journal.
+    asked, stamp = surf["time"]["cut"], surf["time"]["stamp"]
+    assert int(stamp["valid"]["start"]) <= int(asked["valid_at"]) < int(stamp["valid"]["end"])
+    assert int(stamp["first_available"]["Witnessed"]["at"]) <= int(asked["known_at"]["Witnessed"]["at"])
+    assert stamp["recorded_at"] in surf["time"]["membership"] and stamp["recorded_at"]["frame"] == asked["recorded_head"]
+
+    # The cell: one reservation out of one opening stock, so one frame, and no source watermark.
+    (stock,), reserve = surf["scenario"]["resources"], surf["reservation"]
+    taken = int(reserve["operation"]["Reserve"]["amounts"][stock["id"]])
+    balance = {"unit": stock["unit"], "quantum": stock["quantum"], "opening": stock["opening"],
+               "physical": stock["opening"], "reserved": str(taken), "free": str(int(stock["opening"]) - taken)}
+    sound = "VerifiedWithinSelectedPrefix"
+
+    lanes = tomllib.loads(lane_file.decode())
+    assert [lane["id"] for lane in lanes["lanes"]] == [f"RL-AGG-0{number}" for number in range(1, 6)]
+
+    def lane_answer(power):
+        shown = []
+        for lane in lanes["lanes"]:
+            reason = {"status": lane["power_status"], "reason": lane["power_sensitivity"], "effective_sample_size": None,
+                      "minimum_detectable_effect": None, "qualification_receipt": None}
+            shown.append({name: value for name, value in lane.items() if not name.startswith("power_")}
+                         | ({"power": reason} if power else {}))
+        return ok("Reality", False, {
+            "schema": lanes["schema_version"], "lanes": shown, "registry_digest": blake3(lane_file),
+            "claim_ceiling": lanes["claim_ceiling"], "operating_skill_claim": False})
+
+    # The commands for `remedy-reachability` are exactly the tabled next actions that have a route at M0.
+    sections = re.split(r"\n### (?=\d)", (REPO / "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md").read_text())
+    tables = [next(each for each in sections if each.startswith(f"{number} ")) for number in ("8.6", "9.6", "13.6")]
+    tables += [line for line in next(each for each in sections if each.startswith("11.6 ")).splitlines()
+               if line.startswith("| FQUARRY-REF-223 ")]
+    tabled = set(re.findall(r"(?m)^\| FQUARRY-REF-\d+ \|.*\| `fquarry ([^`]+)`[^|]*\|$", "\n".join(tables)))
+    tabled = {command for command in tabled if any(command.startswith(path) for path in by_path)}
+    reached = [run["words"] for each in given["steps"] if each["name"] == "remedy-reachability" for run in each["runs"]]
+    assert sorted(reached) == sorted(f"{command} --help" for command in tabled)
+
+    remedies = [row["remedy"].removeprefix("fquarry ") for row in at_m0]
+    assert [route(remedy)[3] for remedy in remedies] == [row["remedy_route"] for row in at_m0]
+
+    def page(row):
+        shown = {name: row[name] for name in ("code", "defined_in", "docs", "exit", "kind", "remedy", "retry",
+                                              "remedy_min_milestone", "remedy_route")}
+        scope = "".join(word.capitalize() for word in row["remedy_scope"].split("_"))
+        return shown | {"meaning": row["statement"], "remedy_scope": scope}
+
+    def permitted(world, public_only=False, disabled=(), hidden=()):
+        scopes = {"public_read"} | (set() if public_only else {"scoped_read"})
+        scopes |= {"sim_mandate", "owner_action"} if world == "Sim" and not public_only else set()
+        return ["permitted", [
+            row["code"] for row in at_m0 if row["remedy_scope"] in scopes and world in by_id[row["remedy_route"]]["worlds"]
+            and by_id[row["remedy_route"]]["command"] not in disabled
+            and not any(name in word for word in row["remedy"].split() for name in hidden)]]
+
+    # What a shell may offer after each beginning of a command.
+    offered = {}
+    for path, row in by_path.items():
+        options = [name for each in row["options"] for name in (each["name"], *each.get("aliases", []))]
+        offered[path] = sorted([*row["flags"], *(f"--{name}" for name in options)])
+    for words in map(str.split, by_path):
+        for end in range(len(words)):
+            following = offered.setdefault(" ".join(words[:end]), [])
+            assert not any(word.startswith("--") for word in following), words
+            following[:] = sorted({*following, words[end]})
+
+    def completed(path, word):
+        """The command line with one offered word, and with a value where that word takes one."""
+        each = option(by_path[path], word[2:])
+        values = (each or {}).get("values")
+        return f"{path} {word}" + (f" {values[0]['value'] if values else 'x'}" if each else "")
+
+    flags = [(completed(path, word), ok(by_path[path]["id"])) for path in sorted(offered) for word in offered[path]
+             if word.startswith("--") and word not in ("--help", "--json")]
+    completions = [[f"Milestone: M0 | Registry digest: {registry}", offered]] * 2
+
+    untested, policy, regrets, before, after = evsi_26()
+    pending, unknown_receipt = refusal("FQUARRY-REF-533"), refusal("FQUARRY-REF-231")
+    corrupt, stale, incomplete = "FQUARRY-REF-232", "FQUARRY-REF-238", "FQUARRY-REF-309"
+    five = [*(lane["id"] for lane in lanes["lanes"]), "absent"]
+    simulate = next(row for row in tomllib.loads((REPO / "registries/verbs.toml").read_text())["verbs"]
+                    if row["id"] == "action.simulate")
+    lanes_row = by_id["forecast.lanes"]
+    answers = {
+        "claim-forms": [
+            pending, same, same, same,
+            ok(state, record["evidence"]["class"], quantity["amount"], quantity["basis"], cut_id(fields),
+               record["scope"]["support"], False, as_of),
+            same,
+            ok(quantity["amount"], as_of),
+            ok([record["evidence"]["record"]], as_of),
+            ok(state, as_of),
+        ],
+        "claim-dup-ref": [usage("claim explain")] * 3,
+        "claim-hidden": [pending, same, redacted, same],
+        "unit-explain": [
+            ok(dry, {"amount": amount(wet), "basis": metric}, dry, amount(water), fraction, nowhere),
+            pending,
+        ],
+        "time-cut": [ok(cut_id(asked), "Included", "CallerSuppliedComplete", nowhere), degraded(incomplete, "Incomplete")],
+        "ledger-show": [
+            ok("0", "1", "1", "0", sound, surf["scenario"]["world"], surf["scenario"]["evidence_cut"], "Unknown", None,
+               None, "Unknown"),
+            ok(reserve["identity"]["occurrence"], True, "absent"),
+            ok(sound),
+            ok({stock["id"]: balance}, "0"),
+            unknown_receipt,
+        ],
+        "ledger-verify-corrupt": [refusal(corrupt)] * 2,
+        "ledger-stale": [degraded(stale, "1", "Unknown"), ok("1", "Historical"), usage("ledger show")],
+        "forecast-lanes": [lane_answer(power=False)],
+        "forecast-lanes-power": [lane_answer(power=True)],
+        "remedy-reachability": [route(command) for command in reached],
+        "triage": [ok("triage", registry, "M0", "Pending", None, "Unknown", nowhere), same],
+        "next": [ok(True, tour, "absent")],
+        "capabilities": [ok(registry, [], verbs)],
+        "doctor": [degraded(incomplete, "Pending", "Unavailable", None, "Unknown"),
+                   degraded(incomplete, "Pending", "StipulatedSynthetic", "NotAnExternalObservation")],
+        "robot-docs-tour": [ok(True)],
+        "robot-docs-verb": [[(path, ok(by_path[path], registry)) for path in sorted(by_path)], usage()],
+        "robot-docs-refusal": [[(row["code"], ok(page(row))) for row in refusals], usage()],
+        "robot-docs-schemas": [ok("fquarry.envelope.v1"), ok(), ok()],
+        "forecast-lanes-parity": [ok(*five), ok(*five), ok(lanes_row["id"], lanes_row["flags"])],
+        "simulate-absent": [usage(), ok("Unavailable", False, simulate["unlock_milestone"], "M0", "absent", tour)],
+        "gym-status-absent": [usage()] * 2,
+        "ref202-remedy": [ok(), ok("Available", True, amount(untested), policy, amount(regrets["H"]), amount(regrets["L"]),
+                                   amount(before), amount(after), amount(untested - after), False)],
+        "ref202-hidden": [pending, same, redacted],
+        "reduced-privilege": [permitted("Reality", public_only=True)],
+        "disabled-route": [permitted("Sim", disabled=("doctor", "robot-docs verb"), hidden=hidden)
+                           for hidden in ((), ("ID",))],
+        "remedy-join": [[(remedy, route(remedy)) for remedy in remedies]],
+        "planted-remedy": [["failing", []], ["failing", ["FQUARRY-REF-102"]], ["failing", ["FQUARRY-REF-235"]],
+                           ["registry", True], ["registry", False]],
+        "ref492-parity": [ok(2, "fquarry robot-docs verb NAME"), usage("doctor"), usage(),
+                          ["usage-row", True], ["usage-row", False]],
+        "completion": [ok(registry), flags, *completions],
+    }
+    steps = []
+    for each, (name, told) in zip(given["steps"], answers.items(), strict=True):
+        assert each["name"] == name
+        runs, found = each.get("runs", []), []
+        for run, answer in zip(runs, told):
+            rows = answer if "each" in run and not run.get("once") else [("{}", answer)]
+            found += [[run["words"].replace("{}", row), *result] for row, result in rows]
+        first = found[0] if each.get("refused") else [None, 0, None]
+        found += told[len(runs):]
+        steps.append(external_step(cut, name, jcs(found).decode(), first[2], first[1]))
+    return {
+        "gate": "GATE-SURF-01",
+        "scope": "bd-024-gate-surf-01-m0",
+        "roster_id": "bd-024.02-03.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-surf-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"cell-inputs": shared,
+                    **{name: f"registries/{name}.toml" for name in ("verbs", "scope", "refusals", "forecast_lanes")},
+                    **{f"completions-{shell}": f"crates/fquarry-cli/completions/fquarry.{shell}"
+                       for shell in ("bash", "zsh")}},
+        "runner_inputs": ["fquarry-build", "remedy-rules-build"],
+        "controls": ["claim-dup-ref", "claim-hidden", "ledger-verify-corrupt", "ledger-stale", "simulate-absent",
+                     "gym-status-absent", "ref202-hidden", "reduced-privilege", "disabled-route", "planted-remedy",
+                     "ref492-parity"],
+        "steps": steps,
+    }
+
+
+def surf_02(load, _digest):
+    """§12.6: an example of each exit code, false-only flags, exact numbers, strict JSON, one signed payload, and the
+    recovery after a lost acknowledgement. What each changed input breaks is found here with a second strict reader."""
+    given = load("cases")
+    inputs, plain, parity = given["inputs"], given["inputs"]["plain"], given["parity"]
+    cut = "cut.m0.gate_surf_02.v1"
+    step = partial(external_step, cut)
+    codec = "FQUARRY-REF-491"
+    signed, unsigned = (-(2**127), 2**127 - 1), (1, 2**128 - 1)
+
+    def changed(text, change):
+        assert text.count(change["from"]) == 1, change
+        return text.replace(change["from"], change["to"])
+
+    def exact(name, text, low, high):
+        if not (isinstance(text, str) and re.fullmatch("0|-?[1-9][0-9]*", text) and low <= int(text) <= high):
+            raise ValueError(f"{name}: not an exact integer")
+        return int(text)
+
+    def request(text):
+        """The time and the amount of a request like `plain`."""
+        asked = strict_json(text)
+        if asked["schema"] != "fquarry.unit-query.v1":
+            raise ValueError("unknown schema")
+        if asked.keys() != {"schema", "synthetic", "world", "at", "source", "target_unit"}:
+            raise ValueError("unknown field")
+        amount = asked["source"]["quantity"]["amount"]
+        num, den = exact("amount", amount["num"], *signed), exact("amount", amount["den"], *unsigned)
+        if math.gcd(num, den) != 1:
+            raise ValueError("amount: not in lowest terms")
+        return exact("timestamp", asked["at"], *signed), Fraction(num, den)
+
+    def defect(change):
+        try:
+            request(changed(plain, change))
+        except ValueError as error:
+            return str(error)
+        raise AssertionError(f"{change} breaks nothing")
+
+    roster = "crates/fquarry-cli/tests/fixtures/gate_surf_02_roster.json"
+    exits, frozen = refusal_exits(), json.loads((REPO / roster).read_text())["classes"]
+    classes = [(each["exit"], each["run"]["route"], each["says"]) for each in given["classes"]]
+    assert [(each["exit"], each["route"], each["expected_code"]) for each in frozen] == [
+        (exit_code, route, says if says in exits else None) for exit_code, route, says in classes]
+    assert [exit_code for exit_code, *_ in classes] == [exits.get(says, 0) for *_, says in classes] == [0, *range(2, 10)]
+
+    reservation = strict_json(inputs["reservation"])
+    original = reservation["identity"]["occurrence"]
+    scenario = jcs(strict_json(inputs["scenario"]))
+    assert reservation["scenario_digest"] == blake3(b"fquarry.synthetic-scenario.v1\0" + scenario)
+    assert all(f"--occurrence={original}" in each["next"] for each in given["classes"] if each["exit"] in (6, 9))
+    assert all(strict_json(inputs[each]) for each in ("moist", "time"))
+
+    assert request(plain) == (15, 25)
+    (_, unsafe), (least, _), (_, smallest) = (request(changed(plain, change)) for change in given["numbers"]["exact"])
+    assert (unsafe, least, smallest) == (2**53 + 1, signed[0], Fraction(1, unsigned[1]))
+    numbers, defects = given["numbers"]["refused"], given["json"]["refused"]
+    assert all(defect(change).startswith(("amount", "unsafe number")) for change in numbers)
+    assert all(change["because"] in defect(change) for change in defects)
+
+    schema, purpose = "fquarry.surf02.parity-body.v1", "gate-surf-02-signed-byte-parity"
+    payload = {"codec": "rfc8785-jcs-v1", "schema": schema, "purpose": purpose, "body": {
+        "schema": schema, "max_safe_int": str(2**53 - 1), "unsafe_js_int": str(2**53 + 1),
+        "i128_min": str(signed[0]), "i128_max": str(signed[1]), "u128_max": str(unsigned[1]),
+        "synthetic_timestamp_ns": str(2**53 + 1), "unit_ratio_u128_max": {"num": "1", "den": str(unsigned[1])},
+        "unicode_nfc": "caf\u00e9", "unicode_nfd": "cafe\u0301"}}
+    assert strict_json(parity["transport"]) == payload
+    assert all(strict_json(changed(parity["transport"], change)) != payload for change in parity["altered"])
+    domain = parity["domain"].encode()
+    signed_bytes = len(domain).to_bytes(8, "big") + domain + jcs(payload)
+
+    def refused_all(changes):
+        return f"{len(changes)} of {len(changes)} refused"
+
+    recovery = given["recovery"]
+    flags, malformed = range(given["envelopes"]["flags"]), given["envelopes"]["malformed"]
+    return {
+        "gate": "GATE-SURF-02",
+        "scope": "bd-024.01-gate-surf-02-m0",
+        "roster_id": "bd-024.01.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-surf-02-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"exit-roster": roster, "js-consumer": "tests/conformance/js/verify_parity.mjs"},
+        "runner_inputs": ["fquarry-build"],
+        "controls": ["flag-mutations", "malformed", "decoder-negatives", "strict-json", "wrong-route",
+                     "substituted-identity"],
+        "steps": [
+            step("exit-classes", ", ".join(f"{exit_code} {says}" for exit_code, _, says in classes)),
+            step("flag-mutations", refused_all(flags), codec),
+            step("malformed", refused_all(malformed), codec),
+            step("round-trips", f"{unsafe}, {least}, {smallest}"),
+            step("decoder-negatives", refused_all(numbers), codec),
+            step("strict-json", refused_all(defects), codec),
+            step("parity-rust", f"canonical bytes {hashlib.sha256(jcs(payload)).hexdigest()}, "
+                                f"signed bytes {hashlib.sha256(signed_bytes).hexdigest()}"),
+            step("exit9-recovery", f"{original} is {recovery['settled']}"),
+            step("wrong-route", f"{original} is not settled"),
+            step("substituted-identity", f"{original} is not settled"),
+        ],
+    }
+
+
+def verify_04(load, _digest):
+    """The clean-host reproduction of §41.2: the bundle, each pin by the source that its archive must prove, the build
+    manifest, every M0 battery by the answers that its own stage file registers, the premises, and the three mutated
+    controls. No second program implements these rules, so this stage has no oracle."""
+    given = load("reproduced")
+    lock = tomllib.loads((REPO / "franken-stack.lock").read_text())
+    cut = "cut.m0.gate_verify_04.v1"
+    step = partial(external_step, cut)
+    other, incomplete = "FQUARRY-REF-232", "FQUARRY-REF-233"
+
+    def is_commit(text):
+        return len(text) == 40 and all(c in "0123456789abcdef" for c in text)
+
+    def name_of(locator, wanted):
+        return f"{re.split('[/#]', locator)[-1].removesuffix('.git')}@{wanted[:8] if is_commit(wanted) else wanted[1:]}"
+
+    # A commit proves itself, a crate its name and version, and a version of a repository the commit it was checked at.
+    pins = {name_of(cited["repository"], cited["commit"]): cited["commit"] for cited in given["cited"]}
+    for pin in (record["pin"] for record in lock["records"]):
+        locator, wanted = pin["locator"], pin["commit_or_version"]
+        if is_commit(wanted):
+            source = wanted
+        elif "#" in locator:
+            source = f"{locator.split('#')[1]} {wanted}"
+        else:
+            source = pin["evidence_status"]["CheckedAtPinnedSource"]["pin"]
+        pins[name_of(locator, wanted)] = source
+
+    def answers(gate):
+        stage = json.loads((HERE / gate / "stage.json").read_text())
+        return blake3(jcs(stage["registration"]["expected_outputs"]))
+
+    batteries, substitution = given["batteries"], given["substitution"]
+    controls = [
+        step("neg-substituted-head", f"{pins[substitution['by']]} stands in for {pins[substitution['pin']]}", other),
+        step("neg-missing-archive", substitution["pin"], incomplete),
+        step("neg-altered-compile-input", given["altered_input"], other),
+    ]
+    return {
+        "gate": "GATE-VERIFY-04",
+        "scope": "bd-057-gate-verify-04-m0",
+        "roster_id": "bd-057.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-verify-04-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["reproduced"],
+        "sources": {"stack-lock": "franken-stack.lock", "preparer": "tests/e2e/bd-057.sh"},
+        "runner_inputs": ["evidence", *PINNED_BUILDS, *TXDOT_TABLES],
+        "controls": [step.name for step in controls],
+        "steps": [
+            step("assemble-bundle", f"{len(pins)} pins, {len(given['closures'])} builds, {len(batteries)} batteries"),
+            *(step(f"resolve-{name.replace('@', '-')}", pins[name]) for name in sorted(pins)),
+            step("rebuild-clean-manifest", ", ".join(given["closures"])),
+            *(step(f"rerun-{each['bead'].lower()}", answers(each["gate"])) for each in batteries),
+            step("check-premise-tags",
+                 "each FACT has evidence, and each missing source is an unresolved premise"),
+            *controls,
+        ],
+    }
+
+
+GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
+         "gate-data-01": data_01, "gate-dep-01": dep_01,
+         "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
+         "gate-haul-01": haul_01,
+         "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
+         "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
+         "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
+         "gate-surf-01": surf_01, "gate-surf-02": surf_02,
+         "gate-tally-01": tally_01, "gate-twin-01": twin_01, "gate-verify-03": verify_03, "gate-verify-04": verify_04,
+         "gate-wall-01": wall_01, "int-num-001": num_001}
 
 
 def stage_file(gate):
@@ -3773,7 +5598,7 @@ def stage_file(gate):
         "input_provenance": {
             name: provenance.get(name, "protocol_control")
             for name in [*gate["fixtures"], *gate.get("sources", {}), *(["oracle"] if oracles else [])]
-        },
+        } | dict.fromkeys(gate.get("runner_inputs", []), "pinned_empirical"),  # battery.sh measures these on the runner
         "registration": {
             "gate": gate["gate"],
             "scope": gate["scope"],

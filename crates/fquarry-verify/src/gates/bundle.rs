@@ -47,6 +47,8 @@ pub const SOURCE_TREE_SKIP_DIRS: &[&str] = &[
     ".git",
     ".ntm",
     ".rch",
+    ".rch-go",
+    ".rch-tmp",
     "__pycache__",
     "cas",
     "data",
@@ -65,7 +67,7 @@ pub const SOURCE_TREE_SKIP_DIRS: &[&str] = &[
 ];
 
 /// File names skipped at any depth when hashing a clean source tree (producer parity).
-pub const SOURCE_TREE_SKIP_FILES: &[&str] = &[".DS_Store"];
+pub const SOURCE_TREE_SKIP_FILES: &[&str] = &[".DS_Store", ".rch-clean-overlay-base.tar"];
 
 /// Gate identifier newtype (e.g. `GATE-VERIFY-01`, `GATE-GYM-03`).
 ///

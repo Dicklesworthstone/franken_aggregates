@@ -8,6 +8,7 @@
 //!   variant outside the four §40.5 variants (`CheckedAtPinnedSource`, `ObservedWorkingTree`,
 //!   `ReportedInCompanion`, `NotReproducedHere`).
 
+pub mod assemble;
 pub mod bundle;
 pub use bundle::*;
 
