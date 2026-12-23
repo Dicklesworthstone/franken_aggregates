@@ -1,0 +1,14 @@
+{
+  "schema": "fquarry.gate_logi_02.oracle_outputs.v1",
+  "gate": "GATE-LOGI-02",
+  "milestone": "M0",
+  "oracles": [
+    {
+      "id": "b4-known-answers-py",
+      "source_path": "planning/brenner/deliverables/scripts/b4_known_answers.py",
+      "script_lines": "44-54",
+      "script_blake3": "eb04d9198e59f51f825547954f6fffed858faf9646bd5b19abc7c2af54bb88ce",
+      "stdout_blake3": "eac0e51c8d186568ef4453f66c687b7c58021f950a607862fecc38d5297c70e5"
+    }
+  ]
+}

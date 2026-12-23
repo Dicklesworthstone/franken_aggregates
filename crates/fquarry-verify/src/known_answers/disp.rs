@@ -12,7 +12,7 @@
 //! signed M1 trace (`BD-041`) are M1 deliverables; this battery stays their reference oracle.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 /// Canonical gate identifier for M0 dispatch known answers (§20.8, §45.3).
 pub const GATE_DISP_01_ID: &str = "GATE-DISP-01";
@@ -2121,47 +2121,7 @@ pub fn rerun_gate_disp_01_v1(
             arg: argv.join(" "),
         });
     }
-    let expected_inputs = gate_disp_01_pinned_inputs();
-    if inputs.len() != expected_inputs.len() {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "GATE-DISP-01 expects {} pinned inputs (8 fixtures + DR1/DR2 cuts), found {}",
-                expected_inputs.len(),
-                inputs.len()
-            ),
-        });
-    }
-    let mut seen = BTreeSet::new();
-    let expected_map: BTreeMap<&str, &WireDigest> = expected_inputs
-        .iter()
-        .map(|p| (p.name.as_str(), &p.digest))
-        .collect();
-    for inp in inputs {
-        if !seen.insert(inp.name.as_str()) {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("duplicate pinned input `{}`", inp.name),
-            });
-        }
-        if inp.provenance != FixtureProvenance::ProtocolControl {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("GATE-DISP-01 input `{}` must be ProtocolControl", inp.name),
-            });
-        }
-        let Some(exp_digest) = expected_map.get(inp.name.as_str()) else {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("unregistered GATE-DISP-01 input `{}`", inp.name),
-            });
-        };
-        if &&inp.digest != exp_digest {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!(
-                    "pinned input digest mismatch for `{}`: bundle {} != verifier {}",
-                    inp.name, inp.digest, exp_digest
-                ),
-            });
-        }
-    }
+    require_pinned_inputs(inputs, gate_disp_01_pinned_inputs())?;
     gate_disp_01_expected_outputs().map_err(|e| VerifyFailure::RerunExecutionFailed {
         detail: e.to_string(),
     })

@@ -1,0 +1,506 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "haul-01": "protocol_control",
+    "haul-02": "protocol_control",
+    "haul-03": "protocol_control",
+    "haul-04": "protocol_control",
+    "haul-05": "protocol_control",
+    "haul-06": "protocol_control",
+    "haul-07": "protocol_control",
+    "haul-08": "protocol_control",
+    "haul-09": "protocol_control",
+    "haul-10": "protocol_control",
+    "haul-11": "protocol_control",
+    "haul-12": "protocol_control",
+    "haul-13": "protocol_control",
+    "haul-14": "protocol_control",
+    "haul-15": "protocol_control",
+    "haul-16": "protocol_control",
+    "haul-17": "protocol_control",
+    "haul-18": "protocol_control",
+    "haul-19": "protocol_control",
+    "haul-20": "protocol_control",
+    "haul-21": "protocol_control",
+    "haul-22": "protocol_control",
+    "haul-23": "protocol_control",
+    "haul-24": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-HAUL-01",
+    "scope": "bd-021.09-gate-haul-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "b041af07845bb74530b784ef806b868dc9205d77a03285f2b6f436be7f33a7a2",
+        "mutated_controls": "898e12f539a23b021bb6a2c804ad379e33fc407475a2069fe2835bd8299072ce"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-haul-01-m0-v1",
+      "steps": [
+        {
+          "step": "haul-01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-02",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-04",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-09",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-13",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-14",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-15",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-16",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-17",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-18",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-19",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-20",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-21",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-22",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-23",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "haul-24",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutated-controls",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "haul-01",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-02",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-03",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-04",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-05",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-06",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-07",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-08",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-09",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-10",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-11",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-12",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-13",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-14",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-15",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-16",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-17",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-18",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-19",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-20",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-21",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-22",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-23",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "haul-24",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutated-controls",
+        "expected_cut": "m0-gate-haul-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "25",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-haul-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-20-4-and-23-cfr-658-17-exact-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_haul01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "haul-01",
+        "digest": "9f6aaf2c2525702339b6801988f1f501e95c27b82751228b0f0bae4446516131"
+      },
+      {
+        "name": "haul-02",
+        "digest": "923fdb5df9c8b4c3183f7c2f23fa0fb5e31f3556620982ae968a4a0b3e57a2e8"
+      },
+      {
+        "name": "haul-03",
+        "digest": "9c997d55c1a6a3312ba95908e640c4bc0cf10d0ec4dd209757a8887ecc30d704"
+      },
+      {
+        "name": "haul-04",
+        "digest": "5d25089b123eaf068436ecaf19c0dd503fe2c0d45043ffc00e60c327d648580d"
+      },
+      {
+        "name": "haul-05",
+        "digest": "07e4c03ea14de695f51f505dfb2335028bf3ebfd607a5b8241107dbbc4099abf"
+      },
+      {
+        "name": "haul-06",
+        "digest": "50f4597ed8149168f195598eb9c8158db8ccb10139c0f29bf71df678b38002f0"
+      },
+      {
+        "name": "haul-07",
+        "digest": "4e668acdff2e351b7a07586f29791648034572e42754c447c78c6c36821ef3e9"
+      },
+      {
+        "name": "haul-08",
+        "digest": "10666fe9dcf315fceee3161f8c93da6aad2c531c9bf78ba8e266d5774b3dd6af"
+      },
+      {
+        "name": "haul-09",
+        "digest": "2ef5df291f06b996d35d3167db2df970134824ea119766e90a5c478e88f06ca3"
+      },
+      {
+        "name": "haul-10",
+        "digest": "0a0572b4929e6e1de5fea827c889dff876618d97be3783970329e32109d96b7e"
+      },
+      {
+        "name": "haul-11",
+        "digest": "08cbfb6f63e0cf73c1a3691ba9e1d3f7fc396b1400fe1d0704b21614e053994e"
+      },
+      {
+        "name": "haul-12",
+        "digest": "d29f291933e3669ff91c59bc9c3110191a95b471345984b96226aff262ec3da4"
+      },
+      {
+        "name": "haul-13",
+        "digest": "df69c3ecb59ab757bf9e18540fb8f3ea48f66f80c28a39adaef2458a18f2f358"
+      },
+      {
+        "name": "haul-14",
+        "digest": "12a23646fb0edc6a01c528e19c4e3086bac7a8c99ed614bb11bd19bbf4542bed"
+      },
+      {
+        "name": "haul-15",
+        "digest": "4688639c5ca849241a3e826add5a58f03c5a77946ccd5906dbc5070f7787c85e"
+      },
+      {
+        "name": "haul-16",
+        "digest": "45371d5e27731a6a819a78bc2f906f90d71c53a3173ab137e4ee2b88e7d9517b"
+      },
+      {
+        "name": "haul-17",
+        "digest": "71ed264341b05912d2d23de576d9ae5b63a5198924df2835ec478920562059f7"
+      },
+      {
+        "name": "haul-18",
+        "digest": "9ed8ccbd0a6b7675de30dd41ee8bf47778cb34c275976a45ee48d614194ad2e1"
+      },
+      {
+        "name": "haul-19",
+        "digest": "d8febe2525085ae5d214b046d9bc3e42f8ea18a21f69a719ec1f8611b1ae1754"
+      },
+      {
+        "name": "haul-20",
+        "digest": "e7a3c491317869516d3bd94154d8765d9e13fcf89e51a802e0e111ccb9352936"
+      },
+      {
+        "name": "haul-21",
+        "digest": "5eb94939d23698d2efdd3a1a70c41ad4ba3dad5c23777d1ce9f5a8ad63fc4492"
+      },
+      {
+        "name": "haul-22",
+        "digest": "f1f887ec6cbd4c10b1d57989f80f664897b6607c00ceb267f4e1bb1f84f49133"
+      },
+      {
+        "name": "haul-23",
+        "digest": "dec5499b2745b2fd0b59693e42fd347f6242d882ea7163f8993f376da7867ac4"
+      },
+      {
+        "name": "haul-24",
+        "digest": "c728c00f40de477291489a4a7e60498e5ef692a24f4d722057864450ef05f789"
+      },
+      {
+        "name": "mutated-controls",
+        "digest": "2949d2dc43ebb19b123c32021e5768f51eb25293189b9f6e28977ef663cf410f"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

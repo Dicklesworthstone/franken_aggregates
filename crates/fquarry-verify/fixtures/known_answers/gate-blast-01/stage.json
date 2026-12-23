@@ -1,0 +1,236 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "blast-01-ref-boundaries": "protocol_control",
+    "blast-02-ka16-window-4ms": "protocol_control",
+    "blast-03-ka16-window-separated": "protocol_control",
+    "blast-04-ka16-window-uncertainty": "protocol_control",
+    "blast-05-ka16-airblast-basis": "protocol_control",
+    "blast-06-ka16-flyrock-protrusion": "protocol_control",
+    "blast-07-ka16-method-instrument": "protocol_control",
+    "blast-08-extraction-closure": "protocol_control",
+    "blast-09-extraction-negatives": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-BLAST-01",
+    "scope": "bd-021.04-gate-blast-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "ced3b844f5e24499dba80a1577d6d0ddc10acc1789019c69ef320e134ae7960d",
+        "mutated_controls": "e126a48d67445c5a990dd0786e7bd40eac4b66143cf5401004515da6c70047e2"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-blast-01-m0-v1",
+      "steps": [
+        {
+          "step": "blast-01-ref-boundaries",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-02-ka16-window-4ms",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-03-ka16-window-separated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-04-ka16-window-uncertainty",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-05-ka16-airblast-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-06-ka16-flyrock-protrusion",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-07-ka16-method-instrument",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-08-extraction-closure",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "blast-09-extraction-negatives",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutated-controls",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "blast-01-ref-boundaries",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-02-ka16-window-4ms",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-03-ka16-window-separated",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-04-ka16-window-uncertainty",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-05-ka16-airblast-basis",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-06-ka16-flyrock-protrusion",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-07-ka16-method-instrument",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-08-extraction-closure",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "blast-09-extraction-negatives",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutated-controls",
+        "expected_cut": "m0-gate-blast-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "10",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-blast-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-15-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_blast01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "blast-01-ref-boundaries",
+        "digest": "3b8a1b726033c1e6cf9aae00f718c090fee5534424a0d4c9fe698dc90ec157b5"
+      },
+      {
+        "name": "blast-02-ka16-window-4ms",
+        "digest": "39aae2bb468c551e03988cca072e07e8d52ef44e7b6dcbee6fd5cc7cfe3cfcec"
+      },
+      {
+        "name": "blast-03-ka16-window-separated",
+        "digest": "0b61c60c549b69a01da908a956df635c108589184171959d9ae09f9c6eb675c5"
+      },
+      {
+        "name": "blast-04-ka16-window-uncertainty",
+        "digest": "a2906edda4d2b9d465529bcb30b77a1f9a350fe40cbad2ff1f6d97ed5a2e75ed"
+      },
+      {
+        "name": "blast-05-ka16-airblast-basis",
+        "digest": "4cbb196e6c0da76e411ccdd7ea13ba84f751c43becd10c2b754ab2e8f1d46877"
+      },
+      {
+        "name": "blast-06-ka16-flyrock-protrusion",
+        "digest": "2dd5425dc2f3a2af23798e1b56c1c0986eb78820331417bcb70dc122737f2229"
+      },
+      {
+        "name": "blast-07-ka16-method-instrument",
+        "digest": "62a57fe88af305dba7df9f0bcd461385529f420e9afd90baadc43bd740ff2f57"
+      },
+      {
+        "name": "blast-08-extraction-closure",
+        "digest": "49f059d661798981d8580937bc657c8d98efeb74daa00df0efc6dfad8e1c28cf"
+      },
+      {
+        "name": "blast-09-extraction-negatives",
+        "digest": "73ebd2b45639dbbf32a301bed22c276db2d0a2ffeae72daa2a9630355f12a69c"
+      },
+      {
+        "name": "mutated-controls",
+        "digest": "77ea25db0d68bce7a536f200069538cefa0a94208e5f20aace130a2091cae307"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

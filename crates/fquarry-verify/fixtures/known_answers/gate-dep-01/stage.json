@@ -1,0 +1,386 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "dep-01-legacy-scenario": "protocol_control",
+    "dep-02-ka-agg-21": "protocol_control",
+    "dep-03-royalty-basis": "protocol_control",
+    "dep-04-layer-projection": "protocol_control",
+    "dep-05-ka-agg-07": "protocol_control",
+    "dep-06-ghall4-and-rights": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-DEP-01",
+    "scope": "bd-021.03-gate-dep-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "7c00fe67c5de09042f5087ed6aeeb5a9fdbc842633936b6095bd437225326e85",
+        "mutated_controls": "ef394577b950c7e7f593d4d6b83d541b28213e3413a362b5755c49e76a7268b9"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-dep-01-m0-v1",
+      "steps": [
+        {
+          "step": "dep-01-legacy-scenario",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dep-02-ka-agg-21",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dep-03-royalty-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dep-04-layer-projection",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dep-05-ka-agg-07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dep-06-ghall4-and-rights",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-01-missing-formula",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-02-reapplied-mask",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-03-mixed-layer-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-04-royalty-37pct-reserve-share",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-05-ghall4-missing-price-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-06-ghall4-missing-spec-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-07-ghall4-missing-tenure-split",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-08-ghall4-missing-materiality-10pct",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-09-ghall4-reserve-disclosure-claim-true",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-10-setback-crossing",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-11-expired-lease",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-12-missing-joint-schedule",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-13-mismatched-joint-schedule",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "dep-01-legacy-scenario",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dep-02-ka-agg-21",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dep-03-royalty-basis",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dep-04-layer-projection",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dep-05-ka-agg-07",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dep-06-ghall4-and-rights",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-01-missing-formula",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-02-reapplied-mask",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-03-mixed-layer-basis",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-04-royalty-37pct-reserve-share",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-05-ghall4-missing-price-basis",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-06-ghall4-missing-spec-basis",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-07-ghall4-missing-tenure-split",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-08-ghall4-missing-materiality-10pct",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-09-ghall4-reserve-disclosure-claim-true",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-10-setback-crossing",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-11-expired-lease",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-12-missing-joint-schedule",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-13-mismatched-joint-schedule",
+        "expected_cut": "m0-gate-dep-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "19",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-dep-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-14-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_dep01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "dep-01-legacy-scenario",
+        "digest": "a54a618630776a94cc2f6412c08b77790de2aea7873426d6cd7910d20d93c25d"
+      },
+      {
+        "name": "dep-02-ka-agg-21",
+        "digest": "e972645df018cabc3a79fb727a88d5fbab8ca1e62160259361792f50ddbaa7eb"
+      },
+      {
+        "name": "dep-03-royalty-basis",
+        "digest": "3cd7272d9c352a69f385d0c54736a5b32da0da2417b8cbcad1a84acf58a22f4a"
+      },
+      {
+        "name": "dep-04-layer-projection",
+        "digest": "acfd0c263366b5eac5d165915089859550a8448ebea2aa46a55496d0840b16e0"
+      },
+      {
+        "name": "dep-05-ka-agg-07",
+        "digest": "d3a440fb27038781b3668a8b415f8d684f95981427d3e36870b3486fa3615f49"
+      },
+      {
+        "name": "dep-06-ghall4-and-rights",
+        "digest": "78227a0a65af2bd9b51a31dba6689306047e1fc7bacab1dbba5781cb1cc1b7cb"
+      },
+      {
+        "name": "neg-01-missing-formula",
+        "digest": "b701d0fd8fc102cf4a4c76b34aff1c87549b04a1a82dd87f99f846d5c6a2ba66"
+      },
+      {
+        "name": "neg-02-reapplied-mask",
+        "digest": "de4c293bb785ba8027dc539e0a46f5fa4cc16b3fb6baf6471e88904c806e70c3"
+      },
+      {
+        "name": "neg-03-mixed-layer-basis",
+        "digest": "62927453883fff44acd1df7e987e42f9328946f9a2bb124870c3b8bda5d8578c"
+      },
+      {
+        "name": "neg-04-royalty-37pct-reserve-share",
+        "digest": "5883d1fe882424c7d4fb4b5a4f488a53b3e0211c7a00ce6bdd6215eb663f0896"
+      },
+      {
+        "name": "neg-05-ghall4-missing-price-basis",
+        "digest": "1d12ba2c1c33e74487910edfb4cfaea959b128fc66b26ba4289883c40dc68156"
+      },
+      {
+        "name": "neg-06-ghall4-missing-spec-basis",
+        "digest": "72cee8e8720e2c8588414c9fff91998c16f90adf54713b9797b3bb28431ddd3a"
+      },
+      {
+        "name": "neg-07-ghall4-missing-tenure-split",
+        "digest": "d3fb255cbd565a74be9c44d57ba9d03d16f55747b83973af1cca5a5475bc8a9e"
+      },
+      {
+        "name": "neg-08-ghall4-missing-materiality-10pct",
+        "digest": "114c11f2e6a053d7df0bc53cdb632c62c3386d09242bda03240b0678c40b313d"
+      },
+      {
+        "name": "neg-09-ghall4-reserve-disclosure-claim-true",
+        "digest": "fb4610e29a778949d798656d829b097602f764b3668451d20df901fb3008d909"
+      },
+      {
+        "name": "neg-10-setback-crossing",
+        "digest": "877c89cdc9fecd5992d38bbb139b01ec878591c6152061edd744812620f0c7d9"
+      },
+      {
+        "name": "neg-11-expired-lease",
+        "digest": "7baf0d1472270eff763d2e6b347cd6540f6745ff6770f1af99042bc2fdd076ec"
+      },
+      {
+        "name": "neg-12-missing-joint-schedule",
+        "digest": "18c6f2585a3adc29dfcb5d3508b3c4a0b6f07b9bf7e9651586cdfd5c974e3697"
+      },
+      {
+        "name": "neg-13-mismatched-joint-schedule",
+        "digest": "098ce3f20f4d146e247b956832094642251ca54f480bdac53c35ecec8ba04760"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

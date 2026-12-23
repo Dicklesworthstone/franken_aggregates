@@ -1,0 +1,428 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "lp-case-a": "protocol_control",
+    "lp-case-b": "protocol_control",
+    "lp-case-c": "protocol_control",
+    "lp-case-d": "protocol_control",
+    "lp-case-e": "protocol_control",
+    "ka-agg-02-04-05": "protocol_control",
+    "refuters-b2-b1": "protocol_control",
+    "ka-agg-14-whiten": "protocol_control",
+    "conservation-px-agg-23": "protocol_control",
+    "reported-slate-e273": "protocol_control",
+    "r2-source-cut": "protocol_control",
+    "b2-refuters": "protocol_control",
+    "x5-b2-audit": "protocol_control",
+    "b1-whiten-circuit-test": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-PLANT-01",
+    "scope": "bd-021.05-gate-plant-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "954918e761a62dee6ea53820d28745349f948048c7d0c560537c82230e00e28e",
+        "mutated_controls": "1927b3c46e37c216f12809122b559fa48e48b7159004f8e9150b663a9a534d31"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-plant-01-m0-v1",
+      "steps": [
+        {
+          "step": "lp-case-a",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lp-case-b",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lp-case-c",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lp-case-d",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lp-case-e",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-02-04-05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "refuters-b2-b1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-14-whiten",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "conservation-px-agg-23",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "reported-slate-e273",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-01-lp-cents-before-cert",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-02-lp-infeasible-rhs",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-03-wet-dry-two-world-indeterminate",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-04-rank1-split-unidentified",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-05-b1-trapped-oversize",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-06-ka14-wrong-forward-order",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-07-ka14-forced-trapped-fine",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-08-conservation-900kg-drift",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-09-conservation-opposite-sign-excursion",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-10-slate-reject-moisture-loss",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-11-slate-unclosed-water",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "lp-case-a",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lp-case-b",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lp-case-c",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lp-case-d",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lp-case-e",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-02-04-05",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "refuters-b2-b1",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-14-whiten",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "conservation-px-agg-23",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "reported-slate-e273",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-01-lp-cents-before-cert",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-02-lp-infeasible-rhs",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-03-wet-dry-two-world-indeterminate",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-04-rank1-split-unidentified",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-05-b1-trapped-oversize",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-06-ka14-wrong-forward-order",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-07-ka14-forced-trapped-fine",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-08-conservation-900kg-drift",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-09-conservation-opposite-sign-excursion",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-10-slate-reject-moisture-loss",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-11-slate-unclosed-water",
+        "expected_cut": "m0-gate-plant-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "21",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-plant-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-16-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_plant01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "lp-case-a",
+        "digest": "989cb707aba93eab46bc391f879ff28549c994cf33e1c8eaac16ace20ea9f70d"
+      },
+      {
+        "name": "lp-case-b",
+        "digest": "d1315148296fa99e746c4ed8bbb80d7c15864c5734acde3b62e9abdf40181831"
+      },
+      {
+        "name": "lp-case-c",
+        "digest": "69069a7c1b66becccba3ecffafc3609d3f15a18ac83d7ec79e9dafb2bc723aea"
+      },
+      {
+        "name": "lp-case-d",
+        "digest": "4334f23acf27b57fd1b3f07a923a49acb29e9fc4991fd825789d4e063637263c"
+      },
+      {
+        "name": "lp-case-e",
+        "digest": "f9b39e420640312d73866ce4916ebe3f634f7f10f1ad89f5ee1e60ae2f876203"
+      },
+      {
+        "name": "ka-agg-02-04-05",
+        "digest": "c2006d7b693350805e0cab13f9aa849195020eb487f150fd14b35184f2bd14f8"
+      },
+      {
+        "name": "refuters-b2-b1",
+        "digest": "4094069bfd3df97b5936a9f956b2d3597378d27b42983aab61f5b4ad8183be16"
+      },
+      {
+        "name": "ka-agg-14-whiten",
+        "digest": "9dc17fefa5b6cc4c6a60fcb90b901b760cf23b694e1815f65b78dde816311c60"
+      },
+      {
+        "name": "conservation-px-agg-23",
+        "digest": "55cd86eab437906ab76dd9d03e952a7dd32f40ce66f4f3e7426066793bfd5e3b"
+      },
+      {
+        "name": "reported-slate-e273",
+        "digest": "dd3a5f660900ad05ccd73b1608a09a546a358a3da7471907d0f6a10f6b5688d5"
+      },
+      {
+        "name": "neg-01-lp-cents-before-cert",
+        "digest": "5cb0fd46225c1f86f800639b32368f8d25391cce274ba3230031008e74e7407e"
+      },
+      {
+        "name": "neg-02-lp-infeasible-rhs",
+        "digest": "f642e866031c80d2b6cca72ffb89fbce522c3ece9d091ac6236765d969b6b5fe"
+      },
+      {
+        "name": "neg-03-wet-dry-two-world-indeterminate",
+        "digest": "3d24f09394cbb5a76047667f65e633ec23db645aeb1a1d296d101b0ed87eecfc"
+      },
+      {
+        "name": "neg-04-rank1-split-unidentified",
+        "digest": "07056cd635650a1949a2499fb27b880c356e8c520e02becf578b85e161a4e75d"
+      },
+      {
+        "name": "neg-05-b1-trapped-oversize",
+        "digest": "4b1f60c96a52f98923cf0dac30bfdd450f80bfc171056feb2af1c3586839586e"
+      },
+      {
+        "name": "neg-06-ka14-wrong-forward-order",
+        "digest": "a2a20153db9e2d83113eae23d4672065f9ee92ec2d3fa681f8f791acfd050e32"
+      },
+      {
+        "name": "neg-07-ka14-forced-trapped-fine",
+        "digest": "e14c604b9aef0830babc45743b15ff544179db9bb46b15d0a2045ac80f2e4d80"
+      },
+      {
+        "name": "neg-08-conservation-900kg-drift",
+        "digest": "689fafed980ca6b3f758cab56eb19bfc0426db9d352c584cead8917e2c4c93bf"
+      },
+      {
+        "name": "neg-09-conservation-opposite-sign-excursion",
+        "digest": "e492cf4910690bd4e4eb730435dbad74c8b061c11aa0bc91f4b6668e5323f500"
+      },
+      {
+        "name": "neg-10-slate-reject-moisture-loss",
+        "digest": "b72d43d72c78e4a814305849c6abbb3437a6ae236043a9314f43adee638801d3"
+      },
+      {
+        "name": "neg-11-slate-unclosed-water",
+        "digest": "64f2d1d5026e6035a6c5af10aa25beabbf6000f7b157196a68c75d761c35e1e4"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

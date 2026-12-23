@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 /// Canonical gate identifier for M0 deposit known answers (§14.8, §45.3).
 pub const GATE_DEP_01_ID: &str = "GATE-DEP-01";
@@ -4556,7 +4556,7 @@ pub fn gate_dep_01_pinned_inputs() -> Vec<PinnedInput> {
     PINNED_GATE_DEP_01_FIXTURES
         .iter()
         .map(|(step_id, raw)| PinnedInput {
-            name: format!("fixture:{step_id}"),
+            name: step_id.to_string(),
             digest: blake3_wire_digest(raw.as_bytes()),
             provenance: FixtureProvenance::ProtocolControl,
         })
@@ -4609,23 +4609,7 @@ pub fn rerun_gate_dep_01_v1(
         arg: "--cut <missing>".to_string(),
     })?;
 
-    // Verify every one of the 6 pinned fixtures is present with exact matching digest.
-    for &(step_id, raw) in &PINNED_GATE_DEP_01_FIXTURES {
-        let expected_name = format!("fixture:{step_id}");
-        let expected_digest = blake3_wire_digest(raw.as_bytes());
-        let matched = inputs
-            .iter()
-            .any(|inp| inp.name == expected_name && inp.digest == expected_digest);
-        if !matched {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: expected_name,
-                detail:
-                    "bundle pinned inputs missing or mismatched expected GATE-DEP-01 fixture digest"
-                        .to_string(),
-            });
-        }
-    }
-
+    require_pinned_inputs(inputs, gate_dep_01_pinned_inputs())?;
     let roster = load_pinned_roster().map_err(|err| VerifyFailure::RerunExecutionFailed {
         detail: err.to_string(),
     })?;

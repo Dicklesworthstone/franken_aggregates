@@ -1,0 +1,642 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "tally-01": "protocol_control",
+    "tally-02": "protocol_control",
+    "tally-03": "protocol_control",
+    "tally-04": "protocol_control",
+    "tally-05": "protocol_control",
+    "tally-06": "protocol_control",
+    "tally-07": "protocol_control",
+    "tally-08": "protocol_control",
+    "tally-09": "protocol_control",
+    "tally-10": "protocol_control",
+    "tally-11": "protocol_control",
+    "tally-12": "protocol_control",
+    "tally-13": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-TALLY-01",
+    "scope": "bd-021.06-gate-tally-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "fb4336e6a4879ee8bda41997ecdee857d15f2a0b1585cac4bef00a303566c666",
+        "mutated_controls": "afebdf323f988009bf14e3095d9ac61381e4ed2bfc5fe05967e9a48835943c9d"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-tally-01-m0-v1",
+      "steps": [
+        {
+          "step": "tally-01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-02",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-04",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-09",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-13",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tally-05-boundary-mc-replication",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-02-gross-error",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-03-rank-deficit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "foil-tally-04-drop-moisture-cov",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-05-unconstrained-negative-i1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-05-clip-to-zero-imbalance",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-05-unclosed-promotion",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "foil-tally-06-block-diagonal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "foil-tally-06-same-sign",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-07-unsupported-residual",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-10-stale-reservation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-10-changed-payload",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-10-absent-scale-action",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-10-categorical-preaudit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-11-rehandle-destination-mutated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-11-hold-epoch-mutated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-11-segregation-mutated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-12-unexplained-residual-post",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-13-manufactured-mass",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-13-negative-stock",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tally-13-unclosed-balance",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "tally-01",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-02",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-03",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-04",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-05",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-06",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-07",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-08",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-09",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-10",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-11",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-12",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-13",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tally-05-boundary-mc-replication",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-02-gross-error",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-03-rank-deficit",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "foil-tally-04-drop-moisture-cov",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-05-unconstrained-negative-i1",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-05-clip-to-zero-imbalance",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-05-unclosed-promotion",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "foil-tally-06-block-diagonal",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "foil-tally-06-same-sign",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-07-unsupported-residual",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-10-stale-reservation",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-10-changed-payload",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-10-absent-scale-action",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-10-categorical-preaudit",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-11-rehandle-destination-mutated",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-11-hold-epoch-mutated",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-11-segregation-mutated",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-12-unexplained-residual-post",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-13-manufactured-mass",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-13-negative-stock",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-tally-13-unclosed-balance",
+        "expected_cut": "m0-gate-tally-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "34",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-tally-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-17-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_tally01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "tally-01",
+        "digest": "317ca28565b7808db7d4ac74d5fab2d6220b7e49d6147a70387a81b676e6be5c"
+      },
+      {
+        "name": "tally-02",
+        "digest": "9f42f62d5383162d9baac98ee84f13c1cf49082edf41296f4455ebb4efd33862"
+      },
+      {
+        "name": "tally-03",
+        "digest": "cec97348dc0c9d88ed37e20dc437cb9def54aeab0420e06a55cd70800c996432"
+      },
+      {
+        "name": "tally-04",
+        "digest": "1ccb6a50808a7b5cf617879644db6dfb60af7aa62a3ccb508b422c6a8e6ff603"
+      },
+      {
+        "name": "tally-05",
+        "digest": "69ba82fa7e94a4dcb8e171d905cf46d9cf3643d91be4ac2847c7ecea60cc9ba6"
+      },
+      {
+        "name": "tally-06",
+        "digest": "26b7c688438046a3493b7fc194228cf035d8225e1164b5a9a1835c5f1e7696ec"
+      },
+      {
+        "name": "tally-07",
+        "digest": "360b60f95de695764be8cd1df279dbdbb852e1f72fc31a55c0c1871b26dc3027"
+      },
+      {
+        "name": "tally-08",
+        "digest": "41320eca5ea3f6d096f9ba83740d2ac423127bfb1e23841a7cecb179d823db14"
+      },
+      {
+        "name": "tally-09",
+        "digest": "8a43ef9fa16ae9ee1c6475c01b90cfb91bebfe6fd3a9fdd81a0bb8ff37b8a5ed"
+      },
+      {
+        "name": "tally-10",
+        "digest": "fd0f9b63c876030c25d097e968b92d915ea221c6f9bfe9025abd06df3532ba09"
+      },
+      {
+        "name": "tally-11",
+        "digest": "b6e13b67224446be01329643e2371e8b9987a86cefed3ed21882c9ebc0f761ed"
+      },
+      {
+        "name": "tally-12",
+        "digest": "18e5449bbc91ad8a307c215887568c1d476b599af991a524d9b39e5135c1e4b7"
+      },
+      {
+        "name": "tally-13",
+        "digest": "6f997fd2c073582d8c69f93c575a929bba7c24b4561adc4e9c5f1936efc726a0"
+      },
+      {
+        "name": "tally-05-boundary-mc-replication",
+        "digest": "722a96472b69cf0f1675116d39fa6c5090ff545f77e670ed51d4624cf651d011"
+      },
+      {
+        "name": "neg-tally-02-gross-error",
+        "digest": "8fa5538528a14a611593e28a6897501711a276619ed109f89437c6b229d4a282"
+      },
+      {
+        "name": "neg-tally-03-rank-deficit",
+        "digest": "d44c75283edfeee87f42ca88d9afaac59261fa1f6bdd65847cff78d43a642f2b"
+      },
+      {
+        "name": "foil-tally-04-drop-moisture-cov",
+        "digest": "8edafd8302db12f322da6761ca4ed9304aa670177180275188ae92951ec61695"
+      },
+      {
+        "name": "neg-tally-05-unconstrained-negative-i1",
+        "digest": "2d215bed8ff98fa326125b425f13885c0c6121b82b82c15ad2e969b1d98d2510"
+      },
+      {
+        "name": "neg-tally-05-clip-to-zero-imbalance",
+        "digest": "11b4b9d43be803e5d39d339d569081b205ec87becd04b3d4321fbdd20426774e"
+      },
+      {
+        "name": "neg-tally-05-unclosed-promotion",
+        "digest": "f0b9a7b4f593852cca015a19af8621ed6c96abcbd6d282da37a95b2355bad55a"
+      },
+      {
+        "name": "foil-tally-06-block-diagonal",
+        "digest": "3cba1dafc3822c26102bd45dbd6828caabd0d42a881b34dbae90c92ac66a0289"
+      },
+      {
+        "name": "foil-tally-06-same-sign",
+        "digest": "aa00bbcd7ccadd5aa398d45033fc611dcee7e8c6601424b334999b89cfdbc3c8"
+      },
+      {
+        "name": "neg-tally-07-unsupported-residual",
+        "digest": "c6b86e4127071bb963ee745af9e85d78e8d195de815adcac87b29550fa2ad0bd"
+      },
+      {
+        "name": "neg-tally-10-stale-reservation",
+        "digest": "c34317f66a4e3cd7e09dfdfb45955e26d81955b647763f86ff98a4efac854673"
+      },
+      {
+        "name": "neg-tally-10-changed-payload",
+        "digest": "94a6f142b368da220d761b6db037299bf84b02d4f48dcc33cab8c56d7238804d"
+      },
+      {
+        "name": "neg-tally-10-absent-scale-action",
+        "digest": "4b5a033408497fa409511481b830945536f5fdaf22f958e01afac15bfa4165a6"
+      },
+      {
+        "name": "neg-tally-10-categorical-preaudit",
+        "digest": "a60a39ca308e9efbbe48a869ffcb096df5581d425c72135c68fb78aa25425b37"
+      },
+      {
+        "name": "neg-tally-11-rehandle-destination-mutated",
+        "digest": "fb667e0f5e1900e79e9f932b9455586f42096b8e3d471327255c8b5acf52b5e7"
+      },
+      {
+        "name": "neg-tally-11-hold-epoch-mutated",
+        "digest": "7731f85f4244bce6ed392240cd0669721ee6709335a22251f0d8c6d9c75bb817"
+      },
+      {
+        "name": "neg-tally-11-segregation-mutated",
+        "digest": "2c367caf8c32a5efff74d2e222bb0296042f3141763d48b5ee4405c3efa668b5"
+      },
+      {
+        "name": "neg-tally-12-unexplained-residual-post",
+        "digest": "2a3a44aa818cee98617c278338a968b37956659d808784de65c0efcad07a38d4"
+      },
+      {
+        "name": "neg-tally-13-manufactured-mass",
+        "digest": "6d7ce9d2d9a67d262cec05be4b438c49623018a5874d95e7f8bedf3a8f2912ed"
+      },
+      {
+        "name": "neg-tally-13-negative-stock",
+        "digest": "568382c49d2075d108cbdb9db3e7b6b546dfe3859c86947ac828bb5fa496f818"
+      },
+      {
+        "name": "neg-tally-13-unclosed-balance",
+        "digest": "b9fa337162661e3a9b4ca93a36c904084b250d6275cdb79c78d687d479c42b18"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

@@ -31,6 +31,29 @@ use fquarry_wire::WireDigest;
 use crate::gates::bundle::{OutputDigest, PinnedInput};
 use crate::gates::verdict::VerifyFailure;
 
+/// Refuses a rerun whose bundle lacks one of the battery's pinned inputs or lists it with another digest. The bundle
+/// may list more, such as the output of the battery's oracle.
+pub(crate) fn require_pinned_inputs(
+    inputs: &[PinnedInput],
+    pinned: Vec<PinnedInput>,
+) -> Result<(), VerifyFailure> {
+    for pin in pinned {
+        if !inputs
+            .iter()
+            .any(|input| input.name == pin.name && input.digest == pin.digest)
+        {
+            return Err(VerifyFailure::RerunOutputMismatch {
+                detail: format!(
+                    "the bundle does not pin `{}` with digest {}",
+                    pin.name, pin.digest
+                ),
+                output_name: pin.name,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Canonical stage identifier for the BD-013 registered toy gate (`GATE-VERIFY-01` M0 qualification).
 pub const TOY_GATE_ID: &str = "GATE-VERIFY-01";
 /// Canonical toy-gate roster identifier.

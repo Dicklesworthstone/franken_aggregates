@@ -15,7 +15,7 @@
 //! fixture-local mirrors of §17.4.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 /// Canonical gate identifier for M0 Tally known answers (§17.8, §45.3).
 pub const GATE_TALLY_01_ID: &str = "GATE-TALLY-01";
@@ -6068,8 +6068,7 @@ pub fn gate_tally_01_expected_outputs() -> Result<Vec<OutputDigest>, TallyRefusa
 /// Registered offline verifier entry point for `RegisteredEntryPoint::BuiltinGateTally01V1`
 /// (BD-013 / BD-021.06).
 ///
-/// Re-checks every pinned fixture input digest, validates that no undeclared or duplicate inputs
-/// appear, recomputes all 13 GATE-TALLY-01 M0 cases, the seeded Philox4x32-10 boundary null
+/// Re-checks every pinned fixture input digest, recomputes all 13 GATE-TALLY-01 M0 cases, the seeded Philox4x32-10 boundary null
 /// Monte-Carlo replication, and all 20 registered negative/foil controls from first principles
 /// (zero floats), and returns all 34 canonical output digests.
 pub fn rerun_gate_tally_01_v1(
@@ -6081,47 +6080,7 @@ pub fn rerun_gate_tally_01_v1(
             arg: argv.join(" "),
         });
     }
-    let expected_inputs = gate_tally_01_pinned_inputs();
-    if inputs.len() != expected_inputs.len() {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "GATE-TALLY-01 expects {} pinned fixture inputs, found {}",
-                expected_inputs.len(),
-                inputs.len()
-            ),
-        });
-    }
-    let mut seen = BTreeSet::new();
-    let expected_map: BTreeMap<&str, &WireDigest> = expected_inputs
-        .iter()
-        .map(|p| (p.name.as_str(), &p.digest))
-        .collect();
-    for inp in inputs {
-        if !seen.insert(inp.name.as_str()) {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("duplicate pinned input `{}`", inp.name),
-            });
-        }
-        if inp.provenance != FixtureProvenance::ProtocolControl {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("GATE-TALLY-01 input `{}` must be ProtocolControl", inp.name),
-            });
-        }
-        let Some(exp_digest) = expected_map.get(inp.name.as_str()) else {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("unregistered GATE-TALLY-01 input `{}`", inp.name),
-            });
-        };
-        if &&inp.digest != exp_digest {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!(
-                    "pinned fixture digest mismatch for `{}`: bundle {} != verifier {}",
-                    inp.name, inp.digest, exp_digest
-                ),
-            });
-        }
-    }
+    require_pinned_inputs(inputs, gate_tally_01_pinned_inputs())?;
     gate_tally_01_expected_outputs().map_err(|e| VerifyFailure::RerunExecutionFailed {
         detail: e.to_string(),
     })

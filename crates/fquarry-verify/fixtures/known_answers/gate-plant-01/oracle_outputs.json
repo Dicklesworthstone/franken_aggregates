@@ -1,0 +1,25 @@
+{
+  "schema": "fquarry.gate_plant_01.oracle_outputs.v1",
+  "gate": "GATE-PLANT-01",
+  "milestone": "M0",
+  "oracles": [
+    {
+      "id": "b2-refuters-py",
+      "source_path": "planning/brenner/deliverables/scripts/B2_refuters.py",
+      "script_blake3": "625fe1130e7e440aef1e0acef059cdb3260934b7603e1ca02bfeb4ad0880e180",
+      "stdout_blake3": "bad8e2e8819a9e9241a3cfcb7e1128a13d9d3fb86581d8758d4f408dbf044e48"
+    },
+    {
+      "id": "x5-b2-audit-py",
+      "source_path": "planning/brenner/deliverables/scripts/x5_b2_audit.py",
+      "script_blake3": "e3c2c67b774a1385ff2a41b335fcb21eaf228690c7da896a7bfa07ed7a9b8b07",
+      "stdout_blake3": "1085fb81d918d6f2c5b5135eca56a831141598a2e30737262e8e46675647b46f"
+    },
+    {
+      "id": "b1-whiten-circuit-test-py",
+      "source_path": "planning/brenner/deliverables/scripts/b1_whiten_circuit_test.py",
+      "script_blake3": "58fb715b79dfab3cdea25b7a398fdbe3eda49a1bd3b92a25d7acabd2931e3f49",
+      "stdout_blake3": "950c7028340a19e9a443160902a980727a47562b42131a4564b0c349b660d1c6"
+    }
+  ]
+}

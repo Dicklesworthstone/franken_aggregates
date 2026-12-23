@@ -1,0 +1,218 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "ka-agg-01": "protocol_control",
+    "ka-agg-01-mut-expiry": "protocol_control",
+    "ka-agg-01-mut-slot-exhausted": "protocol_control",
+    "ka-agg-01-mut-slot-unbound": "protocol_control",
+    "ka-agg-01-mut-cycle": "protocol_control",
+    "ka-agg-03": "protocol_control",
+    "ka-agg-03-mut-b5-swap": "protocol_control",
+    "ka-agg-03-mut-step-unit": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-MKT-02",
+    "scope": "bd-021.11-gate-mkt-02-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "85996528ca723596a870396d5201995f5cb3da70744cb7f5683da3099f580aad",
+        "mutated_controls": "a8905bd59ab80a7a17c7b504678b5d55caa8efcbfe0d79d6120d3da55e4eb42b"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-mkt-02-m0-v1",
+      "steps": [
+        {
+          "step": "ka-agg-01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-01-mut-expiry",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-01-mut-slot-exhausted",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-01-mut-slot-unbound",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-01-mut-cycle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-03-mut-b5-swap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-03-mut-step-unit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutated-controls",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "ka-agg-01",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-01-mut-expiry",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-01-mut-slot-exhausted",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-01-mut-slot-unbound",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-01-mut-cycle",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-03",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-03-mut-b5-swap",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-03-mut-step-unit",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutated-controls",
+        "expected_cut": "m0-gate-mkt-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "9",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-mkt-02-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-21-8-exact-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_mkt02_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "ka-agg-01",
+        "digest": "d251e0e88c4436346ce3e2046305726743c2a939a86173f74fc6484fd21e2e4c"
+      },
+      {
+        "name": "ka-agg-01-mut-expiry",
+        "digest": "02476f4a75ab94e6196b94ad52cf691ea3661616adde18ccc84d5664f16d36e9"
+      },
+      {
+        "name": "ka-agg-01-mut-slot-exhausted",
+        "digest": "7127d0c40798fb82d4ef78c10c24d483f7e0d1d1d14e49b528c86da91a1a1e0e"
+      },
+      {
+        "name": "ka-agg-01-mut-slot-unbound",
+        "digest": "0ff4cf23241689ede4f6f7109ae1d5d7344ccdc23356c3839eeed3c9b1d4be5f"
+      },
+      {
+        "name": "ka-agg-01-mut-cycle",
+        "digest": "a703cdfa72722e1d198a4ef0ec58cb86b5d1ba4c6f77ba8c735b98c431e4ff20"
+      },
+      {
+        "name": "ka-agg-03",
+        "digest": "1dfc700483091a4db7eba918d704bed26585024061756d09c29cea62a7e69160"
+      },
+      {
+        "name": "ka-agg-03-mut-b5-swap",
+        "digest": "9ce41c0e9170ddf31ceda615eeb50c08039e28b6aed0913a2b5e89713a276d08"
+      },
+      {
+        "name": "ka-agg-03-mut-step-unit",
+        "digest": "734dd891c656e0a48971f38dc3e6ce47944697cc77df4c8dab70d313699cd1b8"
+      },
+      {
+        "name": "mutated-controls",
+        "digest": "625d3876200e6244aa9c3a2fcd6d8bb1fe82669d78b7598ca1a49d0bef59ef3e"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

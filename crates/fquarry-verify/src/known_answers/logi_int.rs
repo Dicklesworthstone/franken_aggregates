@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 /// Canonical gate identifier for M0 integer logistics oracle known answers (§22.8, §45.3).
 pub const GATE_LOGI_02_ID: &str = "GATE-LOGI-02";
@@ -153,6 +153,18 @@ pub const PINNED_ROUNDING_ADVERSARY_FIXTURE: (&str, &str) = (
     "rounding-adversary",
     include_str!("../../fixtures/known_answers/gate-logi-02/rounding-adversary.toml"),
 );
+
+/// The B4 source cut of `F03`, `F04` and `F10`: the analysis (§3.1, §6.8) and its known-answer script.
+pub const B4_SOURCE_CUT: [(&str, &str); 2] = [
+    (
+        "b4-source-cut",
+        "3d177cfc1e908e69c2a5367b1ebc1cff930180183ef60d4b1933db52c12b51e7",
+    ),
+    (
+        "b4-known-answers",
+        "eb04d9198e59f51f825547954f6fffed858faf9646bd5b19abc7c2af54bb88ce",
+    ),
+];
 
 // ============================================================================
 // 1. Typed refusal / error carrier
@@ -3699,7 +3711,7 @@ pub fn gate_logi_02_mutated_controls_digest() -> WireDigest {
     blake3_wire_digest(&jcs)
 }
 
-/// Deterministic pinned fixture inputs for `GATE-LOGI-02` (12 families + rounding adversary).
+/// Deterministic pinned inputs for `GATE-LOGI-02`: 12 families, the rounding adversary and the B4 source cut.
 pub fn gate_logi_02_pinned_inputs() -> Vec<PinnedInput> {
     let mut out: Vec<PinnedInput> = PINNED_GATE_LOGI_02_FIXTURES
         .iter()
@@ -3714,13 +3726,18 @@ pub fn gate_logi_02_pinned_inputs() -> Vec<PinnedInput> {
         digest: blake3_wire_digest(PINNED_ROUNDING_ADVERSARY_FIXTURE.1.as_bytes()),
         provenance: FixtureProvenance::ProtocolControl,
     });
+    out.extend(B4_SOURCE_CUT.map(|(name, digest)| PinnedInput {
+        name: name.to_string(),
+        digest: WireDigest::parse_hex(digest).expect("a pinned digest is 64 lowercase hex digits"),
+        provenance: FixtureProvenance::ProtocolControl,
+    }));
     out
 }
 
 /// Read-only deterministic offline rerun for `RegisteredEntryPoint::BuiltinGateLogi02V1`.
 ///
-/// Consumes only `bundle.inputs` (verifying all 12 pinned family fixture digests plus the
-/// rounding adversary digest) and the trust-root-validated typed `argv`
+/// Consumes only `bundle.inputs` (verifying the digests of the 12 pinned family fixtures, the
+/// rounding adversary and the B4 source cut) and the trust-root-validated typed `argv`
 /// (`--mode deterministic --cut <cut>`), evaluates all 12 families plus the registered
 /// `mutated-controls` step from scratch, and returns canonical `OutputDigest`s.
 pub fn rerun_gate_logi_02_v1(
@@ -3764,34 +3781,11 @@ pub fn rerun_gate_logi_02_v1(
             detail: format!("failed parsing pinned rounding adversary fixture: {e}"),
         })?;
 
-    let mut by_step = BTreeMap::new();
-    for fix in &roster {
-        let matched = inputs
-            .iter()
-            .any(|inp| inp.name == fix.step_id && inp.digest == fix.raw_digest);
-        if !matched {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: fix.step_id.clone(),
-                detail: format!(
-                    "bundle pinned inputs missing or mismatched digest for `{}` (expected {})",
-                    fix.step_id, fix.raw_digest
-                ),
-            });
-        }
-        by_step.insert(fix.step_id.clone(), fix.clone());
-    }
-    let ra_matched = inputs
+    require_pinned_inputs(inputs, gate_logi_02_pinned_inputs())?;
+    let by_step: BTreeMap<_, _> = roster
         .iter()
-        .any(|inp| inp.name == rounding_adv.step_id && inp.digest == rounding_adv.raw_digest);
-    if !ra_matched {
-        return Err(VerifyFailure::RerunOutputMismatch {
-            output_name: rounding_adv.step_id.clone(),
-            detail: format!(
-                "bundle pinned inputs missing or mismatched digest for `{}` (expected {})",
-                rounding_adv.step_id, rounding_adv.raw_digest
-            ),
-        });
-    }
+        .map(|fix| (fix.step_id.clone(), fix.clone()))
+        .collect();
 
     let mut outputs = Vec::with_capacity(GATE_LOGI_02_STEP_IDS.len() + 1);
     for fix in &roster {

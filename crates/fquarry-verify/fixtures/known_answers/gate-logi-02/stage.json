@@ -1,0 +1,293 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "f01-signed-balances": "protocol_control",
+    "f02-ties": "protocol_control",
+    "f03-capacity": "protocol_control",
+    "f04-coproducts": "protocol_control",
+    "f05-storage": "protocol_control",
+    "f06-batch": "protocol_control",
+    "f07-shortage": "protocol_control",
+    "f08-scales": "protocol_control",
+    "f09-objective": "protocol_control",
+    "f10-infeasible-routes": "protocol_control",
+    "f11-overflow": "protocol_control",
+    "f12-unbounded": "protocol_control",
+    "rounding-adversary": "protocol_control",
+    "b4-source-cut": "protocol_control",
+    "b4-known-answers": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-LOGI-02",
+    "scope": "bd-021.13-gate-logi-02-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "0e9a88fb13e5b342d43ed47110fbb015c50f70578aa29b3802eac141cbc750a5",
+        "mutated_controls": "1282f7d2e08a439485459ba72d8b43975d2c4ceda6981b7da77d2d7db5a24f13"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-logi-02-m0-v1",
+      "steps": [
+        {
+          "step": "f01-signed-balances",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f02-ties",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f03-capacity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f04-coproducts",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f05-storage",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f06-batch",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f07-shortage",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f08-scales",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f09-objective",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f10-infeasible-routes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f11-overflow",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f12-unbounded",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutated-controls",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "f01-signed-balances",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f02-ties",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f03-capacity",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f04-coproducts",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f05-storage",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f06-batch",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f07-shortage",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f08-scales",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f09-objective",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f10-infeasible-routes",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f11-overflow",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f12-unbounded",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutated-controls",
+        "expected_cut": "m0-gate-logi-02-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "13",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-logi-02-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-22-8-exhaustive-integer-enumeration"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_logi02_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "f01-signed-balances",
+        "digest": "05df697a02e02881d2ad21a298dadf8522f02b941dd25f3ad26465e8ac77bfda"
+      },
+      {
+        "name": "f02-ties",
+        "digest": "74188cc41d3b7600cba9ba1d79e07ee044b823acb2a4aaacd26c610a945bceb1"
+      },
+      {
+        "name": "f03-capacity",
+        "digest": "abe3b8d0482260fa85b7f08085f43782d7e7f217ae4a5496acdbe0f3fdb9d17b"
+      },
+      {
+        "name": "f04-coproducts",
+        "digest": "27b94da2743efa3d840d97a10682a2237e3fa577e293d9cccf7383c18fac1b6a"
+      },
+      {
+        "name": "f05-storage",
+        "digest": "e927f3ba1ef16945572e97dc81daf90729add5d9ed70aedf5d6fd0ad5ea52e02"
+      },
+      {
+        "name": "f06-batch",
+        "digest": "31fc5f359ac11f5d8841dec0ab9d0b4fbaa1eb06c0f70bb74bab8601c676375d"
+      },
+      {
+        "name": "f07-shortage",
+        "digest": "db791e7563e915bac3bbc283851d369831776ddcc0d1508c048f87cee7fb6526"
+      },
+      {
+        "name": "f08-scales",
+        "digest": "d49e5ba63b6677210cb985f8a60eb263f659fdd84c62a6803f5fd5a90140f035"
+      },
+      {
+        "name": "f09-objective",
+        "digest": "bc6df10f70b07f08890e643e224909c7f4be039ae959010f18d7ef36da16112d"
+      },
+      {
+        "name": "f10-infeasible-routes",
+        "digest": "22f97bdd8b97bac055a357a4ce9cba87d2b741df7c9f1faf9fe69ab5e5ab4ba6"
+      },
+      {
+        "name": "f11-overflow",
+        "digest": "0065cd49a028531e3836834172ca9c2de395782ffaeeab8e7ec5bcff156b286c"
+      },
+      {
+        "name": "f12-unbounded",
+        "digest": "ba99ddf6cfa7caaf9943afaecd3363daf3d79adae79d0a2d2f3dfb4fafbc0d2a"
+      },
+      {
+        "name": "mutated-controls",
+        "digest": "fcbcbaba89368994051d17c40f3553a4520f2d40c0e4e99156e5d32836ed9235"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

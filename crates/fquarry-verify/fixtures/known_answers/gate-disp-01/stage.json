@@ -1,0 +1,299 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "ka-agg-12": "protocol_control",
+    "ka-agg-12-mut-25st": "protocol_control",
+    "ka-agg-13": "protocol_control",
+    "ka-agg-13-mut-missing-payer": "protocol_control",
+    "ka-agg-13-mut-input-swap": "protocol_control",
+    "ka-agg-10": "protocol_control",
+    "ka-agg-10-mut-zero-capture": "protocol_control",
+    "ka-agg-10-mut-offsite-staging": "protocol_control",
+    "dr1-source-cut": "protocol_control",
+    "dr2-source-cut": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-DISP-01",
+    "scope": "bd-021.10-gate-disp-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "f21bfc89c823214025c33fe597a59619421e60cbe57b16476bb4a523be20a90c",
+        "mutated_controls": "0e2d34e5a5f1de8ffca5c86879fdf192e61f668d80a5bf882c0d6a102ea58824"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-disp-01-m0-v1",
+      "steps": [
+        {
+          "step": "ka-agg-12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-12-mut-25st",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-13",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-13-mut-missing-payer",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-13-mut-input-swap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-10-mut-zero-capture",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-10-mut-offsite-staging",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-12-25st-basis",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-13-fixed-rate-capture",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-13-missing-payer",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-10-zero-capture",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-10-offsite-staging",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-ka-agg-13-input-digest-swap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "ka-agg-12",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-12-mut-25st",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-13",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-13-mut-missing-payer",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-13-mut-input-swap",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-10",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-10-mut-zero-capture",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-10-mut-offsite-staging",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-12-25st-basis",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-13-fixed-rate-capture",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-13-missing-payer",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-10-zero-capture",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-10-offsite-staging",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-ka-agg-13-input-digest-swap",
+        "expected_cut": "m0-gate-disp-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "14",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-disp-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-20-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_disp01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "ka-agg-12",
+        "digest": "7b76ed3066179cd942fc0f9345ac1c6a4f6c8a437236bfe51b551e291471e25f"
+      },
+      {
+        "name": "ka-agg-12-mut-25st",
+        "digest": "b11701045115147ad36fb33801f989434fecd51340ae6c1cca94530d5a9daa70"
+      },
+      {
+        "name": "ka-agg-13",
+        "digest": "f4c85496286a9e2819bfaf87fde2c321177869da0e058500149ce03d63d89847"
+      },
+      {
+        "name": "ka-agg-13-mut-missing-payer",
+        "digest": "102257fd05d5a4b9535b0dbc55386a875a947414f5d3658695345fead7bdfced"
+      },
+      {
+        "name": "ka-agg-13-mut-input-swap",
+        "digest": "b8fadd006578ea0c9c9662971bd3389b703cf4a7c96aefea055f6b4d828190f5"
+      },
+      {
+        "name": "ka-agg-10",
+        "digest": "0879962fa72cae398ab9be6d31c489da04b21d915b6418b208f384908784dbb9"
+      },
+      {
+        "name": "ka-agg-10-mut-zero-capture",
+        "digest": "200b7f3bf942d2540e12cad7867bdffa1c460ab7c8e129e5663f15e05d3c7d30"
+      },
+      {
+        "name": "ka-agg-10-mut-offsite-staging",
+        "digest": "d67cbf063658b8b5ff37005e4c3a91f3dd87b34e64c8f55e9a9fcefd812f21b1"
+      },
+      {
+        "name": "mut-ka-agg-12-25st-basis",
+        "digest": "fb1627578fab337ae9a513f3485bb324294faea808903de55011b7e15ef62aca"
+      },
+      {
+        "name": "mut-ka-agg-13-fixed-rate-capture",
+        "digest": "680128ee8e01f1b9c1d2e8be947c5e13d36c6bdcc04466f4193b5402883e3dcf"
+      },
+      {
+        "name": "mut-ka-agg-13-missing-payer",
+        "digest": "fbac91018ba833d5ec04e43be08e717a805b137ea9ba5779770d5d55d96963e5"
+      },
+      {
+        "name": "mut-ka-agg-10-zero-capture",
+        "digest": "3bd8537eac6417932e47ebc31f0cfd33f2ae104d90ef2f4fc21ee1cf5547b136"
+      },
+      {
+        "name": "mut-ka-agg-10-offsite-staging",
+        "digest": "38a6c993776cc8b50846d3d4256f54214aef41e5005ea6f1998d3685a88bd9d5"
+      },
+      {
+        "name": "mut-ka-agg-13-input-digest-swap",
+        "digest": "d7fc1d3b7d0e0cb4e4599e7fc0120f8ee34f37ce37d8ec04affc3fcf02971edb"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
