@@ -4,11 +4,17 @@
 //! (221 -> show, 222 -> audit --show-vintages, 223 -> lanes --show-power, 308 -> due),
 //! and planted negatives for Defects #1, #2, #3, #4, #6, and #7 (`fq-fys`).
 
+#[path = "../../xtask/tests/mined_chain/mod.rs"]
+mod mined_chain;
+#[path = "../../xtask/tests/mined_evidence/mod.rs"]
+mod mined_evidence;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
+use fquarry_ledger::cas::{ExchangeExpectation, ExchangeRef};
 use fquarry_ledger::forecast_registry::{
     BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, ByteManifestDigest, CODEC_VERSION,
     COMMITMENT_SIGNING_PURPOSE,
@@ -25,12 +31,23 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::envelope::Envelope;
 use fquarry_wire::exact::PosixNanos;
+use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::ANCHOR_POLICY;
+use mined_chain::TEST_ANCHOR_POLICY;
+use mined_evidence::mined_time_evidence;
 use serde_json::Value;
 use tempfile::tempdir;
 
+/// The program's entry point, except that it accepts the short chains these fixtures mine.
 fn invoke(args: &[&str]) -> Envelope<Value> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-    fquarry_cli::run(&owned)
+    fquarry_cli::run_with_anchor_policy(&owned, &TEST_ANCHOR_POLICY)
+}
+
+/// Fixture times are small whole seconds: a time proof is no finer than the second of a block.
+fn at(seconds: i128) -> PosixNanos {
+    PosixNanos(seconds * 1_000_000_000)
 }
 
 fn digest_of(bytes: &[u8]) -> WireDigest {
@@ -66,7 +83,9 @@ fn pending_registration_fixture(root: &Path) -> (CliFixture, PathBuf) {
     for name in ["commitment.json", "distribution.bin", "baseline.bin", "as_of_inputs.bin"] {
         fs::copy(original.join(name), entry_dir.join(name)).unwrap();
     }
-    fs::copy(fixture.tape_dir.join("witnesses/opp.bls.cli.1.json"), entry_dir.join("witness.json")).unwrap();
+    let witnesses = fixture.tape_dir.join("witnesses");
+    fs::copy(witnesses.join("opp.bls.cli.1.json"), entry_dir.join("witness.json")).unwrap();
+    fs::copy(witnesses.join("opp.bls.cli.1.time.json"), entry_dir.join("witness.time.json")).unwrap();
     let header_path = fixture.tape_dir.join("tape_header.json");
     let mut header: Day1TapeHeader = serde_json::from_slice(&fs::read(&header_path).unwrap()).unwrap();
     header.entries.retain(|entry| entry.opportunity != "opp.bls.cli.1");
@@ -123,6 +142,58 @@ fn forecast_register_appends_new_witnessed_entry_then_scores_it_after_restart() 
     assert_eq!(retry.data.as_ref().unwrap()["journal_seq"], 2);
 }
 
+/// `fquarry_cli::run` is what the program calls. It has no option that would make it accept a chain
+/// that is easier to mine than Bitcoin's, and a registration without its time proof adds nothing.
+#[test]
+fn forecast_register_refuses_a_missing_time_proof_and_a_chain_mined_for_the_test() {
+    let dir = tempdir().unwrap();
+    let (fixture, entry_dir) = pending_registration_fixture(dir.path());
+    let args = ["forecast", "register", "--opportunity", "opp.bls.cli.1",
+        "--entry-dir", entry_dir.to_str().unwrap(), "--baseline", "seasonal_persistence_v1",
+        "--dist", fixture.dist_bls_path.to_str().unwrap(),
+        "--tape-dir", fixture.tape_dir.to_str().unwrap(),
+        "--witness-config", fixture.external_trust_path.to_str().unwrap(), "--json"];
+    let refused = |result: &Envelope<Value>, reason: &str| {
+        assert_eq!(result.exit.as_u8(), 8, "{result:?}");
+        let refusal = result.refusal.as_ref().unwrap();
+        assert_eq!(refusal.code, "FQUARRY-REF-308");
+        assert!(refusal.why.contains(reason), "{reason}: {}", refusal.why);
+    };
+
+    let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    refused(&fquarry_cli::run(&owned), "easier than the policy");
+    let store_dir = ForecastTapeStore::store_dir_for_tape(&fixture.tape_dir);
+    assert!(!store_dir.join("journal.jsonl").exists());
+
+    let proof = entry_dir.join("witness.time.json");
+    let set_aside = dir.path().join("witness.time.json");
+    fs::rename(&proof, &set_aside).unwrap();
+    refused(&invoke(&args), "absent");
+    let store = ForecastTapeStore::open_existing(&store_dir).unwrap();
+    assert_eq!(store.head().seq, 0);
+    assert!(!store.state().registrations.contains_key("opp.bls.cli.1"));
+
+    fs::rename(&set_aside, &proof).unwrap();
+    let admitted = invoke(&args);
+    assert_eq!(admitted.exit.as_u8(), 0, "{admitted:?}");
+    // The store keeps the proof itself, so a later reader can check it again.
+    let store = ForecastTapeStore::open_existing(&store_dir).unwrap();
+    let registration = &store.state().registrations["opp.bls.cli.1"];
+    let stored = registration.cas_time_evidence_ref.clone().unwrap();
+    assert_eq!(admitted.data.as_ref().unwrap()["cas_refs"]["time_evidence"], stored.as_str());
+    let expected = ExchangeExpectation::new(
+        "forecast_time_evidence_raw",
+        &registration.inputs,
+        ExpectedParent::Head(store.state().roster_cas_ref.digest().clone()),
+        "bd020-importer",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )
+    .unwrap();
+    let kept = store.cas().get_exchange(&ExchangeRef::from_digest(stored), &expected).unwrap();
+    assert_eq!(kept.body, fs::read(&proof).unwrap());
+}
+
 #[test]
 fn forecast_register_checks_asserted_opportunity_baseline_and_distribution_before_append() {
     let dir = tempdir().unwrap();
@@ -172,6 +243,7 @@ fn write_bd048_cli_fixture_with_rows(
             hex_encode(vk.as_bytes())
         ),
         synthetic_fixture_only: false,
+        anchor_policy: TEST_ANCHOR_POLICY,
     };
     // External trust root strictly OUTSIDE `tape_dir`!
     let external_trust_path = root.join("external_trust_root.json");
@@ -196,8 +268,8 @@ fn write_bd048_cli_fixture_with_rows(
             description: "12-month seasonal persistence".into(),
         },
         lead_class: LeadClass::RegisteredNowcast,
-        intake_deadline_ns: PosixNanos(200),
-        earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
+        intake_deadline_ns: at(200),
+        earliest_disclosure_lower_bound_ns: Some(at(300)),
         resolver: "resolver.bls.v1".into(),
         due: true,
     };
@@ -218,8 +290,8 @@ fn write_bd048_cli_fixture_with_rows(
             description: "DOT seasonal persistence".into(),
         },
         lead_class: LeadClass::StrictForesight,
-        intake_deadline_ns: PosixNanos(200),
-        earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
+        intake_deadline_ns: at(200),
+        earliest_disclosure_lower_bound_ns: Some(at(300)),
         resolver: "resolver.dot.v1".into(),
         due: true,
     };
@@ -287,14 +359,20 @@ fn write_bd048_cli_fixture_with_rows(
             baseline: row.scoring_baseline.baseline_id.clone(),
             baseline_manifest: ByteManifestDigest::from_bytes(StreamRole::Baseline, &base_bytes),
             input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
-            valid_at: PosixNanos(250),
+            valid_at: at(250),
             known_at: ExternalAvailabilityBound {
-                lower_bound_ns: Some(PosixNanos(50)),
-                upper_bound_ns: Some(PosixNanos(90)),
+                lower_bound_ns: Some(at(50)),
+                upper_bound_ns: Some(at(90)),
             },
             resolver: row.resolver.clone(),
         };
         let (comm_bytes, comm_dig) = comm.canonical_bytes_and_digest().unwrap();
+        let intake = at(100);
+        let evidence = mined_time_evidence(
+            &sk,
+            HexBytes::parse(comm_dig.as_str()).unwrap(),
+            intake.as_nanos(),
+        );
         let mut wit = IntakeWitnessRecord {
             witness_id: format!("wit.{opp}"),
             witness_principal: trust.witness_principal.clone(),
@@ -302,8 +380,9 @@ fn write_bd048_cli_fixture_with_rows(
             commitment_digest: comm_dig.clone(),
             purpose: COMMITMENT_SIGNING_PURPOSE.into(),
             time_proof_source: TimeProofSource::IndependentWitness,
-            upper_time_bound_ns: Some(PosixNanos(100)),
-            proof_digest: digest_of(format!("proof.{opp}").as_bytes()),
+            upper_time_bound_ns: Some(intake),
+            proof_digest: WireDigest::parse_hex(&evidence.proof.digest().unwrap().to_string())
+                .unwrap(),
             signature: None,
         };
         let sig = sk.sign(&wit.signing_preimage().unwrap());
@@ -321,6 +400,11 @@ fn write_bd048_cli_fixture_with_rows(
         fs::write(opp_dir.join("as_of_inputs.bin"), &input_bytes).unwrap();
         let wit_rel = format!("witnesses/{opp}.json");
         fs::write(tape_dir.join(&wit_rel), &wit_bytes).unwrap();
+        fs::write(
+            tape_dir.join(format!("witnesses/{opp}.time.json")),
+            evidence.to_bytes().unwrap(),
+        )
+        .unwrap();
 
         if opp == "opp.bls.cli.1" {
             commit_bls_hex = comm_dig.as_str().to_owned();
@@ -375,7 +459,7 @@ fn write_bd048_cli_fixture_with_rows(
             edition: edition.into(),
             purpose: PUBLICATION_SIGNING_PURPOSE.into(),
             time_proof_source: TimeProofSource::IndependentWitness,
-            earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
+            earliest_disclosure_lower_bound_ns: Some(at(300)),
             proof_digest: digest_of(format!("pub-proof.{name}").as_bytes()),
             signature: None,
         };
@@ -392,10 +476,10 @@ fn write_bd048_cli_fixture_with_rows(
             cell: format!("{opp}:2026-12"),
             publication_witness_id: format!("pub.{name}"),
             publication_witness: Some(pw),
-            earliest_disclosure_lower_bound_ns: Some(PosixNanos(300)),
+            earliest_disclosure_lower_bound_ns: Some(at(300)),
             first_print_available: true,
             actual_value_scaled: Some(actual),
-            input_ancestor_upper_bound_ns: Some(PosixNanos(90)),
+            input_ancestor_upper_bound_ns: Some(at(90)),
         };
         let path = snaps_dir.join(format!("{name}.json"));
         fs::write(&path, to_jcs_bytes(&snap, budget).unwrap()).unwrap();
@@ -1209,8 +1293,11 @@ fn raw_dot_panel_at_information_target_stays_descriptive() {
             rows.push(row);
         }
     });
-    let trust: WitnessTrustConfig =
+    let mut trust: WitnessTrustConfig =
         serde_json::from_slice(&fs::read(&fx.external_trust_path).unwrap()).unwrap();
+    // A trust file cannot name a policy: what is read from one always asks for Bitcoin's own work.
+    assert_eq!(trust.anchor_policy, ANCHOR_POLICY);
+    trust.anchor_policy = TEST_ANCHOR_POLICY;
     let tape = read_bd048_tape_dir(&fx.tape_dir, &trust, false, None).unwrap();
     let cut = EvidenceCutId::new("cut.bd020.day1-import").unwrap();
     let mut store = ForecastTapeStore::import_or_verify(

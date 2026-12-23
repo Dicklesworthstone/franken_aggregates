@@ -1,0 +1,12 @@
+{
+  "roster_id": "bd-019.06.captured.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "ok-dom-2025", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "usgs-table-2", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "brsqc-tables-1-9", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "brsqc-table-10", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "brsqc-table-11", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "crsqc", "world": "Replay" }
+  ]
+}

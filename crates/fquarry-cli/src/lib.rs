@@ -22,6 +22,7 @@ use std::io::Read;
 use fquarry_wire::envelope::{
     DegradeReason, ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, NextAction, Status,
 };
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorPolicy};
 use fquarry_wire::{WireError, WorldRef};
 use serde_json::{Value, json};
 
@@ -312,6 +313,11 @@ fn execute(
                 "json_table_column_fields":["field","output_header"],
                 "json_table_shapes":["record_array","arcgis_feature_set"],
                 "json_table_scope":"selected response table only; exact integers and explicit null absence; no geometry interpretation, whole-service coverage or source authentication",
+                "pdf_table":"--pdf-table FILE selects pages, the lines above and below one table, its columns by position and its printed totals",
+                "pdf_table_selection_fields":["first_page","last_page","heading","first_number","header_end","ends","columns","row_column","row_tolerance","no_figure","flag","totals"],
+                "pdf_table_column_fields":["left","right","content","output_header","unit"],
+                "pdf_table_contents":["not_extracted","label","code","letter","integer","decimal"],
+                "pdf_table_scope":"lengths in hundredths of a point; a word outside every column or row refuses, and so does a table that contradicts its printed totals beyond their rounding; withheld cells are never worked out",
                 "assurance":"caller-supplied local bytes; no independent source or worker admission",
             },
             "stored_ledger":{
@@ -419,6 +425,12 @@ fn execute(
 }
 
 pub fn run(args: &[String]) -> Envelope<Value> {
+    run_with_anchor_policy(args, &ANCHOR_POLICY)
+}
+
+/// [`run`] under another rule for time proofs. The program never calls this: tests do, because the
+/// live rule admits only proofs from the real Bitcoin chain.
+pub fn run_with_anchor_policy(args: &[String], policy: &AnchorPolicy) -> Envelope<Value> {
     let registry = match Registry::embedded() {
         Ok(registry) => registry,
         Err(message) => {
@@ -491,7 +503,7 @@ pub fn run(args: &[String]) -> Envelope<Value> {
             | "forecast audit"
     ) && !command.flags.contains("help")
     {
-        match forecast_commands::execute(&command) {
+        match forecast_commands::execute(&command, policy) {
             Ok(envelope) => return checked_next_actions(&registry, envelope),
             Err(error) => Err(error),
         }

@@ -1,0 +1,8 @@
+{
+  "roster_id": "bd-019.05.captured.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["accepted_tons_sum", "content_sha256", "duplicate_candidates", "printed_total", "rows_dropped", "rows_in", "tables"], "step": "pa-dep-2025", "world": "Replay" },
+    { "required_detail_fields": ["accepted_tons_sum", "content_sha256", "rows_dropped", "rows_in"], "step": "va-dmm-2025", "world": "Replay" }
+  ]
+}

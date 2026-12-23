@@ -1,0 +1,12 @@
+{
+  "roster_id": "bd-019.04.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["cells_with_inner_quotes", "rejoined_sha256", "rows_in"], "step": "accept-bare-quote", "world": "Replay" },
+    { "required_detail_fields": ["cells_with_inner_quotes", "rejoined_sha256", "rows_in"], "step": "keep-doubled", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "extra-delimiter", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "missing-delimiter", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "unclosed", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "rfc4180-unchanged", "world": "Replay" }
+  ]
+}

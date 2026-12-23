@@ -24,7 +24,7 @@ use tempfile::tempdir;
 mod biff8_fixture;
 
 const DIALECTS: &str = include_str!("../../../registries/dialects.toml");
-const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001|\"San Jos\xe9\r\nprivate-row-marker\"|25|50\r\n";
+const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001|\"San Jos\xe9 \"private-row-marker\"\"|25|50\r\n";
 
 fn args(file: &Path, dialect: &str, source: &str, worker: Option<&Path>) -> Vec<String> {
     let mut result = vec![
@@ -348,6 +348,66 @@ fn json_requires_isolated_worker_and_explicit_valid_selection() {
     assert_refusal(&envelope, "FQUARRY-REF-492", 2);
 }
 
+#[test]
+fn pdf_requires_isolated_worker_and_explicit_valid_selection() {
+    let temp = tempdir().unwrap();
+    let input = temp.path().join("input.pdf");
+    let table = temp.path().join("selection.json");
+    let missing_worker = temp.path().join("not-built-ingest-worker");
+    fs::write(&input, b"%PDF-1.7 no document after this line").unwrap();
+    let (_, unselected) = invoke(&args(&input, "ok_dom_pdf_v1", "ok.dom", None), temp.path());
+    assert_refusal(&unselected, "FQUARRY-REF-531", 4);
+    let valid = json!({
+        "first_page": 1, "last_page": 1,
+        "heading": "Invented tonnage", "header_end": "Mineral Tons", "ends": [],
+        "columns": [
+            {"left": 0, "right": 30000, "content": "label", "output_header": "MINERAL"},
+            {"left": 30000, "right": 60000, "content": "integer", "output_header": "TONS"}
+        ],
+        "row_column": "TONS", "row_tolerance": 400,
+        "totals": {"column": {"label": "Total", "columns": ["TONS"]}, "rounding": "exact"}
+    });
+    fs::write(&table, serde_json::to_vec(&valid).unwrap()).unwrap();
+    let with_table = |worker: Option<&Path>| {
+        let mut command = args(&input, "ok_dom_pdf_v1", "ok.dom", worker);
+        command.extend(["--pdf-table".into(), table.to_str().unwrap().into()]);
+        command
+    };
+    let (_, envelope) = invoke(&with_table(None), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+    let (_, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+    assert_refusal(&envelope, "FQUARRY-REF-531", 4);
+
+    for mutation in ["pages", "overlap", "total", "unknown", "json", "budget"] {
+        let mut value = valid.clone();
+        match mutation {
+            "pages" => value["last_page"] = 0.into(),
+            "overlap" => value["columns"][1]["left"] = 29_999.into(),
+            "total" => value["totals"]["column"]["columns"][0] = "MINERAL".into(),
+            "unknown" => value["adjust_until_it_adds_up"] = true.into(),
+            _ => {}
+        }
+        let bytes = match mutation {
+            "json" => b"{private-invalid-selection".to_vec(),
+            "budget" => vec![b' '; 8193],
+            _ => serde_json::to_vec(&value).unwrap(),
+        };
+        fs::write(&table, bytes).unwrap();
+        let (rendered, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
+        assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+        assert!(!String::from_utf8_lossy(&rendered).contains("private-invalid-selection"));
+    }
+
+    // Two selections are a usage error before either file is read.
+    for other in ["--workbook-table", "--json-table"] {
+        let absent = temp.path().join("absent-selection");
+        let mut both = with_table(Some(&missing_worker));
+        both.extend([other.into(), absent.to_str().unwrap().into()]);
+        let (_, envelope) = invoke(&both, temp.path());
+        assert_refusal(&envelope, "FQUARRY-REF-492", 2);
+    }
+}
+
 fn assert_selected_tons_contract(cwd: &Path, worker: Option<&Path>) {
     let file = cwd.join("selected-tons.csv");
     for value in [
@@ -450,6 +510,13 @@ fn supervised_ingest_cross_closure_round_trip() {
         data["ingest_worker"]["zip_member"]["member_sha256"],
         sha256_wire_digest(ROWS).as_str()
     );
+    assert_eq!(
+        data["ingest_worker"]["unescaped_quoting"],
+        serde_json::json!({
+            "cells_with_inner_quotes": 1,
+            "rejoined_sha256": sha256_wire_digest(ROWS),
+        })
+    );
     assert_eq!(data["ingest_worker"]["independently_admitted"], false);
     let witness: ProcessWitness =
         serde_json::from_value(data["ingest_worker"]["process_witness"].clone()).unwrap();
@@ -515,6 +582,7 @@ fn supervised_ingest_cross_closure_round_trip() {
             check_pii: true,
             workbook: None,
             json_table: None,
+            pdf_table: None,
         };
         let (reply, witness) = run_quarantine_worker(
             &worker,

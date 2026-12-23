@@ -19,7 +19,10 @@ use fquarry_core::data_contract::sources::{
 use fquarry_wire::WireDigest;
 use fquarry_wire::WorldRef;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
-use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::delimited::{
+    DelimitedBudget, DelimitedError, DelimitedRecords, QuoteRule,
+};
+use fquarry_wire::corpus::pdf_table::PdfExtractorPin;
 use fquarry_wire::corpus::quarantine_worker::QuarantineWorkerResult;
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CORPUS_WIRE_BUDGET, CompiledSourceRef, CorpusTier, FMT_CORPUS_1,
@@ -36,6 +39,7 @@ use serde_json::{Value, json};
 
 use crate::data_commands::{M0_WEEK1_MIRROR_TOML, SOURCES_TOML, build_corpus_rights};
 use crate::parser::ParsedCommand;
+use crate::quarantine_worker::TABLE_OPTIONS;
 use crate::queries::QueryError;
 use crate::{base, read_local_bytes, status};
 
@@ -50,6 +54,8 @@ struct DialectRegistryDoc {
     schema_version: String,
     registry_id: String,
     milestone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pdf_extractor: Option<PdfExtractorPin>,
     dialects: Vec<DialectDocRow>,
 }
 
@@ -73,6 +79,8 @@ struct DialectDocRow {
     suppression_tokens: Vec<String>,
     #[serde(default)]
     untrusted_text_columns: Vec<String>,
+    #[serde(default)]
+    quote_rule: QuoteRule,
     notes: String,
 }
 
@@ -330,7 +338,10 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                         "workbook_selection": reply.request.workbook,
                         "json_table": summary.json_table,
                         "json_table_selection": reply.request.json_table,
+                        "pdf_table": summary.pdf_table,
+                        "pdf_table_selection": reply.request.pdf_table,
                         "parsed_ole2_biff8": summary.parsed_ole2_biff8,
+                        "unescaped_quoting": summary.unescaped_quoting,
                         "process_witness": witness,
                         "input_assurance": "CallerSuppliedLocalBytes",
                         "independently_admitted": false,
@@ -340,7 +351,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
             QuarantineWorkerResult::Refused { refusal } => {
                 let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
-                for option in ["worker-bin", "timeout-ms", "workbook-table", "json-table"] {
+                for option in ["worker-bin", "timeout-ms"].into_iter().chain(TABLE_OPTIONS) {
                     if let Some(value) = command.options.get(option) {
                         remedy.argv.extend([format!("--{option}"), value.clone()]);
                     }
@@ -348,7 +359,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                 if command.flags.contains("check-pii") {
                     remedy.argv.push("--check-pii".into());
                 }
-                Ok(ingest_refusal(
+                let mut env = ingest_refusal(
                     "data quarantine",
                     refusal.canonical_code().ok_or_else(|| QueryError {
                         code: "FQUARRY-REF-491",
@@ -360,20 +371,26 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                     &refusal.reason,
                     format!("ingest quarantine refused: {}", refusal.reason),
                     remedy,
-                ))
+                );
+                // Which printed totals a refused PDF table contradicts, and by how much.
+                env.data = refusal.margins.map(|margins| json!({ "pdf_table_margins": margins }));
+                Ok(env)
             }
         };
     }
-    if command.options.contains_key("timeout-ms")
-        || command.options.contains_key("workbook-table")
-        || command.options.contains_key("json-table")
-    {
+    if ["timeout-ms"].into_iter().chain(TABLE_OPTIONS).any(|name| command.options.contains_key(name)) {
         return Err(QueryError {
             code: "FQUARRY-REF-492", exit: 2,
-            message: "--timeout-ms, --workbook-table and --json-table require --worker-bin FILE for data quarantine".into(),
+            message: "--timeout-ms, --workbook-table, --json-table and --pdf-table require --worker-bin FILE for data quarantine".into(),
         });
     }
     let raw = read_local_bytes(file_path)?;
+    if raw.starts_with(b"%PDF-") {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531", exit: 4,
+            message: "PDF quarantine requires --worker-bin /absolute/path/to/fquarry-ingest and --pdf-table FILE for an explicit table on its pages".into(),
+        });
+    }
     if dialect.container == "json" || crate::quarantine_worker::looks_like_json(&raw) {
         return Err(QueryError {
             code: "FQUARRY-REF-531", exit: 4,
@@ -463,15 +480,20 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
         }
     };
 
-    let mut records =
-        match DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default()) {
-            Ok(records) => records,
-            Err(error) => {
-                return Ok(delimited_quarantine_refusal(
-                    file_path, dialect_id, source_id, error,
-                ));
-            }
-        };
+    let mut records = match DelimitedRecords::with_rule(
+        &text,
+        &dialect.delimiter,
+        dialect.quote_rule,
+        &dialect.line_ending,
+        DelimitedBudget::default(),
+    ) {
+        Ok(records) => records,
+        Err(error) => {
+            return Ok(delimited_quarantine_refusal(
+                file_path, dialect_id, source_id, error,
+            ));
+        }
+    };
     let header = match records.next().transpose() {
         Ok(header) => header,
         Err(error) => {

@@ -620,8 +620,8 @@ export. The separate-verifier integration seam is `tests/e2e/bd-009.sh`.
 DESIGN (BD-020, ADR-FCST-01/02): `forecast register --opportunity ID --tape-dir DIR
 --entry-dir DIR --witness-config FILE` admits a complete independently witnessed bundle
 for an unfilled opportunity in the original frozen roster. The entry directory supplies
-`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
-each bounded to 2 MiB. Trust remains separately supplied; the CLI never mints a witness or
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin`, `witness.json` and its
+time proof `witness.time.json`, each bounded to 2 MiB. Trust remains separately supplied; the CLI never mints a witness or
 edits the Day-1 source tape. Optional `--baseline` and `--dist` assertions are checked before
 append. The response identifies `Appended`, `ExactRetry` or the existing
 `ImportedRegistration` path in `registration_action`. Exact retry preserves the existing
@@ -767,6 +767,20 @@ Raw rows do not cross the worker's summary boundary.
 These results describe caller-supplied local bytes and the selected response only. They grant
 no source authenticity, whole-document or whole-service coverage, publisher schema admission,
 licence admission, unit conversion, corpus admission or independent gate receipt.
+
+## Explicit PDF table selection
+
+DESIGN (BD-019.06): `data quarantine --file FILE --worker-bin ABSOLUTE --pdf-table TABLE.json --dialect ID
+--source ID` reads one described table on the pages of a PDF. `TABLE.json` is a strict JSON object of at most 8 KiB;
+its fields are the `PdfTableSelection` of `fquarry-wire`. The option needs `--worker-bin` and excludes
+`--workbook-table` and `--json-table` (FQUARRY-REF-492, exit 2). A PDF without a worker refuses with
+FQUARRY-REF-531 (exit 4).
+
+`data.ingest_worker.pdf_table_selection` repeats the request. `data.ingest_worker.pdf_table` gives the digests of
+the document and of the extractor's output, the extractor's version, the rows per page, the counts per column
+and the margin report. If the printed totals contradict the figures, the command refuses with FQUARRY-REF-261
+(exit 8, `pdf_totals_mismatch`), and `data.pdf_table_margins` gives the same report with the lines that do not
+add up. The ingest contract says what each kind of margin evidence proves.
 
 ## Classified economics through existing synthetic routes
 

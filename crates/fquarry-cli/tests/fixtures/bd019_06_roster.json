@@ -1,0 +1,13 @@
+{
+  "roster_id": "bd-019.06.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "extract", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "margins-ok", "world": "Replay" },
+    { "required_detail_fields": ["reason", "suspect"], "step": "one-cell-error", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "no-margins", "world": "Replay" },
+    { "required_detail_fields": ["content_sha256", "extractor", "margins", "rows_dropped", "rows_in", "text_sha256"], "step": "withheld", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "no-heading", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "wrong-digest", "world": "Replay" }
+  ]
+}

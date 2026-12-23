@@ -1,0 +1,11 @@
+{
+  "roster_id": "bd-019.05.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["accepted_tons_sum", "rows_in", "tables"], "step": "two-tables", "world": "Replay" },
+    { "required_detail_fields": ["accepted_tons_sum", "rows_in", "tables"], "step": "subtotal-mismatch", "world": "Replay" },
+    { "required_detail_fields": ["accepted_tons_sum", "rows_in", "tables"], "step": "operator-named-total", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "header-drift", "world": "Replay" },
+    { "required_detail_fields": ["reason"], "step": "orphan-row", "world": "Replay" }
+  ]
+}

@@ -6,7 +6,8 @@
 //! - Witness trust roots are loaded ONLY from explicit `--witness-config` or
 //!   `FQUARRY_FORECAST_WITNESS_CONFIG` (never from `tape_dir/trust_root.json`).
 //! - Day-1 tapes are read strictly in canonical BD-048 layout (`tape_header.json`,
-//!   `roster.json`, `commitments/<opp>/*`, `witnesses/<opp>.json`, `dispositions/<opp>.json`)
+//!   `roster.json`, `commitments/<opp>/*`, `witnesses/<opp>.json` with its time proof
+//!   `witnesses/<opp>.time.json`, `dispositions/<opp>.json`)
 //!   and persisted into an append-only hash-chained [`ForecastTapeStore`].
 //! - Resolutions verify archived snapshot bytes + publication witness, score strictly from
 //!   committed CAS streams, persist immutable receipts, and never overwrite closed rows.
@@ -36,6 +37,7 @@ use fquarry_wire::{WireDigest, WorldRef};
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
 use fquarry_wire::envelope::{Envelope, NextAction, ScopeKind};
 use fquarry_wire::exact::ExactRatio as WireRatio;
+use fquarry_wire::time_anchor::AnchorPolicy;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -126,12 +128,16 @@ fn render_registry_error(
 
 fn resolve_external_trust(
     command: &ParsedCommand,
+    policy: &AnchorPolicy,
     lane: &str,
 ) -> Result<WitnessTrustConfig, ForecastRegistryError> {
     let cli_path = option(command, "witness-config").map(Path::new);
     let env_path = std::env::var(WITNESS_CONFIG_ENV_VAR).ok();
     // CLI live routes NEVER enable synthetic fixture mode automatically.
-    load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)
+    let mut trust =
+        load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)?;
+    trust.anchor_policy = *policy;
+    Ok(trust)
 }
 
 fn import_or_verify_bd048_store(
@@ -240,7 +246,10 @@ fn load_snapshot_artifact_bytes(
 }
 
 /// Dispatch all six M0 `forecast.*` verbs owned by BD-020 (§11.6).
-pub(crate) fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+pub(crate) fn execute(
+    command: &ParsedCommand,
+    policy: &AnchorPolicy,
+) -> Result<Envelope<Value>, QueryError> {
     // Two verbs take no lane, so this reads whatever the parser admitted.
     if let Some(lane) = command.options.get("lane")
         && !EXPECTED_LANE_IDS.contains(&lane.as_str())
@@ -259,10 +268,10 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryE
     match command.path.as_str() {
         "forecast due" => handle_due(command),
         "forecast show" => handle_show(command),
-        "forecast register" => handle_register(command),
-        "forecast resolve" => handle_resolve(command),
-        "forecast score" => handle_score(command),
-        "forecast audit" => handle_audit(command),
+        "forecast register" => handle_register(command, policy),
+        "forecast resolve" => handle_resolve(command, policy),
+        "forecast score" => handle_score(command, policy),
+        "forecast audit" => handle_audit(command, policy),
         _ => Err(usage("unsupported forecast command")),
     }
 }
@@ -431,7 +440,10 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     Ok(env)
 }
 
-fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+fn handle_register(
+    command: &ParsedCommand,
+    policy: &AnchorPolicy,
+) -> Result<Envelope<Value>, QueryError> {
     let opp = option(command, "opportunity")
         .ok_or_else(|| usage("forecast register requires --opportunity ID"))?;
     let baseline = option(command, "baseline");
@@ -450,7 +462,7 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
         ));
     };
 
-    let trust = match resolve_external_trust(command, "RL-AGG-01") {
+    let trust = match resolve_external_trust(command, policy, "RL-AGG-01") {
         Ok(t) => t,
         Err(err) => {
             return Ok(render_registry_error(
@@ -607,12 +619,16 @@ fn handle_register(command: &ParsedCommand) -> Result<Envelope<Value>, QueryErro
             "baseline": reg.cas_baseline_ref,
             "inputs": reg.cas_inputs_ref,
             "witness": reg.cas_witness_ref,
+            "time_evidence": reg.cas_time_evidence_ref,
         },
     }));
     Ok(env)
 }
 
-fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+fn handle_resolve(
+    command: &ParsedCommand,
+    policy: &AnchorPolicy,
+) -> Result<Envelope<Value>, QueryError> {
     let req_lane = option(command, "lane");
     let err_lane = req_lane.unwrap_or("RL-AGG-01");
     let tape_dir = option(command, "tape-dir")
@@ -620,7 +636,7 @@ fn handle_resolve(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError
     let snap_file = option(command, "snapshot-file")
         .ok_or_else(|| usage("forecast resolve requires --snapshot-file FILE"))?;
 
-    let trust = match resolve_external_trust(command, err_lane) {
+    let trust = match resolve_external_trust(command, policy, err_lane) {
         Ok(t) => t,
         Err(err) => {
             return Ok(render_registry_error(
@@ -1120,7 +1136,10 @@ fn score_cohorts(
         .collect()
 }
 
-fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+fn handle_score(
+    command: &ParsedCommand,
+    policy: &AnchorPolicy,
+) -> Result<Envelope<Value>, QueryError> {
     let effective_lane = option(command, "lane").unwrap_or("RL-AGG-04");
     let author_opt = option(command, "author");
     let require_promoted = command.flags.contains("require-promoted");
@@ -1144,7 +1163,7 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
                 Err(e) => return Ok(render_registry_error(command, e, WorldRef::Reality, false)),
             }
         } else {
-            let trust = match resolve_external_trust(command, effective_lane) {
+            let trust = match resolve_external_trust(command, policy, effective_lane) {
                 Ok(t) => t,
                 Err(err) => {
                     return Ok(render_registry_error(
@@ -1376,7 +1395,10 @@ fn handle_score(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
     Ok(env)
 }
 
-fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
+fn handle_audit(
+    command: &ParsedCommand,
+    policy: &AnchorPolicy,
+) -> Result<Envelope<Value>, QueryError> {
     let lane_filter = option(command, "lane");
     let err_lane = lane_filter.unwrap_or("RL-AGG-01");
     let show_vintages = command.flags.contains("show-vintages");
@@ -1403,7 +1425,7 @@ fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
                 .map(|v| !v.trim().is_empty())
                 .unwrap_or(false);
         if has_trust {
-            let trust = match resolve_external_trust(command, err_lane) {
+            let trust = match resolve_external_trust(command, policy, err_lane) {
                 Ok(t) => t,
                 Err(err) => {
                     return Ok(render_registry_error(
@@ -1440,7 +1462,7 @@ fn handle_audit(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> 
             }
         }
     } else {
-        let trust = match resolve_external_trust(command, err_lane) {
+        let trust = match resolve_external_trust(command, policy, err_lane) {
             Ok(t) => t,
             Err(err) => {
                 return Ok(render_registry_error(

@@ -7,11 +7,13 @@ use std::time::Duration;
 use fquarry_runtime::intake::ExecutionControl;
 use fquarry_runtime::quarantine::run_quarantine_worker;
 use fquarry_runtime::supervise::ProcessWitness;
+use fquarry_wire::WireError;
+use fquarry_wire::corpus::pdf_table::{MAX_PDF_TABLE_SELECTION_BYTES, decode_pdf_table_selection};
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_INPUT_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerReply,
     QuarantineWorkerRequest,
-    MAX_WORKBOOK_SELECTION_BYTES, WorkbookSelection, decode_workbook_selection,
-    MAX_JSON_TABLE_SELECTION_BYTES, JsonTableSelection, decode_json_table_selection,
+    MAX_WORKBOOK_SELECTION_BYTES, decode_workbook_selection,
+    MAX_JSON_TABLE_SELECTION_BYTES, decode_json_table_selection,
 };
 use fquarry_wire::corpus::sha256_wire_digest;
 use crate::corpus_commands::DIALECTS_TOML;
@@ -33,13 +35,19 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
             .ok_or_else(|| usage("--timeout-ms must be an integer from 0 through 30000"))?,
         None => 30_000,
     };
-    if command.options.contains_key("workbook-table") && command.options.contains_key("json-table") {
-        return Err(usage("--workbook-table and --json-table select different container formats and cannot be combined"));
+    let selections = TABLE_OPTIONS.iter().filter(|name| command.options.contains_key(**name));
+    if selections.count() > 1 {
+        return Err(usage("--workbook-table, --json-table and --pdf-table select different container formats and cannot be combined"));
     }
-    let workbook = command.options.get("workbook-table")
-        .map(|file| read_workbook_selection(Path::new(file))).transpose()?;
-    let json_table = command.options.get("json-table")
-        .map(|file| read_json_table_selection(Path::new(file))).transpose()?;
+    let workbook = read_selection(command, "workbook-table", MAX_WORKBOOK_SELECTION_BYTES,
+        decode_workbook_selection,
+        "an exact worksheet, header, row range and ordered column mapping")?;
+    let json_table = read_selection(command, "json-table", MAX_JSON_TABLE_SELECTION_BYTES,
+        decode_json_table_selection,
+        "an exact JSON pointer, table shape and unique native-to-output column mapping")?;
+    let pdf_table = read_selection(command, "pdf-table", MAX_PDF_TABLE_SELECTION_BYTES,
+        decode_pdf_table_selection,
+        "the pages, the lines around the table, its columns from left to right and its printed totals")?;
     let io_error = |_| QueryError {
         code: "FQUARRY-REF-235", exit: 5, message: "quarantine input could not be read".into(),
     };
@@ -71,6 +79,7 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
         check_pii: command.flags.contains("check-pii"),
         workbook,
         json_table,
+        pdf_table,
     };
     drop(raw);
     run_quarantine_worker(program, &path, &request,
@@ -80,42 +89,33 @@ pub(crate) fn execute(command: &ParsedCommand) -> Result<(QuarantineWorkerReply,
         })
 }
 
-fn read_workbook_selection(path: &Path) -> Result<WorkbookSelection, QueryError> {
-    let io_error = |_| QueryError {
-        code: "FQUARRY-REF-235", exit: 5,
-        message: "workbook table selection could not be read as a regular local file".into(),
-    };
-    if !std::fs::metadata(path).map_err(io_error)?.is_file() {
-        return Err(io_error(std::io::Error::other("not a regular file")));
-    }
-    let file = File::open(path).map_err(io_error)?;
-    let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() > MAX_WORKBOOK_SELECTION_BYTES as u64 {
-        return Err(usage("--workbook-table must be a regular JSON file within 8 KiB"));
-    }
-    let mut bytes = Vec::new();
-    file.take((MAX_WORKBOOK_SELECTION_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
-    decode_workbook_selection(&bytes)
-        .map_err(|_| usage("--workbook-table must declare an exact worksheet, header, row range and ordered column mapping within its budgets"))
-}
+/// The options that select one table of a native container. Each needs `--worker-bin`.
+pub(crate) const TABLE_OPTIONS: [&str; 3] = ["workbook-table", "json-table", "pdf-table"];
 
-fn read_json_table_selection(path: &Path) -> Result<JsonTableSelection, QueryError> {
+/// The table selection in the file that `--<option>` names, if it is given.
+fn read_selection<T>(
+    command: &ParsedCommand, option: &str, limit: usize,
+    decode: fn(&[u8]) -> Result<T, WireError>, declares: &str,
+) -> Result<Option<T>, QueryError> {
+    let Some(path) = command.options.get(option).map(Path::new) else {
+        return Ok(None);
+    };
     let io_error = |_| QueryError {
         code: "FQUARRY-REF-235", exit: 5,
-        message: "JSON table selection could not be read as a regular local file".into(),
+        message: format!("the --{option} selection could not be read as a regular local file"),
     };
     if !std::fs::metadata(path).map_err(io_error)?.is_file() {
         return Err(io_error(std::io::Error::other("not a regular file")));
     }
     let file = File::open(path).map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() > MAX_JSON_TABLE_SELECTION_BYTES as u64 {
-        return Err(usage("--json-table must be a regular JSON file within 8 KiB"));
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Err(usage(&format!("--{option} must be a regular JSON file within {} KiB", limit / 1024)));
     }
     let mut bytes = Vec::new();
-    file.take((MAX_JSON_TABLE_SELECTION_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
-    decode_json_table_selection(&bytes)
-        .map_err(|_| usage("--json-table must declare an exact JSON pointer, table shape and unique native-to-output column mapping within its budgets"))
+    file.take((limit + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
+    decode(&bytes).map(Some)
+        .map_err(|_| usage(&format!("--{option} must declare {declares} within its budgets")))
 }
 
 /// Recognition keeps native JSON out of the delimited-text fallback. Decoding
