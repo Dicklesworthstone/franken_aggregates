@@ -94,7 +94,7 @@
     },
     {
       "required_detail_fields": ["graph_digest", "receipt_id", "runner", "target", "toolchain"],
-      "step": "witness-of-another-graph",
+      "step": "witness-of-another-target",
       "world": "Reality"
     }
   ]
