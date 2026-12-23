@@ -125,7 +125,7 @@ bead = "BD-013"
 fallback = "date moves"
 kind = "deterministic"
 expected_roster = "crates/fquarry-verify/tests/fixtures/bd013_roster.json"
-mutated_controls = "verify-omitted-step, verify-reordered-step, verify-duplicate-step, verify-wrong-cut, verify-extra-step, verify-unregistered-runner, verify-substituted-principal, verify-missing-bundle, verify-unreadable-trust-root, verify-ineligible-controls, verify-steplog-tamper"
+mutated_controls = "verify-omitted-step, verify-reordered-step, verify-duplicate-step, verify-wrong-cut, verify-extra-step, verify-unregistered-runner, verify-substituted-principal, verify-missing-bundle, verify-group-writable-trust-root, verify-unreadable-trust-root, verify-unpinned-build, verify-stand-in-fixture, verify-same-principal, verify-missing-clean-manifest, verify-principal-override, verify-steplog-gap, verify-steplog-reorder, verify-steplog-duplicate, verify-steplog-broken-link"
 
 [[stages]]
 stage_key = "88321ff6bafc6a27ce71e7b0bcfe658ef397dc98a50e55f1707605ffb3f78be7"

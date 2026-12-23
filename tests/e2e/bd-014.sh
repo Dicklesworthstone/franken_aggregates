@@ -53,8 +53,8 @@ out = Path(sys.argv[3])
 
 
 def copy(name, text, old, new):
-    if text.count(old) != 1:
-        sys.exit(f"{name}: {text.count(old)} passages to change")
+    if text.count(old) != 1 or new == old:
+        sys.exit(f"{name}: {text.count(old)} passages to change, and the change is {'none' if new == old else 'real'}")
     (out / name).write_text(text.replace(old, new))
 
 
@@ -76,7 +76,8 @@ wrong = ("1" if digest[0] == "0" else "0") + digest[1:]
 copy("neg-script-digest-mismatch.toml", designs, statistical, statistical.replace(digest, wrong))
 scope = table("GATE-SCOPE-01", "BD-067")
 copy("neg-missing-roster.toml", designs, scope, scope.replace("bd067_roster.json", "bd067_absent.json"))
-copy("neg-unknown-control.toml", designs, scope, scope.replace(", d1\"", ", d2\""))
+named = table("GATE-VERIFY-01", "BD-013")
+copy("neg-unknown-control.toml", designs, named, named.replace("verify-omitted-step", "verify-absent-step"))
 for field, name in [("producer", "producer"), ("design_milestone", "milestone")]:
     changed = re.sub(rf'(?m)^{field} = ".*"$', f'{field} = ""', slot)
     copy(f"neg-later-stage-without-{name}.toml", designs, slot, changed)
@@ -110,7 +111,7 @@ EXPECTED = {
     "neg-removed-stage-design": ("uncovered_keys", "GATE-SCOPE-01"),
     "neg-script-digest-mismatch": ("script_digest_mismatches", "GATE-FCST-03"),
     "neg-missing-roster": ("invalid_designs", "cannot read roster `crates/xtask/tests/fixtures/bd067_absent.json`"),
-    "neg-unknown-control": ("invalid_designs", "no step of the roster: d2"),
+    "neg-unknown-control": ("invalid_designs", "no step of the roster: verify-absent-step"),
     "neg-later-stage-without-producer": ("invalid_designs", "requires both producer and design_milestone"),
     "neg-later-stage-without-milestone": ("invalid_designs", "requires both producer and design_milestone"),
 }

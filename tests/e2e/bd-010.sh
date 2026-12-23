@@ -27,7 +27,7 @@ done
 mkdir -p "$OUT" || exit 5
 OUT="$(cd "$OUT" && pwd)"
 LOG="$OUT/smoke_log.jsonl"
-TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+TARGET="$(rustc -vV | sed -n 's/^host: //p')" || exit 5
 case "$TARGET" in
   x86_64-unknown-linux-gnu) OTHER_TARGET=aarch64-apple-darwin ;;
   aarch64-apple-darwin) OTHER_TARGET=x86_64-unknown-linux-gnu ;;

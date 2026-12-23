@@ -1131,7 +1131,8 @@ fn operational_exit_codes_missing_bundle_5_unreadable_trust_7_usage_2_ac2() {
     assert_eq!(env2_big.refusal.as_ref().unwrap().code, FQUARRY_REF_492);
     assert!(env2_big.refusal.as_ref().unwrap().why.len() < 1024);
 
-    // 3. Unreadable / group-writable (0o664, Critical #5) / world-writable (0o666) trust root -> exit 7
+    // 3. Group-writable (0o664, Critical #5) / world-writable (0o666) trust root -> exit 7. Root can read a file of
+    // mode 0o000, so `tests/e2e/bd-013.sh` checks an unreadable one, as an OS user without that right.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1155,46 +1156,6 @@ fn operational_exit_codes_missing_bundle_5_unreadable_trust_7_usage_2_ac2() {
             assert_eq!(env7.refusal.as_ref().unwrap().code, FQUARRY_REF_301);
         }
     }
-}
-
-/// Mode 0o000 unreadable trust root -> exit 7 (Medium #14a), split out of the operational-exit
-/// test (B5) so it can never report `ok` without running. Root (or any DAC read-bypass
-/// privilege, as on some rch workers) can read a 0o000 file, so the check cannot run there.
-/// It is therefore `#[ignore]`d, which libtest reports visibly, and must be run explicitly as a
-/// non-root OS user; if it is run where the bypass exists it FAILS with a NOT RUN reason
-/// instead of passing.
-#[cfg(unix)]
-#[test]
-#[ignore = "needs a non-root OS user (root bypasses chmod 0o000); run as non-root: cargo test -p fquarry-verify --test toy_gate_integration -- --ignored unreadable_0000"]
-fn unreadable_0000_trust_root_exit_7_requires_non_root_user_ac2() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let fix = build_fixture(false, blake3_wire_digest(b"src"));
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let (tp, bp) = write_trust_and_bundle(tmp.path(), &fix.trust_root, &fix.bundle);
-
-    let unreadable = tmp.path().join("trust_root_unreadable.json");
-    fs::copy(&tp, &unreadable).expect("copy trust root");
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).expect("chmod 0000");
-    let bypass = fs::read(&unreadable).is_ok();
-    let result = (!bypass).then(|| {
-        run_cli(&[
-            "bundle",
-            "--trust",
-            unreadable.to_str().unwrap(),
-            bp.to_str().unwrap(),
-        ])
-    });
-    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).expect("restore");
-
-    let Some((code7, env7)) = result else {
-        panic!(
-            "NOT RUN [bd-013/ac2]: chmod 0o000 unreadable-trust-root check cannot run because this process can read a 0o000 file (root / DAC read bypass); rerun as a non-root OS user"
-        );
-    };
-    assert_expected_control(&fix.ka, "unreadable_trust_root", code7, "OperationalError");
-    assert_eq!(env7.status, Status::AuthorizationDenied);
-    assert_eq!(env7.refusal.as_ref().unwrap().code, FQUARRY_REF_301);
 }
 
 #[test]

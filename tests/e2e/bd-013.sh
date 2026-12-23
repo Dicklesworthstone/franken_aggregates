@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # BD-013 logged end-to-end verification script (WP-06, plan §§40.3, 40.5, 40.8, 41.2, 47).
 #
-# Writes one hash-linked §40.3 JSONL record per preregistered step through the BD-017
-# step-log library (`xtask e2e-log begin|step|check`). Every verification step records
-# `os_user`, `inputs_digest`, `bundle_id`, `verdict`, and `receipt_id` inside `detail`.
+# `xtask e2e-log run` executes each preregistered step and writes one hash-linked §40.3 JSONL record of what it
+# saw: exit, refusal code, digests. A verification step copies `bundle_id`, `verdict` and `receipt_id` out of the
+# verifier's own report into `detail`, beside `os_user` and `inputs_digest`.
 #
 # Two-OS-user custody (AC 9 / ADR-VERIFY-06):
 # - When `FQUARRY_PRODUCER_USER` and `FQUARRY_VERIFIER_USER` are set to two distinct OS
@@ -21,8 +21,14 @@
 #   single-user runs never claim cross-UID custody).
 #
 # The last step needs Linux with `bwrap` and `strace`: it reruns the gate with no network and nothing
-# writable. `$BD013_OUT_DIR` keeps the step log and what a second verifier run needs: the positive
-# bundle, the trust root and the first report.
+# writable. `$BD013_OUT_DIR` keeps the step log, what each step printed, and what a second verifier run
+# needs: the positive bundle and the trust root.
+#
+# `$XTASK_BIN` and `$FQUARRY_VERIFY_BIN` name the programs (default: `${CARGO_TARGET_DIR:-target}/debug`).
+# The script builds nothing. On a worker:
+#   rch exec --clean-overlay --base <sha> --no-overlay -- cargo run --locked -p xtask --bin xtask -- \
+#     e2e-log script --package fquarry-verify --bin fquarry-verify -- tests/e2e/bd-013.sh
+# Exit 0: every step matched. 8: a step differed. 5 or 7: the script could not start.
 
 set -euo pipefail
 
@@ -30,8 +36,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || exit 5
 
 RUN_ID="${BD013_RUN_ID:-bd-013-$(date -u +%Y%m%dT%H%M%SZ)}"
-OUT_ROOT="${BD013_OUT_DIR:-${REPO_ROOT}/runs/bd-013/${RUN_ID}}"
-STEP_LOG="${BD013_STEP_LOG:-${OUT_ROOT}/step_log.jsonl}"
+OUT_ROOT="${BD013_OUT_DIR:-${TMPDIR:-/tmp}/${RUN_ID}}"
+STEP_LOG="${OUT_ROOT}/steps.jsonl"
 KNOWN_ANSWERS="${REPO_ROOT}/crates/fquarry-verify/tests/fixtures/toy_gate_known_answers.json"
 
 mkdir -p "$OUT_ROOT" || {
@@ -50,31 +56,13 @@ resolve_bin() {
   fi
 }
 
-# Binaries come from `${CARGO_TARGET_DIR:-target}/debug`, or XTASK_BIN / FQUARRY_VERIFY_BIN, and
-# are reused as-is. rch does not copy worker-built binaries back to a host of another OS
-# (RCH-E327), so on such a host build and run in ONE rch job, on the worker that built them
-# (`--job` syncs the working tree and passes paths verbatim: send no local CARGO_TARGET_DIR):
-#   rch exec --job -- env -u CARGO_TARGET_DIR \
-#     bash -c 'cargo build -p xtask -p fquarry-verify --bin xtask --bin fquarry-verify && tests/e2e/bd-013.sh'
 BIN_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug"
 XTASK_BIN_PATH="$(resolve_bin "${XTASK_BIN:-${BIN_DIR}/xtask}")"
 VERIFY_BIN="$(resolve_bin "${FQUARRY_VERIFY_BIN:-${BIN_DIR}/fquarry-verify}")"
-
-# Never invoke a local cargo bypass: use pre-built binaries or offload compilation via `rch`.
 if [[ ! -x "$XTASK_BIN_PATH" || ! -x "$VERIFY_BIN" ]]; then
-  if command -v rch >/dev/null 2>&1; then
-    # `--bin` selects across every `-p` package: name both binaries or xtask's is never built.
-    RCH_REQUIRE_REMOTE=1 rch exec -- cargo build -j 1 --manifest-path "${REPO_ROOT}/Cargo.toml" -p xtask -p fquarry-verify --bin xtask --bin fquarry-verify
-  else
-    echo "ERROR: pre-built binaries missing (${XTASK_BIN_PATH}, ${VERIFY_BIN}) and rch is unavailable. Build via rch or set XTASK_BIN and FQUARRY_VERIFY_BIN." >&2
-    exit 5
-  fi
-fi
-if [[ ! -x "$XTASK_BIN_PATH" || ! -x "$VERIFY_BIN" ]]; then
-  echo "ERROR: required binaries not executable after build (${XTASK_BIN_PATH}, ${VERIFY_BIN})" >&2
+  echo "BD-013 PROVISIONING FAILED (exit 5): missing ${XTASK_BIN_PATH} or ${VERIFY_BIN} (see the head of this script)" >&2
   exit 5
 fi
-XTASK_CMD=("$XTASK_BIN_PATH")
 
 # Keep temporary staging strictly outside $REPO_ROOT to avoid dirtying source trees or rch syncs.
 WORKDIR_BASE="${CARGO_TARGET_TMPDIR:-${CARGO_TARGET_DIR:-${TMPDIR:-/tmp}}}"
@@ -142,12 +130,10 @@ if [[ "$PRODUCER_OS_USER" != "$VERIFIER_OS_USER" ]]; then
 fi
 
 # Run a command as the verifier OS user (two-user mode) or as the current user.
+AS_VERIFIER=()
+[[ "$TWO_USER_MODE" != "true" ]] || AS_VERIFIER=(sudo -n -u "$VERIFIER_OS_USER")
 as_verifier() {
-  if [[ "$TWO_USER_MODE" == "true" ]]; then
-    sudo -n -u "$VERIFIER_OS_USER" "$@"
-  else
-    "$@"
-  fi
+  "${AS_VERIFIER[@]}" "$@"
 }
 
 # Verifier-side directory for trust roots: owned by the verifier OS user, mode 0700. In
@@ -169,57 +155,46 @@ if [[ "$TWO_USER_MODE" == "true" ]] && ! sudo -n -u "$VERIFIER_OS_USER" test -x 
   provision_fail 5 "verifier ${VERIFIER_OS_USER} cannot traverse ${WORKDIR}; its base ${WORKDIR_BASE} must be traversable (e.g. TMPDIR=/tmp)"
 fi
 
-now_ms() {
-  python3 -c 'import time; print(int(time.time() * 1000))'
-}
-
 ROSTER_FILE="${REPO_ROOT}/crates/fquarry-verify/tests/fixtures/bd013_roster.json"
+"$XTASK_BIN_PATH" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
 
-# Initialize BD-017 hash-linked step log.
-"${XTASK_CMD[@]}" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
-
-record_step() {
-  local step_name="$1"
-  local cmd_str="$2"
-  local exit_code="$3"
-  local refusal_code="$4"
-  local duration_ms="$5"
-  local detail_json="$6"
-  local out_digest_arg="${7:-}"
-
-  local args=(
-    e2e-log step
-    --log "$STEP_LOG"
-    --roster "$ROSTER_FILE"
-    --run-id "$RUN_ID"
-    --step "$step_name"
-    --world Replay
-    --command "$cmd_str"
-    --exit-code "$exit_code"
-    --duration-ms "$duration_ms"
-    --detail-json "$detail_json"
-  )
-  if [[ -n "$refusal_code" ]]; then
-    args+=(--refusal-code "$refusal_code")
-  fi
-  if [[ -n "$out_digest_arg" ]]; then
-    args+=(--output-digest "$out_digest_arg")
-  fi
-  "${XTASK_CMD[@]}" "${args[@]}" >/dev/null
+# field FILE KEY...: the value at that path of a JSON file.
+field() {
+  python3 -I -c '
+import json, sys
+value = json.load(open(sys.argv[1], encoding="utf-8"))
+for key in sys.argv[2:]:
+    value = value[key]
+print(value)' "$@"
 }
 
-# Step 1: verify pre-built binaries
-t0="$(now_ms)"
-INPUTS_DIGEST="$(python3 -c '
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    print(json.load(f)["input"]["digest"])
-' "$KNOWN_ANSWERS")" || provision_fail 5 "cannot read the input digest from ${KNOWN_ANSWERS}"
-t1="$(now_ms)"
-record_step "build" "verify pre-built fquarry-verify and xtask binaries" 0 "" "$((t1 - t0))" \
-  "{\"os_user\":\"${CURRENT_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"none\",\"verdict\":\"built\",\"receipt_id\":\"none\"}"
+# detail OS_USER [KEY VALUE]...: the detail fields that the command does not print itself.
+detail() {
+  python3 -I -c 'import json, sys; a = sys.argv[1:]; print(json.dumps(dict(zip(a[::2], a[1::2]))))' \
+    os_user "$1" custody_mode "$CUSTODY_MODE" inputs_digest "$INPUTS_DIGEST" "${@:2}"
+}
 
-# Step 2 & 3: independently generate trust root + signed bundles + signed witnesses in Python
+# step NAME EXPECTED_EXIT [LOGGER_OPTION...] -- PROGRAM ARGUMENT...: the logger runs the command and records it.
+# NAME.out and NAME.err keep what the command printed. Returns 1 when the command did not do what was expected.
+step() {
+  local name="$1" expected="$2"
+  shift 2
+  "$XTASK_BIN_PATH" e2e-log run --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" --step "$name" \
+    --world Replay --expect-exit "$expected" --stdout-file "${OUT_ROOT}/${name}.out" \
+    --stderr-file "${OUT_ROOT}/${name}.err" "$@" >"${WORKDIR}/status.json" || {
+    echo "FAIL [${name}]:" >&2
+    cat "${WORKDIR}/status.json" "${OUT_ROOT}/${name}.out" "${OUT_ROOT}/${name}.err" >&2 || true
+    return 1
+  }
+  LOG_TAIL="$(field "${WORKDIR}/status.json" record_digest)"
+}
+
+INPUTS_DIGEST="$(field "$KNOWN_ANSWERS" input digest)" ||
+  provision_fail 5 "cannot read the input digest from ${KNOWN_ANSWERS}"
+step build 0 --detail-json "$(detail "$CURRENT_USER" bundle_id none verdict none receipt_id none)" \
+  -- sha256sum "$XTASK_BIN_PATH" "$VERIFY_BIN" || provision_fail 5 "cannot read the two programs"
+
+# Step 2: independently generate trust root + signed bundles + signed witnesses in Python
 # (pure RFC 8032 Ed25519 + b3sum/pure-Python BLAKE3-256 + RFC 8785 JCS; zero SHA-256 fallback).
 GEN_SCRIPT="${WORKDIR}/gen_fixtures.py"
 cat >"$GEN_SCRIPT" <<'PY' || provision_fail 5 "cannot write fixture generator ${GEN_SCRIPT}"
@@ -691,16 +666,18 @@ b = base_bundle()
 b["steps"][2]["prev"] = blake3_hex(b"broken-link")
 write_bundle("steplog_broken_hash", b)
 
-print(f"{pos_id}|{trust_root_digest}|{authority_pk_hex}")
+print(json.dumps({"bundle_id": pos_id, "trust_root_digest": trust_root_digest, "authority_key": authority_pk_hex}))
 PY
 
-t0="$(now_ms)"
 STAGING_TRUST_DIR="${WORKDIR}/trust_staging"
 mkdir -p "$STAGING_TRUST_DIR" || provision_fail 5 "cannot create ${STAGING_TRUST_DIR}"
 chmod 0755 "$STAGING_TRUST_DIR" || provision_fail 5 "cannot chmod ${STAGING_TRUST_DIR}"
-GEN_OUT="$(python3 "$GEN_SCRIPT" "$KNOWN_ANSWERS" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE")" ||
+step build-toy-bundle 0 --detail-json "$(detail "$PRODUCER_OS_USER" verdict none receipt_id none)" \
+  --detail-from-stdout bundle_id --input "known_answers=${KNOWN_ANSWERS}" \
+  --output "positive=${BUNDLES_DIR}/positive.json" --output "trust_root=${STAGING_TRUST_DIR}/trust_root.json" \
+  -- python3 -I "$GEN_SCRIPT" "$KNOWN_ANSWERS" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE" ||
   provision_fail 5 "fixture generation (${GEN_SCRIPT}) failed; see its stderr above"
-IFS='|' read -r POS_BUNDLE_ID TRUST_DIGEST AUTHORITY_PK_HEX <<<"$GEN_OUT"
+AUTHORITY_PK_HEX="$(field "${OUT_ROOT}/build-toy-bundle.out" authority_key)"
 
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
 TRUST_ROOT_SAME="${VERIFIER_DIR}/trust_root_same_principal.json"
@@ -708,206 +685,105 @@ TRUST_ROOT_SAME="${VERIFIER_DIR}/trust_root_same_principal.json"
 chmod 0644 "${STAGING_TRUST_DIR}/trust_root.json" "${STAGING_TRUST_DIR}/trust_root_same_principal.json" ||
   provision_fail 5 "cannot make staged trust roots readable in ${STAGING_TRUST_DIR}"
 # Install trust roots owned strictly by $VERIFIER_OS_USER (mode 0600) inside its own 0700 directory.
-as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" "$TRUST_ROOT" ||
+step provision-trust-root 0 --input "trust_root=${STAGING_TRUST_DIR}/trust_root.json" \
+  --detail-json "$(detail "$VERIFIER_OS_USER" bundle_id none verdict none receipt_id none)" \
+  -- "${AS_VERIFIER[@]}" install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" \
+  "${STAGING_TRUST_DIR}/trust_root_same_principal.json" "$VERIFIER_DIR" ||
   provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${TRUST_ROOT}"
-as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root_same_principal.json" "$TRUST_ROOT_SAME" ||
-  provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${TRUST_ROOT_SAME}"
 install -m 0644 "${BUNDLES_DIR}/positive.json" "${STAGING_TRUST_DIR}/trust_root.json" "$OUT_ROOT" ||
   provision_fail 5 "cannot keep the positive bundle and its trust root in ${OUT_ROOT}"
 if [[ "$TWO_USER_MODE" == "true" ]]; then
   rm -f "${STAGING_TRUST_DIR}/trust_root.json" "${STAGING_TRUST_DIR}/trust_root_same_principal.json"
 fi
-t1="$(now_ms)"
 
-record_step "provision-trust-root" "provision verifier-owned trust_root.json (mode 0600)" 0 "" "$((t1 - t0))" \
-  "{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"none\",\"verdict\":\"provisioned\",\"receipt_id\":\"none\"}" \
-  "trust_root=${TRUST_DIGEST}"
-
-record_step "build-toy-bundle" "generate Ed25519-signed positive, witness-signed, and mutated toy VerifyBundles" 0 "" 1 \
-  "{\"os_user\":\"${PRODUCER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${POS_BUNDLE_ID}\",\"verdict\":\"built\",\"receipt_id\":\"none\"}" \
-  "positive_bundle_id=${POS_BUNDLE_ID}"
-
-# With no network interface but loopback, with every file system read-only and with an empty environment.
-OFFLINE=(bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc env -i)
-OFFLINE_TRACE="${WORKDIR}/offline.trace"
-
-run_verifier() {
-  local extra_env="$1"
-  shift
-  if [[ "$extra_env" == "offline" ]]; then
-    as_verifier "${OFFLINE[@]}" strace -f -qq \
-      -e trace='%network,openat,?open,?openat2,?creat,truncate,ftruncate,/^(rename|link|unlink|symlink|mkdir|mknod)' \
-      "$VERIFY_BIN" "$@" 2>"$OFFLINE_TRACE"
-    return
-  fi
-  if [[ "$TWO_USER_MODE" == "true" ]]; then
-    sudo -n -u "$VERIFIER_OS_USER" "$VERIFY_BIN" "$@"
-  else
-    "$VERIFY_BIN" "$@"
-  fi
-}
-
-parse_envelope_fields() {
-  python3 -c '
+# verdict_of REPORT: its verdict and the kind behind it, or `Refused` and the refusal code when it has no verdict.
+verdict_of() {
+  python3 -I -c '
 import json, sys
-env = json.loads(sys.stdin.read())
-data = env.get("data") or {}
-verdict = data.get("verdict")
-ref = (env.get("refusal") or {}).get("code", "")
-inner = "none"
-if isinstance(verdict, dict):
-    vkind = next(iter(verdict.keys()))
-    body = verdict[vkind]
-    rcpt = body.get("independent_rerun", "none") if isinstance(body, dict) else "none"
-    if vkind == "Pass":
-        inner = "pass"
-    elif vkind == "Pending":
-        inner = "pending"
-    elif vkind == "Ineligible" and isinstance(body, dict):
-        inner = (body.get("why") or {}).get("kind", "unknown")
-    elif vkind == "Fail" and isinstance(body, dict):
-        reason = body.get("reason") or {}
-        if reason.get("kind") == "step_coverage":
-            inner = (reason.get("failure") or {}).get("kind", "step_coverage")
-        else:
-            inner = reason.get("kind", "unknown")
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+verdict = (report["data"] or {}).get("verdict")
+if verdict is None:
+    print("Refused", report["refusal"]["code"])
 else:
-    vkind = "OperationalError"
-    rcpt = "none"
-    inner = ref or "none"
-bid = data.get("bundle_id") or "none"
-print(f"{vkind}|{inner}|{bid}|{rcpt}|{ref}")
-'
+    ((name, body),) = verdict.items()
+    cause = body.get("why") or body.get("reason") or {}
+    print(name, (cause.get("failure") or cause).get("kind", "-"))' "$1"
 }
 
-check_control() {
-  local step_name="$1"
-  local expected_exit="$2"
-  local expected_verdict="$3"
-  local expected_inner="$4"
-  local env_mode="$5"
-  shift 5
-
-  local t_start t_end out_file rc parsed vkind inner bid rcpt ref
-  t_start="$(now_ms)"
-  out_file="${WORKDIR}/${step_name}.out.json"
-  set +e
-  run_verifier "$env_mode" "$@" >"$out_file"
-  rc=$?
-  set -e
-  t_end="$(now_ms)"
-
-  if [[ "$rc" -ne "$expected_exit" ]]; then
-    echo "FAIL [${step_name}]: expected exit ${expected_exit}, got ${rc}" >&2
-    cat "$out_file" >&2
+# control NAME EXIT REFUSAL|- VERDICT KIND|- BUNDLE OPTION...: the verifier judges BUNDLE with OPTION..., inside $SANDBOX
+# when that is set. The verdict and its kind are what counts; the code separates a bad digest, signature or
+# eligibility (232) from a failed replay or coverage (233), as `VerifyFailure::refusal_code` documents.
+SANDBOX=()
+control() {
+  local name="$1" expected="$2" refusal="$3" want="$4 $5" bundle="$6" options=(--input "verifier=${VERIFY_BIN}") got
+  shift 6
+  [[ "$refusal" == "-" ]] || options+=(--expect-refusal "$refusal")
+  [[ ! -e "$bundle" ]] || options+=(--input "bundle=${bundle}")
+  case "$want" in
+    Pass*) options+=(--detail-from-stdout bundle_id=/data/bundle_id --detail-from-stdout verdict=/data/verdict
+      --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun
+      --detail-json "$(detail "$VERIFIER_OS_USER")") ;;
+    Refused*) options+=(--detail-from-stdout verdict=/refusal/code
+      --detail-json "$(detail "$VERIFIER_OS_USER" bundle_id none receipt_id none)") ;;
+    *) options+=(--detail-from-stdout bundle_id=/data/bundle_id --detail-from-stdout verdict=/data/verdict
+      --detail-json "$(detail "$VERIFIER_OS_USER" receipt_id none)") ;;
+  esac
+  step "$name" "$expected" "${options[@]}" \
+    -- "${AS_VERIFIER[@]}" "${SANDBOX[@]}" "$VERIFY_BIN" bundle "$@" "$bundle" || exit 8
+  got="$(verdict_of "${OUT_ROOT}/${name}.out")" || exit 8
+  [[ "$got" == "$want" ]] || {
+    echo "FAIL [${name}]: expected ${want}, got ${got}" >&2
     exit 8
-  fi
-  parsed="$(parse_envelope_fields <"$out_file")"
-  IFS='|' read -r vkind inner bid rcpt ref <<<"$parsed"
-  if [[ "$vkind" != "$expected_verdict" || "$inner" != "$expected_inner" ]]; then
-    echo "FAIL [${step_name}]: expected (${expected_verdict}, ${expected_inner}), got (${vkind}, ${inner})" >&2
-    cat "$out_file" >&2
-    exit 8
-  fi
-
-  local detail
-  detail="{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${bid}\",\"verdict\":\"${vkind}:${inner}\",\"receipt_id\":\"${rcpt}\"}"
-  [[ "$step_name" != "verify-positive" ]] || install -m 0644 "$out_file" "$OUT_ROOT"
-  record_step "$step_name" "fquarry-verify $*" "$rc" "$ref" "$((t_end - t_start))" "$detail"
+  }
 }
 
-# Steps 4..13: positive + all required negative/pending/missing controls with exact inner-kind checks
-if [[ "$TWO_USER_MODE" == "true" ]]; then
-  check_control "verify-positive" 0 "Pass" "pass" "normal" bundle --trust "$TRUST_ROOT" --authority-key "$AUTHORITY_PK_HEX" --json "${BUNDLES_DIR}/positive.json"
-else
-  check_control "verify-positive" 0 "Pass" "pass" "normal" bundle --trust "$TRUST_ROOT" --json "${BUNDLES_DIR}/positive.json"
-fi
-check_control "verify-omitted-step"          8 "Fail"             "omitted_step"          "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/omitted.json"
-check_control "verify-reordered-step"        8 "Fail"             "reordered_step"        "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/reordered.json"
-check_control "verify-duplicate-step"        8 "Fail"             "duplicate_step"        "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/duplicate.json"
-check_control "verify-wrong-cut"             8 "Fail"             "wrong_cut"             "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/wrong_cut.json"
-check_control "verify-extra-step"            8 "Fail"             "extra_step"            "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/extra_step.json"
-check_control "verify-unregistered-runner"   8 "Fail"             "unregistered_runner"   "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/unregistered_runner.json"
-check_control "verify-substituted-principal" 8 "Fail"             "substituted_principal" "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/substituted_principal.json"
-check_control "verify-pending-shortfall"     4 "Pending"          "pending"               "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/pending_shortfall.json"
-check_control "verify-missing-bundle"        5 "OperationalError" "FQUARRY-REF-235"       "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/nonexistent_bundle.json"
+AUTHORITY=()
+[[ "$TWO_USER_MODE" != "true" ]] || AUTHORITY=(--authority-key "$AUTHORITY_PK_HEX")
+control verify-positive 0 - Pass - "${BUNDLES_DIR}/positive.json" --trust "$TRUST_ROOT" "${AUTHORITY[@]}" --json
+# judged NAME EXIT REFUSAL|- VERDICT KIND|- FILE: a control under the good trust root.
+judged() {
+  control "$1" "$2" "$3" "$4" "$5" "${BUNDLES_DIR}/$6.json" --trust "$TRUST_ROOT"
+}
+judged verify-omitted-step 8 FQUARRY-REF-233 Fail omitted_step omitted
+judged verify-reordered-step 8 FQUARRY-REF-233 Fail reordered_step reordered
+judged verify-duplicate-step 8 FQUARRY-REF-233 Fail duplicate_step duplicate
+judged verify-wrong-cut 8 FQUARRY-REF-233 Fail wrong_cut wrong_cut
+judged verify-extra-step 8 FQUARRY-REF-233 Fail extra_step extra_step
+judged verify-unregistered-runner 8 FQUARRY-REF-233 Fail unregistered_runner unregistered_runner
+judged verify-substituted-principal 8 FQUARRY-REF-232 Fail substituted_principal substituted_principal
+judged verify-pending-shortfall 4 - Pending - pending_shortfall
+judged verify-missing-bundle 5 FQUARRY-REF-235 Refused FQUARRY-REF-235 nonexistent_bundle
 
-# Step 14: group-writable (0664) custody-unsafe trust root -> exit 7 / FQUARRY-REF-301
-BAD_TRUST="${VERIFIER_DIR}/trust_root_group_writable.json"
-as_verifier install -m 0664 "$TRUST_ROOT" "$BAD_TRUST" ||
-  provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${BAD_TRUST}"
-check_control "verify-unreadable-trust-root" 7 "OperationalError" "FQUARRY-REF-301" "normal" bundle --trust "$BAD_TRUST" "${BUNDLES_DIR}/positive.json"
-as_verifier chmod 0600 "$BAD_TRUST" 2>/dev/null || true
+# A trust root that its group may write is not in the verifier's sole custody, and one that the verifier may not read
+# is none at all. Root reads every file, so a verifier that is root gives up that right first.
+bad_trust() { # NAME MODE
+  local file="${VERIFIER_DIR}/$1.json"
+  as_verifier install -m "$2" "$TRUST_ROOT" "$file" ||
+    provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${file}"
+  control "$1" 7 FQUARRY-REF-301 Refused FQUARRY-REF-301 "${BUNDLES_DIR}/positive.json" --trust "$file"
+}
+bad_trust verify-group-writable-trust-root 0664
+[[ "$(as_verifier id -u)" != 0 ]] || SANDBOX=(bwrap --dev-bind / / --cap-drop ALL)
+bad_trust verify-unreadable-trust-root 0000
+SANDBOX=()
 
-# Step 15: all 4 AC-12 Ineligible controls (distinct from Fail, exact inner kinds, real bundle IDs)
-t0="$(now_ms)"
-INELIGIBLE_BIDS=()
-for item in \
-  "unpinned_build:${TRUST_ROOT}:${BUNDLES_DIR}/ineligible_unpinned.json" \
-  "stand_in_fixture:${TRUST_ROOT}:${BUNDLES_DIR}/ineligible_stand_in.json" \
-  "same_principal:${TRUST_ROOT_SAME}:${BUNDLES_DIR}/positive.json" \
-  "missing_clean_input_manifest:${TRUST_ROOT}:${BUNDLES_DIR}/ineligible_missing_manifest.json"; do
-  IFS=':' read -r expected_why root_path bundle_path <<<"$item"
-  set +e
-  out_json="$(run_verifier "normal" bundle --trust "$root_path" "$bundle_path")"
-  rc=$?
-  set -e
-  if [[ "$rc" -ne 8 ]]; then
-    echo "FAIL [ineligible:${expected_why}]: expected exit 8, got ${rc}" >&2
-    exit 8
-  fi
-  IFS='|' read -r vkind inner bid _ _ <<<"$(printf '%s' "$out_json" | parse_envelope_fields)"
-  if [[ "$vkind" != "Ineligible" || "$inner" != "$expected_why" ]]; then
-    echo "FAIL [ineligible:${expected_why}]: expected (Ineligible, ${expected_why}), got (${vkind}, ${inner})" >&2
-    exit 8
-  fi
-  INELIGIBLE_BIDS+=("$bid")
-done
-# Also confirm removed `--verifier-principal` CLI override is refused with exit 2 (Critical #1).
-set +e
-override_out="$(run_verifier "normal" bundle --trust "$TRUST_ROOT_SAME" --verifier-principal bob "${BUNDLES_DIR}/positive.json")"
-override_rc=$?
-set -e
-if [[ "$override_rc" -ne 2 ]]; then
-  echo "FAIL [critical-1]: --verifier-principal override must exit 2, got ${override_rc}" >&2
-  exit 8
-fi
-IFS='|' read -r vkind inner _ _ _ <<<"$(printf '%s' "$override_out" | parse_envelope_fields)"
-if [[ "$vkind" != "OperationalError" || "$inner" != "FQUARRY-REF-492" ]]; then
-  echo "FAIL [critical-1]: expected (OperationalError, FQUARRY-REF-492), got (${vkind}, ${inner})" >&2
-  exit 8
-fi
-t1="$(now_ms)"
-record_step "verify-ineligible-controls" "fquarry-verify bundle (4 AC-12 Ineligible controls + Critical #1 CLI guard)" 8 "FQUARRY-REF-232" "$((t1 - t0))" \
-  "{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${INELIGIBLE_BIDS[0]}\",\"checked_bundle_ids\":[\"${INELIGIBLE_BIDS[0]}\",\"${INELIGIBLE_BIDS[1]}\",\"${INELIGIBLE_BIDS[2]}\",\"${INELIGIBLE_BIDS[3]}\"],\"verdict\":\"Ineligible:4/4\",\"receipt_id\":\"none\"}"
+# The four `Ineligible` controls, told apart from `Fail`, and the principal that a caller may not choose.
+judged verify-unpinned-build 8 FQUARRY-REF-232 Ineligible unpinned_build ineligible_unpinned
+judged verify-stand-in-fixture 8 FQUARRY-REF-232 Ineligible stand_in_fixture ineligible_stand_in
+control verify-same-principal 8 FQUARRY-REF-232 Ineligible same_principal "${BUNDLES_DIR}/positive.json" \
+  --trust "$TRUST_ROOT_SAME"
+judged verify-missing-clean-manifest 8 FQUARRY-REF-232 Ineligible missing_clean_input_manifest \
+  ineligible_missing_manifest
+control verify-principal-override 2 FQUARRY-REF-492 Refused FQUARRY-REF-492 "${BUNDLES_DIR}/positive.json" \
+  --trust "$TRUST_ROOT_SAME" --verifier-principal bob
 
-# Step 16: BD-017 step-log tamper controls (exact inner kinds + real mutated bundle IDs)
-t0="$(now_ms)"
-TAMPER_BIDS=()
-for item in "steplog_gap:sequence_gap" "steplog_reorder:sequence_reorder" \
-  "steplog_duplicate:sequence_duplicate" "steplog_broken_hash:broken_hash_link"; do
-  name="${item%%:*}"
-  expected_inner="${item#*:}"
-  set +e
-  out_json="$(run_verifier "normal" bundle --trust "$TRUST_ROOT" "${BUNDLES_DIR}/${name}.json")"
-  rc=$?
-  set -e
-  if [[ "$rc" -ne 8 ]]; then
-    echo "FAIL [${name}]: expected exit 8, got ${rc}" >&2
-    exit 8
-  fi
-  IFS='|' read -r vkind inner bid _ _ <<<"$(printf '%s' "$out_json" | parse_envelope_fields)"
-  if [[ "$vkind" != "Fail" || "$inner" != "$expected_inner" ]]; then
-    echo "FAIL [${name}]: expected (Fail, ${expected_inner}), got (${vkind}, ${inner})" >&2
-    exit 8
-  fi
-  TAMPER_BIDS+=("$bid")
-done
-t1="$(now_ms)"
-record_step "verify-steplog-tamper" "fquarry-verify bundle (steplog sequence_gap, sequence_reorder, sequence_duplicate, broken_hash_link)" 8 "FQUARRY-REF-233" "$((t1 - t0))" \
-  "{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${TAMPER_BIDS[0]}\",\"checked_bundle_ids\":[\"${TAMPER_BIDS[0]}\",\"${TAMPER_BIDS[1]}\",\"${TAMPER_BIDS[2]}\",\"${TAMPER_BIDS[3]}\"],\"verdict\":\"Fail:4/4\",\"receipt_id\":\"none\"}"
+# Bundles whose own step log was tampered with.
+judged verify-steplog-gap 8 FQUARRY-REF-233 Fail sequence_gap steplog_gap
+judged verify-steplog-reorder 8 FQUARRY-REF-233 Fail sequence_reorder steplog_reorder
+judged verify-steplog-duplicate 8 FQUARRY-REF-233 Fail sequence_duplicate steplog_duplicate
+judged verify-steplog-broken-link 8 FQUARRY-REF-233 Fail broken_hash_link steplog_broken_hash
 
-# Step 17: the same gate with no network, nothing writable and an empty environment. The trace shows that the
+# Last step: the same gate with no network, nothing writable and an empty environment. The trace shows that the
 # verifier opens no file for writing, so no ledger either, and asks for no network.
 # Read-only trust root in a verifier-owned 0500 directory; read-only bundle in a producer-owned 0555 directory.
 RO_TRUST_DIR="${VERIFIER_DIR}/readonly"
@@ -922,11 +798,13 @@ mkdir -p "$RO_BUNDLE_DIR" || provision_fail 5 "cannot create ${RO_BUNDLE_DIR}"
 install -m 0444 "${BUNDLES_DIR}/positive.json" "${RO_BUNDLE_DIR}/positive.json" ||
   provision_fail 5 "cannot stage read-only bundle in ${RO_BUNDLE_DIR}"
 chmod 0555 "$RO_BUNDLE_DIR" || provision_fail 5 "cannot make ${RO_BUNDLE_DIR} read-only"
-if [[ "$TWO_USER_MODE" == "true" ]]; then
-  check_control "verify-offline-readonly" 0 "Pass" "pass" "offline" bundle --trust "${RO_TRUST_DIR}/trust_root.json" --authority-key "$AUTHORITY_PK_HEX" "${RO_BUNDLE_DIR}/positive.json"
-else
-  check_control "verify-offline-readonly" 0 "Pass" "pass" "offline" bundle --trust "${RO_TRUST_DIR}/trust_root.json" "${RO_BUNDLE_DIR}/positive.json"
-fi
+# With no network interface but loopback, with every file system read-only and with an empty environment.
+OFFLINE=(bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc env -i)
+OFFLINE_TRACE="${OUT_ROOT}/verify-offline-readonly.err"
+SANDBOX=("${OFFLINE[@]}" strace -f -qq
+  -e trace='%network,openat,?open,?openat2,?creat,truncate,ftruncate,/^(rename|link|unlink|symlink|mkdir|mknod)')
+control verify-offline-readonly 0 - Pass - "${RO_BUNDLE_DIR}/positive.json" --trust "${RO_TRUST_DIR}/trust_root.json" \
+  "${AUTHORITY[@]}"
 
 if grep -E '^(\[pid +[0-9]+\] )?([a-z]*(socket|connect|send|recv|bind|listen|accept|rename|link|mkdir|mknod|truncate|creat)[a-z0-9]*\(|open.*O_(WRONLY|RDWR|CREAT|TRUNC|APPEND))' \
   "$OFFLINE_TRACE" >&2; then
@@ -944,16 +822,18 @@ if as_verifier "${OFFLINE[@]}" touch "${VERIFIER_DIR}/probe" 2>/dev/null ||
   exit 8
 fi
 
-# Validate our own BD-017 step log with `xtask e2e-log check` (exit 0).
-"${XTASK_CMD[@]}" e2e-log check "$STEP_LOG" --roster "$ROSTER_FILE" >/dev/null
+# Our own step log: complete, of this run, and every record written by the logger itself.
+"$XTASK_BIN_PATH" e2e-log check --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" --expect-tail "$LOG_TAIL" \
+  --require-observed >"${OUT_ROOT}/check.json" || {
+  cat "${OUT_ROOT}/check.json" >&2
+  exit 8
+}
 
-# Negative check on the step log itself: omitting the last line MUST fail `e2e-log check` with exit 8.
+# The same log without its last line must fail that check.
 TRUNCATED_LOG="${WORKDIR}/truncated_step_log.jsonl"
 sed '$d' "$STEP_LOG" >"$TRUNCATED_LOG"
-set +e
-"${XTASK_CMD[@]}" e2e-log check "$TRUNCATED_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1
-trunc_rc=$?
-set -e
+trunc_rc=0
+"$XTASK_BIN_PATH" e2e-log check --log "$TRUNCATED_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1 || trunc_rc=$?
 if [[ "$trunc_rc" -ne 8 ]]; then
   echo "FAIL [e2e-log negative check]: expected exit 8 for omitted step, got ${trunc_rc}" >&2
   exit 8

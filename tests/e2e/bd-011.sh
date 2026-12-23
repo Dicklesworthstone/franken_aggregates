@@ -32,7 +32,7 @@ done
 mkdir -p "$OUT" || exit 5
 OUT="$(cd "$OUT" && pwd)"
 LOG="$OUT/smoke_log.jsonl"
-TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+TARGET="$(rustc -vV | sed -n 's/^host: //p')" || exit 5
 RUNNER=(--runner-kind "${BD011_RUNNER_KIND:-rch}" --runner-host "${BD011_RUNNER_HOST:-$(hostname -s)}")
 DETAIL='{}'
 

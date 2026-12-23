@@ -116,7 +116,7 @@ PY
 if [[ "$MODE" == native ]]; then
   INTAKE="$(cd "$2" && pwd)"
   WORK="$OUT/work"
-  TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+  TARGET="$(rustc -vV | sed -n 's/^host: //p')" || exit 5
   RUNNER=(--runner-kind "${BD066_RUNNER_KIND:-rch}" --runner-host "${BD066_RUNNER_HOST:-$(hostname -s)}")
   "$XTASK_BIN" check-stack-use --target "$TARGET" "${RUNNER[@]}" >"$OUT/graph.json" || exit 8
   DETAIL="$(details "$OUT/graph.json")"

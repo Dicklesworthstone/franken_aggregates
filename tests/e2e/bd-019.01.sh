@@ -117,8 +117,9 @@ def rider_status():
     pinned = {each["target_key"]: each["license_sha256"] for each in data["pinned_targets"]}
     expect(exit_code == 0 and pinned == licences(), exit_code, pinned)
     expect(data["open_lic_1"]["fail_closed_refusal"] == "FQUARRY-REF-269", data["open_lic_1"])
+    owner = json.loads((tree / "registries/rider_trust.json").read_text())["key_id"]
     admitted = {row["workflow"]: row["resolved_dependency_manifest"] for row in data["workflows"]
-                if (row["admitted"], row["signature_status"], row["trust_class"]) == (True, "signed", "owner")}
+                if (row["admitted"], row["signature_status"], row["signature_key_id"]) == (True, "signed", owner)}
     by_case = {case.removeprefix("admit-") for case, said in answers.items()
                if case.startswith("admit-m0.") and said["exit_code"] == 0}
     expect(admitted.keys() == by_case and len(by_case) == len(data["workflows"]), data["workflows"])

@@ -356,7 +356,7 @@ impl Surf {
             }
         }
         let first = first.unwrap_or_default();
-        let ends = Some(&first).filter(|_| step.refused);
+        let ends = step.refused.then_some(&first);
         let exit = ends.and_then(|answer| answer["exit"].as_i64()).unwrap_or(0);
         for question in &step.library {
             found.push(vec![

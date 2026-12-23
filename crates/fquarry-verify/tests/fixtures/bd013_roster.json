@@ -3,8 +3,8 @@
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {"step": "build", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "provision-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "build-toy-bundle", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "provision-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-positive", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-omitted-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-reordered-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
@@ -15,9 +15,17 @@
     {"step": "verify-substituted-principal", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-pending-shortfall", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-missing-bundle", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-group-writable-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-unreadable-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-ineligible-controls", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-steplog-tamper", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-unpinned-build", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-stand-in-fixture", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-same-principal", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-missing-clean-manifest", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-principal-override", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-steplog-gap", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-steplog-reorder", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-steplog-duplicate", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
+    {"step": "verify-steplog-broken-link", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
     {"step": "verify-offline-readonly", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]}
   ]
 }
