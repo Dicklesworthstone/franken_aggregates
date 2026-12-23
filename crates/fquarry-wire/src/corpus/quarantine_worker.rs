@@ -37,6 +37,8 @@ pub struct JsonTableSelection {
 pub enum JsonTableShape {
     RecordArray,
     ArcgisFeatureSet,
+    /// A whole answer of the BLS public data API: its status, its messages and one or more series.
+    BlsSeries,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -694,11 +694,12 @@ fn json_reply() -> QuarantineWorkerReply {
 }
 
 #[test]
-fn json_selection_accepts_explicit_rfc6901_scope_and_both_shapes() {
+fn json_selection_accepts_explicit_rfc6901_scope_and_every_shape() {
     for pointer in ["", "/", "/records", "/a~1b/~0/0", "/tilde~01"] {
         for shape in [
             JsonTableShape::RecordArray,
             JsonTableShape::ArcgisFeatureSet,
+            JsonTableShape::BlsSeries,
         ] {
             let mut selection = json_selection();
             selection.pointer = pointer.into();

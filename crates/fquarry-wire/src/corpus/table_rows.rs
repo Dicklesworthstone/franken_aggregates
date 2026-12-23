@@ -123,6 +123,35 @@ pub enum AbsenceReason {
     Redacted,
 }
 
+/// A column whose mark says that other columns of the same row hold no figure, though the publisher
+/// prints 0 in them (`withheld_by_flag` in `FMT-DIALECT-1`). An empty flag says that the figures stand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithheldByFlag {
+    /// Header of the column with the mark, spelled as in the file.
+    pub flag: String,
+    /// Marks with which the agency withholds the figures.
+    pub withheld: Vec<String>,
+    /// Marks that the publisher prints and does not explain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unexplained: Vec<String>,
+    /// Headers of the columns that the mark speaks for.
+    pub columns: Vec<String>,
+}
+
+impl WithheldByFlag {
+    /// Why a marked row has no figures. `None` for a mark that the registry does not name.
+    pub fn reason(&self, mark: &str) -> Option<AbsenceReason> {
+        if self.withheld.iter().any(|known| known == mark) {
+            Some(AbsenceReason::AgencySuppressed)
+        } else if self.unexplained.iter().any(|known| known == mark) {
+            Some(AbsenceReason::NotObservable)
+        } else {
+            None
+        }
+    }
+}
+
 /// Typed cell value emitted by `ImportQuarantineRegion`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

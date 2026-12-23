@@ -73,7 +73,7 @@ subtotal and grand total that was asked for is there. At most 300 tables fit; th
 report holds row numbers, counts and exact integers, and no source text.
 
 DESIGN (BD-019.03 / ADR-DATA-05, native JSON): the optional `json_table` request declares an RFC 6901
-`pointer`, a `record_array` or `arcgis_feature_set` shape, and an ordered, exhaustive mapping
+`pointer`, a `record_array`, `arcgis_feature_set` or `bls_series` shape, and an ordered, exhaustive mapping
 from native `field` names to `output_header` identities. Strict decoding rejects unknown or
 duplicate keys, invalid pointer escapes, repeated native fields and output names that collide
 ignoring ASCII case. Selections are limited to 8 KiB, 256 columns and a 1,024-byte pointer with
