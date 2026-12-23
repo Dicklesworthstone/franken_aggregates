@@ -8,11 +8,11 @@ use serde_json::Value;
 /// A step's canonical output bytes and a summary of them.
 pub type StepOutput = (String, Value);
 
-/// Runs `--fixtures <dir> [--cut <cut>] [--output <file>] case <step-id>`.
+/// Runs `--fixtures <dir> [--cut <cut>] [--output <file>] case|control <step-id>`.
 ///
 /// `--output` saves the canonical output bytes, so that the step logger can digest them itself. What the step must
 /// answer is in the gate's `stage.json`, not here. `run_step` gives `None` for an unknown step, and an exit code and a
-/// message for a refusal.
+/// message for a refusal. A gate that registers a step as refused gives the step's answer as that message.
 pub fn run(
     default_cut: &str,
     run_step: impl Fn(&Path, &str, &str) -> Result<Option<StepOutput>, (u8, String)>,
@@ -21,10 +21,12 @@ pub fn run(
         eprintln!("{message}");
         ExitCode::from(code)
     };
-    let usage = "usage: --fixtures <dir> [--cut <cut>] [--output <file>] case <step-id>";
+    let usage = "usage: --fixtures <dir> [--cut <cut>] [--output <file>] case|control <step-id>";
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (options, step_id) = match args.as_slice() {
-        [options @ .., command, step_id] if command == "case" => (options, step_id),
+        [options @ .., command, step_id] if command == "case" || command == "control" => {
+            (options, step_id)
+        }
         _ => return fail(2, usage),
     };
     let mut fixtures: Option<PathBuf> = None;
@@ -42,17 +44,22 @@ pub fn run(
         return fail(2, usage);
     };
 
-    match run_step(&fixtures, step_id, cut) {
-        Ok(Some((canonical, summary))) => {
-            if let Some(path) = output
-                && let Err(e) = std::fs::write(&path, canonical)
-            {
-                return fail(5, &format!("cannot write `{}`: {e}", path.display()));
-            }
+    let result = match run_step(&fixtures, step_id, cut) {
+        Ok(Some(answer)) => Ok(answer),
+        Ok(None) => return fail(2, &format!("unknown step `{step_id}`")),
+        Err(refusal) => Err(refusal),
+    };
+    let (Ok((canonical, _)) | Err((_, canonical))) = &result;
+    if let Some(path) = output
+        && let Err(e) = std::fs::write(&path, canonical)
+    {
+        return fail(5, &format!("cannot write `{}`: {e}", path.display()));
+    }
+    match result {
+        Ok((_, summary)) => {
             println!("{summary}");
             ExitCode::SUCCESS
         }
-        Ok(None) => fail(2, &format!("unknown step `{step_id}`")),
         Err((code, message)) => fail(code, &message),
     }
 }

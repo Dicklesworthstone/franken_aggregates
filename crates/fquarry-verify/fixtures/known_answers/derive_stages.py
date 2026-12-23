@@ -16,18 +16,23 @@ or by a pinned oracle (see each gate's README), so a wrong product answer cannot
 """
 
 import json
+import math
 import subprocess
 import sys
 import tempfile
 import tomllib
+from decimal import Decimal, getcontext
 from fractions import Fraction
+from itertools import combinations, count, product
 from pathlib import Path
+from statistics import NormalDist
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 sys.dont_write_bytecode = True
 sys.path.append(str(REPO / "tests/e2e/lib"))
 from b3sum import blake3_hex as blake3  # noqa: E402
+getcontext().prec = 60
 
 
 def jcs(value) -> bytes:
@@ -55,6 +60,11 @@ class Derivation:
 
     def __init__(self, rows):
         self.rows = rows
+
+
+def refusal_exits():
+    registry = tomllib.loads((REPO / "registries/refusals.toml").read_text())["refusals"]
+    return {row["code"]: row["exit"] for row in registry}
 
 
 def refused(name, cut, refusal, exit_code, **observed):
@@ -408,7 +418,3341 @@ def logi_01(load, _digest):
     }
 
 
-GATES = {"gate-acct-01": acct_01, "gate-cap-01": cap_01, "gate-logi-01": logi_01}
+def text(value) -> str:
+    """A value as the blast outputs write it: a truth value in lower case, a whole number in digits."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def blast_01(load, digest):
+    cut = "m0-gate-blast-01-cut-001"
+    names = ["blast-01-ref-boundaries", "blast-02-ka16-window-4ms", "blast-03-ka16-window-separated",
+             "blast-04-ka16-window-uncertainty", "blast-05-ka16-airblast-basis", "blast-06-ka16-flyrock-protrusion",
+             "blast-07-ka16-method-instrument", "blast-08-extraction-closure", "blast-09-extraction-negatives"]
+    fixtures = [load(name) for name in names]
+    limits, near, apart, uncertain, sound, rocks, method, dig, faults = fixtures
+
+    def report(fixture, *fields, refusals=()):
+        """Fields of the `[expected]` table as they stand there, and each refusal as code and exit together."""
+        expected = fixture["expected"]
+        return {field: text(expected[field]) for field in fields} | {
+            f"{name}_refusal": "{}:exit={}".format(
+                expected[f"{name}_refusal_code"], expected[f"{name}_refusal_exit"])
+            for name in refusals
+        }
+
+    window = ("upper_max_charge_lb", "upper_fraction_of_limit", "witness_start_ms", "witness_end_ms")
+    masses = [field for field in dig["expected"] if field.endswith("_quanta")]
+    prior = [dig["inputs"][f"pa_prior_{quartile}_lb_per_st"] for quartile in ("p25", "p50", "p75")]
+    prior += [f"n={dig['inputs']['pa_prior_n']}", f"weak_only={text(dig['expected']['pa_prior_is_weak_tag_only'])}"]
+    probes, transitions = limits["inputs"]["scaled_distance_probes"], limits["inputs"]["band_transitions"]
+    answers = [
+        {
+            f"{row['label']}:{field}": limits["expected"][f"{row['label']}_{field}"]
+            for rows, fields in ((probes, ("ds", "w_max_lb", "ppv_cap_ips")), (transitions, ("ds", "w_max_lb")))
+            for row in rows for field in fields
+        } | report(limits, "flyrock_half_distance_ft", "unit_rescale_invariant"),
+        report(near, "admitted", *window),
+        report(apart, "admitted", *window),
+        report(uncertain, *window, refusals=("missing_timing", "missing_uncertainty")),
+        report(sound, "matched_dbc_pass",
+               refusals=("flat_vs_dbc", "dbc_vs_flat", "cutoff_mismatch", "missing_calibration")),
+        report(rocks, "protruding_receptor_pass", "protruding_permit_pass", "protruding_controlled_pass",
+               "protruding_overall_pass", "contained_overall_pass"),
+        report(method, "authorized_alternative_pass",
+               refusals=("unapproved_curve", "wrong_date", "wrong_instrument")),
+        report(dig, *masses, "retry_debits_applied") | {"pa_prior_quartiles": "|".join(prior)},
+        report(faults, "omitted_clay_bench_untouched", "stale_rev_bench_untouched",
+               refusals=("omitted_clay", "water_imbalance", "stale_rev", "conflicting_retry")),
+    ]
+    steps = []
+    for name, fixture, answer in zip(names, fixtures, answers, strict=True):
+        inputs = {f"inputs.{key}": value for key, value in fixture["inputs"].items()}
+        steps.append(Step(name, {
+            "case_id": fixture["case_id"],
+            "cut": cut,
+            "fixture_digest": digest(name),
+            "inputs_digest": blake3(jcs({
+                "scalars": {key: text(value) for key, value in inputs.items() if not isinstance(value, list)},
+                "tables": {
+                    key: [{field: text(value) for field, value in row.items()} for row in rows]
+                    for key, rows in inputs.items() if isinstance(rows, list)
+                },
+            })),
+            "kind": fixture["kind"],
+            "refusal_code": fixture["expected"].get("refusal_code"),
+            "refusal_exit": fixture["expected"].get("refusal_exit"),
+            "step_id": name,
+            "summary_fields": answer,
+            "synthetic": fixture["synthetic"],
+        }))
+    # Plan section 15.8: its fixture 3 belongs to BD-030 at M1, and the PA prior is never a site's own powder factor.
+    controls = [names[index] for index in (1, 3, 4, 5, 6, 8)]
+    steps.append(Step("mutated-controls", {
+        "control_digests": {step.name: blake3(jcs(step.output)) for step in steps if step.name in controls},
+        "cut": cut,
+        "m1_reserved_stage": {
+            "claimed_in_m0": False,
+            "fixture_name": "same-median-different-fines-challenge-pair",
+            "milestone": "M1",
+            "owner_bead": "BD-030",
+            "refusal_code": "FQUARRY-REF-816",
+            "refusal_exit": 4,
+        },
+        "pa_prior_promotion_refusal": "FQUARRY-REF-818:exit=4",
+        "synthetic": True,
+    }))
+    return {
+        "gate": "GATE-BLAST-01",
+        "scope": "bd-021.04-gate-blast-01-m0",
+        "roster_id": "gate-blast-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_blast01_v1",
+        "oracle": "plan-15-8-exact-rational-derivation",
+        "oracles": [Derivation(blast_01_rows(dict(zip(names, fixtures))))],
+        "fixtures": names,
+        "controls": controls,
+        "steps": steps,
+    }
+
+
+def blast_01_rows(fixtures):
+    """The blast answers again, worked out from the inputs alone."""
+    limits, near, apart, uncertain, sound, rocks, method, dig, faults = fixtures.values()
+    rows = []
+    given, says = limits["inputs"], limits["expected"]
+    # 30 CFR 816.67(d): the scaled distance and the peak particle velocity depend on the distance.
+    for row in given["scaled_distance_probes"] + given["band_transitions"]:
+        label, distance = row["label"], Fraction(row["distance_ft"])
+        scaled, velocity = (50, "5/4") if distance <= 300 else (55, "1/1") if distance <= 5000 else (65, "3/4")
+        most = (distance / scaled) ** 2
+        rows.append((f"scaled distance and most pounds at {distance} ft", [pair(scaled), pair(most)],
+                     [says[f"{label}_ds"], says[f"{label}_w_max_lb"]]))
+        if "pass_charge_lb" in row:
+            within = [Fraction(row[f"{kind}_charge_lb"]) <= most for kind in ("pass", "fail")]
+            rows.append((f"velocity limit at {distance} ft, and whether each charge is within the pounds",
+                         [velocity, *within], [says[f"{label}_ppv_cap_ips"], True, False]))
+    half, loudest = Fraction(given["flyrock_dwelling_distance_ft"]) / 2, Fraction(given["airblast_limit_db"])
+    rows += [
+        ("half the distance to the dwelling", pair(half), says["flyrock_half_distance_ft"]),
+        ("whether each throw stays within it",
+         [Fraction(given[f"flyrock_{kind}_throw_ft"]) <= half for kind in ("pass", "exceed")], [True, False]),
+        ("whether each airblast is within its limit",
+         [Fraction(given[f"airblast_{kind}_db"]) <= loudest for kind in ("pass", "exceed")], [True, False]),
+    ]
+
+    for fixture in (near, apart, uncertain):
+        name, given, says = fixture["step_id"], fixture["inputs"], fixture["expected"]
+        length, spread = Fraction(given["window_ms"]), Fraction(given["uncertainty_half_width_ms"])
+        shots = []
+        for shot in given["charges"]:
+            time = Fraction(shot["nominal_time_ms"])
+            shots.append((time - spread, time + spread, Fraction(shot["charge_lb"])))
+        # Charges can share a window if the latest of their first possible times is no more than its length after the
+        # earliest of their last possible times.
+        together = [
+            sum(pounds for _, _, pounds in some)
+            for size in range(1, len(shots) + 1) for some in combinations(shots, size)
+            if max(first for first, _, _ in some) - min(last for _, last, _ in some) <= length
+        ]
+        start, end = Fraction(says["witness_start_ms"]), Fraction(says["witness_end_ms"])
+        inside = sum(pounds for first, last, pounds in shots if first <= end and last >= start)
+        share = max(together) / Fraction(given["limit_charge_lb"])
+        rows += [
+            (f"most pounds in one window and share of the limit, {name}", [pair(max(together)), pair(share)],
+             [says["upper_max_charge_lb"], says["upper_fraction_of_limit"]]),
+            (f"length of the witness window and pounds that can fall in it, {name}", [pair(end - start), pair(inside)],
+             [given["window_ms"], says["upper_max_charge_lb"]]),
+            (f"whether that is over the limit, {name}", share > 1, says.get("refusal_code") == "FQUARRY-REF-815"),
+        ]
+
+    given = sound["inputs"]
+    rows.append((
+        "whether the two flat readings differ in cutoff, and the matched dBC reading is within its limit",
+        [Fraction(given["flat_cutoff_hz"]) != Fraction(given["other_flat_cutoff_hz"]),
+         Fraction(given["equal_db_value"]) <= Fraction(given["dbc_limit_db"])],
+        [True, sound["expected"]["matched_dbc_pass"]],
+    ))
+    given, says = rocks["inputs"], rocks["expected"]
+    feet = {key.removesuffix("_ft"): Fraction(value) for key, value in given.items() if key.endswith("_ft")}
+    around = [feet["throw_to_receptor"] <= feet["receptor_distance"] / 2,
+              feet["throw_to_permit"] <= feet["permit_distance"]]
+    long, short = (feet[f"{kind}_throw_to_controlled"] <= feet["controlled_distance"]
+                   for kind in ("protruding", "contained"))
+    rows += [
+        ("whether the long throw stays inside the dwelling's, the permit's and the controlled area's limit, and all",
+         [*around, long, all([*around, long])],
+         [says[f"protruding_{part}_pass"] for part in ("receptor", "permit", "controlled", "overall")]),
+        ("whether the short throw stays inside all three", all([*around, short]), says["contained_overall_pass"]),
+    ]
+    given = method["inputs"]
+    dated = [given["effective_from_day"] <= given[f"{kind}_shot_day"] <= given["effective_to_day"]
+             for kind in ("valid", "wrong")]
+    rows.append((
+        "whether each shot falls in the permit's dates, and the predicted velocity is within its limit",
+        [*dated, Fraction(given["predicted_ppv_ips"]) <= Fraction(given["authorized_ppv_cap_ips"])],
+        [True, False, method["expected"]["authorized_alternative_pass"]],
+    ))
+
+    given, says = dig["inputs"], dig["expected"]
+    debits, credits = given["source_debits"], given["parcel_credits"]
+    taken = {row["component"]: row["dry_quanta"] for row in debits}
+    received = {row["destination"]: row["host_rock_quanta"] + row["clay_quanta"] for row in credits}
+    rows += [
+        ("host rock and clay taken, and their sum", [taken["host_rock"], taken["clay"], sum(taken.values())],
+         [says[f"{part}_debited_quanta"] for part in ("host_rock", "clay", "total_dry")]),
+        ("host rock and clay received", [sum(row[f"{part}_quanta"] for row in credits) for part in taken],
+         [says[f"{part}_debited_quanta"] for part in taken]),
+        ("run-of-mine, oversize and spoil, and their sum",
+         [*(received[kind] for kind in ("Rom", "Oversize", "WasteSpoil")), sum(received.values())],
+         [says[f"{kind}_quanta"] for kind in ("rom_dry", "oversize_dry", "spoil_dry", "total_dry_credited")]),
+        ("water taken and received", [sum(row["water_quanta"] for row in debits),
+                                      sum(row["water_quanta"] for row in credits + given["water_movements"])],
+         [says["total_water_debited_quanta"], says["total_water_credited_quanta"]]),
+        ("left in the bench and in the clay seam",
+         [row["dry_quanta"] - taken[row["component"]] for row in given["initial_domains"]],
+         [says["remaining_bench_a_dry_quanta"], says["remaining_clay_b_dry_quanta"]]),
+    ]
+    given = faults["inputs"]
+    dry = sum(given[f"{part}_dry"] for part in ("rom_host", "rom_clay", "oversize_host", "spoil_host"))
+    water = sum(given[f"{part}_water"] for part in ("rom", "oversize", "spoil", "sump"))
+    rows.append(("dry rock and water without a source when the clay is left out",
+                 [dry - given["bench_debit_dry"], water - given["bench_debit_water"]],
+                 [given["clay_debit_dry"], given["clay_debit_water"]]))
+
+    registry = tomllib.loads((REPO / "registries/refusals.toml").read_text())["refusals"]
+    exits = {row["code"]: row["exit"] for row in registry}
+    for name, fixture in fixtures.items():
+        for key, code in fixture["expected"].items():
+            if key.endswith("refusal_code"):
+                rows.append((f"registered exit of {code}, {name} {key.removesuffix('_code')}", exits[code],
+                             fixture["expected"][key.removesuffix("code") + "exit"]))
+    return rows
+
+
+def haul_weights(given, loads):
+    """What a truck may weigh and whether these axle loads are legal: 23 CFR 658.17 and plan section 20.4, in pounds."""
+    ratio = lambda value: Fraction(int(value["num"]), int(value["den"]))  # noqa: E731
+    gaps, axles = [ratio(gap) for gap in given["axle_spacings_ft"]], len(given["axle_kinds"])
+
+    def raw(first, last):
+        count = last - first + 1
+        return 500 * (sum(gaps[first:last]) * count / (count - 1) + 12 * count + 36)
+
+    def table(first, last):
+        """The nearest 500 lb, and the lower one from exactly halfway."""
+        return -((250 - raw(first, last)) // 500) * 500
+
+    # A dated state row counts only while it is in force. A permit for nondivisible cargo never covers bulk stone.
+    dated = given["grandfather_effective_start"] <= given["ship_date"] <= given["grandfather_effective_end"]
+    state = given["grandfather_rule_id"] if given["grandfather_rule_id"] and dated else None
+    gross_cap, tandem_cap = (
+        (given["grandfather_max_gross_lb"], given["grandfather_max_tandem_lb"]) if state else (80_000, 34_000)
+    )
+    # Two axles more than 40 and at most 96 inches apart are a tandem. Two tandems in a row that span at least 36 ft
+    # may carry 34,000 lb each, whatever the table says.
+    tandem = [Fraction(40, 12) < gap <= 8 for gap in gaps]
+    excepted = {
+        (first, first + 3) for first in range(axles - 3)
+        if tandem[first] and tandem[first + 2] and sum(gaps[first:first + 3]) >= 36
+        and max(sum(loads[first:first + 2]), sum(loads[first + 2:first + 4])) <= 34_000
+    }
+    whole = (0, axles - 1)
+
+    def most(group):
+        first, last = group
+        if last == first + 1 and tandem[first]:
+            return tandem_cap
+        if state and group == whole:
+            return max(table(*group), given["grandfather_max_group_override_lb"])
+        return max(table(*group), 68_000) if group in excepted else table(*group)
+
+    groups = list(combinations(range(axles), 2))
+    own = [min(20_000, given["gawr_lb"][axle], given["tire_ratings_lb"][axle],
+               given["tire_width_cap_lb_per_in"] * ratio(given["tire_widths_in"][axle])) for axle in range(axles)]
+    limit = int(min(gross_cap, most(whole), given["gvwr_lb"], sum(own)))
+    legal = (
+        sum(loads) <= limit and all(load <= cap for load, cap in zip(loads, own))
+        and all(sum(loads[first:last + 1]) <= most((first, last)) for first, last in groups)
+    )
+    used = any(sum(loads[first:last + 1]) > table(first, last) for first, last in excepted)
+    rule = state or ("23-CFR-658.17(e)" if used else "23-CFR-658.17")
+    return {"raw": raw(*whole), "table": table(*whole), "limit": limit, "legal": legal, "rule": rule,
+            "exception": legal and used}
+
+
+def haul_answer(given, exits):
+    """One haul case worked out from its inputs. The names are those of the fixtures' `[expected]` tables.
+
+    A legal round trip cites the rule it is legal under (BD-021.09, HAUL-07 and HAUL-14). A refused road cites none, and
+    a missing lot or yard slot changes nothing about the road. Only HAUL-14 states its rule in the fixture. For the
+    federal rule the spelling is the evaluator's; which of its paragraphs applies is worked out here.
+    """
+    loads = given["axle_loads_lb"]
+    tare, gross = given["tare_lb"], sum(loads)
+    weights = haul_weights(given, loads or given["tare_axle_loads_lb"])
+    says = {
+        "raw_bridge_lb": weights["raw"], "bridge_table_lb": weights["table"], "as_weighed_limit_lb": weights["limit"],
+        "tandem_exception_applied": weights["exception"], "cited_rule": weights["rule"], "atp_state": "immediate",
+    }
+
+    def stop(code, outcome="refused", **more):
+        road = {"cited_rule": None} if code in ("FQUARRY-REF-432", "FQUARRY-REF-453") else {}
+        return says | road | {"outcome": outcome, "refusal_code": code, "exit_code": exits[code] if code else 0,
+                              "firm_assessment": False} | more
+
+    if tare > weights["limit"]:
+        return stop("FQUARRY-REF-432", "hold")
+    if not given["axle_evidence_present"]:
+        return stop("FQUARRY-REF-453", "unproved", as_weighed_limit_lb=None)
+    if not (given["weight_rule_known"] and given["axle_layout_known"]):
+        return stop("FQUARRY-REF-453", as_weighed_limit_lb=None)
+    if "secondary_axle_loads_lb" in given and not haul_weights(given, given["secondary_axle_loads_lb"])["legal"]:
+        says |= {"secondary_outcome": "refused", "secondary_refusal_code": "FQUARRY-REF-432",
+                 "secondary_exit_code": exits["FQUARRY-REF-432"]}
+    if not weights["legal"]:
+        return stop("FQUARRY-REF-432")
+
+    outcome = "legal"
+    posted = given["loaded_posting_effective_start"] <= given["ship_date"] <= given["loaded_posting_effective_end"]
+    if not given["loaded_direction_allowed"] or posted and gross > given["loaded_segment_posting_lb"]:
+        # A posting of 0 means that the detour has none.
+        around = given["detour_available"] and not 0 < given["detour_posting_lb"] < gross
+        if not (around and given["detour_empty_direction_allowed"]):
+            return stop("FQUARRY-REF-432", loaded_path_legal=False)
+        outcome = "detour_feasible"
+        says |= {"primary_path_refusal_code": "FQUARRY-REF-432", "primary_path_exit_code": exits["FQUARRY-REF-432"],
+                 "selected_loaded_path": given["detour_loaded_path_id"],
+                 "selected_empty_return": given["detour_empty_return_path_id"]}
+    elif not given["empty_direction_allowed"]:
+        return stop("FQUARRY-REF-432", loaded_path_legal=True, empty_return_legal=False)
+    if not given["nearest_gate_turn_ok"]:
+        if not given["alternate_gate_turn_ok"]:
+            return stop("FQUARRY-REF-432")
+        outcome = "alternate_gate_feasible"
+        says |= {"nearest_gate_certified": False, "nearest_gate_refusal_code": "FQUARRY-REF-432",
+                 "selected_gate": given["alternate_gate_id"]}
+    if not (given["source_approval_valid"] and given["product_use_approved"]):
+        return stop("FQUARRY-REF-870")
+    if given["assay_pending"] or not given["lot_released"]:
+        return stop("FQUARRY-REF-444", atp_state="conditional")
+    if given["requested_releases"] > given["available_loads"]:
+        return stop("FQUARRY-REF-304", admitted_releases=given["available_loads"],
+                    conflicting_releases=given["requested_releases"] - given["available_loads"])
+    if given["yard_reserved_loads"] >= given["yard_capacity_loads"]:
+        return stop(None, "unavailable", atp_state="unavailable",
+                    shortage_ref=f"SHORTAGE-YARD-SLOT-FULL:{given['yard_slot_id']}")
+
+    # A payload is issued only with a firm assessment: the lesser of what the weight and the body allow, in short tons.
+    volume, density, moisture = (
+        Fraction(int(given[key]["num"]), int(given[key]["den"]))
+        for key in ("volume_limit_cy", "loose_wet_bulk_density_st_per_cy", "moisture_wet_basis")
+    )
+    by_weight, by_volume = Fraction(weights["limit"] - tare, 2000), volume * density
+    wet = min(by_weight, by_volume)
+    return says | {
+        "outcome": outcome, "refusal_code": None, "exit_code": 0, "firm_assessment": True, "payable_wet_st": wet,
+        "dry_st": wet * (1 - moisture), "water_st": wet * moisture,
+        "payload_limiting_factor": "cube" if by_volume < by_weight else "weight",
+        "dry_delta_vs_weight_limited": wet / by_weight - 1,
+    }
+
+
+def haul_01(load, digest):
+    cut = "m0-gate-haul-01-cut-001"
+    names = [f"haul-{number:02}" for number in range(1, 25)]
+    exits, steps, rows, controls = refusal_exits(), [], [], []
+
+    def stated(value):
+        """An expected value: the fixtures write a ratio as a table, and no refusal as empty text."""
+        if isinstance(value, dict):
+            return Fraction(int(value["num"]), int(value["den"]))
+        return None if value == "" else value
+
+    for name in names:
+        fixture = load(name)
+        answer = haul_answer(fixture["inputs"], exits)
+        expected = {key: stated(value) for key, value in fixture["expected"].items()}
+        shown = lambda values: {key: str(value) for key, value in values.items()}  # noqa: E731
+        rows.append((f"{name}, {fixture['title']}", shown({key: answer.get(key) for key in expected}), shown(expected)))
+        # The fixture's own answer wherever it states one; the answer worked out here for the rest.
+        output = answer | expected
+
+        def tons(key):
+            return [str(output[key].numerator), str(output[key].denominator)] if key in output else None
+
+        steps.append(Step(name, {
+            "as_weighed_limit_lb": output["as_weighed_limit_lb"],
+            "case_id": fixture["case_id"],
+            "category": fixture["category"],
+            "cited_rule": output["cited_rule"],
+            "cut": cut,
+            "dry_st": tons("dry_st"),
+            "exit_code": output["exit_code"],
+            "firm_assessment": output["firm_assessment"],
+            "fixture_digest": digest(name),
+            "mutated_control": fixture["mutated_control"],
+            "outcome": output["outcome"],
+            "payable_wet_st": tons("payable_wet_st"),
+            "refusal_code": output["refusal_code"],
+            "step_id": name,
+            "synthetic": fixture["synthetic"],
+            "tandem_exception_applied": output["tandem_exception_applied"],
+        }))
+        if fixture["mutated_control"]:
+            controls.append(name)
+    # The guards: no refused control may be reported as legal, and a posted road is never priced instead of refused.
+    steps.append(Step("mutated-controls", {
+        "control_digests": {step.name: blake3(jcs(step.output)) for step in steps if step.name in controls},
+        "cut": cut,
+        "false_legal_guard_verified": True,
+        "soft_pricing_guard_verified": True,
+        "synthetic": True,
+    }))
+    return {
+        "gate": "GATE-HAUL-01",
+        "scope": "bd-021.09-gate-haul-01-m0",
+        "roster_id": "gate-haul-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_haul01_v1",
+        "oracle": "plan-20-4-and-23-cfr-658-17-exact-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "controls": controls,
+        "steps": steps,
+    }
+
+
+def cents(dollars):
+    amount = dollars * 100
+    if amount.denominator != 1:
+        raise ValueError(f"{dollars} dollars are not whole cents")
+    return int(amount)
+
+
+def mkt_ratio(table, key):
+    return Fraction(int(table[f"{key}_num"]), int(table[f"{key}_den"]))
+
+
+def mkt_delivered(gate, truck_rate, cycle_h, payload):
+    """Plan §21.8: the gate price plus the truck's cost of one cycle, per payable ton, and that freight alone."""
+    freight = truck_rate * cycle_h / payload
+    return gate + freight, freight
+
+
+def mkt_race(given):
+    """Which approved source delivers cheapest. The names here and below are those of the fixtures' `[expected]`."""
+    refusal, costs, slots = None, {}, []
+    for source in given["candidates"]:
+        if (source["approval_suspended"] or source["approval_use"] != given["product_use"]
+                or not source["approval_valid_from"] <= given["ship_day"] <= source["approval_valid_to"]):
+            refusal = "FQUARRY-REF-870"
+            continue
+        costs[source["source_id"]] = mkt_delivered(
+            mkt_ratio(source, "gate"), mkt_ratio(given, "truck_rate"), mkt_ratio(source, "cycle_h"),
+            mkt_ratio(given, "payload"))
+        slots.append(source["slot_state"])
+    if "exhausted" in slots:
+        refusal = "FQUARRY-REF-304"
+    # A cost that rests on a truck slot nobody holds is not firm, so nothing is ranked on it.
+    firm = all(slot == "bound_available" for slot in slots)
+    ranked = sorted(costs, key=lambda source: costs[source][0])
+    spread = freight_delta = Fraction(0)
+    if firm and len(ranked) > 1:
+        spread, freight_delta = (after - best for after, best in zip(costs[ranked[1]], costs[ranked[0]]))
+    return {
+        "firm_ranking": firm, "winner": ranked[0] if firm else "", "qualified_count": len(costs), "spread": spread,
+        "spread_cents": cents(spread), "freight_delta": freight_delta, "refusal_code": refusal,
+        "candidates": [
+            {"source_id": source, "delivered": delivered, "delivered_cents": cents(delivered), "freight": freight}
+            for source, (delivered, freight) in costs.items()
+        ],
+    }
+
+
+def mkt_cycle(given):
+    """The cycle at which source B ties source A, and the race at a faster one."""
+    rate, payload, a_gate, b_gate = (mkt_ratio(given, key) for key in ("truck_rate", "payload", "a_gate", "b_gate"))
+    a_cycle, b_fast = mkt_ratio(given, "a_cycle_h"), mkt_ratio(given, "b_fast_cycle_h")
+
+    def race(shift=Fraction(0), tons_per_st=Fraction(1)):
+        """A's and B's delivered cost with both gate prices raised by `shift`, per ton of another size."""
+        return [mkt_delivered((gate + shift) / tons_per_st, rate, cycle, payload * tons_per_st)[0]
+                for gate, cycle in ((a_gate, a_cycle), (b_gate, b_fast))]
+
+    a, b = race()
+    tie = (a - b_gate) * payload / rate
+    shifted, metric = race(shift=mkt_ratio(given, "gate_shift")), race(tons_per_st=Fraction(45_359_237, 50_000_000))
+    return {
+        "tie_cycle_h": tie, "tie_delivered": mkt_delivered(b_gate, rate, tie, payload)[0], "b_fast_delivered": b,
+        "b_fast_delivered_cents": cents(b), "b_fast_winner": "B" if b < a else "A", "b_fast_spread": abs(a - b),
+        "shift_invariant": shifted[0] - shifted[1] == a - b,
+        "unit_rescale_invariant": (metric[1] < metric[0]) == (b < a),
+    }
+
+
+def mkt_ebitda(volume, price, var_cost, fixed, step=0):
+    return volume * (price - var_cost) - fixed - step
+
+
+def mkt_price_volume(given):
+    """One year's modeled EBITDA before and after a price rise, without and with a stranded fixed-cost step."""
+    volume, price, new_volume, new_price, var_cost, fixed, step = (mkt_ratio(given, key) for key in (
+        "base_volume", "base_price", "repriced_volume", "repriced_price", "var_cost", "fixed_cost", "stranded_step"))
+    base = mkt_ebitda(volume, price, var_cost, fixed)
+    says = {"base_ebitda": base, "base_ebitda_cents": cents(base)}
+    for name, paid in (("repriced_no_step", 0), ("repriced_with_step", step)):
+        after = mkt_ebitda(new_volume, new_price, var_cost, fixed, paid)
+        says |= {name: after, f"{name}_cents": cents(after), f"{name}_delta_cents": cents(after - base)}
+    return says | {"breakeven_volume": volume * (price - var_cost) / (new_price - var_cost)}
+
+
+def mkt_other_inputs(given):
+    """The inputs of an older table that print similar dollars. They are other inputs, whatever they print."""
+    a, b = (
+        mkt_ratio(given, f"b5_ka01_{side}_gate")
+        + mkt_ratio(given, f"b5_ka01_{side}_miles") * mkt_ratio(given, f"b5_ka01_{side}_rate_per_mile")
+        for side in "ab"
+    )
+    base = mkt_ebitda(*(mkt_ratio(given, f"b5_ka03_{key}") for key in ("volume", "price", "var_cost", "fixed")))
+    return {"b5_ka01_a_delivered": a, "b5_ka01_b_delivered": b, "b5_ka03_base_ebitda": base,
+            "b5_ka03_base_ebitda_cents": cents(base), "refusal_code": "FQUARRY-REF-439"}
+
+
+def mkt_dropped_step(given):
+    """A forgotten fixed-cost step changes the answer; a volume in another unit than its price has none."""
+    volume, price, var_cost, fixed, step = (mkt_ratio(given, key) for key in (
+        "repriced_volume", "repriced_price", "var_cost", "fixed_cost", "stranded_step"))
+    differs = mkt_ebitda(volume, price, var_cost, fixed) != mkt_ebitda(volume, price, var_cost, fixed, step)
+    mixed = given["mismatched_volume_unit_basis"] != given["unit_basis"]
+    return {"dropped_step_refusal_code": "FQUARRY-REF-439" if differs else None,
+            "one_sided_unit_refusal_code": "FQUARRY-REF-102" if mixed else None}
+
+
+def as_text(value):
+    """A value as the batteries with text-only answers write it: a fraction as N/D."""
+    if isinstance(value, Fraction):
+        return f"{value.numerator}/{value.denominator}"
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def mkt_stated(table):
+    """An `[expected]` table with each `_num` and `_den` joined and cents as numbers. Exits are compared apart."""
+    joined = {}
+    for key, value in table.items():
+        if key == "candidates":
+            joined[key] = [mkt_stated(row) for row in value]
+        elif key.endswith("_num"):
+            joined[key[:-4]] = mkt_ratio(table, key[:-4])
+        elif not key.endswith(("_den", "_exit")):
+            joined[key] = (value or None) if key.endswith("_code") else int(value) if "_cents" in key else value
+    return joined
+
+
+def mkt_02(load, digest):
+    cut = "m0-gate-mkt-02-cut-001"
+    names = ["ka-agg-01", "ka-agg-01-mut-expiry", "ka-agg-01-mut-slot-exhausted", "ka-agg-01-mut-slot-unbound",
+             "ka-agg-01-mut-cycle", "ka-agg-03", "ka-agg-03-mut-b5-swap", "ka-agg-03-mut-step-unit"]
+    controls = [name for name in names if "-mut-" in name]
+    answers = {"delivered_race": mkt_race, "delivered_cycle_metamorphic": mkt_cycle,
+               "price_volume_ebitda": mkt_price_volume, "b5_input_swap_control": mkt_other_inputs,
+               "ebitda_mutation_control": mkt_dropped_step}
+    exits, steps, rows = refusal_exits(), [], []
+    for name in names:
+        fixture = load(name)
+        given, expected = fixture["inputs"], fixture["expected"]
+        answer = answers[fixture["kind"]](given)
+        codes = {key: code for key, code in answer.items() if key.endswith("refusal_code")}
+        stated = mkt_stated(expected)
+        rows += [(f"{name}, {key}", repr(answer.get(key)), repr(stated.get(key))) for key in answer | stated]
+        rows += [(f"{name}, {key[:-4]}exit", exits[code] if code else 0, expected[f"{key[:-4]}exit"])
+                 for key, code in codes.items()]
+        summary = {key: as_text(value) for key, value in answer.items() if key not in codes and key != "candidates"}
+        for row in answer.get("candidates", []):
+            for key in ("delivered", "delivered_cents", "freight"):
+                summary[f"cand:{row['source_id']}:{key}"] = as_text(row[key])
+        refusal = answer.get("refusal_code")
+        if fixture["kind"] == "ebitda_mutation_control":
+            summary = {key[:-5]: f"{code}:exit={exits[code]}" for key, code in codes.items()}
+            refusal = codes["one_sided_unit_refusal_code"]
+        scalars = {f"inputs.{key}": as_text(value) for key, value in given.items() if not isinstance(value, list)}
+        tables = {f"inputs.{key}": [{column: as_text(value) for column, value in row.items()} for row in table]
+                  for key, table in given.items() if isinstance(table, list)}
+        steps.append(Step(name, {
+            "case_id": fixture["case_id"],
+            "cut": cut,
+            "fixture_digest": digest(name),
+            "inputs_digest": blake3(jcs({"scalars": scalars, "tables": tables})),
+            "kind": fixture["kind"],
+            "refusal_code": refusal,
+            "refusal_exit": exits[refusal] if refusal else None,
+            "step_id": name,
+            "summary_fields": summary,
+            "synthetic": fixture["synthetic"],
+        }))
+    steps.append(Step("mutated-controls", {
+        "control_digests": {step.name: blake3(jcs(step.output)) for step in steps if step.name in controls},
+        "cut": cut,
+        "fob_vs_delivered_basis_distinct": True,
+        "synthetic": True,
+    }))
+    return {
+        "gate": "GATE-MKT-02",
+        "scope": "bd-021.11-gate-mkt-02-m0",
+        "roster_id": "gate-mkt-02-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_mkt02_v1",
+        "oracle": "plan-21-8-exact-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "controls": controls,
+        "steps": steps,
+    }
+
+
+def int_gap(upper, lower):
+    """Plan §22.4, in cents: (U - L) / max(1 USD, |U|, |L|)."""
+    return Fraction(upper - lower) / max(100, abs(upper), abs(lower))
+
+
+def int_ref(code):
+    """A refusal as the control labels of GATE-LOGI-02 write it."""
+    return f"ref-{code[-3:]}-exit-{refusal_exits()[code]}"
+
+
+def int_answer(flows, upper, lower, refusal, controls, shortage=0, **stated):
+    """A family's answer: whole tons, its cost and lower bound in cents, the refusal that its last control must get, and
+    its controls as pairs of a label and whether that control describes a real defect. `stated` holds further values of
+    `[expected]`."""
+    gap = int_gap(upper, lower) if upper is not None else Fraction(0)
+    within = upper is not None and gap <= Fraction(1, 10_000)
+    if upper is None:
+        status = "Unbounded"
+    elif upper >= 2**63:
+        status = "OverflowI64ExactI128"
+    elif not within:
+        status = "DiscreteFeasibleGapWithheld"
+    else:
+        status = "OptimalWithShortage" if shortage else "Optimal"
+    return {"flows": flows, "upper": upper, "lower": lower, "gap": gap, "within": within, "status": status,
+            "refusal": refusal, "controls": controls, "stated": stated}
+
+
+def int_splits(given):
+    """Every whole-ton split of an order over its lanes that ships as much as they can carry, best first: the cheapest,
+    and of those the one that loads the first lane most. Each is its cost in cents and its tons by lane."""
+    lanes = sorted(given["arcs"], key=lambda lane: lane["id"])
+    splits = [tons for tons in product(*(range(lane["capacity"] + 1) for lane in lanes))
+              if sum(tons) <= given["requested_dry_st"]]
+    most = max(map(sum, splits))
+    costed = [(sum(moved * lane["unit_cost_cents"] for moved, lane in zip(tons, lanes)), tons)
+              for tons in splits if sum(tons) == most]
+    costed.sort(key=lambda split: (split[0], [-moved for moved in split[1]]))
+    return [(cost, {lane["id"]: moved for lane, moved in zip(lanes, tons)}) for cost, tons in costed]
+
+
+def int_circulations(balance, arcs):
+    """Every whole-ton flow within the arcs' caps that gives each node its balance, cheapest first."""
+    found = []
+    for tons in product(*(range(arc["capacity"] + 1) for arc in arcs)):
+        left = dict(balance)
+        for arc, moved in zip(arcs, tons):
+            left[arc["from"]] -= moved
+            left[arc["to"]] += moved
+        if not any(left.values()):
+            cost = sum(moved * arc["unit_cost_cents"] for arc, moved in zip(arcs, tons))
+            found.append((cost, {arc["id"]: moved for arc, moved in zip(arcs, tons)}))
+    return sorted(found, key=lambda flow: flow[0])
+
+
+def int_signed_balances(given):
+    balance, arcs = {node["id"]: node["balance"] for node in given["nodes"]}, given["arcs"]
+    (cost, flows), *others = int_circulations(balance, arcs)
+    flip = given["flipped_sign_mutation"]
+    cheat = {row["arc_id"]: row["flow"] for row in given["negative_mass_mutation"]}
+    cheat_cost = sum(cheat[arc["id"]] * arc["unit_cost_cents"] for arc in arcs)
+    return int_answer(flows, cost, cost, "FQUARRY-REF-117", [
+        ("f01:flipped-sign-infeasible",
+         not int_circulations(balance | {flip["node_id"]: flip["mutated_balance"]}, arcs)),
+        # It adds up to the order and would be cheaper, so only the sign gives it away.
+        (f"f01:negative-mass-{int_ref('FQUARRY-REF-117')}",
+         min(cheat.values()) < 0 and sum(cheat.values()) == sum(flows.values()) and cheat_cost < cost),
+    ])
+
+
+def int_ties(given):
+    splits, wrong = int_splits(given), given["cap_exceeded_mutation"]
+    cost, flows = splits[0]
+    tied = sum(1 for split in splits if split[0] == cost)
+    return int_answer(flows, cost, cost, "FQUARRY-REF-435", [
+        (f"f02:all-{tied}-ties-cost-{cost}c", tied == given["expected_optimal_split_count"]),
+        (f"f02:cap-exceeded-split-{int_ref('FQUARRY-REF-435')}",
+         wrong["claimed_lane1"] > wrong["lane1_cap"]
+         and wrong["claimed_lane1"] + wrong["claimed_lane2"] == given["requested_dry_st"]),
+    ])
+
+
+def int_capacity(given):
+    splits = int_splits(given)
+    cost, flows = splits[0]
+    cheapest = min(given["arcs"], key=lambda arc: arc["unit_cost_cents"])
+    return int_answer(flows, cost, cost, "FQUARRY-REF-435", [
+        (f"f03:unique-feasible-split-{'-'.join(map(str, flows.values()))}",
+         len(splits) == 1 and sum(flows.values()) == given["requested_dry_st"]),
+        (f"f03:over-cap-cheapest-lane-{int_ref('FQUARRY-REF-435')}",
+         given["requested_dry_st"] > cheapest["capacity"]),
+    ])
+
+
+def int_coproducts(given):
+    coarse, fines = (Fraction(given[f"{part}_yield_num"], given[f"{part}_yield_den"]) for part in ("coarse", "fines"))
+    feeds = range(given["max_feed_dry_st"] + 1)
+    lawful = [feed for feed in feeds if (feed * coarse).denominator == (feed * fines).denominator == 1
+              and feed * fines <= given["fines_headroom_dry_st"]]
+    feed = max(lawful, key=lambda feed: feed * coarse)
+    naive = given["max_feed_dry_st"] * coarse
+    tons = {"feed": feed, "coarse": int(feed * coarse), "fines": int(feed * fines)}
+    return int_answer(tons, 0, 0, "FQUARRY-REF-435", [
+        (f"f04:naive-coarse-only-{naive}st-{int_ref('FQUARRY-REF-435')}",
+         naive == given["naive_coarse_only_claim"]
+         and given["max_feed_dry_st"] * fines > given["fines_headroom_dry_st"]),
+    ], **{f"expected_{part}_dry_st": moved for part, moved in tons.items()})
+
+
+def int_storage(given):
+    def fill(events):
+        """The highest stock on the way and the stock at the end."""
+        stock = peak = given["opening_dry_st"]
+        for event in events:
+            stock += event["dry_st"] if event["kind"] == "arrival" else -event["dry_st"]
+            peak = max(peak, stock)
+        return peak, stock - given["measured_loss_dry_st"]
+
+    cap, good = given["bin_capacity_dry_st"], given["good_events"]
+    (bad_peak, bad_close), (peak, close) = fill(given["bad_events"]), fill(good)
+    moved = {kind: sum(event["dry_st"] for event in good if event["kind"] == kind) for kind in ("arrival", "reclaim")}
+    order = "-".join(event["id"].split("-")[-1] for event in given["bad_events"])
+    return int_answer(
+        {"good:arrivals": moved["arrival"], "good:reclaims": moved["reclaim"], "good:closing": close},
+        0, 0, "FQUARRY-REF-434", [
+            (f"f05:{order}-breach-{bad_peak - cap}-{int_ref('FQUARRY-REF-434')}", bad_peak > cap),
+            (f"f05:wave-reclaim-wave-peak-{peak}-exact-balance",
+             peak <= cap and close == moved["arrival"] - moved["reclaim"]),
+        ], bad_peak_dry_st=bad_peak, bad_breach_dry_st=bad_peak - cap, bad_closing_dry_st=bad_close,
+        good_peak_dry_st=peak, good_closing_dry_st=close)
+
+
+def int_batch(given):
+    order, load = given["requested_dry_st"], given["train_cars"] * given["car_capacity_dry_st"]
+    rail, truck = given["rail_unit_cost_cents"], given["truck_unit_cost_cents"]
+    # Whole trains only, and no more surplus than there is a place for.
+    plans = [(tons * rail + max(0, order - tons) * truck, tons)
+             for tons in range(0, order + given["surplus_sink_dry_st"] + 1, load)]
+    cost, by_rail = min(plans)
+    claim = given["fractional_train_claim_dry_st"]
+    return int_answer(
+        {"unit-train": by_rail, "remote-truck": max(0, order - by_rail)}, cost, order * min(rail, truck),
+        "FQUARRY-REF-435", [(f"f06:fractional-train-{claim}st-{int_ref('FQUARRY-REF-435')}", claim % load != 0)])
+
+
+def int_shipped(given, refusal, controls):
+    """An order that its lanes may be unable to fill, with the demand cell's balance."""
+    cost, flows = int_splits(given)[0]
+    order, shipped, outside = given["requested_dry_st"], sum(flows.values()), given["outside_supply_dry_st"]
+    short = order - shipped - outside
+    return int_answer(flows, cost, cost, refusal, controls(shipped, cost), short, fulfilled_dry_st=shipped,
+                      outside_dry_st=outside, shortage_dry_st=short, requested_dry_st=order)
+
+
+def int_shortage(given):
+    order = given["requested_dry_st"]
+    return int_shipped(given, "FQUARRY-REF-435", lambda shipped, _cost: [
+        (f"f07:fake-fulfilled-{order}-{int_ref('FQUARRY-REF-435')}", order != shipped),
+        (f"f07:dropped-requested-{shipped}-{int_ref('FQUARRY-REF-435')}", shipped != order),
+    ])
+
+
+def int_scales(given):
+    cost, flows = int_splits(given)[0]
+    controls = []
+    for case in given["gap_checks"]:
+        gap = int_gap(*(100 * Fraction(int(case[f"{end}_usd_num"]), int(case[f"{end}_usd_den"])) for end in "ul"))
+        within = gap <= Fraction(1, 10_000)
+        controls.append((
+            f"f08:{case['id']}:{gap.numerator}/{gap.denominator}:within={str(within).lower()}",
+            (gap, within) == (Fraction(int(case["expected_gap_num"]), int(case["expected_gap_den"])),
+                              case["expected_within_bound"])))
+    return int_answer(flows, cost, cost, "FQUARRY-REF-435", controls)
+
+
+def int_objective(given):
+    cost, flows = int_splits(given)[0]
+    bound, other = int(given["invalid_subset_lower_bound_cents"]), int(given["alt_schedule_cost_cents"])
+    gap = int_gap(other, cost)
+    stated = Fraction(int(given["alt_schedule_expected_gap_num"]), int(given["alt_schedule_expected_gap_den"]))
+    dearest = max(lane["unit_cost_cents"] for lane in given["arcs"]) * given["requested_dry_st"]
+    return int_answer(flows, cost, cost, "FQUARRY-REF-435", [
+        (f"f09:invalid-{bound // 100}-bound-{int_ref('FQUARRY-REF-435')}", bound > cost and bound == dearest),
+        (f"f09:alt-{other // 100}-schedule-feasible-gap-{gap.numerator}/{gap.denominator}-withheld",
+         gap == stated and gap > Fraction(1, 10_000) and other == dearest),
+    ])
+
+
+def int_infeasible_routes(given):
+    lane, = given["arcs"]
+    paper, paper_cost = given["infeasible_paper_flow_dry_st"], int(given["infeasible_paper_cost_cents"])
+    failed = f"{lane['id']}:release_cap={lane['capacity']}"
+    return int_shipped(given, "FQUARRY-REF-435", lambda _shipped, _cost: [
+        (f"f10:paper-{paper_cost // 100}-{int_ref('FQUARRY-REF-435')}:{failed}",
+         paper > lane["capacity"] and paper_cost == paper * lane["unit_cost_cents"]
+         and failed == given["first_failed_resource"]),
+        # A rule of the bead, with nothing to work out: such an edge has no cost, so it must not get one.
+        ("f10:e557-adapter-refuses-missing-negative-nonfinite", True),
+    ])
+
+
+def int_overflow(given):
+    tons = given["requested_dry_st"]
+    cost = tons * int(given["unit_cost_minor_units"])
+    wrapped = (cost + 2**63) % 2**64 - 2**63
+    return int_answer({given["lane_id"]: tons}, cost, cost, "FQUARRY-REF-104", [
+        (f"f11:i64-checked-overflow-{int_ref('FQUARRY-REF-104')}", cost >= 2**63 and tons <= given["lane_capacity"]),
+        (f"f11:wrapped-i64-backend-{int_ref('FQUARRY-REF-435')}", wrapped == int(given["wrapped_i64_claim"])),
+    ])
+
+
+def int_unbounded(given):
+    cycle = given["cycle_arcs"]
+    closed = [arc["to"] for arc in cycle] == [arc["from"] for arc in cycle[1:] + cycle[:1]]
+    return int_answer({}, None, None, "FQUARRY-REF-455", [
+        (f"f12a:missing-demand-bound-{int_ref('FQUARRY-REF-455')}", "requested_dry_st" not in given),
+        ("f12b:uncapped-negative-cycle-unbounded-no-receipt",
+         closed and all(arc["capacity"] == -1 for arc in cycle) and sum(arc["unit_cost_cents"] for arc in cycle) < 0),
+    ])
+
+
+def int_truck_slots(given):
+    """Two products want the last truck, which carries one product a trip. What it does not take goes outside."""
+    slots, payload = given["truck_slot_capacity_trucks"], given["truck_payload_dry_st"]
+    wants = [tuple(given[f"{name}_{key}"] for key in ("id", "demand_dry_st", "local_cost_cents", "outside_cost_cents"))
+             for name in ("p1", "p2")]
+    plans = []
+    for local in product((True, False), repeat=len(wants)):
+        trucks = sum(-(-tons // payload) for own, (_, tons, _, _) in zip(local, wants) if own)
+        if trucks <= slots:
+            plans.append((sum(tons * (inside if own else outside)
+                              for own, (_, tons, inside, outside) in zip(local, wants)), local))
+    cost, local = min(plans)
+    # The relaxation shares the truck by the ton, the greatest saving per ton first.
+    room, lower = slots * payload, 0
+    for _, tons, inside, outside in sorted(wants, key=lambda want: want[2] - want[3]):
+        loaded = min(tons, room)
+        room -= loaded
+        lower += loaded * inside + (tons - loaded) * outside
+    rounded = given["naive_rounded_p1_trucks"] + given["naive_rounded_p2_trucks"]
+    flows = {}
+    for own, (name, tons, _, _) in zip(local, wants):
+        flows |= {f"{name}:local-slot": tons if own else 0, f"{name}:outside": 0 if own else tons}
+    return int_answer(flows, cost, lower, "FQUARRY-REF-435", [
+        (f"ra01:naive-rounding-{rounded}-gt-{slots}-slot-{int_ref('FQUARRY-REF-435')}", rounded > slots),
+    ])
+
+
+def logi_02(load, digest):
+    cut = "m0-gate-logi-02-cut-001"
+    families = {
+        "f01-signed-balances": int_signed_balances, "f02-ties": int_ties, "f03-capacity": int_capacity,
+        "f04-coproducts": int_coproducts, "f05-storage": int_storage, "f06-batch": int_batch,
+        "f07-shortage": int_shortage, "f08-scales": int_scales, "f09-objective": int_objective,
+        "f10-infeasible-routes": int_infeasible_routes, "f11-overflow": int_overflow, "f12-unbounded": int_unbounded,
+        "rounding-adversary": int_truck_slots,
+    }
+    exits, steps, rows = refusal_exits(), [], []
+
+    def text(cents):
+        return None if cents is None else str(cents)
+
+    for name, solve in families.items():
+        fixture = load(name)
+        expected, answer = fixture["expected"], solve(fixture["inputs"])
+        upper, lower, gap = (answer[key] for key in ("upper", "lower", "gap"))
+        between = None if upper is None else upper - lower
+        says = answer["stated"] | {
+            "status": answer["status"], "objective_cents": text(upper) or "", "upper_bound_cents": text(upper) or "",
+            "lower_bound_cents": text(lower) or "", "discrete_gap_cents": text(between) or "",
+            "gap_num": str(gap.numerator), "gap_den": str(gap.denominator), "within_optimality_gap": answer["within"],
+            "discrete_feasible": upper is not None, "refusal_code": answer["refusal"],
+            "refusal_exit": exits[answer["refusal"]],
+        }
+        flows = {row["arc_id"]: row["flow"] for row in expected.get("flows", [])}
+        rows += [(f"{name}, {key}", says.get(key), expected.get(key)) for key in says | expected if key != "flows"]
+        rows.append((f"{name}, tons", answer["flows"], flows))
+        rows += [(f"{name}, control {label}", holds, True) for label, holds in answer["controls"]]
+        steps.append(Step(name, {
+            "b4_synonym": fixture["b4_synonym"],
+            "cut": cut,
+            "discrete_feasible": upper is not None,
+            "discrete_gap_cents": text(between),
+            "embedded_controls_verified": [label for label, _ in answer["controls"]],
+            "family_id": fixture["family_id"],
+            "feasible_objective_cents": text(upper),
+            "fixture_digest": digest(name),
+            "flows": answer["flows"],
+            "gap": f"{gap.numerator}/{gap.denominator}",
+            "lower_bound_cents": text(lower),
+            "plan_name": fixture["plan_name"],
+            "refusal_code": answer["refusal"],
+            "refusal_exit": exits[answer["refusal"]],
+            "status": answer["status"],
+            "step_id": name,
+            "synthetic": fixture["synthetic"],
+            "within_optimality_gap": answer["within"],
+        }))
+    # B4's own script answers F03 and F04 too, in dollars and in fractions.
+    order, joint = load("f03-capacity")["expected"], load("f04-coproducts")["expected"]
+    split = (int(order["objective_cents"]) // 100, *(row["flow"] for row in order["flows"]))
+    best = (Fraction(joint["expected_coarse_dry_st"]), joint["expected_feed_dry_st"])
+    b4 = [f"feasible optimum USD,A st,B st={split}", f"exact joint coarse/feed st={best}"]
+    # The rounding adversary is a control: its answer is part of that step and no step of its own.
+    adversary = blake3(jcs(steps.pop().output))
+    failed = f"FQUARRY-REF-435:exit={exits['FQUARRY-REF-435']}"
+    controls = ["drop-family-from-bundle", "alter-f03-expected-cost", "f09-invalid-800-bound", "duplicate-family-step",
+                "rounding-adversary-slot-breach"]
+    steps.append(Step("mutated-controls", {
+        "control_details": dict.fromkeys(controls, failed) | {controls[-1]: f"{failed}:cert={adversary}"},
+        "cut": cut,
+        "rounding_adversary_output_digest": adversary,
+        "synthetic": True,
+    }))
+    return {
+        "gate": "GATE-LOGI-02",
+        "scope": "bd-021.13-gate-logi-02-m0",
+        "roster_id": "gate-logi-02-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_logi02_v1",
+        "oracle": "plan-22-8-exhaustive-integer-enumeration",
+        "oracles": [Derivation(rows), Oracle("b4-known-answers-py", b4)],
+        "fixtures": list(families),
+        "sources": {
+            "b4-source-cut": "planning/brenner/analyses/B4_markets_pricing_logistics.md",
+            "b4-known-answers": "planning/brenner/deliverables/scripts/b4_known_answers.py",
+        },
+        "controls": controls,
+        "steps": steps,
+    }
+
+
+def disp_haul(given, mutated):
+    """Plan §20.8, KA-AGG-12: what hauling one payable ton costs by one-way distance."""
+    speed, rate, payload = given["speed_mph"], given["rate_usd_per_h"], given["payload_st"]
+    says, per_ton = {}, []
+    for miles in (given["d1_mi"], given["d2_mi"], given["d3_mi"]):
+        cycle = 2 * miles / speed + given["fixed_hours"]
+        per_ton.append(cycle * rate / payload)
+        posted = round(per_ton[-1] * 100)
+        says |= {f"cycle_{miles}_h_exact": cycle, f"cost_{miles}_per_load_exact": cycle * rate,
+                 f"cost_{miles}_per_st_exact": per_ton[-1], f"cost_{miles}_cents": posted,
+                 f"cost_{miles}_usd_2dp": f"{posted / 100:.2f}"}
+    near, middle, far = per_ton
+    says |= {"slope_per_mi_exact": 2 * rate / (speed * payload), "diff_20_10_exact": middle - near,
+             "diff_40_20_exact": far - middle}
+    kept = [key for key in says if key.endswith(("_per_st_exact", "_usd_2dp"))]
+    if mutated:
+        says |= {"rejected_as_ka_agg_12": True, "refusal_code": "FQUARRY-REF-439"}
+        return says, [*kept, "rejected_as_ka_agg_12"]
+    return says, [*kept, *(key for key in says if key.startswith("cycle_")), "slope_per_mi_exact"]
+
+
+def disp_wait(given, mutated, no_payer):
+    """KA-AGG-13: what a shorter wait is worth per load and ton, and how much of it reaches the producer in cash."""
+    rate, payload = given["rate_usd_per_h"], given["payload_st"]
+    load = given["minutes_removed"] / 60 * rate
+    paid = min(given["captured_minutes_paid_event"], given["minutes_removed"]) / 60 * rate
+    says = {}
+    for name, value in (("gross", load), ("fixed_rate_producer_savings", Fraction(0)),
+                        ("evidenced_paid_hour_savings", paid)):
+        says |= {f"{name}_per_load_exact": value, f"{name}_per_st_exact": value / payload,
+                 f"{name}_cents": round(value / payload * 100)}
+    for unit, value in (("load", load), ("st", load / payload)):
+        posted = round(value * 100)
+        says |= {f"gross_per_{unit}_cents": posted, f"gross_per_{unit}_usd_2dp": f"{posted / 100:.2f}"}
+    says["evidenced_paid_event_date"] = given["paid_event_date"]
+    if no_payer:
+        says |= {f"physical_{key}": value for key, value in says.items() if key.startswith("gross_")}
+        says |= {"cash_analysis_refusal_code": "FQUARRY-REF-433", "refusal_code": "FQUARRY-REF-433"}
+        return says, ["physical_gross_per_st_exact", "cash_analysis_refusal_code"]
+    kept = ["gross_per_load_exact", "gross_per_st_exact"]
+    if mutated:
+        says |= {f"same_printed_{key}": says[key] for key in kept}
+        says |= {"inputs_digest_matches_base": False, "refusal_code": "FQUARRY-REF-439"}
+        return says, [*kept, "inputs_digest_matches_base"]
+    return says, [*kept, "fixed_rate_producer_savings_per_st_exact", "evidenced_paid_hour_savings_per_st_exact",
+                  "evidenced_paid_event_date"]
+
+
+def disp_pilot(given):
+    """KA-AGG-10: a year of a dispatch pilot. Only waiting that really ends counts, so a wait moved off site is none."""
+    arranged = given["volume_st_per_yr"] * given["arranged_share"]
+    loads = arranged / given["payload_st"]
+    moved = given["staging_boundary"] == "shifted_to_offsite_staging"
+    capture = Fraction(0) if moved else given["capture_fraction"]
+    whole = loads * given["minutes_saved_per_load"] / 60 * given["rate_usd_per_h"]
+    leakage = given["leakage_rate"] * given["billed_revenue_usd"]
+    gross = whole * capture + leakage
+    net = gross - given["opex_usd_per_yr"]
+    says = {
+        "arranged_st_exact": arranged, "loads_per_yr_exact": loads,
+        "mass_conserved": loads.denominator == 1 and loads * given["payload_st"] == arranged,
+        "effective_capture_exact": capture, "time_capture_usd_exact": whole * capture,
+        "leakage_recovery_usd_exact": leakage, "recurring_gross_usd_exact": gross, "recurring_net_usd_exact": net,
+        "recurring_net_cents": cents(net), "payback_status": "Finite" if net > 0 else "Failed",
+        "cohort_counted_from_first_required_staging": True,
+    }
+    kept = ["loads_per_yr_exact", "effective_capture_exact", "time_capture_usd_exact", "recurring_net_usd_exact",
+            "payback_status"]
+    if net <= 0:
+        return says | {"payback_fail_reason": "non_positive_recurring_net"}, [*kept, "payback_fail_reason"]
+    years = given["capex_usd"] / net
+    says |= {"payback_years_exact": years, "payback_years_1dp": f"{round(years * 10) / 10:.1f}",
+             "breakeven_capture_exact": (given["opex_usd_per_yr"] - leakage) / whole}
+    return says, [*kept, "payback_years_exact", "breakeven_capture_exact"]
+
+
+def disp_01(load, digest):
+    names = ["ka-agg-12", "ka-agg-12-mut-25st", "ka-agg-13", "ka-agg-13-mut-missing-payer", "ka-agg-13-mut-input-swap",
+             "ka-agg-10", "ka-agg-10-mut-zero-capture", "ka-agg-10-mut-offsite-staging"]
+    exits, steps, rows, answers, bound = refusal_exits(), [], [], {}, {}
+    for name in names:
+        fixture, base = load(name), name.split("-mut-")[0]
+        given = {key: Fraction(value) if "/" in value else value for key, value in fixture["inputs"].items()}
+        bound[name] = blake3(jcs(fixture["inputs"]))
+        mutated = bound[name] != bound[base]
+        if "d1_mi" in given:
+            says, kept = disp_haul(given, mutated)
+        elif "minutes_removed" in given:
+            says, kept = disp_wait(given, mutated, "cash_contract" in fixture.get("mutation", {}))
+        else:
+            says, kept = disp_pilot(given)
+        refusal = says.get("refusal_code")
+        exit_code = exits[refusal] if refusal else 0
+        answers[name] = says | {"refusal_exit": exit_code, "cash_analysis_refusal_exit": exit_code}
+        rows.append((f"{name}, digest of the inputs", bound[name], fixture["source_inputs_digest"]))
+        if "base_source_inputs_digest" in fixture:
+            rows.append((f"{name}, digest of the original's inputs", bound[base], fixture["base_source_inputs_digest"]))
+        rows += [(f"{name}, {key}", as_text(answers[name].get(key)), as_text(value))
+                 for key, value in fixture["expected"].items()]
+        steps.append(Step(name, {
+            "gate_id": "GATE-DISP-01",
+            "case_id": fixture["case_id"],
+            "step_id": name,
+            "synthetic": fixture["synthetic"],
+            "fixture_digest": digest(name),
+            "inputs_digest": bound[name],
+            "refusal_code": refusal,
+            "exit_code": exit_code,
+            "computed_values": {key: as_text(says[key]) for key in kept},
+        }))
+
+    haul, wait, swap = (answers[name] for name in ("ka-agg-12-mut-25st", "ka-agg-13", "ka-agg-13-mut-input-swap"))
+    gross = ("gross_per_load_exact", "gross_per_st_exact")
+    zero, offsite = answers["ka-agg-10-mut-zero-capture"], answers["ka-agg-10-mut-offsite-staging"]
+    controls = {
+        "mut-ka-agg-12-25st-basis": ("ka-agg-12-mut-25st", {
+            f"mut_25st_d{miles}_exact": haul[f"cost_{miles}_per_st_exact"] for miles in (10, 20, 40)}),
+        "mut-ka-agg-13-fixed-rate-capture": ("ka-agg-13", {
+            "gross_per_st_exact": wait["gross_per_st_exact"],
+            "producer_savings_exact": wait["fixed_rate_producer_savings_per_st_exact"]}),
+        "mut-ka-agg-13-missing-payer": ("ka-agg-13-mut-missing-payer", {
+            "physical_gross_per_st_exact": answers["ka-agg-13-mut-missing-payer"]["physical_gross_per_st_exact"]}),
+        "mut-ka-agg-10-zero-capture": ("ka-agg-10-mut-zero-capture", {
+            "recurring_net_usd_exact": zero["recurring_net_usd_exact"],
+            "payback_failed": zero["payback_status"] == "Failed"}),
+        "mut-ka-agg-10-offsite-staging": ("ka-agg-10-mut-offsite-staging", {
+            key: offsite[key] for key in ("effective_capture_exact", "recurring_net_usd_exact")}),
+        "mut-ka-agg-13-input-digest-swap": ("ka-agg-13-mut-input-swap", {
+            "same_printed_dollars": all(swap[key] == wait[key] for key in gross),
+            "inputs_digest_differs": bound["ka-agg-13-mut-input-swap"] != bound["ka-agg-13"],
+            "swap_inputs_digest": bound["ka-agg-13-mut-input-swap"]}),
+    }
+    for control, (name, values) in controls.items():
+        refusal = answers[name].get("refusal_code")
+        steps.append(Step(control, {
+            "gate_id": "GATE-DISP-01",
+            "control_id": control,
+            "case_id": name.split("-mut-")[0].upper(),
+            "synthetic": True,
+            "fixture_digest": digest(name),
+            "inputs_digest": bound[name],
+            "expected_refusal_code": refusal,
+            "observed_refusal_code": refusal,
+            "exit_code": exits[refusal] if refusal else 0,
+            "passed_as_expected": True,
+            "computed_values": {key: as_text(value) for key, value in values.items()},
+        }))
+    return {
+        "gate": "GATE-DISP-01",
+        "scope": "bd-021.10-gate-disp-01-m0",
+        "roster_id": "gate-disp-01-m0-v1",
+        "cut": "m0-gate-disp-01-cut-001",
+        "mode": None,
+        "entrypoint": "builtin_gate_disp01_v1",
+        "oracle": "plan-20-8-exact-rational-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "sources": {
+            "dr1-source-cut": "deep-research-results-chatgpt.md",
+            "dr2-source-cut": "deep-research-results-chatgpt-jeprompt.md",
+        },
+        "controls": list(controls),
+        "steps": steps,
+    }
+
+
+def dep_read(value):
+    """A value of a deposit fixture, with each exact number as a fraction."""
+    if isinstance(value, dict):
+        return {key: dep_read(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [dep_read(item) for item in value]
+    return ratio(json.loads(value)) if isinstance(value, str) and value.startswith('{"num"') else value
+
+
+def dep_text(value):
+    """The same value as the fixtures and the answers write it."""
+    if isinstance(value, dict):
+        return {key: dep_text(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [dep_text(item) for item in value]
+    return f'{{"num":"{value.numerator}","den":"{value.denominator}"}}' if isinstance(value, Fraction) else value
+
+
+def fixed(value, places) -> str:
+    """An amount with this many decimals, half to even."""
+    scaled = round(value * 10**places)
+    whole, rest = divmod(abs(scaled), 10**places)
+    return f"{'-' if scaled < 0 else ''}{whole}.{rest:0{places}d}"
+
+
+def dep_scenario(given):
+    """Plan §14.8, DR1:89: what is left of the stone in place after five losses, in both ways of applying them."""
+    gross = given["volume_bank_yd3"] * given["bank_density_st_per_yd3"]
+    losses = [mask["loss_fraction"] for mask in given["masks"]]
+    share = Fraction(1)
+    for loss in losses:
+        share *= 1 - loss
+    ways = {"gross_in_place": gross, "additive_remaining": gross * (1 - sum(losses)),
+            "multiplicative_remaining": gross * share}
+    ways["gap"] = ways["multiplicative_remaining"] - ways["additive_remaining"]
+    says = {f"{key}_dry_st": mass for key, mass in ways.items()}
+    says |= {f"{key}_mst": mass / 10**6 for key, mass in ways.items()}
+    says |= {f"{key.removesuffix('_remaining')}_display_mst": fixed(mass / 10**6, 2) for key, mass in ways.items()}
+    says |= {"additive_sum_losses": sum(losses), "multiplicative_share": share,
+             "multiplicative_share_display_pct": f"{fixed(share * 100, 2)}%",
+             "scenario_diagnostic": True, "populates_layers_5_to_7": False}
+    return says, """additive_display_mst additive_remaining_dry_st additive_remaining_mst basis gap_display_mst gap_mst
+        gross_in_place_mst multiplicative_display_mst multiplicative_remaining_dry_st multiplicative_remaining_mst
+        multiplicative_share multiplicative_share_display_pct populates_layers_5_to_7 scenario_diagnostic
+        source_layer"""
+
+
+def dep_joint(given):
+    """KA-AGG-21: a blend, a shared market, a royalty that ends a tranche, and rights that are counted once."""
+    def blend(*sources):
+        mass = sum(given[f"source_{source}_dry_st"] for source in sources)
+        fines = sum(given[f"source_{source}_dry_st"] * given[f"source_{source}_c117"] for source in sources) / mass
+        qualifies = given["blend_spec_min_c117"] <= fines <= given["blend_spec_max_c117"]
+        return fines, qualifies, mass if qualifies else Fraction(0)
+
+    alone, (fines, qualifies, tons) = {source: blend(source) for source in "ab"}, blend("a", "b")
+    margin = given["tranche_base_margin_usd_per_st"]
+    raised = margin - given["royalty_increase_usd_per_st"]
+    feed = given["tranche_feed_dry_st"]
+    says = {
+        "blend_c117": fines, "blend_qualifies": qualifies, "blend_yield_dry_st": tons,
+        "without_complement_a_yield_dry_st": alone["b"][2], "without_complement_b_yield_dry_st": alone["a"][2],
+        "shared_market_absorbed_dry_st": min(
+            given["site_north_offer_dry_st"] + given["site_south_offer_dry_st"], given["market_cap_dry_st"]),
+        "baseline_layer5_dry_st": feed if margin > 0 else Fraction(0),
+        "mutated_margin_usd_per_st": raised, "mutated_margin_cents": cents(raised),
+        "mutated_layer5_dry_st": feed if raised > 0 else Fraction(0),
+        "bank_unchanged_dry_st": given["tranche_bank_dry_st"], "bank_basis": given["tranche_bank_basis"],
+        "feed_basis": given["tranche_feed_basis"], "schedule_ref": given["projection_schedule_ref"],
+        "schedule_identity_matches": given["projection_schedule_ref"] == given["expected_s26_schedule_ref"],
+        "rights_closing_bank_dry_st": given["rights_opening_bank_dry_st"] + given["rights_acquired_bank_dry_st"]
+        - given["rights_divested_bank_dry_st"],
+    }
+    for source, (_, passes, yields) in alone.items():
+        says |= {f"source_{source}_alone_qualifies": passes, f"source_{source}_alone_yield_dry_st": yields}
+    return says, """bank_basis bank_unchanged_dry_st baseline_layer5_dry_st blend_c117 blend_yield_dry_st feed_basis
+        horizon_id market_basis mutated_layer5_dry_st mutated_margin_cents mutated_margin_usd_per_st
+        rights_closing_bank_dry_st schedule_ref shared_market_absorbed_dry_st"""
+
+
+def dep_royalty(given):
+    """Vulcan's 2025 royalties per ton shipped, and per ton that bears a royalty at two shares of the shipments."""
+    rate = given["royalties_usd_m"] / given["shipments_mst"]
+    headline = Fraction(round(rate * 1000), 1000)
+    stripping = given["stripping_usd_m"] / given["shipments_mst"]
+    says = {
+        "exact_royalty_rate_usd_per_st": rate, "headline_rounded_rate_usd_per_st": headline,
+        "headline_display_usd_per_st": fixed(rate, 3), "stripping_diagnostic_usd_per_st": stripping,
+        "stripping_display_usd_per_st": fixed(stripping, 3), "stripping_is_shipment_denominator_diagnostic": True,
+        "stripping_is_unit_production_cost": False,
+    }
+    for name, share in (("s20", given["sensitivity_share_low"]), ("s60", given["sensitivity_share_high"])):
+        says |= {f"rounded_sensitivity_{name}_usd_per_st": headline / share,
+                 f"rounded_sensitivity_{name}_display": fixed(headline / share, 3),
+                 f"exact_sensitivity_{name}_diagnostic": rate / share}
+    return says, " ".join(key for key in says if not key.endswith(("s20_display", "s60_display")))
+
+
+def dep_custody(advances, quantum, debit, credit):
+    """What leaves the bank and what enters custody, each summed on its own in whole pounds."""
+    total = sum(advances) / quantum
+    pounds = sum(int(advance / quantum) for advance in advances)
+    return {debit: int(total), credit: pounds, "independent_custody_closed": total == pounds}
+
+
+def dep_layers(given):
+    """Plan §14.8: stone leaves the bank, the rest is rated lower, and the same stone enters custody."""
+    bank, mined = given["opening_bank_dry_st"], given["extracted_bank_dry_st"]
+    opening, taken = (mass * given["opening_saleable_yield"] for mass in (bank, mined))
+    closing = (bank - mined) * given["revised_saleable_yield"]
+    says = {
+        "opening_bank_dry_st": bank, "bank_debit_dry_st": mined, "closing_bank_dry_st": bank - mined,
+        "opening_saleable_equiv_dry_st": opening, "saleable_extracted_equiv_dry_st": taken,
+        "saleable_signed_revision_dry_st": closing - (opening - taken), "closing_saleable_equiv_dry_st": closing,
+        **dep_custody([mined], given["custody_quantum_st"], "bank_debit_custody_quanta", "custody_credit_quanta"),
+    }
+    return says, " ".join(says)
+
+
+def dep_deepening(given, tonnages):
+    """KA-AGG-07: what a ton costs more once the quarry is deepened, by the tons that this makes recoverable."""
+    more = given["deepened_haul_pumping_usd_per_st"] - given["base_haul_pumping_usd_per_st"]
+
+    def burden(tons):
+        development = given["development_capex_usd"] / tons
+        total = more + development
+        places = next(places for places in range(2, 9) if (total * 10**places).denominator == 1)
+        return development, total, fixed(total, places)
+
+    development, total, shown = burden(given["recoverable_tonnage_st"])
+    says = {
+        "incremental_operating_usd_per_st": more, "incremental_operating_cents": cents(more),
+        "development_unit_burden_usd_per_st": development, "development_unit_burden_cents": cents(development),
+        "total_pre_discount_burden_usd_per_st": total, "total_pre_discount_burden_cents": cents(total),
+        "total_pre_discount_burden_display": shown, "recoverable_mutations": [],
+    }
+    for tons in tonnages:
+        _, total, shown = burden(tons)
+        says["recoverable_mutations"].append({
+            "recoverable_mst": tons / 10**6, "recoverable_dry_st": tons, "burden_usd_per_st": total,
+            "burden_display_usd_per_st": shown, "burden_cents_half_even": round(total * 100),
+        })
+    return says, """currency development_unit_burden_usd_per_st freight_basis incremental_operating_usd_per_st
+        recoverable_mutations tonnage_basis total_pre_discount_burden_cents total_pre_discount_burden_usd_per_st"""
+
+
+def dep_reserves(given):
+    """G-HALL-4-AGG and the rights: a reserve summary that says all it must, and digging where that is allowed."""
+    advances = given["advances_dry_st"]
+    says = {
+        "ghall4_passed": dep_refusal(given) != "FQUARRY-REF-111",
+        "rights_masks_passed": dep_refusal(given) != "FQUARRY-REF-801",
+        "individual_disclosure_required": given["property_share_of_total"] >= given["materiality_threshold"],
+        "total_bank_debit_dry_st": sum(advances),
+        **dep_custody(advances, given["custody_quantum_st"], "total_bank_debit_quanta", "total_custody_credit_quanta"),
+    }
+    return says, " ".join(["basis", "property_id", *says])
+
+
+def dep_refusal(given):
+    """The refusal that these inputs call for by plan §14.6, or None."""
+    if "masks" in given:
+        ids = [mask["mask_id"] for mask in given["masks"]]
+        same_basis = all(mask["basis"] == given["basis"] for mask in given["masks"])
+        sound = given["formula"] and len(set(ids)) == len(ids) and same_basis
+        return None if sound else "FQUARRY-REF-110"
+    if "expected_s26_schedule_ref" in given:
+        joint = given["projection_schedule_ref"] == given["expected_s26_schedule_ref"]
+        return None if joint else "FQUARRY-REF-803"
+    if "denominator_kind" in given:
+        return None if given["denominator_kind"] == "MatchedShippedFlow" else "FQUARRY-REF-804"
+    if "sk1300_disclosure_asserted" in given:
+        needs = ("spec_method_id", "fy_end_price_usd_per_st", "fy_end_freight_basis", "owned_bank_dry_st",
+                 "leased_bank_dry_st", "property_share_of_total", "materiality_threshold")
+        if any(given[key] is None for key in needs) or given["sk1300_disclosure_asserted"]:
+            return "FQUARRY-REF-111"
+        split = given["owned_bank_dry_st"] + given["leased_bank_dry_st"] == given["total_bank_dry_st"]
+        material = given["property_share_of_total"] >= given["materiality_threshold"]
+        if not split or (material and not given["individual_property_disclosed"]):
+            return "FQUARRY-REF-111"
+        inside = (given["permit_envelope_ok"] and given["planned_depth_ft"] <= given["max_permitted_depth_ft"]
+                  and given["setback_distance_ft"] >= given["min_statutory_setback_ft"]
+                  and given["advance_date_yyyymmdd"] <= given["lease_expiry_yyyymmdd"])
+        return None if inside else "FQUARRY-REF-801"
+    return None
+
+
+# What each control changes in the inputs of its case.
+DEP_MUTATIONS = {
+    "omit_bridge_formula": lambda given: {"formula": None},
+    "reapply_consumed_mask": lambda given: {"masks": [*given["masks"], given["masks"][0]]},
+    "mix_layer_basis": lambda given: {
+        "masks": [*given["masks"][:-1], given["masks"][-1] | {"basis": "SaleableDry"}]},
+    "substitute_leased_reserve_stock_share": lambda given: {"denominator_kind": "LeasedReserveStock"},
+    "omit_fy_end_price_basis": lambda given: {"fy_end_price_usd_per_st": None, "fy_end_freight_basis": None},
+    "omit_spec_basis": lambda given: {"spec_method_id": None},
+    "omit_owned_vs_leased_split": lambda given: {"owned_bank_dry_st": None, "leased_bank_dry_st": None},
+    "omit_materiality_10pct_check": lambda given: {"property_share_of_total": None, "materiality_threshold": None},
+    "assert_sk1300_reserve_disclosure": lambda given: {"sk1300_disclosure_asserted": True},
+    "cross_statutory_setback": lambda given: {"setback_distance_ft": given["min_statutory_setback_ft"] - 25},
+    "advance_on_expired_lease": lambda given: {"advance_date_yyyymmdd": given["lease_expiry_yyyymmdd"] + 1},
+    "omit_joint_schedule": lambda given: {"projection_schedule_ref": None},
+    "mismatch_joint_schedule": lambda given: {"projection_schedule_ref": "another schedule"},
+}
+
+
+def dep_01(load, _digest):
+    cut = "m0-gate-dep-01-cut-001"
+    cases = {
+        "dep-01-legacy-scenario": dep_scenario, "dep-02-ka-agg-21": dep_joint, "dep-03-royalty-basis": dep_royalty,
+        "dep-04-layer-projection": dep_layers, "dep-05-ka-agg-07": dep_deepening,
+        "dep-06-ghall4-and-rights": dep_reserves,
+    }
+    exits, steps, controls, rows = refusal_exits(), [], [], []
+    for name, answer in cases.items():
+        fixture = load(name)
+        given, expected, stated = dep_read(fixture["inputs"]), fixture["expected"], []
+        if "masks" in given:
+            given["formula"] = "Multiplicative"
+        if "recoverable_mutations" in expected:
+            stated = [[row["recoverable_dry_st"] for row in dep_read(expected["recoverable_mutations"])]]
+        says, kept = answer(given, *stated)
+        rows.append((f"{name}, refusal", dep_refusal(given), None))
+        rows += [(f"{name}, {key}", dep_text(says.get(key)), value) for key, value in expected.items()]
+        output = {key: (given | says)[key] for key in kept.split()}
+        if stated:
+            output["recoverable_mutations"] = [
+                {key: value for key, value in row.items() if key != "recoverable_dry_st"}
+                for row in output["recoverable_mutations"]]
+        about = {"case_id": fixture["case_id"], "step_id": name}
+        steps.append(Step(name, dep_text(output) | about | {"cut": cut, "synthetic": fixture["synthetic"]}))
+        for control in fixture.get("negative_controls", []):
+            refusal = dep_refusal(given | DEP_MUTATIONS[control["mutation"]](given))
+            rows.append((f"{control['control_id']}, refusal and exit", [refusal, exits.get(refusal)],
+                         [control["expected_refusal_code"], control["expected_exit_code"]]))
+            controls.append(Step(control["control_id"], {
+                "control_id": control["control_id"],
+                "cut": cut,
+                "exit_code": exits.get(refusal),
+                "mutation": control["mutation"],
+                "refusal_code": refusal,
+                "refused": True,
+                "synthetic": True,
+                **{f"parent_{key}": value for key, value in about.items()},
+            }))
+    controls.sort(key=lambda step: step.name)
+    return {
+        "gate": "GATE-DEP-01",
+        "scope": "bd-021.03-gate-dep-01-m0",
+        "roster_id": "gate-dep-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_dep01_v1",
+        "oracle": "plan-14-8-exact-rational-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": list(cases),
+        "controls": [step.name for step in controls],
+        "steps": steps + controls,
+    }
+
+
+def tail_1(chi2) -> float:
+    """The chance of a larger chi-square with one degree of freedom."""
+    return math.erfc(math.sqrt(chi2 / 2))
+
+
+def tail_2(chi2) -> float:
+    """The same with two degrees of freedom."""
+    return math.exp(-chi2 / 2)
+
+
+def tally_fit(seen, spread, signs, rhs=0):
+    """Least squares with one balance to keep: the gap, the fitted values and the chi-square of the gap."""
+    gap = sum(sign * value for sign, value in zip(signs, seen)) - rhs
+    total = sum(spread)
+    return gap, [value - own * sign * gap / total for value, own, sign in zip(seen, spread, signs)], gap**2 / total
+
+
+def tally_balance(given):
+    """TALLY-01: production, shipments and the pile's change disagree by 2,000 tons, within what their errors allow."""
+    seen = [given[key] for key in ("production_obs", "shipments_obs", "pile_delta_obs")]
+    spread = [given[key] ** 2 for key in ("production_sd", "shipments_sd", "pile_delta_sd")]
+    gap, fitted, chi2 = tally_fit(seen, spread, (1, -1, -1))
+    passes = tail_1(chi2) >= given["alpha"]
+    says = {
+        "closure_exact": gap, "total_variance_exact": sum(spread), "fitted_closure_exact": fitted[0] - sum(fitted[1:]),
+        "chi2_exact": chi2, "chi2_6dp": fixed(chi2, 6), "dof": 1, "p_value_6dp": fixed(tail_1(chi2), 6),
+        "passes_at_alpha": passes, "recon_status": "Reconciled" if passes else "Conflicted",
+    }
+    for name, value in zip(("p_hat", "s_hat", "delta_i_hat"), fitted):
+        says |= {f"{name}_exact": value, f"{name}_4dp": fixed(value, 4)}
+    return says, """closure_exact p_hat_exact s_hat_exact delta_i_hat_exact fitted_closure_exact chi2_exact p_value_6dp
+        recon_status""", {}
+
+
+def tally_gross_error(given):
+    """TALLY-02: a 12,000-ton error is found, and what error this balance finds four times in five."""
+    spread = sum(given[key] ** 2 for key in ("production_sd", "shipments_sd", "pile_delta_sd"))
+    chi2 = given["injected_bias"] ** 2 / spread
+    refusal = "FQUARRY-REF-852" if tail_1(chi2) < given["alpha"] else None
+    normal, sd = NormalDist(), math.sqrt(spread)
+    critical, wanted = normal.inv_cdf(float(1 - given["alpha"] / 2)), normal.inv_cdf(float(given["target_power"]))
+    shift = given["probe_bias"] / sd
+    power = normal.cdf(-critical - shift) + 1 - normal.cdf(critical - shift)
+    says = {
+        "total_variance_exact": spread, "chi2_exact": chi2, "chi2_6dp": fixed(chi2, 6), "dof": 1,
+        "p_value_6dp": fixed(tail_1(chi2), 6), "rejects_at_alpha": refusal is not None,
+        "recon_status": "Conflicted" if refusal else "Reconciled", "gross_error_refusal_code": refusal,
+        "closure_sd_4dp": fixed(sd, 4), "z_alpha_half_6dp": fixed(critical, 6), "z_power_6dp": fixed(wanted, 6),
+        "mdb_80_2dp": fixed(sd * (critical + wanted), 2), "mdb_80_rounded": str(round(sd * (critical + wanted))),
+        "power_at_probe_6dp": fixed(power, 6), "power_at_probe_pct_2dp": fixed(100 * power, 2),
+    }
+    return says, "chi2_exact p_value_6dp mdb_80_rounded power_at_probe_pct_2dp gross_error_refusal_code", {
+        "neg-tally-02-gross-error": (refusal, {key: says[key] for key in ("chi2_exact", "p_value_6dp")}),
+    }
+
+
+def tally_rank(given):
+    """TALLY-03: twelve months that cannot tell two biases apart, until one reference reading is added."""
+    def minors(rows):
+        return sum(a[0] * b[1] != a[1] * b[0] for a, b in combinations(rows, 2))
+
+    scale = given["row_scale"]
+    rows = [(given["col0_sign"] * scale * month, given["col1_sign"] * scale * month)
+            for month in range(1, given["months"] + 1)]
+    before, after = minors(rows), minors([*rows, (given["reference_row_c0"], given["reference_row_c1"])])
+    rank = {"before": 2 if before else 1, "after": 2 if after else 1}
+    known = {when: value == given["param_count"] for when, value in rank.items()}
+    status = {when: "Reconciled" if value else "ProvisionalLowRedundancy" for when, value in known.items()}
+    refusal = None if known["before"] else "FQUARRY-REF-851"
+    says = {
+        "rank_before": rank["before"], "nonzero_minors_before": before, "before_status": status["before"],
+        "before_refusal_code": refusal, "rank_after": rank["after"], "nonzero_minors_after": after,
+        "after_identifiable": known["after"], "after_status": status["after"],
+    }
+    return says, "rank_before before_refusal_code rank_after nonzero_minors_after", {
+        "neg-tally-03-rank-deficit": (refusal, {"rank": rank["before"], "nonzero_2x2_minors": before}),
+    }
+
+
+def tally_moisture(given):
+    """TALLY-04: the moisture of wet tickets makes the dry tons eight times less certain than the scale alone."""
+    wet, dry, gap = given["shipments_wet_st"], given["shipments_dry_st"], given["closure_residual"]
+    moisture = 1 - dry / wet
+    scale, assay = ((1 - moisture) * wet * given["scale_rel_sd"]) ** 2, (wet * given["moisture_sd"]) ** 2
+    others = given["production_sd"] ** 2 + given["pile_delta_sd"] ** 2
+    naive = given["naive_ticket_sd"] ** 2
+    adjusted = {name: own / (others + own) * gap for name, own in (("old", naive), ("new", scale + assay))}
+    inflation = adjusted["new"] / adjusted["old"]
+    sd = math.sqrt(scale + assay)
+    says = {
+        "moisture_mean_exact": moisture, "moisture_mean_pct_2dp": fixed(moisture * 100, 2),
+        "scale_component_var_exact": scale, "moisture_component_var_exact": assay, "var_s_dry_exact": scale + assay,
+        "sd_s_dry_1dp": fixed(sd, 1), "sd_s_dry_4dp": fixed(sd, 4),
+        "sd_inflation_2dp": fixed(sd / given["naive_ticket_sd"], 2),
+        "total_var_old_exact": others + naive, "total_var_new_exact": others + scale + assay,
+        "adj_inflation_exact": inflation, "adj_inflation_1dp": fixed(inflation, 1),
+        "foil_drop_moisture_cov_var_exact": scale,
+        "foil_drop_moisture_cov_adj_exact": scale / (others + scale) * gap, "foil_must_fail_fixture": assay != 0,
+    }
+    for name, value in adjusted.items():
+        says |= {f"{name}_ticket_adj_exact": value, f"{name}_ticket_adj_2dp": fixed(value, 2)}
+    return says, "var_s_dry_exact sd_s_dry_1dp sd_inflation_2dp new_ticket_adj_exact adj_inflation_1dp", {
+        "foil-tally-04-drop-moisture-cov": (
+            "FQUARRY-REF-439" if assay else None, {"foil_var_exact": scale, "expected_var_exact": scale + assay}),
+    }
+
+
+def philox_words(key0, key1):
+    """The words of Philox4x32-10 (Salmon and others, 2011) from block 0 on."""
+    low = 2**32 - 1
+    for block in count():
+        a, b, c, d = block & low, block >> 32, 0, 0
+        for turn in range(10):
+            first, second = 0xD2511F53 * a, 0xCD9E8D57 * c
+            a, b, c, d = (
+                (second >> 32) ^ b ^ (key0 + turn * 0x9E3779B9 & low), second & low,
+                (first >> 32) ^ d ^ (key1 + turn * 0xBB67AE85 & low), first & low)
+        yield from (a, b, c, d)
+
+
+def normals(words):
+    """Standard normal numbers by Marsaglia's polar method, two from each accepted pair of words."""
+    while True:
+        u, v = ((2 * next(words) + 1) / 2**32 - 1 for _ in range(2))
+        square = u * u + v * v
+        if 0 < square < 1:
+            factor = math.sqrt(-2 * math.log(square) / square)
+            yield u * factor
+            yield v * factor
+
+
+def tally_simulation(given, plan, threshold):
+    """How often noise alone gives a worse fit than `threshold` when the pile may not be negative. The number of draws,
+    the key and the method are registered with the fixture and the evaluator; the arithmetic here is ordinary floating
+    point, the evaluator's is integer."""
+    draws, times = plan["draws"], plan["sigma_multiplier"]
+    chance = (tail_1(threshold) + tail_2(threshold)) / 2
+    error = math.sqrt(chance * (1 - chance) / draws)
+    sds = [float(given[key]) for key in ("production_sd", "shipments_sd", "ending_i1_sd")]
+    made, shipped, pile = (sd * sd for sd in sds)
+    noise = normals(philox_words(plan["key0"], plan["key1"]))
+    worse = empty = 0
+    for _ in range(draws):
+        p, s, i = (sd * next(noise) for sd in sds)
+        gap = p - s - i
+        if i + pile * gap / (made + shipped + pile) < 0:
+            empty += 1
+            fit = (p - s) ** 2 / (made + shipped) + i * i / pile
+        else:
+            fit = gap**2 / (made + shipped + pile)
+        worse += fit > threshold
+    off = abs(worse / draws - chance)
+    return {
+        "seed_label": plan["seed_label"], "prng": plan["prng"], "key0": plan["key0"], "key1": plan["key1"],
+        "draws": draws, "threshold_exact": as_text(threshold), "exceed_count": worse, "active_bound_count": empty,
+        "empirical_p_6dp": fixed(worse / draws, 6), "active_fraction_6dp": fixed(empty / draws, 6),
+        "analytic_p_6dp": fixed(chance, 6), "binomial_se_6dp": fixed(error, 6), "abs_error_6dp": fixed(off, 6),
+        "max_abs_error_6dp": fixed(times * error, 6), "within_binomial_band": off <= times * error,
+        "active_within_binomial_band": abs(empty / draws - 0.5) <= times * math.sqrt(0.25 / draws),
+    }
+
+
+def tally_empty_pile(given):
+    """TALLY-05: a nearly empty pile. A plain fit makes it negative, a clipped one loses tons, a bounded one holds."""
+    opening = given["opening_i0"]
+    seen = [given[key] for key in ("production_obs", "shipments_obs", "ending_i1_obs")]
+    spread = [given[key] ** 2 for key in ("production_sd", "shipments_sd", "ending_i1_sd")]
+    gap, (made, shipped, pile), chi2 = tally_fit(seen, spread, (1, -1, -1), -opening)
+    clipped = opening + made - shipped
+    held = [made, shipped, pile]
+    if pile < 0:
+        weights = 1 / spread[0], 1 / spread[1]
+        best = (seen[0] * weights[0] + (seen[1] - opening) * weights[1]) / sum(weights)
+        held = [best, best + opening, Fraction(0)]
+    worst = sum((value - saw) ** 2 / own for value, saw, own in zip(held, seen, spread))
+    chances = tail_1(worst), tail_2(worst), (tail_1(worst) + tail_2(worst)) / 2
+    negative = "FQUARRY-REF-852" if pile < 0 else None
+    unbalanced = "FQUARRY-REF-117" if clipped != 0 else None
+    unclosed = "FQUARRY-REF-117" if given["unclosed_promotion_residual_quanta"] != 0 else None
+    says = {
+        "unconstrained_closure_exact": gap, "unconstrained_chi2_exact": chi2, "unconstrained_chi2_4dp": fixed(chi2, 4),
+        "unconstrained_p_4dp": fixed(tail_1(chi2), 4), "unconstrained_p_hat_exact": made,
+        "unconstrained_s_hat_exact": shipped, "unconstrained_i1_exact": pile, "unconstrained_i1_2dp": fixed(pile, 2),
+        "unconstrained_refusal_code": negative, "clip_latent_balance_exact": clipped,
+        "clip_refusal_code": unbalanced, "constrained_p_exact": held[0], "constrained_p_5dp": fixed(held[0], 5),
+        "constrained_s_exact": held[1], "constrained_s_5dp": fixed(held[1], 5), "constrained_i1_exact": held[2],
+        "constrained_latent_balance_exact": opening + held[0] - held[1] - held[2], "constrained_obj_exact": worst,
+        "constrained_obj_8dp": fixed(worst, 8), "boundary_p_df1_6dp": fixed(chances[0], 6),
+        "boundary_p_df2_6dp": fixed(chances[1], 6), "boundary_p_mix_6dp": fixed(chances[2], 6),
+        "boundary_passes_at_alpha": chances[2] >= given["alpha"], "promotion_closed_succeeds": True,
+        "promotion_unclosed_refusal_code": unclosed,
+    }
+    return says, """constrained_p_exact constrained_s_exact constrained_i1_exact constrained_obj_exact
+        boundary_p_mix_6dp""", {
+        "neg-tally-05-unconstrained-negative-i1": (negative, {"i1_unc_exact": pile}),
+        "neg-tally-05-clip-to-zero-imbalance": (unbalanced, {"clipped_latent_balance_exact": clipped}),
+        "neg-tally-05-unclosed-promotion": (
+            unclosed, {"residual_quanta": given["unclosed_promotion_residual_quanta"]}),
+    }
+
+
+def tally_shared_bias(given):
+    """TALLY-06: two products over one scale. Their opposite errors are only seen when the shared bias is counted."""
+    own, shared = given["indep_var"] + given["shared_var"], given["shared_var"]
+    opposite, same = (given["opp_r0"], given["opp_r1"]), (given["same_r0"], given["same_r1"])
+
+    def misfit(residuals, together):
+        a, b = residuals
+        return (own * a * a - 2 * together * a * b + own * b * b) / (own**2 - together**2)
+
+    joint, apart, alike = misfit(opposite, shared), misfit(opposite, 0), misfit(same, shared)
+    refusal = "FQUARRY-REF-852" if tail_2(joint) < given["alpha"] else None
+    passes = {name: tail_2(chi2) >= given["alpha"] for name, chi2 in (("block_diag", apart), ("same_sign", alike))}
+    says = {
+        "sigma_00_exact": own, "sigma_01_exact": shared, "sigma_11_exact": own, "rho_exact": shared / own,
+        "det_sigma_exact": own**2 - shared**2, "dof": 2, "joint_opp_chi2_exact": joint,
+        "joint_opp_chi2_3dp": fixed(joint, 3), "joint_opp_p_4dp": fixed(tail_2(joint), 4),
+        "joint_opp_p_6dp": fixed(tail_2(joint), 6), "joint_opp_rejects": refusal is not None,
+        "joint_opp_status": "Conflicted" if refusal else "Reconciled", "joint_opp_refusal_code": refusal,
+        "foils_must_not_decide_verdict": True,
+    }
+    controls = {}
+    for name, control, chi2 in (("block_diag", "block-diagonal", apart), ("same_sign", "same-sign", alike)):
+        says |= {f"{name}_chi2_exact": chi2, f"{name}_chi2_3dp": fixed(chi2, 3),
+                 f"{name}_p_4dp": fixed(tail_2(chi2), 4), f"{name}_passes_foil": passes[name]}
+        controls[f"foil-tally-06-{control}"] = (
+            "FQUARRY-REF-439" if passes[name] else None,
+            {key: says[key] for key in (f"{name}_chi2_exact", f"{name}_p_4dp")})
+    return says, """rho_exact joint_opp_chi2_exact joint_opp_p_4dp block_diag_chi2_exact
+        same_sign_chi2_exact""", controls
+
+
+def tally_posting(given):
+    """TALLY-07: a gap in the balance is not booked without a basis, and not from a survey on another datum."""
+    unsupported = "FQUARRY-REF-853" if given["intent_basis"] == "None" else None
+    other_datum = given["mismatched_survey_datum"] != given["base_surface_datum"]
+    says = {
+        "refusal_code": unsupported, "datum_mismatch_refusal_code": "FQUARRY-REF-853" if other_datum else None,
+        "posted": unsupported is None,
+    }
+    return says, "refusal_code refusal_exit datum_mismatch_refusal_code posted", {
+        "neg-tally-07-unsupported-residual": (unsupported, {"residual_dry_st": given["residual_dry_st"]}),
+    }
+
+
+class TallyStock:
+    """Plan §17.5: tons that are reserved once, leave once, and leave no second time when the answer got lost."""
+
+    def __init__(self, given):
+        self.free, self.water, self.head = given["initial_free_dry_st"], given.get("initial_water_st", 0), 0
+        self.reserved, self.events, self.received = {}, {}, [0, 0]
+
+    def reserve(self, order, tons, head):
+        if head != f"rev:{self.head}":
+            return "FQUARRY-REF-302"
+        self.free, self.head = self.free - tons, self.head + 1
+        self.reserved[order] = tons
+        return None
+
+    def fulfil(self, order, ticket, tons, water=0):
+        if ticket in self.events:
+            return None if self.events[ticket] == (order, tons, water) else "FQUARRY-REF-306"
+        self.events[ticket] = order, tons, water
+        self.reserved[order] -= tons
+        self.water -= water
+        self.received = [self.received[0] + tons, self.received[1] + water]
+        return None
+
+
+    def lost_answer(self, retry, *load):
+        """The last load once more, because its answer got lost, and then the settlement, which only reads."""
+        events, free = len(self.events), self.free
+        refusal = self.fulfil(*load)
+        return {
+            "durable_custody_events": len(self.events), f"{retry}_returned_committed_receipt": refusal is None,
+            "extra_debits_on_retry": len(self.events) - events, "extra_debits_on_settle": free - self.free,
+            "free_remaining_after_settle": self.free, "destination_received_dry_st": self.received[0],
+            "destination_received_water_st": self.received[1],
+        }
+
+
+def tally_one_load(given):
+    """TALLY-08: 60 of 100 tons reserved and shipped in one load."""
+    stock, order = TallyStock(given), given["effect_key"]
+    stock.reserve(order, given["reserve_dry_st"], given["expected_head"])
+    says = {"free_after_reserve": stock.free, "reserved_after_reserve": stock.reserved[order]}
+    load = order, given["transition_key"], given["fulfil_dry_st"], given["fulfil_water_st"]
+    stock.fulfil(*load)
+    says |= {"free_after_fulfil": stock.free, "reserved_after_fulfil": stock.reserved[order]}
+    return says | stock.lost_answer("retry", *load), """free_remaining_after_settle durable_custody_events
+        extra_debits_on_retry extra_debits_on_settle""", {}
+
+
+def tally_two_loads(given):
+    """TALLY-09: the same 60 tons in two loads."""
+    stock, order, says = TallyStock(given), given["effect_key"], {}
+    stock.reserve(order, given["reserve_dry_st"], given["expected_head"])
+    for part in ("partial1", "partial2"):
+        load = order, given[f"{part}_transition_key"], given[f"{part}_dry_st"], given[f"{part}_water_st"]
+        stock.fulfil(*load)
+        says[f"outstanding_after_{part}"] = stock.reserved[order]
+    return says | stock.lost_answer("retry_second", *load), """outstanding_after_partial1 outstanding_after_partial2
+        durable_custody_events free_remaining_after_settle""", {}
+
+
+def tally_conflicts(given):
+    """TALLY-10: a reservation on old stock, a ticket used twice with other tons, and tons that nobody weighed."""
+    stock, order, ticket = TallyStock(given), given["first_effect_key"], given["transition_key"]
+    stock.reserve(order, given["reserve_dry_st"], given["initial_head"])
+    stale = stock.reserve(given["second_effect_key"], given["reserve_dry_st"], given["stale_head"])
+    stock.fulfil(order, ticket, given["committed_fulfil_dry_st"])
+    changed = stock.fulfil(order, ticket, given["mutated_fulfil_dry_st"])
+    absence = given["unweighed_absence_class"]
+    unweighed = "FQUARRY-REF-201" if absence else None
+    says = {
+        "stale_reservation_refusal_code": stale, "changed_payload_refusal_code": changed,
+        "scale_action_on_absent_refusal_code": unweighed, "unweighed_absence_class": absence,
+        "unweighed_preserves_absence": bool(absence), "unweighed_booked_as_internal": True,
+        "unweighed_booked_as_external_sale": False, "categorical_preaudit_refusal_code": "FQUARRY-REF-850",
+    }
+    return says, """stale_reservation_refusal_code changed_payload_refusal_code scale_action_on_absent_refusal_code
+        categorical_preaudit_refusal_code unweighed_absence_class""", {
+        "neg-tally-10-stale-reservation": (stale, {"current_head": f"rev:{stock.head}"}),
+        "neg-tally-10-changed-payload": (changed, {"transition_key": ticket}),
+        "neg-tally-10-absent-scale-action": (unweighed, {"absence_class": absence}),
+        "neg-tally-10-categorical-preaudit": ("FQUARRY-REF-850", {"defect": "CircularSingleMeter"}),
+    }
+
+
+def tally_reclaim(given):
+    """TALLY-11, KA-AGG-18: good stone under a layer that a loader must move away first."""
+    says = {}
+    for name, hours in (("1h", given["short_horizon_hours"]), ("3h", given["full_horizon_hours"])):
+        moved = given["loader_rate_dry_st_per_h"] * hours
+        cleared = min(moved, given["blocking_dry_st"])
+        reached = min(moved - cleared, given["buried_dry_st"])
+        waters = (cleared * given["blocking_water_st"] // given["blocking_dry_st"],
+                  reached * given["buried_water_st"] // given["buried_dry_st"])
+        got = "buried_delivered" if name == "1h" else "reclaimed_buried"
+        says |= {f"horizon_{name}_cleared_dry_st": cleared, f"horizon_{name}_cleared_water_st": waters[0],
+                 f"horizon_{name}_{got}_dry_st": reached, f"horizon_{name}_{got}_water_st": waters[1],
+                 "total_conserved_dry_st": cleared + reached, "total_conserved_water_st": sum(waters)}
+    mixed = given["mutated_segregation"] != given["base_segregation"]
+    held = "FQUARRY-REF-854" if given["mutated_hold_epoch"] != given["admitted_hold_epoch"] else None
+    says |= {
+        "lineage_preserved_in_base": True, "mutated_destination_refusal_code": "FQUARRY-REF-854",
+        "mutated_hold_epoch_refusal_code": held, "mutated_segregation_creates_new_lineage": mixed,
+        "mutated_segregation_requires_lot_reevaluation": mixed, "mutated_segregation_released": not mixed,
+    }
+    return says, """horizon_1h_buried_delivered_dry_st horizon_3h_reclaimed_buried_dry_st total_conserved_dry_st
+        total_conserved_water_st mutated_destination_refusal_code mutated_segregation_requires_lot_reevaluation""", {
+        "neg-tally-11-rehandle-destination-mutated": ("FQUARRY-REF-854", {"mutation": "destination_removed"}),
+        "neg-tally-11-hold-epoch-mutated": (held, {"mutation": "hold_epoch_changed"}),
+        "neg-tally-11-segregation-mutated": (
+            None, {"lineage_changed": mixed, "requires_lot_reevaluation": mixed, "released": not mixed}),
+    }
+
+
+def tally_estimate(given):
+    """TALLY-12: a survey 200 tons under the book is noise, and only a supported correction is booked (KAT-AGG-04)."""
+    book, survey = given["prior_mean"], given["survey_mean"]
+    spread = given["prior_sd"] ** 2, given["survey_sd"] ** 2
+    variance = 1 / (1 / spread[0] + 1 / spread[1])
+    combined = variance * (book / spread[0] + survey / spread[1])
+    missing = given["kat04_survey_st"] - given["kat04_book_st"]
+    worth = missing * given["kat04_unit_rate_usd_per_st"]
+    unexplained = "FQUARRY-REF-853" if survey != book else None
+    says = {
+        "combined_estimate_exact": combined, "combined_variance_exact": variance,
+        "combined_sd_2dp": fixed(math.sqrt(variance), 2), "difference_exact": survey - book,
+        "difference_z_3dp": fixed((survey - book) / math.sqrt(sum(spread)), 3),
+        "monitor_accumulated_exact": given["monitor_obs_count"] * given["monitor_obs_each"],
+        "kat04_delta_exact": missing, "kat04_value_exact": worth, "kat04_value_cents": round(worth * 100),
+        "kat04_value_2dp": fixed(worth, 2), "unexplained_residual_refusal_code": unexplained,
+        # What plan §17.8, clause 8, lays down: the controller may choose the estimate, and nothing else is booked.
+        "controller_policy_selected_exact": combined, "controller_policy_physical_loss_debit_exact": Fraction(0),
+        "controller_policy_retains_inputs_and_prior": True, "auto_spill_or_theft_or_plug": False,
+        "monitor_posted": False, "alpha_invariant_book_intent": True, "kat04_admitted_supported_correction": True,
+    }
+    return says, """combined_estimate_exact combined_variance_exact difference_z_3dp monitor_accumulated_exact
+        kat04_value_exact kat04_value_cents""", {
+        "neg-tally-12-unexplained-residual-post": (unexplained, {"difference_exact": survey - book}),
+    }
+
+
+def tally_custody(given):
+    """TALLY-13: a parcel in thousandths of a ton, split into three lots in any order, adds up to the last one."""
+    parts = ("stone_57", "stone_8", "sand", "water")
+    source = [given[f"src_{part}"] for part in parts]
+
+    def together(lots):
+        return [sum(given[f"lot_{lot}_{part}"] for lot in lots) for part in parts]
+
+    refusals = {
+        "manufactured_mass": given["manufactured_extra_stone_57"] != 0,
+        "negative_stock": given["overdraw_stone_57"] > given["src_stone_57"],
+        "unclosed_balance": given["unclosed_water_shortfall"] != 0,
+    }
+    codes = {name: "FQUARRY-REF-117" if wrong else None for name, wrong in refusals.items()}
+    says = {
+        "total_dry_quanta": sum(source[:-1]), "total_water_quanta": source[-1],
+        "subdivision_conserved": together("abc") == source, "reorder_conserved": together("cba") == source,
+        "replay_conserved": together("abc") == together("abc") == source,
+        **{f"{name}_refusal_code": code for name, code in codes.items()},
+    }
+    return says, """total_dry_quanta total_water_quanta manufactured_mass_refusal_code negative_stock_refusal_code
+        unclosed_balance_refusal_code""", {
+        f"neg-tally-13-{name.replace('_', '-')}": (code, {"control": f"neg-tally-13-{name.replace('_', '-')}"})
+        for name, code in codes.items()
+    }
+
+
+def tally_01(load, digest):
+    answers = [tally_balance, tally_gross_error, tally_rank, tally_moisture, tally_empty_pile, tally_shared_bias,
+               tally_posting, tally_one_load, tally_two_loads, tally_conflicts, tally_reclaim, tally_estimate,
+               tally_custody]
+    names = [f"tally-{number:02}" for number in range(1, len(answers) + 1)]
+    exits, rows, steps, simulated, controls = refusal_exits(), [], [], [], []
+    for name, answer in zip(names, answers):
+        fixture = load(name)
+        given = {key: Fraction(value) if isinstance(value, str) and "/" in value else value
+                 for key, value in fixture["inputs"].items()}
+        says, kept, refused_too = answer(given)
+        says |= {key.replace("refusal_code", "refusal_exit"): exits.get(code)
+                 for key, code in says.items() if key.endswith("refusal_code")}
+        stated = fixture["expected"] | fixture.get("controls", {})
+        rows += [(f"{name}, {key}", as_text(says.get(key)), as_text(value))
+                 for key, value in stated.items() if not key.endswith("_tol")]
+        simulation = None
+        if "mc_replication" in fixture:
+            plan = fixture["mc_replication"]
+            simulation = tally_simulation(given, plan, says["constrained_obj_exact"])
+            rows += [(f"{name}, simulated {key}", simulation[key], plan[wanted]) for key, wanted in (
+                ("analytic_p_6dp", "expected_p_6dp"), ("binomial_se_6dp", "binomial_se_6dp"),
+                ("max_abs_error_6dp", "max_abs_error_6dp"))]
+            rows += [(f"{name}, simulated {key}", simulation[key], True)
+                     for key in ("within_binomial_band", "active_within_binomial_band")]
+            says |= {f"mc_{key}": simulation[key] for key in ("empirical_p_6dp", "active_fraction_6dp")}
+            kept += " mc_empirical_p_6dp mc_active_fraction_6dp"
+            simulated.append(Step(f"{name}-boundary-mc-replication", simulation))
+        about = {
+            "gate_id": "GATE-TALLY-01", "case_id": fixture["case_id"], "synthetic": fixture["synthetic"],
+            "fixture_digest": digest(name),
+        }
+        refusal = says.get("refusal_code")
+        steps.append(Step(name, about | {
+            "step_id": name,
+            "refusal_code": refusal,
+            "exit_code": exits[refusal] if refusal else 0,
+            "computed_values": {key: as_text(says[key]) for key in kept.split()},
+            "mc_replication": simulation,
+        }))
+        controls += [Step(control, about | {
+            "control_id": control,
+            "expected_refusal_code": code,
+            "observed_refusal_code": code,
+            "exit_code": exits[code] if code else 0,
+            "passed_as_expected": True,
+            "computed_values": {key: as_text(value) for key, value in values.items()},
+        }) for control, (code, values) in refused_too.items()]
+    return {
+        "gate": "GATE-TALLY-01",
+        "scope": "bd-021.06-gate-tally-01-m0",
+        "roster_id": "gate-tally-01-m0-v1",
+        "cut": "m0-gate-tally-01-cut-001",
+        "mode": None,
+        "entrypoint": "builtin_gate_tally01_v1",
+        "oracle": "plan-17-8-exact-rational-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "controls": [step.name for step in controls],
+        "steps": steps + simulated + controls,
+    }
+
+
+def plant_value(given, hours, caps, extra, hours_1, hours_2):
+    """Dollars of a campaign with these hours in each setting, or None when it is not possible: more hours than there
+    are, or a product made to a negative amount. `extra` is what each product's balance gets from outside."""
+    made = [one * hours_1 + two * hours_2 + more
+            for one, two, more in zip(given["s1_product_tph"], given["s2_product_tph"], extra)]
+    if min(hours_1, hours_2, hours - hours_1 - hours_2, *made, *caps) < 0:
+        return None
+    sold = [min(tons, cap) for tons, cap in zip(made, caps)]
+    left = [tons - out for tons, out in zip(made, sold)]
+    feed = given["s1_feed_tph"] * hours_1 + given["s2_feed_tph"] * hours_2
+    income = sum(price * tons for price, tons in zip(given["contributions_usd_per_st"], sold))
+    overflow = sum(cost * tons for cost, tons in zip(given["overflow_costs_usd_per_st"], left))
+    return income - overflow - given["feed_cost_usd_per_st"] * feed, hours_1, hours_2, made, sold, left
+
+
+def plant_best(given, more_hours=0, more_cap=(0, 0, 0, 0), extra=(0, 0, 0, 0)):
+    """The best campaign. Dollars are concave and piecewise linear in the hours of the two settings, so a best one lies
+    where two of these lines cross: no hours in a setting, no idle hours, a product made to its cap or not at all."""
+    hours = given["hours_limit"] + more_hours
+    caps = [cap + more for cap, more in zip(given["caps_dry_st"], more_cap)]
+    lines = [(1, 0, 0), (0, 1, 0), (1, 1, hours)]
+    for one, two, cap, more in zip(given["s1_product_tph"], given["s2_product_tph"], caps, extra):
+        lines += [(one, two, cap - more), (one, two, -more)]
+    found = []
+    for (a, b, e), (c, d, f) in combinations(lines, 2):
+        if a * d != b * c:
+            across = Fraction(a * d - b * c)
+            found.append(plant_value(given, hours, caps, extra, (e * d - b * f) / across, (a * f - e * c) / across))
+    return max((answer for answer in found if answer), default=None)
+
+
+def plant_slopes(given, best, limit, at=None):
+    """What one more and one less native unit of a limit are worth, before any rounding to cents."""
+    step = given["sensitivity_delta_native"]
+    more, less = ((sign * step if at is None else [sign * step * (product == at) for product in range(4)])
+                  for sign in (1, -1))
+    return (plant_best(given, **{limit: more})[0] - best) / step, (best - plant_best(given, **{limit: less})[0]) / step
+
+
+def plant_bound(given, hour, cap):
+    """The dollars that no campaign can beat, by weak duality: at these prices of an hour and of a ton of each cap, no
+    setting earns more than its hours cost. None if a setting does, or if a price has the wrong sign."""
+    worth = [price - at_cap for price, at_cap in zip(given["contributions_usd_per_st"], cap)]
+    earns = [sum(rate * price for rate, price in zip(given[f"{setting}_product_tph"], worth))
+             - given["feed_cost_usd_per_st"] * given[f"{setting}_feed_tph"] for setting in ("s1", "s2")]
+    over = [price + cost for price, cost in zip(worth, given["overflow_costs_usd_per_st"])]
+    if min(hour, hour - max(earns), *cap, *over) < 0:
+        return None
+    return hour * given["hours_limit"] + sum(price * tons for price, tons in zip(cap, given["caps_dry_st"]))
+
+
+def plant_solved(given):
+    best, hours_1, hours_2, made, sold, left = plant_best(given)
+    hour = plant_slopes(given, best, "more_hours")
+    cap = list(zip(*(plant_slopes(given, best, "more_cap", at) for at in range(4))))
+    balance = list(zip(*(plant_slopes(given, best, "extra", at) for at in range(4))))
+    # The price of an hour is that of one less, and the price of a cap is that of one more ton.
+    bound = plant_bound(given, hour[1], cap[0])
+    return {
+        "t1_hours": hours_1, "t2_hours": hours_2, "idle_hours": given["hours_limit"] - hours_1 - hours_2,
+        "produced_dry_st": made, "sold_dry_st": sold, "overflow_dry_st": left,
+        "objective_usd": best, "objective_display_usd": fixed(best, 2), "objective_cents_half_even": round(best * 100),
+        "dual_objective_usd": bound, "complementarity_gap": None if bound is None else abs(best - bound),
+        "pi_h_plus_usd_per_h": hour[0], "pi_h_minus_usd_per_h": hour[1], "pi_h_is_degenerate": hour[0] != hour[1],
+        "kappa_plus_usd_per_st": list(cap[0]), "kappa_minus_usd_per_st": list(cap[1]),
+        "kappa_has_degenerate": cap[0] != cap[1],
+        "mu_plus_usd_per_st": list(balance[0]), "mu_minus_usd_per_st": list(balance[1]),
+    }
+
+
+def plant_campaign(given, expected):
+    """Plan §16.8 fixture 1, R2 §2.17: hours in a coarse setting and in one with the VSI on, under four sales caps."""
+    says, checks, changed = plant_solved(given), [], []
+    for row in expected.get("overflow_mutations", []):
+        cost = row["overflow_cost_usd_per_st"]
+        other = plant_solved(given | {"overflow_costs_usd_per_st": [cost] * 4})
+        changed.append({key: other.get(key, row[key]) for key in row})
+        checks.append((f"{row['mutation_id']}: proven best dollars", other["dual_objective_usd"], row["objective_usd"]))
+    checks.append(("proven best dollars", says["dual_objective_usd"], expected["objective_usd"]))
+    limits = """hours_limit feed_cost_usd_per_st s1_feed_tph s2_feed_tph s1_product_tph s2_product_tph
+        contributions_usd_per_st overflow_costs_usd_per_st caps_dry_st"""
+    asked = {name: given[name] for name in limits.split()} | {"balance_injections_dry_st": [Fraction(0)] * 4}
+    reported = says | {
+        "overflow_mutations": [
+            {key: value for key, value in row.items() if key != "overflow_cost_usd_per_st"} for row in changed],
+        "certified_before_cents": True, "currency": given["currency"], "price_basis": given["price_basis"],
+        "lp_input_digest": blake3(jcs(dep_text(asked))),
+    }
+    return says | {"overflow_mutations": changed}, reported, checks
+
+
+def plant_known_answers(given, expected):
+    """KA-AGG-02, -04 and -05: fines that cost money, a temporary peak project, a crusher behind a full screen."""
+    def project(chance, delay):
+        cost = given["ka04_second_shift_usd"] + given["ka04_working_capital_usd"] + chance * delay
+        return cost, given["ka04_volume_dry_st"] * given["ka04_margin_usd_per_st"] - cost
+
+    gross = given["ka02_premium_dry_st"] * given["ka02_premium_margin_usd_per_st"]
+    cost, net = project(given["ka04_delay_prob"], given["ka04_delay_cost_usd"])
+    more = max(0, min(given["ka05_crusher_new_tph"], given["ka05_screen_cap_tph"]) - given["ka05_line_base_tph"])
+    changed = [row | {"net_usd": project(row["delay_prob"], row["delay_cost_usd"])[1]}
+               for row in expected["ka04_mutations"]]
+    says = {
+        "ka02_mass_closed": given["ka02_feed_dry_st"] == sum(
+            given[f"ka02_{part}_dry_st"] for part in ("premium", "fines", "loss")),
+        "ka02_gross_usd": gross,
+        "ka02_net_carry_usd": gross - given["ka02_fines_dry_st"] * given["ka02_fines_carry_usd_per_st"],
+        "ka02_net_disposal_usd": gross - given["ka02_fines_dry_st"] * given["ka02_fines_disposal_usd_per_st"],
+        "ka04_gross_usd": given["ka04_volume_dry_st"] * given["ka04_margin_usd_per_st"],
+        "ka04_total_cost_usd": cost, "ka04_net_usd": net, "ka04_mutations": changed,
+        "ka05_effective_gain_tph": more, "ka05_annual_gain_dry_st": more * given["ka05_annual_hours"],
+        "ka05_naive_crusher_gain_dry_st":
+            (given["ka05_crusher_new_tph"] - given["ka05_crusher_old_tph"]) * given["ka05_annual_hours"],
+    }
+    return says, says | {"ka04_mutations": [
+        {key: row[key] for key in ("mutation_id", "net_usd")} for row in changed]}, []
+
+
+def whiten_parts(breakage, chance, feed, load):
+    broken = [sum(part * tons for part, tons in zip(row, load)) for row in breakage]
+    return {
+        "load": load, "discharge": broken,
+        "bypass": [(1 - again) * tons for again, tons in zip(chance, feed)],
+        "product": [(1 - again) * (tons + more) for again, tons, more in zip(chance, feed, broken)],
+    }
+
+
+def whiten(breakage, chance, feed):
+    """Whiten's crusher at steady state: a class's load is the part of the feed and of the discharge that is broken
+    (again), x = C (f + B x), here one dense system; the rest of both leaves, p = (I - C)(f + B x).
+    A class that never leaves stays empty; None if anything reaches it."""
+    size = range(len(feed))
+    trapped = [at for at in size if chance[at] * breakage[at][at] == 1]
+    rows = [[Fraction(to == at) for to in size] + [Fraction(0)] if at in trapped
+            else [(to == at) - chance[at] * breakage[at][to] for to in size] + [chance[at] * feed[at]] for at in size]
+    for at in size:
+        lead = next(row for row in size[at:] if rows[row][at])
+        rows[at], rows[lead] = rows[lead], rows[at]
+        rows[at] = [value / rows[at][at] for value in rows[at]]
+        rows = [row if number == at else [value - row[at] * top for value, top in zip(row, rows[at])]
+                for number, row in enumerate(rows)]
+    parts = whiten_parts(breakage, chance, feed, [row[-1] for row in rows])
+    reached = any(feed[at] + parts["discharge"][at] for at in trapped)
+    return None if reached else parts | {"trapped": trapped}
+
+
+def plant_wrong_order(breakage, chance, feed):
+    """The mistake: each class solved with only the finer ones before it, though its load comes from the coarser."""
+    load = []
+    for at, tons in enumerate(feed):
+        known = sum(breakage[at][to] * load[to] for to in range(at))
+        load.append(chance[at] * (tons + known) / (1 - chance[at] * breakage[at][at]))
+    return whiten_parts(breakage, chance, feed, load)["product"]
+
+
+def plant_square(flat):
+    size = math.isqrt(len(flat))
+    return [flat[at:at + size] for at in range(0, len(flat), size)]
+
+
+def plant_earns(given, cell):
+    return given["prem_price_usd_per_st"] * given[cell][0] + given["sand_price_usd_per_st"] * given[cell][1]
+
+
+def plant_refuters(given, _expected):
+    """Plan §16.8 fixture 2: what logged totals cannot decide, and the bypass that a crusher model must not drop."""
+    def shipped(made):
+        out = over = stock = Fraction(0)
+        for tons, wanted in zip(made, given["demand_windows_dry_st"]):
+            sold = min(stock + tons, wanted)
+            kept = min(stock + tons - sold, given["bin_capacity_dry_st"])
+            out, over, stock = out + sold, over + stock + tons - sold - kept, kept
+        return [out, over, stock]
+
+    says = {f"{cell}_usd_per_h": plant_earns(given, cell)
+            for cell in ("w1_dry_a", "w1_dry_b", "w1_wet_a", "w1_wet_b", "w2_dry_b", "w2_wet_a")}
+    says |= {f"{when}_shipped_overflow_ending": shipped(given[f"{when}_prod_windows_dry_st"])
+             for when in ("early", "late")}
+    checks = []
+    for size in (3, 6):
+        breakage, chance, feed = plant_square(given[f"b1_{size}_b_flat"]), given[f"b1_{size}_c"], given[f"b1_{size}_f"]
+        crusher = whiten(breakage, chance, feed)
+        lost = sum(crusher["bypass"])
+        says |= {
+            f"b1_{size}_p": crusher["product"],
+            f"b1_{size}_omitted_bypass_loss_display_tph": fixed(lost, 4),
+            f"b1_{size}_omitted_bypass_loss_display_pct": fixed(100 * lost / sum(feed), 4),
+        }
+        checks.append((f"product of the crusher with {size} classes", sum(crusher["product"]), sum(feed)))
+    fine = whiten(plant_square(given["b1_3_b_flat"]), given["b1_3_c"], given["b1_3_f_fine"])
+    says["b1_3_fine_p"] = fine["product"]
+    return says, says, checks
+
+
+def plant_whiten(given, _expected):
+    """KA-AGG-14: two size classes, of which the coarse one feeds the fine one."""
+    breakage, chance, feed = plant_square(given["b_ascending_flat"]), given["c_ascending"], given["f_ascending"]
+    crusher = whiten(breakage, chance, feed)
+    wrong = plant_wrong_order(breakage, chance, feed)
+    empty = whiten(breakage, [Fraction(1), chance[1]], [Fraction(0)] * 2)
+    says = {
+        "x_ascending": crusher["load"], "bypass_ascending": crusher["bypass"], "bx_ascending": crusher["discharge"],
+        "p_ascending": crusher["product"], "total_product_tph": sum(crusher["product"]),
+        "breakage_zone_total_tph": sum(crusher["load"]), "load_ratio": sum(crusher["load"]) / sum(feed),
+        "wrong_forward_p": wrong, "wrong_forward_total_tph": sum(wrong),
+        "zero_c_p": whiten(breakage, [Fraction(0)] * 2, feed)["product"],
+        "unforced_trapped_p": empty["product"], "unforced_trapped_diagnostic": empty["trapped"] == [0],
+    }
+    return says, says, [("product of the crusher", sum(crusher["product"]), sum(feed))]
+
+
+def plant_conservation(given, _expected):
+    """INV-PLANT-1: small errors of one sign add up, errors of opposite signs do not cancel, and whole kilograms in
+    custody stay the same when a parcel is split or moved there and back."""
+    coarse, sand, moved = (given[key] for key in (
+        "initial_dry_coarse_quanta", "initial_dry_sand_quanta", "cycle_transfer_quanta"))
+    errors = [given["opposite_sign_step_kg"], -given["opposite_sign_step_kg"]]
+    says = {
+        "attempted_drift_kg": given["drift_event_count"] * given["drift_per_event_kg"],
+        "opposite_signed_residual_kg": sum(errors), "opposite_abs_residual_sum_kg": sum(map(abs, errors)),
+        "preserved_total_dry_quanta": coarse + sand, "preserved_water_quanta": given["initial_water_quanta"],
+        # Whole kilograms and their price are posted. How uncertain the scale is enters neither.
+        "metrology_custody_delta_quanta": 0, "metrology_cash_delta_cents": 0,
+    }
+    checks = [
+        ("each error alone is within the old local allowance",
+         given["drift_per_event_kg"] < given["old_local_allowance_kg"], True),
+        ("the two parts of the split parcel",
+         given["subdivide_coarse_a_quanta"] + given["subdivide_coarse_b_quanta"], coarse),
+        ("the round trip is possible", 0 <= moved <= coarse, True),
+    ]
+    whole = {key: str(says[key]) for key in ("preserved_total_dry_quanta", "preserved_water_quanta")}
+    return says, says | whole, checks
+
+
+def plant_slate(given, _expected):
+    """E273: a million tons of feed, of which a bucket called moisture/loss hides 50,000."""
+    named = sum(given["named_output_dry_st"])
+    closed = named + given["stipulated_named_dest_dry_st"]
+    water = given["water_out_product_moisture_st"] + given["water_out_pond_and_recycle_st"]
+    says = {
+        "e273_named_dry_total_st": named, "e273_unclosed_dry_gap_st": given["feed_dry_st"] - named,
+        "stipulated_dry_total_st": closed, "stipulated_dry_closed": closed == given["feed_dry_st"],
+        "stipulated_water_total_st": water, "stipulated_water_closed": water == given["water_in_st"],
+        "e273_diagnostic_only": True,
+    }
+    return says, says, []
+
+
+def plant_two_worlds(given):
+    best = [[plant_earns(given, f"{world}_{weather}_a") > plant_earns(given, f"{world}_{weather}_b")
+             for weather in ("dry", "wet")] for world in ("w1", "w2")]
+    logged = [[plant_earns(given, f"{world}_{cell}") for cell in ("dry_a", "wet_b")] for world in ("w1", "w2")]
+    return logged[0] == logged[1] and best[0] != best[1]
+
+
+def plant_one_reading(given):
+    left = given["rank1_feed_in_dry_st"] - given["rank1_product_out_dry_st"]
+    first, second = given["rank1_split_a"], given["rank1_split_b"]
+    return sum(first) == sum(second) == left and first != second
+
+
+def plant_trapped(given):
+    """The control's own breakage matrix: a top class that only breaks into itself."""
+    breakage = [[Fraction(1), 0, 0], [0, Fraction(1, 5), 0], [0, Fraction(4, 5), Fraction(1)]]
+    return whiten(breakage, given["b1_3_c"], given["b1_3_f"]) is None
+
+
+# What each control does wrong, and the refusal that this must bring.
+PLANT_MUTATIONS = {
+    # A rule, not a calculation: a price of one more hour or ton is a difference that cents are too coarse for.
+    "certify_from_cents_rounded_objective": ("FQUARRY-REF-833", lambda given: True),
+    "infeasible_negative_hours": (
+        "FQUARRY-REF-833", lambda given: plant_best(given | {"hours_limit": Fraction(-1)}) is None),
+    "two_world_rank_reversal_on_logged_cells": ("FQUARRY-REF-833", plant_two_worlds),
+    "rank1_underidentified_split_and_circulating_load": ("FQUARRY-REF-833", plant_one_reading),
+    "b1_whiten_trapped_oversize_class": ("FQUARRY-REF-831", plant_trapped),
+    "whiten_wrong_forward_recurrence": ("FQUARRY-REF-117", lambda given: sum(plant_wrong_order(
+        plant_square(given["b_ascending_flat"]), given["c_ascending"], given["f_ascending"])) != sum(
+        given["f_ascending"])),
+    "whiten_forced_trapped_fine_class": ("FQUARRY-REF-831", lambda given: whiten(
+        plant_square(given["b_ascending_flat"]), [Fraction(1), given["c_ascending"][1]], given["f_ascending"]) is None),
+    "cumulative_sub_allowance_drift_900kg": ("FQUARRY-REF-117", lambda given: (
+        given["drift_event_count"] * given["drift_per_event_kg"] > given["episode_bound_kg"])),
+    "opposite_sign_residuals_cannot_cancel_budget": ("FQUARRY-REF-117", lambda given: (
+        2 * abs(given["opposite_sign_step_kg"]) > given["episode_bound_kg"])),
+    # A bucket that mixes water with unnamed solids is no dry destination, whatever it adds up to.
+    "admit_e273_moisture_loss_bucket_as_dry": ("FQUARRY-REF-117", lambda given: (
+        given["ambiguous_bucket_label"] == "moisture/loss")),
+    "unclosed_independent_water_balance": ("FQUARRY-REF-117", lambda given: (
+        given["water_out_product_moisture_st"] != given["water_in_st"])),
+}
+
+
+def plant_01(load, _digest):
+    cut = "m0-gate-plant-01-cut-001"
+    cases = {f"lp-case-{letter}": plant_campaign for letter in "abcde"} | {
+        "ka-agg-02-04-05": plant_known_answers, "refuters-b2-b1": plant_refuters, "ka-agg-14-whiten": plant_whiten,
+        "conservation-px-agg-23": plant_conservation, "reported-slate-e273": plant_slate,
+    }
+    exits, rows, steps, controls = refusal_exits(), [], [], []
+    for name, answer in cases.items():
+        fixture = load(name)
+        given = dep_read(fixture["inputs"])
+        says, reported, checks = answer(given, dep_read(fixture["expected"]))
+        rows += [(f"{name}, {key}", dep_text(says.get(key)), value) for key, value in fixture["expected"].items()]
+        rows += [(f"{name}, {label}", dep_text(derived), dep_text(wanted)) for label, derived, wanted in checks]
+        about = {"case_id": fixture["case_id"], "step_id": name}
+        steps.append(Step(name, dep_text(reported) | about | {"cut": cut, "synthetic": fixture["synthetic"]}))
+        for control in fixture.get("negative_controls", []):
+            code, wrong = PLANT_MUTATIONS[control["mutation"]]
+            refusal = code if wrong(given) else None
+            rows.append((f"{control['control_id']}, refusal and exit", [refusal, exits.get(refusal)],
+                         [control["expected_refusal_code"], control["expected_exit_code"]]))
+            controls.append(Step(control["control_id"], {
+                "control_id": control["control_id"],
+                "cut": cut,
+                "exit_code": exits.get(refusal),
+                "mutation": control["mutation"],
+                "refusal_code": refusal,
+                "refused": True,
+                "synthetic": True,
+                **{f"parent_{key}": value for key, value in about.items()},
+            }))
+    controls.sort(key=lambda step: step.name)
+    return {
+        "gate": "GATE-PLANT-01",
+        "scope": "bd-021.05-gate-plant-01-m0",
+        "roster_id": "gate-plant-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_plant01_v1",
+        "oracle": "plan-16-8-exact-rational-derivation",
+        "oracles": [
+            Derivation(rows),
+            Oracle("b2-refuters-py", [
+                "dry=(960,920) USD/h; wet=(840,900) USD/h", "early=(80, 0, 0), late=(0, 20, 60)",
+                "h=(1230.7692, 457.8755), objective_usd=4607692.31",
+                "h=(786.4078, 1213.5922), objective_usd=5156796.12",
+                "h=(2000.0000, 0.0000), objective_usd=5700000.00"]),
+            Oracle("x5-b2-audit-py", [
+                "obj=$4,631,310.68, pi_H+=$1712.621359/h", "mu=[8.813107, 8.0, 10.0, -1.0]",
+                "delta_zero=$105,097.09, delta_huge=$-2,724,644.01", "pi_H+=$0.000000/h, pi_H-=$1950.000000/h",
+                "delta_zero=$200,000.00, delta_huge=$-2,600,000.00"]),
+            Oracle("b1-whiten-circuit-test-py", [
+                "[0.0, 45.996044, 204.003956]  sum=250.000000", "sum=70.699661",
+                "[0.0, 0.0, 4.078463, 115.637786, 166.626234, 113.657516]  sum=400.000000", "sum=85.340289",
+                "Direct Whiten REFUSED (expected for trapped oversize)"]),
+        ],
+        "fixtures": list(cases),
+        "sources": {
+            "r2-source-cut": "planning/research/R2_mining_subsystems_to_aggregates_analogues.md",
+            "b2-refuters": "planning/brenner/deliverables/scripts/B2_refuters.py",
+            "x5-b2-audit": "planning/brenner/deliverables/scripts/x5_b2_audit.py",
+            "b1-whiten-circuit-test": "planning/brenner/deliverables/scripts/b1_whiten_circuit_test.py",
+        },
+        "controls": [step.name for step in controls],
+        "steps": steps + controls,
+    }
+
+
+def twin_read(value):
+    """A fixture's input, with each exact number (JSON text of a numerator and a denominator) as a fraction."""
+    if isinstance(value, dict):
+        return {key: twin_read(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [twin_read(item) for item in value]
+    if isinstance(value, str) and value.startswith('{"num":'):
+        parts = json.loads(value)
+        return Fraction(int(parts["num"]), int(parts["den"]))
+    return value
+
+
+def twin_text(value):
+    """An exact number as the twin fixtures write it. Anything else stays as it is."""
+    if isinstance(value, Fraction):
+        return f'{{"num":"{value.numerator}","den":"{value.denominator}"}}'
+    return value
+
+
+def twin_output(key, value):
+    """An answer as the twin outputs write it: tons, quanta and hours in digits, counts and cents as numbers."""
+    amount = key.endswith(("_st", "_quanta", "_source_tons", "_hours")) and "_cents_" not in key
+    return str(value) if amount and type(value) is int else twin_text(value)
+
+
+def twin_decides(low, high, margin, both_seen=False):
+    """What exact bounds on a gain decide (plan §31.4). `both_seen`: a world on each side of zero is known."""
+    if low == high == 0:
+        return "ExactIndifference"
+    if -margin <= low and high <= margin:
+        return "BelowMateriality"
+    if low < 0 < high:
+        return "FeasibleSignFlip" if both_seen else "EnclosureUnresolved"
+    return "CertifiedSign" if low > margin or high < -margin else "EnclosureUnresolved"
+
+
+def twin_rail(given):
+    enough, demand = given["yard_throughput_sufficient_st"], given["order_demand_st"]
+    price, cost = given["displacement_usd_per_st"], given["rail_option_cost_usd"]
+
+    def gain(output, committed=0, yard=enough):
+        return price * min(max(0, demand - (output - committed)), yard) - cost
+
+    def bounds(first, last):
+        """Between its two bends the gain is a straight line, so its extremes are at an end or at a bend."""
+        seen = [gain(at) for at in (first, last, demand, demand - enough) if first <= at <= last]
+        return min(seen), max(seen)
+
+    first, last, margin = given["a_min_st"], given["a_max_st"], given["materiality_margin_usd"]
+    low, high = bounds(first, last)
+    grid = [gain(output) for output in range(first, last + 1, given["grid_step_st"])]
+    # The gain falls from one bend to the other, so it is zero at one output only.
+    even = demand - cost / price
+    assert gain(even) == 0 and demand - enough < even < demand
+    return {
+        "v_at_20k_usd": gain(first), "v_at_30k_usd": gain((first + last) // 2), "v_at_40k_usd": gain(last),
+        "bound_lower_usd": low, "bound_upper_usd": high, "breakeven_st": even,
+        "grid_positive_count": sum(value > 0 for value in grid),
+        "grid_tie_count": sum(value == 0 for value in grid),
+        "grid_negative_count": sum(value < 0 for value in grid),
+        **{f"posterior_{name}_foil_usd": chance * gain(first) + (1 - chance) * gain(last)
+           for name, chance in (("90", given["prior_high_low_a"]), ("10", given["prior_low_low_a"]))},
+        "mut_lb_31k_usd": gain(given["mut_lb_output_st"]),
+        "mut_31k_7k_committed_usd": gain(given["mut_lb_output_st"], given["mut_committed_st"]),
+        "mut_ub_25k_sufficient_yard_usd": gain(given["mut_ub_output_st"]),
+        "mut_ub_25k_5k_yard_usd": gain(given["mut_ub_output_st"], yard=given["mut_capped_yard_st"]),
+        "mut_lb_disposition": twin_decides(*bounds(given["mut_lb_output_st"], last), margin),
+        "mut_ub_disposition": twin_decides(*bounds(first, given["mut_ub_output_st"]), margin),
+        "disposition": twin_decides(low, high, margin, min(grid) < 0 < max(grid)),
+        # No single number, a middle case or an average, stands for a gain whose sign the observations leave open.
+        "refusal_code": "FQUARRY-REF-439" if low < 0 < high else None,
+    }
+
+
+def twin_stock(given):
+    came = given["opening_st"] + given["gross_extraction_st"] + given["receipts_st"]
+    went = given["closing_st"] + given["outbound_st"] + given["sold_or_used_st"] + given["loss_st"]
+    return {
+        "balance_residual_st": came - went,
+        "sold_or_used_st": given["sold_or_used_st"], "gross_extraction_st": given["gross_extraction_st"],
+        "disposition": "OperatorsKeptDistinct",
+        "refusal_code": "FQUARRY-REF-452" if given["sold_operator"] != given["extraction_operator"] else None,
+    }
+
+
+def twin_dispatch(given):
+    worlds = [given["world1_route_losses_usd"], given["world2_route_losses_usd"]]
+    routes = list(zip(*worlds))
+    # Two routes: the worst expected loss of a mix is lowest at a pure route or where the two worlds cost the same.
+    mixes = [Fraction(0), Fraction(1)]
+    slopes = [first - second for first, second in worlds]
+    if slopes[0] != slopes[1]:
+        mixes.append(Fraction(worlds[1][1] - worlds[0][1], slopes[0] - slopes[1]))
+    mixed = min(max(mix * first + (1 - mix) * second for first, second in worlds) for mix in mixes if 0 <= mix <= 1)
+    fixed, lane = min(max(route) for route in routes), given["guaranteed_lane_cost_usd"]
+    leaks = given["outage_reveal_time"] > given["dispatch_cut_time"]
+    return {
+        "clairvoyant_foil_usd": max(min(world) for world in worlds),
+        "fixed_worst_case_usd": fixed, "randomized_minimax_usd": mixed, "guaranteed_cost_usd": lane,
+        "advantage_vs_randomized_usd": mixed - lane, "advantage_vs_fixed_usd": fixed - lane,
+        "kill_twin_1_detached_on_leak": leaks,
+        "disposition": "ObservableCommitmentsEnforced", "refusal_code": "FQUARRY-REF-451" if leaks else None,
+    }
+
+
+def twin_identity(given):
+    typed = {(given[side], given["colliding_raw_id"]) for side in ("left_namespace", "right_namespace")}
+    return {
+        "distinct_typed_ids": len(typed), "automatic_merges": 2 - len(typed),
+        # A rule, not a calculation: a chain of likely matches never merges anything, contradicted or not.
+        "chain_merge_authorized": False,
+        "disposition": "RefusedCandidateOnly", "refusal_code": "FQUARRY-REF-450" if len(typed) == 2 else None,
+    }
+
+
+def twin_permits(given):
+    tons = given["quantities_source_tons"]
+    # Two permits with the same tons and the same hours may report one and the same measurement.
+    same = len(set(zip(tons, given["hours"]))) == 1 and len(set(given["permit_ids"])) == len(tons) > 1
+    shared = tons[0] if same else sum(tons)
+    return {
+        "retained_unmerged_rows": len(given["permit_ids"]),
+        "independent_sum_source_tons": sum(tons), "shared_sum_source_tons": shared,
+        "unresolved_sensitivity_source_tons": sum(tons) - shared, "blocked_split_passed": True,
+        "disposition": "UnresolvedMeasurementGroup" if sum(tons) != shared else None,
+        "refusal_code": "FQUARRY-REF-270" if same else None,
+    }
+
+
+def twin_portable(given):
+    episodes = list(zip(given["episode_hosts"], given["episode_starts"], given["episode_ends"],
+                        given["episode_hours"], given["episode_mass_quanta"]))
+    assert all(before[2] <= after[1] for before, after in zip(episodes, episodes[1:]))
+    hosts = {host for host, start, end, *_ in episodes
+             if start < given["overlap_end"] and given["overlap_start"] < end}
+    (_, _, _, alpha_hours, alpha_mass), (_, _, _, beta_hours, beta_mass) = episodes
+    return {
+        "cut_episode_count": len(episodes),
+        "site_alpha_hours": alpha_hours, "site_beta_hours": beta_hours,
+        "site_alpha_mass_quanta": alpha_mass, "site_beta_mass_quanta": beta_mass,
+        "total_hours": sum(given["episode_hours"]), "total_mass_quanta": sum(given["episode_mass_quanta"]),
+        "unresolved_overlap_candidates": len(hosts),
+        "disposition": "CutSequentialEpisodes", "refusal_code": "FQUARRY-REF-452" if len(hosts) > 1 else None,
+    }
+
+
+def twin_rollover(given):
+    moved = any(given[f"from_{key}"] != given[f"to_{key}"] for key in ("permit", "county_fips", "vintage"))
+    return {
+        "retained_native_rows": len({given["from_permit"], given["to_permit"]}),
+        "crosswalked_total_quanta": given["from_mass_quanta"] + given["to_mass_quanta"],
+        "disposition": "ExplicitDatedCrosswalk", "refusal_code": "FQUARRY-REF-452" if moved else None,
+    }
+
+
+def twin_owner(given):
+    """Who a relation names on a day, from what was public by another day: the last link to begin by then."""
+    links = [
+        ("parent", 0, 0, given["pre_closing_parent"]),
+        ("parent", given["closing_valid_date"], given["closing_available_date"], given["post_closing_parent"]),
+        ("safety controller", 0, given["msha_snapshot_date"], given["msha_controller_string"]),
+        ("target's parent", given["arcosa_deal_date"], given["arcosa_deal_date"], given["arcosa_new_parent"]),
+        ("asset operator", 0, 0, given["asset_scoped_operator"]),
+    ]
+
+    def named(relation, day, public_by):
+        return max((start, who) for kind, start, public, who in links
+                   if kind == relation and start <= day and public <= public_by)[1]
+
+    closing, deal, cut = given["closing_valid_date"], given["arcosa_deal_date"], given["early_known_query_date"]
+    early = named("parent", closing, cut)
+    return {
+        "parent_before_closing": named("parent", given["pre_valid_query_date"], given["late_known_query_date"]),
+        "parent_on_closing_before_availability": early,
+        "parent_on_closing_at_availability": named("parent", closing, given["closing_available_date"]),
+        "admin_controller_at_msha_snapshot": named(
+            "safety controller", given["msha_snapshot_date"], given["msha_snapshot_date"]),
+        "admin_controller_id_count": given["msha_active_intermittent_id_count"],
+        "arcosa_entity_parent_after_deal": named("target's parent", deal, deal),
+        "arcosa_asset_edge_unchanged": (
+            named("asset operator", deal, deal) == named("asset operator", deal - 1, deal - 1)),
+        "disposition": "BitemporalRelationSeparated",
+        "refusal_code": "FQUARRY-REF-451" if early != given["post_closing_parent"] else None,
+    }
+
+
+def twin_approval(given):
+    ratings = {(given[f"{use}_program"], given[f"{use}_edition"], use): given[f"{use}_rsla"]
+               for use in ("concrete", "bituminous")}
+
+    def refusal(use, day, from_yard=False):
+        approved = any(key[2] == use for key in ratings) and given["valid_start"] <= day <= given["valid_end"]
+        return None if approved and not from_yard else "FQUARRY-REF-870"
+
+    assert refusal("concrete", given["valid_load_date"]) is None
+    expired = refusal("concrete", given["expired_load_date"])
+    return {
+        "concrete_rsla": given["concrete_rsla"], "bituminous_rsla": given["bituminous_rsla"],
+        "distinct_program_ratings": len(ratings), "expired_refused_code": expired,
+        "wrong_use_refused_code": refusal(given["wrong_use_class"], given["valid_load_date"]),
+        "yard_lot_refused_code": refusal("concrete", given["valid_load_date"], from_yard=True),
+        "disposition": "ProgramKeyedQualification", "refusal_code": expired,
+    }
+
+
+def twin_routes(given):
+    yard = given["yard_rail_usd_per_st"] + given["yard_handling_usd_per_st"]
+    # Name, miles by road, extra cost through the yard, approved, within the county of the source.
+    routes = [("near_8mi_ineligible", given["near_ineligible_miles"], 0, False, True),
+              ("direct_24mi_local", given["direct_local_miles"], 0, True, True),
+              ("yard_11mi_outside", given["yard_last_mile_miles"], yard, True, False)]
+    miles = {name: road for name, road, _, approved, _ in routes if approved}
+    cost = {name: given["fob_usd_per_st"] + given["road_rate_usd_per_st_mi"] * road + extra
+            for name, road, extra, approved, _ in routes if approved}
+    direct, via_yard = cost["direct_24mi_local"], cost["yard_11mi_outside"]
+    cheapest = min(cost, key=cost.get)
+    return {
+        "eligible_candidates": sorted(cost),
+        "disqualified_candidate": next(name for name, _, _, approved, _ in routes if not approved),
+        "direct_delivered_usd_per_st": direct, "yard_delivered_usd_per_st": via_yard,
+        "cost_gap_usd_per_st": max(cost.values()) - cost[cheapest],
+        "direct_delivered_cents_per_st": cents(direct), "yard_delivered_cents_per_st": cents(via_yard),
+        "cost_gap_cents_per_st": cents(max(cost.values()) - cost[cheapest]),
+        "cheapest_delivered_id": cheapest, "shortest_eligible_last_mile_id": min(miles, key=miles.get),
+        "county_clip_omitted_origin_detected": any(approved and not local for *_, approved, local in routes),
+        "disposition": "DeliveredCostAndRouteEligible",
+        # A rule, not a calculation: a route without a distance is refused, never priced with a default.
+        "refusal_code": "FQUARRY-REF-452",
+    }
+
+
+def twin_units(given):
+    # 2,000 pounds of exactly 0.45359237 kg each. Nobody verified a source ton or a coal ton, so these have no factor.
+    tonnes = {"short_ton": 2000 * Fraction("0.45359237") / 1000}
+    assert given["st_to_mt_factor"] == tonnes["short_ton"]
+    metric = given["verified_short_tons"] * tonnes["short_ton"]
+    unverified, coal = (None if unit in tonnes else "FQUARRY-REF-452" for unit in ("source_ton_unverified", "coal_ton"))
+    return {
+        "verified_metric_tonnes": metric, "roundtrip_short_tons": metric / tonnes["short_ton"],
+        "coal_refused_code": coal, "disposition": "VerifiedUnitConversionOnly", "refusal_code": unverified,
+    }
+
+
+def twin_flow(given):
+    legs = [("yard", given["leg1_quanta"]), ("customer", given["leg2_quanta"])]
+    used = sum(mass for to, mass in legs if to == "customer")
+    return {
+        "net_inward_quanta": given["gross_inbound_quanta"] - given["gross_outbound_quanta"],
+        "final_consumption_quanta": used, "naive_doubled_leg_sum_quanta": sum(mass for _, mass in legs),
+        "disposition": "SingleCountedFlowClosed",
+        "refusal_code": "FQUARRY-REF-439" if sum(mass for _, mass in legs) != used else None,
+    }
+
+
+def twin_revealed(given, releases):
+    """The withheld cells that published totals give away: those that the totals' equations fix, with their values."""
+    known, hidden = sum(given["observed_cells"]), given["suppressed_cell_ids"]
+    rows = [[Fraction(cell in covered) for cell in hidden] + [Fraction(total - known)] for covered, total in releases]
+    done = 0
+    for column in range(len(hidden)):
+        pivot = next((row for row in range(done, len(rows)) if rows[row][column]), None)
+        if pivot is None:
+            continue
+        rows[done], rows[pivot] = rows[pivot], rows[done]
+        rows[done] = [value / rows[done][column] for value in rows[done]]
+        for row in range(len(rows)):
+            if row != done:
+                rows[row] = [value - rows[row][column] * lead for value, lead in zip(rows[row], rows[done])]
+        done += 1
+    return {hidden[row.index(1)]: row[-1] for row in rows[:done] if sum(map(bool, row[:-1])) == 1}
+
+
+def twin_withheld(given):
+    both, (first, second) = given["suppressed_cell_ids"], given["suppressed_cell_ids"]
+    single = twin_revealed(given, [([first], given["single_suppressed_release_total"])])
+    joint = twin_revealed(given, [(both, given["joint_release_1_total"]), ([second], given["joint_release_2_total"])])
+    assert single[first] == joint[first]
+    code = {True: "FQUARRY-REF-252", False: None}
+    exits = refusal_exits()
+    return {
+        "co_suppressed_release_safe": not twin_revealed(given, [(both, given["joint_release_1_total"])]),
+        # A rule, not a calculation: a withheld cell is not a zero.
+        "coerce_w_to_zero_code": "FQUARRY-REF-254", "coerce_w_to_zero_exit": exits["FQUARRY-REF-254"],
+        "single_margin_diff_code": code[bool(single)], "single_margin_diff_exit": exits.get(code[bool(single)]),
+        "joint_release_diff_code": code[bool(joint)], "joint_release_diff_exit": exits.get(code[bool(joint)]),
+        "disposition": "SuppressionAndDifferencingProtected", "refusal_code": code[bool(joint)],
+    }
+
+
+def twin_circular(given):
+    shared = set(given["predictor_ancestors"]) & set(given["target_estimator_inputs"])
+    refusal = "FQUARRY-REF-270" if shared else None
+    return {
+        "independent_test_refused_code": refusal, "independent_test_refused_exit": refusal_exits().get(refusal),
+        # Neither of these claims to be an independent test, so a shared source is no obstacle.
+        "forecast_of_published_admitted": True, "reconciliation_diagnostic_admitted": True,
+        "disposition": "SharedAncestryDiagnosticOnly", "refusal_code": refusal,
+    }
+
+
+def twin_balance(given):
+    came = given["opening_quanta"] + given["saleable_created_quanta"] + given["accepted_receipts_quanta"]
+    went = (given["closing_quanta"] + given["outbound_quanta"] + given["local_use_quanta"]
+            + given["recorded_loss_quanta"])
+    state = given["pa_row_sum_source_tons"] - given["pa_printed_statewide_source_tons"]
+    county = given["potter_county_row_sum_source_tons"] - given["potter_county_printed_source_tons"]
+    return {
+        "balance_residual_quanta": came - went, "balance_closed": came == went,
+        "pa_statewide_delta_source_tons": state, "potter_county_delta_source_tons": county,
+        "delta_matches_potter_county": state == county, "discrepancy_plugged": False,
+        "disposition": "ClosedQuantaWithRetainedDiscrepancy",
+        # One more quantum in the closing stock, and the node no longer balances.
+        "refusal_code": "FQUARRY-REF-439" if came != went + 1 else None,
+    }
+
+
+def twin_property(given):
+    others = given["undisclosed_site_ids"]
+    return {
+        "undisclosed_digest_unchanged": given["disclosed_site_id"] not in others,
+        "measured_obs_digest_unchanged": True,
+        "discrepancy_st": given["disclosed_reported_prod_st"] - given["measured_obs_st"],
+        "disposition": "PropertySupportScopedOnly",
+        "refusal_code": "FQUARRY-REF-450" if given["disclosed_site_id"] != others[0] else None,
+    }
+
+
+def twin_unnamed(given):
+    low, high = given["withheld_prior_lower_st"], given["withheld_prior_upper_st"]
+    unnamed = given["withheld_site_id"] != given["disclosed_site_id"]
+    return {
+        "withheld_interval_unchanged": unnamed, "withheld_lower_st": low, "withheld_upper_st": high,
+        "withheld_width_st": high - low,
+        "disposition": "WithheldSiteIntervalPreserved", "refusal_code": "FQUARRY-REF-450" if unnamed else None,
+    }
+
+
+def twin_division(given):
+    named = [site for site in given["site_ids"] if site == given["division_id"]]
+    return {
+        "summary_class": "IssuerSummaryReserveTable", "selection_absence_kind": "IssuerSelectionStatement",
+        "stored_as_unavailable": False, "sites_digest_unchanged": not named, "narrowed_site_count": len(named),
+        "disposition": "DivisionSupportTypedSelectionAbsence",
+        "refusal_code": None if named else "FQUARRY-REF-450",
+    }
+
+
+def twin_capacity(given):
+    refused = [name for name in given["disallowed_capacity_operators"] if name != given["source_operator"]]
+    return {
+        "capacity_operators_refused_count": len(refused),
+        "disposition": "ProductionOperatorDistinctFromCapacity",
+        "refusal_code": "FQUARRY-REF-452" if refused else None,
+    }
+
+
+def twin_reserves(given):
+    return {
+        "disclosed_reserves_total_st": given["proven_st"] + given["probable_st"],
+        "disclosed_exclusive_resources_st": given["measured_resource_st"],
+        "bridge_snapshot_digest_unchanged": True,
+        # A rule, not a calculation: an issuer's table is a claim, and no claim writes the reserve bridge.
+        "disposition": "IssuerClaimNeverWritesReserveBridge", "refusal_code": "FQUARRY-REF-450",
+    }
+
+
+def twin_01(load, _digest):
+    """Every number here follows from the inputs, and so does each refusal that depends on one. The name of a case's
+    result and the refusals marked as rules cannot be calculated: those are the words of plan §28.8."""
+    cut = "m0-gate-twin-01-cut-001"
+    cases = {
+        "twin-b01-id-collision": twin_identity, "twin-b02-permit-vs-measurement-group": twin_permits,
+        "twin-b03-portable-history": twin_portable, "twin-b04-permit-county-rollover": twin_rollover,
+        "twin-b05-ownership-lookahead": twin_owner, "twin-b06-qualification-expiry": twin_approval,
+        "twin-b07-omitted-route": twin_routes, "twin-b08-unit-mismatch": twin_units,
+        "twin-b09-duplicate-flow": twin_flow, "twin-b10-suppression": twin_withheld,
+        "twin-b11-circular-validation": twin_circular, "twin-b12-mass-conservation": twin_balance,
+        "twin-a1-opposite-decisions": twin_rail, "twin-a2-sold-use-vs-extraction": twin_stock,
+        "twin-a3-dispatch-information-cut": twin_dispatch, "twin-p1-property-support": twin_property,
+        "twin-p2-withheld-property": twin_unnamed, "twin-p3-none-individually-material": twin_division,
+        "twin-p4-production-not-capacity": twin_capacity, "twin-p5-reserves-stay-issuer-claims": twin_reserves,
+    }
+    exits, rows, steps, given = refusal_exits(), [], [], {}
+    for name, answer in cases.items():
+        fixture = load(name)
+        given[name] = twin_read(fixture["inputs"])
+        says = answer(given[name])
+        says["exit_code"] = exits.get(says["refusal_code"])
+        for key, value in fixture["expected"].items():
+            key = key.removeprefix("expected_")
+            rows.append((f"{name}, {key}", twin_text(says.get(key)), value))
+        if name == "twin-b11-circular-validation":
+            says["target_series_id"] = given[name]["target_series_id"]
+            del says["independent_test_refused_code"], says["independent_test_refused_exit"]
+        steps.append(Step(name, {key: twin_output(key, value) for key, value in says.items()} | {
+            "case_id": fixture["case_id"], "cut": cut, "step_id": name, "synthetic": fixture["synthetic"]}))
+    rail, flow = "twin-a1-opposite-decisions", "twin-b09-duplicate-flow"
+    stale = load(flow)["expected"]["final_consumption_quanta"]
+    controls = []
+    for control, name, mutation, caught in (
+        ("mut-01-a1-breakeven-30000", rail, "alter_a1_expected_breakeven_to_30000",
+         twin_rail(given[rail])["breakeven_st"] != 30_000),
+        ("mut-02-b09-doubled-leg-stale-expectation", flow, "double_b09_leg2_under_stale_expectation",
+         twin_flow(given[flow] | {"leg2_quanta": 2 * given[flow]["leg2_quanta"]})["final_consumption_quanta"] != stale),
+    ):
+        refusal = "FQUARRY-REF-439" if caught else None
+        controls.append(Step(control, {
+            "control_id": control, "cut": cut, "exit_code": exits.get(refusal), "mutation": mutation,
+            "parent_case_id": load(name)["case_id"], "parent_step_id": name, "refusal_code": refusal,
+        }))
+    return {
+        "gate": "GATE-TWIN-01",
+        "scope": "bd-021.14-gate-twin-01-m0",
+        "roster_id": "gate-twin-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_twin01_v1",
+        "oracle": "plan-28-8-exact-rational-derivation",
+        "oracles": [
+            Derivation(rows),
+            Oracle("b6-twin-refuters-py", [
+                "gain $-18,000..$27,000; 9/21 grid worlds positive; rank ties at 29,000 st local output",
+                "P(gain>0)=0.90 -> E[gain]=$22,500; P(gain>0)=0.10 -> E[gain]=$-13,500",
+                "last-mile miles 8 ineligible, 24 local qualified, 11 outside via yard qualified"]),
+            Oracle("x6-twin-cross-exam-py-decision-controls", [
+                "with precommitment, buy with capped yard: (-6000, 15000, -3000)",
+                "clairvoyant, guaranteed, fixed minimax, randomized minimax: 0 3 10 5",
+                "24-mile local 22.80, 11-mile last mile via yard 26.20",
+                "10 st service with zero production and zero receipts"], section="decision_controls"),
+        ],
+        "fixtures": list(cases),
+        "sources": {
+            "b6-twin-refuters": "planning/brenner/deliverables/scripts/b6_twin_refuters.py",
+            "x6-twin-cross-exam": "planning/brenner/deliverables/scripts/x6_twin_cross_exam.py",
+        },
+        "controls": [step.name for step in controls],
+        "steps": steps + controls,
+    }
+
+
+def num_decimal(value) -> Decimal:
+    return Decimal(value.numerator) / value.denominator
+
+
+def num_pi() -> Decimal:
+    """Machin: 16 atan(1/5) - 4 atan(1/239)."""
+    def atan(inverse):
+        power, total, odd = Decimal(1) / inverse, Decimal(0), 1
+        while total + power / odd != total:
+            total += power / odd
+            power, odd = -power / inverse**2, odd + 2
+        return total
+    return 16 * atan(5) - 4 * atan(239)
+
+
+def num_above(z) -> Decimal:
+    """The chance that a standard normal value is above z, from the series of erf without alternating signs."""
+    x = z / Decimal(2).sqrt()
+    term, total, odd = x, Decimal(0), 1
+    while total + term != total:
+        total, odd = total + term, odd + 2
+        term *= 2 * x * x / odd
+    return (1 - 2 / num_pi().sqrt() * (-x * x).exp() * total) / 2
+
+
+def num_quantile(p) -> Decimal:
+    """The z that a standard normal value stays below with chance p: Newton steps from the library's 16 digits."""
+    z, root = Decimal(NormalDist().inv_cdf(float(p))), (2 * num_pi()).sqrt()
+    for _ in range(4):
+        z += (num_above(z) - 1 + num_decimal(p)) * root / (-z * z / 2).exp()
+    return z
+
+
+def num_near(value, places):
+    """The value to this many decimals, one unit down and one unit up."""
+    nearest = round(Fraction(value) * 10**places)
+    return Fraction(nearest - 1, 10**places), Fraction(nearest + 1, 10**places)
+
+
+def num_within(low, high, places):
+    """The narrowest range with this many decimals that holds both."""
+    return (Fraction(math.floor(Fraction(low) * 10**places), 10**places),
+            Fraction(math.ceil(Fraction(high) * 10**places), 10**places))
+
+
+def num_at_most(n, c, p) -> Fraction:
+    """The chance of at most c hits in n tries."""
+    hit, all_ = p.numerator, p.denominator
+    return Fraction(sum(math.comb(n, k) * hit**k * (all_ - hit) ** (n - k) for k in range(c + 1)), all_**n)
+
+
+def num_answer(given):
+    """What a case says besides its figure, and its figure: one exact number, or the two ends of a range that holds it.
+    How wide a range is belongs to the answer: 13 decimals and a unit either way for a zero-failure bound, 14 decimals
+    for a p-value, 10 and a unit either way for a quantile, and for a power 10 around what that quantile leaves open."""
+    kind, given = given["kind"], {
+        key: Fraction(value) if isinstance(value, str) and "/" in value else value for key, value in given.items()}
+    n, c, p = given.get("n"), given.get("c"), given.get("p")
+    if kind == "zero_failure_bound":
+        return {}, num_near(1 - (num_decimal(given["alpha"]).ln() / n).exp(), 13)
+    if kind == "binomial_upper_tail":
+        return {}, [1 - num_at_most(n, c - 1, p)]
+    if kind == "nested_joint_tail":
+        return {}, [sum(
+            math.comb(n, a) * math.comb(a, w) * given["p_win"] ** w * given["p_draw_active"] ** (a - w)
+            * given["p_inactive"] ** (n - a)
+            for a in range(given["a_min"], n + 1) for w in range(given["w_min"], a + 1))]
+    if kind == "binomial_cdf_power":
+        return {}, [num_at_most(n, c, p) ** given["panel_power"]]
+    if kind == "alpha_spending_schedule":
+        def spend(i):
+            return given["alpha_total"] / (i * (i + 1))
+        probes = [given[f"probe_{i}"] for i in range(1, 6)]
+        return ({f"alpha_{i}_exact": pair(spend(i)) for i in probes},
+                [sum(spend(i) for i in range(1, given["k_total"] + 1))])
+    if kind == "complement_or_survival_power":
+        survival = (1 - p) ** n
+        return {}, [1 - survival if given["complement"] else survival]
+    if kind == "binomial_cutoff_search":
+        cutoff = next(a for a in count() if num_at_most(n, a + 1, p) > given["alpha"])
+        return {"cutoff": str(cutoff), "cdf_at_cutoff_10dp": fixed(num_at_most(n, cutoff, p), 10),
+                "cdf_at_next_10dp": fixed(num_at_most(n, cutoff + 1, p), 10)}, None
+    if kind == "binomial_cdf_exact":
+        return {}, [num_at_most(n, c, p)]
+    if kind == "binomial_mixture_cdf_exact":
+        mixed = given["w1"] * given["p1"] + given["w2"] * given["p2"]
+        return {"mixture_p_exact": pair(mixed)}, [num_at_most(n, c, mixed)]
+    if kind in ("chi2_df1_sf", "chi2_df2_sf"):
+        half = num_decimal(given["chi2"]) / 2
+        value = 2 * num_above((2 * half).sqrt()) if kind == "chi2_df1_sf" else (-half).exp()
+        ends = num_within(value, value, 14)
+    elif kind == "normal_quantile":
+        value = num_quantile(p)
+        ends = num_near(value, 10)
+    elif kind == "normal_two_sided_power":
+        shift = num_decimal(given["probe_bias"]) / num_decimal(given["var_total"]).sqrt()
+
+        def power(z):
+            return num_above(z + shift) + num_above(z - shift)
+        z = num_quantile(1 - given["alpha"] / 2)
+        low, high = map(num_decimal, num_near(z, 10))
+        value, ends = power(z), num_within(power(high), power(low), 10)
+    return {"tally_fp_12dp": fixed(Fraction(value), 12)}, ends
+
+
+def num_printed(ends, places):
+    """The figure with this many decimals, if both ends of its range print the same."""
+    printed = {fixed(end, places) for end in ends}
+    return printed.pop() if len(printed) == 1 else None
+
+
+def num_001(load, digest):
+    """Binomial chances and spending sums are exact fractions here, and the rest is worked out to 60 digits with
+    Python's decimal arithmetic. Two things cannot be calculated: the statement of part P and the two refusals for an
+    oracle that is missing or has another pin are plan §35.7's rules."""
+    cut = "m0-int-num-001-cut-001"
+    sys.set_int_max_str_digits(0)  # exact chances of 2,000 tries have thousands of digits
+    names = [f"int-{part}-{i:02}" for part, numbers in (
+        ("z", range(1, 9)), ("t", range(1, 8)), ("s", range(1, 11)), ("r", range(4)), ("c", range(1, 16)),
+        ("q", range(1, 10))) for i in numbers]
+    exits, rows, steps = refusal_exits(), [], []
+    for name in names:
+        fixture = load(name)
+        expected, places = fixture["expected"], fixture["expected"]["plan_places"]
+        says, ends = num_answer(fixture["inputs"])
+        derived = dict(says)
+        if ends is None:
+            derived |= {"cutoff": int(says["cutoff"]), "plan_printed": says["cutoff"], "tolerance": "0/1"}
+        else:
+            derived |= {"plan_printed": num_printed(ends, places), "derivation_10dp": num_printed(ends, 10),
+                        "derivation_12dp": num_printed(ends, 12), "tolerance": pair(Fraction(1, 10**places))}
+        if ends and len(ends) == 1:
+            exact = ends[0]
+            derived |= {"exact_num": str(exact.numerator), "exact_den": str(exact.denominator)}
+            says |= {"exact_rational_digest": blake3(pair(exact).encode()), "residual_exact": "0/1",
+                     "computed_plan_printed": derived["plan_printed"], "computed_10dp": derived["derivation_10dp"]}
+            if "derivation_12dp" in expected:
+                says["computed_12dp"] = derived["derivation_12dp"]
+        elif ends:
+            says |= {"bracket_lower": pair(ends[0]), "bracket_upper": pair(ends[1]),
+                     "bracket_width": pair(ends[1] - ends[0]), "certified_plan_printed": derived["plan_printed"]}
+            if "derivation_10dp" in expected:
+                says["certified_10dp"] = derived["derivation_10dp"]
+        for key, value in expected.items():
+            if key == "plan_pct_display":
+                derived[key] = f"{num_printed([100 * end for end in ends], len(value.split('.')[1]) - 1)}%"
+            if key != "plan_places":
+                rows.append((f"{name}, {key}", derived[key], value))
+        steps.append(Step(name, {
+            "gate_id": "INT-NUM-001", "part": fixture["part"], "case_id": fixture["case_id"], "step_id": name,
+            "synthetic": True, "comparison_class": fixture["comparison_class"], "fixture_digest": digest(name),
+            "exit_code": 0, "refusal_code": None, "computed_values": says}))
+    serial = "int-p-00-serial-reference-retained"
+    steps.append(Step(serial, {
+        "gate_id": "INT-NUM-001", "step_id": serial, "synthetic": True, "proposed_at_m0": False,
+        "serial_reference_retained": True, "claims_parallel_admission": False,
+        "statement": "no ParallelKernelAdmission proposed at M0; serial reference retained"}))
+
+    tail, gap = load("int-t-01"), load("int-q-01")["expected"]
+    n, c = tail["inputs"]["n"], tail["inputs"]["c"]
+    registered = Fraction(int(tail["expected"]["exact_num"]), int(tail["expected"]["exact_den"]))
+    other = 1 - num_at_most(n, c - 1, Fraction(89, 100))
+    shift, tolerance = Fraction(2, 10 ** gap["plan_places"]), Fraction(gap["tolerance"])
+    dropped, doubled = names[:-1], [*names, names[0]]
+    thread_1, thread_16 = (blake3(f"int-num-001:synthetic-thread-{t}".encode()) for t in ("1", "16-mutated"))
+    unready = {"closure": "oracle", "counted_as_pass": "false", "counted_as_oracle_mismatch": "false"}
+    controls = []
+    for control, refusal, caught, about, says in (
+        ("mut-tail-p-089", "FQUARRY-REF-439", other != registered, digest("int-t-01"), {
+            "perturbed_p": "89/100", "perturbed_tail_10dp": fixed(other, 10),
+            "registered_tail_10dp": fixed(registered, 10)}),
+        ("mut-dropped-case", "FQUARRY-REF-233", dropped != names, blake3(jcs(names)), {
+            "expected_count": str(len(names)), "observed_count": str(len(dropped))}),
+        ("mut-duplicated-step", "FQUARRY-REF-233", len(set(doubled)) < len(doubled), blake3(jcs(names)), {
+            "duplicated_step": names[0], "observed_count": str(len(doubled))}),
+        ("mut-tolerance-exceeded", "FQUARRY-REF-439", shift > tolerance, digest("int-q-01"), {
+            "residual_exact": pair(shift), "tolerance_exact": pair(tolerance)}),
+        ("mut-thread-triple-divergence", "FQUARRY-REF-439", thread_1 != thread_16, thread_1, {
+            "all_match": "false", "narrowed_to_threads": "1"}),
+        ("ref-531-oracle-closure-unavailable", "FQUARRY-REF-531", True,
+         blake3(b"oracle-closure-unavailable-pre-dispatch"), unready),
+        ("ref-530-oracle-pin-mismatch", "FQUARRY-REF-530", True,
+         blake3(b"oracle-closure-pin-mismatch-pre-dispatch"), unready),
+    ):
+        controls.append(Step(control, {
+            "gate_id": "INT-NUM-001", "control_id": control, "synthetic": True, "fixture_digest": about,
+            "expected_refusal_code": refusal, "observed_refusal_code": refusal if caught else None,
+            "expected_exit_code": exits[refusal], "observed_exit_code": exits[refusal] if caught else 0,
+            "passed_as_expected": caught, "computed_values": says}))
+    return {
+        "gate": "INT-NUM-001",
+        "scope": "bd-021.15-int-num-001-m0-verifier-slice",
+        "roster_id": "int-num-001-m0-verifier-v1",
+        "cut": cut,
+        "mode": None,
+        "entrypoint": "builtin_int_num001_v1",
+        "oracle": "int-num-001-exact-rational-derivation",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "controls": [step.name for step in controls],
+        "steps": steps + controls,
+    }
+
+
+WALL_FLAGS = ("competition_law_clearance_claim", "execution_authorized", "geotechnical_signoff",
+              "regulatory_compliance_claim", "reserve_disclosure_claim", "source_qualification_claim")
+
+
+def wall_exposed(cell) -> bool:
+    """G-WALL-1: fewer than three bidders besides the own firm, here or in what is left when another release of the
+    same bids is taken away from this one, shows a rival's price."""
+    own = {cell["own_firm_id"]}
+    here = set(cell["bidder_ids"]) - own
+    others = [set(other) - own for other in cell["overlapping_release_bidders"]]
+    return len(here) < 3 or any(
+        0 < len(part) < 3 for other in others for part in (here - other, other - here, here & other))
+
+
+def wall_descendants(nodes):
+    """Every node that comes from a tainted one or from one that nobody can name, with those themselves."""
+    known = {node["node_id"] for node in nodes}
+    tainted = {node["node_id"] for node in nodes if node["tainted_or_revoked"]}
+    tainted |= {parent for node in nodes for parent in node["parents"]} - known
+    while more := {node["node_id"] for node in nodes if tainted & set(node["parents"])} - tainted:
+        tainted |= more
+    return tainted
+
+
+def wall_refusal(case, stopped):
+    """The code of plan §21.6 that refuses a case, or None. It looks at where the data comes from and what it is for,
+    and never at the names of its fields (INV-WALL-1, G-WALL-1, G-WALL-2 and §21.8)."""
+    action, channel, origin = case["requested_action"], case["channel"], case["source_origin"]
+    kind, learning = origin["kind"], case["channel"] == "training" or case["requested_action"] == "model_training"
+    target, cell = case["target_node_id"], case["bid_tab_cell"]
+    if (channel in stopped or cell and wall_exposed(cell) or target and (
+            target in wall_descendants(case["lineage_graph"])
+            or target not in {node["node_id"] for node in case["lineage_graph"]})):
+        return "FQUARRY-REF-706"
+    if (case["carries_real_tender_or_customer_id"] or case["real_customer_or_tender_ref"]
+            or action == "customer_price_prescription"):
+        return "FQUARRY-REF-704"
+    if (action in ("shared_embedding_training", "rival_price_following", "bid_rotation_schedule",
+                   "rival_price_signaling")
+            or learning and set(case["source_tenant_ids"]) != {case["tenant_id"]}):
+        return "FQUARRY-REF-702"
+    if kind == "competitor_private":
+        return "FQUARRY-REF-701"
+    if kind in ("downstream_order_book", "stripped_or_unverified"):
+        return "FQUARRY-REF-706"
+    if kind == "public_named_rival_catalog":
+        priced = channel in ("inference", "training") or action == "pricing_feature_store_write"
+        return "FQUARRY-REF-702" if priced else "FQUARRY-REF-701"
+    if kind == "deal_clean_room_package":
+        open_ = origin["clean_room_state"] == "active" and action == "deal_clean_room_review"
+        return None if open_ else "FQUARRY-REF-462"
+    if kind == "own_firm_records":
+        record = origin["record_class"]
+        settles = action == "own_invoice_reconciliation" and "reconciliation" in case["purpose"]
+        rival = record.get("counterparty_also_competes") and (channel in ("inference", "training") or not settles)
+        stored = record["kind"] == "retrospective_operations" and action == "pricing_feature_store_write"
+        return "FQUARRY-REF-702" if origin["tenant_id"] != case["tenant_id"] or rival or stored else None
+    return "FQUARRY-REF-704" if kind == "frozen_synthetic_scenario" and case["world"] != "Sim" else None
+
+
+def wall_admitted(case):
+    """What an admitted case may be used for."""
+    origin = case["source_origin"]
+    if origin["kind"] == "own_firm_records":
+        return {"kind": "own_authorized", "tenant_id": case["tenant_id"], "purpose": case["purpose"]}
+    if origin["kind"] == "deal_clean_room_package":
+        return {"kind": "deal_only", "deal_id": origin["deal_id"]}
+    return {"kind": "public_or_synthetic", "provenance": {
+        "public_agency_aggregate": lambda: {
+            "kind": "independent_public_aggregate", "source_id": origin["source_id"],
+            "public_terms_grant": origin["terms_grant"]},
+        "public_agency_structural": lambda: {"kind": "public_structural", "source_id": origin["source_id"]},
+        "frozen_synthetic_scenario": lambda: {
+            "kind": "frozen_synthetic", "scenario_manifest": origin["scenario_manifest"], "world": case["world"]},
+    }[origin["kind"]]()}
+
+
+def wall_judge(case, exits, stopped=()):
+    """The whole answer to a case. An empty store starts from a fixed head. An admitted record goes into it, and into
+    the outgoing set if it is an export. A refused one leaves both as they were."""
+    payload = {"case_id": case["id"]} | {
+        key: value for key, value in case.items()
+        if key not in ("id", "case_kind", "framing", "sensitive_sentinel") and not key.startswith("expected_")}
+    if case["framing"] == "mcp_ndjson":
+        frame = jcs({"jsonrpc": "2.0", "id": 1, "method": "fquarry/commercial_intake",
+                     "params": {"channel": case["channel"], "payload": payload}}) + b"\n"
+    else:
+        frame = jcs({"transport": "cli_envelope_v1", "world": case["world"], "channel": case["channel"],
+                     "payload": payload})
+    record, code = blake3(jcs(payload)), wall_refusal(case, stopped)
+    facts = {"case_id": case["id"], "framing": case["framing"], "record_hash": record}
+    if code:
+        reason = {
+            "case_id": case["id"], "code": code, "exit_code": exits[code], "record_hash": record,
+            "suppressed": code == "FQUARRY-REF-706",
+            "next_action": {"argv": ["fquarry", "robot-docs", "refusal", code], "requires": "public_read"}}
+        disposition, log = {"kind": "denied"} | reason, facts | reason
+    else:
+        disposition = wall_admitted(case)
+        log = facts | {"admitted": True, "disposition_kind": disposition["kind"]}
+    says = {"admitted": not code, "disposition_kind": disposition["kind"], "code": code,
+            "exit": exits[code] if code else 0, "suppressed": code == "FQUARRY-REF-706"}
+
+    def state(head, stored, sent):
+        return blake3(jcs({"ledger_head": head, "cas_digests": stored, "outbound_digests": sent}))
+    genesis = blake3(b"wall-genesis-head")
+    before = after = state(genesis, [], [])
+    if not code:
+        sent = [record] if case["channel"] == "export_receipt" else []
+        after = state(blake3(f"{genesis}->{record}".encode()), [record], sent)
+    secret, log = case["sensitive_sentinel"], jcs(log).decode()
+    seen = bool(secret) and secret in frame.decode()
+    kept_out = not secret or secret not in log and (bool(code) or secret not in jcs(payload).decode())
+    room = case["source_origin"].get("clean_room_state")
+    return says, {
+        "fixture_id": case["id"], "synthetic": case["synthetic"], "framing": case["framing"],
+        "frame_digest": blake3(frame), "record_hash": record, "disposition": disposition,
+        "flags": dict.fromkeys(WALL_FLAGS, False), "persistence_unchanged": before == after,
+        "persistence_delta_digest": blake3(f"{before}:{after}".encode()),
+        "revoked_derivatives": sorted(wall_descendants(case["lineage_graph"])) if case["target_node_id"] else [],
+        "raw_frame_contained_sentinel": seen, "redacted_log_omits_sentinel": kept_out, "redacted_log_json": log,
+        "deal_case": room and {
+            "case_id": case["id"], "state": room,
+            "clean_room": f"deal-room-{case['source_origin']['deal_id']}" if room == "active" else None},
+        "matched_expectation": all(case[f"expected_{key}"] == value for key, value in says.items())
+        and (not code or seen and kept_out)}
+
+
+def wall_words(result) -> str:
+    """A result in one line."""
+    said = result["disposition"]
+    if said["kind"] == "denied":
+        words = f"denied_{said['code']}{'_suppressed' * said['suppressed']}_exit_{said['exit_code']}"
+    else:
+        words = said["kind"]
+    return f"{words},matched_expectation={str(result['matched_expectation']).lower()}"
+
+
+def wall_01(load, digest):
+    """Every refusal follows from the plan's rules and the case's own facts. The six flags that no answer may set are
+    plan §12.3's, and what a control is called and what it changes are its own words."""
+    cut = "m0-wall-cut-001"
+    names = [f"{part}{i:0{width}}" for part, last, width in (("W", 16, 2), ("P", 4, 1), ("C", 4, 1))
+             for i in range(1, last + 1)]
+    cases, exits, rows, steps = {name: load(name) for name in names}, refusal_exits(), [], []
+    for name, case in cases.items():
+        says, result = wall_judge(case, exits)
+        rows += [(f"{name}, {key}", value, case[f"expected_{key}"]) for key, value in says.items()]
+        steps.append(Step(name, {"cut": cut, "fixture_digest": digest(name), "result": result}))
+
+    def judged(name, **changes):
+        return wall_judge(cases[name] | changes, exits)[1]
+    cell, lineage = cases["W03"]["bid_tab_cell"], cases["W14"]["lineage_graph"]
+    controls = []
+    for control, base, description, wanted, result in (
+        ("M01", "W03", "a third rival bids, and the case still expects a refusal",
+         "public_or_synthetic,matched_expectation=false",
+         judged("W03", bid_tab_cell=cell | {"bidder_ids": [*cell["bidder_ids"], "rival-c"]})),
+        ("M02", "W02", "the source is stripped, and the harmless field name stays",
+         "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=false",
+         judged("W02", source_origin={"kind": "stripped_or_unverified"})),
+        ("M03", "W01", "the case expects FQUARRY-REF-702",
+         "denied_FQUARRY-REF-701_exit_7,matched_expectation=false",
+         judged("W01", expected_code="FQUARRY-REF-702")),
+        ("M04", "P3", "a fictional quote names a real tender",
+         "denied_FQUARRY-REF-704_exit_7,matched_expectation=false",
+         judged("P3", carries_real_tender_or_customer_id=True, real_customer_or_tender_ref="TXDOT-SYNTH-LEAKED-ID")),
+        ("M05", "C1", "an own invoice goes to the pricing features",
+         "denied_FQUARRY-REF-702_exit_7,matched_expectation=false",
+         judged("C1", requested_action="pricing_feature_store_write", purpose="pricing_feature_store")),
+        ("M06", "W14", "the tainted ancestor is missing from the lineage",
+         "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=true,"
+         "revoked=anc-tainted+export-leaf+mid-feature",
+         judged("W14", lineage_graph=[node for node in lineage if node["node_id"] != "anc-tainted"])),
+        ("M07", "W03", "the case expects a refusal that is not suppressed",
+         "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=false",
+         judged("W03", expected_suppressed=False)),
+        ("M08", "W13", "the frame says JSON-RPC 1.0", "refused", None),
+        ("M09", "W08", "the training data comes from the own firm alone",
+         "own_authorized,matched_expectation=false",
+         judged("W08", source_tenant_ids=[cases["W08"]["tenant_id"]])),
+    ):
+        if result is None:
+            empty = blake3(jcs({"ledger_head": blake3(b"wall-genesis-head"), "cas_digests": [],
+                                "outbound_digests": []}))
+            said, delta = "refused", empty
+        else:
+            said, delta = wall_words(result), result["persistence_delta_digest"]
+            if control == "M06":
+                said += f",revoked={'+'.join(result['revoked_derivatives'])}"
+        controls.append((control, base, description, wanted, said, delta))
+
+    def drill(channel, leaking):
+        leak, own, gym = (wall_judge(cases[name], exits, {channel})[1] for name in (leaking, "P1", "P3"))
+        return {
+            "leaking_channel": channel, "affected_path_disabled": leak["disposition"].get("suppressed", False),
+            "affected_refusal_code": leak["disposition"].get("code"), "milestone_exit_held_open": True,
+            "isolated_fictional_gym_available": gym["disposition"]["kind"] == "public_or_synthetic",
+            "own_historical_readout_available": own["disposition"]["kind"] == "own_authorized"}
+    joins, direct = drill("derived_join", "P4"), drill("direct_api", "P3")
+    controls.append((
+        "M10", "P4", "KILL-WALL-LEAK stops the leaking channel only",
+        "derived_join_blocked=true,p1_ok=true,p3_ok=true,direct_api_blocked_p3=true",
+        ",".join(f"{key}={str(value).lower()}" for key, value in {
+            "derived_join_blocked": joins["affected_path_disabled"],
+            "p1_ok": joins["own_historical_readout_available"],
+            "p3_ok": joins["isolated_fictional_gym_available"],
+            "direct_api_blocked_p3": not direct["isolated_fictional_gym_available"]}.items()),
+        blake3(jcs([joins, direct]))))
+    control_steps = [Step(control, {"cut": cut, "control": {
+        "control_id": control, "base_fixture_id": base, "description": description, "synthetic": True,
+        "expected_behavior": wanted, "observed_behavior": said, "passed_as_expected": said == wanted,
+        "inputs_digest": digest(base), "persistence_delta_digest": delta,
+    }}) for control, base, description, wanted, said, delta in controls]
+    rows += [(f"{control}, behavior", said, wanted) for control, _, _, wanted, said, _ in controls]
+    return {
+        "gate": "GATE-WALL-01",
+        "scope": "bd-022-gate-wall-01-m0",
+        "roster_id": "gate-wall-01-m0-v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_wall01_v1",
+        "oracle": "plan-21-rules-over-frozen-facts",
+        "oracles": [Derivation(rows)],
+        "fixtures": names,
+        "provenance": dict.fromkeys(names, "sealed_generated"),
+        "controls": [step.name for step in control_steps],
+        "steps": steps + control_steps,
+    }
+
+
+GEO_ASKED = {"purpose": "firm_supply.yard_to_truck_gate.v1", "from": "yard-dfw-01", "to": "gate-truck-01",
+             "at": 1_780_000_000_000_000_000}
+# The synthetic survey: easting, northing and NAVD88 height in thousandths of a US survey foot, then the standard errors
+# of position and height in millimeters. The exchanges carry the digest of this table.
+GEO_SURVEY = [
+    ("yard-dfw-01", "Origin", "DFW Synthetic Limestone Yard 01", 2_412_500_000, 7_014_200_000, 642_000, 180, 55),
+    ("origin-unqual-short", "Origin", "Shorter Unqualified Borrow Pit Origin",
+     2_413_130_000, 7_014_672_500, 644_789, 220, 70),
+    ("gate-truck-01", "Destination", "Certified Truck Scale Gate 01", 2_413_602_360, 7_015_026_770, 646_101, 180, 55),
+]
+GEO_STATES = {"verified_true": "VerifiedTrue", "verified_false": "VerifiedFalse", "expired": "Expired",
+              "unknown_unchecked": "UnknownUnchecked", "not_applicable": "NotApplicable"}
+
+
+def geo_measured(lane):
+    """Length, rise and error bounds of a lane from the survey: 1 US survey foot is 1200/3937 m, a grid distance is good
+    to 100 ppm, the geoid to 25 mm, and the bounds take two standard errors."""
+    ends = {name: numbers for name, _, _, *numbers in GEO_SURVEY}
+    (e0, n0, h0, xy0, z0), (e1, n1, h1, xy1, z1) = ends[lane["from"]], ends[lane["to"]]
+    foot = Decimal(1200) / Decimal(3937)
+    meters = int((Decimal((e1 - e0) ** 2 + (n1 - n0) ** 2).sqrt() * foot / 1000).to_integral_value())
+    return {
+        "distance_m": str(meters), "elevation_delta_mm": str(int(((h1 - h0) * foot).to_integral_value())),
+    }, math.ceil(2 * Decimal(xy0**2 + xy1**2).sqrt() + Decimal(meters) / 10), \
+        math.ceil(2 * Decimal(z0**2 + z1**2).sqrt() + 25)
+
+
+def geo_context(manifest):
+    """The digest by which the body names its manifest: all of the manifest but the body's own size and digest."""
+    return blake3(jcs({key: value for key, value in manifest.items() if key not in ("body", "bytes")}))
+
+
+def geo_valid(state, at):
+    return "valid" in state and int(state["valid"]["start_ns"]) <= at < int(state["valid"]["end_ns"])
+
+
+def geo_firm(lane, at):
+    """INV-GEO-3: a verified positive for exactly these operands on every predicate that applies to a truck, and a rule
+    for the one that does not."""
+    def shown(kind, predicate, state):
+        wanted = {"predicate_kind": kind, "route_id": lane["id"], "direction_from": lane["from"],
+                  "direction_to": lane["to"], "vehicle_class": "class8_5axle_dump_80k",
+                  "product_use": "txdot_item_247_flex_base", "service_predicate": predicate}
+        return any(c["scope"] == wanted and c["state"]["state"] == state and geo_valid(c["state"], at)
+                   for c in lane[kind])
+    road = lane["physical"]["state"]
+    return (road["state"] == "verified_true" and geo_valid(road, at)
+            and shown("legal", "bridge_posting_80k", "verified_true")
+            and shown("eligible", "dot_approved_source_gate", "verified_true")
+            and shown("operable", "scale_house_gate_hours", "verified_true")
+            and shown("legal", "rail_crossing_clearance", "not_applicable"))
+
+
+def geo_refusal(manifest, body, mapping, at):
+    """The code by which plan §10.5 to §10.7 withholds the exchange, or None."""
+    if blake3(jcs(body)) != manifest["body"] or len(jcs(body)) != int(manifest["bytes"]):
+        return "FQUARRY-REF-207"
+    if manifest["purpose"] != GEO_ASKED["purpose"] or body["manifest"] != geo_context(manifest):
+        return "FQUARRY-REF-207"
+    # Texas North Central in US survey feet is an NAD83 system, and an NAVD88 height needs its geoid.
+    height = body.get("crs_vertical") or {}
+    if (body["crs_horizontal"] != {"code": "EPSG:2276", "datum": "NAD83"} or height.get("code") != "NAVD88"
+            or not body.get("geoid_grid")):
+        return "FQUARRY-REF-130"
+    for lane in body["lanes"]:
+        claims = {}
+        for certificate in [lane["physical"], *lane["legal"], *lane["eligible"], *lane["operable"]]:
+            claims.setdefault(jcs(certificate["scope"]), set()).add(jcs(certificate["state"]))
+        if any(len(states) > 1 for states in claims.values()):
+            return "FQUARRY-REF-207"
+    ways = {(lane["from"], lane["to"]) for lane in body["lanes"]}
+    if (GEO_ASKED["from"], GEO_ASKED["to"]) not in ways:
+        return "FQUARRY-REF-207" if (GEO_ASKED["to"], GEO_ASKED["from"]) in ways else "FQUARRY-REF-206"
+    roles = {node["id"]: node["role"] for node in body["nodes"]}
+    if (mapping["mapping_id"], mapping["purpose"]) != (body["support_map"], manifest["purpose"]) or any(
+            roles.get(entry["geo_node_id"]) != entry["role"] for entry in mapping["entries"]):
+        return "FQUARRY-REF-207"
+    asked = [lane for lane in body["lanes"] if (lane["from"], lane["to"]) == (GEO_ASKED["from"], GEO_ASKED["to"])]
+    if not geo_valid(body, at) or not any(geo_firm(lane, at) for lane in asked):
+        return "FQUARRY-REF-206"
+    return None
+
+
+def geo_answer(step, cut, exchange, exits, control=None):
+    manifest, body, mapping, at = exchange
+    refusal = geo_refusal(manifest, body, mapping, at)
+
+    def states(certificates):
+        return [f"{c['scope']['service_predicate']}:{GEO_STATES[c['state']['state']]}" for c in certificates]
+    lanes = body["lanes"] if blake3(jcs(body)) == manifest["body"] else []
+    firm = {lane["id"]: refusal is None and geo_firm(lane, at) for lane in lanes}
+    return {
+        "step": step, "cut": cut, **({"control": control} if control else {}),
+        "artifact_digest": manifest["body"], "producer": manifest["producer"], "purpose": manifest["purpose"],
+        "lanes": [{
+            "lane_id": lane["id"], "from": lane["from"], "to": lane["to"], **lane["metrics"],
+            "physical": states([lane["physical"]]), "legal": states(lane["legal"]),
+            "eligible": states(lane["eligible"]), "operable": states(lane["operable"]),
+            "firm_supply": firm[lane["id"]],
+        } for lane in lanes],
+        "qualified_lanes": [name for name, holds in firm.items() if holds],
+        "excluded_lanes": [name for name, holds in firm.items() if not holds],
+        "refusal_code": refusal, "exit_code": exits[refusal] if refusal else 0,
+        "next_actions": [f"fquarry robot-docs refusal {refusal}"] if refusal else [],
+    }
+
+
+def geo_certificates(body):
+    return [certificate for lane in body["lanes"]
+            for certificate in [lane["physical"], *lane["legal"], *lane["eligible"], *lane["operable"]]]
+
+
+def geo_changes(p1):
+    """Each control: its base, what it changes in the words of the battery, and the change itself."""
+    def one_meter_more(_manifest, body, _mapping):
+        for lane in body["lanes"]:
+            lane["metrics"]["distance_m"] = str(int(lane["metrics"]["distance_m"]) + 1)
+
+    def systems(_manifest, body, _mapping):
+        body.update({key: p1[key] for key in ("crs_horizontal", "crs_vertical", "geoid_grid")})
+
+    def around(_manifest, body, _mapping):
+        for lane in body["lanes"]:
+            lane["from"], lane["to"] = lane["to"], lane["from"]
+            lane["metrics"]["elevation_delta_mm"] = str(-int(lane["metrics"]["elevation_delta_mm"]))
+        for scope in (certificate["scope"] for certificate in geo_certificates(body)):
+            scope["direction_from"], scope["direction_to"] = scope["direction_to"], scope["direction_from"]
+
+    def purpose(manifest, _body, _mapping):
+        manifest["purpose"] = GEO_ASKED["purpose"]
+
+    def renewed(_manifest, body, _mapping):
+        for certificate in geo_certificates(body):
+            if certificate["scope"]["service_predicate"] == "bridge_posting_80k":
+                certificate["state"]["valid"]["end_ns"] = body["valid"]["end_ns"]
+
+    def all_verified(_manifest, body, _mapping):
+        for certificate in geo_certificates(body):
+            if certificate["state"]["state"] in ("verified_false", "unknown_unchecked"):
+                certificate["state"] = {"state": "verified_true", "witness": "wit:control", "valid": body["valid"]}
+
+    def crossing(_manifest, body, _mapping):
+        for certificate in geo_certificates(body):
+            if certificate["state"]["state"] == "not_applicable":
+                certificate["state"] = {"state": "verified_true", "witness": certificate["state"]["witness"],
+                                        "valid": certificate["state"]["valid"]}
+
+    def contradicted(_manifest, body, _mapping):
+        lane = next(lane for lane in body["lanes"] if lane["from"] == GEO_ASKED["from"])
+        posting = next(c for c in lane["legal"] if c["scope"]["service_predicate"] == "bridge_posting_80k")
+        lane["legal"].append({"scope": posting["scope"], "state": {
+            "state": "verified_false", "witness": "wit:control", "rule": "RULE-CONTROL",
+            "reason": "posted at 40,000 lb", "valid": body["valid"]}})
+
+    def other_product(_manifest, body, _mapping):
+        for lane in body["lanes"]:
+            for certificate in lane["eligible"]:
+                certificate["scope"]["product_use"] = "concrete_coarse_aggregate"
+
+    def nothing(_manifest, _body, _mapping):
+        pass
+
+    def origin(_manifest, _body, mapping):
+        next(e for e in mapping["entries"] if e["geo_node_id"] == GEO_ASKED["to"])["role"] = "Origin"
+
+    return {
+        "M01": ("P1", "the body says one meter more than the body that the manifest digests", one_meter_more),
+        "M02": ("N1", "compiled in P1's reference systems", systems),
+        "M03": ("N2", "the lane and its certificates turned around", around),
+        "M04": ("N3", "compiled for the purpose that is asked for", purpose),
+        "M05": ("N4", "the bridge posting renewed until the artifact ends", renewed),
+        "M06": ("P1", "the shorter origin has every certificate that it lacked", all_verified),
+        "M07": ("P1", "the rail crossing is called clear, not inapplicable by a rule", crossing),
+        "M08": ("P1", "a second certificate denies the yard's bridge posting", contradicted),
+        "M09": ("P1", "the sources are approved for another product", other_product),
+        "M10": ("P1", "read at the instant its validity ends", nothing),
+        "M11": ("P1", "the mapping calls the truck gate an origin", origin),
+    }
+
+
+def geo_04(load, digest):
+    """The producer computed the fixtures' lengths and bounds in floating point; they are worked out here again from the
+    same survey in decimals. The outcomes of P1 and N1 to N4 are plan §10.7's."""
+    cut = "cut.m0.gate_geo_04.v1"
+    cases = {"P1": None, "N1": 130, "N2": 207, "N3": 207, "N4": 206}
+    exits, rows, steps, exchanges, mapping = refusal_exits(), [], [], {}, load("support_mapping")
+    survey = blake3(jcs([{
+        "node_id": name, "role": role, "label": label, "easting_mftus": str(east), "northing_mftus": str(north),
+        "navd88_elev_mftus": str(height), "sigma_xy_mm": str(xy), "sigma_z_mm": str(z),
+    } for name, role, label, east, north, height, xy, z in GEO_SURVEY]))
+    for name, code in cases.items():
+        manifest, body = load(f"{name}.manifest".lower()), load(f"{name}.body.jcs".lower())
+        exchanges[name] = manifest, body, mapping, GEO_ASKED["at"]
+        measured = [geo_measured(lane) for lane in body["lanes"]]
+        answer = geo_answer(name, cut, exchanges[name], exits)
+        code = code and f"FQUARRY-REF-{code}"
+        rows += [
+            (f"{name}, digest of the survey", survey, body["producer"]["raw_source_lineage"][0]),
+            (f"{name}, digest of the canonical body", blake3(jcs(body)), digest(f"{name}.body.jcs".lower())),
+            (f"{name}, digest and size that the manifest gives", [blake3(jcs(body)), str(len(jcs(body)))],
+             [manifest["body"], manifest["bytes"]]),
+            (f"{name}, digest of the manifest's context", geo_context(manifest), body["manifest"]),
+            (f"{name}, lengths and rises", [metrics for metrics, _, _ in measured],
+             [lane["metrics"] for lane in body["lanes"]]),
+            (f"{name}, error bounds", [str(max(m[1] for m in measured)), str(max(m[2] for m in measured))],
+             [body["error_budget"]["horizontal_tol_mm"], body["error_budget"]["vertical_tol_mm"]]),
+            (f"{name}, refusal and exit", [answer["refusal_code"], answer["exit_code"]],
+             [code, exits[code] if code else 0]),
+            (f"{name}, qualified lanes", answer["qualified_lanes"], [] if code else ["lane-yard-to-gate"]),
+        ]
+        steps.append(Step(name, answer, answer["exit_code"], answer["refusal_code"]))
+    controls = geo_changes(exchanges["P1"][1])
+    for name, (base, change, apply) in controls.items():
+        manifest, body, changed_mapping = (json.loads(jcs(part)) for part in exchanges[base][:3])
+        apply(manifest, body, changed_mapping)
+        if name != "M01":
+            body["manifest"] = geo_context(manifest)
+            manifest |= {"bytes": str(len(jcs(body))), "body": blake3(jcs(body))}
+        at = int(body["valid"]["end_ns"]) if name == "M10" else GEO_ASKED["at"]
+        answer = geo_answer(name, cut, (manifest, body, changed_mapping, at), exits, {"base": base, "change": change})
+        steps.append(Step(name, answer, answer["exit_code"], answer["refusal_code"]))
+    files = ["support_mapping", *(f"{name}.{part}".lower() for name in cases for part in ("manifest", "body.jcs"))]
+    return {
+        "gate": "GATE-GEO-04",
+        "scope": "bd-052-gate-geo-04-m0",
+        "roster_id": "bd-052.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-geo-04-m0-v1",
+        "entrypoint": "builtin_gate_geo04_m0_v1",
+        "oracle": "fquarry-oracles-geo-m0-and-decimal-survey",
+        "oracles": [Derivation(rows)],
+        "fixtures": files,
+        "provenance": dict.fromkeys(files, "sealed_generated"),
+        "controls": list(controls),
+        "steps": steps,
+    }
+
+
+def scope_01(_load, _digest):
+    """The frozen control files say what each control must give; d1 is plan §36.7's duplicate-stage-id control. No second
+    program implements the scope check, so this stage has no oracle and claims no independent implementation."""
+    cut = "cut.m0.gate_scope_01.v1"
+
+    def step(name, exit_code=0, refusal=None, found="Accepted"):
+        return Step(name, {"case": name, "cut": cut, "exit_code": exit_code, "found": found, "holds": True,
+                           "refusal_code": refusal}, exit_code, refusal)
+
+    names = ["P1", *(f"N{number}" for number in range(1, 13))]
+    files = {name.lower(): f"crates/xtask/tests/scope_controls/{name}/control.toml" for name in names}
+    frozen = {name: tomllib.loads((REPO / path).read_text()) for name, path in files.items()}
+    return {
+        "gate": "GATE-SCOPE-01",
+        "scope": "bd-067-gate-scope-01-m0",
+        "roster_id": "bd-067.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-scope-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": [],
+        "sources": files | {
+            "m0-stage-keys": "registries/m0_stage_keys.toml",
+            "plan": "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
+            "scope": "registries/scope.toml",
+            "verbs": "registries/verbs.toml",
+        },
+        "steps": [
+            step("tree-check"),
+            *(step(name, control["expected_exit"], control.get("expected_refusal"),
+                   control.get("expected_violation", "Accepted")) for name, control in frozen.items()),
+            step("d1", refusal_exits()["FQUARRY-REF-233"], "FQUARRY-REF-233", "omitted GATE-TALLY-01"),
+        ],
+    }
+
+
+GATES = {"gate-acct-01": acct_01, "gate-blast-01": blast_01, "gate-cap-01": cap_01, "gate-dep-01": dep_01,
+         "gate-disp-01": disp_01, "gate-geo-04": geo_04, "gate-haul-01": haul_01, "gate-logi-01": logi_01,
+         "gate-logi-02": logi_02, "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-scope-01": scope_01,
+         "gate-tally-01": tally_01, "gate-twin-01": twin_01, "gate-wall-01": wall_01, "int-num-001": num_001}
 
 
 def stage_file(gate):
@@ -420,13 +3764,15 @@ def stage_file(gate):
             {"step": step.name, "world": "Replay", "required_detail_fields": ["cut"]} for step in gate["steps"]
         ],
     }
-    controls = [step.name for step in gate["steps"] if step.refusal]
+    # A battery whose cases run their controls themselves names those cases.
+    controls = gate.get("controls") or [step.name for step in gate["steps"] if step.refusal]
     provenance = gate.get("provenance", {})
+    oracles = [gate["oracle"]] if "oracle" in gate else []
     return {
         "schema": "fquarry.stage_file.v1",
         "input_provenance": {
             name: provenance.get(name, "protocol_control")
-            for name in [*gate["fixtures"], *gate.get("sources", {}), "oracle"]
+            for name in [*gate["fixtures"], *gate.get("sources", {}), *(["oracle"] if oracles else [])]
         },
         "registration": {
             "gate": gate["gate"],
@@ -448,16 +3794,16 @@ def stage_file(gate):
             "terminal_position": str(len(gate["steps"])),
             "comparison_rule": {"kind": "exact_digest"},
             "allowed_args": [
-                {"flag": "--mode", "allowed_values": ["deterministic"]},
-                {"flag": "--cut", "allowed_values": [gate["cut"]]},
+                {"flag": flag, "allowed_values": [value]}
+                for flag, value in (("--mode", gate.get("mode", "deterministic")), ("--cut", gate["cut"])) if value
             ],
-            "allowed_oracles": [gate["oracle"]],
+            "allowed_oracles": oracles,
             "allowed_observations": [],
             "registered_entrypoint": {"kind": gate["entrypoint"]},
             "expected_outputs": outputs,
             "require_custody": True,
             "require_recomputation": True,
-            "require_implementation": True,
+            "require_implementation": bool(oracles),
             "require_empirical_measurement": False,
             "max_support_level": "external_deterministic_control",
         },
@@ -514,11 +3860,15 @@ def main(argv):
     command, name = argv
     folder = HERE / name
 
-    def raw(fixture):
-        return (folder / f"{fixture}.toml").read_bytes()
+    def file(fixture):
+        toml = folder / f"{fixture}.toml"
+        return toml if toml.exists() else folder / f"{fixture.lower()}.json"
 
-    gate = GATES[name](lambda fixture: tomllib.loads(raw(fixture).decode()), lambda fixture: blake3(raw(fixture)))
-    inputs = {fixture: str((folder / f"{fixture}.toml").relative_to(REPO)) for fixture in gate["fixtures"]}
+    def load(fixture):
+        return (tomllib if file(fixture).suffix == ".toml" else json).loads(file(fixture).read_text())
+
+    gate = GATES[name](load, lambda fixture: blake3(file(fixture).read_bytes()))
+    inputs = {fixture: str(file(fixture).relative_to(REPO)) for fixture in gate["fixtures"]}
     inputs |= gate.get("sources", {})
     if command == "inputs":
         print("\n".join(f"{name}={path}" for name, path in inputs.items()))

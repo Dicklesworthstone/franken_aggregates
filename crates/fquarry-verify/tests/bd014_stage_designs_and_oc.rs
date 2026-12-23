@@ -15,6 +15,7 @@ use fquarry_verify::gates::stage_design::{
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_wire::WireDigest;
 use proptest::prelude::*;
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn repo_root() -> PathBuf {
@@ -52,8 +53,17 @@ fn real_plan_stage_rows_and_python_blake3_parity() {
     assert!(power.len() >= 6);
 
     let summary = lint_plan_stages(&rows, &designs, &power, &root, "M0", None);
-    assert!(summary.passed, "real M0 stage lint failed: {:?}", summary.issues);
+    assert!(
+        summary.passed,
+        "real M0 stage lint failed: {:?}",
+        summary.issues
+    );
     assert_eq!(summary.exit_code, 0);
+
+    // Every FACT of the real plan has an anchor, by this lint as by tools/oc/plan_lint.py.
+    let mor_case = fs::read_to_string(root.join("MOR_CASE.md")).expect("read MOR_CASE.md");
+    let unanchored = lint_fact_anchors(&plan, &parse_mor_case_ids(&mor_case));
+    assert!(unanchored.is_empty(), "{unanchored:?}");
 
     // Byte-for-byte BLAKE3 parity check between Rust `blake3_wire_digest` and Python `tools/oc/plan_lint.py`!
     let oc_bytes = fs::read(root.join("tools/oc/oc_suite.py")).unwrap();
@@ -158,7 +168,10 @@ fn power_register_loader_rejects_any_missing_required_field() {
             }
         }
         let err = parse_power_register_toml(&lines.join("\n")).unwrap_err();
-        assert!(err.contains(drop_field), "expected error naming `{drop_field}`, got `{err}`");
+        assert!(
+            err.contains(drop_field),
+            "expected error naming `{drop_field}`, got `{err}`"
+        );
     }
 }
 
@@ -180,17 +193,29 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
 
     // Negative control: FACT without anchor fails!
     let no_anchor = "FACT. Crushed stone is heavy and has no anchor at all.\n";
-    assert_eq!(lint_fact_anchors(no_anchor, &mor_ids)[0].category, "unanchored_fact");
+    assert_eq!(
+        lint_fact_anchors(no_anchor, &mor_ids)[0].category,
+        "unanchored_fact"
+    );
 
     // Negative control: FACT with nonexistent E### in MOR_CASE.md fails!
     let bad_e = "FACT. Claim cites missing row (E000).\n";
-    assert_eq!(lint_fact_anchors(bad_e, &mor_ids)[0].category, "invalid_mor_case_anchor");
+    assert_eq!(
+        lint_fact_anchors(bad_e, &mor_ids)[0].category,
+        "invalid_mor_case_anchor"
+    );
 
     // Negative control: URL without access date (or impossible month 99) fails; named English date passes!
     let undated_url = "FACT. See https://example.gov/data without any access date.\n";
-    assert_eq!(lint_fact_anchors(undated_url, &mor_ids)[0].category, "undated_url_anchor");
+    assert_eq!(
+        lint_fact_anchors(undated_url, &mor_ids)[0].category,
+        "undated_url_anchor"
+    );
     let bogus_iso = "FACT. See https://example.gov/data accessed 2026-99-99.\n";
-    assert_eq!(lint_fact_anchors(bogus_iso, &mor_ids)[0].category, "undated_url_anchor");
+    assert_eq!(
+        lint_fact_anchors(bogus_iso, &mor_ids)[0].category,
+        "undated_url_anchor"
+    );
     let named_date = "FACT. See https://example.gov/data accessed November 28, 2026.\n";
     assert!(lint_fact_anchors(named_date, &mor_ids).is_empty());
 
@@ -200,6 +225,15 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
     fs::create_dir_all(tmp.path().join("tools/oc")).unwrap();
     fs::write(tmp.path().join(script_rel), b"print(1)\n").unwrap();
     let good_script_dig = blake3_wire_digest(b"print(1)\n");
+    let core_roster = json!({"steps": [{"step": "units"}, {"step": "neg-units"}]});
+    fs::write(tmp.path().join("core.json"), core_roster.to_string()).unwrap();
+    let wall_registration = json!({
+        "gate": "GATE-WALL-01",
+        "expected_roster": {"steps": [{"step": "w01"}, {"step": "neg-w01"}]},
+        "operating_characteristic": {"Deterministic": {"mutated_controls": "digest-of-the-controls"}},
+    });
+    let wall_stage = json!({"registration": wall_registration});
+    fs::write(tmp.path().join("wall.json"), wall_stage.to_string()).unwrap();
 
     let fixture_plan = "\
 ### 45.3 Stage register\n\
@@ -221,8 +255,8 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
             bead: "BD-004".into(),
             fallback: "date moves".into(),
             design: StageDesignKind::Deterministic {
-                expected_roster: "roster:core".into(),
-                mutated_controls: "controls:core".into(),
+                expected_roster: "core.json".into(),
+                mutated_controls: "neg-units".into(),
             },
         },
         StageDesignEntry {
@@ -256,6 +290,8 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
             fallback: "date moves".into(),
             design: StageDesignKind::ProducerRegistered {
                 producer: "BD-022".into(),
+                expected_roster: "wall.json".into(),
+                mutated_controls: "digest-of-the-controls".into(),
             },
         },
         StageDesignEntry {
@@ -285,21 +321,81 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
         script_digest: good_script_dig,
     }];
 
-    // With BD-022 present in trust root -> PASS!
-    let mut tr_with = BTreeSet::new();
-    tr_with.insert(rows[2].stage_key.clone());
+    // The trust root holds BD-022's registration plus the fields of its measured runner -> PASS!
+    let mut registered = wall_registration.clone();
+    registered["runner_digest"] = json!("measured");
+    let tr_with = [registered.clone()];
     assert!(lint_plan_stages(&rows, &designs, &power, tmp.path(), "M0", Some(&tr_with)).passed);
 
-    // Producer registration removed from trust root -> FAIL naming GATE-WALL-01's stage key!
-    let tr_empty = BTreeSet::new();
-    let res_prod = lint_plan_stages(&rows, &designs, &power, tmp.path(), "M0", Some(&tr_empty));
-    assert!(!res_prod.passed);
-    assert_eq!(res_prod.exit_code, 8);
-    assert_eq!(res_prod.issues[0].category, "missing_producer_registration");
-    assert_eq!(res_prod.issues[0].target, rows[2].stage_key.as_str());
+    // No registration in the trust root, or one with another roster -> FAIL naming GATE-WALL-01's stage key!
+    registered["expected_roster"]["steps"] = json!([{"step": "w01"}]);
+    let without: [&[Value]; 2] = [&[], &[registered]];
+    for trust_root in without {
+        let res_prod =
+            lint_plan_stages(&rows, &designs, &power, tmp.path(), "M0", Some(trust_root));
+        assert!(!res_prod.passed);
+        assert_eq!(res_prod.exit_code, 8);
+        assert_eq!(res_prod.issues.len(), 1);
+        assert_eq!(res_prod.issues[0].category, "missing_producer_registration");
+        assert_eq!(res_prod.issues[0].target, rows[2].stage_key.as_str());
+    }
+
+    // A roster that is absent, belongs to another gate or repeats itself, and controls it does not list -> FAIL!
+    for (row, roster, controls, why) in [
+        (0, "roster:core", "neg-units", "cannot read roster"),
+        (0, "", "neg-units", "cannot read roster"),
+        (0, "core.json, core.json", "neg-units", "adds no step"),
+        (
+            0,
+            "core.json",
+            "neg-units, neg-mass",
+            "`neg-mass` is no step",
+        ),
+        (0, "core.json", "", "is no step"),
+        (0, "wall.json", "digest-of-the-controls", "registers"),
+        (2, "wall.json", "neg-w01", "not the digest"),
+    ] {
+        let mut bad_roster = designs.clone();
+        match &mut bad_roster[row].design {
+            StageDesignKind::Deterministic {
+                expected_roster,
+                mutated_controls,
+            }
+            | StageDesignKind::ProducerRegistered {
+                expected_roster,
+                mutated_controls,
+                ..
+            } => {
+                *expected_roster = roster.into();
+                *mutated_controls = controls.into();
+            }
+            other => panic!("no roster in {other:?}"),
+        }
+        let result = lint_plan_stages(&rows, &bad_roster, &power, tmp.path(), "M0", None);
+        assert_eq!(
+            result.issues.len(),
+            1,
+            "{roster} / {controls}: {:?}",
+            result.issues
+        );
+        assert_eq!(result.issues[0].category, "invalid_roster");
+        assert_eq!(result.issues[0].target, rows[row].stage_key.as_str());
+        assert!(
+            result.issues[0].detail.contains(why),
+            "{}",
+            result.issues[0].detail
+        );
+    }
 
     // Removed stage design -> FAIL naming uncovered key!
-    let res_uncov = lint_plan_stages(&rows, &designs[1..], &power, tmp.path(), "M0", Some(&tr_with));
+    let res_uncov = lint_plan_stages(
+        &rows,
+        &designs[1..],
+        &power,
+        tmp.path(),
+        "M0",
+        Some(&tr_with),
+    );
     assert!(!res_uncov.passed);
     assert_eq!(res_uncov.issues[0].category, "uncovered_stage_key");
     assert_eq!(res_uncov.issues[0].target, rows[0].stage_key.as_str());
@@ -310,7 +406,14 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
         producer: String::new(),
         design_milestone: "M1".into(),
     };
-    let res_lp = lint_plan_stages(&rows, &bad_later_prod, &power, tmp.path(), "M0", Some(&tr_with));
+    let res_lp = lint_plan_stages(
+        &rows,
+        &bad_later_prod,
+        &power,
+        tmp.path(),
+        "M0",
+        Some(&tr_with),
+    );
     assert!(!res_lp.passed);
     assert_eq!(res_lp.issues[0].category, "missing_later_producer");
 
@@ -320,7 +423,14 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
         producer: "BD-033".into(),
         design_milestone: String::new(),
     };
-    let res_lm = lint_plan_stages(&rows, &bad_later_ms, &power, tmp.path(), "M0", Some(&tr_with));
+    let res_lm = lint_plan_stages(
+        &rows,
+        &bad_later_ms,
+        &power,
+        tmp.path(),
+        "M0",
+        Some(&tr_with),
+    );
     assert!(!res_lm.passed);
     assert_eq!(res_lm.issues[0].category, "missing_design_milestone");
 
@@ -373,8 +483,8 @@ proptest! {
                 bead,
                 fallback: "date moves".into(),
                 design: StageDesignKind::Deterministic {
-                    expected_roster: "r".into(),
-                    mutated_controls: "c".into(),
+                    expected_roster: "tests/fixtures/bd014_roster.json".into(),
+                    mutated_controls: "neg-undated-url".into(),
                 },
             });
         }
@@ -407,13 +517,14 @@ proptest! {
             });
         }
 
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let total = rows.len();
         let mut dropped_key = None;
         if let Some(d) = drop_idx {
             let idx = d % total;
             dropped_key = Some(designs.remove(idx).stage_key);
         }
-        let summary = lint_plan_stages(&rows, &designs, &[], Path::new("."), "M0", None);
+        let summary = lint_plan_stages(&rows, &designs, &[], crate_dir, "M0", None);
         if let Some(dk) = dropped_key {
             prop_assert!(!summary.passed);
             prop_assert!(summary.issues.iter().any(|is| is.target == dk.as_str()));

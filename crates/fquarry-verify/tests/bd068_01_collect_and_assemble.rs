@@ -318,6 +318,20 @@ fn collection_all_negative_controls_and_reproduction_clears_hold() {
     assert_eq!(err_reuse.exit_code, 8);
     assert!(err_reuse.reason.contains("duplicate receipt_id"));
 
+    // The same receipt in both slots -> the stage whose slot it took is named as omitted (BD-067, D1)
+    let err_two_slots =
+        collect_milestone(&trust, &roster, &cut, &[r1.clone(), r1.clone()], &boot).unwrap_err();
+    assert_eq!(err_two_slots.exit_code, 8);
+    assert!(
+        err_two_slots
+            .reason
+            .contains("omitted required exit stage GATE-CLAIM-01")
+    );
+    assert_eq!(
+        err_two_slots.stages_to_reproduce,
+        [&s1, &s2].map(|slot| slot.registered_stage.as_str().to_owned())
+    );
+
     // 8. Collector's own output stage injected in input roster -> exit 8
     let own_rcpt = make_signed_receipt(&own, "rcpt-own", None, &cut, &sk);
     let err_own = collect_milestone(&trust, &roster, &cut, &[r1, r2, own_rcpt], &boot).unwrap_err();

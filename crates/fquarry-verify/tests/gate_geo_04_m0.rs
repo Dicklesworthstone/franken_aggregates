@@ -1,44 +1,172 @@
-//! `BD-052` (`GATE-GEO-04` M0) verifier rerun, Defect #9 planted negatives, and single-type-owner checks.
+//! GATE-GEO-04 at M0 (BD-052): what the reader says about the compiled exchanges, and what the rerun refuses.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fquarry_verify::gates::bundle::{FixtureProvenance, PinnedInput};
+use fquarry_verify::gates::bundle::PinnedInput;
+use fquarry_verify::gates::verdict::VerifyFailure;
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_verify::known_answers::geo_m0::{
-    GATE_GEO_04_M0_CUT, GATE_GEO_04_ROSTER_INPUT_NAME, gate_geo_04_m0_roster_digest,
-    hash_exchange_dir, read_case_from_exchange_dir, rerun_gate_geo_04_m0_v1,
+    GATE_GEO_04_M0_CUT, GeoAnswer, answer_from_folder, gate_geo_04_m0_pinned_inputs,
+    gate_geo_04_m0_steps, rerun_gate_geo_04_m0_v1,
 };
-use fquarry_wire::exchange::geo::FQUARRY_REF_207;
 use tempfile::tempdir;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates/")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    crates.and_then(Path::parent).expect("repo root").to_owned()
 }
 
-fn count_definitions(root: &Path, needle: &str) -> Vec<PathBuf> {
+fn fixtures() -> PathBuf {
+    repo_root().join("crates/fquarry-verify/fixtures/known_answers/gate-geo-04")
+}
+
+fn answer(step: &str) -> GeoAnswer {
+    answer_from_folder(&fixtures(), step, GATE_GEO_04_M0_CUT)
+        .expect("readable fixtures")
+        .expect("a registered step")
+}
+
+fn argv() -> Vec<String> {
+    ["--mode", "gate-geo-04-m0-v1", "--cut", GATE_GEO_04_M0_CUT]
+        .map(String::from)
+        .to_vec()
+}
+
+const YARD_LANE: &str = "lane-yard-to-gate";
+const SHORT_LANE: &str = "lane-unqual-short-to-gate";
+
+/// The outcomes of plan §10.7, and for each control the outcome that its change calls for.
+#[test]
+fn each_exchange_is_admitted_or_refused_as_the_plan_says() {
+    // Step, exit, refusal code, qualified lanes.
+    let expected: [(&str, u8, Option<&str>, &[&str]); 16] = [
+        ("P1", 0, None, &[YARD_LANE]),
+        ("N1", 3, Some("FQUARRY-REF-130"), &[]),
+        ("N2", 8, Some("FQUARRY-REF-207"), &[]),
+        ("N3", 8, Some("FQUARRY-REF-207"), &[]),
+        ("N4", 4, Some("FQUARRY-REF-206"), &[]),
+        ("M01", 8, Some("FQUARRY-REF-207"), &[]),
+        ("M02", 0, None, &[YARD_LANE]),
+        ("M03", 0, None, &["lane-gate-to-yard-reversed"]),
+        ("M04", 0, None, &[YARD_LANE]),
+        ("M05", 0, None, &[YARD_LANE]),
+        ("M06", 0, None, &[YARD_LANE, SHORT_LANE]),
+        ("M07", 4, Some("FQUARRY-REF-206"), &[]),
+        ("M08", 8, Some("FQUARRY-REF-207"), &[]),
+        ("M09", 4, Some("FQUARRY-REF-206"), &[]),
+        ("M10", 4, Some("FQUARRY-REF-206"), &[]),
+        ("M11", 8, Some("FQUARRY-REF-207"), &[]),
+    ];
+    let steps: Vec<&str> = expected.iter().map(|(step, ..)| *step).collect();
+    assert_eq!(gate_geo_04_m0_steps(), steps);
+    for (step, exit, code, qualified) in expected {
+        let says = answer(step);
+        assert_eq!(says.exit_code, exit, "{step}");
+        assert_eq!(says.refusal_code.as_deref(), code, "{step}");
+        assert_eq!(says.qualified_lanes, qualified, "{step}");
+        let remedy = code.map(|code| format!("fquarry robot-docs refusal {code}"));
+        assert_eq!(says.next_actions, Vec::from_iter(remedy), "{step}");
+        for lane in &says.lanes {
+            let admitted = qualified.contains(&lane.lane_id.as_str());
+            assert_eq!(lane.firm_supply, admitted, "{step} {}", lane.lane_id);
+            let excluded = says.excluded_lanes.contains(&lane.lane_id);
+            assert_eq!(excluded, !admitted, "{step} {}", lane.lane_id);
+        }
+    }
+}
+
+#[test]
+fn the_shorter_origin_is_left_out_and_every_certificate_state_is_shown() {
+    let says = answer("P1");
+    assert_eq!(says.excluded_lanes, [SHORT_LANE]);
+    let [yard, short] = &says.lanes[..] else {
+        panic!("P1 has two lanes: {says:?}");
+    };
+    assert!(short.distance_m.value() < yard.distance_m.value());
+    assert_eq!(yard.physical, ["paved_haul_road_12ft:VerifiedTrue"]);
+    let rail = "rail_crossing_clearance:NotApplicable";
+    assert_eq!(yard.legal, ["bridge_posting_80k:VerifiedTrue", rail]);
+    assert_eq!(yard.eligible, ["dot_approved_source_gate:VerifiedTrue"]);
+    assert_eq!(yard.operable, ["scale_house_gate_hours:VerifiedTrue"]);
+    assert_eq!(short.physical, ["unpaved_shortcut:VerifiedTrue"]);
+    assert_eq!(short.legal, ["bridge_posting_80k:VerifiedFalse", rail]);
+    assert_eq!(
+        short.eligible,
+        ["dot_approved_source_gate:UnknownUnchecked"]
+    );
+    assert_eq!(short.operable, ["scale_house_gate_hours:UnknownUnchecked"]);
+    // A refused exchange still shows what it claims, and none of it is admitted.
+    for step in ["N1", "N2", "N3", "N4"] {
+        assert_eq!(answer(step).lanes.len(), 1, "{step}");
+    }
+}
+
+#[test]
+fn a_changed_file_is_refused_and_a_missing_file_is_an_error() {
+    let folder = tempdir().expect("temporary folder");
+    for file in fs::read_dir(fixtures()).expect("fixtures") {
+        let file = file.expect("fixture");
+        fs::copy(file.path(), folder.path().join(file.file_name())).expect("copy");
+    }
+    let body = folder.path().join("p1.body.jcs.json");
+    let mut bytes = fs::read(&body).expect("body");
+    let last = bytes.len() - 2;
+    bytes[last] ^= 0x01;
+    fs::write(&body, bytes).expect("changed body");
+    let says = answer_from_folder(folder.path(), "P1", GATE_GEO_04_M0_CUT)
+        .expect("readable")
+        .expect("a step");
+    assert_eq!(says.exit_code, 8);
+    assert_eq!(says.refusal_code.as_deref(), Some("FQUARRY-REF-207"));
+    assert!(says.lanes.is_empty() && says.qualified_lanes.is_empty());
+
+    fs::rename(&body, folder.path().join("elsewhere")).expect("move the body away");
+    assert!(answer_from_folder(folder.path(), "P1", GATE_GEO_04_M0_CUT).is_err());
+}
+
+#[test]
+fn the_rerun_needs_every_exchange_file_and_its_own_arguments() {
+    let pinned = gate_geo_04_m0_pinned_inputs();
+    let outputs = rerun_gate_geo_04_m0_v1(&pinned, &argv()).expect("rerun");
+    assert_eq!(outputs.len(), gate_geo_04_m0_steps().len());
+
+    for left_out in 0..pinned.len() {
+        let mut fewer = pinned.clone();
+        let name = fewer.remove(left_out).name;
+        assert!(rerun_gate_geo_04_m0_v1(&fewer, &argv()).is_err(), "{name}");
+        fewer.push(PinnedInput {
+            digest: blake3_wire_digest(b"another file"),
+            ..pinned[left_out].clone()
+        });
+        assert!(rerun_gate_geo_04_m0_v1(&fewer, &argv()).is_err(), "{name}");
+    }
+
+    let mut other_cut = argv();
+    other_cut[3] = "cut.m0.another".to_owned();
+    let twice = [argv(), argv()].concat();
+    for wrong in [vec![], argv()[..2].to_vec(), other_cut, twice] {
+        assert!(matches!(
+            rerun_gate_geo_04_m0_v1(&pinned, &wrong),
+            Err(VerifyFailure::DisallowedArgument { .. })
+        ));
+    }
+}
+
+fn definitions(root: &Path, needle: &str) -> Vec<PathBuf> {
     let mut hits = Vec::new();
     let mut stack = vec![root.join("crates"), root.join("oracle/crates")];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                if p.file_name().and_then(|s| s.to_str()) != Some("tests") {
-                    stack.push(p);
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(&folder).expect("source folder") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name != "tests") {
+                    stack.push(path);
                 }
-            } else if p.extension().and_then(|s| s.to_str()) == Some("rs")
-                && let Ok(text) = fs::read_to_string(&p)
-                && text.contains(needle)
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && fs::read_to_string(&path).is_ok_and(|text| text.contains(needle))
             {
-                hits.push(p);
+                hits.push(path);
             }
         }
     }
@@ -46,108 +174,22 @@ fn count_definitions(root: &Path, needle: &str) -> Vec<PathBuf> {
 }
 
 #[test]
-fn builtin_gate_geo_04_m0_reproduces_1of1_positive_and_4of4_negatives_and_single_type_owners() {
-    let inputs = vec![PinnedInput {
-        name: GATE_GEO_04_ROSTER_INPUT_NAME.into(),
-        digest: gate_geo_04_m0_roster_digest(),
-        provenance: FixtureProvenance::SealedGenerated,
-    }];
-    let argv = vec![
-        "--mode".into(),
-        "gate-geo-04-m0-v1".into(),
-        "--cut".into(),
-        GATE_GEO_04_M0_CUT.into(),
-    ];
-    let o1 = rerun_gate_geo_04_m0_v1(&inputs, &argv).expect("rerun 1");
-    let o2 = rerun_gate_geo_04_m0_v1(&inputs, &argv).expect("rerun 2");
-    assert_eq!(o1, o2);
-    assert_eq!(o1.len(), 3);
-    assert_eq!(o1[0].name, "gate_geo_04_exchange_pack");
-    assert_eq!(o1[0].digest, gate_geo_04_m0_roster_digest());
-
-    // Confirm on-disk fixture directory hashes identically to embedded exchange pack.
-    let root = repo_root();
-    let fix_dir = root.join("crates/fquarry-verify/fixtures/known_answers/gate-geo-04");
-    assert_eq!(
-        hash_exchange_dir(&fix_dir).expect("hash fixtures dir"),
-        gate_geo_04_m0_roster_digest()
-    );
-
-    // BD-052 AC #10 single-type-owner checks across the entire repository!
+fn each_geography_type_is_defined_once() {
     for needle in [
         "pub struct SupportSpec",
         "pub enum SupportRole",
-        "pub struct SupportMapping",
+        "pub struct SupportMapping ",
         "pub struct CompiledGeoArtifact",
         "pub struct DirectedLane",
         "pub struct ScopedLaneCertificate",
         "pub enum CertificateState",
     ] {
-        let hits = count_definitions(&root, needle);
-        assert_eq!(
-            hits.len(),
-            1,
-            "expected exactly ONE definition of `{needle}`, found {hits:?}"
-        );
+        let found = definitions(&repo_root(), needle);
+        assert_eq!(found.len(), 1, "`{needle}` is defined in {found:?}");
     }
-}
-
-#[test]
-fn planted_negatives_for_bd052_defect9_extra_input_tampered_digest_and_body_byte_flip() {
-    let argv = vec![
-        "--mode".into(),
-        "gate-geo-04-m0-v1".into(),
-        "--cut".into(),
-        GATE_GEO_04_M0_CUT.into(),
-    ];
-
-    // 1. Extra unexpected PinnedInput alongside valid roster MUST be rejected!
-    let extra_inputs = vec![
-        PinnedInput {
-            name: GATE_GEO_04_ROSTER_INPUT_NAME.into(),
-            digest: gate_geo_04_m0_roster_digest(),
-            provenance: FixtureProvenance::SealedGenerated,
-        },
-        PinnedInput {
-            name: "unexpected_extra_input".into(),
-            digest: blake3_wire_digest(b"smuggled"),
-            provenance: FixtureProvenance::SealedGenerated,
-        },
-    ];
-    assert!(
-        rerun_gate_geo_04_m0_v1(&extra_inputs, &argv).is_err(),
-        "extra unexpected PinnedInput must fail closed"
-    );
-
-    // 2. Mismatched roster digest MUST fail!
-    let bad_digest_inputs = vec![PinnedInput {
-        name: GATE_GEO_04_ROSTER_INPUT_NAME.into(),
-        digest: blake3_wire_digest(b"GATE-GEO-04:M0:P1,N1,N2,N3,N4"),
-        provenance: FixtureProvenance::SealedGenerated,
-    }];
-    assert!(
-        rerun_gate_geo_04_m0_v1(&bad_digest_inputs, &argv).is_err(),
-        "old static string digest must not satisfy real exchange-pack digest"
-    );
-
-    // 3. 1-byte tamper in on-disk p1.body.jcs.json MUST refuse FQUARRY-REF-207 (exit 8)!
-    let root = repo_root();
-    let src_dir = root.join("crates/fquarry-verify/fixtures/known_answers/gate-geo-04");
-    let tmp = tempdir().expect("tempdir");
-    for entry in fs::read_dir(&src_dir).expect("read fixtures dir") {
-        let entry = entry.expect("entry");
-        fs::copy(entry.path(), tmp.path().join(entry.file_name())).expect("copy fixture");
+    // `fquarry_core::ids` makes this one with its macro for identifiers.
+    for needle in ["struct GeoArtifactId", "type GeoArtifactId"] {
+        let found = definitions(&repo_root(), needle);
+        assert!(found.is_empty(), "`{needle}` is defined in {found:?}");
     }
-    let body_path = tmp.path().join("p1.body.jcs.json");
-    let mut tampered = fs::read(&body_path).expect("read p1 body");
-    let last = tampered.len() - 2;
-    tampered[last] ^= 0x01;
-    fs::write(&body_path, tampered).expect("write tampered body");
-
-    let out = read_case_from_exchange_dir(tmp.path(), "P1").expect("read tampered P1");
-    assert_eq!(out.exit_code, 8);
-    assert_eq!(
-        out.refusal.as_ref().map(|r| r.refusal_code.as_str()),
-        Some(FQUARRY_REF_207)
-    );
 }

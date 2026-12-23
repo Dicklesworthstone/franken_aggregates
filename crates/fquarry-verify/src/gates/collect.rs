@@ -615,21 +615,34 @@ pub fn collect_milestone(
         }
     }
 
+    let omission = |slot: &MilestoneStageSlot| {
+        format!(
+            "omitted required exit stage {} ({})",
+            slot.gate, slot.registered_stage
+        )
+    };
+
     // 2. Check duplicate receipt_id across distinct stage slots / sub-rosters (one receipt cannot
-    //    fill two stage slots!).
+    //    fill two stage slots!). The slot it was put in by mistake has no receipt: name that stage too.
     let mut receipt_id_owners: BTreeMap<&str, (&WireDigest, Option<&str>)> = BTreeMap::new();
     for &r in &sorted_receipts {
         let key = (&r.registered_stage, r.sub_roster.as_deref());
         if let Some(prev) = receipt_id_owners.insert(r.receipt_id.as_str(), key) {
-            return Err(fail(
-                r.registered_stage.as_str(),
-                format!(
-                    "duplicate receipt_id `{}` reused across slots ({:?} and {:?})",
-                    r.receipt_id, prev, key
-                ),
-                vec![r.registered_stage.as_str().to_owned()],
-                Vec::new(),
-            ));
+            let mut reason = format!(
+                "duplicate receipt_id `{}` reused across slots ({:?} and {:?})",
+                r.receipt_id, prev, key
+            );
+            let mut repro = vec![r.registered_stage.as_str().to_owned()];
+            for slot in roster.input_slots.iter().filter(|slot| {
+                slot.treatment == StageTreatment::Exit
+                    && !receipts
+                        .iter()
+                        .any(|r| r.registered_stage == slot.registered_stage)
+            }) {
+                reason.push_str(&format!("; {}", omission(slot)));
+                repro.push(slot.registered_stage.as_str().to_owned());
+            }
+            return Err(fail(r.registered_stage.as_str(), reason, repro, Vec::new()));
         }
     }
 
@@ -704,13 +717,7 @@ pub fn collect_milestone(
 
         // Exit stage with zero receipts -> omitted stage failure!
         if supplied.is_empty() {
-            failures.push((
-                slot.registered_stage.as_str().to_owned(),
-                format!(
-                    "omitted required exit stage {} ({})",
-                    slot.gate, slot.registered_stage
-                ),
-            ));
+            failures.push((slot.registered_stage.as_str().to_owned(), omission(slot)));
             continue;
         }
 

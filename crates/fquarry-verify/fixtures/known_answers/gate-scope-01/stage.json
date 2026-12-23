@@ -1,0 +1,326 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "p1": "protocol_control",
+    "n1": "protocol_control",
+    "n2": "protocol_control",
+    "n3": "protocol_control",
+    "n4": "protocol_control",
+    "n5": "protocol_control",
+    "n6": "protocol_control",
+    "n7": "protocol_control",
+    "n8": "protocol_control",
+    "n9": "protocol_control",
+    "n10": "protocol_control",
+    "n11": "protocol_control",
+    "n12": "protocol_control",
+    "m0-stage-keys": "protocol_control",
+    "plan": "protocol_control",
+    "scope": "protocol_control",
+    "verbs": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-SCOPE-01",
+    "scope": "bd-067-gate-scope-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "fb24e316e9e05403464aaa9accc103b2708da123591ae2686024a235f82a44c0",
+        "mutated_controls": "8cbe6490c565095244e743a097bf6d98f7ea32692033f593e6e43fb79e3654df"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-067.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "tree-check",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "p1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n2",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n3",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n4",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n5",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n6",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n7",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n8",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n9",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "d1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "tree-check",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "p1",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "n1",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n2",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n3",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n4",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n5",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n6",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n7",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n8",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n9",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n10",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n11",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n12",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "d1",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "15",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-scope-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_scope_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "tree-check",
+        "digest": "724775dc822da1a182769fce98584edd2776c23ffae6992f1a90dd9f3fa72563"
+      },
+      {
+        "name": "p1",
+        "digest": "eead57c478e8e68ce3256383b08702093d66a213e3c50a25a7f5cfb4aa0b2085"
+      },
+      {
+        "name": "n1",
+        "digest": "a29aebac4251ff1d76eec0ec5993b3673e738abaec99ece4b625d42d0a7c337a"
+      },
+      {
+        "name": "n2",
+        "digest": "be1eb00d2b0a6176524bea882a8a4ed5b7b443fc90affdb9bcd93d51390ce088"
+      },
+      {
+        "name": "n3",
+        "digest": "3b3a9b1f2cf48ec52f359f9bc9606acd47d6b0f202dcc1d810b7e114d1f198c3"
+      },
+      {
+        "name": "n4",
+        "digest": "0c5429cf36e3da3be6a791f3d31ef6d6947983e23d75e16d30e2137290645391"
+      },
+      {
+        "name": "n5",
+        "digest": "03e0fe81ab1a95a47e694414ff3bcad087536836f58fee349dbc9b189d983e3f"
+      },
+      {
+        "name": "n6",
+        "digest": "38c8c5cec85a26fe5d020df98caca58922aa483f1916aaecc1b5a232dfa64140"
+      },
+      {
+        "name": "n7",
+        "digest": "68bda5fcf155bb2421458a99ad5293a03be75b6aeb5aee844adaea965bda4283"
+      },
+      {
+        "name": "n8",
+        "digest": "8d4ab7fe2f82fe741a109e1889cbc20fa0ff7875e41226b4e2c5ae49f8837289"
+      },
+      {
+        "name": "n9",
+        "digest": "fe6241cdad88bc2c07cf0553787b43b5ff047e7006187d1fdb739e8542f5aebc"
+      },
+      {
+        "name": "n10",
+        "digest": "ae962937e051ba0dea3b603146cc0f8c6652862e4069abb604cb62ba5a983f54"
+      },
+      {
+        "name": "n11",
+        "digest": "fdce66fe0c6c2db2f1a180d5248c652d26ea0266bd532312f2c87c5e21a75efd"
+      },
+      {
+        "name": "n12",
+        "digest": "de51b8e6722858828aa353f9aa00a59e1089bd1a9919194ed26b908b32896eda"
+      },
+      {
+        "name": "d1",
+        "digest": "1c20251ac647362dd53b0e3f236672c95a8d324e7d79be841e0e41e4a2a78be1"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

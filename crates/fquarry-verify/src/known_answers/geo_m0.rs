@@ -1,528 +1,546 @@
-//! `BD-052` (`GATE-GEO-04` M0) independent verifier-side rerun battery.
+//! `GATE-GEO-04` at M0 (BD-052): one small compiled geography, read by a reader that has no GIS code (`INV-GEO-2`).
 //!
-//! Uses `fquarry_wire::exchange::geo` (`FMT-GEO-1` DTOs, `SupportMapping`, and std-only reader
-//! `geo_show`, `geo_explain`, `geo_verify`) with zero GIS/PROJ/GDAL/PDAL dependencies (`INV-GEO-2`)
-//! and ZERO duplicated inline artifact builder code: every case (`P1`, `N1..N4`) is decoded
-//! verbatim from compiled `FMT-GEO-1` exchange files produced by `fquarry-oracles::geo_m0`!
-//! Verifies 1/1 positive (P1: yard -> truck gate qualified, shorter unqualified origin excluded)
-//! and 4/4 artifact negatives (N1 `REF-130` exit 3, N2 `REF-207` exit 8, N3 `REF-207` exit 8,
-//! N4 `REF-206` exit 4) with `next_actions = ["fquarry robot-docs refusal <code>"]` at M0.
+//! `fquarry-oracles::geo_m0` compiled the five `FMT-GEO-1` exchanges in `fixtures/known_answers/gate-geo-04/` from
+//! synthetic survey points. `fquarry_wire::exchange::geo` reads them here: `P1` connects the yard to its truck gate and
+//! leaves out a shorter origin without approvals, and `N1` to `N4` are refused. Each control changes one thing in one
+//! of them. `N1` to `N4` with their only defect repaired must qualify, so a reader that refuses everything fails too.
 
 use std::fs;
 use std::path::Path;
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
-use fquarry_wire::exact::PosixNanos;
+use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
 use fquarry_wire::exchange::ExchangeManifest;
 use fquarry_wire::exchange::geo::{
-    DirectedLane, FQUARRY_REF_130, FQUARRY_REF_206, FQUARRY_REF_207, GeoQueryContext, GeoRefusal,
-    LaneCertificateLog, LaneCertificateScopeRef, SupportMapping, geo_explain, geo_show, geo_verify,
+    CertificateState, CompiledGeoArtifact, DirectedLane, GeoQueryContext, LaneCertificateScopeRef,
+    ScopedLaneCertificate, SupportMapping, geo_explain, geo_manifest_context_digest_for, geo_show,
+    geo_verify,
 };
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use crate::gates::bundle::{OutputDigest, PinnedInput, VERIFY_BUDGET};
+use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
-pub const GATE_GEO_04_ID: &str = "GATE-GEO-04";
 pub const GATE_GEO_04_M0_CUT: &str = "cut.m0.gate_geo_04.v1";
-pub const GATE_GEO_04_ROSTER_ID: &str = "bd-052.verify-bundle.v1";
-pub const GATE_GEO_04_ROSTER_INPUT_NAME: &str = "gate_geo_04_roster";
+const MODE: &str = "gate-geo-04-m0-v1";
 
-const PURPOSE_ROUTING: &str = "firm_supply.yard_to_truck_gate.v1";
-const NODE_YARD: &str = "yard-dfw-01";
-const NODE_GATE: &str = "gate-truck-01";
-const CUT_NS: i128 = 1_780_000_000_000_000_000;
+/// The question that the case answers: what may go from this yard to this gate, for this use, at this time?
+const PURPOSE: &str = "firm_supply.yard_to_truck_gate.v1";
+const YARD: &str = "yard-dfw-01";
+const GATE: &str = "gate-truck-01";
+const READ_AT: PosixNanos = PosixNanos(1_780_000_000_000_000_000);
+const VEHICLE: &str = "class8_5axle_dump_80k";
+const PRODUCT: &str = "txdot_item_247_flex_base";
 
-/// Pinned `FMT-GEO-1` compiled exchange files emitted verbatim by `fquarry-oracles::geo_m0`.
-const FIXTURE_SUPPORT_MAPPING: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/support_mapping.json");
-const FIXTURE_P1_MANIFEST: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/p1.manifest.json");
-const FIXTURE_P1_BODY: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/p1.body.jcs.json");
-const FIXTURE_N1_MANIFEST: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n1.manifest.json");
-const FIXTURE_N1_BODY: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n1.body.jcs.json");
-const FIXTURE_N2_MANIFEST: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n2.manifest.json");
-const FIXTURE_N2_BODY: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n2.body.jcs.json");
-const FIXTURE_N3_MANIFEST: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n3.manifest.json");
-const FIXTURE_N3_BODY: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n3.body.jcs.json");
-const FIXTURE_N4_MANIFEST: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n4.manifest.json");
-const FIXTURE_N4_BODY: &[u8] =
-    include_bytes!("../../fixtures/known_answers/gate-geo-04/n4.body.jcs.json");
+const BRIDGE_POSTING: &str = "bridge_posting_80k";
+const SOURCE_APPROVAL: &str = "dot_approved_source_gate";
+const GATE_HOURS: &str = "scale_house_gate_hours";
+const RAIL_CROSSING: &str = "rail_crossing_clearance";
 
-const EMBEDDED_EXCHANGE_FILES: [(&str, &[u8]); 11] = [
-    ("support_mapping.json", FIXTURE_SUPPORT_MAPPING),
-    ("p1.manifest.json", FIXTURE_P1_MANIFEST),
-    ("p1.body.jcs.json", FIXTURE_P1_BODY),
-    ("n1.manifest.json", FIXTURE_N1_MANIFEST),
-    ("n1.body.jcs.json", FIXTURE_N1_BODY),
-    ("n2.manifest.json", FIXTURE_N2_MANIFEST),
-    ("n2.body.jcs.json", FIXTURE_N2_BODY),
-    ("n3.manifest.json", FIXTURE_N3_MANIFEST),
-    ("n3.body.jcs.json", FIXTURE_N3_BODY),
-    ("n4.manifest.json", FIXTURE_N4_MANIFEST),
-    ("n4.body.jcs.json", FIXTURE_N4_BODY),
+macro_rules! exchange_files {
+    ($($name:literal),+ $(,)?) => {
+        [$((
+            $name,
+            include_bytes!(concat!("../../fixtures/known_answers/gate-geo-04/", $name, ".json")) as &[u8],
+        )),+]
+    };
+}
+
+/// Each file as the producer wrote it, under its name without `.json`.
+static FILES: [(&str, &[u8]); 11] = exchange_files![
+    "support_mapping",
+    "p1.manifest",
+    "p1.body.jcs",
+    "n1.manifest",
+    "n1.body.jcs",
+    "n2.manifest",
+    "n2.body.jcs",
+    "n3.manifest",
+    "n3.body.jcs",
+    "n4.manifest",
+    "n4.body.jcs",
 ];
 
-fn scope(kind: &str, route_id: &str, from: &str, to: &str, pred: &str) -> LaneCertificateScopeRef {
+const CASES: [&str; 5] = ["P1", "N1", "N2", "N3", "N4"];
+
+/// An exchange taken apart, and when it is read.
+struct Parts {
+    manifest: ExchangeManifest,
+    artifact: CompiledGeoArtifact,
+    mapping: SupportMapping,
+    read_at: PosixNanos,
+}
+
+struct Control {
+    id: &'static str,
+    base: &'static str,
+    change: &'static str,
+    /// Whether the producer signs for the change, so that the manifest's digest is valid again.
+    resealed: bool,
+    /// Makes the change. The second argument is `P1`'s artifact.
+    apply: fn(&mut Parts, &CompiledGeoArtifact),
+}
+
+static CONTROLS: [Control; 11] = [
+    Control {
+        id: "M01",
+        base: "P1",
+        change: "the body says one meter more than the body that the manifest digests",
+        resealed: false,
+        apply: |parts, _| {
+            for lane in &mut parts.artifact.lanes {
+                lane.metrics.distance_m = ExactU128(lane.metrics.distance_m.value() + 1);
+            }
+        },
+    },
+    Control {
+        id: "M02",
+        base: "N1",
+        change: "compiled in P1's reference systems",
+        resealed: true,
+        apply: |parts, p1| {
+            parts.artifact.crs_horizontal = p1.crs_horizontal.clone();
+            parts.artifact.crs_vertical = p1.crs_vertical.clone();
+            parts.artifact.geoid_grid = p1.geoid_grid.clone();
+        },
+    },
+    Control {
+        id: "M03",
+        base: "N2",
+        change: "the lane and its certificates turned around",
+        resealed: true,
+        apply: |parts, _| {
+            for lane in &mut parts.artifact.lanes {
+                std::mem::swap(&mut lane.from, &mut lane.to);
+                let rise = lane.metrics.elevation_delta_mm.value();
+                lane.metrics.elevation_delta_mm = ExactI128(-rise);
+                for certificate in certificates(lane) {
+                    let scope = &mut certificate.scope;
+                    std::mem::swap(&mut scope.direction_from, &mut scope.direction_to);
+                }
+            }
+        },
+    },
+    Control {
+        id: "M04",
+        base: "N3",
+        change: "compiled for the purpose that is asked for",
+        resealed: true,
+        apply: |parts, _| parts.manifest.purpose = PURPOSE.to_owned(),
+    },
+    Control {
+        id: "M05",
+        base: "N4",
+        change: "the bridge posting renewed until the artifact ends",
+        resealed: true,
+        apply: |parts, _| {
+            let until = parts.artifact.valid;
+            for lane in &mut parts.artifact.lanes {
+                for certificate in certificates(lane) {
+                    if certificate.scope.service_predicate == BRIDGE_POSTING
+                        && let CertificateState::VerifiedTrue { valid, .. } = &mut certificate.state
+                    {
+                        valid.end_ns = until.end_ns;
+                    }
+                }
+            }
+        },
+    },
+    Control {
+        id: "M06",
+        base: "P1",
+        change: "the shorter origin has every certificate that it lacked",
+        resealed: true,
+        apply: |parts, _| {
+            let valid = parts.artifact.valid;
+            for lane in &mut parts.artifact.lanes {
+                for certificate in certificates(lane) {
+                    if matches!(
+                        certificate.state,
+                        CertificateState::VerifiedFalse { .. }
+                            | CertificateState::UnknownUnchecked { .. }
+                    ) {
+                        certificate.state = CertificateState::VerifiedTrue {
+                            witness: "wit:control".to_owned(),
+                            valid,
+                        };
+                    }
+                }
+            }
+        },
+    },
+    Control {
+        id: "M07",
+        base: "P1",
+        change: "the rail crossing is called clear, not inapplicable by a rule",
+        resealed: true,
+        apply: |parts, _| {
+            for lane in &mut parts.artifact.lanes {
+                for certificate in certificates(lane) {
+                    if let CertificateState::NotApplicable { witness, valid, .. } =
+                        &certificate.state
+                    {
+                        certificate.state = CertificateState::VerifiedTrue {
+                            witness: witness.clone(),
+                            valid: *valid,
+                        };
+                    }
+                }
+            }
+        },
+    },
+    Control {
+        id: "M08",
+        base: "P1",
+        change: "a second certificate denies the yard's bridge posting",
+        resealed: true,
+        apply: |parts, _| {
+            let valid = parts.artifact.valid;
+            for lane in &mut parts.artifact.lanes {
+                if lane.from == YARD {
+                    let scope = scope(lane, "legal", BRIDGE_POSTING);
+                    lane.legal.push(ScopedLaneCertificate {
+                        scope,
+                        state: CertificateState::VerifiedFalse {
+                            witness: "wit:control".to_owned(),
+                            rule: "RULE-CONTROL".to_owned(),
+                            valid,
+                            reason: "posted at 40,000 lb".to_owned(),
+                        },
+                    });
+                }
+            }
+        },
+    },
+    Control {
+        id: "M09",
+        base: "P1",
+        change: "the sources are approved for another product",
+        resealed: true,
+        apply: |parts, _| {
+            for lane in &mut parts.artifact.lanes {
+                for certificate in &mut lane.eligible {
+                    certificate.scope.product_use = "concrete_coarse_aggregate".to_owned();
+                }
+            }
+        },
+    },
+    Control {
+        id: "M10",
+        base: "P1",
+        change: "read at the instant its validity ends",
+        resealed: true,
+        apply: |parts, _| parts.read_at = parts.artifact.valid.end_ns,
+    },
+    Control {
+        id: "M11",
+        base: "P1",
+        change: "the mapping calls the truck gate an origin",
+        resealed: true,
+        apply: |parts, _| {
+            for entry in &mut parts.mapping.entries {
+                if entry.geo_node_id == GATE {
+                    entry.role = "Origin".to_owned();
+                }
+            }
+        },
+    },
+];
+
+fn certificates(lane: &mut DirectedLane) -> impl Iterator<Item = &mut ScopedLaneCertificate> {
+    std::iter::once(&mut lane.physical)
+        .chain(&mut lane.legal)
+        .chain(&mut lane.eligible)
+        .chain(&mut lane.operable)
+}
+
+fn scope(lane: &DirectedLane, kind: &str, predicate: &str) -> LaneCertificateScopeRef {
     LaneCertificateScopeRef {
         predicate_kind: kind.to_owned(),
-        route_id: route_id.to_owned(),
-        direction_from: from.to_owned(),
-        direction_to: to.to_owned(),
-        vehicle_class: "class8_5axle_dump_80k".to_owned(),
-        product_use: "txdot_item_247_flex_base".to_owned(),
-        service_predicate: pred.to_owned(),
+        route_id: lane.id.clone(),
+        direction_from: lane.from.clone(),
+        direction_to: lane.to.clone(),
+        vehicle_class: VEHICLE.to_owned(),
+        product_use: PRODUCT.to_owned(),
+        service_predicate: predicate.to_owned(),
     }
 }
 
-pub fn m0_required_predicates_for_lane(
-    lane: &DirectedLane,
-) -> Vec<(LaneCertificateScopeRef, bool)> {
+/// What firm supply over a lane needs besides a passable road, and whether it applies to a lane by truck alone.
+fn required_predicates(lane: &DirectedLane) -> Vec<(LaneCertificateScopeRef, bool)> {
     vec![
-        (
-            scope(
-                "legal",
-                &lane.id,
-                &lane.from,
-                &lane.to,
-                "bridge_posting_80k",
-            ),
-            true,
-        ),
-        (
-            scope(
-                "eligible",
-                &lane.id,
-                &lane.from,
-                &lane.to,
-                "dot_approved_source_gate",
-            ),
-            true,
-        ),
-        (
-            scope(
-                "operable",
-                &lane.id,
-                &lane.from,
-                &lane.to,
-                "scale_house_gate_hours",
-            ),
-            true,
-        ),
-        (
-            scope(
-                "legal",
-                &lane.id,
-                &lane.from,
-                &lane.to,
-                "rail_crossing_clearance",
-            ),
-            false,
-        ),
+        (scope(lane, "legal", BRIDGE_POSTING), true),
+        (scope(lane, "eligible", SOURCE_APPROVAL), true),
+        (scope(lane, "operable", GATE_HOURS), true),
+        (scope(lane, "legal", RAIL_CROSSING), false),
     ]
 }
 
-fn m0_query_context() -> GeoQueryContext<'static> {
-    GeoQueryContext {
-        expected_purpose: PURPOSE_ROUTING,
-        expected_from: NODE_YARD,
-        expected_to: NODE_GATE,
-        cut_ns: PosixNanos(CUT_NS),
-        budget: VERIFY_BUDGET,
-    }
-}
-
-/// BLAKE3-256 digest over all 11 compiled `FMT-GEO-1` exchange files produced by `fquarry-oracles`.
-pub fn gate_geo_04_m0_roster_digest() -> WireDigest {
-    let mut preimage = Vec::new();
-    preimage.extend_from_slice(b"fquarry.gate_geo_04.m0.exchange_pack.v1\0");
-    for (name, bytes) in EMBEDDED_EXCHANGE_FILES {
-        preimage.extend_from_slice(&(name.len() as u64).to_be_bytes());
-        preimage.extend_from_slice(name.as_bytes());
-        preimage.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
-        preimage.extend_from_slice(bytes);
-    }
-    blake3_wire_digest(&preimage)
-}
-
-/// Compute the identical BLAKE3-256 digest over an on-disk `exchange/` directory containing all 11
-/// compiled `FMT-GEO-1` files.
-pub fn hash_exchange_dir(dir: &Path) -> Result<WireDigest, String> {
-    let mut preimage = Vec::new();
-    preimage.extend_from_slice(b"fquarry.gate_geo_04.m0.exchange_pack.v1\0");
-    for (name, _) in EMBEDDED_EXCHANGE_FILES {
-        let bytes = fs::read(dir.join(name))
-            .map_err(|e| format!("unable to read `{}/{name}`: {e}", dir.display()))?;
-        preimage.extend_from_slice(&(name.len() as u64).to_be_bytes());
-        preimage.extend_from_slice(name.as_bytes());
-        preimage.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
-        preimage.extend_from_slice(&bytes);
-    }
-    Ok(blake3_wire_digest(&preimage))
-}
-
-fn decode_manifest(raw: &[u8], label: &str) -> Result<ExchangeManifest, VerifyFailure> {
-    let (m, canonical): (ExchangeManifest, Vec<u8>) = from_strict_json(raw, VERIFY_BUDGET)
-        .map_err(|e| VerifyFailure::RerunExecutionFailed {
-            detail: format!("failed strict decode of `{label}` manifest: {e}"),
-        })?;
-    if canonical != raw {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!("`{label}` manifest fixture is not canonical RFC 8785 JCS"),
-        });
-    }
-    Ok(m)
-}
-
-fn decode_support_mapping(raw: &[u8]) -> Result<SupportMapping, VerifyFailure> {
-    let (sm, canonical): (SupportMapping, Vec<u8>) =
-        from_strict_json(raw, VERIFY_BUDGET).map_err(|e| VerifyFailure::RerunExecutionFailed {
-            detail: format!("failed strict decode of support_mapping.json: {e}"),
-        })?;
-    if canonical != raw {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "support_mapping.json fixture is not canonical RFC 8785 JCS".into(),
-        });
-    }
-    Ok(sm)
-}
-
-/// Structured output emitted by `read_case_from_exchange_dir` for live E2E / CLI inspection.
+/// A lane as the artifact claims it, each certificate as `predicate:state`, and whether the reader admits it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct GeoCaseReadOutput {
-    pub case_id: String,
-    pub inputs_digest: WireDigest,
+pub struct LaneAnswer {
+    pub lane_id: String,
+    pub from: String,
+    pub to: String,
+    pub distance_m: ExactU128,
+    pub elevation_delta_mm: ExactI128,
+    pub physical: Vec<String>,
+    pub legal: Vec<String>,
+    pub eligible: Vec<String>,
+    pub operable: Vec<String>,
+    pub firm_supply: bool,
+}
+
+/// What a control changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Changed {
+    pub base: &'static str,
+    pub change: &'static str,
+}
+
+/// What the reader says about one exchange. `lanes` is empty if the body is not the one that the manifest digests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GeoAnswer {
+    pub step: String,
+    pub cut: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control: Option<Changed>,
     pub artifact_digest: WireDigest,
-    pub producer_pin: String,
+    pub producer: String,
+    pub purpose: String,
+    pub lanes: Vec<LaneAnswer>,
     pub qualified_lanes: Vec<String>,
-    pub excluded_lanes: Vec<(String, String)>,
-    pub lane_states: Vec<LaneCertificateLog>,
-    pub refusal: Option<GeoRefusal>,
+    pub excluded_lanes: Vec<String>,
+    pub refusal_code: Option<String>,
     pub exit_code: u8,
     pub next_actions: Vec<String>,
 }
 
-/// Read one compiled `FMT-GEO-1` case (`P1`, `N1`, `N2`, `N3`, or `N4`) from an on-disk
-/// `exchange/` directory using the std-only `fquarry-wire::exchange::geo` reader.
-pub fn read_case_from_exchange_dir(dir: &Path, case_id: &str) -> Result<GeoCaseReadOutput, String> {
-    let stem = match case_id {
-        "P1" | "p1" => "p1",
-        "N1" | "n1" => "n1",
-        "N2" | "n2" => "n2",
-        "N3" | "n3" => "n3",
-        "N4" | "n4" => "n4",
-        other => return Err(format!("unknown GATE-GEO-04 case `{other}`")),
-    };
-    let inputs_digest = hash_exchange_dir(dir)?;
-    let supmap_raw = fs::read(dir.join("support_mapping.json"))
-        .map_err(|e| format!("read support_mapping.json: {e}"))?;
-    let (supmap, _): (SupportMapping, Vec<u8>) =
-        from_strict_json(&supmap_raw, VERIFY_BUDGET).map_err(|e| e.to_string())?;
-
-    let manifest_raw = fs::read(dir.join(format!("{stem}.manifest.json")))
-        .map_err(|e| format!("read {stem}.manifest.json: {e}"))?;
-    let (manifest, _): (ExchangeManifest, Vec<u8>) =
-        from_strict_json(&manifest_raw, VERIFY_BUDGET).map_err(|e| e.to_string())?;
-    let body_raw = fs::read(dir.join(format!("{stem}.body.jcs.json")))
-        .map_err(|e| format!("read {stem}.body.jcs.json: {e}"))?;
-
-    let ctx = m0_query_context();
-    let show_opt = geo_show(&manifest, &body_raw, &ctx, m0_required_predicates_for_lane).ok();
-    let explain_opt = geo_explain(&manifest, &body_raw, &ctx, m0_required_predicates_for_lane).ok();
-
-    let producer_pin = show_opt
-        .as_ref()
-        .map(|s| s.software_version.clone())
-        .unwrap_or_else(|| manifest.producer.clone());
-    let lane_states = show_opt
-        .as_ref()
-        .map(|s| s.lane_states.clone())
-        .unwrap_or_default();
-    let excluded_lanes = explain_opt
-        .as_ref()
-        .map(|e| e.excluded_lanes.clone())
-        .unwrap_or_default();
-
-    match geo_verify(
-        &manifest,
-        &body_raw,
-        &supmap,
-        &ctx,
-        m0_required_predicates_for_lane,
-    ) {
-        Ok(report) => Ok(GeoCaseReadOutput {
-            case_id: case_id.to_ascii_uppercase(),
-            inputs_digest,
-            artifact_digest: report.artifact_digest,
-            producer_pin,
-            qualified_lanes: report.qualified_lanes,
-            excluded_lanes,
-            lane_states: report.lane_states,
-            refusal: None,
-            exit_code: 0,
-            next_actions: Vec::new(),
-        }),
-        Err(refusal) => Ok(GeoCaseReadOutput {
-            case_id: case_id.to_ascii_uppercase(),
-            inputs_digest,
-            artifact_digest: manifest.body,
-            producer_pin,
-            qualified_lanes: Vec::new(),
-            excluded_lanes,
-            lane_states,
-            exit_code: refusal.exit_code,
-            next_actions: refusal.next_actions.clone(),
-            refusal: Some(refusal),
-        }),
+impl GeoAnswer {
+    pub fn canonical(&self) -> Result<String, String> {
+        let bytes = to_jcs_bytes(self, VERIFY_BUDGET).map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
     }
 }
 
-/// Built-in deterministic read-only rerun for `GATE-GEO-04` M0 (`BD-052`).
-///
-/// Decodes and verifies ONLY the compiled `FMT-GEO-1` exchange files produced by
-/// `fquarry-oracles::geo_m0` (zero inline producer builders) and strictly enforces exact
-/// `inputs.len() == 1` so unexpected extra `PinnedInput` entries fail closed.
+fn read(
+    manifest: &ExchangeManifest,
+    body: &[u8],
+    mapping: &SupportMapping,
+    read_at: PosixNanos,
+    (step, cut, control): (&str, &str, Option<Changed>),
+) -> GeoAnswer {
+    let question = GeoQueryContext {
+        expected_purpose: PURPOSE,
+        expected_from: YARD,
+        expected_to: GATE,
+        cut_ns: read_at,
+        budget: VERIFY_BUDGET,
+    };
+    let verdict = geo_verify(manifest, body, mapping, &question, required_predicates);
+    let shown = geo_show(manifest, body, &question, required_predicates);
+    let explained = geo_explain(manifest, body, &question, required_predicates);
+
+    let claimed = if blake3_wire_digest(body) == manifest.body {
+        CompiledGeoArtifact::decode_strict(body, VERIFY_BUDGET)
+            .map(|artifact| artifact.lanes)
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let admitted = |lane: &DirectedLane| {
+        verdict.is_ok()
+            && shown.as_ref().is_ok_and(|report| {
+                let mut states = report.lane_states.iter();
+                states.any(|state| state.lane_id == lane.id && state.firm_supply_admitted)
+            })
+    };
+    let states = |certificates: &[ScopedLaneCertificate]| -> Vec<String> {
+        let words = |c: &ScopedLaneCertificate| {
+            format!("{}:{}", c.scope.service_predicate, c.state.label())
+        };
+        certificates.iter().map(words).collect()
+    };
+    let lanes = claimed
+        .iter()
+        .map(|lane| LaneAnswer {
+            lane_id: lane.id.clone(),
+            from: lane.from.clone(),
+            to: lane.to.clone(),
+            distance_m: lane.metrics.distance_m,
+            elevation_delta_mm: lane.metrics.elevation_delta_mm,
+            physical: states(std::slice::from_ref(&lane.physical)),
+            legal: states(&lane.legal),
+            eligible: states(&lane.eligible),
+            operable: states(&lane.operable),
+            firm_supply: admitted(lane),
+        })
+        .collect();
+    let excluded_lanes = match (&verdict, explained) {
+        (Ok(_), Ok(report)) => report
+            .excluded_lanes
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect(),
+        _ => claimed.iter().map(|lane| lane.id.clone()).collect(),
+    };
+    let (qualified_lanes, refusal) = match verdict {
+        Ok(report) => (report.qualified_lanes, None),
+        Err(refusal) => (vec![], Some(refusal)),
+    };
+    GeoAnswer {
+        step: step.to_owned(),
+        cut: cut.to_owned(),
+        control,
+        artifact_digest: manifest.body.clone(),
+        producer: manifest.producer.clone(),
+        purpose: manifest.purpose.clone(),
+        lanes,
+        qualified_lanes,
+        excluded_lanes,
+        exit_code: refusal.as_ref().map_or(0, |r| r.exit_code),
+        next_actions: refusal
+            .as_ref()
+            .map(|r| r.next_actions.clone())
+            .unwrap_or_default(),
+        refusal_code: refusal.map(|r| r.refusal_code),
+    }
+}
+
+/// The bytes of a file by its name without `.json`.
+type FileReader<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
+
+fn decode<T: DeserializeOwned>(file: FileReader<'_>, name: &str) -> Result<T, String> {
+    let raw = file(name)?;
+    let (value, canonical): (T, Vec<u8>) =
+        from_strict_json(&raw, VERIFY_BUDGET).map_err(|e| format!("{name}: {e}"))?;
+    if canonical != raw {
+        return Err(format!("{name} is not canonical RFC 8785 JSON"));
+    }
+    Ok(value)
+}
+
+fn answer(file: FileReader<'_>, step: &str, cut: &str) -> Result<Option<GeoAnswer>, String> {
+    let manifest_of = |case: &str| -> Result<ExchangeManifest, String> {
+        decode(file, &format!("{}.manifest", case.to_lowercase()))
+    };
+    let body_of = |case: &str| file(&format!("{}.body.jcs", case.to_lowercase()));
+    let artifact_of = |case: &str| {
+        CompiledGeoArtifact::decode_strict(&body_of(case)?, VERIFY_BUDGET)
+            .map_err(|e| format!("{case}: {e}"))
+    };
+    let mapping: SupportMapping = decode(file, "support_mapping")?;
+    if CASES.contains(&step) {
+        let (manifest, body) = (manifest_of(step)?, body_of(step)?);
+        let label = (step, cut, None);
+        return Ok(Some(read(&manifest, &body, &mapping, READ_AT, label)));
+    }
+    let Some(control) = CONTROLS.iter().find(|control| control.id == step) else {
+        return Ok(None);
+    };
+    let mut parts = Parts {
+        manifest: manifest_of(control.base)?,
+        artifact: artifact_of(control.base)?,
+        mapping,
+        read_at: READ_AT,
+    };
+    (control.apply)(&mut parts, &artifact_of("P1")?);
+    if control.resealed {
+        parts.artifact.manifest =
+            geo_manifest_context_digest_for(&parts.manifest).map_err(|e| e.to_string())?;
+    }
+    let body = parts
+        .artifact
+        .to_canonical_jcs_bytes(VERIFY_BUDGET)
+        .map_err(|e| e.to_string())?;
+    if control.resealed {
+        parts.manifest.bytes = ExactU128(body.len() as u128);
+        parts.manifest.body = blake3_wire_digest(&body);
+    }
+    let changed = Changed {
+        base: control.base,
+        change: control.change,
+    };
+    let label = (step, cut, Some(changed));
+    Ok(Some(read(
+        &parts.manifest,
+        &body,
+        &parts.mapping,
+        parts.read_at,
+        label,
+    )))
+}
+
+/// Runs one step, a case or a control, on the exchange files in `folder`. `None` if there is no such step.
+pub fn answer_from_folder(
+    folder: &Path,
+    step: &str,
+    cut: &str,
+) -> Result<Option<GeoAnswer>, String> {
+    let file = |name: &str| {
+        let path = folder.join(format!("{name}.json"));
+        fs::read(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+    };
+    answer(&file, step, cut)
+}
+
+/// Every step in order: the five cases, then the controls.
+pub fn gate_geo_04_m0_steps() -> Vec<&'static str> {
+    let controls = CONTROLS.iter().map(|control| control.id);
+    CASES.into_iter().chain(controls).collect()
+}
+
+pub fn gate_geo_04_m0_pinned_inputs() -> Vec<PinnedInput> {
+    FILES
+        .iter()
+        .map(|(name, bytes)| PinnedInput {
+            name: (*name).to_owned(),
+            digest: blake3_wire_digest(bytes),
+            provenance: FixtureProvenance::SealedGenerated,
+        })
+        .collect()
+}
+
+pub fn gate_geo_04_m0_mutated_controls_digest() -> WireDigest {
+    let ids: Vec<&str> = CONTROLS.iter().map(|control| control.id).collect();
+    let roster = to_jcs_bytes(&ids, VERIFY_BUDGET);
+    blake3_wire_digest(&roster.expect("canonical control roster"))
+}
+
+/// The verifier's rerun: one digest for each step, from the exchange files built into the verifier.
 pub fn rerun_gate_geo_04_m0_v1(
     inputs: &[PinnedInput],
     argv: &[String],
 ) -> Result<Vec<OutputDigest>, VerifyFailure> {
-    let mut mode: Option<&str> = None;
-    let mut cut: Option<&str> = None;
-    let mut i = 0usize;
-    while i < argv.len() {
-        match argv[i].as_str() {
-            "--mode" => {
-                if mode.is_some() {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--mode (repeated)".into(),
-                    });
-                }
-                let Some(v) = argv.get(i + 1) else {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--mode (missing value)".into(),
-                    });
-                };
-                mode = Some(v.as_str());
-                i += 2;
-            }
-            "--cut" => {
-                if cut.is_some() {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--cut (repeated)".into(),
-                    });
-                }
-                let Some(v) = argv.get(i + 1) else {
-                    return Err(VerifyFailure::DisallowedArgument {
-                        arg: "--cut (missing value)".into(),
-                    });
-                };
-                cut = Some(v.as_str());
-                i += 2;
-            }
-            other => {
-                return Err(VerifyFailure::DisallowedArgument {
-                    arg: other.to_owned(),
-                });
-            }
-        }
-    }
-    if mode != Some("gate-geo-04-m0-v1") || cut != Some(GATE_GEO_04_M0_CUT) {
+    if *argv != ["--mode", MODE, "--cut", GATE_GEO_04_M0_CUT] {
         return Err(VerifyFailure::DisallowedArgument {
-            arg: format!("--mode {mode:?} --cut {cut:?}"),
+            arg: argv.join(" "),
         });
     }
-
-    // Defect #9: strictly enforce exact pinned input set (reject extra unexpected inputs!).
-    let expected = gate_geo_04_m0_roster_digest();
-    if inputs.len() != 1
-        || inputs[0].name != GATE_GEO_04_ROSTER_INPUT_NAME
-        || inputs[0].digest != expected
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "expected exactly 1 pinned input `{GATE_GEO_04_ROSTER_INPUT_NAME}` matching exchange-pack digest `{expected}`, got {} input(s)",
-                inputs.len()
-            ),
-        });
-    }
-
-    let supmap = decode_support_mapping(FIXTURE_SUPPORT_MAPPING)?;
-    let qctx = m0_query_context();
-
-    // P1: 1/1 qualified connection (420 m), shorter unqualified origin (180 m) excluded,
-    // honest software_version & propagated error budget!
-    let m_p1 = decode_manifest(FIXTURE_P1_MANIFEST, "p1")?;
-    let show_p1 = geo_show(
-        &m_p1,
-        FIXTURE_P1_BODY,
-        &qctx,
-        m0_required_predicates_for_lane,
-    )
-    .map_err(|e| VerifyFailure::RerunExecutionFailed {
-        detail: e.to_string(),
-    })?;
-    let explain_p1 = geo_explain(
-        &m_p1,
-        FIXTURE_P1_BODY,
-        &qctx,
-        m0_required_predicates_for_lane,
-    )
-    .map_err(|e| VerifyFailure::RerunExecutionFailed {
-        detail: e.to_string(),
-    })?;
-    let verify_p1 = geo_verify(
-        &m_p1,
-        FIXTURE_P1_BODY,
-        &supmap,
-        &qctx,
-        m0_required_predicates_for_lane,
-    )
-    .map_err(|e| VerifyFailure::RerunExecutionFailed {
-        detail: e.to_string(),
-    })?;
-    if verify_p1.qualified_lanes != vec!["lane-yard-to-gate".to_owned()]
-        || explain_p1.excluded_lanes.len() != 1
-        || explain_p1.excluded_lanes[0].0 != "lane-unqual-short-to-gate"
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "P1 failed to admit exactly 1/1 qualified lane and exclude shorter unqualified origin".into(),
-        });
-    }
-    if show_p1.software_version.contains("proj=")
-        || show_p1.software_version.contains("gdal=")
-        || show_p1.software_version.contains("pdal=")
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "P1 software_version contains unverified GIS tool claims: `{}`",
-                show_p1.software_version
-            ),
-        });
-    }
-
-    // N1: Wrong datum -> FQUARRY-REF-130 (exit 3).
-    let m_n1 = decode_manifest(FIXTURE_N1_MANIFEST, "n1")?;
-    let Err(n1_err) = geo_verify(
-        &m_n1,
-        FIXTURE_N1_BODY,
-        &supmap,
-        &qctx,
-        m0_required_predicates_for_lane,
-    ) else {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "N1 (wrong datum) unexpectedly succeeded".into(),
-        });
+    require_pinned_inputs(inputs, gate_geo_04_m0_pinned_inputs())?;
+    let file = |name: &str| {
+        let found = FILES.iter().find(|(known, _)| *known == name);
+        found
+            .map(|(_, bytes)| bytes.to_vec())
+            .ok_or_else(|| format!("no exchange file `{name}`"))
     };
-    if n1_err.refusal_code != FQUARRY_REF_130
-        || n1_err.exit_code != 3
-        || n1_err.next_actions != vec!["fquarry robot-docs refusal FQUARRY-REF-130"]
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!("N1 expected REF-130 exit 3 with M0 remedy, got {n1_err:?}"),
-        });
-    }
-
-    // N2: Reversed direction (valid digest) -> FQUARRY-REF-207 (exit 8).
-    let m_n2 = decode_manifest(FIXTURE_N2_MANIFEST, "n2")?;
-    let Err(n2_err) = geo_verify(
-        &m_n2,
-        FIXTURE_N2_BODY,
-        &supmap,
-        &qctx,
-        m0_required_predicates_for_lane,
-    ) else {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "N2 (reversed direction) unexpectedly succeeded".into(),
-        });
-    };
-    if n2_err.refusal_code != FQUARRY_REF_207
-        || n2_err.exit_code != 8
-        || n2_err.next_actions != vec!["fquarry robot-docs refusal FQUARRY-REF-207"]
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!("N2 expected REF-207 exit 8 with M0 remedy, got {n2_err:?}"),
-        });
-    }
-
-    // N3: Wrong purpose (valid digest) -> FQUARRY-REF-207 (exit 8).
-    let m_n3 = decode_manifest(FIXTURE_N3_MANIFEST, "n3")?;
-    let Err(n3_err) = geo_verify(
-        &m_n3,
-        FIXTURE_N3_BODY,
-        &supmap,
-        &qctx,
-        m0_required_predicates_for_lane,
-    ) else {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "N3 (wrong purpose) unexpectedly succeeded".into(),
-        });
-    };
-    if n3_err.refusal_code != FQUARRY_REF_207
-        || n3_err.exit_code != 8
-        || n3_err.next_actions != vec!["fquarry robot-docs refusal FQUARRY-REF-207"]
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!("N3 expected REF-207 exit 8 with M0 remedy, got {n3_err:?}"),
-        });
-    }
-
-    // N4: Well-formed stale restriction -> FQUARRY-REF-206 (exit 4).
-    let m_n4 = decode_manifest(FIXTURE_N4_MANIFEST, "n4")?;
-    let Err(n4_err) = geo_verify(
-        &m_n4,
-        FIXTURE_N4_BODY,
-        &supmap,
-        &qctx,
-        m0_required_predicates_for_lane,
-    ) else {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: "N4 (stale restriction) unexpectedly succeeded".into(),
-        });
-    };
-    if n4_err.refusal_code != FQUARRY_REF_206
-        || n4_err.exit_code != 4
-        || n4_err.next_actions != vec!["fquarry robot-docs refusal FQUARRY-REF-206"]
-    {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!("N4 expected REF-206 exit 4 with M0 remedy, got {n4_err:?}"),
-        });
-    }
-
-    let p1_bytes =
-        to_jcs_bytes(&(&show_p1, &explain_p1, &verify_p1), VERIFY_BUDGET).map_err(|e| {
-            VerifyFailure::RerunExecutionFailed {
-                detail: e.to_string(),
-            }
-        })?;
-    let neg_bytes =
-        to_jcs_bytes(&(&n1_err, &n2_err, &n3_err, &n4_err), VERIFY_BUDGET).map_err(|e| {
-            VerifyFailure::RerunExecutionFailed {
-                detail: e.to_string(),
-            }
-        })?;
-
-    Ok(vec![
-        OutputDigest {
-            name: "gate_geo_04_exchange_pack".into(),
-            digest: expected,
-        },
-        OutputDigest {
-            name: "gate_geo_04_p1_positive".into(),
-            digest: blake3_wire_digest(&p1_bytes),
-        },
-        OutputDigest {
-            name: "gate_geo_04_n1_n4_negatives".into(),
-            digest: blake3_wire_digest(&neg_bytes),
-        },
-    ])
+    gate_geo_04_m0_steps()
+        .into_iter()
+        .map(|step| {
+            let canonical = answer(&file, step, GATE_GEO_04_M0_CUT)
+                .and_then(|answer| {
+                    answer
+                        .ok_or_else(|| format!("no step `{step}`"))?
+                        .canonical()
+                })
+                .map_err(|detail| VerifyFailure::RerunExecutionFailed { detail })?;
+            Ok(OutputDigest {
+                name: step.to_owned(),
+                digest: blake3_wire_digest(canonical.as_bytes()),
+            })
+        })
+        .collect()
 }

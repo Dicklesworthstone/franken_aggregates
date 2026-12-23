@@ -13,6 +13,7 @@ use std::path::Path;
 
 use fquarry_wire::WireDigest;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::known_answers::blake3_wire_digest;
 
@@ -37,7 +38,8 @@ pub fn compute_stage_key(
     treatment: &str,
     bead: &str,
 ) -> WireDigest {
-    let payload = format!("fquarry.stage_key.v1\n{milestone}\n{gate}\n{scope}\n{treatment}\n{bead}");
+    let payload =
+        format!("fquarry.stage_key.v1\n{milestone}\n{gate}\n{scope}\n{treatment}\n{bead}");
     blake3_wire_digest(payload.as_bytes())
 }
 
@@ -130,6 +132,8 @@ pub enum StageDesignKind {
     },
     ProducerRegistered {
         producer: String,
+        expected_roster: String,
+        mutated_controls: String,
     },
     ProducerSlot {
         producer: String,
@@ -218,6 +222,8 @@ pub fn parse_stage_designs_toml(text: &str) -> Result<Vec<StageDesignEntry>, Str
             },
             "producer_registered" => StageDesignKind::ProducerRegistered {
                 producer: req("producer")?,
+                expected_roster: req("expected_roster")?,
+                mutated_controls: req("mutated_controls")?,
             },
             "producer_slot" => StageDesignKind::ProducerSlot {
                 producer: req("producer")?,
@@ -271,7 +277,10 @@ pub fn parse_power_register_toml(text: &str) -> Result<Vec<PowerRegisterRow>, St
     Ok(out)
 }
 
-fn parse_array_of_tables(text: &str, header: &str) -> Result<Vec<BTreeMap<String, String>>, String> {
+fn parse_array_of_tables(
+    text: &str,
+    header: &str,
+) -> Result<Vec<BTreeMap<String, String>>, String> {
     let expected_hdr = format!("[[{header}]]");
     let mut tables: Vec<BTreeMap<String, String>> = Vec::new();
     let mut current: Option<BTreeMap<String, String>> = None;
@@ -360,15 +369,66 @@ fn target_milestone_matches(row_ms: &str, target_ms: &str) -> bool {
     false
 }
 
+/// The stage registration behind a design's roster, if it has one, or why the roster does not hold.
+///
+/// `expected_roster` names committed step-roster files, separated by commas, or one `stage.json`.
+/// `mutated_controls` names steps of those files, or repeats the digest that the registration in
+/// `stage.json` gives its controls. `tools/oc/plan_lint.py` applies the same rule.
+fn read_roster(
+    repo_root: &Path,
+    gate: &str,
+    expected_roster: &str,
+    mutated_controls: &str,
+) -> Result<Option<Value>, String> {
+    let mut steps = BTreeSet::new();
+    let mut registration = None;
+    for path in expected_roster.split(',').map(str::trim) {
+        let mut roster: Value = fs::read(repo_root.join(path))
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
+            .map_err(|e| format!("cannot read roster `{path}`: {e}"))?;
+        if let Some(stage) = roster.get_mut("registration").map(Value::take) {
+            if stage["gate"] != gate {
+                return Err(format!("`{path}` registers {}", stage["gate"]));
+            }
+            roster = stage["expected_roster"].clone();
+            registration = Some(stage);
+        }
+        let known = steps.len();
+        let listed = roster["steps"].as_array().into_iter().flatten();
+        steps.extend(listed.filter_map(|step| step["step"].as_str().map(str::to_owned)));
+        if steps.len() == known {
+            return Err(format!("`{path}` adds no step"));
+        }
+    }
+    if let Some(stage) = &registration {
+        if stage["operating_characteristic"]["Deterministic"]["mutated_controls"]
+            != mutated_controls
+        {
+            return Err("mutated_controls is not the digest in the registration".into());
+        }
+    } else if let Some(missing) = mutated_controls
+        .split(',')
+        .map(str::trim)
+        .find(|name| !steps.contains(*name))
+    {
+        return Err(format!(
+            "mutated control `{missing}` is no step of the roster"
+        ));
+    }
+    Ok(registration)
+}
+
 /// Lint all §45.3 stage rows against the stage-design registry, power register, pinned
-/// `tools/oc/` scripts on disk, and optional verifier trust-root registrations (`GATE-VERIFY-02`).
+/// `tools/oc/` scripts on disk, and the stages of a verifier's trust root, if one is given
+/// (`GATE-VERIFY-02`).
 pub fn lint_plan_stages(
     rows: &[Section45StageRow],
     designs: &[StageDesignEntry],
     power_rows: &[PowerRegisterRow],
     repo_root: &Path,
     milestone: &str,
-    trust_root_registered_stages: Option<&BTreeSet<WireDigest>>,
+    trust_root_stages: Option<&[Value]>,
 ) -> PlanLintSummary {
     let mut issues = Vec::new();
     let mut by_key: BTreeMap<&WireDigest, &StageDesignEntry> = BTreeMap::new();
@@ -406,11 +466,18 @@ pub fn lint_plan_stages(
                 expected_roster,
                 mutated_controls,
             } => {
-                if expected_roster.trim().is_empty() || mutated_controls.trim().is_empty() {
+                // A later milestone may still have only names here; it registers the files at its cut.
+                let problem = if is_target {
+                    read_roster(repo_root, &row.gate, expected_roster, mutated_controls).err()
+                } else {
+                    (expected_roster.trim().is_empty() || mutated_controls.trim().is_empty())
+                        .then(|| "expected_roster and mutated_controls must be non-empty".into())
+                };
+                if let Some(detail) = problem {
                     issues.push(PlanLintIssue {
-                        category: "invalid_deterministic_design".into(),
+                        category: "invalid_roster".into(),
                         target: row.stage_key.as_str().to_owned(),
-                        detail: "expected_roster and mutated_controls must be non-empty".into(),
+                        detail,
                     });
                 }
                 entry_counts.0 += 1;
@@ -479,7 +546,21 @@ pub fn lint_plan_stages(
                 }
                 entry_counts.0 += 1;
             }
-            StageDesignKind::ProducerRegistered { producer } => {
+            StageDesignKind::ProducerRegistered {
+                producer,
+                expected_roster,
+                mutated_controls,
+            } => {
+                let registration =
+                    read_roster(repo_root, &row.gate, expected_roster, mutated_controls)
+                        .unwrap_or_else(|detail| {
+                            issues.push(PlanLintIssue {
+                                category: "invalid_roster".into(),
+                                target: row.stage_key.as_str().to_owned(),
+                                detail,
+                            });
+                            None
+                        });
                 if !is_target {
                     issues.push(PlanLintIssue {
                         category: "wrong_milestone_kind".into(),
@@ -494,9 +575,15 @@ pub fn lint_plan_stages(
                         detail: "producer_registered slot requires non-empty producer".into(),
                     });
                 }
-                if let Some(tr_set) = trust_root_registered_stages
-                    && !tr_set.contains(&row.stage_key)
-                {
+                let registered = |stages: &[Value]| {
+                    let fields = registration.as_ref().and_then(Value::as_object);
+                    fields.is_some_and(|fields| {
+                        stages
+                            .iter()
+                            .any(|stage| fields.iter().all(|(k, v)| stage.get(k) == Some(v)))
+                    })
+                };
+                if trust_root_stages.is_some_and(|stages| !registered(stages)) {
                     issues.push(PlanLintIssue {
                         category: "missing_producer_registration".into(),
                         target: row.stage_key.as_str().to_owned(),
@@ -824,10 +911,7 @@ fn has_iso_or_named_date(para: &str) -> bool {
             && (1..=31).contains(&day)
         {
             let yr = win[2].trim_end_matches(['.', ')', ';', ',']);
-            if yr.len() == 4
-                && yr.starts_with("20")
-                && yr.bytes().all(|c| c.is_ascii_digit())
-            {
+            if yr.len() == 4 && yr.starts_with("20") && yr.bytes().all(|c| c.is_ascii_digit()) {
                 return true;
             }
         }
