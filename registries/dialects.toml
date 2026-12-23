@@ -15,6 +15,9 @@
 #   scan across all emitted fields (`FQUARRY-REF-265`, exit 7).
 # - Suppressed cells (`suppression_tokens`) remain typed `Absence`/`Redacted`; zero-coercion
 #   refuses `FQUARRY-REF-254` (exit 3).
+# - `withheld_by_flag` is for a publisher that prints 0 for a withheld figure and says so in a flag column. The
+#   figures of a marked row become typed absences. An unknown mark, a figure under a mark or a part of the named
+#   columns refuses `FQUARRY-REF-261` (exit 8).
 # - `quote_rule` is `rfc4180` unless a row says otherwise. `publisher_unescaped` is for a publisher
 #   that wraps text in quotes and leaves inner quotes as they are: every record needs the header's
 #   number of cells and the row's `line_ending`, or the file refuses `FQUARRY-REF-261` (exit 8).
@@ -220,8 +223,38 @@ crs = "none"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["N", "D", "W", "x"]
-untrusted_text_columns = ["AREA_TITLE", "INDUSTRY_TITLE"]
-notes = "BLS QCEW; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0."
+untrusted_text_columns = [
+  "AREA_FIPS", "OWN_CODE", "INDUSTRY_CODE", "AGGLVL_CODE", "SIZE_CODE", "YEAR", "QTR", "AREA_TITLE", "INDUSTRY_TITLE",
+]
+notes = "BLS QCEW; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0. The counts of establishments are always disclosed. BLS documents blank and N as marks, not the - of counties with 0 establishments."
+
+[[dialects.withheld_by_flag]]
+flag = "disclosure_code"
+withheld = ["N"]
+unexplained = ["-"]
+columns = [
+  "month1_emplvl", "month2_emplvl", "month3_emplvl", "total_qtrly_wages", "taxable_qtrly_wages",
+  "qtrly_contributions", "avg_wkly_wage",
+]
+
+[[dialects.withheld_by_flag]]
+flag = "lq_disclosure_code"
+withheld = ["N"]
+columns = [
+  "lq_month1_emplvl", "lq_month2_emplvl", "lq_month3_emplvl", "lq_total_qtrly_wages", "lq_taxable_qtrly_wages",
+  "lq_qtrly_contributions", "lq_avg_wkly_wage",
+]
+
+[[dialects.withheld_by_flag]]
+flag = "oty_disclosure_code"
+withheld = ["N"]
+columns = [
+  "oty_month1_emplvl_chg", "oty_month1_emplvl_pct_chg", "oty_month2_emplvl_chg", "oty_month2_emplvl_pct_chg",
+  "oty_month3_emplvl_chg", "oty_month3_emplvl_pct_chg", "oty_total_qtrly_wages_chg",
+  "oty_total_qtrly_wages_pct_chg", "oty_taxable_qtrly_wages_chg", "oty_taxable_qtrly_wages_pct_chg",
+  "oty_qtrly_contributions_chg", "oty_qtrly_contributions_pct_chg", "oty_avg_wkly_wage_chg",
+  "oty_avg_wkly_wage_pct_chg",
+]
 
 [[dialects]]
 dialect_id = "bls_api_json_v1"
@@ -237,8 +270,8 @@ crs = "none"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["-"]
-untrusted_text_columns = []
-notes = "BLS public API answer: one array of year, period and value for a series. The series id fixes the unit: an index number for a producer price (E823), dollars an hour for a mean hourly wage, dollars a year for an annual one (E825)."
+untrusted_text_columns = ["YEAR"]
+notes = "BLS public API answer: one array of year, period and value for a series. The series id fixes the unit: an index number for a producer price (E823), dollars an hour for a mean hourly wage, dollars a year for an annual one (E825). Period M13 is the average of the year, and footnote code P marks a preliminary value."
 
 [[dialects]]
 dialect_id = "eia_macro_csv_v1"
