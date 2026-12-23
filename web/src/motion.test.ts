@@ -430,4 +430,5 @@ test("what the hopper is fed comes off the four belts", () => {
   expect(Math.abs(missing)).toBeLessThan(1.05 * 2680 * FEED.large ** 3);
   // No machine or chute lets more than one part in a hundred fall beside it.
   expect(last.weighed![4]! - first.weighed![4]!).toBeLessThan(0.01 * 12 * FULL.feed * TPH);
-}, 300_000);
+  // Working out these seconds took 580 s on a Mac with a load of 390, so the limit leaves room for that.
+}, 900_000);
