@@ -30,6 +30,19 @@ then also carries `unescaped_quoting`: how many cells hold an inner quote, and t
 file rebuilt from its decoded cells. Main refuses a worker reply whose digest differs from the
 original member's, so a cell that lost a byte cannot pass.
 
+The dialect row's `withheld_by_flag` rules are for a publisher that prints 0 for a withheld figure and marks
+the row in a flag column (BD-019.04, BLS QCEW). Each rule names the flag, its `withheld` marks, its
+`unexplained` marks and the columns that the flag speaks for, spelled as in the file:
+- An empty flag leaves the figures as they are, so a printed 0 without a mark is a real 0.
+- Under a mark every named cell becomes `Absent` and keeps its printed 0 as the raw token. A `withheld` mark
+  gives `AgencySuppressed` and counts in `suppressed_cells_count`. An `unexplained` one gives `NotObservable`.
+- The mark itself stays readable as text.
+- A mark that the rule does not name, a figure under a mark, or a table with only a part of the named columns
+  refuses the file (FQUARRY-REF-261, exit 8) without printing the value. A table with none of them is not
+  covered by the rule, and the older check for a zero beside a suppression mark (FQUARRY-REF-254) applies.
+- A rule without marks or columns, or one that names a column or a mark twice, refuses the registry
+  (FQUARRY-REF-260, exit 3).
+
 Malformed-width PII redaction and residual scans cover the complete logical record,
 including embedded newlines. The shared synthetic fixture and standalone integration
 tests compare all report fields and canonical digests with the main CLI, including the
@@ -261,6 +274,14 @@ flag is accepted because complete ArcGIS responses may omit it. These checks cov
 the selected returned response, not pagination across a service, independent
 completeness, or whole-source coverage. Original bytes remain the authority for
 metadata outside the explicitly selected attribute table.
+
+The `bls_series` shape (BD-019.04) reads a whole answer of the BLS public data API, one row for each value of
+each series. The pointer is empty, and the selection must take all eight fields: `seriesID`, `year`, `period`,
+`periodName`, `latest`, `value`, `footnotes/code` and `footnotes/text`. So a preliminary value cannot lose its
+footnote. A value with several footnotes has one line for each in both footnote cells. Values keep their
+printed digits. The answer refuses (FQUARRY-REF-261, exit 8) when its status is not `REQUEST_SUCCEEDED`, when
+an object has a field that is missing or not known here, when a series or a period is repeated, or when it has
+a message other than BLS's "No Data Available" for a year in which the series has no value.
 
 Native PII field identities cannot be aliased into retained output columns. Dropped
 numeric fields contribute both original and normalized spellings to the private

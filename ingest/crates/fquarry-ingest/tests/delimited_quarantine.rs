@@ -1,8 +1,13 @@
 //! Shared synthetic known answers for logical-record quarantine in the isolated ingest closure.
 
+use std::collections::BTreeMap;
+
 use fquarry_ingest::dialect::DialectRegistryFile;
-use fquarry_ingest::quarantine::{CellValue, QuarantineOptions, quarantine_bytes};
-use fquarry_ingest::{FQUARRY_REF_260, FQUARRY_REF_261, FQUARRY_REF_265};
+use fquarry_ingest::quarantine::{
+    AbsenceReason, CellValue, QuarantineOptions, QuarantineOutcome, QuarantinedRow, Untrusted,
+    quarantine_bytes,
+};
+use fquarry_ingest::{FQUARRY_REF_260, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 use fquarry_wire::canonical::to_jcs_bytes;
 use fquarry_wire::corpus::delimited::QuoteRule;
 use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, QuarantineReportWire, sha256_wire_digest};
@@ -88,6 +93,254 @@ fn msha_text_columns_keep_inner_quotes_as_untrusted_data() {
     let error = quarantine_bytes("msha.mines", &default, raw, &options).unwrap_err();
     assert_eq!(error.code, FQUARRY_REF_261);
     assert_eq!(error.reason, "characters_after_closing_quote");
+}
+
+/// The figures of a QCEW row, in the order of the file. The other two groups are named after them.
+const FIGURES: [&str; 7] = [
+    "month1_emplvl",
+    "month2_emplvl",
+    "month3_emplvl",
+    "total_qtrly_wages",
+    "taxable_qtrly_wages",
+    "qtrly_contributions",
+    "avg_wkly_wage",
+];
+
+fn qcew_header() -> Vec<String> {
+    let mut header = vec!["area_fips".into(), "disclosure_code".into()];
+    header.push("qtrly_estabs".into());
+    header.extend(FIGURES.map(String::from));
+    header.push("lq_disclosure_code".into());
+    header.extend(FIGURES.map(|name| format!("lq_{name}")));
+    header.push("oty_disclosure_code".into());
+    for name in FIGURES {
+        header.extend([format!("oty_{name}_chg"), format!("oty_{name}_pct_chg")]);
+    }
+    header
+}
+
+/// One synthetic row: area, establishments, the three marks and one figure for each group. A group with a
+/// mark prints 0.
+fn qcew_row(area: &str, establishments: u32, marks: [&str; 3], figures: [&str; 3]) -> Vec<String> {
+    let mut row = vec![area.to_owned()];
+    for (group, cells) in [7, 7, 14].into_iter().enumerate() {
+        row.push(marks[group].to_owned());
+        if group == 0 {
+            row.push(establishments.to_string());
+        }
+        let printed = if marks[group].is_empty() {
+            figures[group]
+        } else {
+            "0"
+        };
+        row.extend(std::iter::repeat_n(printed.to_owned(), cells));
+    }
+    row
+}
+
+fn qcew(rows: &[Vec<String>]) -> Result<QuarantineOutcome, IngestError> {
+    let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    let dialect = registry
+        .require_dialect("bls_qcew_csv_v1", "bls.qcew")
+        .unwrap();
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| format!("\"{}\"\r\n", row.join("\",\"")))
+        .collect();
+    quarantine_bytes(
+        "bls.qcew",
+        dialect,
+        lines.concat().as_bytes(),
+        &QuarantineOptions::default(),
+    )
+}
+
+#[test]
+fn a_figure_that_a_flag_withholds_is_an_absence_and_not_a_zero() {
+    let outcome = qcew(&[
+        qcew_header(),
+        qcew_row("01000", 19, ["", "", ""], ["250", "1.25", "0"]),
+        qcew_row("01073", 5, ["N", "N", "N"], ["", "", ""]),
+        qcew_row("12019", 0, ["-", "N", "N"], ["", "", ""]),
+        qcew_row("02000", 4, ["", "", "N"], ["31", "0.5", ""]),
+    ])
+    .unwrap();
+    assert_eq!(outcome.report.rows_accepted, 4);
+    // Rows two to four: 7 + 7 + 14, then 7 + 14, then 14. The cells under `-` are not counted as withheld.
+    assert_eq!(outcome.suppressed_cells_count, 28 + 21 + 14);
+    let cell = |row: usize, column: &str| outcome.accepted_rows[row].cells[column].clone();
+    let text = |value: &str| CellValue::Text {
+        value: Untrusted::new(value.to_owned()),
+    };
+    let number = |value: i128| CellValue::Integer {
+        value,
+        unit_native: "column_defined".into(),
+    };
+    let absent = |reason| CellValue::Absent {
+        raw_token: "0".into(),
+        reason,
+    };
+    // A printed 0 without a mark is a figure, and so is every count of establishments.
+    assert_eq!(cell(0, "month3_emplvl"), number(250));
+    assert_eq!(cell(0, "lq_month3_emplvl"), text("1.25"));
+    assert_eq!(cell(0, "oty_month3_emplvl_chg"), number(0));
+    let counts = [0, 1, 2, 3].map(|row| cell(row, "qtrly_estabs"));
+    assert_eq!(counts, [19, 5, 0, 4].map(number));
+    for name in FIGURES {
+        assert_eq!(cell(1, name), absent(AbsenceReason::AgencySuppressed));
+        assert_eq!(cell(2, name), absent(AbsenceReason::NotObservable));
+        assert_eq!(cell(3, name), number(31));
+        for other in [format!("lq_{name}"), format!("oty_{name}_pct_chg")] {
+            assert_eq!(cell(2, &other), absent(AbsenceReason::AgencySuppressed));
+        }
+    }
+    // The marks stay readable, and an area code keeps its leading zero.
+    assert_eq!(cell(0, "disclosure_code"), CellValue::Empty);
+    assert_eq!(cell(1, "disclosure_code"), text("N"));
+    assert_eq!(cell(2, "disclosure_code"), text("-"));
+    assert_eq!(cell(1, "area_fips"), text("01073"));
+}
+
+#[test]
+fn a_flag_that_is_unknown_contradicted_or_missing_refuses_the_file() {
+    let refusal = |rows: &[Vec<String>], reason: &str| {
+        let error = qcew(rows).unwrap_err();
+        assert_eq!((error.code.as_str(), error.exit_code), (FQUARRY_REF_261, 8));
+        assert_eq!(error.reason, reason);
+        assert!(!error.message.contains("4321"), "{}", error.message);
+    };
+    let row = qcew_row("01073", 5, ["N", "N", "N"], ["", "", ""]);
+    let place = |name: &str| qcew_header().iter().position(|column| column == name);
+    let changed = |name: &str, value: &str| {
+        let mut changed = row.clone();
+        changed[place(name).unwrap()] = value.to_owned();
+        [qcew_header(), changed]
+    };
+    refusal(&changed("disclosure_code", "X"), "unknown_disclosure_mark");
+    refusal(
+        &changed("lq_disclosure_code", "-"),
+        "unknown_disclosure_mark",
+    );
+    refusal(
+        &changed("month2_emplvl", "4321"),
+        "figure_under_a_disclosure_mark",
+    );
+    refusal(
+        &changed("oty_avg_wkly_wage_pct_chg", "4321.5"),
+        "figure_under_a_disclosure_mark",
+    );
+    // Without the flag, or without one of its columns, a withheld figure could pass for a zero.
+    for name in ["disclosure_code", "oty_disclosure_code", "avg_wkly_wage"] {
+        let without = [qcew_header(), row.clone()].map(|mut cells| {
+            cells.remove(place(name).unwrap());
+            cells
+        });
+        refusal(&without, "flagged_columns_are_incomplete");
+    }
+}
+
+#[test]
+fn a_flag_rule_names_each_mark_and_column_once_or_the_registry_refuses() {
+    let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    let with_rules: Vec<_> = registry
+        .dialects
+        .iter()
+        .filter(|row| !row.withheld_by_flag.is_empty())
+        .map(|row| (row.dialect_id.as_str(), row.withheld_by_flag.len()))
+        .collect();
+    assert_eq!(with_rules, [("bls_qcew_csv_v1", 3)]);
+
+    let rule = "flag = \"disclosure_code\"\nwithheld = [\"N\"]\nunexplained = [\"-\"]\n";
+    assert_eq!(DIALECTS_TOML.matches(rule).count(), 1);
+    for (changed, reason) in [
+        (rule.replace("[\"N\"]", "[]"), "invalid_withheld_by_flag"),
+        (
+            rule.replace("[\"-\"]", "[\"N\"]"),
+            "invalid_withheld_by_flag",
+        ),
+        (
+            rule.replace("[\"-\"]", "[\" - \"]"),
+            "invalid_withheld_by_flag",
+        ),
+        (
+            rule.replace("\"disclosure_code\"", "\"month1_emplvl\""),
+            "invalid_withheld_by_flag",
+        ),
+        (
+            rule.replace("\"disclosure_code\"", "\"LQ_disclosure_code\""),
+            "invalid_withheld_by_flag",
+        ),
+        (
+            format!("{rule}guess = true\n"),
+            "dialect_registry_decode_failed",
+        ),
+    ] {
+        let registry = DIALECTS_TOML.replace(rule, &changed);
+        let error = DialectRegistryFile::decode_strict(&registry).unwrap_err();
+        assert_eq!((error.code.as_str(), error.exit_code), (FQUARRY_REF_260, 3));
+        assert_eq!(error.reason, reason, "{changed}");
+    }
+}
+
+/// BLS, QCEW, NAICS 212312, first quarter of 2026. The expected values come from Python's `csv` module.
+#[test]
+#[ignore = "reads a captured file: set FQUARRY_MIRROR_CAS on the mirror host"]
+fn captured_county_counts_of_quarries_add_up_to_every_state() {
+    let digest = "e9eebd3e7ab544b997fcbc3f875e94142c4c75aed391634af5842e8d6415fa1b";
+    let store = std::env::var("FQUARRY_MIRROR_CAS").expect("FQUARRY_MIRROR_CAS names the store");
+    let raw = std::fs::read(std::path::Path::new(&store).join("e9").join(digest)).unwrap();
+    assert_eq!(sha256_wire_digest(&raw).as_str(), digest);
+    let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    let dialect = registry
+        .require_dialect("bls_qcew_csv_v1", "bls.qcew")
+        .unwrap();
+    let options = QuarantineOptions::default();
+    let outcome = quarantine_bytes("bls.qcew", dialect, &raw, &options).unwrap();
+    let report = &outcome.report;
+    assert_eq!((report.rows_in, report.rows_accepted), (762, 762));
+    assert_eq!(outcome.headers.len(), 42);
+    // 704, 721 and 725 rows are marked N in the three groups of 7, 7 and 14 figures.
+    assert_eq!(outcome.suppressed_cells_count, 704 * 7 + 721 * 7 + 725 * 14);
+    let text = |row: &QuarantinedRow, column: &str| match &row.cells[column] {
+        CellValue::Text { value } => value.as_untrusted().clone(),
+        other => panic!("{column}: {other:?}"),
+    };
+    let number = |row: &QuarantinedRow, column: &str| match &row.cells[column] {
+        CellValue::Integer { value, .. } => Some(*value),
+        _ => None,
+    };
+    let mut counties = BTreeMap::new();
+    let mut states = BTreeMap::new();
+    let mut nation = Vec::new();
+    let (mut unexplained, mut jobs_by_state) = (0, 0);
+    for row in &outcome.accepted_rows {
+        let quarries = number(row, "qtrly_estabs").unwrap();
+        let state = text(row, "area_fips")[..2].to_owned();
+        match text(row, "agglvl_code").as_str() {
+            "78" => *counties.entry(state).or_insert(0) += quarries,
+            "58" => {
+                states.insert(state, quarries);
+                jobs_by_state += number(row, "month3_emplvl").unwrap_or(0);
+            }
+            "18" => nation.push((quarries, number(row, "month3_emplvl"))),
+            other => panic!("level {other}"),
+        }
+        let marked = |cell: &&CellValue| {
+            matches!(cell, CellValue::Absent { raw_token, reason: AbsenceReason::NotObservable }
+                if raw_token == "0")
+        };
+        unexplained += row.cells.values().filter(marked).count();
+    }
+    // The 17 counties marked `-` have 0 quarries. With them, every state is the sum of its counties.
+    assert_eq!(unexplained, 17 * 7);
+    assert_eq!(states.len(), 41);
+    assert_eq!(states, counties);
+    // The nation leaves out the 2 quarries of Puerto Rico.
+    assert_eq!(states.values().sum::<i128>(), 1183);
+    assert_eq!((states["72"], states["48"], states["42"]), (2, 68, 88));
+    assert_eq!(nation, [(1181, Some(23_500))]);
+    // 28 states print their jobs. The others are withheld, so their sum falls short of the nation.
+    assert_eq!(jobs_by_state, 22_915);
 }
 
 #[test]

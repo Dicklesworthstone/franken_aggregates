@@ -7,7 +7,7 @@ use fquarry_ingest::quarantine::{
 };
 use fquarry_ingest::{IngestError, sha256_wire_digest};
 use fquarry_wire::corpus::quarantine_worker::{
-    JsonTableColumn, JsonTableSelection, JsonTableShape,
+    JsonTableColumn, JsonTableSelection, JsonTableShape, decode_json_table_selection,
 };
 use proptest::prelude::*;
 
@@ -400,6 +400,270 @@ fn missing_selection_plain_text_under_json_and_incompatible_dialects_refuse() {
         records(&deep, one_column()).unwrap_err().code,
         "FQUARRY-REF-261"
     );
+}
+
+fn bls_selection() -> JsonTableSelection {
+    let table = include_str!("fixtures/bls_series_table.json");
+    decode_json_table_selection(table.as_bytes()).unwrap()
+}
+
+fn bls(raw: &[u8], selected: JsonTableSelection) -> Result<QuarantineOutcome, IngestError> {
+    quarantine_bytes(
+        "bls.ppi",
+        &dialect("bls_api_json_v1", "bls.ppi"),
+        raw,
+        &QuarantineOptions {
+            json_table: Some(selected),
+            ..Default::default()
+        },
+    )
+}
+
+/// A synthetic answer in the form of the BLS public data API.
+const BLS_ANSWER: &str = r#"{"status":"REQUEST_SUCCEEDED","responseTime":9,
+    "message":["No Data Available for Series SYN1 Year: 2024"],
+    "Results":{"series":[
+        {"seriesID":"SYN1","data":[
+            {"year":"2026","period":"M02","periodName":"February","latest":"true","value":"563.250",
+             "footnotes":[{"code":"P","text":"Preliminary."},{"code":"R","text":"Revised, once."}]},
+            {"year":"2025","period":"M13","periodName":"Annual","value":"526.8","footnotes":[{}]}]},
+        {"seriesID":"SYN2","data":[
+            {"year":"2026","period":"A01","periodName":"Annual","value":"9690","footnotes":[{}]},
+            {"year":"2025","period":"A01","periodName":"Annual","value":"-","footnotes":[{}]}]}]}}"#;
+
+fn shown(outcome: &QuarantineOutcome, row: usize, column: &str) -> String {
+    match &outcome.accepted_rows[row].cells[column] {
+        CellValue::Text { value } => value.as_untrusted().clone(),
+        CellValue::Integer { value, unit_native } => format!("{value} {unit_native}"),
+        CellValue::Absent { raw_token, reason } => format!("{reason:?} {raw_token}"),
+        CellValue::Empty => String::new(),
+    }
+}
+
+#[test]
+fn a_bls_answer_keeps_every_series_period_and_footnote() {
+    let outcome = bls(BLS_ANSWER.as_bytes(), bls_selection()).unwrap();
+    let report = &outcome.report;
+    assert_eq!((report.rows_in, report.rows_accepted), (4, 4));
+    let proof = outcome.json_table.as_ref().unwrap();
+    assert_eq!((proof.selected_rows, proof.selected_columns), (4, 8));
+    let columns = [
+        "SERIES_ID",
+        "YEAR",
+        "PERIOD",
+        "PERIOD_NAME",
+        "LATEST",
+        "VALUE",
+        "FOOTNOTE_CODE",
+        "FOOTNOTE_TEXT",
+    ];
+    assert_eq!(outcome.headers, columns);
+    let row = |at: usize| columns.map(|column| shown(&outcome, at, column));
+    // A value keeps its printed digits, and the year is a label and not a quantity.
+    let first = ["SYN1", "2026", "M02", "February", "true", "563.250"];
+    assert_eq!(row(0)[..6], first);
+    assert_eq!(row(0)[6..], ["P\nR", "Preliminary.\nRevised, once."]);
+    let annual = ["SYN1", "2025", "M13", "Annual", "", "526.8", "", ""];
+    assert_eq!(row(1), annual);
+    assert_eq!(row(2)[5], "9690 series_defined");
+    assert_eq!(row(3)[5], "AgencySuppressed -");
+
+    // The order of the columns is the caller's.
+    let mut turned = bls_selection();
+    turned.columns.reverse();
+    let outcome = bls(BLS_ANSWER.as_bytes(), turned).unwrap();
+    assert_eq!(outcome.headers[7], "SERIES_ID");
+    assert_eq!(shown(&outcome, 0, "VALUE"), "563.250");
+}
+
+#[test]
+fn a_bls_answer_that_failed_or_says_something_new_refuses() {
+    for (from, to, reason) in [
+        (
+            "REQUEST_SUCCEEDED",
+            "REQUEST_NOT_PROCESSED",
+            "bls_request_did_not_succeed",
+        ),
+        ("\"responseTime\":9,", "", "unknown_bls_answer_field"),
+        (
+            "\"responseTime\":9",
+            "\"responseTime\":9,\"more\":1",
+            "unknown_bls_answer_field",
+        ),
+        (
+            "{\"series\"",
+            "{\"page\":1,\"series\"",
+            "unknown_bls_answer_field",
+        ),
+        (
+            "{\"seriesID\":\"SYN2\"",
+            "{\"catalog\":{},\"seriesID\":\"SYN2\"",
+            "unknown_bls_series_field",
+        ),
+        ("\"SYN2\"", "\"SYN1\"", "bls_series_is_empty_or_repeated"),
+        (
+            "SYN1 Year: 2024",
+            "SYN1 Year: 2025",
+            "bls_message_contradicts_the_series",
+        ),
+        (
+            "SYN1 Year: 2024",
+            "SYN3 Year: 2024",
+            "bls_message_contradicts_the_series",
+        ),
+        (
+            "No Data Available",
+            "Some Data Omitted",
+            "unknown_bls_message",
+        ),
+        (
+            "\"latest\":\"true\"",
+            "\"latest\":\"false\"",
+            "unknown_bls_latest_flag",
+        ),
+        (
+            "\"value\":\"9690\"",
+            "\"value\":\"9690\",\"revised\":\"1\"",
+            "unknown_bls_value_field",
+        ),
+        ("\"value\":\"9690\",", "", "unknown_bls_value_field"),
+        (
+            "\"value\":\"9690\"",
+            "\"value\":\"\"",
+            "bls_period_or_value_is_empty",
+        ),
+        (
+            "\"value\":\"9690\"",
+            "\"value\":9690",
+            "invalid_json_string_cell",
+        ),
+        (
+            "\"year\":\"2025\",\"period\":\"A01\"",
+            "\"year\":\"2026\",\"period\":\"A01\"",
+            "bls_period_is_repeated",
+        ),
+        (
+            "\"year\":\"2025\",\"period\":\"A01\"",
+            "\"year\":\"25\",\"period\":\"A01\"",
+            "bls_year_is_not_four_digits",
+        ),
+        (
+            "{\"code\":\"P\",\"text\"",
+            "{\"code\":\"P\",\"since\":1,\"text\"",
+            "unknown_bls_footnote_field",
+        ),
+        (
+            "{\"code\":\"P\"",
+            "{\"code\":\"\"",
+            "bls_footnote_is_not_one_line",
+        ),
+        (
+            "Preliminary.",
+            "Preliminary.\\nR",
+            "bls_footnote_is_not_one_line",
+        ),
+    ] {
+        assert_eq!(BLS_ANSWER.matches(from).count(), 1, "{from}");
+        let error = bls(BLS_ANSWER.replace(from, to).as_bytes(), bls_selection()).unwrap_err();
+        assert_eq!(
+            (error.code.as_str(), error.exit_code),
+            ("FQUARRY-REF-261", 8)
+        );
+        assert_eq!(error.reason, reason, "{from} to {to}");
+    }
+    let nothing =
+        r#"{"status":"REQUEST_SUCCEEDED","responseTime":1,"message":[],"Results":{"series":[]}}"#;
+    let error = bls(nothing.as_bytes(), bls_selection()).unwrap_err();
+    assert_eq!(error.reason, "bls_series_is_empty_or_repeated");
+}
+
+#[test]
+fn a_bls_selection_cannot_leave_out_a_field() {
+    let mut without_footnotes = bls_selection();
+    without_footnotes.columns.pop();
+    let mut below_the_root = bls_selection();
+    below_the_root.pointer = "/Results".into();
+    let mut renamed = bls_selection();
+    renamed.columns[7].field = "footnotes".into();
+    for selected in [without_footnotes, below_the_root, renamed] {
+        let error = bls(BLS_ANSWER.as_bytes(), selected).unwrap_err();
+        assert_eq!(error.reason, "bls_series_selection_must_take_every_field");
+    }
+}
+
+/// The five captured answers of BLS. The expected values come from Python's `json` module.
+#[test]
+#[ignore = "reads captured files: set FQUARRY_MIRROR_CAS on the mirror host"]
+fn captured_bls_series_keep_their_preliminary_months() {
+    let store = std::env::var("FQUARRY_MIRROR_CAS").expect("FQUARRY_MIRROR_CAS names the store");
+    // Source, digest, series, rows, newest period and value.
+    let monthly = "Preliminary. All indexes are subject to monthly revisions up to four months after original publication.";
+    for (source, digest, series, rows, newest) in [
+        (
+            "bls.ppi",
+            "7d9f6de4d63b5830a9a2fc23c8e44002c135d2ba9186bf9297efcb84318d0970",
+            "WPU1321",
+            37,
+            ["2026", "M11", "563.250"],
+        ),
+        (
+            "bls.ppi_212312",
+            "c30b0491d0e2ec2c326616a93171e03350597f7cbb67a57d65988789e4429b4c",
+            "PCU212312212312",
+            37,
+            ["2026", "M11", "528.796"],
+        ),
+        (
+            "bls.ppi_212321",
+            "15a8bd87edb8f59bfa304e7ce6f476a0f920b796c70292f48428bac56e85140f",
+            "PCU212321212321",
+            37,
+            ["2026", "M11", "612.444"],
+        ),
+        (
+            "bls.oews",
+            "ae44a50bcb6d099b530d3be289753743b3c54b14e09d39111dfe103ff72a0d7b",
+            "OEUN000000021230053303201",
+            1,
+            ["2025", "A01", "9690 series_defined"],
+        ),
+        (
+            "bls.oews_wage",
+            "b5147e23c785c84c6faae22e6bfddf5cd5a9ba81dac208ac6816d3ea66910ba1",
+            "OEUN000000021230053303204",
+            1,
+            ["2025", "A01", "56070 series_defined"],
+        ),
+    ] {
+        let raw =
+            std::fs::read(std::path::Path::new(&store).join(&digest[..2]).join(digest)).unwrap();
+        assert_eq!(sha256_wire_digest(&raw).as_str(), digest);
+        let options = QuarantineOptions {
+            json_table: Some(bls_selection()),
+            ..Default::default()
+        };
+        let policy = dialect("bls_api_json_v1", source);
+        let outcome = quarantine_bytes(source, &policy, &raw, &options)
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(outcome.report.rows_accepted, rows, "{source}");
+        let seen = ["YEAR", "PERIOD", "VALUE"].map(|column| shown(&outcome, 0, column));
+        assert_eq!(seen, newest, "{source}");
+        let count = |column: &str, value: &str| {
+            let rows = 0..outcome.accepted_rows.len();
+            rows.filter(|row| shown(&outcome, *row, column) == value)
+                .count()
+        };
+        assert_eq!(count("SERIES_ID", series) as u64, rows, "{source}");
+        assert_eq!(count("LATEST", "true"), 1, "{source}");
+        // An index of 35 months comes with two averages of a year, and its last four months are preliminary.
+        let (annual, preliminary) = if rows == 37 { (2, 4) } else { (0, 0) };
+        assert_eq!(count("PERIOD", "M13"), annual, "{source}");
+        assert_eq!(count("FOOTNOTE_CODE", "P"), preliminary, "{source}");
+        assert_eq!(count("FOOTNOTE_TEXT", monthly), preliminary, "{source}");
+        assert_eq!(count("FOOTNOTE_CODE", "") as u64, rows - preliminary as u64);
+        let newest_first = (0..preliminary).all(|row| shown(&outcome, row, "FOOTNOTE_CODE") == "P");
+        assert!(newest_first, "{source}");
+    }
 }
 
 #[test]

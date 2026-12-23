@@ -13,6 +13,7 @@ use fquarry_wire::corpus::quarantine_worker::{
     Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, UnescapedQuotingWitness,
     WorkbookProvenance, WorkbookSelection,
 };
+use fquarry_wire::corpus::table_rows::WithheldByFlag;
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -309,6 +310,8 @@ pub fn quarantine_bytes(
         .map(|(index, name)| (name.as_str(), index))
         .collect();
 
+    let flag_rules = flag_rules_of(source_id, dialect, &header_indices)?;
+
     let mut rows_in: u64 = 0;
     let mut accepted_rows = Vec::new();
     let mut quarantined_rows = Vec::new();
@@ -390,10 +393,13 @@ pub fn quarantine_bytes(
             }
         }
 
+        let not_given = figures_not_given(source_id, row_num, &flag_rules, &raw_row_map)?;
+
         // Check zero-coerced agency suppression (FQUARRY-REF-254, exit 3, INV-DATA-6).
         // A row with a suppression marker (e.g. SUPPRESSED=W/D/x or DISCLOSURE_CODE=N) paired
-        // with numeric 0 in a value column is a zero-coercion violation!
-        if has_zero_coerced_suppression(&raw_row_map, &supp_tokens) {
+        // with numeric 0 in a value column is a zero-coercion violation, unless a rule of the
+        // dialect makes that 0 an absence.
+        if has_zero_coerced_suppression(&raw_row_map, &supp_tokens, &not_given) {
             return Err(IngestError::new(
                 FQUARRY_REF_254,
                 3,
@@ -414,7 +420,20 @@ pub fn quarantine_bytes(
 
         let mut typed_cells = BTreeMap::new();
         for (col, val) in &raw_row_map {
-            let cell = if null_cells.contains(&(row_num, header_indices[col.as_str()])) {
+            let cell = if let Some(reason) = not_given.get(col.as_str()) {
+                if *reason == AbsenceReason::AgencySuppressed {
+                    suppressed_cells_count += 1;
+                }
+                CellValue::Absent {
+                    raw_token: val.clone(),
+                    reason: *reason,
+                }
+            } else if !val.is_empty() && flag_rules.iter().any(|rule| rule.flag == *col) {
+                // The mark is data about the row, not a withheld cell.
+                CellValue::Text {
+                    value: Untrusted::new(val.clone()),
+                }
+            } else if null_cells.contains(&(row_num, header_indices[col.as_str()])) {
                 CellValue::Absent {
                     // A PDF cell keeps the mark that is printed in it.
                     raw_token: if pdf_table.is_some() {
@@ -874,9 +893,92 @@ fn classify_row_structurally(
     }
 }
 
+fn flag_refusal(source_id: &str, reason: &'static str, message: String) -> IngestError {
+    IngestError::new(
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        reason,
+        message,
+        format!("fquarry data dialect list --source {source_id}"),
+    )
+}
+
+/// The `withheld_by_flag` rules that this table needs. A table with none of a rule's columns is another
+/// table. One with a part of them could show a withheld figure as 0, so it refuses.
+fn flag_rules_of<'a>(
+    source_id: &str,
+    dialect: &'a DialectRow,
+    header: &BTreeMap<&str, usize>,
+) -> Result<Vec<&'a WithheldByFlag>, IngestError> {
+    let mut rules = Vec::new();
+    for rule in &dialect.withheld_by_flag {
+        let names = || rule.columns.iter().chain([&rule.flag]);
+        let missing = names().filter(|name| !header.contains_key(name.as_str()));
+        match missing.count() {
+            0 => rules.push(rule),
+            count if count == rule.columns.len() + 1 => {}
+            count => {
+                return Err(flag_refusal(
+                    source_id,
+                    "flagged_columns_are_incomplete",
+                    format!(
+                        "the table has `{}` or its columns, and {count} of them are missing",
+                        rule.flag
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(rules)
+}
+
+/// The cells of one row that hold no figure because a flag says so. The publisher prints 0 in them; a
+/// figure there contradicts the flag, and its value stays out of the refusal.
+fn figures_not_given<'a>(
+    source_id: &str,
+    row_num: u64,
+    rules: &[&'a WithheldByFlag],
+    row: &BTreeMap<String, String>,
+) -> Result<BTreeMap<&'a str, AbsenceReason>, IngestError> {
+    let mut not_given = BTreeMap::new();
+    for rule in rules {
+        let mark = row[&rule.flag].as_str();
+        if mark.is_empty() {
+            continue;
+        }
+        let Some(reason) = rule.reason(mark) else {
+            return Err(flag_refusal(
+                source_id,
+                "unknown_disclosure_mark",
+                format!(
+                    "row {row_num} has a mark in `{}` that is not registered",
+                    rule.flag
+                ),
+            ));
+        };
+        for column in &rule.columns {
+            let printed = row[column].as_str();
+            if !printed.is_empty() && !is_exact_zero_decimal(printed) {
+                return Err(flag_refusal(
+                    source_id,
+                    "figure_under_a_disclosure_mark",
+                    format!(
+                        "row {row_num} prints a figure in `{column}` though `{}` is marked",
+                        rule.flag
+                    ),
+                ));
+            }
+            not_given.insert(column.as_str(), reason);
+        }
+    }
+    Ok(not_given)
+}
+
 fn has_zero_coerced_suppression(
     row: &BTreeMap<String, String>,
     supp_tokens: &BTreeSet<String>,
+    not_given: &BTreeMap<&str, AbsenceReason>,
 ) -> bool {
     // Detect explicit suppression marker paired with numeric 0 in value columns.
     let mut has_supp_flag = false;
@@ -896,6 +998,7 @@ fn has_zero_coerced_suppression(
             || ku.contains("VALUE")
             || ku.contains("EMPL")
             || ku.contains("QTY"))
+            && !not_given.contains_key(k.as_str())
             && is_exact_zero_decimal(v)
         {
             has_zero_value = true;

@@ -68,13 +68,19 @@ pub(super) fn decode_table(
         serde_json::from_slice(raw).map_err(|_| refusal("invalid_json_document"))?;
     validate_node(root, &mut ValidationBudget::default(), 0)
         .map_err(|_| refusal("json_document_structure_or_budget_invalid"))?;
+    if selection.shape == JsonTableShape::BlsSeries {
+        if !dialect.pii_drop_columns.is_empty() {
+            return Err(refusal("bls_series_has_no_personal_fields_to_drop"));
+        }
+        return decode_bls_series(raw, root, selection);
+    }
     let selected = resolve_pointer(
         root,
         &selection.pointer,
         selection.shape == JsonTableShape::ArcgisFeatureSet,
     )?;
     let records = match selection.shape {
-        JsonTableShape::RecordArray => selected,
+        JsonTableShape::RecordArray | JsonTableShape::BlsSeries => selected,
         JsonTableShape::ArcgisFeatureSet => {
             let envelope = object_values(selected, MAX_COLUMNS)?;
             validate_arcgis_status(&envelope)?;
@@ -187,6 +193,170 @@ pub(super) fn decode_table(
         normalized_pii_values,
         null_cells,
     })
+}
+
+/// What one value of the BLS public data API comes with. The footnotes are a list of codes and texts there
+/// and two cells here, with a line for each footnote.
+const BLS_FIELDS: [&str; 8] = [
+    "seriesID",
+    "year",
+    "period",
+    "periodName",
+    "latest",
+    "value",
+    "footnotes/code",
+    "footnotes/text",
+];
+
+/// Reads a whole answer of the BLS public data API. Nothing in it is passed over: a request that failed, a
+/// field or message that is not known here, or a selection that leaves out a field refuses.
+fn decode_bls_series(
+    raw: &[u8],
+    root: &RawValue,
+    selection: &JsonTableSelection,
+) -> Result<DecodedTable, IngestError> {
+    let order: Option<Vec<usize>> = selection
+        .columns
+        .iter()
+        .map(|column| BLS_FIELDS.iter().position(|field| *field == column.field))
+        .collect();
+    // The fields of a selection are unique, so eight known ones are all of them.
+    let order = order
+        .filter(|order| order.len() == BLS_FIELDS.len() && selection.pointer.is_empty())
+        .ok_or_else(|| refusal("bls_series_selection_must_take_every_field"))?;
+    let answer = exact_object(
+        root,
+        &["Results", "message", "responseTime", "status"],
+        "unknown_bls_answer_field",
+    )?;
+    if string_cell(answer["status"])? != "REQUEST_SUCCEEDED" {
+        return Err(refusal("bls_request_did_not_succeed"));
+    }
+    let results = exact_object(answer["Results"], &["series"], "unknown_bls_answer_field")?;
+
+    let mut text = String::new();
+    append_row(
+        &mut text,
+        selection
+            .columns
+            .iter()
+            .map(|column| column.output_header.as_str()),
+    )?;
+    let mut rows = 0;
+    let mut series_seen = BTreeSet::new();
+    let mut periods_seen = BTreeSet::new();
+    let mut years_seen = BTreeSet::new();
+    for series in array_values(results["series"], MAX_ROWS)? {
+        let series = exact_object(series, &["data", "seriesID"], "unknown_bls_series_field")?;
+        let id = string_cell(series["seriesID"])?;
+        let records = array_values(series["data"], MAX_ROWS)?;
+        if id.is_empty() || !series_seen.insert(id.clone()) || records.is_empty() {
+            return Err(refusal("bls_series_is_empty_or_repeated"));
+        }
+        rows += records.len();
+        if rows > MAX_ROWS || rows * BLS_FIELDS.len() > MAX_CELLS {
+            return Err(refusal("json_selected_cell_budget_exceeded"));
+        }
+        for record in records {
+            let cells = bls_record(&id, record)?;
+            if !periods_seen.insert((id.clone(), cells[1].clone(), cells[2].clone())) {
+                return Err(refusal("bls_period_is_repeated"));
+            }
+            years_seen.insert((id.clone(), cells[1].clone()));
+            append_row(&mut text, order.iter().map(|field| cells[*field].as_str()))?;
+        }
+    }
+    // The only message known here names a year without data. A year that has data contradicts it.
+    for message in array_values(answer["message"], MAX_ROWS)? {
+        let message = string_cell(message)?;
+        let named = message
+            .strip_prefix("No Data Available for Series ")
+            .and_then(|rest| rest.split_once(" Year: "))
+            .ok_or_else(|| refusal("unknown_bls_message"))?;
+        let year = (named.0.to_owned(), named.1.to_owned());
+        if !series_seen.contains(named.0) || years_seen.contains(&year) {
+            return Err(refusal("bls_message_contradicts_the_series"));
+        }
+    }
+    if rows == 0 {
+        return Err(refusal("bls_series_is_empty_or_repeated"));
+    }
+    Ok(DecodedTable {
+        text,
+        provenance: JsonTableProvenance {
+            document_sha256: sha256_wire_digest(raw),
+            selected_rows: rows as u64,
+            selected_columns: BLS_FIELDS.len() as u64,
+            null_cells: 0,
+        },
+        numeric_raw_for_scan: Vec::new(),
+        normalized_pii_values: Vec::new(),
+        null_cells: BTreeSet::new(),
+    })
+}
+
+/// The cells of one value, in the order of [`BLS_FIELDS`]. Only the newest value has the field `latest`.
+fn bls_record(id: &str, record: &RawValue) -> Result<[String; 8], IngestError> {
+    let mut fields = object_values(record, MAX_COLUMNS)?;
+    let latest = match fields.remove("latest") {
+        None => String::new(),
+        Some(latest) => Some(string_cell(latest)?)
+            .filter(|latest| latest == "true")
+            .ok_or_else(|| refusal("unknown_bls_latest_flag"))?,
+    };
+    let names = ["footnotes", "period", "periodName", "value", "year"];
+    if !fields.keys().map(String::as_str).eq(names) {
+        return Err(refusal("unknown_bls_value_field"));
+    }
+    let (mut codes, mut texts) = (Vec::new(), Vec::new());
+    for footnote in array_values(fields["footnotes"], MAX_COLUMNS)? {
+        // BLS writes `[{}]` for a value without a footnote.
+        if object_values(footnote, MAX_COLUMNS)?.is_empty() {
+            continue;
+        }
+        let footnote = exact_object(footnote, &["code", "text"], "unknown_bls_footnote_field")?;
+        codes.push(string_cell(footnote["code"])?);
+        texts.push(string_cell(footnote["text"])?);
+    }
+    let one_line_each = |part: &String| !part.is_empty() && !part.contains(['\n', '\r']);
+    if !codes.iter().chain(&texts).all(one_line_each) {
+        return Err(refusal("bls_footnote_is_not_one_line"));
+    }
+    let cells = [
+        id.to_owned(),
+        string_cell(fields["year"])?,
+        string_cell(fields["period"])?,
+        string_cell(fields["periodName"])?,
+        latest,
+        string_cell(fields["value"])?,
+        codes.join("\n"),
+        texts.join("\n"),
+    ];
+    let [_, year, period, _, _, value, ..] = &cells;
+    if year.len() != 4 || !year.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(refusal("bls_year_is_not_four_digits"));
+    }
+    if period.is_empty() || value.is_empty() {
+        return Err(refusal("bls_period_or_value_is_empty"));
+    }
+    Ok(cells)
+}
+
+/// An object with exactly these keys, which are given in alphabetical order.
+fn exact_object<'a>(
+    value: &'a RawValue,
+    keys: &[&str],
+    reason: &'static str,
+) -> Result<BTreeMap<String, &'a RawValue>, IngestError> {
+    let object = object_values(value, MAX_COLUMNS)?;
+    if !object.keys().map(String::as_str).eq(keys.iter().copied()) {
+        return Err(refusal(reason));
+    }
+    Ok(object)
+}
+
+fn string_cell(value: &RawValue) -> Result<String, IngestError> {
+    serde_json::from_str(value.get()).map_err(|_| refusal("invalid_json_string_cell"))
 }
 
 #[derive(Default)]

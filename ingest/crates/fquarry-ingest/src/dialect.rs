@@ -8,6 +8,7 @@ use fquarry_wire::canonical::to_jcs_bytes;
 use fquarry_wire::corpus::delimited::QuoteRule;
 use fquarry_wire::corpus::pdf_table::PdfExtractorPin;
 use fquarry_wire::corpus::roster::RosterAgreement;
+use fquarry_wire::corpus::table_rows::WithheldByFlag;
 use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, FMT_DIALECT_1};
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +60,34 @@ pub struct DialectRow {
     pub untrusted_text_columns: Vec<String>,
     #[serde(default)]
     pub quote_rule: QuoteRule,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_by_flag: Vec<WithheldByFlag>,
     pub notes: String,
+}
+
+impl DialectRow {
+    /// Every rule names a flag, marks and columns. No column has two rules, is a flag itself or is
+    /// dropped before the rules apply.
+    fn flag_rules_are_sound(&self) -> bool {
+        let mut names = BTreeSet::new();
+        self.withheld_by_flag.iter().all(|rule| {
+            let mut marks = BTreeSet::new();
+            let mut all_marks = rule.withheld.iter().chain(&rule.unexplained);
+            let mut columns = rule.columns.iter().chain([&rule.flag]);
+            !rule.withheld.is_empty()
+                && !rule.columns.is_empty()
+                && all_marks.all(|mark| {
+                    !mark.is_empty() && mark.trim() == mark.as_str() && marks.insert(mark)
+                })
+                && columns.all(|name| {
+                    let mut dropped = self.pii_drop_columns.iter();
+                    !name.is_empty()
+                        && name.trim() == name.as_str()
+                        && names.insert(name.to_ascii_uppercase())
+                        && !dropped.any(|pii| pii.eq_ignore_ascii_case(name))
+                })
+        })
+    }
 }
 
 impl DialectRegistryFile {
@@ -150,6 +178,19 @@ impl DialectRegistryFile {
                     "incomplete_dialect_row",
                     format!(
                         "dialect `{}` requires non-empty source_ids and unit_native",
+                        row.dialect_id
+                    ),
+                    "fquarry data dialect list",
+                ));
+            }
+            if !row.flag_rules_are_sound() {
+                return Err(IngestError::new(
+                    FQUARRY_REF_260,
+                    3,
+                    "G-DATA-QUAR",
+                    "invalid_withheld_by_flag",
+                    format!(
+                        "dialect `{}` needs a flag, marks and columns in every withheld_by_flag rule, each named once",
                         row.dialect_id
                     ),
                     "fquarry data dialect list",
@@ -276,6 +317,7 @@ pub mod partner {
                     .map(|s| (*s).to_owned())
                     .collect(),
                 quote_rule: QuoteRule::Rfc4180,
+                withheld_by_flag: Vec::new(),
                 notes: self.notes.to_owned(),
             }
         }

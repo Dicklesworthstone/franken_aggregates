@@ -1,0 +1,14 @@
+{
+  "pointer": "",
+  "shape": "bls_series",
+  "columns": [
+    {"field": "seriesID", "output_header": "SERIES_ID"},
+    {"field": "year", "output_header": "YEAR"},
+    {"field": "period", "output_header": "PERIOD"},
+    {"field": "periodName", "output_header": "PERIOD_NAME"},
+    {"field": "latest", "output_header": "LATEST"},
+    {"field": "value", "output_header": "VALUE"},
+    {"field": "footnotes/code", "output_header": "FOOTNOTE_CODE"},
+    {"field": "footnotes/text", "output_header": "FOOTNOTE_TEXT"}
+  ]
+}
