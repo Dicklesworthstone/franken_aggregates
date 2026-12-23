@@ -301,11 +301,12 @@ run_logged_step "roster-freeze" 0 "NONE" "${REAL_ROSTER_DIGEST}" "" "" "Reality"
 # Start local 127.0.0.1 loopback fixture server serving valid fixtures for each canary/dialect
 # plus explicit negative routes (FHWA SERVER ERROR, HIFLD JSON 404, 404, timeout, archive).
 PORT_FILE="${WORK_DIR}/server_port.txt"
-python3 - "${PORT_FILE}" >"${WORK_DIR}/loopback_server.log" 2>&1 <<'PYEOF' &
-import io, json, struct, sys, zipfile
+SEC_ARRIVALS="${WORK_DIR}/sec_arrivals.txt"
+python3 - "${PORT_FILE}" "${SEC_ARRIVALS}" >"${WORK_DIR}/loopback_server.log" 2>&1 <<'PYEOF' &
+import io, json, struct, sys, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-port_file = sys.argv[1]
+port_file, sec_arrivals = sys.argv[1:]
 
 def make_zip(items):
     buf = io.BytesIO()
@@ -407,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
         elif p == "/sec_probe":
+            with open(sec_arrivals, "a") as arrivals:
+                arrivals.write(f"{time.time() * 1000:.3f}\n")
             self._send(200, "application/json", b'{"sec_loopback_probe": true}')
         else:
             self._send(404, "text/plain", b"unknown route")
@@ -666,12 +669,26 @@ run_logged_step "sec-budget-missing-ua" 5 "FQUARRY-REF-255" "${LOOPBACK_ROSTER_D
 run_logged_step "sec-budget" 0 "NONE" "${LOOPBACK_ROSTER_DIGEST}" \
     "sec.edgar" "${BASE_URL}/sec_probe" "Reality" "${EXEC_MODE}" \
     "${MIRROR_BIN}" sec-budget-probe --mirror-dir "${WORK_DIR}/sec_mirror" \
-    --config "${LOOPBACK_CFG}" --url "${BASE_URL}/sec_probe" --workers 4 --requests-per-worker 3 --window-ms 250
+    --config "${LOOPBACK_CFG}" --url "${BASE_URL}/sec_probe" --workers 4 --requests-per-worker 3
 
 run_logged_step "sec-budget-restart" 0 "NONE" "${LOOPBACK_ROSTER_DIGEST}" \
     "sec.edgar" "${BASE_URL}/sec_probe" "Reality" "${EXEC_MODE}" \
     "${MIRROR_BIN}" sec-budget-probe --mirror-dir "${WORK_DIR}/sec_mirror" \
-    --config "${LOOPBACK_CFG}" --url "${BASE_URL}/sec_probe" --workers 4 --requests-per-worker 2 --window-ms 250
+    --config "${LOOPBACK_CFG}" --url "${BASE_URL}/sec_probe" --workers 4 --requests-per-worker 4
+
+# Each probe counts only its own requests; the server saw both processes. The tenth request after any other must come a
+# second later. 200 ms are allowed for the way from the permit to the server: a restart that forgot the budget, or a
+# window of 250 ms, is off by far more.
+cat > "${WORK_DIR}/sec_arrivals.py" <<'PYEOF'
+import json, sys
+at = sorted(float(line) for line in open(sys.argv[1]))
+gap = min((later - first for first, later in zip(at, at[10:])), default=0)
+print(json.dumps({"requests": len(at), "least_ms_to_the_tenth_request_after": round(gap)}))
+sys.exit(0 if len(at) == 28 and gap >= 800 else 8)
+PYEOF
+run_logged_step "sec-budget-both-processes" 0 "NONE" "${LOOPBACK_ROSTER_DIGEST}" \
+    "sec.edgar" "${BASE_URL}/sec_probe" "Reality" "${EXEC_MODE}" \
+    python3 "${WORK_DIR}/sec_arrivals.py" "${SEC_ARRIVALS}"
 
 # agent-mirror-write control (FQUARRY_PRINCIPAL=agent -> expects FQUARRY-REF-301, exit 7)
 run_logged_step "agent-mirror-write" 7 "FQUARRY-REF-301" "${LOOPBACK_ROSTER_DIGEST}" \
