@@ -846,6 +846,60 @@ fn commitment_jcs_recomputation_key_order_invariant_and_one_byte_sensitive() {
     assert_ne!(mutated_digest, orig_digest);
 }
 
+/// Change what an entry commits to, with a genuine witness and time proof for the changed commitment.
+fn recommit(sk: &SigningKey, entry: &mut RawTapeEntry, change: fn(&mut ForecastCommitment)) {
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    change(&mut commitment);
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    (entry.commitment_raw_bytes, witness.commitment_digest) =
+        commitment.canonical_bytes_and_digest().unwrap();
+    (entry.witness_raw_bytes, entry.time_evidence) = attest(sk, &mut witness);
+}
+
+#[test]
+fn a_witnessed_commitment_that_differs_from_its_frozen_row_is_refused_at_intake() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.frozen-row").unwrap();
+    let cas_dir = dir.path().join("cas");
+    let cas = CasStore::open(&cas_dir, StoreLimits::default()).unwrap();
+    let import = |change: fn(&mut ForecastCommitment)| {
+        let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+        recommit(&sk, &mut tape.entries[0], change);
+        import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None)
+    };
+    let changes: [(&str, fn(&mut ForecastCommitment)); 5] = [
+        ("lane", |said| said.lane = "RL-AGG-02".into()),
+        ("lead class", |said| {
+            said.lead_class = LeadClass::StrictForesight
+        }),
+        ("unit", |said| said.unit = "index_points_x1000".into()),
+        ("target vintage", |said| {
+            said.target_vintage = "revised_4m_print".into()
+        }),
+        ("resolver", |said| {
+            said.resolver = "resolver.bls.wpu1321.v2".into()
+        }),
+    ];
+    for (what, change) in changes {
+        let error = import(change).unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{what}"
+        );
+        assert!(
+            error.message().contains("diverge from frozen opportunity"),
+            "{what}: {error:?}"
+        );
+        let stored = fs::read_dir(cas_dir.join("objects")).unwrap().count();
+        assert_eq!(stored, 0, "{what}: a refused tape left bytes in the store");
+    }
+    // Signed again without a change, the same entry is accepted.
+    assert_eq!(import(|_| ()).unwrap().registrations.len(), 1);
+}
+
 #[test]
 fn gate_fcst_01_controls_p1_n1_through_n8_and_baseline_conflict_221() {
     let dir = tempdir().unwrap();

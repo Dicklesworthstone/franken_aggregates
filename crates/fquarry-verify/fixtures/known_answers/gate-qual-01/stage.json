@@ -25,7 +25,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "84809e6cca9475024e678b3f7e61485cd95ec6e26f8f87f5aff3756a33941ed1",
+        "expected_roster": "b3bc32b4c08c7ce2491e779f07a9f1fb7e24fd2878d605b59ef98d75137500de",
         "mutated_controls": "d424ed58ade397f7664427817ed962d79ef504c6c580de6cdcec5503cc5f2967"
       }
     },
@@ -35,273 +35,273 @@
       "steps": [
         {
           "step": "ka-agg-15",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-05-shape",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-06-gravity",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-08-pit-report",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-08-riprap-in-time",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-09-two-programs",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-10-flags",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-12-lists",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "qual-13-no-claim",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-c136-mix",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-sand-equivalent",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-pi-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-mbv-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-organic-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-non-plastic-zero",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-shape-count",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-shape-ratio",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-gravity-dry-weights",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-gravity-mislabelled",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-la-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-soundness-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-micro-deval-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-asr-average",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swap-c131-to-c535",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swap-c535-to-c131",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swap-na2so4-to-mgso4",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swap-mgso4-to-na2so4",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swap-c1260-to-c1293",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-hma-wearing",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-riprap-expired",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-without-tables",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-no-program",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-no-table",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-no-column",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-no-edition",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-no-flag",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-adot-qualified",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-kytc-qualified",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-raw-export",
-          "world": "Replay",
+          "world": "Reality",
           "required_detail_fields": [
             "cut"
           ]
@@ -312,235 +312,235 @@
       {
         "step": "ka-agg-15",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "qual-05-shape",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "qual-06-gravity",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "qual-08-pit-report",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 0
       },
       {
         "step": "qual-08-riprap-in-time",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 0
       },
       {
         "step": "qual-09-two-programs",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 0
       },
       {
         "step": "qual-10-flags",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 0
       },
       {
         "step": "qual-12-lists",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 0
       },
       {
         "step": "qual-13-no-claim",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-c136-mix",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-sand-equivalent",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-pi-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-mbv-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-organic-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-non-plastic-zero",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-shape-count",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-shape-ratio",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-gravity-dry-weights",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-gravity-mislabelled",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-la-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-soundness-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-micro-deval-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-asr-average",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swap-c131-to-c535",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swap-c535-to-c131",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swap-na2so4-to-mgso4",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swap-mgso4-to-na2so4",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swap-c1260-to-c1293",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-hma-wearing",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 4
       },
       {
         "step": "neg-riprap-expired",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-without-tables",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-no-program",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-no-table",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-no-column",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-no-edition",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-no-flag",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-adot-qualified",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-kytc-qualified",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 3
       },
       {
         "step": "neg-raw-export",
         "expected_cut": "cut.m0.gate_qual_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Reality",
         "expected_exit_code": 7
       }
     ],

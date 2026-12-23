@@ -18,7 +18,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "d372417cf787ccf3d118badadd7763690f58c56b36f31dcf7b6e838ba5c475af",
+        "expected_roster": "199d1b5287e3485ce5da527453a07d1f3e263f46c229e1745c359e8fc9c4bb0e",
         "mutated_controls": "c6db8e4622afe86b0ffb8980e4e68fc89a7a121ea087fcf21753ac0bb6ae1836"
       }
     },
@@ -28,126 +28,126 @@
       "steps": [
         {
           "step": "material-pack",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "constitutive-pack",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "readback",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "two-programs",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "source-bundle",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-profile-version",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-profile-mixed",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-wrong-program",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-missing-selector",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-numeric-cote",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-validated-promotion",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-swapped-claims",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-duplicate-key",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-ambiguous-key",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-dangling-claim",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-redistribution",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-digest-prefix",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-altered-pack",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
@@ -158,109 +158,109 @@
       {
         "step": "material-pack",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "constitutive-pack",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "readback",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "two-programs",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "source-bundle",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-profile-version",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-profile-mixed",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-wrong-program",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-missing-selector",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-numeric-cote",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-validated-promotion",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-swapped-claims",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-duplicate-key",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-ambiguous-key",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-dangling-claim",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-redistribution",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "neg-digest-prefix",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       },
       {
         "step": "neg-altered-pack",
         "expected_cut": "cut.m0.gate_matdb_01.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       }
     ],

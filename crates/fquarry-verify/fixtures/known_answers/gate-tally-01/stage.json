@@ -22,7 +22,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "fb4336e6a4879ee8bda41997ecdee857d15f2a0b1585cac4bef00a303566c666",
+        "expected_roster": "f7ecdf32de8b0d7227cef6e8d8d7aaa464f8ce23515896a1f23c26f5f1c6902b",
         "mutated_controls": "afebdf323f988009bf14e3095d9ac61381e4ed2bfc5fe05967e9a48835943c9d"
       }
     },
@@ -32,238 +32,238 @@
       "steps": [
         {
           "step": "tally-01",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-02",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-03",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-04",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-05",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-06",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-07",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-08",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-09",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-10",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-11",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-12",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-13",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "tally-05-boundary-mc-replication",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-02-gross-error",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-03-rank-deficit",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "foil-tally-04-drop-moisture-cov",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-05-unconstrained-negative-i1",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-05-clip-to-zero-imbalance",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-05-unclosed-promotion",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "foil-tally-06-block-diagonal",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "foil-tally-06-same-sign",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-07-unsupported-residual",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-10-stale-reservation",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-10-changed-payload",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-10-absent-scale-action",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-10-categorical-preaudit",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-11-rehandle-destination-mutated",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-11-hold-epoch-mutated",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-11-segregation-mutated",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-12-unexplained-residual-post",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-13-manufactured-mass",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-13-negative-stock",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "neg-tally-13-unclosed-balance",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
@@ -274,205 +274,205 @@
       {
         "step": "tally-01",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-02",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-03",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-04",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-05",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-06",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-07",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-08",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-09",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-10",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-11",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-12",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-13",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "tally-05-boundary-mc-replication",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-02-gross-error",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-03-rank-deficit",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "foil-tally-04-drop-moisture-cov",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-05-unconstrained-negative-i1",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-05-clip-to-zero-imbalance",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-05-unclosed-promotion",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "foil-tally-06-block-diagonal",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "foil-tally-06-same-sign",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-07-unsupported-residual",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-10-stale-reservation",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-10-changed-payload",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-10-absent-scale-action",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-10-categorical-preaudit",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-11-rehandle-destination-mutated",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-11-hold-epoch-mutated",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-11-segregation-mutated",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-12-unexplained-residual-post",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-13-manufactured-mass",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-13-negative-stock",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "neg-tally-13-unclosed-balance",
         "expected_cut": "m0-gate-tally-01-cut-001",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       }
     ],

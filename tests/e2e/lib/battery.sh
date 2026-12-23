@@ -62,29 +62,31 @@ by() {
   if [[ -n "$user" ]]; then sudo -n -u "$user" -- env TMPDIR="${TMPDIR:-/tmp}" "$@"; else "$@"; fi
 }
 
-# log_step OS_USER LOG ROSTER RUN_ID STEP EXIT REFUSAL|- DETAIL_JSON [e2e-log options...] -- PROGRAM ARG...
+# log_step OS_USER LOG ROSTER RUN_ID STEP EXIT REFUSAL|- WORLD DETAIL_JSON [e2e-log options...] -- PROGRAM ARG...
 log_step() {
-  local user="$1" log="$2" roster="$3" run="$4" step="$5" expected="$6" refusal="$7" detail="$8" status
-  shift 8
+  local user="$1" log="$2" roster="$3" run="$4" step="$5" expected="$6" refusal="$7" world="$8" detail="$9" status
+  shift 9
   [[ "$refusal" == - ]] || set -- --expect-refusal "$refusal" "$@"
   status="$(by "$user" "$XTASK" e2e-log run --log "$log" --roster "$roster" --run-id "$run" --step "$step" \
-    --world Replay --expect-exit "$expected" --detail-json "$detail" "$@")" || stop "step $step differed: $status"
+    --world "$world" --expect-exit "$expected" --detail-json "$detail" "$@")" || stop "step $step differed: $status"
   TAIL="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["record_digest"])' "$status")"
 }
 
 # log_cases OS_USER LOG ROSTER RUN_ID FOLDER [e2e-log options...]: every registered case and control, in order.
 log_cases() {
-  local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs kind input options detail
-  local case_options=()
+  local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs world
+  local kind input options detail case_options=()
   shift 5
   while IFS= read -r input; do case_options+=("$input"); done <"$OUT/case-options"
-  while IFS=$'\t' read -r step expected refusal answer inputs; do
+  while IFS=$'\t' read -r step expected refusal answer inputs world; do
     options=()
     while read -r input; do options+=(--input "$input"); done <"$OUT/inputs"
     for detail in ${BATTERY_CASE_DETAILS:-}; do options+=(--detail-from-stdout "$detail"); done
     if [[ "$refusal" == - ]]; then kind=case; else kind=control; fi
-    log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" \
-      "{\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\"}" \
+    detail="\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\""
+    # Made-up data are marked as such in the record, by the case itself where it reports that.
+    [[ "$world" != Sim || "${BATTERY_CASE_DETAILS:-}" == *synthetic=* ]] || detail+=",\"synthetic\":true"
+    log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" "$world" "{$detail}" \
       "${options[@]}" "$@" --output "$step=$folder/$step.answer" --stdout-file "$folder/$step.out" \
       --stderr-file "$folder/$step.err" -- \
       "$CASE" "${case_options[@]}" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
@@ -221,11 +223,13 @@ LOG="$OUT/smoke_log.jsonl" ROSTER="$OUT/roster.json"
 ORACLE="$(oracle_of "$STAGE")"
 python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$OWN_STEPS${ORACLE:+,oracle}" <<'PY'
 import json, sys
-cases = [line.split("\t")[0] for line in open(sys.argv[1])]
+lines = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
+worlds = {line[0]: line[5] for line in lines}
 fields = ["case_id", "expected_digest", "inputs_digest"]
 steps = [
-    {"step": step, "world": "Replay", "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
-    for step in ["pins", *cases, *filter(None, sys.argv[4].split(",")), "bundle", "verify",
+    {"step": step, "world": worlds.get(step, "Replay"),
+     "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
+    for step in ["pins", *worlds, *filter(None, sys.argv[4].split(",")), "bundle", "verify",
                  "verify-mutated-omit", "verify-mutated-reorder", "verify-mutated-duplicate", "verify-mutated-alter"]
 ]
 roster = {"schema": "fquarry.step_roster.v1", "roster_id": f"{sys.argv[2]}-e2e-v2", "steps": steps}
@@ -238,7 +242,7 @@ INPUTS="$(head -1 "$OUT/steps" | cut -f5)"
 step() {
   local name="$1" expected="$2" refusal="$3"
   shift 3
-  log_step "" "$LOG" "$ROSTER" "$RUN_ID" "$name" "$expected" "$refusal" \
+  log_step "" "$LOG" "$ROSTER" "$RUN_ID" "$name" "$expected" "$refusal" Replay \
     "{\"case_id\":\"$GATE\",\"expected_digest\":null,\"inputs_digest\":\"$INPUTS\"}" "$@"
 }
 step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file "$OUT/pins.out" \

@@ -7,8 +7,8 @@ or by a pinned oracle (see each gate's README), so a wrong product answer cannot
 
     python3 -I derive_stages.py write gate-cap-01    create stage.json (it must not exist yet)
     python3 -I derive_stages.py check gate-cap-01    exit 8 unless stage.json is exactly what the fixtures give
-    python3 -I derive_stages.py steps gate-cap-01    one line per step: name, exit, refusal or -, output digest, and the
-                                                     digest of all input files together
+    python3 -I derive_stages.py steps gate-cap-01    one line per step: name, exit, refusal or -, output digest, the
+                                                     digest of all input files together, and the world
     python3 -I derive_stages.py inputs gate-cap-01   each input file, as NAME=PATH
     python3 -I derive_stages.py oracle gate-cap-01   run the gate's oracles and print what they say; exit 8 unless each
                                                      says what the fixtures expect, and each recorded program is still
@@ -51,10 +51,11 @@ def jcs(value) -> bytes:
 
 
 class Step:
-    """A step with the output it must produce. A control also has a refusal code."""
+    """A step with the output it must produce. A control also has a refusal code. The world is `Sim` for records that this
+    project made up and `Reality` for a captured public document, where a gate says which of its steps read which."""
 
-    def __init__(self, name, output, exit_code=0, refusal=None):
-        self.name, self.output, self.exit_code, self.refusal = name, output, exit_code, refusal
+    def __init__(self, name, output, exit_code=0, refusal=None, world="Replay"):
+        self.name, self.output, self.exit_code, self.refusal, self.world = name, output, exit_code, refusal, world
 
 
 class Oracle:
@@ -2195,8 +2196,10 @@ def tally_01(load, digest):
                tally_custody]
     names = [f"tally-{number:02}" for number in range(1, len(answers) + 1)]
     exits, rows, steps, simulated, controls = refusal_exits(), [], [], [], []
+    made_up = partial(Step, world="Sim")
     for name, answer in zip(names, answers):
         fixture = load(name)
+        assert fixture["synthetic"], name
         given = {key: Fraction(value) if isinstance(value, str) and "/" in value else value
                  for key, value in fixture["inputs"].items()}
         says, kept, refused_too = answer(given)
@@ -2216,20 +2219,20 @@ def tally_01(load, digest):
                      for key in ("within_binomial_band", "active_within_binomial_band")]
             says |= {f"mc_{key}": simulation[key] for key in ("empirical_p_6dp", "active_fraction_6dp")}
             kept += " mc_empirical_p_6dp mc_active_fraction_6dp"
-            simulated.append(Step(f"{name}-boundary-mc-replication", simulation))
+            simulated.append(made_up(f"{name}-boundary-mc-replication", simulation))
         about = {
             "gate_id": "GATE-TALLY-01", "case_id": fixture["case_id"], "synthetic": fixture["synthetic"],
             "fixture_digest": digest(name),
         }
         refusal = says.get("refusal_code")
-        steps.append(Step(name, about | {
+        steps.append(made_up(name, about | {
             "step_id": name,
             "refusal_code": refusal,
             "exit_code": exits[refusal] if refusal else 0,
             "computed_values": {key: as_text(says[key]) for key in kept.split()},
             "mc_replication": simulation,
         }))
-        controls += [Step(control, about | {
+        controls += [made_up(control, about | {
             "control_id": control,
             "expected_refusal_code": code,
             "observed_refusal_code": code,
@@ -3765,11 +3768,11 @@ TXDOT_TABLES = [f"{table}.{kind}" for table in ("crsqc", "brsqc", "brsqc_lightwe
                 for kind in ("adoption.json", "rows")]
 
 
-def external_step(cut, name, found, refusal=None, exit_code=0):
+def external_step(cut, name, found, refusal=None, exit_code=0, world="Replay"):
     """A case of a program on `xtask::external_case`. A refusal ends with the exit that the registry gives its code."""
     exit_code = refusal_exits()[refusal] if refusal else exit_code
     return Step(name, {"case": name, "cut": cut, "exit_code": exit_code, "found": found, "holds": True,
-                       "refusal_code": refusal}, exit_code, refusal)
+                       "refusal_code": refusal}, exit_code, refusal, world)
 
 
 def verify_02(_load, _digest):
@@ -4923,7 +4926,7 @@ def matdb_01(load, _digest):
     four source files, and the readback from the transcribed records; `expected_packs.json` holds the same packs for
     the unit tests of the reader."""
     cut = "cut.m0.gate_matdb_01.v1"
-    step = partial(external_step, cut)
+    step = partial(external_step, cut, world="Sim")  # each pack says that its rows are synthetic
     profile, selector, unit, ceiling, parity = (f"FQUARRY-REF-{code}" for code in (873, 872, 204, 210, 233))
     folder = "crates/fquarry-verify/fixtures/known_answers/gate-matdb-01"
     names = {"material": "properties.tsv", "constitutive": "constitutive.tsv"}
@@ -5010,7 +5013,7 @@ def qual_01(load, _digest):
     """KA-AGG-15 and QUAL-01 to QUAL-13 at M0 (§18.8). The blends are worked out here from the fixtures' inputs. What the
     captured documents say is in `documents.toml`, and `gate-qual-01/read_sources.py` compares that with the documents."""
     cut = "cut.m0.gate_qual_01.v1"
-    step = partial(external_step, cut)
+    step, read = (partial(external_step, cut, world=world) for world in ("Sim", "Reality"))  # made up; from a document
     blend, method, approval, criterion, catalogue, export = (
         f"FQUARRY-REF-{code}" for code in (115, 116, 870, 871, 872, 264))
     synthetic = ["qual-01-c117-fines", "qual-02-sand-equivalent", "qual-03-clay-mass", "qual-04-response-indices",
@@ -5069,17 +5072,17 @@ def qual_01(load, _digest):
                           f"clay {lumps[0]} of {lumps[1]} dry st = {lumps[2]}"),
         step("qual-05-shape", f"{flat[0]} of {flat[1]} eligible dry st = {flat[2]}"),
         step("qual-06-gravity", f"displacement {volume}, absorption {wet / dry - 1}, oven-dry {od}, saturated {ssd}"),
-        step("qual-08-pit-report", f"wearing course: {margins(specification['wearing'])}; "
+        read("qual-08-pit-report", f"wearing course: {margins(specification['wearing'])}; "
                                    f"other courses: {margins(specification['other'])}; "
                                    f"reactivity {report['reactivity']['days_14']} after 14 days, "
                                    f"{report['reactivity']['one_year']} after a year"),
-        step("qual-08-riprap-in-time", f"approved on {shipments['in_time']}"),
-        step("qual-09-two-programs", f"{documents['crsqc']['rows']} and {documents['brsqc']['rows']} rows, "
+        read("qual-08-riprap-in-time", f"approved on {shipments['in_time']}"),
+        read("qual-09-two-programs", f"{documents['crsqc']['rows']} and {documents['brsqc']['rows']} rows, "
                                      f"{qual_counts(same)}; equal in two claims: {same['equal']} "
                                      f"({' '.join(same['equal_ratings'])})"),
-        step("qual-10-flags", f"RSSHM {flags['hot_mix_soundness']}, RSSST {flags['surface_treatment_soundness']}, "
+        read("qual-10-flags", f"RSSHM {flags['hot_mix_soundness']}, RSSST {flags['surface_treatment_soundness']}, "
                               f"RSSM {flags['concrete_soundness']}"),
-        step("qual-12-lists", ", ".join(f"{name} {lists[name]}" for name in sorted(lists))),
+        read("qual-12-lists", ", ".join(f"{name} {lists[name]}" for name in sorted(lists))),
     ]
     controls = [
         step("neg-c136-mix", f"`{fines['incompatible_method_id']}` does not add to `{fines['method_id']}`", blend),
@@ -5099,15 +5102,15 @@ def qual_01(load, _digest):
         *(step(f"neg-swap-{swap['label'].replace('_', '-')}",
                f"{swap['from_method']} does not answer for {swap['to_method']}", method)
           for swap in durability["false_friend_swaps"]),
-        step("neg-hma-wearing", f"not reported: {', '.join(missing)}; test what is missing", criterion),
-        step("neg-riprap-expired", f"expired on {riprap['expires_on']}", approval),
-        step("neg-without-tables", "a row without its table or its columns; by position: "
+        read("neg-hma-wearing", f"not reported: {', '.join(missing)}; test what is missing", criterion),
+        read("neg-riprap-expired", f"expired on {riprap['expires_on']}", approval),
+        read("neg-without-tables", "a row without its table or its columns; by position: "
                                    + qual_counts(documents["without_tables"]), catalogue),
-        *(step(f"neg-no-{part}", f"no {part}", catalogue)
+        *(read(f"neg-no-{part}", f"no {part}", catalogue)
           for part in ("program", "table", "column", "edition", "flag")),
-        *(step(f"neg-{name}-qualified", f"an entry is {lists[name]}, not Qualified", method)
+        *(read(f"neg-{name}-qualified", f"an entry is {lists[name]}, not Qualified", method)
           for name in sorted(lists)),
-        step("neg-raw-export", "t3_raw_export_forbidden", export),
+        read("neg-raw-export", "t3_raw_export_forbidden", export),
     ]
     answers = [fixture["expected"] for fixture in fixtures]
     return {
@@ -6054,7 +6057,7 @@ def stage_file(gate):
         "schema": "fquarry.step_roster.v1",
         "roster_id": gate["roster_id"],
         "steps": [
-            {"step": step.name, "world": "Replay", "required_detail_fields": ["cut"]} for step in gate["steps"]
+            {"step": step.name, "world": step.world, "required_detail_fields": ["cut"]} for step in gate["steps"]
         ],
     }
     # A battery whose cases run their controls themselves names those cases.
@@ -6079,7 +6082,7 @@ def stage_file(gate):
                 {
                     "step": step.name,
                     "expected_cut": gate["cut"],
-                    "expected_world": "Replay",
+                    "expected_world": step.world,
                     "expected_exit_code": step.exit_code,
                 }
                 for step in gate["steps"]
@@ -6176,7 +6179,7 @@ def main(argv):
     if command == "steps":
         together = blake3(jcs({name: blake3((REPO / path).read_bytes()) for name, path in inputs.items()}))
         for step, output in zip(gate["steps"], stage["registration"]["expected_outputs"]):
-            print(step.name, step.exit_code, step.refusal or "-", output["digest"], together, sep="\t")
+            print(step.name, step.exit_code, step.refusal or "-", output["digest"], together, step.world, sep="\t")
         return 0
     text = json.dumps(stage, indent=2, ensure_ascii=False) + "\n"
     path = folder / "stage.json"
