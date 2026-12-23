@@ -114,6 +114,39 @@ fn gate_surf_01_m0_entry_points_and_doctor_state_invariance() {
 }
 
 #[test]
+fn robot_docs_print_the_same_bytes_each_time() {
+    let printed = |args: &[String]| {
+        Command::new(env!("CARGO_BIN_EXE_fquarry"))
+            .args(args)
+            .output()
+            .expect("spawn fquarry")
+            .stdout
+    };
+    let registry = Registry::embedded().unwrap();
+    let paths = registry
+        .verbs()
+        .iter()
+        .map(|verb| format!("verb {}", verb.path));
+    let codes = catalog::refusals()
+        .unwrap()
+        .into_keys()
+        .map(|code| format!("refusal {code}"));
+    for topic in ["tour".to_owned(), "schemas".to_owned()]
+        .into_iter()
+        .chain(paths)
+        .chain(codes)
+    {
+        let args: Vec<String> = format!("robot-docs {topic}")
+            .split(' ')
+            .map(str::to_owned)
+            .collect();
+        let first = printed(&args);
+        assert!(!first.is_empty(), "{topic}");
+        assert_eq!(first, printed(&args), "{topic}");
+    }
+}
+
+#[test]
 fn gate_surf_01_absent_future_verbs_inv_scope_1_and_m0_refusal_docs() {
     // 1. `action simulate` and `gym confirm status` are absent at M0 -> exit 2, FQUARRY-REF-492, tour.
     for absent in [
@@ -194,7 +227,8 @@ fn gate_surf_01_remedy_join_ref492_parity_and_negative_controls() {
     assert_eq!(errs.len(), 1);
     assert_eq!(errs[0].code, "FQUARRY-REF-102");
 
-    // 3. Alias pointing at an unavailable route caught by Registry::from_toml!
+    // 3. An alias of a verb that does not exist is refused here. GATE-SCOPE-01's control N6 refuses one of a verb above
+    // the milestone.
     let verbs_toml = include_str!("../../../registries/verbs.toml");
     let scope_toml = include_str!("../../../registries/scope.toml");
     let bad_alias = format!(
