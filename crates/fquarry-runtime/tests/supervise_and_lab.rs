@@ -890,6 +890,30 @@ fn native_timeout_terminates_captures_exit_observes_reap_before_release_and_pres
 }
 
 #[test]
+#[cfg(unix)]
+fn a_program_that_cannot_be_executed_is_a_failed_spawn_and_no_worker_exit() {
+    let dir = tempdir().unwrap();
+    let data = dir.path().join("record.json");
+    std::fs::write(&data, "{}").unwrap();
+    for program in [data, dir.path().to_path_buf()] {
+        for optional in [true, false] {
+            let error = WorkerRegion::new(WorkerSpec {
+                program: program.clone(),
+                argv: vec![],
+                env: BTreeMap::new(),
+                working_dir: None,
+                budget: WorkerBudget::for_intake(2_000, vec![], optional).unwrap(),
+                occurrence: OccurrenceId::new("not-a-program").unwrap(),
+            })
+            .unwrap()
+            .run(&ExecutionControl::default())
+            .unwrap_err();
+            assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));
+        }
+    }
+}
+
+#[test]
 fn classifier_refusals_optional_531_io_532_post_pub_310_and_fresh_while_unknown_held() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("scenario");

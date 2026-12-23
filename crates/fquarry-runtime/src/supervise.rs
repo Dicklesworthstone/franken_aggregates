@@ -1264,6 +1264,13 @@ impl WorkerRegion {
                 "required worker binary is missing before dispatch",
             ));
         }
+        // `prlimit` or `sh` is what the OS starts, so a file that nobody may execute would look like a worker that ran
+        // and ended with 126.
+        if !is_executable_file(&self.spec.program) {
+            return Err(RuntimeError::worker_io(
+                "worker spawn failed: its program is not an executable file",
+            ));
+        }
 
         let runtime = RuntimeBuilder::current_thread()
             .build()
@@ -1670,6 +1677,17 @@ impl WorkerRegion {
             }
         }
     }
+}
+
+fn is_executable_file(program: &Path) -> bool {
+    let Ok(metadata) = program.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let executable = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let executable = true;
+    metadata.is_file() && executable
 }
 
 fn build_confined_command(

@@ -260,6 +260,8 @@ inside ingest; main gains no XML, workbook or ingest dependency.
   - pre-spawn path confinement refusing disallowed `working_dir`, parent traversal (`..`), symlink escapes, and
     disallowed `argv` paths (including non-cooperating binaries such as `/bin/cat <forbidden>`) with
     `FQUARRY-REF-301` (exit 7);
+  - a failed spawn with `FQUARRY-REF-532` (exit 5) for a program that is no executable file, which the confining
+    launcher would otherwise report as a worker's own exit 126;
   - OS kernel `RLIMIT_CPU` and `RLIMIT_FSIZE` derived from `compute_budget` and effective deadline
     (`/usr/bin/prlimit` on Linux, POSIX `ulimit` + `env -u` fallback on other Unix);
   - honest `ConfinementPosture` disclosure in every `ProcessWitness` stating that kernel filesystem-syscall
