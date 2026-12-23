@@ -16,6 +16,8 @@ CHUNK_START = 1 << 0
 CHUNK_END = 1 << 1
 PARENT = 1 << 2
 ROOT = 1 << 3
+DERIVE_KEY_CONTEXT = 1 << 5
+DERIVE_KEY_MATERIAL = 1 << 6
 
 def rotr(x, n):
     return ((x >> n) | ((x << (32 - n)) & 0xFFFFFFFF)) & 0xFFFFFFFF
@@ -60,10 +62,10 @@ def words_from_block(block):
     padded = block + b"\x00" * (64 - len(block))
     return list(struct.unpack("<16I", padded))
 
-def chunk_output(chunk_bytes, chunk_counter):
-    cv = list(IV)
+def chunk_output(chunk_bytes, chunk_counter, key=IV, mode=0):
+    cv = list(key)
     if len(chunk_bytes) == 0:
-        return (cv, [0] * 16, chunk_counter, 0, CHUNK_START | CHUNK_END)
+        return (cv, [0] * 16, chunk_counter, 0, CHUNK_START | CHUNK_END | mode)
     offset = 0
     block_idx = 0
     total = len(chunk_bytes)
@@ -71,7 +73,7 @@ def chunk_output(chunk_bytes, chunk_counter):
         end = min(offset + 64, total)
         block = chunk_bytes[offset:end]
         is_last = end == total
-        flags = (CHUNK_START if block_idx == 0 else 0) | (CHUNK_END if is_last else 0)
+        flags = mode | (CHUNK_START if block_idx == 0 else 0) | (CHUNK_END if is_last else 0)
         bw = words_from_block(block)
         if is_last:
             return (cv, bw, chunk_counter, len(block), flags)
@@ -79,8 +81,8 @@ def chunk_output(chunk_bytes, chunk_counter):
         offset = end
         block_idx += 1
 
-def parent_output(left_cv, right_cv):
-    return (list(IV), left_cv + right_cv, 0, 64, PARENT)
+def parent_output(left_cv, right_cv, key=IV, mode=0):
+    return (list(key), left_cv + right_cv, 0, 64, PARENT | mode)
 
 def output_cv(out):
     return compress(*out)[:8]
@@ -91,33 +93,43 @@ def output_root_hex(out):
     return b"".join(struct.pack("<I", w) for w in words).hex()
 
 
-def blake3_hex(data):
+def blake3_hex(data, key=IV, mode=0):
     if len(data) == 0:
-        return output_root_hex(chunk_output(b"", 0))
+        return output_root_hex(chunk_output(b"", 0, key, mode))
     cv_stack = []
     chunk_ctr = 0
     pos = 0
     while True:
         end = min(pos + 1024, len(data))
-        out = chunk_output(data[pos:end], chunk_ctr)
+        out = chunk_output(data[pos:end], chunk_ctr, key, mode)
         pos = end
         if pos == len(data):
             while cv_stack:
-                out = parent_output(cv_stack.pop(), output_cv(out))
+                out = parent_output(cv_stack.pop(), output_cv(out), key, mode)
             return output_root_hex(out)
         cv = output_cv(out)
         chunk_ctr += 1
         total_chunks = chunk_ctr
         while (total_chunks & 1) == 0:
-            cv = output_cv(parent_output(cv_stack.pop(), cv))
+            cv = output_cv(parent_output(cv_stack.pop(), cv, key, mode))
             total_chunks >>= 1
         cv_stack.append(cv)
+
+
+def derive_key_hex(context, data):
+    """BLAKE3's key derivation, `b3sum --derive-key CONTEXT`: 32 bytes for `data` in the domain `context`."""
+    key = struct.unpack("<8I", bytes.fromhex(blake3_hex(context.encode(), mode=DERIVE_KEY_CONTEXT)))
+    return blake3_hex(data, key, DERIVE_KEY_MATERIAL)
 
 
 def main(argv):
     paths = [a for a in argv if a != "--no-names"] or ["-"]
     for path in paths:
-        data = sys.stdin.buffer.read() if path == "-" else open(path, "rb").read()
+        if path == "-":
+            data = sys.stdin.buffer.read()
+        else:
+            with open(path, "rb") as file:
+                data = file.read()
         print(blake3_hex(data))
     return 0
 

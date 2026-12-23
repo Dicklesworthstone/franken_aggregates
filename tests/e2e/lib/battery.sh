@@ -15,13 +15,21 @@
 #
 # For a gate whose entry point is `external_binary`, the verifier reruns the case program itself. The cases then get the
 # exported commit and the measured runner instead of a fixture folder, and $OUT/stage.json adds these and the program's
-# digest to the committed stage.
+# digest to the committed stage. BATTERY_PINS names the folder that build_pin.sh filled, for a gate that also starts
+# pinned programs of other repositories: the cases get it as --pins, the log records each <component>.build.json as the
+# input <component>-build, and the bundle's PinSet names each program with its own commit. BATTERY_ROWS names a folder
+# of tables that `fquarry-ingest adopt` wrote and that may not leave their host: the cases get it as --rows, and the log
+# records each of its files as an input, so the digests travel and the tables do not. BATTERY_ARCHIVES names the folder
+# that `bd-057.sh prepare` filled: the cases get it as --archives, and the log records its inputs.json, which holds the
+# digest of each archive, as the input `evidence`.
 #
 # Needs xtask, fquarry-verify and the case program, built from the commit under test.
 #   BATTERY_BIN_DIR    the folder they were built in (default: $CARGO_TARGET_DIR/debug or target/debug)
 #   BATTERY_COMMIT     the full commit id, and BATTERY_TREE an export of it (default: an export of HEAD)
 #   BATTERY_MANIFEST   the CleanBuildManifest of that build (default: measured here)
 #   BATTERY_OUT        a new output folder outside the tree; BATTERY_RUN_ID names the run
+#   BATTERY_CASE_DETAILS   KEY=/json/pointer words: what each case's record copies out of what the case printed
+#   BATTERY_STEP_DETAILS   the same for the gate's own STEPS
 #   BATTERY_PRODUCER, BATTERY_WITNESS, BATTERY_VERIFIER   OS users, for a caller that may `sudo -u` to them
 # Without those users the caller plays all three parts. That shows that the mechanism works; it is no custody, and the
 # verdict stays a self-check (ADR-VERIFY-06, ADJ-R1-3).
@@ -39,15 +47,19 @@ STAGE="$REPO/$FIXTURES/$GATE/stage.json"
 BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-$REPO/target}/debug}"
 XTASK="$BIN_DIR/xtask" VERIFY="$BIN_DIR/fquarry-verify" CASE="$BIN_DIR/examples/$CASE_PROGRAM"
 PRODUCER="${BATTERY_PRODUCER:-}" WITNESS="${BATTERY_WITNESS:-}" VERIFIER="${BATTERY_VERIFIER:-}"
+PINS="${BATTERY_PINS:+$(realpath "$BATTERY_PINS")}"
+ROWS="${BATTERY_ROWS:+$(realpath "$BATTERY_ROWS")}"
+ARCHIVES="${BATTERY_ARCHIVES:+$(realpath "$BATTERY_ARCHIVES")}"
 
 stages() { python3 -I "$FIXTURES/derive_stages.py" "$1" "$GATE"; }
 stop() { echo "$GATE: $1" >&2; exit "${2:-8}"; }
 
-# by OS_USER PROGRAM ARG...: run the program as that user, or as the caller if the user is empty.
+# by OS_USER PROGRAM ARG...: run the program as that user, or as the caller if the user is empty. A host may give every
+# login a TMPDIR that only its owner can write to, so the user gets the caller's.
 by() {
   local user="$1"
   shift
-  if [[ -n "$user" ]]; then sudo -n -u "$user" -- "$@"; else "$@"; fi
+  if [[ -n "$user" ]]; then sudo -n -u "$user" -- env TMPDIR="${TMPDIR:-/tmp}" "$@"; else "$@"; fi
 }
 
 # log_step OS_USER LOG ROSTER RUN_ID STEP EXIT REFUSAL|- DETAIL_JSON [e2e-log options...] -- PROGRAM ARG...
@@ -62,13 +74,14 @@ log_step() {
 
 # log_cases OS_USER LOG ROSTER RUN_ID FOLDER [e2e-log options...]: every registered case and control, in order.
 log_cases() {
-  local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs kind input options
+  local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs kind input options detail
   local case_options=()
   shift 5
   while IFS= read -r input; do case_options+=("$input"); done <"$OUT/case-options"
   while IFS=$'\t' read -r step expected refusal answer inputs; do
     options=()
     while read -r input; do options+=(--input "$input"); done <"$OUT/inputs"
+    for detail in ${BATTERY_CASE_DETAILS:-}; do options+=(--detail-from-stdout "$detail"); done
     if [[ "$refusal" == - ]]; then kind=case; else kind=control; fi
     log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" \
       "{\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\"}" \
@@ -90,11 +103,12 @@ public_key() { # OS_USER KEY_FILE
 }
 
 bundle() {
-  local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle oracle_input=() oracle_claim=() start end change
+  local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle oracle_input=() claims=() start end change
   local producer="${PRODUCER:-local-producer}" witness="${WITNESS:-local-witness}"
+  [[ -z "$PINS" ]] || claims=(--pins "$PINS")
   oracle="$(oracle_of "$STAGE")"
   if [[ -n "$oracle" ]]; then
-    oracle_input=(--input "oracle=$OUT/oracle.out") oracle_claim=(--oracle "$oracle=oracle")
+    oracle_input=(--input "oracle=$OUT/oracle.out") claims+=(--oracle "$oracle=oracle")
   fi
   start="$(python3 -I -c 'import time; print(time.time_ns())')"
   end="$((start + 3600000000000))"
@@ -107,7 +121,7 @@ bundle() {
     ${oracle_input[@]+"${oracle_input[@]}"}
   by "$PRODUCER" "$XTASK" verify-bundle draft --stage "$STAGE" --manifest "$MANIFEST" --log "$p/log.jsonl" \
     --commit "$COMMIT" --commit-tree "$TREE" --bin-dir "$BIN_DIR" --producer "$producer" \
-    --storage "file://$p" ${oracle_claim[@]+"${oracle_claim[@]}"} --out "$p/draft.json"
+    --storage "file://$p" ${claims[@]+"${claims[@]}"} --out "$p/draft.json"
   by "$WITNESS" "$XTASK" verify-bundle witness --draft "$p/draft.json" --stage "$STAGE" --log "$p/log.jsonl" \
     --window-start "$start" --window-end "$end" --principal "$witness" --key-id "$witness-1" --key "$w/key" \
     --out "$w/witness.json"
@@ -152,7 +166,7 @@ OUT="${BATTERY_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/fquarry-battery.XXXXXX")/$RUN_I
 [[ ! -e "$OUT" ]] || stop "the output folder $OUT exists" 5
 mkdir -p "$OUT" || exit 5
 for part in "producer $PRODUCER" "witness $WITNESS" "verifier $VERIFIER"; do
-  mkdir "$OUT/${part%% *}"
+  mkdir -m 755 "$OUT/${part%% *}" # holds a key, so no group may write there, whatever the umask
   [[ -z "${part#* }" ]] || chown "${part#* }" "$OUT/${part%% *}"
 done
 if [[ -n "${BATTERY_COMMIT:-}" ]]; then
@@ -171,14 +185,28 @@ CUT="$(python3 -I -c 'import json,sys
 print(json.load(open(sys.argv[1]))["registration"]["expected_steps"][0]["expected_cut"])' "$STAGE")"
 stages steps >"$OUT/steps"
 stages inputs >"$OUT/inputs"
+if [[ -n "$PINS" ]]; then
+  for record in "$PINS"/*.build.json; do
+    echo "$(basename "$record" .build.json)-build=$record" >>"$OUT/inputs"
+  done
+fi
+if [[ -n "$ROWS" ]]; then
+  for record in "$ROWS"/*.adoption.json "$ROWS"/*.rows; do
+    [[ -f "$record" ]] || stop "BATTERY_ROWS has no $(basename "$record")" 5
+    echo "$(basename "$record")=$record" >>"$OUT/inputs"
+  done
+fi
+[[ -z "$ARCHIVES" ]] || echo "evidence=$ARCHIVES/inputs.json" >>"$OUT/inputs"
 LAST_CASE="$(awk -F '\t' '$3 == "-" {last = $1} END {print last}' "$OUT/steps")"
 printf '%s\n' --fixtures "$FIXTURES/$GATE" >"$OUT/case-options"
 if grep -q '"kind": "external_binary"' "$STAGE"; then
-  python3 -I - "$STAGE" "$MANIFEST" "$OUT" "$CASE" "$("$XTASK" check-rider blake3 --file "$CASE")" "$TREE" <<'PY'
+  python3 -I - "$STAGE" "$MANIFEST" "$OUT" "$CASE" "$("$XTASK" check-rider blake3 --file "$CASE")" "$TREE" \
+    "--pins=$PINS" "--rows=$ROWS" "--archives=$ARCHIVES" <<'PY'
 import json, os, sys
-stage, manifest, out, program, digest, tree = sys.argv[1:]
+stage, manifest, out, program, digest, tree, *folders = sys.argv[1:]
 stage, runner = json.load(open(stage)), json.load(open(manifest))["runner"]
 options = {"--fixtures": os.path.abspath(tree), "--runner-kind": runner["kind"], "--runner-host": runner["host"]}
+options |= {flag: folder for flag, _, folder in (each.partition("=") for each in folders) if folder}
 stage["registration"]["allowed_args"] += [
     {"flag": flag, "allowed_values": [value]} for flag, value in options.items()]
 stage["registration"]["registered_entrypoint"] |= {"executable_path": os.path.abspath(program), "binary_digest": digest}
@@ -217,8 +245,11 @@ step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file 
   --stderr-file "$OUT/pins.err" -- python3 -I "$FIXTURES/derive_stages.py" check "$GATE"
 mkdir "$OUT/cases"
 log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
+own_details=()
+for detail in ${BATTERY_STEP_DETAILS:-}; do own_details+=(--detail-from-stdout "$detail"); done
 for own in ${OWN_STEPS//,/ }; do
-  step "$own" 0 - --stdout-file "$OUT/$own.out" --stderr-file "$OUT/$own.err" -- "$@" "$own"
+  step "$own" 0 - ${own_details[@]+"${own_details[@]}"} --stdout-file "$OUT/$own.out" \
+    --stderr-file "$OUT/$own.err" -- "$@" "$own"
 done
 [[ -z "$ORACLE" ]] || step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
   python3 -I "$FIXTURES/derive_stages.py" oracle "$GATE"

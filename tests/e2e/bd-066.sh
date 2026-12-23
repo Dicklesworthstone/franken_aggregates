@@ -15,7 +15,8 @@
 # The nightly fallback needs a stable build that failed. If one did, `native` stops with exit 8 and says so.
 #
 # Needs prebuilt binaries of this commit: XTASK_BIN in both modes; for `native` also FQUARRY_BIN, FQUARRY_VERIFY_BIN,
-# FQUARRY_SEALER_BIN, FQUARRY_INGEST_BIN and FCST_CASE_BIN (example gate_fcst_01_case of fquarry-ledger).
+# FQUARRY_SEALER_BIN and FQUARRY_INGEST_BIN, and examples/fcst_case of xtask in the folder of XTASK_BIN and
+# FQUARRY_VERIFY_BIN: the battery of GATE-FCST-01 makes the signed bundle that `verify-bundle` checks.
 # Exit 0: every step matched, which is the producer's own check and no gate Pass. 8: a step differed. 5: no start.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -25,7 +26,7 @@ if [[ "$MODE" == here ]]; then
   build() { cargo build --quiet --locked -j "${BD066_JOBS:-1}" "$@" || exit 8; }
   build -p xtask -p fquarry-cli -p fquarry-verify -p fquarry-sealer
   build -p fquarry-runtime --bin fquarry-test-worker
-  build -p fquarry-ledger --example gate_fcst_01_case
+  build -p xtask --example fcst_case
   build --release -p fquarry-runtime --example intake_schedules
   build --manifest-path ingest/Cargo.toml -p fquarry-ingest
   folder() { # the target folder of the workspace with this manifest
@@ -35,7 +36,6 @@ if [[ "$MODE" == here ]]; then
   MAIN="$(folder Cargo.toml)" INGEST="$(folder ingest/Cargo.toml)" LAB=release/examples/intake_schedules
   export XTASK_BIN="$MAIN/debug/xtask" FQUARRY_BIN="$MAIN/debug/fquarry" FQUARRY_VERIFY_BIN="$MAIN/debug/fquarry-verify"
   export FQUARRY_SEALER_BIN="$MAIN/debug/fquarry-sealer" FQUARRY_INGEST_BIN="$INGEST/debug/fquarry-ingest"
-  export FCST_CASE_BIN="$MAIN/debug/examples/gate_fcst_01_case"
   FAILED=()
   BD010_XTASK_BIN="$XTASK_BIN" BD010_FQUARRY_BIN="$FQUARRY_BIN" BD010_LAB_BIN="$MAIN/$LAB" \
     BD010_OUT_DIR="$OUT/intake" bash tests/e2e/bd-010.sh || FAILED+=(bd-010)
@@ -52,7 +52,7 @@ if [[ "$MODE" == here ]]; then
 fi
 NEEDED=(XTASK_BIN)
 case "$MODE:$#" in
-  native:2) NEEDED+=(FQUARRY_BIN FQUARRY_VERIFY_BIN FQUARRY_SEALER_BIN FQUARRY_INGEST_BIN FCST_CASE_BIN) ;;
+  native:2) NEEDED+=(FQUARRY_BIN FQUARRY_VERIFY_BIN FQUARRY_SEALER_BIN FQUARRY_INGEST_BIN) ;;
   admit:3) ;;
   *) echo "usage: bd-066.sh native BD010_DIR | admit AARCH64_DIR X86_64_DIR | here" >&2; exit 5 ;;
 esac
@@ -126,8 +126,9 @@ if [[ "$MODE" == native ]]; then
   step candidate Reality 0 - --detail-from-stdout status=/receipt/status \
     -- "$XTASK_BIN" check-stack-use --target "$TARGET" "${RUNNER[@]}" --candidate-receipt --build-status succeeded
 
-  # Fixtures: RFC 8032 test 1, a workbook and a JSON response with invented permits of 25 + 7 tons, the signed
-  # forecast tape and verifier bundle of BD-020.
+  # Fixtures: RFC 8032 test 1, a workbook and a JSON response with invented permits of 25 + 7 tons, a signed forecast
+  # tape and the signed bundle of a GATE-FCST-01 run (BD-020). That run names no commit, and one user plays all its
+  # parts, so its verdict says only that this verifier reads and reruns a bundle.
   python3 -I - "$WORK" <<'PY'
 import json, pathlib, sys, zipfile
 work = pathlib.Path(sys.argv[1])
@@ -167,15 +168,13 @@ fields = ("id", "value", "note")
 (work / "json-table.json").write_text(json.dumps({"pointer": "/records", "shape": "record_array",
     "columns": [{"field": f, "output_header": h} for f, h in zip(fields, HEADER)]}))
 PY
-  "$FCST_CASE_BIN" prepare-e2e --out-dir "$WORK/forecast" >"$WORK/forecast.json"
-  "$FCST_CASE_BIN" emit-bundles --out-dir "$WORK/bundles" --trust-out "$WORK/verifier-trust.json" \
-    --host "$(hostname)" --case-bin "$FCST_CASE_BIN" --verify-bin "$FQUARRY_VERIFY_BIN" >"$WORK/bundles.json"
-  chmod 0600 "$WORK/verifier-trust.json"
-  IFS='|' read -r INTAKE_RUN TAPE TRUST <<<"$(python3 -I -c 'import json,sys
-forecast = json.load(open(sys.argv[2]))
-print(json.loads(open(sys.argv[1]).readline())["run_id"], forecast["main_tape_dir"], forecast["trust_root_path"],
-      sep="|")' "$INTAKE/smoke_log.jsonl" "$WORK/forecast.json")"
-  OPPORTUNITY=opp.bls.wpu1321.2026-12
+  BIN_DIR="$(dirname "$XTASK_BIN")"
+  BATTERY_BIN_DIR="$BIN_DIR" BATTERY_COMMIT="$(printf '0%.0s' {1..40})" BATTERY_TREE="$PWD" \
+    BATTERY_OUT="$WORK/battery" bash tests/e2e/lib/battery.sh run gate-fcst-01 fcst_case >"$OUT/battery.out" || exit 8
+  "$BIN_DIR/examples/fcst_case" tapes "$PWD" "$WORK/tapes" || exit 8
+  INTAKE_RUN="$(python3 -I -c 'import json,sys
+print(json.loads(open(sys.argv[1]).readline())["run_id"])' "$INTAKE/smoke_log.jsonl")"
+  TAPE="$WORK/tapes/p1-resolved/tape" OPPORTUNITY=opp.bls.wpu1321.2026-12
 
   step step-log Reality 0 - --input "log=$INTAKE/smoke_log.jsonl" \
     -- "$XTASK_BIN" e2e-log check --log "$INTAKE/smoke_log.jsonl" --run-id "$INTAKE_RUN" --require-observed \
@@ -190,9 +189,9 @@ print(json.loads(open(sys.argv[1]).readline())["run_id"], forecast["main_tape_di
   step sealer-key Sim 0 - -- "$FQUARRY_SEALER_BIN" pubkey --signing-key "$WORK/rfc8032.key"
   step forecast-register Replay 0 - -- "$FQUARRY_BIN" forecast register --opportunity "$OPPORTUNITY" \
     --dist "$TAPE/commitments/$OPPORTUNITY/distribution.bin" --baseline seasonal_persistence_v1 \
-    --tape-dir "$TAPE" --witness-config "$TRUST" --json
-  step verify-bundle Replay 0 - -- env -i "$FQUARRY_VERIFY_BIN" bundle --trust "$WORK/verifier-trust.json" --json \
-    "$WORK/bundles/positive.json"
+    --tape-dir "$TAPE" --witness-config "$WORK/tapes/trust.json" --json
+  step verify-bundle Replay 0 - -- env -i "$FQUARRY_VERIFY_BIN" bundle --trust "$WORK/battery/verifier/trust.json" \
+    --source-tree "$PWD" --json "$WORK/battery/producer/bundle.json"
   step workbook Replay 0 - -- "$FQUARRY_BIN" data quarantine --file "$WORK/permits.xlsx" \
     --workbook-table "$WORK/workbook-table.json" --dialect pa_dep_im_xlsx_v1 --source pa.dep_im \
     --worker-bin "$FQUARRY_INGEST_BIN" --emit-report --check-pii --json
