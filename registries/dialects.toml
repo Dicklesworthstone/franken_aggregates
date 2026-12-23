@@ -71,6 +71,23 @@ untrusted_text_columns = ["STATE", "FOOTNOTE"]
 notes = "USGS MIS crushed stone/S&G; preserve W as typed Absence (E737, E739); EstimatorInput lineage to msha.hours."
 
 [[dialects]]
+dialect_id = "usgs_mcs_pdf_v1"
+source_ids = ["usgs.mcs_stone", "usgs.mcs_sg"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "million_mt"
+mass_price_basis = "published_series_metric_tons"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["W", "NA"]
+untrusted_text_columns = ["MEASURE"]
+notes = "USGS Mineral Commodity Summaries, two pages each: the Salient Statistics table, five years in columns, `Data in million metric tons unless otherwise specified`. The last year is the publisher's estimate."
+
+[[dialects]]
 dialect_id = "usgs_agg_ts_xlsx_v1"
 source_ids = ["usgs.agg_ts", "usgs.mis_conagg_xlsx"]
 encoding = "utf-8"
@@ -89,7 +106,7 @@ notes = "USGS annual time series; preserve W as typed Absence; never coerce to 0
 
 [[dialects]]
 dialect_id = "pa_dep_im_xlsx_v1"
-source_ids = ["pa.dep_im", "pa.dep_im.2025_summary"]
+source_ids = ["pa.dep_im"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
@@ -103,6 +120,23 @@ pii_drop_columns = []
 suppression_tokens = ["W", "D"]
 untrusted_text_columns = ["OPERATOR_NAME", "MINE_NAME", "COUNTY", "MINERAL"]
 notes = "PA DEP industrial minerals: structural subtotal rule ONLY (never substring 'total' — preserves Total Recycling Corp); preserve Gettysburg duplicate candidates (193,414 st / 9,761 h) and 2,000-t Potter delta (103,947,203 vs 103,945,203)."
+
+[[dialects]]
+dialect_id = "pa_dep_im_summary_pdf_v1"
+source_ids = ["pa.dep_im.2025_summary"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "pdf_extracted_table"
+header_divergence_allowed = false
+unit_native = "source_ton_unverified"
+mass_price_basis = "native_publisher_source_tons"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = []
+untrusted_text_columns = ["MEASURE"]
+notes = "PA DEP statewide summary, one page: this year, the year before and the change. Its printed 103,945,203 source tons is the workbook's printed total, which is 2,000 below the sum of the workbook's rows."
 
 [[dialects]]
 dialect_id = "va_dmm_xls_biff8_v1"
@@ -190,6 +224,23 @@ untrusted_text_columns = ["AREA_TITLE", "INDUSTRY_TITLE"]
 notes = "BLS QCEW/PPI; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0."
 
 [[dialects]]
+dialect_id = "bls_api_json_v1"
+source_ids = ["bls.oews"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "json"
+header_divergence_allowed = false
+unit_native = "series_defined"
+mass_price_basis = "bls_official_series"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = ["-"]
+untrusted_text_columns = []
+notes = "BLS public API answer: one array of year, period and value for a series. The series id fixes the unit: dollars an hour for a mean hourly wage, dollars a year for an annual one (E825)."
+
+[[dialects]]
 dialect_id = "eia_macro_csv_v1"
 source_ids = ["eia.diesel", "eia.power"]
 encoding = "utf-8"
@@ -208,7 +259,7 @@ notes = "EIA diesel (<14d freshness) and industrial power cents/kWh (E826-E827).
 
 [[dialects]]
 dialect_id = "sec_edgar_json_v1"
-source_ids = ["sec.edgar", "sec.edgar.sk1304", "sec.edgar.rule_1304"]
+source_ids = ["sec.edgar", "sec.edgar.sk1304", "sec.edgar.rule_1304", "sec.edgar.efts"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
@@ -377,6 +428,23 @@ untrusted_text_columns = ["NAV_UNIT_NAME", "OPERATOR", "WATERWAY"]
 notes = "USACE NDC Docks ArcGIS layer (T1PublicDomain, partial coverage annotated, E803-E804/E807)."
 
 [[dialects]]
+dialect_id = "usace_wcsc_json_v1"
+source_ids = ["usace.water.wcsc_cargo"]
+encoding = "utf-8"
+delimiter = ","
+line_ending = "lf"
+container = "json"
+header_divergence_allowed = false
+unit_native = "source_ton_unverified"
+mass_price_basis = "waterborne_commerce_tonnage"
+crs = "none"
+subtotal_rule = "none"
+pii_drop_columns = []
+suppression_tokens = []
+untrusted_text_columns = ["commodityName"]
+notes = "USACE five-year cargo report of one port. Commodities, minor groups and major groups are separate arrays, each with an all-commodities row, so read one array and never add two. The file states no unit."
+
+[[dialects]]
 dialect_id = "faf_html_v1"
 source_ids = ["dot.faf5_6"]
 encoding = "utf-8"
@@ -528,3 +596,110 @@ pii_drop_columns = []
 suppression_tokens = ["x", "NA"]
 untrusted_text_columns = ["MAP_AREA", "PUBLICATION_REF"]
 notes = "BC Geological Survey aggregate potential reports (T3IsolatedOrFactsOnly max_verbatim_bytes=128, facts only, E852)."
+
+# What each entry of a mirror roster holds (BD-019.07). A roster names a dialect for every entry, also for a page
+# without a table, and a frozen roster is never edited. An entry resolves in exactly one way: the dialect it names is
+# registered for it above, `read_as` names one that is, or it is listed as holding no table. `xtask registry-check`
+# checks this (FQUARRY-REF-534, exit 8), and `fquarry-ingest adopt` refuses an entry without a table.
+[roster_agreement]
+
+[[roster_agreement.rosters]]
+path = "registries/m0_week1_mirror.toml"
+sha256 = "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4"
+
+[roster_agreement.read_as]
+"bls.ppi" = "bls_qcew_csv_v1"
+"eia.diesel" = "eia_macro_csv_v1"
+"eia.power" = "eia_macro_csv_v1"
+
+[[roster_agreement.not_tabular]]
+reason = "IndexPage"
+why = "A web page that links to files, asks for a search or describes a program. It holds no rows of data."
+source_ids = [
+  "doj_ftc.cases",
+  "dot.faf5_6.rosap",
+  "dot.ntad.hub",
+  "eia.power_861",
+  "msha.index",
+  "nc.deq_dot.apl",
+  "ok.dom.index",
+  "or.odot_dogami",
+  "or.odot_dogami.dogami",
+  "sec.edgar",
+  "tceq.apo.goto",
+  "tceq.apo.permcrush",
+  "txdot.bids",
+  "txdot.bids_dashboard",
+  "txdot.mpl_hub",
+  "usgs.mis_conagg_hub",
+  "va.dmm.hub",
+  "wa.wsdot.uba",
+]
+
+[[roster_agreement.not_tabular]]
+reason = "Document"
+why = "Text for people: a case document, a regulation, a notice, a guide or a report on one pit."
+source_ids = [
+  "bls.ppi_notice",
+  "doj_ftc.doc_1453206",
+  "doj_ftc.doc_1999_2492",
+  "doj_ftc.doc_502356",
+  "doj_ftc.doc_cemex_rinker",
+  "doj_ftc.doc_fr_2018_00578",
+  "doj_ftc.doc_fr_2018_14192",
+  "doj_ftc.doc_ftc_1710230_crh",
+  "doj_ftc.doc_md_mlm",
+  "doj_ftc.doc_nj_asphalt",
+  "doj_ftc.doc_vmc_flrock",
+  "dot.faf5_6.faf6_guide",
+  "msha.hours_def",
+  "nc.deq_dot.suppliers_pdf",
+  "sec.edgar.rule_1304",
+  "wa.wsdot.asa_sample",
+]
+
+[[roster_agreement.not_tabular]]
+reason = "ServiceDescription"
+why = "The address describes a map layer or a data set. Its rows are at other addresses, which no roster has yet."
+source_ids = ["nc.deq_dot", "tceq.apo", "wa.wsdot"]
+
+[[roster_agreement.not_tabular]]
+reason = "NoFile"
+why = "The roster has the entry as Unavailable: a retired page, a discontinued series or an address never found."
+source_ids = [
+  "bls.ppi_discontinued_132101213",
+  "bls.ppi_discontinued_21231",
+  "bls.ppi_discontinued_212311",
+  "bls.ppi_discontinued_212313",
+  "bls.ppi_discontinued_212319",
+  "doj_ftc.ftc_c4014",
+  "doj_ftc.ftc_c4131",
+  "doj_ftc.ftc_c4519",
+  "doj_ftc.ftc_d9402",
+  "dot.ntad.staa_roads",
+  "epa.ejscreen_retired_404",
+  "fhwa.producers_soft_error",
+  "hifld.geoplatform_404",
+  "mn.dot_aggregate_404",
+  "ny.dot_approved_404",
+  "ok.dom.2021_revised",
+  "ok.dom.2024_operator",
+  "pa.dep_im.2012",
+  "pa.dep_im.2013",
+  "pa.dep_im.2014",
+  "pa.dep_im.2015",
+  "pa.dep_im.2016",
+  "pa.dep_im.2017",
+  "pa.dep_im.2018",
+  "pa.dep_im.2019",
+  "pa.dep_im.2020",
+  "pa.dep_im.2021",
+  "pa.dep_im.2022",
+  "pa.dep_im.2023",
+  "pa.dep_im.2024",
+  "sec.edgar.companyfacts",
+  "sec.edgar.submissions",
+  "txdot.brsqc_legacy_404",
+  "usgs.mis_conagg_xlsx",
+  "wa.dnr_active_permits_404",
+]
