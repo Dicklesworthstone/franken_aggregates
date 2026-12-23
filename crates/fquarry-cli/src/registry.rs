@@ -32,6 +32,9 @@ pub struct OptionValue {
 pub struct OptionSpec {
     /// Bare long-option name, without the leading two hyphens.
     pub name: String,
+    /// Other spellings of the same argument, bare like `name`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub value_name: String,
     #[serde(default)]
     pub required: bool,
@@ -394,6 +397,12 @@ fn validate_verb(row: &mut VerbSpec) -> Result<(), String> {
             || group.iter().any(|name| !names.contains(name))
         {
             return Err("invalid mutually exclusive argument group".into());
+        }
+    }
+    // After the groups, which name an option by its own name.
+    for alias in row.options.iter().flat_map(|option| &option.aliases) {
+        if !valid_id(alias) || alias.contains('.') || !names.insert(alias.clone()) {
+            return Err("invalid or duplicate option alias".into());
         }
     }
     row.flags.sort();

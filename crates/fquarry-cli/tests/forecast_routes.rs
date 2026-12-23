@@ -45,6 +45,13 @@ fn invoke(args: &[&str]) -> Envelope<Value> {
     fquarry_cli::run_with_anchor_policy(&owned, &TEST_ANCHOR_POLICY)
 }
 
+/// Run the remedy of a refusal exactly as the envelope words it.
+fn follow(refused: &Envelope<Value>) -> Envelope<Value> {
+    let mut argv = refused.next_actions[0].argv[1..].to_vec();
+    argv.push("--json".into());
+    fquarry_cli::run_with_anchor_policy(&argv, &TEST_ANCHOR_POLICY)
+}
+
 /// Fixture times are small whole seconds: a time proof is no finer than the second of a block.
 fn at(seconds: i128) -> PosixNanos {
     PosixNanos(seconds * 1_000_000_000)
@@ -219,6 +226,17 @@ fn forecast_register_checks_asserted_opportunity_baseline_and_distribution_befor
     }
 }
 
+/// Signing key of the fixture's witness; the fixture's trust file holds its public half.
+const FIXTURE_KEY: [u8; 32] = [9; 32];
+
+fn sign_publication(sk: &SigningKey, witness: &mut PublicationWitnessRecord) {
+    let signature = sk.sign(&witness.signing_preimage().unwrap());
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&signature.to_bytes()),
+    });
+}
+
 fn write_bd048_cli_fixture(root: &Path) -> CliFixture {
     write_bd048_cli_fixture_with_rows(root, |_| {})
 }
@@ -233,7 +251,7 @@ fn write_bd048_cli_fixture_with_rows(
     fs::create_dir_all(&tape_dir).unwrap();
     fs::create_dir_all(&snaps_dir).unwrap();
 
-    let sk = SigningKey::from_bytes(&[9u8; 32]);
+    let sk = SigningKey::from_bytes(&FIXTURE_KEY);
     let vk = sk.verifying_key();
     let trust = WitnessTrustConfig {
         trust_root_id: "trust.cli.external.v1".into(),
@@ -455,19 +473,18 @@ fn write_bd048_cli_fixture_with_rows(
             witness_id: format!("pub.{name}"),
             witness_principal: trust.witness_principal.clone(),
             trust_root_id: trust.trust_root_id.clone(),
+            opportunity: opp.into(),
+            cell: format!("{opp}:2026-12"),
             artifact_digest: art_dig.clone(),
             edition: edition.into(),
+            first_print_available: true,
             purpose: PUBLICATION_SIGNING_PURPOSE.into(),
             time_proof_source: TimeProofSource::IndependentWitness,
             earliest_disclosure_lower_bound_ns: Some(at(300)),
             proof_digest: digest_of(format!("pub-proof.{name}").as_bytes()),
             signature: None,
         };
-        let sig = sk.sign(&pw.signing_preimage().unwrap());
-        pw.signature = Some(WitnessSignature {
-            algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-            signature_hex: hex_encode(&sig.to_bytes()),
-        });
+        sign_publication(&sk, &mut pw);
         let snap = MirrorSnapshotOutcome {
             opportunity: opp.into(),
             lane: lane.into(),
@@ -662,6 +679,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(ref221.exit.as_u8(), 6);
     assert_eq!(ref221.refusal.as_ref().unwrap().code, "FQUARRY-REF-221");
     assert_eq!(ref221.next_actions[0].argv[1..3], ["forecast", "show"]);
+    assert_eq!(follow(&ref221).exit.as_u8(), 0);
 
     // Planted negative (Defect #7b): `--lane RL-AGG-01` vs RL-AGG-03 snapshot refuses REF-222!
     let bad_lane_res = invoke(&[
@@ -742,6 +760,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(ref222.exit.as_u8(), 8);
     assert_eq!(ref222.refusal.as_ref().unwrap().code, "FQUARRY-REF-222");
     assert_eq!(ref222.next_actions[0].argv[1..3], ["forecast", "audit"]);
+    assert_eq!(follow(&ref222).exit.as_u8(), 0);
 
     // Persisted audit shows RL-AGG-03 closed_dispositions == 1, closed_ratio_equals_one == true!
     let audit = invoke(&[
@@ -892,6 +911,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(ref308.exit.as_u8(), 8);
     assert_eq!(ref308.refusal.as_ref().unwrap().code, "FQUARRY-REF-308");
     assert_eq!(ref308.next_actions[0].argv[1..3], ["forecast", "due"]);
+    assert_eq!(follow(&ref308).exit.as_u8(), 0);
 }
 
 #[test]
@@ -1330,6 +1350,11 @@ fn raw_dot_panel_at_information_target_stays_descriptive() {
         let mut outcome = snapshot.clone();
         outcome.cell = format!("{opportunity}:2026-12");
         outcome.opportunity = opportunity;
+        // One signed witness covers one row, so every row of the panel gets its own.
+        let witness = outcome.publication_witness.as_mut().unwrap();
+        witness.cell.clone_from(&outcome.cell);
+        witness.opportunity.clone_from(&outcome.opportunity);
+        sign_publication(&SigningKey::from_bytes(&FIXTURE_KEY), witness);
         store
             .resolve_against_snapshot(&outcome, &artifact, &trust, false)
             .unwrap();

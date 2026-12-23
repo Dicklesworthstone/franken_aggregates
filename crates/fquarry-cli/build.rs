@@ -47,6 +47,7 @@ fn main() {
         "refusal_docs.toml",
         "forecast_lanes.toml",
         "rider_dispositions.toml",
+        "rider_trust.json",
         "sources.toml",
         "m0_week1_mirror_r2.toml",
         "dialects.toml",

@@ -105,7 +105,7 @@ fn local_input(
         code: "FQUARRY-REF-533", exit: 4,
         message: "stored-reference resolution is unavailable; use --input with the documented local JSON contract".into(),
     })?;
-    if ["ref", "claim", "head", "receipt"]
+    if ["ref", "claim", "head", "receipt", "known-at"]
         .iter()
         .any(|name| command.options.contains_key(*name))
     {

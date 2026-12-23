@@ -11,8 +11,9 @@ use std::path::PathBuf;
 
 use fquarry_core::data_contract::guards::{
     CleanRoomAdmission, ConfCheckRequest, ExportMode, LicenceCheckRequest, OperationAggregateCell,
-    ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, audit_ca_prc_2207g_differencing,
-    audit_toarc_municipal_cells, evaluate_g_data_conf, evaluate_g_data_lic,
+    ProvenanceTag, PublishedTable, ReleasePurpose, ToarcMunicipalCell,
+    audit_ca_prc_2207g_differencing, audit_published_tables, audit_toarc_municipal_cells,
+    evaluate_g_data_conf, evaluate_g_data_lic,
 };
 use fquarry_core::data_contract::rights::{
     AuthorityInstrumentRef, ColumnOrRecordLocator, CompartmentId, ConfidentialityPredicate,
@@ -106,6 +107,10 @@ pub struct ExportCheckFixture {
     #[serde(default)]
     pub known_single_operations: BTreeMap<String, i128>,
     #[serde(default)]
+    pub prior_released_tables: Vec<PublishedTable>,
+    #[serde(default)]
+    pub candidate_tables: Vec<PublishedTable>,
+    #[serde(default)]
     pub toarc_cells: Vec<ToarcMunicipalCell>,
     #[serde(default)]
     pub provenance_tags: Vec<ProvenanceTag>,
@@ -132,6 +137,10 @@ struct StagedConfidentialityPayload {
     candidate_cells: Vec<OperationAggregateCell>,
     #[serde(default)]
     known_single_operations: BTreeMap<String, i128>,
+    #[serde(default)]
+    prior_released_tables: Vec<PublishedTable>,
+    #[serde(default)]
+    candidate_tables: Vec<PublishedTable>,
     #[serde(default)]
     toarc_cells: Vec<ToarcMunicipalCell>,
     #[serde(default)]
@@ -354,30 +363,30 @@ fn evaluate_named_corpus_license_check(
 
     // Joint differencing: NEVER fabricate `NoConflict` when no cells/disclosure history exist.
     // If real staged cells exist under `$FQUARRY_STAGING_DIR/disclosure_cells/<corpus_id>.json`,
-    // run exact rational RREF CA PRC §2207(g) + TOARC audits; otherwise report `NoCellsSupplied`.
+    // run the CA PRC §2207(g), TOARC and withheld-cell audits; otherwise report `NoCellsSupplied`.
     let staged_cells = load_staged_confidentiality_payload(corpus_id)?;
     let (joint_diff_checked, joint_diff_status) = if let Some(ref cells) = staged_cells {
         let has_any_cells = !cells.prior_released_cells.is_empty()
             || !cells.candidate_cells.is_empty()
+            || !cells.prior_released_tables.is_empty()
+            || !cells.candidate_tables.is_empty()
             || !cells.toarc_cells.is_empty();
         if has_any_cells {
-            if let Err(err) = audit_ca_prc_2207g_differencing(
+            let audited = audit_ca_prc_2207g_differencing(
                 corpus_id,
                 &cells.prior_released_cells,
                 &cells.candidate_cells,
                 &cells.known_single_operations,
-            ) {
-                return Ok(refusal_envelope(
-                    "data license-check",
-                    WorldRef::Reality,
-                    false,
-                    effective_ceiling,
-                    &err,
-                    None,
-                    Some(corpus_id),
-                ));
-            }
-            if let Err(err) = audit_toarc_municipal_cells(corpus_id, &cells.toarc_cells) {
+            )
+            .and_then(|()| audit_toarc_municipal_cells(corpus_id, &cells.toarc_cells))
+            .and_then(|()| {
+                audit_published_tables(
+                    corpus_id,
+                    &cells.prior_released_tables,
+                    &cells.candidate_tables,
+                )
+            });
+            if let Err(err) = audited {
                 return Ok(refusal_envelope(
                     "data license-check",
                     WorldRef::Reality,
@@ -575,6 +584,8 @@ fn evaluate_export_fixture(
         prior_released_cells: &fixture.prior_released_cells,
         candidate_cells: &fixture.candidate_cells,
         known_single_operations: &fixture.known_single_operations,
+        prior_released_tables: &fixture.prior_released_tables,
+        candidate_tables: &fixture.candidate_tables,
         toarc_cells: &fixture.toarc_cells,
         clean_room_admission: fixture.clean_room_admission.as_ref(),
     };
@@ -848,6 +859,8 @@ fn handle_export(
         prior_released_cells: &staged_conf.prior_released_cells,
         candidate_cells: &staged_conf.candidate_cells,
         known_single_operations: &staged_conf.known_single_operations,
+        prior_released_tables: &staged_conf.prior_released_tables,
+        candidate_tables: &staged_conf.candidate_tables,
         toarc_cells: &staged_conf.toarc_cells,
         clean_room_admission: staged_conf.clean_room_admission.as_ref(),
     };
@@ -1012,6 +1025,8 @@ fn handle_export_from_request_file(
         prior_released_cells: &fixture.prior_released_cells,
         candidate_cells: &fixture.candidate_cells,
         known_single_operations: &fixture.known_single_operations,
+        prior_released_tables: &fixture.prior_released_tables,
+        candidate_tables: &fixture.candidate_tables,
         toarc_cells: &fixture.toarc_cells,
         clean_room_admission: fixture.clean_room_admission.as_ref(),
     };

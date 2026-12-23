@@ -129,7 +129,7 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
             let option = verb
                 .options
                 .iter()
-                .find(|option| option.name == name)
+                .find(|option| option.name == name || option.aliases.iter().any(|a| a == name))
                 .ok_or_else(|| format!("unknown flag --{name} for '{}'", verb.path))?;
             let value = if let Some(value) = inline {
                 value
@@ -151,12 +151,12 @@ fn parse_arguments(verb: &VerbSpec, args: &[String]) -> Result<ParsedCommand, St
             }
             if parsed
                 .options
-                .insert(name.to_owned(), value.to_owned())
+                .insert(option.name.clone(), value.to_owned())
                 .is_some()
             {
                 return Err(format!(
-                    "repeated single-valued --{name} for '{}'",
-                    verb.path
+                    "repeated single-valued --{} for '{}'",
+                    option.name, verb.path
                 ));
             }
         } else {

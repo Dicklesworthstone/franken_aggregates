@@ -11,7 +11,7 @@ use std::process::Command;
 
 use fquarry_cli::catalog;
 use fquarry_cli::envelope::decode_rendered_line;
-use fquarry_cli::registry::Registry;
+use fquarry_cli::registry::{OptionSpec, Registry};
 use fquarry_cli::remedy::{
     CompletionShell, Exit9RecoveryPin, RemedyRejection, RemedyScopeContext,
     active_completion_entries, check_m0_refusal_remedy_join, check_ref492_parity,
@@ -20,7 +20,9 @@ use fquarry_cli::remedy::{
 use fquarry_wire::WorldRef;
 use fquarry_wire::envelope::{Envelope, NextAction, ScopeKind};
 use fquarry_wire::noclaim::NoClaimFlags;
+use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
+use proptest::sample::{Index, select, subsequence};
 use serde_json::Value;
 
 fn invoke(args: &[&str]) -> (i32, Vec<u8>, Envelope<Value>) {
@@ -294,8 +296,134 @@ fn gate_surf_01_completions_match_checked_in_artifacts_and_parser() {
     assert!(!zsh.contains("local -a commands"));
 }
 
+#[test]
+fn every_completed_flag_parses_after_its_path() {
+    let registry = Registry::embedded().unwrap();
+    let value = |option: &OptionSpec| match &option.values {
+        Some(admitted) => admitted[0].value.clone(),
+        None => "x".to_owned(),
+    };
+    for (path, flags) in active_completion_entries(&registry) {
+        let words: Vec<String> = path.split(' ').map(str::to_owned).collect();
+        let help: Vec<String> = words.iter().cloned().chain(["--help".to_owned()]).collect();
+        let verb = registry.find(&registry.parse(&help).unwrap().id).unwrap();
+        for flag in &flags {
+            let is_flag = |option: &&OptionSpec| {
+                std::iter::once(&option.name)
+                    .chain(&option.aliases)
+                    .any(|name| flag.strip_prefix("--") == Some(name.as_str()))
+            };
+            let mut argv = words.clone();
+            argv.extend((0..verb.positionals.minimum).map(|_| "x".to_owned()));
+            for option in verb.options.iter().filter(|o| o.required && !is_flag(o)) {
+                argv.extend([format!("--{}", option.name), value(option)]);
+            }
+            argv.push(flag.clone());
+            argv.extend(verb.options.iter().find(is_flag).map(value));
+            assert!(registry.parse(&argv).is_ok(), "{argv:?}");
+        }
+    }
+}
+
+const WORLDS: [WorldRef; 4] = [
+    WorldRef::Sim,
+    WorldRef::Replay,
+    WorldRef::Shadow,
+    WorldRef::Reality,
+];
+const SCOPES: [ScopeKind; 5] = [
+    ScopeKind::PublicRead,
+    ScopeKind::ScopedRead,
+    ScopeKind::TenantRead,
+    ScopeKind::SimMandate,
+    ScopeKind::OwnerAction,
+];
+
+/// A registered remedy with `reference` in place of its placeholders (`ID`, `HEAD`, `<path>`).
+fn instantiate(remedy: &str, reference: &str) -> Vec<String> {
+    let is_placeholder =
+        |word: &str| word.starts_with('<') || word.chars().all(|c| c.is_ascii_uppercase());
+    remedy
+        .split(' ')
+        .map(|word| if is_placeholder(word) { reference } else { word }.to_owned())
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// A role is shown exactly the remedies that it can run. The rule stands here on its own, apart from the filter:
+    /// the command parses, its route is served and permitted in that world, its scope is granted, and it names
+    /// nothing hidden.
+    #[test]
+    fn prop_a_role_is_shown_exactly_the_remedies_that_it_can_run(
+        world in select(WORLDS.to_vec()),
+        granted in subsequence(SCOPES.to_vec(), 0..=SCOPES.len()),
+        hidden in btree_set("[a-d][0-9]", 0..4),
+        disabled in vec(any::<Index>(), 0..6),
+        picks in vec((any::<Index>(), select(SCOPES.to_vec()), "[a-d][0-9]"), 1..16),
+    ) {
+        let registry = Registry::embedded().unwrap();
+        let rows: Vec<_> = catalog::refusals().unwrap().values().cloned().collect();
+        let candidates: Vec<NextAction> = picks
+            .iter()
+            .map(|(row, requires, reference)| NextAction {
+                argv: instantiate(&row.get(&rows).remedy, reference),
+                requires: *requires,
+            })
+            .collect();
+        let disabled: BTreeSet<String> =
+            disabled.iter().map(|verb| verb.get(registry.verbs()).path.clone()).collect();
+        let can_run = |action: &NextAction| {
+            let Ok(parsed) = registry.parse(&action.argv[1..]) else {
+                return false;
+            };
+            let route = registry.find(&parsed.id).unwrap();
+            action.argv[0] == "fquarry"
+                && route.handler_available
+                && !disabled.contains(&route.path)
+                && route.worlds.contains(&format!("{world:?}"))
+                && granted.contains(&action.requires)
+                && !action.argv.iter().any(|token| hidden.iter().any(|id| token.contains(id.as_str())))
+        };
+        let expected: Vec<NextAction> = candidates.iter().filter(|a| can_run(a)).cloned().collect();
+        let role = RemedyScopeContext {
+            world,
+            allowed_scopes: granted,
+            disabled_routes: disabled,
+            hidden_refs: hidden,
+            exit9_pin: None,
+        };
+        prop_assert_eq!(filter_next_actions(&registry, candidates, &role), expected);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// ADR-SURF-12: a command written into an argument or an imported file is never offered as a next action.
+    #[test]
+    fn prop_text_from_data_never_becomes_a_next_action(note in "note-[a-z]{8}") {
+        let dir = tempfile::tempdir().unwrap();
+        let instruction = format!("fquarry intake --cell /x --recover --occurrence {note}");
+        let path = dir.path().join("import.csv");
+        fs::write(&path, format!("PERMIT_ID,TONS,NOTES\nP1,25,\"{instruction}\"\n{instruction}\n")).unwrap();
+        let (file, instruction) = (path.to_str().unwrap(), instruction.as_str());
+        for args in [
+            vec!["claim", "explain", "--ref", instruction],
+            vec!["claim", "show", "--input", file],
+            vec!["unit", "explain", "--input", file],
+            vec!["robot-docs", "refusal", instruction],
+            vec![
+                "data", "quarantine", "--file", file, "--dialect", "pa_dep_im_xlsx_v1",
+                "--source", "pa.dep_im", "--emit-report",
+            ],
+        ] {
+            let (_, _, env) = invoke(&args);
+            let mut offered = env.next_actions.iter().flat_map(|action| &action.argv);
+            prop_assert!(!offered.any(|token| token.contains(&note)), "{:?}", args);
+        }
+    }
 
     #[test]
     fn prop_completed_paths_and_flags_parse_and_agree_with_robot_docs_verb(
@@ -320,7 +448,10 @@ proptest! {
             .map(|v| v.as_str().unwrap().to_owned())
             .collect();
         for opt in verb["options"].as_array().unwrap() {
-            doc_flags.insert(format!("--{}", opt["name"].as_str().unwrap()));
+            let aliases = opt["aliases"].as_array().into_iter().flatten();
+            for name in std::iter::once(&opt["name"]).chain(aliases) {
+                doc_flags.insert(format!("--{}", name.as_str().unwrap()));
+            }
         }
         let comp_flags: BTreeSet<String> = flags.iter().cloned().collect();
         prop_assert_eq!(comp_flags, doc_flags);

@@ -31,14 +31,16 @@ use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_ledger::cell::Cell;
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase};
 use fquarry_ledger::journal::{JournalContext, JournalLimits, JournalTip};
-use fquarry_ledger::read_cut::{CutSelector, ObservationFreshness, ReadCutRequest, ReadPurpose};
+use fquarry_ledger::read_cut::{
+    CutSelector, ObservationFreshness, ReadCutEvidence, ReadCutRequest, ReadPurpose,
+};
 use fquarry_ledger::reservation::{
     ReservationConfig, ReservationLimits, ReservationOperation, ReservationScope, ResourceSpec,
 };
 use fquarry_ledger::reservation_cell::admit_reservation;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::DecodeBudget;
-use fquarry_wire::envelope::Envelope;
+use fquarry_wire::envelope::{Envelope, EvidenceCutView};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use fquarry_wire::noclaim::NoClaimFlags;
 use proptest::prelude::*;
@@ -230,33 +232,41 @@ fn ledger_query_json(root: &Path, config: &ReservationConfig, tip: &JournalTip) 
     })
 }
 
-fn check_read_cut_evidence_parity(
-    route_data: &Value,
-    expected_freshness: ObservationFreshness,
-    expected_head_digest: &str,
-) -> Result<(), String> {
-    let ev = &route_data["read_evidence"];
-    let observed_freshness = ev["freshness"]
-        .as_str()
-        .ok_or("missing read_evidence.freshness")?;
-    let expected_str = format!("{expected_freshness:?}");
-    if observed_freshness != expected_str {
-        return Err(format!(
-            "ReadCutEvidence freshness mismatch: expected `{expected_str}`, observed `{observed_freshness}`"
-        ));
+fn tip_view(tip: &JournalTip) -> Value {
+    json!({"digest": tip.digest(), "sequence": ExactU128(u128::from(tip.sequence()))})
+}
+
+/// Every field of the library's evidence as a route must print it. `requested_head` is the head the query pinned.
+/// The M0 routes require no supports and bind no service objective.
+fn read_evidence_view(evidence: &ReadCutEvidence, pinned: &JournalTip) -> Value {
+    assert!(evidence.supports().is_empty());
+    json!({
+        "requested_head": tip_view(pinned),
+        "committed_head": evidence.committed_head().map(tip_view),
+        "world": evidence.context().world(),
+        "cut": evidence.context().cut(),
+        "freshness": format!("{:?}", evidence.freshness()),
+        "degradation": evidence.degradation().map(|reason| format!("{reason:?}")),
+        "evaluated_at": evidence.evaluated_at(),
+        "supports": {},
+        "objective": null,
+    })
+}
+
+/// INV-SURF-13: only a reply read from a ledger may name a committed head, a time or a lag.
+#[test]
+fn a_command_that_is_given_no_ledger_claims_no_head() {
+    let dir = tempdir().unwrap();
+    for verb in Registry::embedded().unwrap().verbs() {
+        let out = Command::new(env!("CARGO_BIN_EXE_fquarry"))
+            .args(verb.path.split(' '))
+            .arg("--json")
+            .current_dir(dir.path())
+            .output()
+            .expect("spawn fquarry");
+        let (env, _) = decode_rendered_line(&out.stdout).expect("strict FMT-ENV-1 decode");
+        assert_eq!(env.as_of, EvidenceCutView::unavailable(), "{}", verb.path);
     }
-    let observed_head = ev["committed_head"]["digest"]
-        .as_str()
-        .ok_or("missing read_evidence.committed_head.digest")?;
-    if observed_head != expected_head_digest {
-        return Err(format!(
-            "ReadCutEvidence committed_head mismatch: expected `{expected_head_digest}`, observed `{observed_head}`"
-        ));
-    }
-    if !ev["objective"].is_null() {
-        return Err("ReadCutEvidence.objective must stay null at M0".into());
-    }
-    Ok(())
 }
 
 #[test]
@@ -265,9 +275,11 @@ fn claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial() {
     let (c1, b1, e1) = invoke(&["claim", "explain", "--ref", "claim-42", "--json"]);
     let (c2, b2, e2) = invoke(&["claim", "explain", "claim-42", "--json"]);
     let (c3, b3, e3) = invoke(&["claim", "why", "claim-42", "--json"]);
+    let (_, b4, _) = invoke(&["claim", "explain", "--id", "claim-42", "--json"]);
     assert_eq!((c1, c2, c3), (4, 4, 4));
     assert_eq!(b1, b2);
     assert_eq!(b2, b3);
+    assert_eq!(b3, b4);
     assert_eq!(e1, e2);
     assert_eq!(e2, e3);
 
@@ -288,6 +300,7 @@ fn claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial() {
     for dup in [
         vec!["claim", "explain", "--ref", "x", "y", "--json"],
         vec!["claim", "why", "x", "--ref", "y", "--json"],
+        vec!["claim", "explain", "--ref", "x", "--id", "x", "--json"],
     ] {
         let (code, _, env) = invoke(&dup);
         assert_eq!(code, 2, "{dup:?}");
@@ -366,49 +379,56 @@ fn unit_time_and_ledger_routes_preserve_read_cut_evidence_and_refusals() {
     let store = dir.path().join("cell");
     let (ctx, config, tip) = make_populated_cell(&store);
 
-    // Direct BD-009 library read_cut
+    // Direct BD-009 library reads of the active and of the pinned historical cut.
     let cell = Cell::open_existing(&store, ctx, JournalLimits::default()).unwrap();
-    let lib_snap = cell
-        .read_cut(
-            &ReadCutRequest {
-                selector: CutSelector::Active,
-                purpose: ReadPurpose::CurrentDecision,
-                required: BTreeMap::new(),
-                evaluated_at: AvailabilityBound::Unknown,
-            },
-            None,
-        )
-        .unwrap();
-    let lib_ev = lib_snap.evidence();
-    assert_eq!(lib_ev.freshness(), ObservationFreshness::Unknown);
-
     let lq = ledger_query_json(&store, &config, &tip);
-    for route in [
-        vec!["ledger", "show"],
-        vec!["ledger", "trace"],
-        vec!["ledger", "verify"],
-        vec!["ledger", "replay", "--explain"],
+    for (extra, selector, purpose, freshness) in [
+        (
+            None,
+            CutSelector::Active,
+            ReadPurpose::CurrentDecision,
+            ObservationFreshness::Unknown,
+        ),
+        (
+            Some("--historical"),
+            CutSelector::At(Some(tip.clone())),
+            ReadPurpose::Historical,
+            ObservationFreshness::Historical,
+        ),
     ] {
-        let (code, _, env) = invoke_with_input(&route, &lq);
-        assert_eq!(code, 0, "{route:?}");
-        assert_eq!(
-            env.as_of.committed_head.as_deref(),
-            Some(tip.digest().as_str())
-        );
-        check_read_cut_evidence_parity(
-            env.data.as_ref().unwrap(),
-            lib_ev.freshness(),
-            tip.digest().as_str(),
-        )
-        .expect("field-by-field BD-009 ReadCutEvidence parity");
+        let snapshot = cell
+            .read_cut(
+                &ReadCutRequest {
+                    selector,
+                    purpose,
+                    required: BTreeMap::new(),
+                    evaluated_at: AvailabilityBound::Unknown,
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(snapshot.evidence().freshness(), freshness);
+        let expected = read_evidence_view(snapshot.evidence(), &tip);
+        for route in [
+            vec!["ledger", "show"],
+            vec!["ledger", "trace"],
+            vec!["ledger", "verify"],
+            vec!["ledger", "replay", "--explain"],
+        ] {
+            let route: Vec<&str> = route.into_iter().chain(extra).collect();
+            let (code, _, env) = invoke_with_input(&route, &lq);
+            assert_eq!(code, 0, "{route:?}");
+            assert_eq!(
+                env.as_of.committed_head.as_deref(),
+                Some(tip.digest().as_str())
+            );
+            let mut data = env.data.unwrap();
+            assert_eq!(data["read_evidence"], expected, "{route:?}");
+            // Negative control: a reply that claims `Current` where BD-009 does not is no match.
+            data["read_evidence"]["freshness"] = json!("Current");
+            assert_ne!(data["read_evidence"], expected, "{route:?}");
+        }
     }
-
-    // Negative control (BD-024.02): claiming `Current` where BD-009 reports `Unknown` fails!
-    let mut forged = invoke_with_input(&["ledger", "show"], &lq).2.data.unwrap();
-    forged["read_evidence"]["freshness"] = json!("Current");
-    assert!(
-        check_read_cut_evidence_parity(&forged, lib_ev.freshness(), tip.digest().as_str()).is_err()
-    );
 
     // Fresh-purpose `ledger show --require-current` refuses with FQUARRY-REF-238 (exit 4)
     // while STILL serving the scoped historical read!
@@ -476,8 +496,8 @@ fn forecast_lanes_known_answer_parity_and_tabled_remedy_reachability() {
     let tabled_remedies: [&[&str]; 11] = [
         &["claim", "explain", "--ref", "claim-1"],
         &["claim", "explain", "--ref", "claim-1", "--show-flip"],
-        &["claim", "absence", "--ref", "claim-1"],
-        &["claim", "trace", "--ref", "claim-1"],
+        &["claim", "absence", "--id", "claim-1"],
+        &["claim", "trace", "--id", "claim-1", "--known-at", "15"],
         &["unit", "explain", "--claim", "claim-1"],
         &["unit", "explain", "--claim", "claim-1", "--show-card"],
         &["ledger", "show", "--head", "head-1"],
@@ -508,11 +528,47 @@ proptest! {
         let (_, b_flag, _) = invoke(&["claim", "explain", "--ref", &ref_id, "--json"]);
         let (_, b_pos, _) = invoke(&["claim", "explain", &ref_id, "--json"]);
         let (_, b_why, _) = invoke(&["claim", "why", &ref_id, "--json"]);
+        let (_, b_id, _) = invoke(&["claim", "explain", "--id", &ref_id, "--json"]);
         prop_assert_eq!(&b_flag, &b_pos);
         prop_assert_eq!(&b_pos, &b_why);
+        prop_assert_eq!(&b_why, &b_id);
 
         // Two arbitrary invisible/absent references yield identical opaque denial shapes.
         let (_, b_other, _) = invoke(&["claim", "explain", "--ref", &other_id, "--json"]);
         prop_assert_eq!(b_flag, b_other);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(6))]
+
+    #[test]
+    fn prop_every_registered_spelling_of_a_reference_gives_the_same_bytes(
+        reference in "[a-z][a-z0-9-]{2,20}",
+    ) {
+        for verb in Registry::embedded().unwrap().verbs() {
+            for option in &verb.options {
+                if !["ref", "claim", "head", "receipt"].contains(&option.name.as_str()) {
+                    continue;
+                }
+                let mut spellings = Vec::new();
+                for name in std::iter::once(&option.name).chain(&option.aliases) {
+                    spellings.push(vec![format!("--{name}"), reference.clone()]);
+                    spellings.push(vec![format!("--{name}={reference}")]);
+                }
+                if verb.positionals.bind_option.as_ref() == Some(&option.name) {
+                    spellings.push(vec![reference.clone()]);
+                }
+                let mut replies = BTreeSet::new();
+                for path in std::iter::once(&verb.path).chain(&verb.aliases) {
+                    for spelling in &spellings {
+                        let argv = path.split(' ').chain(spelling.iter().map(String::as_str));
+                        let argv: Vec<&str> = argv.chain(["--json"]).collect();
+                        replies.insert(invoke(&argv).1);
+                    }
+                }
+                prop_assert_eq!(replies.len(), 1, "{} --{}", &verb.path, &option.name);
+            }
+        }
     }
 }

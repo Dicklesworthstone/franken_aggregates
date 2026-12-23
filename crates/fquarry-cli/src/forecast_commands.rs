@@ -112,11 +112,22 @@ fn render_registry_error(
     );
     env.world = world;
     env.synthetic = synthetic;
-    let argv: Vec<String> = err
+    let mut argv: Vec<String> = err
         .next_action()
         .split_whitespace()
         .map(str::to_owned)
         .collect();
+    // The remedy is about the same tape. Without it `forecast audit` is refused with itself as the remedy.
+    if let [_, group, verb, ..] = argv.as_slice() {
+        let remedy = format!("{group}.{verb}");
+        for name in ["tape-dir", "witness-config"] {
+            if let Some(value) = command.options.get(name)
+                && declares_option(&remedy, name)
+            {
+                argv.extend([format!("--{name}"), value.clone()]);
+            }
+        }
+    }
     if !argv.is_empty() {
         env.next_actions = vec![NextAction {
             argv,

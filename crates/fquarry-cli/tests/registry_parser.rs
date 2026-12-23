@@ -29,7 +29,9 @@ fn positive_route_and_alias_spellings_share_one_command_identity() {
         .unwrap();
     for spelling in [
         args(&["claim", "explain", "example", "--input", "claim.json"]),
+        args(&["claim", "explain", "--id", "example", "--input", "claim.json"]),
         args(&["claim", "why", "example", "--input=claim.json"]),
+        args(&["claim", "why", "--id=example", "--input=claim.json"]),
     ] {
         assert_eq!(registry.parse(&spelling).unwrap(), direct);
     }
@@ -48,6 +50,8 @@ fn repeated_references_and_unknown_arguments_are_usage_errors() {
     for invalid in [
         args(&["claim", "explain", "example", "--ref", "example"]),
         args(&["claim", "explain", "--ref", "one", "--ref=two"]),
+        args(&["claim", "explain", "--ref", "one", "--id", "one"]),
+        args(&["claim", "explain", "one", "--id", "one"]),
         args(&["claim", "show", "--input"]),
         args(&["claim", "show", "--input", "--json"]),
         args(&["claim", "show", "--input="]),
@@ -60,6 +64,30 @@ fn repeated_references_and_unknown_arguments_are_usage_errors() {
         args(&["ledger", "show", "--historical", "--require-current"]),
     ] {
         assert!(registry.parse(&invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn an_option_alias_names_one_argument_of_its_command() {
+    let with_alias = |alias: &str| {
+        mutated(|document| {
+            let rows = document["verbs"].as_array_mut().unwrap();
+            let show = rows
+                .iter_mut()
+                .find(|row| row["id"].as_str() == Some("claim.show"))
+                .unwrap();
+            let options = show["options"].as_array_mut().unwrap();
+            let reference = options
+                .iter_mut()
+                .find(|option| option["name"].as_str() == Some("ref"))
+                .unwrap();
+            let aliases = toml::Value::Array(vec![alias.into()]);
+            reference.as_table_mut().unwrap().insert("aliases".into(), aliases);
+        })
+    };
+    assert!(Registry::from_toml(&with_alias("claim-id"), SCOPE).is_ok());
+    for taken in ["ref", "input", "json", "--id", "a.b", ""] {
+        assert!(Registry::from_toml(&with_alias(taken), SCOPE).is_err(), "{taken:?}");
     }
 }
 

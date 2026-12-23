@@ -305,8 +305,10 @@ handlers require explicitly synthetic Sim inputs; the masks do not widen that ad
   In particular, `action simulate` is unavailable at M0.
 - An admitted row with an unavailable handler returns FQUARRY-REF-533, exit 4.
 - Unknown, repeated or conflicting arguments return FQUARRY-REF-492, exit 2.
-- `claim explain --ref ID`, `claim explain ID` and `claim why ID` normalize to one command.
-  Supplying the reference twice is an error.
+- `claim explain --ref ID`, `claim explain --id ID`, `claim explain ID` and `claim why ID` normalize to one
+  command (§8.6). Every `claim` route takes the reference in these forms. Supplying it twice is an error.
+- `claim trace` also takes `--known-at T`, as the remedies of §8.6 and §9.6 write it. It selects a stored
+  reference, so it is refused like the others below until a resolver exists.
 - `unit explain` accepts either `--claim ID` or `--ref ID`, never both.
 - `--help` describes an active route without requiring its ordinary positional arguments.
 - Argv is bounded to 128 arguments, 4,096 bytes per argument and 65,536 bytes in total.
@@ -320,15 +322,20 @@ handlers require explicitly synthetic Sim inputs; the masks do not widen that ad
 `registries/rider_dispositions.toml` through `fquarry-core::data_contract::rider` (§38.7). It is
 the registered remedy of FQUARRY-REF-269, so it parses and executes at M0 (INV-SURF-11).
 
-- The binary loads no owner review trust root and no licensor grant: every disposition is
-  reported `UnsignedOrPending` under the OPEN-LIC-1 fail-closed default, and every workflow
-  carries its FQUARRY-REF-269 refusal. The route never reports a workflow as admitted.
-- The served cut is that registry: `cut_id` names the evaluation second and `committed_head` is
-  the BLAKE3 digest of the compiled-in registry bytes. Evaluation uses the host UTC clock.
+- The owner's review identity is the compiled-in `registries/rider_trust.json`. `xtask check-rider
+  sign`, which only the owner runs, writes the signatures and that identity. A workflow is reported
+  as admitted only when its signature verifies under it (`fquarry_ledger::rider_review`, the check
+  that `xtask` uses too). While the file holds `null`, every workflow carries its FQUARRY-REF-269
+  refusal. A trust file that names a test key refuses the whole route.
+- The binary loads no licensor grant: under the OPEN-LIC-1 default a workflow that needs one is
+  refused even when it is signed.
+- `registry_digest` is the BLAKE3 digest of the compiled-in registry bytes. A registry has no
+  committed head, so `as_of` is `Unavailable` (INV-SURF-13). Validity is evaluated at the host's UTC
+  clock, which is no witnessed time.
 - An unknown `--show-open` item, an unknown workflow, or a registry the kernel refuses returns
   FQUARRY-REF-269, exit 7. A registry that does not decode strictly returns FQUARRY-REF-534, exit 8.
-- Owner-signed dispositions, a licensor OPEN-LIC-1 grant and independent GATE-LIC-01
-  verification remain owner-gated and pending.
+- The owner's signatures, a licensor OPEN-LIC-1 grant and independent GATE-LIC-01 verification are
+  pending.
 
 Use `fquarry capabilities --json`, `fquarry robot-docs tour` and
 `fquarry robot-docs verb <command path>` to inspect the current surface. Handler availability
@@ -339,8 +346,8 @@ is separate from independent gate admission.
 `--input FILE` reads a regular local file; `--input -` reads standard input. The input limit is
 512 KiB. The CLI does not fetch external URLs.
 
-Combining a local input with a stored-reference selector (`--ref`, `--claim`, `--head` or
-`--receipt`) is rejected. A selector without a local input returns FQUARRY-REF-533 until
+Combining a local input with a stored-reference selector (`--ref`, `--claim`, `--head`,
+`--receipt` or `--known-at`) is rejected. A selector without a local input returns FQUARRY-REF-533 until
 the corresponding resolver exists; a catalogue definition never substitutes for a claim.
 
 JSON must satisfy the strict wire decoder: no duplicate keys, unknown fields, unsupported

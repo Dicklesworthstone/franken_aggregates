@@ -475,7 +475,9 @@ pub fn active_completion_entries(registry: &Registry) -> BTreeMap<String, Vec<St
             opts.insert(flag.clone());
         }
         for opt in &verb.options {
-            opts.insert(format!("--{}", opt.name));
+            for name in std::iter::once(&opt.name).chain(&opt.aliases) {
+                opts.insert(format!("--{name}"));
+            }
         }
         let sorted: Vec<String> = opts.into_iter().collect();
         entries.insert(verb.path.clone(), sorted.clone());

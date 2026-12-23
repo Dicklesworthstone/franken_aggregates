@@ -1,21 +1,24 @@
 //! `fquarry policy rider-status [--show-open OPEN-LIC-1] [--workflow ID]` (BD-019.01, §38.7, INV-SURF-11).
 //!
-//! Reports the compiled-in `registries/rider_dispositions.toml` through the `fquarry-core` rider kernel.
-//! This build loads no owner review trust root and no licensor grant, so every disposition is reported
-//! `UnsignedOrPending` under `UnresolvedOpenLic1FailClosed`: each workflow is shown with its
-//! FQUARRY-REF-269 refusal, never as admitted. The route is the registered remedy of FQUARRY-REF-269.
+//! Reports the compiled-in `registries/rider_dispositions.toml` through the `fquarry-core` rider kernel. The owner's
+//! review identity is the compiled-in `registries/rider_trust.json`. While that file names none, every disposition is
+//! `UnsignedOrPending` and shown with its FQUARRY-REF-269 refusal. No licensor grant is loaded, so a workflow that
+//! needs one is refused even when it is signed. The route is the registered remedy of FQUARRY-REF-269.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fquarry_core::data_contract::rider::{
-    FQUARRY_REF_269, OpenLic1PermissionStatus, ReviewSignatureCheck, RiderDispositionRegistry,
-    RiderRefusal, RiderStatusQuery, build_rider_status_envelope,
+    FQUARRY_REF_269, GateEvaluationMode, OpenLic1PermissionStatus, ReviewSignatureCheck,
+    RiderDispositionRegistry, RiderRefusal, RiderStatusQuery, build_rider_status_envelope,
 };
+use fquarry_ledger::rider_review::{owner_review_identity, verify_disposition_signature_for_mode};
 use fquarry_wire::steplog::blake3_digest;
 
 use crate::queries::{QueryError, QueryOutput};
 
-/// The registry bytes this binary reports; their BLAKE3 digest is the envelope's committed head.
+/// The registry bytes this binary reports; the payload's `registry_digest` is their BLAKE3 digest.
 pub const RIDER_DISPOSITIONS: &str = include_str!("../../../registries/rider_dispositions.toml");
+/// The identity whose signatures this binary accepts.
+pub const RIDER_TRUST: &str = include_str!("../../../registries/rider_trust.json");
 
 /// Status of the compiled-in registry evaluated at the current UTC second.
 pub fn rider_status(
@@ -31,12 +34,13 @@ pub fn rider_status(
             exit: 5,
             message: "the host clock is before the Unix epoch or out of range".into(),
         })?;
-    rider_status_from(RIDER_DISPOSITIONS, show_open, workflow, now)
+    rider_status_from(RIDER_DISPOSITIONS, RIDER_TRUST, show_open, workflow, now)
 }
 
-/// Status of an explicit registry document at an explicit UTC second (pure; used by tests).
+/// Status of an explicit registry document and trust file at an explicit UTC second (pure; used by tests).
 pub fn rider_status_from(
     source: &str,
+    trust: &str,
     show_open: Option<&str>,
     workflow: Option<&str>,
     current_utc: i64,
@@ -47,15 +51,17 @@ pub fn rider_status_from(
             exit: 8,
             message: format!("invalid rider disposition registry: {error}"),
         })?;
-    // No trust root is loaded by this binary: every signature check fails closed.
+    let owner = owner_review_identity(trust.as_bytes()).map_err(refusal)?;
     let signature_checks: Vec<(String, ReviewSignatureCheck)> = registry
         .dispositions
         .iter()
         .map(|entry| {
-            (
-                entry.workflow.0.clone(),
-                ReviewSignatureCheck::UnsignedOrPending,
-            )
+            let check = verify_disposition_signature_for_mode(
+                &entry.to_disposition(),
+                owner.as_ref(),
+                GateEvaluationMode::ProductionOwnerOnly,
+            );
+            (entry.workflow.0.clone(), check)
         })
         .collect();
     let query = RiderStatusQuery {
