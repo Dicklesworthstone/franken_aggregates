@@ -223,6 +223,27 @@ source authenticity, complete dataset coverage, unit conversion, corpus admissio
 gate receipt. The [CLI contract](crates/fquarry-cli/CONTRACT.md) gives the exact selection and
 refusal boundaries.
 
+### Quarantine a table on the pages of a PDF
+
+Many state and federal figures are only published as a table in a PDF. `--pdf-table FILE` reads one such table
+and checks it against the totals that the page prints:
+
+~~~bash
+fquarry data quarantine --file mis-2026q2-conagg.pdf \
+  --pdf-table ingest/crates/fquarry-ingest/tests/fixtures/usgs_mis_2026q2_table_2.json \
+  --worker-bin /absolute/path/to/fquarry-ingest \
+  --source usgs.mis_conagg --dialect usgs_mis_pdf_v1 --emit-report --check-pii --json
+~~~
+
+The file given with `--pdf-table` describes the table: its pages, the lines above and below it, its columns and its
+totals. A word that fits no column or row refuses the table, so nothing is lost unseen. If one figure is wrong,
+its row and its column no longer add up; the command then exits 8 and names that cell in
+`data.pdf_table_margins.suspect`. Differences that rounding can explain are allowed and shown. A figure that the
+publisher withholds (`W`) stays withheld: no output gives the difference that would reveal it.
+
+This needs the version of Poppler's `pdftotext` that `registries/dialects.toml` pins by SHA-256. Another version
+is refused before it reads a page.
+
 ## Why aggregates
 
 Crushed stone and construction sand and gravel are the largest mined commodities in the U.S. by tonnage. They are

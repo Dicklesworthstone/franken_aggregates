@@ -593,6 +593,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "toml",
 ]
@@ -620,6 +621,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -2036,6 +2038,7 @@ dependencies = [
  "fquarry-core",
  "fquarry-ledger",
  "fquarry-sealer",
+ "fquarry-verify",
  "fquarry-wire",
  "proptest",
  "serde",
