@@ -476,25 +476,44 @@ checked, and the source's catalogue row. Several claims take one pass over the r
 
 `MEASURES` is the closed list of statements. Each fixes its source, the column that is counted or added, the unit
 and the rows that count. MSHA's files give mines and hours, never tons. The tons of a state's file stay
-`source_ton_unverified`. A count carries what it counts, `mine_id` or `permit`.
+`source_ton_unverified`. A count carries what it counts: `mine_id`, `permit`, `establishment` or `job`.
+
+The two `bls.qcew.crushed_limestone` measures read a count that BLS prints for private employers of NAICS 212312,
+crushed and broken limestone. Other stone, sand and gravel have their own industry codes. Exactly one row must
+speak for the place and quarter. Establishments are always disclosed. Jobs are those of the quarter's third
+month, and a person with two jobs counts twice.
+
+`usgs.mis_conagg.crushed_stone.sold_or_used` reads the tons that USGS prints for a state and a year or quarter.
+The stored table must be the one with that title, because the report prints sand and gravel in the same form. The
+page prints thousands of metric tons. `value` is in metric tons, and `method.printed_in` keeps the printed unit.
+The nation is the total that the page prints below the states, so `method.rows_used` is 0. USGS estimates these
+figures from a sample of producers and rounds them, and the finding `estimated_by_publisher` says so with the
+rounding. `total_not_checked` marks a national total whose states could not be added up, because USGS withholds or
+does not survey one of them.
 
 - `value` is exact and `evidence` is `Derived`. `method` names the columns and contents used and the rows used and
   excluded, and splits a count of mines by industry code. MSHA's canvass of stone includes cement and lime, and
   the codes show how many.
-- `support` `US` is every row of a file that names states, the territories included.
+- `support` `US` is every row of a file that names states, the territories included. For BLS and USGS it is the
+  nation's own figure, which leaves out Puerto Rico and the Virgin Islands, and the finding
+  `territories_not_included` says so. In the BLS file a county is asked for by its five digits, such as `48091`.
+- `period` is a year, or a quarter such as `2026-Q1` for BLS and USGS.
+- `as_of` is the capture time by the mirror's own clock. `first_available` is `Unknown`, because an adoption record
+  names no outside witness of when the file first appeared.
 - A state's file is about one year only if the publisher names that year in the file's address or sheet name.
 - `findings` lists what a reader must know: rows not accepted, possible duplicates, repeated identifiers, rows
-  without a state, a year that was not over at the capture, and a printed total that differs from its rows. None
-  of them was repaired, and none changes the value.
+  without a state, a year or quarter that was not over at the capture, a publisher's own estimate, a printed total
+  that was not checked, and one that differs from its rows. None of them was repaired, and none changes the value.
 
 | Refusal | When |
 |---|---|
 | FQUARRY-REF-101, exit 3 | Another source, place or period than the measure has, or two claims of different measures |
 | FQUARRY-REF-102, exit 3 | The column has another unit than the measure |
-| FQUARRY-REF-201, exit 3 | A row that counts holds no number or no identifier; it is never read as zero |
+| FQUARRY-REF-201, exit 3 | A row that counts holds no number, a withheld one or no identifier; never read as 0 |
 | FQUARRY-REF-234, exit 8 | Rows, record and source are not of one file, or a column is missing |
 
-`sum`, `ratio` and `compare` take claims of one measure only. `sum` refuses overlapping places in one period.
+`sum`, `ratio` and `compare` take claims of one measure only. `sum` refuses overlapping places in one period, also
+a state and a county in it.
 
 No claim: a count of mines or permits is not a count of quarries, companies or tons, and a state's total is what
-its operators reported.
+its operators reported. Tons that USGS estimated were not measured, and a later report may revise them.
