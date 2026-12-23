@@ -10,9 +10,9 @@
 # rerun of `parity-rust` is its own reading of the signed bytes; the record of the step `verify` names its receipt.
 #
 # The gate's own step:
-#   parity-js   tests/conformance/js/verify_parity.mjs reads the same payload to the same bytes, numbers and signature.
-#               It refuses the payload with a number read as a float, each altered payload, and the texts of
-#               gate-surf-02/cases.toml that are not strict JSON.
+#   parity-js   tests/conformance/js/verify_parity.mjs, under the Node version that its package.json pins, reads the
+#               same payload to the same bytes, numbers and signature. It refuses the payload with a number read as a
+#               float, each altered payload, and the texts of gate-surf-02/cases.toml that are not strict JSON.
 #
 # Needs xtask, fquarry, fquarry-verify, the xtask example surf_02_case, and Node on the PATH. Exit codes are battery.sh's.
 set -euo pipefail
@@ -75,6 +75,8 @@ expect(registered == [hashlib.sha256(each).hexdigest() for each in (jcs, signed)
 code, said = node("payload", fixture(parity["transport"]), "--verify-parity")
 expect(code == 0 and said["passed"] and said["sig_valid"] and said["exact_values_match"] and said["unicode_distinct"]
        and [said["jcs_sha256"], said["preimage_sha256"]] == registered, code, said)
+pinned = json.loads(Path("tests/conformance/js/package.json").read_text())["engines"]["node"]
+expect(said["node_version"] == f"v{pinned}", said["node_version"], pinned)
 code, lossy = node("float", fixture(parity["transport"]), "--verify-parity", "--plant-float-decode")
 expect(code == 8 and not lossy["passed"] and lossy["decoded_values"]["unsafe_js_int"] == str(2**53), code, lossy)
 for number, change in enumerate(parity["altered"]):

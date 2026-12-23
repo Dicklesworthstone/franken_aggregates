@@ -52,5 +52,6 @@ for route in ("fence-audit", "scope"):
 print(json.dumps({"remedies_run": sorted(ran), "refused_until_m1": ["market fence-audit", "market scope"]}))
 PY
 fi
+export BATTERY_CASE_DETAILS="persistence_delta_digest=/persistence_delta_digest"
 exec bash "$(dirname "${BASH_SOURCE[0]}")/lib/battery.sh" run gate-wall-01 gate_wall_01_case \
   remedies bash tests/e2e/bd-022.sh

@@ -11,7 +11,8 @@ ADR-SURF-04).
 
 ## Runtime Contract
 - Zero external npm dependencies (uses only Node.js built-ins `node:crypto` and `node:fs`).
-- Every run records `node_version` (`process.version`) in its JSON output for
-  inclusion in step logs and verifier receipts.
+- `engines.node` in `package.json` pins the Node version of the gate. Every run records
+  `node_version` (`process.version`) in its JSON output, and the step `parity-js` of
+  `tests/e2e/bd-024.01.sh` copies it to the step log and fails under any other version.
 - Negative control `--plant-float-decode` parses `9007199254740993` (`2^53 + 1`)
   through IEEE-754 `Number` (yielding `9007199254740992`) and fails with exit 8.
