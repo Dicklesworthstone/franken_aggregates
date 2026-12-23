@@ -115,6 +115,27 @@ Check the chain on the host, and one run against the published log on any machin
 The evidence lies in `state/issued/<sha256 of the run manifest>/`. `existed_by_ns` is the only time it proves. The start and end
 inside a run manifest come from the host's clock.
 
+## Mirror: a corrected roster and the BLS contact string (BD-018.04)
+
+BLS refuses a client that names no contact. The key `bls_user_agent` in `config.toml` gives it one. The order matters, because
+an older binary refuses a config with a key it does not know, and the daily capture would stop:
+
+1. Install the new `fquarry-mirror` beside the old one, in a directory named after its commit.
+2. Run `backfill-runs` with it, if the store has no run manifest yet (see above).
+3. Capture the page that links to the new address, with a second config file that has only `mirror_user` and
+   `bls_user_agent`. The daily unit and its config stay as they are:
+
+       fquarry-mirror fetch --manifest <current roster> --source <index source> --config <second config> --mirror-dir <store>
+
+4. Write the revision with the `receipt_id` that command printed, and compare it with the roster before it, in the store:
+
+       fquarry-mirror roster-freeze --manifest <revision> --predecessor <current roster> --mirror-dir <store>
+
+   The output must say `"new_urls_checked": true` and list only the sources you meant to change.
+5. In one step, point the unit at the new binary, the revision and its `roster_digest`, and add the key to `config.toml`.
+   Then run `systemctl daemon-reload`.
+6. After the next scheduled capture, run `verify-runs`.
+
 ## When something fails
 
 | Sign | Meaning | Do |
