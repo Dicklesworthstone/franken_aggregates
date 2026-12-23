@@ -273,14 +273,19 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
 - `xtask slices [--root <dir>] [--store <dir> --receipt <sha256>] [--slice <ID> | --negative <name>] [--output <path>]`
   runs INT-SLICE-001 to 005 and prints one record per slice: its links in order, its first failing link, the
   digest of its result and whether its data are synthetic.
-- INT-SLICE-001 (BD-019.07) runs on one captured file: MSHA's list of mines, in a store that `fquarry-ingest
-  adopt` wrote, named by its mirror receipt. It checks the file, the terms and the rows against the recorded
-  digests, takes the licence from `registries/sources.toml`, and counts the mines at work in stone and in sand
-  and gravel. MSHA's file gives no tons, so the slice claims none.
+- INT-SLICE-001 (BD-019.07) runs on one captured file: the USGS report on crushed stone for 2026 Q2, in a store
+  that `fquarry-ingest adopt` wrote, named by its mirror receipt. It checks the file, the terms and the rows
+  against the recorded digests and takes the licence from `registries/sources.toml`. It claims the crushed stone
+  that producers in Texas sold or used in that quarter, in metric tons, which the page prints in thousands. The
+  USGS calls the figure an estimate, and the claim says so.
 - The capture time is the as-of time. First availability and completeness stay `Unknown`, because the mirror's
   own clock proves neither.
 - Without a capture the slice fails at `mirror-cas-store` with FQUARRY-REF-267 (exit 8). A changed or missing
   file refuses in the same way, and an invented record with FQUARRY-REF-259 (exit 8). Nothing stands in for the
   capture, and the other four slices keep their own verdicts.
-- `slices::write_invented_record` writes two invented mines, labelled `SyntheticFixture`, for the negative
-  controls. Slices 002 to 005 run on worlds built into the program and are always `synthetic: true`.
+- `slices::write_invented_record` writes an invented report on two states, labelled `SyntheticFixture`, for the
+  negative controls. Slices 002 to 005 run on worlds built into the program and are always `synthetic: true`.
+- In INT-SLICE-003 two tickets that may be one load get no total: `fquarry-core` gives the bounds of their sum, one
+  ticket to both, with exit 4 and a `DegradeReason`. A ticket counted twice is refused with FQUARRY-REF-101 (exit 3).
+- For the verifier each slice is a gate of its own. `tests/e2e/bd-054.sh` runs the five, and the verifier reruns the
+  example `int_slices_case`, which reports the values that the links of a slice hand on.

@@ -25,6 +25,7 @@ import sys
 import tempfile
 import tomllib
 import zlib
+from datetime import date
 from decimal import Decimal, getcontext
 from fractions import Fraction
 from functools import partial
@@ -5872,6 +5873,124 @@ def gym_03(load, digest):
     }
 
 
+def int_slice(number, load, _digest):
+    """BD-054's slice `number` (§6.5): each value that its links hand on, worked out here from cases.toml, and what
+    the slice has to refuse. No second program implements the slices, so these stages have no oracle."""
+    given = load("cases")
+    cut = f"cut.m0.int_slice_{number}.v1"
+    step = partial(external_step, cut)
+    steps, controls = INT_SLICES[number](given, step)
+    return {
+        "gate": f"INT-SLICE-{number}",
+        "scope": f"bd-054-int-slice-{number}-m0",
+        "roster_id": "bd-054.verify-bundle.v1",
+        "cut": cut,
+        "mode": f"int-slice-{number}-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {},
+        "runner_inputs": ["evidence"] if number == "001" else [],
+        "controls": [control.name for control in controls],
+        "steps": [*steps, *controls],
+    }
+
+
+def slice_public_claim(given, step):
+    """A captured file to a claim. Its first link is the store, its second the licence."""
+    figure = given["figure"]
+    tons = figure["printed"] * figure["metric_tons_in_one"]
+    day = (date.fromisoformat(given["captured_on"]) - date(1970, 1, 1)).days
+    estimate = " estimate" if figure["estimate"] else ""
+    store, licence, record = "mirror-cas-store", "data-contract-licence", "dialect-parse-and-cut"
+    return [
+        step("captured-file", f"receipt {given['receipt_sha256']}, file {given['file_sha256']}, "
+             f"terms {given['terms_sha256']}, {given['licence']}"),
+        step("claim", f"{tons} mt from {figure['printed_in']}, {figure['place']} {figure['period']}, "
+             f"{figure['evidence']}{estimate}, day {day}, first available {given['first_available']}"),
+    ], [
+        step("changed-byte", f"refused at {store}", "FQUARRY-REF-267"),
+        step("missing-file", f"refused at {store}", "FQUARRY-REF-267"),
+        step("invented-record", f"refused at {record}", "FQUARRY-REF-259"),
+        step("t2-no-notice", f"refused at {licence}", "FQUARRY-REF-253"),
+        step("t4-banned", f"refused at {licence}", "FQUARRY-REF-251"),
+    ]
+
+
+def slice_parcel(given, step):
+    wet = Fraction(given["wet"], 100)
+    water = wet * given["water_percent"] / 100
+    cents = wet * given["cents_per_st"]
+    exact = ["{}/{}".format(*mass.as_integer_ratio()) for mass in (wet, wet - water, water)]
+    return [
+        step("mass", "{} wet, {} dry, {} water".format(*exact)),
+        step("ticket", f"{given['lot'] - given['wet']} left in the lot"),
+        step("invoice", f"{cents} cents"),
+        step("outbox", f"{cents} USD cents, {given['book_status']}"),
+    ], [step("dry-on-wet", "refused at invoice-event", "FQUARRY-REF-102")]
+
+
+def slice_corrected_ticket(given, step):
+    first, second = given["tickets"]
+    before, after = first + second, first + given["second_revised"]
+    invoiced, net = (Fraction(st * given["cents_per_st"], 100) for st in (before, after))
+    counted, twice = "population-reconciliation", "FQUARRY-REF-101"
+    return [
+        step("custody", f"{given['lot'] - after} in the lot, {before - after} reserved"),
+        step("tickets", f"{before}, then {after}"),
+        # One load at least, two at most, and no total.
+        step("open-alias", f"{max(first, second)} to {before}", exit_code=4),
+        step("adjustment", f"{invoiced} and {net - invoiced} are {net} cents"),
+        step("outbox", f"{net - invoiced} USD cents, {given['book_status']}"),
+    ], [step("double-count", f"refused at {counted}", twice), step("partial-cycle", f"refused at {counted}", twice)]
+
+
+def slice_decision_card(given, step):
+    ahead, test = given["going_ahead"], given["test"]
+    best = {world: max(payoff, 0) for world, payoff in ahead.items()}
+
+    def worst(act):
+        """The larger expected regret of going ahead with the chance `act` in each world."""
+        return max(best[world] - act[world] * payoff for world, payoff in ahead.items())
+    right = Fraction(test["accuracy_percent"], 100)
+    without = min(worst({"H": always, "L": always}) for always in (0, 1))
+    tested = worst({"H": right, "L": 1 - right}) + test["cost"]
+    adverse = [f"{world} {100 * payoff} cents" for world, payoff in ahead.items() if payoff < 0]
+    card, incomplete = "decision-card-validate", "FQUARRY-REF-201"
+    return [
+        step("regret", f"{100 * without} cents without the test, {100 * tested} with it, "
+             f"{100 * (without - tested)} less"),
+        step("counterexample", ", ".join(adverse)),
+        step("evidence-request", f"{100 * test['cost']} cents, right {right} of the time"),
+        step("authority", "none"),
+    ], [step(name, f"refused at {card}", incomplete)
+        for name in ("missing-witness", "missing-cost", "forged-residual")]
+
+
+def slice_paired_trial(given, step):
+    ready, service = given["ready_at_minute"], given["service_minutes"]
+
+    def waited(order):
+        """Both trucks arrive at minute 0, and one loader serves them in this order."""
+        free = total = 0
+        for truck in order:
+            start = max(free, ready[truck])
+            total, free = total + start, start + service
+        return total
+    fifo = waited(range(len(ready)))
+    ready_first = waited(sorted(range(len(ready)), key=lambda truck: ready[truck]))
+    pair, other = "paired-receipt-verify", "FQUARRY-REF-232"
+    return [
+        step("fifo", f"{fifo} truck-minutes"),
+        step("ready-first", f"{ready_first} truck-minutes"),
+        step("pair", f"{ready_first - fifo} truck-minutes"),
+        step("release", "0 sealed words in the public result"),
+    ], [step(name, f"refused at {pair}", other) for name in ("dropped-arm", "swapped-cut", "wrong-key")]
+
+
+INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corrected_ticket,
+              "004": slice_decision_card, "005": slice_paired_trial}
+
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
          "gate-data-01": data_01, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
@@ -5881,7 +6000,8 @@ GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blas
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
          "gate-surf-01": surf_01, "gate-surf-02": surf_02,
          "gate-tally-01": tally_01, "gate-twin-01": twin_01, "gate-verify-03": verify_03, "gate-verify-04": verify_04,
-         "gate-wall-01": wall_01, "int-num-001": num_001}
+         "gate-wall-01": wall_01, "int-num-001": num_001,
+         **{f"int-slice-{number}": partial(int_slice, number) for number in INT_SLICES}}
 
 
 def stage_file(gate):

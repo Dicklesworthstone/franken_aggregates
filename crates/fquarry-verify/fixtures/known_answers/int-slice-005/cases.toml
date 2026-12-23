@@ -1,0 +1,9 @@
+# INT-SLICE-005 (BD-054): two frozen policies on one sealed opportunity, the plan's two-load fixture (§32.1).
+#
+# Derivation. Two trucks arrive together, each needs five minutes of service, and their products are ready at minutes
+# 20 and 0. derive_stages.py works out the waits: first come, first served starts them at 20 and 25, which is 45
+# truck-minutes; ready-first starts at 0 and 20, which is 20. `planning/brenner/deliverables/scripts/b3_gym_checks.py`
+# has the same two sums. The slice works out the minutes itself; the sealer signs each arm's score, not its minutes.
+
+ready_at_minute = [20, 0]
+service_minutes = 5

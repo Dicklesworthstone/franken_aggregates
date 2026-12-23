@@ -1,0 +1,13 @@
+# INT-SLICE-002 (BD-054): one fixture load from the slate to the intent on the outbox for franken_accounting.
+#
+# Derivation. BD-054's table names these inputs and where the plan has them. derive_stages.py works out the answers:
+# - 25.00 st at 4 % water by wet mass hold 25 * 0.04 = 1 st of water and 24 dry st (GATE-CORE-01, §9.4).
+# - the load is priced as weighed: 25.00 * $18.00 = $450.00.
+# - the lot is this fixture's own choice. 100.00 - 25.00 = 75.00 st stay in it.
+# Masses are in hundredths of a short ton.
+
+wet = 2500
+water_percent = 4
+lot = 10000
+cents_per_st = 1800
+book_status = "NotBookedInFA"

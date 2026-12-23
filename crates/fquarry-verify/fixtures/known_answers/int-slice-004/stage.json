@@ -1,0 +1,174 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "INT-SLICE-004",
+    "scope": "bd-054-int-slice-004-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "d7513aa79e263a39dc93e5f0b3c704d1aff7a44626ad74f4d0b64ae71b788915",
+        "mutated_controls": "bf8c4870d3e8afb50e831a0144c72d053217d8f3b3a5d46486b3db572705a00b"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-054.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "regret",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "counterexample",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "evidence-request",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "authority",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-witness",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-cost",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "forged-residual",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "regret",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "counterexample",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "evidence-request",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "authority",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "missing-witness",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "missing-cost",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "forged-residual",
+        "expected_cut": "cut.m0.int_slice_004.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      }
+    ],
+    "terminal_position": "7",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-slice-004-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_slice_004.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "regret",
+        "digest": "16cf791b8d6965e9f7fc9958590ee4ce2a17b3394674964cd45bf5f166447b11"
+      },
+      {
+        "name": "counterexample",
+        "digest": "9ed1b1c969b740132a7aecb52b1d70f8fab9f03a46220d9f77dc7848ddc03c5e"
+      },
+      {
+        "name": "evidence-request",
+        "digest": "ca0fe625dd62f2a92c5fb230da80539ff3102d70bc06d7de4bb8581551d924bd"
+      },
+      {
+        "name": "authority",
+        "digest": "23b02bd4f5c83447712e2da7085afc03474b8bfff7c2df6f28f2cac17876baf9"
+      },
+      {
+        "name": "missing-witness",
+        "digest": "30fc88f9f02b0112839f0f19e4cfc289469e710ebdc950e98cc416f215e68ec0"
+      },
+      {
+        "name": "missing-cost",
+        "digest": "1f03cd14294270a7e54e86fef94dbe5199b9d5fd0fdac8c37583ae9d43e37a4f"
+      },
+      {
+        "name": "forged-residual",
+        "digest": "f94d52f8dddb3c432c8f2f401e064d902bf79fcfb8f8b4be11656517c5ee30a6"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

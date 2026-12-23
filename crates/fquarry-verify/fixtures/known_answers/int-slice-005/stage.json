@@ -1,0 +1,174 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "INT-SLICE-005",
+    "scope": "bd-054-int-slice-005-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "e1221b75c9191490cc1cd2ecd75101d04f0a636272a5c9544707f7407416cd66",
+        "mutated_controls": "7dcd7298c10233a9dcee4692173e9c9aa7fcbebefe15f33e29c9137dfc68fc06"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-054.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "fifo",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ready-first",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pair",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "release",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dropped-arm",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "swapped-cut",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wrong-key",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "fifo",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ready-first",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pair",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "release",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dropped-arm",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "swapped-cut",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "wrong-key",
+        "expected_cut": "cut.m0.int_slice_005.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "7",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-slice-005-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_slice_005.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "fifo",
+        "digest": "e70af454a99933ba1620ab93bad77c1f1d671c0db17369dc45df6285108a82f7"
+      },
+      {
+        "name": "ready-first",
+        "digest": "ba59cb43059b5565bfd32b41fa3b317c0230a72c73d5c1cde618394fe9800930"
+      },
+      {
+        "name": "pair",
+        "digest": "e79d09cacee0e0110e23d7aab56dcd729792a20fe2b0d6dd00c5e174e6d27318"
+      },
+      {
+        "name": "release",
+        "digest": "cf771f5e7383a0e8c7f3444377e4162afc0452a04f967377166cbe368959bb1d"
+      },
+      {
+        "name": "dropped-arm",
+        "digest": "d618bc1428137d545e1d629c3d75504d85ef3e9f713b32bf430c0aab09f4f538"
+      },
+      {
+        "name": "swapped-cut",
+        "digest": "d20c62cf4fa27678bf792b70599e4fcea07a3fc91f0e61da917765ba441f7990"
+      },
+      {
+        "name": "wrong-key",
+        "digest": "3d3eae0eb5208bcd4245d50594cc492e387447c3c7ecd75852e3fde98926821c"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

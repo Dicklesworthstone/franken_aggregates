@@ -1,0 +1,17 @@
+# INT-SLICE-004 (BD-054): the static DecisionCard on the payoffs of KA-AGG-26 (§27.4), without a prior.
+#
+# Derivation. The plan stipulates the payoffs, the test and its cost, and derive_stages.py works the regrets out:
+# - without a test: going ahead can lose $1,200 in L and the fallback can miss $200 in H, so the least worst regret is
+#   $200.
+# - with it: a wrong answer, 5 % of the time, misses $200 in H or loses $1,200 in L. The worse is $60, and with the
+#   $50 of the test $110. That is $90 less.
+# - the counterexample is the world where going ahead loses.
+# Amounts are in dollars.
+
+[going_ahead]
+H = 200
+L = -1200
+
+[test]
+accuracy_percent = 95
+cost = 50

@@ -1,0 +1,175 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "evidence": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "INT-SLICE-001",
+    "scope": "bd-054-int-slice-001-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "c90565f03fd9ae54f92e0f93557e80de58b95a3730b765981cdfb8287dbddc32",
+        "mutated_controls": "0a4b96b507c94874b499055a624b516b173be6dbed76b43dc6fec812f7ff132c"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-054.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "captured-file",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "changed-byte",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-file",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "invented-record",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "t2-no-notice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "t4-banned",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "captured-file",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "claim",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "changed-byte",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "missing-file",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "invented-record",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "t2-no-notice",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "t4-banned",
+        "expected_cut": "cut.m0.int_slice_001.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      }
+    ],
+    "terminal_position": "7",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-slice-001-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_slice_001.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "captured-file",
+        "digest": "daecb95affb1970c0d94b694bb7f57944f2a8073efe98809c8d17c78a1b06124"
+      },
+      {
+        "name": "claim",
+        "digest": "67d017e1b9068a1a811d5fa59a9b3095ccf321bb28ee59e11bd8ed77f6c92cb4"
+      },
+      {
+        "name": "changed-byte",
+        "digest": "4066fb6cb0f6578ace21be48a3e25817d592909f9717b2ea981eb970607c2b2e"
+      },
+      {
+        "name": "missing-file",
+        "digest": "11d665282c1aa2324ba351b1ab48b305192f0ba59929c3acd46cc4c230496b1f"
+      },
+      {
+        "name": "invented-record",
+        "digest": "b78812299f9860bc64f44e48afb1f53ecd08ba6a81728e8725d5a3a3c289883c"
+      },
+      {
+        "name": "t2-no-notice",
+        "digest": "fc77e62a1da3673b324de8a5ed53512e1d99667fe21714b36f9dc406ae25e946"
+      },
+      {
+        "name": "t4-banned",
+        "digest": "59c2e60eaea103a41737d20c13c7cbb152fe2e319e0e9aca839c821380beba97"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

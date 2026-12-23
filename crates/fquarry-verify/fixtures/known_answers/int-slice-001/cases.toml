@@ -1,0 +1,27 @@
+# INT-SLICE-001 (BD-054): the crushed stone that producers in Texas sold or used in one quarter, from the USGS report.
+#
+# Derivation. No value here was read from a run of this repository's programs.
+# - printed and printed_in: read by eye from a picture of page 3 of the report, Table 2. The line below its title says
+#   "Data are in thousand metric tons and thousand dollars".
+# - estimate: the report's text gives the total of the same column as "An estimated 413 million metric tons".
+# - the digests: `sha256sum` of the mirror's files on its host.
+# - licence: the report is a work of the USGS (Appendix F.2).
+# - evidence: a publisher's estimate stays Derived (§8.4).
+# - first_available: the mirror's clock shows when it fetched the report, not when the report came out (§11).
+
+source = "usgs.mis_conagg"
+receipt_sha256 = "fbf0418a69e840533eddb5da1d5006747e28828c4f6901d89834b92afe19b903"
+file_sha256 = "22cb8b972f4fab7d356cace493dd1280574a0b5d48e7d045861442721616db68"
+terms_sha256 = "7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6"
+licence = "T1PublicDomain"
+captured_on = "2026-12-23"
+first_available = "Unknown"
+
+[figure]
+place = "TX"
+period = "2026-Q2"
+printed = 46400
+printed_in = "thousand_mt"
+metric_tons_in_one = 1000
+evidence = "Derived"
+estimate = true

@@ -1,0 +1,140 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "INT-SLICE-002",
+    "scope": "bd-054-int-slice-002-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "eb0dbf371d7ba165880adbd46bae166a75774430c98148c917d3e2230ed1eb67",
+        "mutated_controls": "9524cd5409c1abfb78e7d1c9a5e486c072d821f03dce7d1d5b21f8746813a33c"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-054.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "mass",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ticket",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "invoice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "outbox",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dry-on-wet",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "mass",
+        "expected_cut": "cut.m0.int_slice_002.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ticket",
+        "expected_cut": "cut.m0.int_slice_002.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "invoice",
+        "expected_cut": "cut.m0.int_slice_002.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "outbox",
+        "expected_cut": "cut.m0.int_slice_002.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dry-on-wet",
+        "expected_cut": "cut.m0.int_slice_002.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      }
+    ],
+    "terminal_position": "5",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-slice-002-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_slice_002.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "mass",
+        "digest": "b5a27be6beab6f710570eeed33f34e0dff235e9799b06a73960573c259a57a38"
+      },
+      {
+        "name": "ticket",
+        "digest": "9b0af08d1bc4ded1663cc249d8c8a06fddb165f756e6f0701e0f36f0645fe585"
+      },
+      {
+        "name": "invoice",
+        "digest": "1491a339aab73cc045bb5cb6d40f05cbca0ec2027d1520cec80b26471bd90622"
+      },
+      {
+        "name": "outbox",
+        "digest": "6718e9ba26d3cd7ad2c4bd778848ad1a20a5ee72c7d93f4cf889f92f98b417b0"
+      },
+      {
+        "name": "dry-on-wet",
+        "digest": "a158565f131f02165730bc361b3987269ff4eea7833854c5005194cb929741b5"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

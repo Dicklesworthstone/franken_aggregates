@@ -1,700 +1,538 @@
 #![forbid(unsafe_code)]
-//! Prebuilt deterministic `BD-054` (`INT-SLICE-001..005`) verifier entrypoint and signed
-//! `VerifyBundle` emitter (`fq-82q`).
+//! INT-SLICE-001 to 005 at M0 (BD-054), for `tests/e2e/lib/battery.sh` and for the verifier's rerun.
 //!
-//! Supports two modes:
-//! 1. `--mode int-slices-m0-v1 --cut <CUT> --store <DIR> --receipt <SHA256>` — read-only
-//!    deterministic `ExternalBinary` entrypoint invoked directly by `fquarry-verify bundle
-//!    --trust` in a scrubbed `env -i` subprocess. Executes all five real M0 vertical slices
-//!    (`run_all_m0_slices`), the first of them on the captured record named by `--store` and
-//!    `--receipt`, plus every live negative control (`M0_SLICE_NEGATIVE_CONTROLS`), and prints
-//!    canonical JCS `Vec<OutputDigestDto>` JSON to stdout.
-//! 2. `emit-bundles --out-dir <DIR> --trust-out <FILE> --host <HOST> --case-bin <BIN>
-//!    --verify-bin <BIN> --store <DIR> --receipt <SHA256> [--two-user]` — hashes real binaries
-//!    on disk, computes canonical
-//!    expected outputs, and emits Ed25519-signed `positive.json` + 5 mutated `VerifyBundle`
-//!    files (`omit`, `reorder`, `duplicate`, `altered_expected`, `poisoned_input`) and
-//!    verifier `trust_root.json` for live `fquarry-verify bundle --trust`.
+//! `xtask::external_case` describes the options, and `--cut` says which slice it is. INT-SLICE-001 also needs
+//! `--archives`, the folder that `tests/e2e/bd-054.sh` makes of one captured file: `store/`, which `fquarry-ingest
+//! adopt` wrote, and `inputs.json` with the digest of its adoption record. The other slices run on worlds built into
+//! `xtask::slices`. Each case reports one value of its slice. What it has to be is in the slice's `stage.json`, which
+//! `derive_stages.py` derives from `cases.toml`; this program does not read either.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ed25519_dalek::{Signer, SigningKey};
+use fquarry_core::data_contract::table_claim::TableFinding;
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
-use serde::Serialize;
+use fquarry_wire::corpus::sha256_wire_digest;
+use fquarry_wire::fa_intent::FaIntentEnvelope;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use xtask::canonical::Digest;
+use xtask::external_case::{self, Cases, Finding, Options};
 use xtask::slices::{
-    CapturedRecord, M0_SLICE_NEGATIVE_CONTROLS, run_all_m0_slices, run_int_slice_001,
-    run_slice_negative_control,
+    CapturedRecord, M0_SLICE_NEGATIVE_CONTROLS, SliceError, compute_real_build_digest,
+    m0_slice_roster, run_int_slice_001, run_int_slice_002, run_int_slice_003, run_int_slice_004,
+    run_int_slice_005, run_slice_negative_control, validate_slice_link_order,
 };
 
-const GATE_SLICE_M0_ID: &str = "INT-SLICE-M0";
-const INT_SLICES_M0_CUT: &str = "cut.bd054.int-slices.m0";
-const INT_SLICES_ROSTER_ID: &str = "bd-054.verify-bundle.v1";
-const CODEC_VERSION: &str = "rfc8785-jcs-v1";
-const BUDGET: DecodeBudget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
-
-const DOMAIN_STEPS: [(&str, &str); 6] = [
-    ("run-int-slice-001", "Replay"),
-    ("run-int-slice-002", "Replay"),
-    ("run-int-slice-003", "Replay"),
-    ("run-int-slice-004", "Replay"),
-    ("run-int-slice-005", "Replay"),
-    ("negative-controls", "Replay"),
+const NANOS_PER_DAY: i128 = 86_400_000_000_000;
+const MODES: [&str; 5] = [
+    "int-slice-001-m0-v1",
+    "int-slice-002-m0-v1",
+    "int-slice-003-m0-v1",
+    "int-slice-004-m0-v1",
+    "int-slice-005-m0-v1",
+];
+/// The cases of each slice in the order of its links, then what it has to refuse.
+const CASES: [&[&str]; 5] = [
+    &[
+        "captured-file",
+        "claim",
+        "changed-byte",
+        "missing-file",
+        "invented-record",
+        "t2-no-notice",
+        "t4-banned",
+    ],
+    &["mass", "ticket", "invoice", "outbox", "dry-on-wet"],
+    &[
+        "custody",
+        "tickets",
+        "open-alias",
+        "adjustment",
+        "outbox",
+        "double-count",
+        "partial-cycle",
+    ],
+    &[
+        "regret",
+        "counterexample",
+        "evidence-request",
+        "authority",
+        "missing-witness",
+        "missing-cost",
+        "forged-residual",
+    ],
+    &[
+        "fifo",
+        "ready-first",
+        "pair",
+        "release",
+        "dropped-arm",
+        "swapped-cut",
+        "wrong-key",
+    ],
 ];
 
-#[derive(Clone, Debug, Serialize)]
-struct OutputDigestDto {
-    name: String,
-    digest: String,
+/// What one case read off its slice.
+struct Reading {
+    /// The link that the value comes from.
+    link: &'static str,
+    found: String,
+    holds: bool,
+    exit_code: i32,
+    /// The slice's whole result, for people.
+    result: Value,
 }
 
-#[derive(Clone, Debug, Serialize)]
-struct NegativeControlOutcomeDto {
-    name: String,
-    refusal_code: String,
-    exit_code: u8,
-    failing_link: String,
-    completed_links: Vec<String>,
-}
-
-fn jcs_digest<T: Serialize>(v: &T) -> Result<String, String> {
-    let bytes = to_jcs_bytes(v, BUDGET).map_err(|e| format!("jcs encode failed: {}", e.message))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
+impl Reading {
+    /// `holds` is what else has to be true. Whether the slice ran all its links in order is added here.
+    fn new<const N: usize>(
+        link: &'static str,
+        found: String,
+        holds: bool,
+        (result, links): &(impl Serialize, Vec<String>),
+    ) -> Self {
+        let in_order = m0_slice_roster(&slice_id::<N>())
+            .is_some_and(|roster| validate_slice_link_order(&roster, links).is_ok());
+        Self {
+            link,
+            found,
+            holds: holds && in_order,
+            exit_code: 0,
+            result: json!({ "links": links, "slice": result }),
+        }
     }
-    out
 }
 
-fn hash_file_on_disk(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|e| format!("unable to read `{}`: {e}", path.display()))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
+fn slice_id<const N: usize>() -> String {
+    format!("INT-SLICE-00{N}")
 }
 
-fn build_digest_from_binary(path: &Path) -> Result<Digest, String> {
-    let bytes = fs::read(path).map_err(|e| format!("unable to read `{}`: {e}", path.display()))?;
-    Ok(Digest::of_domain_bytes(
-        "fquarry.bd054.int_slices_case.exe",
-        &bytes,
-    ))
+/// `inputs.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inputs {
+    source_id: String,
+    receipt_sha256: WireDigest,
+    adoption_sha256: WireDigest,
 }
 
-fn captured_record(store: &str, receipt: &str) -> Result<CapturedRecord, String> {
-    Ok(CapturedRecord {
-        store: PathBuf::from(store),
-        receipt: WireDigest::parse_hex(receipt).map_err(|e| e.message)?,
+struct Slice<const N: usize> {
+    build_digest: String,
+    /// Only the first slice has one.
+    archives: Option<PathBuf>,
+}
+
+impl<const N: usize> Cases for Slice<N> {
+    const MODE: &'static str = MODES[N - 1];
+
+    fn names(&self) -> Vec<String> {
+        CASES[N - 1].iter().map(|&name| name.to_owned()).collect()
+    }
+
+    fn run(&self, case: &str) -> Result<Finding, String> {
+        if !CASES[N - 1].contains(&case) {
+            return Err(format!("{} has no case `{case}`", slice_id::<N>()));
+        }
+        let control = format!("slice00{N}-{case}");
+        let outcome = if M0_SLICE_NEGATIVE_CONTROLS.contains(&control.as_str()) {
+            run_slice_negative_control(&control).map(|()| Reading {
+                link: "none",
+                found: "accepted".to_owned(),
+                holds: false,
+                exit_code: 0,
+                result: Value::Null,
+            })
+        } else {
+            match N {
+                1 => self.public_claim(case)?,
+                2 => parcel(case),
+                3 => corrected_ticket(case),
+                4 => decision_card(case),
+                _ => paired_trial(case),
+            }
+        };
+        Ok(self.finding(outcome))
+    }
+}
+
+impl<const N: usize> Slice<N> {
+    fn finding(&self, outcome: Result<Reading, SliceError>) -> Finding {
+        let report = |link: &str, disposition: &str, result: Value| {
+            json!({
+                "slice_id": slice_id::<N>(),
+                "build_digest": self.build_digest,
+                "link": link,
+                "disposition": disposition,
+                "result": result,
+            })
+        };
+        match outcome {
+            Ok(reading) => Finding {
+                exit_code: reading.exit_code,
+                refusal_code: None,
+                found: reading.found,
+                holds: reading.holds,
+                report: report(
+                    reading.link,
+                    if reading.holds {
+                        "PassSelfVerified"
+                    } else {
+                        "Fail"
+                    },
+                    reading.result,
+                ),
+            },
+            Err(refusal) => Finding {
+                exit_code: refusal.exit_code.into(),
+                refusal_code: Some(refusal.refusal_code.clone()),
+                found: format!("refused at {}", refusal.failing_link),
+                holds: true,
+                report: report(&refusal.failing_link, "Refused", json!(refusal)),
+            },
+        }
+    }
+
+    /// The two controls work on a copy of the captured store: one byte of the file changed, or the file gone.
+    fn public_claim(&self, case: &str) -> Result<Result<Reading, SliceError>, String> {
+        let archives = self.archives.as_ref().ok_or("no archives")?;
+        let inputs: Inputs = serde_json::from_slice(&read(&archives.join("inputs.json"))?)
+            .map_err(|e| format!("inputs.json: {e}"))?;
+        let adoption = Path::new("adoptions")
+            .join(&inputs.source_id)
+            .join(format!("{}.json", inputs.receipt_sha256.as_str()));
+        let store = archives.join("store");
+        let adopted = read(&store.join(&adoption))?;
+        if sha256_wire_digest(&adopted) != inputs.adoption_sha256 {
+            return Err("the adoption record is not the one that inputs.json names".to_owned());
+        }
+        let mut captured = CapturedRecord {
+            store,
+            receipt: inputs.receipt_sha256,
+        };
+        let ran = match run_int_slice_001(Some(&captured)) {
+            Ok(ran) => ran,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let claim = &ran.0.claim;
+        let source = &claim.source;
+        Ok(Ok(match case {
+            "captured-file" => Reading::new::<N>(
+                "mirror-cas-store",
+                format!(
+                    "receipt {}, file {}, terms {}, {}",
+                    source.receipt_sha256.as_str(),
+                    source.content_sha256.as_str(),
+                    source.terms_sha256.as_str(),
+                    word(&json!(source.licence)["tier"]),
+                ),
+                !source.synthetic,
+                &ran,
+            ),
+            "claim" => {
+                let estimate = claim
+                    .findings
+                    .iter()
+                    .any(|finding| matches!(finding, TableFinding::EstimatedByPublisher { .. }));
+                let support: Vec<_> = claim.support.iter().map(String::as_str).collect();
+                Reading::new::<N>(
+                    "typed-claim",
+                    format!(
+                        "{} {} from {}, {} {}, {}{}, day {}, first available {}",
+                        claim.value.value(),
+                        word(&json!(claim.unit)),
+                        claim
+                            .method
+                            .printed_in
+                            .as_deref()
+                            .unwrap_or("no other unit"),
+                        support.join(" "),
+                        claim.period.as_deref().unwrap_or("no period"),
+                        word(&json!(claim.evidence)),
+                        if estimate { " estimate" } else { "" },
+                        claim.as_of.as_nanos().div_euclid(NANOS_PER_DAY),
+                        word(&json!(claim.first_available)),
+                    ),
+                    claim.method.rows_used == 1,
+                    &ran,
+                )
+            }
+            control => {
+                let copy = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
+                let file = Path::new("objects").join(source.content_sha256.as_str());
+                let mut bytes = read(&captured.store.join(&file))?;
+                write(&copy.path().join(&adoption), &adopted)?;
+                for (folder, digest) in [
+                    ("terms", &source.terms_sha256),
+                    ("rows", &source.rows_sha256),
+                ] {
+                    let part = Path::new(folder).join(digest.as_str());
+                    write(
+                        &copy.path().join(&part),
+                        &read(&captured.store.join(&part))?,
+                    )?;
+                }
+                if control == "changed-byte" {
+                    let middle = bytes.len() / 2;
+                    bytes[middle] ^= 1;
+                    write(&copy.path().join(&file), &bytes)?;
+                }
+                captured.store = copy.path().to_owned();
+                return Ok(run_int_slice_001(Some(&captured))
+                    .map(|ran| Reading::new::<N>("none", "accepted".to_owned(), false, &ran)));
+            }
+        }))
+    }
+}
+
+fn parcel(case: &str) -> Result<Reading, SliceError> {
+    let ran = run_int_slice_002()?;
+    let slice = &ran.0;
+    let read = |link, found, holds| Reading::new::<2>(link, found, holds, &ran);
+    Ok(match case {
+        "mass" => read(
+            "fixture-slate-mass",
+            format!(
+                "{} wet, {} dry, {} water",
+                slice.wet_st, slice.dry_st, slice.water_st
+            ),
+            slice.mass_conserved_exact,
+        ),
+        "ticket" => read(
+            "reservation-and-ticket",
+            format!("{} left in the lot", slice.remaining_physical_centi_st),
+            !slice.retry_added_second_effect && slice.conflict_refused,
+        ),
+        "invoice" => read(
+            "invoice-event",
+            format!("{} cents", slice.invoice_minor_units.value()),
+            true,
+        ),
+        _ => {
+            let (found, effect) = outbox(&slice.fa_outbox_intent);
+            read(
+                "fa-outbox-intent",
+                found,
+                effect["effect_key"] == slice.reservation_effect_key.as_str()
+                    && slice.fa_outbox_intent.effects == slice.reservation_effect_key
+                    && slice.fa_outbox_intent.source_root == slice.journal_tip_digest,
+            )
+        }
     })
 }
 
-fn compute_slice_outputs(
-    cut: &str,
-    exe_path: &Path,
-    captured: &CapturedRecord,
-) -> Result<Vec<OutputDigestDto>, String> {
-    if cut != INT_SLICES_M0_CUT {
-        return Err(format!(
-            "unsupported cut `{cut}` (expected `{INT_SLICES_M0_CUT}`)"
-        ));
-    }
-    let build_digest = build_digest_from_binary(exe_path)?;
-    let summary = run_all_m0_slices(build_digest, Some(captured));
-    if !summary.all_passed {
-        let failed: Vec<String> = summary
-            .slices
-            .iter()
-            .filter(|s| s.disposition != "PassSelfVerified" || !s.negative_controls_passed)
-            .map(|s| {
-                format!(
-                    "{}(disposition={}, first_failing_link={:?})",
-                    s.slice_id, s.disposition, s.first_failing_link
+fn corrected_ticket(case: &str) -> Result<Reading, SliceError> {
+    let ran = run_int_slice_003()?;
+    let slice = &ran.0;
+    let read = |link, found, holds| Reading::new::<3>(link, found, holds, &ran);
+    Ok(match case {
+        "custody" => read(
+            "ticket-correction-cell",
+            format!(
+                "{} in the lot, {} reserved",
+                slice.custody_physical_after_correction_centi_st,
+                slice.custody_reserved_after_correction_centi_st
+            ),
+            slice.original_kept_in_journal,
+        ),
+        "tickets" => read(
+            "population-reconciliation",
+            format!(
+                "{}, then {}",
+                slice.initial_population_centi_st, slice.reconciled_population_centi_st
+            ),
+            true,
+        ),
+        "open-alias" => {
+            let bounded = &slice.aliased_tickets;
+            Reading {
+                exit_code: bounded.exit_code.into(),
+                ..read(
+                    "population-reconciliation",
+                    format!("{} to {}", bounded.lower_centi_st, bounded.upper_centi_st),
+                    bounded.reasons.len() == 1,
                 )
-            })
-            .collect();
-        return Err(format!(
-            "one or more M0 slices failed: {}",
-            failed.join(", ")
-        ));
-    }
-    if summary.slices.len() != 5 {
-        return Err(format!(
-            "expected 5 M0 slices, got {}",
-            summary.slices.len()
-        ));
-    }
-
-    let mut neg_outcomes = Vec::with_capacity(M0_SLICE_NEGATIVE_CONTROLS.len());
-    for &name in M0_SLICE_NEGATIVE_CONTROLS {
-        match run_slice_negative_control(name) {
-            Err(refusal) => {
-                neg_outcomes.push(NegativeControlOutcomeDto {
-                    name: name.to_owned(),
-                    refusal_code: refusal.refusal_code,
-                    exit_code: refusal.exit_code,
-                    failing_link: refusal.failing_link,
-                    completed_links: refusal.completed_links,
-                });
-            }
-            Ok(()) => {
-                return Err(format!(
-                    "negative control `{name}` unexpectedly passed without refusal"
-                ));
             }
         }
-    }
-
-    let mut outputs = Vec::with_capacity(7);
-    for slice in &summary.slices {
-        outputs.push(OutputDigestDto {
-            name: slice.slice_id.to_ascii_lowercase().replace('-', "_"),
-            digest: slice.output_digest.to_hex(),
-        });
-    }
-    outputs.push(OutputDigestDto {
-        name: "negative_controls".to_owned(),
-        digest: jcs_digest(&neg_outcomes)?,
-    });
-    outputs.push(OutputDigestDto {
-        name: "slices_summary".to_owned(),
-        digest: jcs_digest(&summary)?,
-    });
-    Ok(outputs)
+        "adjustment" => read(
+            "invoice-adjustment",
+            format!(
+                "{} and {} are {} cents",
+                slice.initial_cash_minor_units.value(),
+                slice.adjustment_minor_units.value(),
+                slice.net_cash_minor_units.value()
+            ),
+            true,
+        ),
+        _ => {
+            let intent = &slice.adjustment_fa_intent;
+            let (found, effect) = outbox(intent);
+            read(
+                "net-cash-outbox",
+                found,
+                // The correction is an occurrence of its own, and it names the ticket that it corrects.
+                effect["occurrence"] == "occ:s3:tkt-2-rev2"
+                    && effect["supersedes_transition"] == "tr:tkt-2"
+                    && intent.source_root == slice.custody_journal_tip_digest,
+            )
+        }
+    })
 }
 
-fn signed_json_preimage(
-    domain_tag: &[u8],
-    schema: &str,
-    purpose: &str,
-    body: &Value,
-) -> Result<Vec<u8>, String> {
-    let payload = json!({
-        "codec": CODEC_VERSION,
-        "schema": schema,
-        "purpose": purpose,
-        "body": body,
-    });
-    let jcs = to_jcs_bytes(&payload, BUDGET).map_err(|e| e.message)?;
-    let mut out = Vec::with_capacity(8 + domain_tag.len() + jcs.len());
-    out.extend_from_slice(&(domain_tag.len() as u64).to_be_bytes());
-    out.extend_from_slice(domain_tag);
-    out.extend_from_slice(&jcs);
-    Ok(out)
-}
-
-fn emit_signed_bundles(
-    out_dir: &Path,
-    trust_out: &Path,
-    actual_host: &str,
-    case_bin: &Path,
-    verify_bin: &Path,
-    captured: &CapturedRecord,
-    two_user: bool,
-) -> Result<Value, String> {
-    let prod_sk = SigningKey::from_bytes(&[0x64u8; 32]);
-    let wit_sk = SigningKey::from_bytes(&[0x75u8; 32]);
-    let prod_pk_hex = hex_encode(prod_sk.verifying_key().as_bytes());
-    let wit_pk_hex = hex_encode(wit_sk.verifying_key().as_bytes());
-
-    let case_bin_canon = fs::canonicalize(case_bin)
-        .map_err(|e| format!("canonicalize case_bin `{}`: {e}", case_bin.display()))?;
-    let case_bin_digest = hash_file_on_disk(&case_bin_canon)?;
-    let verify_bin_digest = hash_file_on_disk(verify_bin)?;
-    let expected_outputs = compute_slice_outputs(INT_SLICES_M0_CUT, &case_bin_canon, captured)?;
-    let store = captured
-        .store
-        .to_str()
-        .ok_or("the store's path is not UTF-8")?;
-    let expected_outputs_val =
-        serde_json::to_value(&expected_outputs).map_err(|e| e.to_string())?;
-
-    let bundle_roster = json!({
-        "schema": "fquarry.step_roster.v1",
-        "roster_id": INT_SLICES_ROSTER_ID,
-        "steps": DOMAIN_STEPS.iter().map(|(s, _)| json!({
-            "step": s,
-            "world": "Replay",
-            "required_detail_fields": ["cut"],
-        })).collect::<Vec<_>>(),
-    });
-    let roster_digest = jcs_digest(&bundle_roster)?;
-    let expected_steps: Vec<Value> = DOMAIN_STEPS
-        .iter()
-        .map(|(s, _)| {
-            json!({
-                "step": s,
-                "expected_cut": INT_SLICES_M0_CUT,
-                "expected_world": "Replay",
-                "expected_exit_code": 0,
-            })
-        })
-        .collect();
-
-    let toolchain = json!({
-        "channel": "stable",
-        "digest": blake3::hash(b"rust-toolchain:stable:m0").to_hex().to_string(),
-    });
-    let manifest = json!({
-        "source_tree": blake3::hash(b"bd054-e2e-clean-tree").to_hex().to_string(),
-        "generated_sources": [],
-        "allowlisted_env": [["CARGO_TERM_COLOR", "never"]],
-        "build_scripts_and_proc_macros": [],
-        "toolchain": toolchain,
-        "lock_checksums": blake3::hash(b"Cargo.lock:m0").to_hex().to_string(),
-        "feature_union": blake3::hash(b"features:default").to_hex().to_string(),
-        "runner": {
-            "kind": "RchWorker",
-            "host": actual_host,
-            "toolchain": toolchain,
-            "clean_input_manifest": null,
-        }
-    });
-    let manifest_digest = jcs_digest(&manifest)?;
-    let runner_receipt = json!({
-        "kind": "RchWorker",
-        "host": actual_host,
-        "toolchain": toolchain,
-        "clean_input_manifest": manifest_digest,
-    });
-    let runner_id_digest = jcs_digest(&json!({
-        "host": actual_host,
-        "kind": "RchWorker",
-        "toolchain": toolchain,
-    }))?;
-
-    let entrypoint = json!({
-        "kind": "external_binary",
-        "executable_path": case_bin_canon.to_string_lossy(),
-        "binary_digest": case_bin_digest,
-    });
-    let stage_body = json!({
-        "allowed_args": [
-            {"flag": "--mode", "allowed_values": ["int-slices-m0-v1"]},
-            {"flag": "--cut", "allowed_values": [INT_SLICES_M0_CUT]},
-            {"flag": "--store", "allowed_values": [store]},
-            {"flag": "--receipt", "allowed_values": [captured.receipt.as_str()]},
-        ],
-        "allowed_observations": [],
-        "allowed_oracles": ["int-slices-m0-bd054-v1"],
-        "allowed_runner_hosts": [actual_host],
-        "allowed_runner_kinds": ["RchWorker"],
-        "comparison_rule": {"kind": "exact_digest"},
-        "determinism_class": "BitwisePortable",
-        "expected_outputs": expected_outputs_val,
-        "expected_roster": bundle_roster,
-        "expected_steps": expected_steps,
-        "gate": GATE_SLICE_M0_ID,
-        "max_support_level": "external_deterministic_control",
-        "operating_characteristic": {
-            "Deterministic": {
-                "expected_roster": roster_digest,
-                "mutated_controls": blake3::hash(b"int-slices-m0-mutated-controls-v1").to_hex().to_string(),
-            }
-        },
-        "registered_entrypoint": entrypoint,
-        "require_custody": true,
-        "require_empirical_measurement": false,
-        "require_implementation": true,
-        "require_recomputation": true,
-        "runner_digest": runner_id_digest,
-        "scope": "bd-054-int-slices-m0",
-        "terminal_position": DOMAIN_STEPS.len().to_string(),
-    });
-    let stage_digest = jcs_digest(&stage_body)?;
-    let mut stage = stage_body;
-    stage.as_object_mut().unwrap().insert(
-        "registered_stage".into(),
-        Value::String(stage_digest.clone()),
-    );
-
-    let trust_root = json!({
-        "schema": "fquarry.trust_root.v1",
-        "trust_root_id": "bd-054-e2e-trust-root",
-        "verifier_principal": "fquarry-verifier-slices-e2e",
-        "external_provenance": null,
-        "trusted_principals": [{
-            "principal": "fquarry-producer-slices-e2e",
-            "key_id": "prod-slices-e2e-1",
-            "algorithm": "ed25519",
-            "public_key_hex": prod_pk_hex,
-        }],
-        "trusted_witness_keys": [{
-            "principal": "fquarry-witness-slices-e2e",
-            "key_id": "wit-slices-e2e-1",
-            "algorithm": "ed25519",
-            "public_key_hex": wit_pk_hex,
-        }],
-        "stages": [stage],
-    });
-    fs::write(
-        trust_out,
-        to_jcs_bytes(&trust_root, BUDGET).map_err(|e| e.message)?,
-    )
-    .map_err(|e| e.to_string())?;
-
-    let (first, _) = run_int_slice_001(Some(captured)).map_err(|e| e.detail)?;
-    let base_inputs = vec![
-        json!({
-            "name": "int_slice_001_msha_mines",
-            "digest": first.claim.source.content_sha256,
-            "provenance": "pinned_empirical",
-        }),
-        // The other four slices run on worlds built into this program, so the bundle stays synthetic.
-        json!({
-            "name": "int_slices_002_005_built_in_worlds",
-            "digest": case_bin_digest,
-            "provenance": "sealed_generated",
-        }),
-    ];
-    let base_argv = [
-        "--mode",
-        "int-slices-m0-v1",
-        "--cut",
-        INT_SLICES_M0_CUT,
-        "--store",
-        store,
-        "--receipt",
-        captured.receipt.as_str(),
-    ];
-
-    let build_one = |step_names: &[&str],
-                     custom_inputs: Option<Vec<Value>>,
-                     custom_outputs: Option<Value>|
-     -> Result<Value, String> {
-        let inps = custom_inputs.unwrap_or_else(|| base_inputs.clone());
-        let outs = custom_outputs.unwrap_or_else(|| expected_outputs_val.clone());
-        let run_id = "bd-054-e2e-verify-run";
-        let mut prev = jcs_digest(&json!({
-            "roster_digest": roster_digest,
-            "run_id": run_id,
-            "schema": "fquarry.steplog.genesis.v1",
-        }))?;
-        let mut steps = Vec::with_capacity(step_names.len());
-        for (seq, name) in step_names.iter().enumerate() {
-            let rec = json!({
-                "run_id": run_id,
-                "step": name,
-                "world": "Replay",
-                "command": format!("xtask slices --step {name}"),
-                "argv_digest": blake3::hash(name.as_bytes()).to_hex().to_string(),
-                "exit_code": 0,
-                "refusal_code": null,
-                "duration_ms": "1",
-                "output_digests": {},
-                "detail": {"cut": INT_SLICES_M0_CUT},
-                "seq": seq.to_string(),
-                "prev": prev,
-            });
-            prev = jcs_digest(&rec)?;
-            steps.push(rec);
-        }
-        let step_log_head = prev;
-        let inps_d = jcs_digest(&inps)?;
-        let mut wit_body = json!({
-            "schema": "fquarry.coverage_witness.v2",
-            "expected_roster_digest": roster_digest,
-            "window_start": "1700000000000000000",
-            "window_end": "1700000060000000000",
-            "observed_at": "1700000030000000000",
-            "terminal_position": DOMAIN_STEPS.len().to_string(),
-            "information_target": DOMAIN_STEPS.len().to_string(),
-            "information_observed": DOMAIN_STEPS.len().to_string(),
-            "witness_principal": "fquarry-witness-slices-e2e",
-            "pending_needs": [],
-            "run_id": run_id,
-            "step_log_head": step_log_head,
-        });
-
-        let declared_support = if two_user {
-            "external_deterministic_control"
-        } else {
-            "local_deterministic_control"
-        };
-        let pins = json!({
-            "toolchain": toolchain,
-            "components": [
-                {
-                    "name": "fquarry-verify",
-                    "commit": "7ab53f6000000000000000000000000000000000",
-                    "binary_digest": verify_bin_digest,
-                },
-                {
-                    "name": "int_slices_case",
-                    "commit": "7ab53f6000000000000000000000000000000000",
-                    "binary_digest": case_bin_digest,
-                }
-            ],
-            "unpinned": false,
-        });
-        let independence = json!([
-            {"Custody": {"principal": "fquarry-producer-slices-e2e", "storage": "file:///spool/bd-054.json"}},
-            {"Recomputation": {"pinned_inputs": inps_d}},
-            {"Implementation": {"oracle": "int-slices-m0-bd054-v1", "derivation": blake3::hash(b"int-slices-m0-derivation").to_hex().to_string()}},
-        ]);
-        let content_obj = json!({
-            "content_schema": "fquarry.verify_bundle.content.v1",
-            "schema": "fquarry.verify_bundle.v1",
-            "gate": GATE_SLICE_M0_ID,
-            "registered_stage": stage_digest,
-            "pins": pins,
-            "inputs": inps,
-            "steps": steps,
-            "outputs": outs,
-            "producer": "fquarry-producer-slices-e2e",
-            "independence": independence,
-            "runner": runner_receipt,
-            "clean_build_manifest": manifest,
-            "declared_support": declared_support,
-            "argv": base_argv,
-        });
-        let content_digest = jcs_digest(&content_obj)?;
-        wit_body.as_object_mut().unwrap().insert(
-            "bundle_content_digest".into(),
-            Value::String(content_digest),
-        );
-        let wit_pre = signed_json_preimage(
-            b"fquarry.verify.coverage_witness.sig.v1",
-            "fquarry.coverage_witness.v2",
-            "coverage_witness_attestation_v1",
-            &wit_body,
-        )?;
-        let wit_sig_hex = hex_encode(&wit_sk.sign(&wit_pre).to_bytes());
-        let mut witness = wit_body;
-        witness.as_object_mut().unwrap().insert(
-            "signature".into(),
-            json!({"algorithm": "ed25519", "key_id": "wit-slices-e2e-1", "signature_hex": wit_sig_hex}),
-        );
-        let cov_wit_digest = jcs_digest(&witness)?;
-
-        let bundle_no_id_sig = json!({
-            "schema": "fquarry.verify_bundle.v1",
-            "gate": GATE_SLICE_M0_ID,
-            "registered_stage": stage_digest,
-            "coverage_witness": cov_wit_digest,
-            "witness_payload": witness,
-            "pins": pins,
-            "inputs": inps,
-            "steps": steps,
-            "outputs": outs,
-            "producer": "fquarry-producer-slices-e2e",
-            "independence": independence,
-            "runner": runner_receipt,
-            "clean_build_manifest": manifest,
-            "declared_support": declared_support,
-            "argv": base_argv,
-        });
-        let bundle_id = jcs_digest(&bundle_no_id_sig)?;
-        let b_pre = signed_json_preimage(
-            b"fquarry.verify.bundle.sig.v1",
-            "fquarry.verify_bundle.v1",
-            "verify_bundle_producer_attestation_v1",
-            &json!({
-                "bundle_id": bundle_id,
-                "gate": GATE_SLICE_M0_ID,
-                "producer": "fquarry-producer-slices-e2e",
-                "registered_stage": stage_digest,
-            }),
-        )?;
-        let b_sig_hex = hex_encode(&prod_sk.sign(&b_pre).to_bytes());
-        let mut bundle = bundle_no_id_sig;
-        let obj = bundle.as_object_mut().unwrap();
-        obj.insert("bundle_id".into(), Value::String(bundle_id));
-        obj.insert(
-            "signature".into(),
-            json!({"algorithm": "ed25519", "key_id": "prod-slices-e2e-1", "signature_hex": b_sig_hex}),
-        );
-        Ok(bundle)
+/// The amount and the book status of an intent, and its whole body.
+fn outbox(intent: &FaIntentEnvelope) -> (String, Value) {
+    let body: Value = serde_json::from_str(&intent.intent_body).unwrap_or_default();
+    let amount = if body["amount_minor_units"].is_null() {
+        &body["adjustment_minor_units"]
+    } else {
+        &body["amount_minor_units"]
     };
+    let found = format!(
+        "{} {} cents, {}",
+        word(amount),
+        word(&body["currency"]),
+        word(&body["book_status"])
+    );
+    (found, body)
+}
 
-    let all_names: Vec<&str> = DOMAIN_STEPS.iter().map(|(s, _)| *s).collect();
-    let omit_names = &all_names[..all_names.len() - 1];
-    let mut reorder_names = all_names.clone();
-    reorder_names.swap(1, 2);
-    let mut dup_names = all_names.clone();
-    dup_names.push(*all_names.last().unwrap());
+fn decision_card(case: &str) -> Result<Reading, SliceError> {
+    let ran = run_int_slice_004()?;
+    let card = &ran.0.card;
+    let read = |link, found, holds| Reading::new::<4>(link, found, holds, &ran);
+    let evidence = &card.evidence_cost;
+    Ok(match case {
+        "regret" => read(
+            "ka-agg-26-regret",
+            format!(
+                "{} cents without the test, {} with it, {} less",
+                card.evaluation.no_test_worst_state_regret.minor_units(),
+                card.evaluation
+                    .test_then_act_worst_state_expected_regret
+                    .minor_units(),
+                evidence.value_of_evidence.minor_units()
+            ),
+            evidence.prior_interval.is_none(),
+        ),
+        "counterexample" => {
+            let worlds: Vec<_> = card
+                .evidence
+                .compatible_witnesses
+                .iter()
+                .filter(|witness| witness.compatible_with_observations)
+                .map(|witness| {
+                    format!(
+                        "{} {} cents",
+                        witness.world_state_id,
+                        witness.loss_or_payoff.minor_units()
+                    )
+                })
+                .collect();
+            read("decision-card-validate", worlds.join(", "), true)
+        }
+        "evidence-request" => read(
+            "decision-card-validate",
+            format!(
+                "{} cents, right {} of the time",
+                evidence
+                    .cost
+                    .as_ref()
+                    .map_or("no price".to_owned(), |cost| cost.minor_units().to_string()),
+                evidence.accuracy
+            ),
+            true,
+        ),
+        _ => read(
+            "decision-card-validate",
+            if card.authority.confers_side_effect_authority {
+                "authority"
+            } else {
+                "none"
+            }
+            .to_owned(),
+            json!(card.authority.no_claim_flags)
+                .as_object()
+                .is_some_and(|flags| !flags.is_empty() && flags.values().all(|flag| flag == false)),
+        ),
+    })
+}
 
-    let mut bad_outs = expected_outputs;
-    bad_outs[0].digest = blake3::hash(b"tampered-int-slice-expected")
-        .to_hex()
-        .to_string();
-    let bad_outs_val = serde_json::to_value(&bad_outs).map_err(|e| e.to_string())?;
+fn paired_trial(case: &str) -> Result<Reading, SliceError> {
+    let ran = run_int_slice_005()?;
+    let slice = &ran.0;
+    let read = |link, found, holds| Reading::new::<5>(link, found, holds, &ran);
+    let minutes = |minutes: i64| format!("{minutes} truck-minutes");
+    let of_the_pair = |cut: &str| cut == slice.paired_cut_id;
+    let (fifo, ready_first) = (&slice.fifo_arm, &slice.ready_first_arm);
+    Ok(match case {
+        "fifo" => read(
+            "paired-arms-execute",
+            minutes(fifo.total_waiting_truck_minutes),
+            of_the_pair(&fifo.paired_cut_id),
+        ),
+        "ready-first" => read(
+            "paired-arms-execute",
+            minutes(ready_first.total_waiting_truck_minutes),
+            of_the_pair(&ready_first.paired_cut_id),
+        ),
+        "pair" => read(
+            "paired-receipt-verify",
+            minutes(slice.paired_delta_truck_minutes),
+            slice.attested_score_delta_units > 0 && slice.auditor_replay_matched,
+        ),
+        _ => {
+            let public = json!(slice).to_string();
+            let sealed = ["load_a_ready", "load_b_ready", "READINESS_MARKER"]
+                .iter()
+                .filter(|word| public.contains(**word))
+                .count();
+            read(
+                "paired-receipt-verify",
+                format!("{sealed} sealed words in the public result"),
+                slice.sealed_secrets_absent_from_release,
+            )
+        }
+    })
+}
 
-    let mut poisoned_inps = base_inputs.clone();
-    poisoned_inps.push(json!({
-        "name": "standin_poisoned_slice_fixture",
-        "digest": blake3::hash(b"poison").to_hex().to_string(),
-        "provenance": "stand_in",
-    }));
+/// A JSON text without its quotes, and any other JSON value as it is.
+fn word(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
+}
 
-    let pos = build_one(&all_names, None, None)?;
-    let omitted = build_one(omit_names, None, None)?;
-    let reordered = build_one(&reorder_names, None, None)?;
-    let duplicated = build_one(&dup_names, None, None)?;
-    let altered = build_one(&all_names, None, Some(bad_outs_val))?;
-    let poisoned = build_one(&all_names, Some(poisoned_inps), None)?;
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+}
 
-    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-    for (fname, b) in [
-        ("positive.json", &pos),
-        ("mutated_omit.json", &omitted),
-        ("mutated_reorder.json", &reordered),
-        ("mutated_duplicate.json", &duplicated),
-        ("mutated_altered_expected.json", &altered),
-        ("mutated_poisoned_input.json", &poisoned),
-    ] {
-        let jcs = to_jcs_bytes(b, BUDGET).map_err(|e| e.message)?;
-        fs::write(out_dir.join(fname), jcs).map_err(|e| e.to_string())?;
-    }
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let folder = path.parent().ok_or("a path without a folder")?;
+    fs::create_dir_all(folder)
+        .and_then(|()| fs::write(path, bytes))
+        .map_err(|e| format!("cannot write `{}`: {e}", path.display()))
+}
 
-    Ok(json!({
-        "stage_digest": stage_digest,
-        "case_bin_digest": case_bin_digest,
-        "verify_bin_digest": verify_bin_digest,
-        "positive_bundle_id": pos["bundle_id"],
-        "mutated_omit_id": omitted["bundle_id"],
-        "mutated_altered_id": altered["bundle_id"],
-        "mutated_poisoned_id": poisoned["bundle_id"],
-    }))
+fn slice<const N: usize>() -> ExitCode {
+    let own: &[&str] = if N == 1 { &["--archives"] } else { &[] };
+    let build = |options: &Options| compute_real_build_digest(&options.tree);
+    external_case::run(own, |options| Slice::<N> {
+        // Without the exported commit the report names no build. No answer depends on it.
+        build_digest: build(&options).map_or_else(|e| e, |digest| digest.to_hex()),
+        archives: options.own.first().map(PathBuf::from),
+    })
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let [
-        "--mode",
-        "int-slices-m0-v1",
-        "--cut",
-        cut,
-        "--store",
-        store,
-        "--receipt",
-        receipt,
-    ] = words[..]
-    {
-        let exe = match std::env::current_exe().and_then(fs::canonicalize) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("current_exe canonicalize failed: {e}");
-                return ExitCode::from(8);
-            }
-        };
-        let outputs = captured_record(store, receipt)
-            .and_then(|captured| compute_slice_outputs(cut, &exe, &captured));
-        return match outputs {
-            Ok(outputs) => {
-                let jcs = to_jcs_bytes(&outputs, BUDGET).expect("outputs jcs");
-                println!("{}", String::from_utf8(jcs).expect("utf8"));
-                ExitCode::SUCCESS
-            }
-            Err(msg) => {
-                eprintln!("{msg}");
-                ExitCode::from(8)
-            }
-        };
-    }
-
-    let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!(
-            "usage: int_slices_case <--mode int-slices-m0-v1 --cut CUT --store DIR --receipt SHA256 \
-             | emit-bundles ...>"
-        );
-        return ExitCode::from(2);
-    };
-    match cmd {
-        "emit-bundles" => {
-            let mut out_dir: Option<PathBuf> = None;
-            let mut trust_out: Option<PathBuf> = None;
-            let mut host: Option<String> = None;
-            let mut case_bin: Option<PathBuf> = None;
-            let mut verify_bin: Option<PathBuf> = None;
-            let mut store: Option<&str> = None;
-            let mut receipt: Option<&str> = None;
-            let mut two_user = false;
-            let mut i = 1usize;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--out-dir" => {
-                        out_dir = args.get(i + 1).map(PathBuf::from);
-                        i += 2;
-                    }
-                    "--trust-out" => {
-                        trust_out = args.get(i + 1).map(PathBuf::from);
-                        i += 2;
-                    }
-                    "--host" => {
-                        host = args.get(i + 1).cloned();
-                        i += 2;
-                    }
-                    "--case-bin" => {
-                        case_bin = args.get(i + 1).map(PathBuf::from);
-                        i += 2;
-                    }
-                    "--verify-bin" => {
-                        verify_bin = args.get(i + 1).map(PathBuf::from);
-                        i += 2;
-                    }
-                    "--store" => {
-                        store = words.get(i + 1).copied();
-                        i += 2;
-                    }
-                    "--receipt" => {
-                        receipt = words.get(i + 1).copied();
-                        i += 2;
-                    }
-                    "--two-user" => {
-                        two_user = true;
-                        i += 1;
-                    }
-                    other => {
-                        eprintln!("unknown flag `{other}`");
-                        return ExitCode::from(2);
-                    }
-                }
-            }
-            let (Some(out_dir), Some(trust_out), Some(host), Some(case_bin), Some(verify_bin)) =
-                (out_dir, trust_out, host, case_bin, verify_bin)
-            else {
-                eprintln!(
-                    "emit-bundles requires --out-dir --trust-out --host --case-bin --verify-bin"
-                );
-                return ExitCode::from(2);
-            };
-            let captured = store
-                .zip(receipt)
-                .and_then(|(store, receipt)| captured_record(store, receipt).ok());
-            let Some(captured) = captured else {
-                eprintln!("emit-bundles requires --store DIR and --receipt SHA256");
-                return ExitCode::from(2);
-            };
-            match emit_signed_bundles(
-                &out_dir,
-                &trust_out,
-                &host,
-                &case_bin,
-                &verify_bin,
-                &captured,
-                two_user,
-            ) {
-                Ok(val) => {
-                    println!("{val}");
-                    ExitCode::SUCCESS
-                }
-                Err(msg) => {
-                    eprintln!("{msg}");
-                    ExitCode::from(8)
-                }
-            }
-        }
-        other => {
-            eprintln!("unknown subcommand `{other}`");
+    let cut = std::env::args().skip_while(|word| word != "--cut").nth(1);
+    match cut.as_deref() {
+        Some("cut.m0.int_slice_001.v1") => slice::<1>(),
+        Some("cut.m0.int_slice_002.v1") => slice::<2>(),
+        Some("cut.m0.int_slice_003.v1") => slice::<3>(),
+        Some("cut.m0.int_slice_004.v1") => slice::<4>(),
+        Some("cut.m0.int_slice_005.v1") => slice::<5>(),
+        _ => {
+            eprintln!("`--cut` names none of cut.m0.int_slice_001.v1 to cut.m0.int_slice_005.v1");
             ExitCode::from(2)
         }
     }

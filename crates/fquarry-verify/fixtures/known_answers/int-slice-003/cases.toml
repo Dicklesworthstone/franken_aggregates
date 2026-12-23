@@ -1,0 +1,16 @@
+# INT-SLICE-003 (BD-054): two scale tickets, the second one corrected by a linked revision.
+#
+# Derivation. BD-054's table takes the tickets from GATE-CLAIM-01's counted population (§8.7). derive_stages.py works
+# out the answers:
+# - 25 + 25 = 50 st before the correction and 25 + 23 = 48 st after it. 25 + 25 + 23 = 73 st would count a load twice.
+# - 50.00 st were reserved in a lot of 100.00 st, this fixture's own choice. After 48.00 st went out, 52.00 st are in
+#   the lot and 2.00 st of the reservation are open.
+# - 50 * $18.00 = $900.00, (23 - 25) * $18.00 = -$36.00, together $864.00.
+# - if the two tickets may be one load, together they weigh one ticket at least and both at most (§8.7).
+# Masses are in hundredths of a short ton.
+
+tickets = [2500, 2500]
+second_revised = 2300
+lot = 10000
+cents_per_st = 1800
+book_status = "NotBookedInFA"

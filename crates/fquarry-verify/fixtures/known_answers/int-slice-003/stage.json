@@ -1,0 +1,174 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "INT-SLICE-003",
+    "scope": "bd-054-int-slice-003-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "3dc51ccad84c3e8aa78c8aa823398410ea5da59ea05067b4648ceb35303af2c6",
+        "mutated_controls": "e56cc04063e075a142cc9c31b738b9d0cb0a4a598b99cdfea1f96bd2864af450"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-054.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "custody",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tickets",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "open-alias",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adjustment",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "outbox",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "double-count",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "partial-cycle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "custody",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tickets",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "open-alias",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "adjustment",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "outbox",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "double-count",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "partial-cycle",
+        "expected_cut": "cut.m0.int_slice_003.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      }
+    ],
+    "terminal_position": "7",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-slice-003-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_slice_003.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "custody",
+        "digest": "40cf4bfcac42418bbe012e0f369fc32a0839d80023bb644937783c83d5b99027"
+      },
+      {
+        "name": "tickets",
+        "digest": "2ddb91dc7f72ebaeefbf6924a2490271950adc00426b7e4e5c2b2b3f960b128b"
+      },
+      {
+        "name": "open-alias",
+        "digest": "b035eb5cce260e449d0a5632c54610430d3926b4abf947be615219541d60a25a"
+      },
+      {
+        "name": "adjustment",
+        "digest": "ef570216620190eeda24f8d67fe3ea6705700d21d743a6ce25268b49896853b0"
+      },
+      {
+        "name": "outbox",
+        "digest": "b1df1d4c5d244ed16a649c120784dd690581bf33cabed752fedcc947e1bd6914"
+      },
+      {
+        "name": "double-count",
+        "digest": "66c83842d2f97403d0e756455c2afd2a291bcef4e2d3a52ecd71ec48b913c5b6"
+      },
+      {
+        "name": "partial-cycle",
+        "digest": "8f5e778f9ce3355ffefbd83186f5ab1a420232031eb8fb6a192f4db00baa4385"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
