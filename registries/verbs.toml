@@ -82,7 +82,7 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", value_name = "ID", required = false }]
+options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", aliases = ["id"], value_name = "ID", required = false }]
 positionals = { name = "reference", minimum = 0, maximum = 1, bind_option = "ref" }
 aliases = []
 mutually_exclusive = []
@@ -103,7 +103,7 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-flip", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", value_name = "ID", required = false }]
+options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", aliases = ["id"], value_name = "ID", required = false }]
 positionals = { name = "reference", minimum = 0, maximum = 1, bind_option = "ref" }
 aliases = ["claim why"]
 mutually_exclusive = []
@@ -124,7 +124,7 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", value_name = "ID", required = false }]
+options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", aliases = ["id"], value_name = "ID", required = false }]
 positionals = { name = "reference", minimum = 0, maximum = 1, bind_option = "ref" }
 aliases = []
 mutually_exclusive = []
@@ -145,7 +145,7 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
-options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", value_name = "ID", required = false }]
+options = [{ name = "input", value_name = "FILE", required = false }, { name = "ref", aliases = ["id"], value_name = "ID", required = false }, { name = "known-at", value_name = "T", required = false }]
 positionals = { name = "reference", minimum = 0, maximum = 1, bind_option = "ref" }
 aliases = []
 mutually_exclusive = []
@@ -854,7 +854,7 @@ unlock_milestone = "M0"
 active = true
 owner = "WP-03/BD-009"
 proof = "GATE-AUTH-04"
-summary = "Check journal history, pinned resource arithmetic and optional recorded authority exposure."
+summary = "Check journal history and, against pinned inputs, its forecast scores or its resource arithmetic."
 binary = "fquarry-verify"
 worlds = ["Sim", "Replay"]
 handler_available = true
@@ -862,7 +862,7 @@ effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.journal-replay.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--authority-history", "--help"]
-options = [{ name = "trust", value_name = "ROOT", required = true }, { name = "expect", value_name = "FILE", required = true }, { name = "expect-digest", value_name = "HEX", required = true }, { name = "checkpoint", value_name = "FILE", required = false }, { name = "resources", value_name = "FILE", required = false }, { name = "resources-digest", value_name = "HEX", required = false }]
+options = [{ name = "trust", value_name = "ROOT", required = true }, { name = "expect", value_name = "FILE", required = true }, { name = "expect-digest", value_name = "HEX", required = true }, { name = "checkpoint", value_name = "FILE", required = false }, { name = "resources", value_name = "FILE", required = false }, { name = "resources-digest", value_name = "HEX", required = false }, { name = "panel", value_name = "FILE", required = false }, { name = "panel-digest", value_name = "HEX", required = false }, { name = "releases", value_name = "FILE", required = false }, { name = "releases-digest", value_name = "HEX", required = false }, { name = "scorecard", value_name = "FILE", required = false }]
 positionals = { name = "bundle", minimum = 1, maximum = 1 }
 aliases = []
 mutually_exclusive = []

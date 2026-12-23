@@ -10,8 +10,9 @@
 #   every row, and any Restricted-Party-hosted model evaluation or external harness access
 #   refuses FQUARRY-REF-269 (exit 7) even behind subprocess or HTTP API wrappers.
 # - Real owner review signatures are owner-gated: NO agent signs a real disposition.
-#   Every row below carries `status = "pending_owner_review"` until signed by the owner's
-#   trusted review identity; G-LIC-RIDER refuses unsigned rows until owner-signed.
+#   A row carries `status = "pending_owner_review"` until the owner signs it with
+#   `xtask check-rider sign`; G-LIC-RIDER refuses unsigned rows. The owner's public identity
+#   is in registries/rider_trust.json.
 # - Every pin is a full 40-hex commit (short 8/9/10-hex prefixes are refused by G-LIC-RIDER).
 # - Release tags and inspected HEAD revisions are distinct typed identities (App. F.1).
 # - fastmcp-rust (M2) and frankentui (M3) are absent from M0 closures and omitted here.
