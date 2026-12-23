@@ -164,7 +164,7 @@ fn f01_signed_balances_exhaustive_flipped_sign_and_negative_mass() {
     assert_eq!(cert.feasible_objective_cents, Some(169_000));
     assert_eq!(cert.flows["A->C"], 50);
     assert_eq!(cert.flows["B->C"], 30);
-    assert_eq!(cert.gap, ExactGapRatio::zero());
+    assert_eq!(cert.gap, Some(ExactGapRatio::zero()));
 
     // Mutation A: flip C sign to +80 (sum = +160 != 0) -> Infeasible, no certificate.
     let mut flipped = prob.clone();
@@ -172,6 +172,7 @@ fn f01_signed_balances_exhaustive_flipped_sign_and_negative_mass() {
     let inf = enumerate_signed_network(&flipped).expect("F01 flipped returns Infeasible");
     assert_eq!(inf.status, SolveStatus::Infeasible);
     assert_eq!(inf.feasible_objective_cents, None);
+    assert_eq!(inf.gap, None);
     assert!(inf.flows.is_empty());
 
     // Mutation B: negative mass (A->C = 90, B->C = -10) -> REF-117 exit 3.
@@ -374,7 +375,7 @@ fn f06_batch_unit_train_gap_and_fractional_refusal() {
     assert_eq!(cert.lower_bound_cents, Some(21_280_000));
     assert_eq!(cert.feasible_objective_cents, Some(24_500_000));
     assert_eq!(cert.discrete_gap_cents, Some(3_220_000));
-    assert_eq!(cert.gap, ExactGapRatio::new(23, 175).unwrap());
+    assert_eq!(cert.gap, Some(ExactGapRatio::new(23, 175).unwrap()));
     assert!(!cert.within_optimality_gap);
     assert_eq!(cert.flows["unit-train"], 0);
     assert_eq!(cert.flows["remote-truck"], 7_000);
@@ -608,6 +609,32 @@ fn f12_unbounded_missing_demand_refusal_and_negative_cycle() {
     ];
     let cycle = detect_uncapped_negative_cycle(&cyc_arcs).expect("negative cycle detected");
     assert_eq!(cycle, vec!["X->Y".to_string(), "Y->X".to_string()]);
+
+    // Both solvers report the cycle without an objective, a bound or a gap: a gap of zero would claim an optimum.
+    let network = enumerate_signed_network(&SignedNetworkProblem {
+        nodes: ["X", "Y"]
+            .map(|id| NodeBalance {
+                id: id.to_string(),
+                balance: 0,
+            })
+            .to_vec(),
+        arcs: cyc_arcs.clone(),
+    })
+    .expect("a cycle is an answer");
+    let order = enumerate_transport_order(&TransportOrderProblem {
+        requested_dry_st: Some(1),
+        outside_supply_dry_st: 0,
+        arcs: cyc_arcs,
+    })
+    .expect("a cycle is an answer");
+    for cert in [network, order] {
+        assert_eq!(cert.status, SolveStatus::Unbounded);
+        assert_eq!(cert.feasible_objective_cents, None);
+        assert_eq!(cert.lower_bound_cents, None);
+        assert_eq!(cert.gap, None);
+        assert!(!cert.within_optimality_gap);
+        assert!(cert.flows.is_empty());
+    }
 }
 
 #[test]
@@ -628,7 +655,7 @@ fn rounding_adversary_and_bipartite_transport_exact_oracle() {
     assert_eq!(cert.lower_bound_cents, Some(48_000));
     assert_eq!(cert.feasible_objective_cents, Some(60_000));
     assert_eq!(cert.discrete_gap_cents, Some(12_000));
-    assert_eq!(cert.gap, ExactGapRatio::new(1, 5).unwrap());
+    assert_eq!(cert.gap, Some(ExactGapRatio::new(1, 5).unwrap()));
     assert!(!cert.within_optimality_gap);
 
     let err = validate_rounding_adversary_claim(&ra_spec, 1, 1).expect_err("1+1=2 > 1 refused");

@@ -626,7 +626,7 @@ fn tons_are_read_by_the_name_of_the_state_and_the_nation_from_the_printed_total(
     assert_eq!(texas.method.column, "QTY_2026_Q2");
     assert_eq!(texas.method.printed_in.as_deref(), Some("thousand_mt"));
     assert_eq!((texas.method.rows_total, texas.method.rows_used), (5, 1));
-    assert_eq!(texas.findings, [estimated.clone()]);
+    assert_eq!(texas.findings, std::slice::from_ref(&estimated));
     // The report also prints the second quarter of 2026, so older figures may differ from their first print.
     let later = TableFinding::LaterPeriodsInFile;
     for period in ["2025-Q2", "2025"] {

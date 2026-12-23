@@ -419,7 +419,8 @@ proptest! {
     }
 
     /// Property (c): a pin that is not `CheckedAtPinnedSource` never gives a run that counts, even with the right
-    /// bytes (ADR-VERIFY-03, INV-VERIFY-4, INV-VERIFY-8).
+    /// bytes, and of these only a statement in a companion document supports a FACT (ADR-VERIFY-03, INV-VERIFY-4,
+    /// INV-VERIFY-8).
     #[test]
     fn prop_non_pinned_evidence_status_never_eligible(which in 0u8..3u8, seed in any::<[u8; 16]>()) {
         let tag = blake3_wire_digest(&seed);
@@ -430,6 +431,7 @@ proptest! {
             },
             _ => EvidenceStatus::NotReproducedHere { why: tag.to_string() },
         };
+        prop_assert_eq!(evidence_status.supports_fact(), which == 1);
         let pin = SourcePin { evidence_status, ..record().source_pin() };
         let outcome = evaluate_conformance_eligibility(&registered(), &record(), &pin, &program());
         prop_assert!(is_unpinned(&outcome));

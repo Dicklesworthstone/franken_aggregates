@@ -1034,8 +1034,8 @@ def int_answer(flows, upper, lower, refusal, controls, shortage=0, **stated):
     """A family's answer: whole tons, its cost and lower bound in cents, the refusal that its last control must get, and
     its controls as pairs of a label and whether that control describes a real defect. `stated` holds further values of
     `[expected]`."""
-    gap = int_gap(upper, lower) if upper is not None else Fraction(0)
-    within = upper is not None and gap <= Fraction(1, 10_000)
+    gap = None if upper is None else int_gap(upper, lower)
+    within = gap is not None and gap <= Fraction(1, 10_000)
     if upper is None:
         status = "Unbounded"
     elif upper >= 2**63:
@@ -1287,10 +1287,11 @@ def logi_02(load, digest):
         expected, answer = fixture["expected"], solve(fixture["inputs"])
         upper, lower, gap = (answer[key] for key in ("upper", "lower", "gap"))
         between = None if upper is None else upper - lower
+        gap_num, gap_den = ("", "") if gap is None else (str(gap.numerator), str(gap.denominator))
         says = answer["stated"] | {
             "status": answer["status"], "objective_cents": text(upper) or "", "upper_bound_cents": text(upper) or "",
             "lower_bound_cents": text(lower) or "", "discrete_gap_cents": text(between) or "",
-            "gap_num": str(gap.numerator), "gap_den": str(gap.denominator), "within_optimality_gap": answer["within"],
+            "gap_num": gap_num, "gap_den": gap_den, "within_optimality_gap": answer["within"],
             "discrete_feasible": upper is not None, "refusal_code": answer["refusal"],
             "refusal_exit": exits[answer["refusal"]],
         }
@@ -1308,7 +1309,7 @@ def logi_02(load, digest):
             "feasible_objective_cents": text(upper),
             "fixture_digest": digest(name),
             "flows": answer["flows"],
-            "gap": f"{gap.numerator}/{gap.denominator}",
+            "gap": None if gap is None else f"{gap_num}/{gap_den}",
             "lower_bound_cents": text(lower),
             "plan_name": fixture["plan_name"],
             "refusal_code": answer["refusal"],
@@ -5361,6 +5362,14 @@ def surf_01(load, _digest):
              if word.startswith("--") and word not in ("--help", "--json")]
     completions = [[f"Milestone: M0 | Registry digest: {registry}", offered]] * 2
 
+    # Every route that reads a file or a folder is sent to one that is not there, but for the one that asks for its trust
+    # root before it reads anything.
+    failing = next(each["runs"] for each in given["steps"] if each["name"] == "process-failure")
+    gone = [run["words"] for run in failing if "%/gone" in run["words"]]
+    reading = {row["command"] for row in verbs if "local-input-read" in row["effects"]}
+    assert {path for path in reading if not any(words.startswith(path) for words in gone)} == {"forecast audit"}
+    assert len(failing) == 3 + len(gone)
+
     untested, policy, regrets, before, after = evsi_26()
     pending, unknown_receipt = refusal("FQUARRY-REF-533"), refusal("FQUARRY-REF-231")
     corrupt, stale, incomplete = "FQUARRY-REF-232", "FQUARRY-REF-238", "FQUARRY-REF-309"
@@ -5422,6 +5431,9 @@ def surf_01(load, _digest):
         "ref492-parity": [ok(2, "fquarry robot-docs verb NAME"), usage("doctor"), usage(),
                           ["usage-row", True], ["usage-row", False]],
         "completion": [ok(registry), flags, *completions],
+        "process-failure": [[(path, [5]) for path in sorted(by_path)], [9],
+                            ok("Recorded", reserve["identity"]["occurrence"], "0", "0"),
+                            *[refusal("FQUARRY-REF-235")] * len(gone)],
     }
     steps = []
     for each, (name, told) in zip(given["steps"], answers.items(), strict=True):
@@ -5449,7 +5461,7 @@ def surf_01(load, _digest):
         "runner_inputs": ["fquarry-build", "remedy-rules-build"],
         "controls": ["claim-dup-ref", "claim-hidden", "ledger-verify-corrupt", "ledger-stale", "simulate-absent",
                      "gym-status-absent", "ref202-hidden", "reduced-privilege", "disabled-route", "planted-remedy",
-                     "ref492-parity"],
+                     "ref492-parity", "process-failure"],
         "steps": steps,
     }
 

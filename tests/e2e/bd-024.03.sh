@@ -2,8 +2,9 @@
 # BD-024.03 and BD-024.02, GATE-SURF-01 M0: the shipped `fquarry` offers only commands that work (§34.7, G-NEXT-1). The
 # read routes, the entry points, `robot-docs`, every remedy of the refusal registry, the completions, and the controls:
 # a repeated reference, a hidden one, a damaged and a stale ledger, two routes of a later milestone, a reader with fewer
-# rights, a disabled route and planted registry rows. tests/e2e/lib/battery.sh runs it and describes the variables that
-# choose the programs, the commit and the OS users.
+# rights, a disabled route, planted registry rows, and every route with an answer that nobody reads or an input that is
+# not there. tests/e2e/lib/battery.sh runs it and describes the variables that choose the programs, the commit and the
+# OS users.
 #
 # The cases are in crates/xtask/examples/surf_01_case.rs, the commands in gate-surf-01/cases.toml, and the answers in
 # gate-surf-01/stage.json. The verifier starts the same two programs itself: `fquarry`, and `remedy-rules`, which asks

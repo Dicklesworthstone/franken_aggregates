@@ -1171,6 +1171,82 @@ fn clean_build_manifest_matches_bd_001_01_json_shape_and_rejects_extras() {
     assert!(CleanBuildManifest::decode_strict(bad_runner.as_bytes(), VERIFY_BUDGET).is_err());
 }
 
+/// AC 4: a bundle names its stage by digest. A stage with another scope, roster, terminal position, comparison rule,
+/// runner or argument has another digest, a stage that is not registered fails, and the terminal position is compared.
+#[test]
+fn a_bundle_is_checked_against_the_registered_stage_that_it_names() {
+    type Change = fn(&mut StageRegistration);
+    let changes: [(&str, Change); 6] = [
+        ("scope", |stage| stage.scope.push('x')),
+        ("expected_roster", |stage| {
+            stage.expected_roster.steps.pop();
+        }),
+        ("terminal_position", |stage| {
+            stage.terminal_position = ExactU128(4)
+        }),
+        ("comparison_rule", |stage| {
+            stage.comparison_rule = ComparisonRule::Tolerance {
+                max_abs_error: ExactRatio::new_canonical(1, 1000).expect("1/1000"),
+            }
+        }),
+        ("runner_digest", |stage| {
+            stage.runner_digest = blake3_wire_digest(b"another runner")
+        }),
+        ("allowed_args", |stage| {
+            stage.allowed_args.pop();
+        }),
+    ];
+    let mut fix = build_valid_fixture(false);
+    let named = fix.bundle.registered_stage.clone();
+    assert_eq!(
+        fix.trust_root.lookup_stage(&named),
+        Some(&fix.trust_root.stages[0])
+    );
+    for (field, change) in changes {
+        let mut trust_root = fix.trust_root.clone();
+        let stage = &mut trust_root.stages[0];
+        change(stage);
+        stage.registered_stage = stage.compute_stage_digest().expect("stage digest");
+        assert!(trust_root.lookup_stage(&named).is_none(), "{field}");
+    }
+
+    fix.bundle.registered_stage = blake3_wire_digest(b"a stage that nobody registered");
+    sign_test_bundle(&mut fix.bundle, &fix.producer_sk, "producer-key-1");
+    let report = verify_bundle(&fix.trust_root, &fix.bundle, &VerifyContext::default());
+    assert!(
+        matches!(
+            report.verdict(),
+            GateVerdict::Fail {
+                reason: VerifyFailure::UnregisteredStage { registered_stage },
+                ..
+            } if registered_stage == &fix.bundle.registered_stage
+        ),
+        "{:?}",
+        report.verdict()
+    );
+    assert_eq!(report.verdict().exit_code(), ExitCode::VerificationFailure);
+
+    // The registration ends at step 4, the witness saw the run end at step 3.
+    let stage = &mut fix.trust_root.stages[0];
+    stage.terminal_position = ExactU128(4);
+    stage.registered_stage = stage.compute_stage_digest().expect("stage digest");
+    fix.bundle.registered_stage = stage.registered_stage.clone();
+    bind_test_witness(&mut fix.bundle, &fix.witness_sk, "witness-key-1");
+    sign_test_bundle(&mut fix.bundle, &fix.producer_sk, "producer-key-1");
+    let report = verify_bundle(&fix.trust_root, &fix.bundle, &VerifyContext::default());
+    assert!(
+        matches!(
+            report.verdict(),
+            GateVerdict::Fail {
+                reason: VerifyFailure::WitnessInvalid { detail },
+                ..
+            } if detail.contains("terminal_position 3 differs from trust root terminal_position 4")
+        ),
+        "{:?}",
+        report.verdict()
+    );
+}
+
 #[test]
 fn trust_root_argv_rules_synthetic_envelope_and_operational_errors_ac3_high12() {
     let mut fix = build_valid_fixture(true);

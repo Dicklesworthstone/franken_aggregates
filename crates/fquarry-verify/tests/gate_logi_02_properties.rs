@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use fquarry_verify::gates::bundle::VERIFY_BUDGET;
 use fquarry_verify::known_answers::logi_int::{
-    BipartiteTransportProblem, NetworkArc, NodeBalance, SignedNetworkProblem,
+    BipartiteTransportProblem, ExactGapRatio, NetworkArc, NodeBalance, SignedNetworkProblem,
     TransportOrderProblem, check_signed_network_flows, compute_optimality_gap_cents,
     enumerate_signed_network, enumerate_transport_order, solve_bipartite_transport_exact,
 };
@@ -127,8 +127,7 @@ proptest! {
     ) {
         let cert = solve_bipartite_transport_exact(&prob).expect("exact bipartite solve");
         prop_assert!(cert.discrete_feasible);
-        prop_assert_eq!(cert.gap.num(), 0);
-        prop_assert_eq!(cert.gap.den(), 1);
+        prop_assert_eq!(cert.gap, Some(ExactGapRatio::zero()));
         prop_assert!(cert.within_optimality_gap);
 
         let mut src_out: BTreeMap<String, u64> =

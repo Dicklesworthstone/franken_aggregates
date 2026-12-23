@@ -17,6 +17,7 @@
 #   codes of `refusals`, their M0 `remedies`, the flags in the `completions`, the steps of the `tour`. With `once` the
 #   different results are told and not whose they are.
 # - `same`: the answer must be the previous one, byte for byte, and only that is told.
+# - `unheard`: nobody reads the answer, and only the exit is told.
 # A step with `cell` starts from an initialized cell with one reservation, which no run may change; `damaged` overwrites
 # the frame at its head first. A step with `refused` ends as its first run does, and every other step with 0.
 # `library` asks the library what the program has no option for: other roles, a disabled route, planted registry rows.
@@ -325,4 +326,40 @@ completions = ["crates/fquarry-cli/completions/fquarry.bash", "crates/fquarry-cl
 runs = [
   { words = "capabilities", show = ["/data/registry"] },
   { words = "{} --help", each = "completions", show = ["/data/verb/id"] },
+]
+
+# The process of a route fails. Its answer reaches nobody: exit 5 (§12.4), or 9 where a recorded effect hangs on that
+# answer, which `action status` still gives afterwards. Or what the route reads is not there: exit 5 again. The cell
+# stays as it is. `forecast audit` asks for its trust root before it reads a tape (gate-fcst-01).
+[[steps]]
+name = "process-failure"
+cell = true
+runs = [
+  { words = "{}", each = "verbs", unheard = true },
+  { words = "intake --cell % --recover --occurrence reserve-1", unheard = true },
+  { words = "action status --cell % --occurrence reserve-1", show = [
+    "/data/status", "/data/occurrence", "/data/head/sequence", "/data/appended_frames"] },
+  { words = "action status --cell %/gone --occurrence reserve-1" },
+  { words = "capabilities --cell %/gone" },
+  { words = "claim absence --input %/gone" },
+  { words = "claim explain --input %/gone" },
+  { words = "claim show --input %/gone" },
+  { words = "claim trace --input %/gone" },
+  { words = "corpus audit --manifest %/gone" },
+  { words = "data license-check --export-path %/gone" },
+  { words = "data quarantine --source pa.dep_im --dialect pa_dep_im_xlsx_v1 --file %/gone" },
+  { words = "data verify --manifest %/gone" },
+  { words = "doctor --cell %/gone" },
+  { words = "forecast due --tape-dir %/gone" },
+  { words = "forecast score --tape-dir %/gone" },
+  { words = "forecast show --opportunity rl-agg-01 --tape-dir %/gone" },
+  { words = "intake --cell % --input %/gone" },
+  { words = "ledger replay --cell %/gone" },
+  { words = "ledger show --cell %/gone" },
+  { words = "ledger trace --cell %/gone" },
+  { words = "ledger verify --cell %/gone" },
+  { words = "next --cell %/gone" },
+  { words = "time cut --input %/gone" },
+  { words = "triage --cell %/gone" },
+  { words = "unit explain --input %/gone" },
 ]

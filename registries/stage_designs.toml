@@ -173,7 +173,7 @@ bead = "BD-024"
 fallback = "date moves (KILL-SURF-WIRE)"
 kind = "deterministic"
 expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-surf-01/stage.json"
-mutated_controls = "eedfc2d56884862f887eb7a92c7c8b7d77dccbddb63ece5e91b7ac0fa6f81138"
+mutated_controls = "d0324f14d3a2705277408d441e1485bd4a49aa2dce3335001bcbeb4b0c411fbc"
 
 [[stages]]
 stage_key = "49aa6bec665edc1d61bcfe3da14dd6dba4ab494c702d918c9f302c0e39267266"

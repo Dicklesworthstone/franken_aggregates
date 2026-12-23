@@ -16,7 +16,7 @@ mod shipped;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode, Stdio};
 
 use fquarry_core::refusal::RefusalCode;
 use pins::read;
@@ -31,6 +31,7 @@ use xtask::external_case::{self, Cases, Finding, Options};
 const GIVEN: &str = "crates/fquarry-verify/fixtures/known_answers/gate-surf-01/cases.toml";
 /// Its scenario and its reservation make the cell.
 const CELL: &str = "crates/fquarry-verify/fixtures/known_answers/gate-surf-02/cases.toml";
+const PROGRAM: &str = "fquarry";
 const LIBRARY: &str = "remedy-rules";
 
 #[derive(Deserialize)]
@@ -79,6 +80,8 @@ struct Run {
     once: bool,
     #[serde(default)]
     same: bool,
+    #[serde(default)]
+    unheard: bool,
 }
 
 /// What `gate-surf-02/cases.toml` says about a cell.
@@ -100,6 +103,8 @@ type Offered = BTreeMap<String, Vec<String>>;
 
 struct Surf {
     shipped: Shipped,
+    /// The path of `fquarry`, for a run without a reader.
+    program: PathBuf,
     tree: PathBuf,
     given: Given,
     before: BTreeMap<String, Command>,
@@ -139,11 +144,13 @@ impl Surf {
         let mut given: Given = toml_file(&options.tree, GIVEN)?;
         let cell: CellGiven = toml_file(&options.tree, CELL)?;
         given.inputs.extend(cell.inputs);
-        let shipped = Shipped::open(options.tree.clone(), dir, &["fquarry", LIBRARY])?;
+        let program = dir.join(PROGRAM);
+        let shipped = Shipped::open(options.tree.clone(), dir, &[PROGRAM, LIBRARY])?;
         let folder = TempDir::new().map_err(text)?;
         let capabilities = shipped.answer(folder.path(), &["capabilities".to_owned()])?;
         Ok(Self {
             shipped,
+            program,
             tree: options.tree,
             given,
             before: cell.before,
@@ -262,6 +269,25 @@ impl Surf {
         self.shipped.answer(folder, &words)
     }
 
+    /// The exit of a command without an input whose answer goes into a pipe that nobody reads.
+    fn unheard(&self, words: &str, folder: &Path) -> Result<i32, String> {
+        let argv = fill(words.split_whitespace(), &folder.join("cell"), folder);
+        let (reader, answer) = std::io::pipe().map_err(text)?;
+        drop(reader);
+        let status = process::Command::new(&self.program)
+            .args(argv)
+            .current_dir(folder)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(answer)
+            .stderr(Stdio::null())
+            .status()
+            .map_err(text)?;
+        status
+            .code()
+            .ok_or_else(|| format!("`{words}` ended without an exit code"))
+    }
+
     fn input(&self, name: &str) -> Result<&String, String> {
         let input = self.given.inputs.get(name);
         input.ok_or_else(|| format!("no input `{name}`"))
@@ -336,6 +362,10 @@ impl Surf {
             let input = self.input_of(run, first.as_ref())?;
             for row in rows {
                 let words = run.words.replace("{}", &row);
+                if run.unheard {
+                    found.push(vec![json!(words), json!(self.unheard(&words, folder)?)]);
+                    continue;
+                }
                 let answer = self.ask(&words, &input, folder)?;
                 let mut told = vec![json!(if run.once { &run.words } else { &words })];
                 if run.same {

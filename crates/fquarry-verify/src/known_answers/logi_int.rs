@@ -584,7 +584,7 @@ pub enum EdgeWeightInput {
 }
 
 /// G-LOGI-2 solver certificate declaring feasible objective, bound, discrete feasibility,
-/// remaining gap, and canonical sorted flows.
+/// remaining gap, and canonical sorted flows. An infeasible or unbounded problem has no objective, bound or gap.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SolverCertificate {
     pub status: SolveStatus,
@@ -592,7 +592,7 @@ pub struct SolverCertificate {
     pub feasible_objective_cents: Option<i128>,
     pub lower_bound_cents: Option<i128>,
     pub discrete_gap_cents: Option<i128>,
-    pub gap: ExactGapRatio,
+    pub gap: Option<ExactGapRatio>,
     pub within_optimality_gap: bool,
     pub discrete_feasible: bool,
     pub demand_balance: Option<DemandCellBalance>,
@@ -908,7 +908,7 @@ pub fn enumerate_signed_network(
             feasible_objective_cents: None,
             lower_bound_cents: None,
             discrete_gap_cents: None,
-            gap: ExactGapRatio::zero(),
+            gap: None,
             within_optimality_gap: false,
             discrete_feasible: false,
             demand_balance: None,
@@ -926,7 +926,7 @@ pub fn enumerate_signed_network(
             feasible_objective_cents: None,
             lower_bound_cents: None,
             discrete_gap_cents: None,
-            gap: ExactGapRatio::zero(),
+            gap: None,
             within_optimality_gap: false,
             discrete_feasible: false,
             demand_balance: None,
@@ -1071,7 +1071,7 @@ pub fn enumerate_signed_network(
             feasible_objective_cents: None,
             lower_bound_cents: None,
             discrete_gap_cents: None,
-            gap: ExactGapRatio::zero(),
+            gap: None,
             within_optimality_gap: false,
             discrete_feasible: false,
             demand_balance: None,
@@ -1096,7 +1096,7 @@ pub fn enumerate_signed_network(
         feasible_objective_cents: Some(recomputed),
         lower_bound_cents: Some(recomputed),
         discrete_gap_cents: Some(0),
-        gap,
+        gap: Some(gap),
         within_optimality_gap: gap.is_within_optimality_bound()?,
         discrete_feasible: true,
         demand_balance: None,
@@ -1124,7 +1124,7 @@ pub fn enumerate_transport_order(
             feasible_objective_cents: None,
             lower_bound_cents: None,
             discrete_gap_cents: None,
-            gap: ExactGapRatio::zero(),
+            gap: None,
             within_optimality_gap: false,
             discrete_feasible: false,
             demand_balance: None,
@@ -1290,7 +1290,7 @@ pub fn enumerate_transport_order(
         feasible_objective_cents: Some(recomputed),
         lower_bound_cents: Some(recomputed),
         discrete_gap_cents: Some(0),
-        gap,
+        gap: Some(gap),
         within_optimality_gap: gap.is_within_optimality_bound()?,
         discrete_feasible: true,
         demand_balance: Some(balance),
@@ -1589,7 +1589,7 @@ pub fn solve_bipartite_transport_exact(
         feasible_objective_cents: Some(objective),
         lower_bound_cents: Some(objective),
         discrete_gap_cents: Some(0),
-        gap,
+        gap: Some(gap),
         within_optimality_gap: gap.is_within_optimality_bound()?,
         discrete_feasible: true,
         demand_balance: Some(balance),
@@ -1874,7 +1874,7 @@ pub fn evaluate_batch_train_vs_truck(
         feasible_objective_cents: Some(u_int),
         lower_bound_cents: Some(lp_lower_bound),
         discrete_gap_cents: Some(discrete_gap),
-        gap,
+        gap: Some(gap),
         within_optimality_gap: within,
         discrete_feasible: true,
         demand_balance: Some(DemandCellBalance {
@@ -2054,7 +2054,7 @@ pub fn evaluate_rounding_adversary(
         feasible_objective_cents: Some(u_int),
         lower_bound_cents: Some(lp_lower_bound),
         discrete_gap_cents: Some(discrete_gap),
-        gap,
+        gap: Some(gap),
         within_optimality_gap: within,
         discrete_feasible: true,
         demand_balance: Some(DemandCellBalance {
@@ -2121,7 +2121,7 @@ pub struct LogiIntFixture {
     pub expected_upper_bound_cents: Option<i128>,
     pub expected_lower_bound_cents: Option<i128>,
     pub expected_discrete_gap_cents: Option<i128>,
-    pub expected_gap: ExactGapRatio,
+    pub expected_gap: Option<ExactGapRatio>,
     pub expected_within_optimality_gap: bool,
     pub expected_discrete_feasible: bool,
     pub expected_refusal_code: String,
@@ -2328,10 +2328,9 @@ pub fn parse_fixture_toml(raw: &str) -> Result<LogiIntFixture, LogiIntRefusal> {
     }
 
     let expected_status = SolveStatus::parse(req_str(&scalars, "expected.status")?)?;
-    let expected_gap = ExactGapRatio::new(
-        req_i128(&scalars, "expected.gap_num")?,
-        req_u128(&scalars, "expected.gap_den")?,
-    )?;
+    let expected_gap = opt_i128(&scalars, "expected.gap_num")?
+        .map(|num| ExactGapRatio::new(num, req_u128(&scalars, "expected.gap_den")?))
+        .transpose()?;
     let mut expected_flows = BTreeMap::new();
     if let Some(rows) = tables.get("expected.flows") {
         for row in rows {
@@ -2525,7 +2524,7 @@ fn assert_cert_matches_fixture(
     }
     if cert.gap != fix.expected_gap {
         return Err(LogiIntRefusal::certificate_failed(format!(
-            "{} gap ratio mismatch: expected {}, got {}",
+            "{} gap ratio mismatch: expected {:?}, got {:?}",
             fix.family_id, fix.expected_gap, cert.gap
         )));
     }
@@ -2831,7 +2830,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 feasible_objective_cents: Some(0),
                 lower_bound_cents: Some(0),
                 discrete_gap_cents: Some(0),
-                gap: ExactGapRatio::zero(),
+                gap: Some(ExactGapRatio::zero()),
                 within_optimality_gap: true,
                 discrete_feasible: true,
                 demand_balance: None,
@@ -2924,7 +2923,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
                 feasible_objective_cents: Some(0),
                 lower_bound_cents: Some(0),
                 discrete_gap_cents: Some(0),
-                gap: ExactGapRatio::zero(),
+                gap: Some(ExactGapRatio::zero()),
                 within_optimality_gap: true,
                 discrete_feasible: true,
                 demand_balance: None,
@@ -3408,7 +3407,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
         feasible_objective_cents: Option<String>,
         fixture_digest: &'a str,
         flows: &'a BTreeMap<String, i64>,
-        gap: String,
+        gap: Option<String>,
         lower_bound_cents: Option<String>,
         plan_name: &'a str,
         refusal_code: &'a Option<String>,
@@ -3429,7 +3428,7 @@ pub fn run_case(fix: &LogiIntFixture, cut: &str) -> Result<FamilyRunResult, Logi
         feasible_objective_cents: cert.feasible_objective_cents.map(|v| v.to_string()),
         fixture_digest: fix.raw_digest.as_str(),
         flows: &cert.flows,
-        gap: cert.gap.canonical_string(),
+        gap: cert.gap.map(|gap| gap.canonical_string()),
         lower_bound_cents: cert.lower_bound_cents.map(|v| v.to_string()),
         plan_name: &fix.plan_name,
         refusal_code: &cert.refusal_code,

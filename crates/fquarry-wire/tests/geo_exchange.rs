@@ -584,7 +584,7 @@ proptest! {
             }
             Err(refusal) => {
                 prop_assert!(!connected);
-                prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_206, 4));
+                prop_assert_eq!((refusal.refusal_code.as_str(), refusal.exit_code), (FQUARRY_REF_206, 4));
             }
         }
     }
@@ -619,7 +619,7 @@ proptest! {
             let (manifest, raw) = pack(changed, purpose);
             prop_assert_eq!(&manifest.body, &blake3_bytes(&raw));
             let refusal = geo_verify(&manifest, &raw, &supmap(), &ASKED, reqs_for).expect_err("207");
-            prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_207, 8));
+            prop_assert_eq!((refusal.refusal_code.as_str(), refusal.exit_code), (FQUARRY_REF_207, 8));
         }
     }
 
@@ -640,7 +640,7 @@ proptest! {
         };
         name_another(&mut certificate.scope, operand, &suffix);
         let refusal = evaluate_lane_firm_supply(&lane, &reqs_for(&lane), ASKED.cut_ns).expect_err("206");
-        prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_206, 4));
+        prop_assert_eq!((refusal.refusal_code.as_str(), refusal.exit_code), (FQUARRY_REF_206, 4));
 
         let (manifest, raw) = pack(&base_artifact(vec![lane]), PURPOSE);
         let refusal = geo_verify(&manifest, &raw, &supmap(), &ASKED, reqs_for).expect_err("refused");
