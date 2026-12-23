@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_core::data_contract::guards::{
     CleanRoomAdmission, ConfCheckRequest, ExportMode, LicenceCheckRequest, OperationAggregateCell,
-    ProvenanceTag, ReleasePurpose, ToarcMunicipalCell, evaluate_g_data_conf, evaluate_g_data_lic,
+    PrintedSum, ProvenanceTag, PublishedTable, ReleasePurpose, ToarcMunicipalCell,
+    evaluate_g_data_conf, evaluate_g_data_lic,
 };
 use fquarry_core::data_contract::rights::{
     AuthorityInstrumentRef, BanReason, CA_PRC_2207G_MIN_OPERATIONS, ColumnOrRecordLocator,
@@ -143,6 +144,8 @@ fn base_conf_req<'a>(
         prior_released_cells: &[],
         candidate_cells: &[],
         known_single_operations: empty_known,
+        prior_released_tables: &[],
+        candidate_tables: &[],
         toarc_cells: &[],
         clean_room_admission: None,
     }
@@ -1291,6 +1294,138 @@ fn planted_negatives_defect2_scoped_predicates_and_rref_linear_differencing() {
     let err_big = evaluate_g_data_conf(&r_big).unwrap_err();
     assert_eq!(err_big.code, FQUARRY_REF_252);
     assert_eq!(err_big.reason, "ca_prc_2207g_differencing_budget_exceeded");
+}
+
+/// A table over `cells` whose lines are `(printed or withheld cells, printed total)`. `0` stands for a
+/// withheld cell, since no table here prints a zero.
+fn table(id: &str, rows: &[(&[u64], u64)], col_totals: &[u64]) -> PublishedTable {
+    let printed = |value: &u64| (*value != 0).then_some(*value);
+    PublishedTable {
+        table_id: id.to_owned(),
+        cells: rows
+            .iter()
+            .map(|(cells, _)| cells.iter().map(printed).collect())
+            .collect(),
+        row_totals: rows.iter().map(|(_, total)| Some(*total)).collect(),
+        col_totals: col_totals.iter().map(|total| Some(*total)).collect(),
+        sums: Vec::new(),
+    }
+}
+
+/// The reason and the text with which the release of `candidate` after `prior` is refused.
+fn table_refusal(prior: &[PublishedTable], candidate: &PublishedTable) -> Option<(String, String)> {
+    let (preds, known) = (ConfidentialityPredicateSet::empty(), BTreeMap::new());
+    let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &known);
+    req.prior_released_tables = prior;
+    req.candidate_tables = std::slice::from_ref(candidate);
+    let err = evaluate_g_data_conf(&req).err()?;
+    assert_eq!((err.code.as_str(), err.exit_code), (FQUARRY_REF_252, 7));
+    Some((err.reason.clone(), err.message.to_string()))
+}
+
+#[test]
+fn a_table_that_gives_a_withheld_cell_away_is_not_released() {
+    let exposed = |cell: &str, refusal: Option<(String, String)>| {
+        let (reason, message) = refusal.expect("must refuse");
+        assert_eq!(reason, "withheld_cell_exposed", "{message}");
+        assert!(message.contains(cell), "{message}");
+        message
+    };
+
+    // Every line of the 4 by 4 table withholds at least two cells: 31 42 57 | 63 24 | 71 35 | 46 88.
+    // The first two columns without row 1 leave 73 for row 0, whose three withheld cells sum to 130.
+    let four_by_four = table(
+        "production",
+        &[
+            (&[0, 0, 0, 5], 135),
+            (&[0, 0, 8, 9], 104),
+            (&[1, 2, 0, 0], 109),
+            (&[3, 4, 0, 0], 141),
+        ],
+        &[98, 72, 182, 137],
+    );
+    let message = exposed("row 0, column 2", table_refusal(&[], &four_by_four));
+    for number in ["57", "130", "73", "135", "182"] {
+        assert!(!message.contains(number), "{message} names {number}");
+    }
+
+    // Withheld: 86 6 22 18 | 4 4 8 12. The line totals leave 62 to 90 for the first cell. An earlier
+    // release said that the first two cells sum to 92, and the second is at most 10: now 82 to 90.
+    let wide = table("sales", &[(&[0; 4], 132), (&[0; 4], 28)], &[90, 10, 30, 30]);
+    assert_eq!(table_refusal(&[], &wide), None);
+    let earlier = PublishedTable {
+        row_totals: vec![None; 2],
+        col_totals: vec![None; 4],
+        sums: vec![PrintedSum {
+            cells: vec![(0, 0), (0, 1)],
+            total: 92,
+        }],
+        ..wide.clone()
+    };
+    assert_eq!(table_refusal(&[], &earlier), None);
+    exposed(
+        "row 0, column 0",
+        table_refusal(std::slice::from_ref(&earlier), &wide),
+    );
+    let elsewhere = PublishedTable {
+        table_id: "sales of another year".to_owned(),
+        ..earlier
+    };
+    assert_eq!(table_refusal(&[elsewhere], &wide), None);
+
+    // Two editions of a table: 41 59 | 62 38 withheld is safe, until another edition prints one of them.
+    let rows: [(&[u64], u64); 3] = [(&[0, 0, 5], 105), (&[0, 0, 7], 107), (&[3, 4, 6], 13)];
+    let safe = table("stocks", &rows, &[106, 101, 18]);
+    assert_eq!(table_refusal(&[], &safe), None);
+    assert_eq!(table_refusal(std::slice::from_ref(&safe), &safe), None);
+    let mut second = safe.clone();
+    second.cells[1][0] = Some(62);
+    exposed(
+        "row 1, column 0",
+        table_refusal(std::slice::from_ref(&safe), &second),
+    );
+
+    // A table that withholds nothing gives nothing away, even if its totals are rounded or revised.
+    let rounded = table("prices", &[(&[1, 2], 4), (&[3, 4], 7)], &[4, 6]);
+    let mut revised = rounded.clone();
+    revised.cells[0][0] = Some(2);
+    assert_eq!(table_refusal(&[revised], &rounded), None);
+}
+
+#[test]
+fn a_table_that_cannot_be_audited_is_not_released() {
+    let unaudited = |refusal: Option<(String, String)>| {
+        let (reason, message) = refusal.expect("must refuse");
+        assert_eq!(reason, "withheld_cells_not_auditable", "{message}");
+    };
+
+    // Three ways: 2 mines by 2 products by 2 years, laid out with columns (product, year). The sums
+    // over years nest in a mine's row, and the sums over products cross them.
+    let mut three_way = table("cube", &[(&[0; 4], 50), (&[0; 4], 90)], &[32, 34, 36, 38]);
+    for (cells, total) in [
+        ([(0, 0), (0, 1)], 23),
+        ([(0, 2), (0, 3)], 27),
+        ([(1, 0), (1, 1)], 43),
+        ([(1, 2), (1, 3)], 47),
+        ([(0, 0), (0, 2)], 24),
+        ([(0, 1), (0, 3)], 26),
+        ([(1, 0), (1, 2)], 44),
+        ([(1, 1), (1, 3)], 46),
+    ] {
+        let cells = cells.to_vec();
+        three_way.sums.push(PrintedSum { cells, total });
+    }
+    unaudited(table_refusal(&[], &three_way));
+
+    // Totals that no assignment meets, a line that is too short, and two editions of different shape.
+    let rounded = table("rounded", &[(&[0, 0], 10), (&[0, 0], 10)], &[9, 12]);
+    unaudited(table_refusal(&[], &rounded));
+    let mut short = table("short", &[(&[0, 0], 10), (&[0, 0], 10)], &[10, 10]);
+    short.cells[1].pop();
+    unaudited(table_refusal(&[], &short));
+    let square = table("shape", &[(&[0, 0], 10), (&[0, 0], 10)], &[10, 10]);
+    let line = table("shape", &[(&[0, 0], 20)], &[10, 10]);
+    unaudited(table_refusal(&[square], &line));
 }
 
 #[test]

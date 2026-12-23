@@ -8,15 +8,20 @@
 //! - `G-DATA-CONF`: compositional `ConfidentialityPredicateSet` conjunctions (`ADJ-E1-17`),
 //!   CA PRC §2207(g) `>= 3`-operation floor + subtraction/differencing audit (`90 - 35 - 25 = 30`,
 //!   `FQUARRY-REF-252`), distinct TOARC municipal floor (`>= 3` clients, `>= 2` reporting,
-//!   `FQUARRY-REF-252`), provenance-tag competition wall (`FQUARRY-REF-701`, field-rename immune),
-//!   `DealCleanRoom` (`FQUARRY-REF-462`, disabled until `OPEN-CAP-4`, own-invoice exception),
-//!   and `TwinCalibration` compartment isolation (`FQUARRY-REF-460`).
+//!   `FQUARRY-REF-252`), withheld table cells that the printed numbers give away
+//!   (`contract::range_audit`, `FQUARRY-REF-252`), provenance-tag competition wall
+//!   (`FQUARRY-REF-701`, field-rename immune), `DealCleanRoom` (`FQUARRY-REF-462`, disabled until
+//!   `OPEN-CAP-4`, own-invoice exception), and `TwinCalibration` compartment isolation
+//!   (`FQUARRY-REF-460`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::exact::PosixNanos;
 use serde::{Deserialize, Serialize};
 
+use crate::contract::range_audit::{
+    Exposure, ExposureTolerance, RangeError, ReleasedSum, TableCell, TwoWayTable, table_exposure,
+};
 use crate::data_contract::rights::{
     CA_PRC_2207G_MIN_OPERATIONS, ConfidentialityPredicateKind, ConfidentialityPredicateSet,
     DataContractError, FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_253, FQUARRY_REF_264,
@@ -285,6 +290,68 @@ pub struct ToarcMunicipalCell {
     pub reporting_tonnage_count: u64,
 }
 
+/// A printed sum over cells of a [`PublishedTable`], each named by row and column.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedSum {
+    pub cells: Vec<(u32, u32)>,
+    pub total: u64,
+}
+
+/// A two-way table as its readers see it. `None` is a withheld cell or a total that is not printed,
+/// so a hidden value never enters the audit. Tables with one `table_id` count the same source rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedTable {
+    pub table_id: String,
+    pub cells: Vec<Vec<Option<u64>>>,
+    pub row_totals: Vec<Option<u64>>,
+    pub col_totals: Vec<Option<u64>>,
+    /// Further printed sums, the grand total included.
+    #[serde(default)]
+    pub sums: Vec<PrintedSum>,
+}
+
+impl PublishedTable {
+    fn printed(&self) -> Result<TwoWayTable, RangeError> {
+        let cell = |value: &Option<u64>| value.map_or(TableCell::Withheld, TableCell::Printed);
+        let rows: Vec<Vec<_>> = self
+            .cells
+            .iter()
+            .map(|row| row.iter().map(cell).collect())
+            .collect();
+        TwoWayTable::new(&rows, self.row_totals.clone(), self.col_totals.clone())
+    }
+
+    fn further_sums(&self) -> impl Iterator<Item = ReleasedSum> + '_ {
+        self.sums.iter().map(|sum| ReleasedSum {
+            cells: sum.cells.clone(),
+            total: sum.total,
+        })
+    }
+
+    fn line_totals(&self) -> impl Iterator<Item = ReleasedSum> + '_ {
+        let (rows, cols) = (self.row_totals.len() as u32, self.col_totals.len() as u32);
+        let by_row = (0..rows)
+            .zip(&self.row_totals)
+            .filter_map(move |(row, total)| {
+                total.map(|total| ReleasedSum {
+                    cells: (0..cols).map(|col| (row, col)).collect(),
+                    total,
+                })
+            });
+        let by_col = (0..cols)
+            .zip(&self.col_totals)
+            .filter_map(move |(col, total)| {
+                total.map(|total| ReleasedSum {
+                    cells: (0..rows).map(|row| (row, col)).collect(),
+                    total,
+                })
+            });
+        by_row.chain(by_col)
+    }
+}
+
 /// Provenance tag carried on upstream and derived inputs for the competition wall (`INV-P8`, `ADJ-P-8`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -354,6 +421,8 @@ pub struct ConfCheckRequest<'a> {
     pub prior_released_cells: &'a [OperationAggregateCell],
     pub candidate_cells: &'a [OperationAggregateCell],
     pub known_single_operations: &'a BTreeMap<String, i128>,
+    pub prior_released_tables: &'a [PublishedTable],
+    pub candidate_tables: &'a [PublishedTable],
     pub toarc_cells: &'a [ToarcMunicipalCell],
     pub clean_room_admission: Option<&'a CleanRoomAdmission>,
 }
@@ -562,7 +631,14 @@ pub fn evaluate_g_data_conf(req: &ConfCheckRequest<'_>) -> Result<(), DataContra
         }
     }
 
-    // 4. Enforce structural invariant `scoped_predicates ⊆ artifact_summary` even when every
+    // 4. A withheld cell stays withheld whichever predicate or agency withheld it.
+    audit_published_tables(
+        req.corpus_id,
+        req.prior_released_tables,
+        req.candidate_tables,
+    )?;
+
+    // 5. Enforce structural invariant `scoped_predicates ⊆ artifact_summary` even when every
     //    individual predicate is otherwise satisfied.
     req.predicates.validate()?;
 
@@ -879,6 +955,83 @@ pub fn audit_ca_prc_2207g_differencing(
     }
 
     Ok(())
+}
+
+/// Refuse a table whose readers could work out a withheld cell, or pin it down too closely, once they
+/// have also read every table released earlier over the same source rows (BD-019.09). A table that
+/// cannot be audited is not cleared. The refusal names a cell and never a number or a range.
+pub fn audit_published_tables(
+    corpus_id: &str,
+    prior_released_tables: &[PublishedTable],
+    candidate_tables: &[PublishedTable],
+) -> Result<(), DataContractError> {
+    let mut editions: BTreeMap<&str, Vec<&PublishedTable>> = BTreeMap::new();
+    for table in prior_released_tables.iter().chain(candidate_tables) {
+        editions
+            .entry(table.table_id.as_str())
+            .or_default()
+            .push(table);
+    }
+    for (table_id, tables) in editions {
+        let (reason, message) = match exposed_cell(&tables) {
+            Ok(None) => continue,
+            Ok(Some((row, col))) => (
+                "withheld_cell_exposed",
+                format!(
+                    "the numbers printed in table `{table_id}` and its earlier releases give away the withheld cell in row {row}, column {col}, counted from 0"
+                ),
+            ),
+            Err(error) => (
+                "withheld_cells_not_auditable",
+                format!("the withheld cells of table `{table_id}` cannot be audited: {error}"),
+            ),
+        };
+        return Err(DataContractError::new(
+            FQUARRY_REF_252,
+            7,
+            "G-DATA-CONF",
+            reason,
+            message,
+            format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// The first withheld cell that these editions of one table give away together.
+fn exposed_cell(editions: &[&PublishedTable]) -> Result<Option<(u32, u32)>, RangeError> {
+    let withholds = |table: &&PublishedTable| table.cells.iter().flatten().any(Option::is_none);
+    let Some((first, others)) = editions.split_first() else {
+        return Ok(None);
+    };
+    if !editions.iter().any(withholds) {
+        return Ok(None);
+    }
+    let table = first.printed()?;
+    let mut released: Vec<ReleasedSum> = first.further_sums().collect();
+    for other in others {
+        other.printed()?;
+        if (other.row_totals.len(), other.col_totals.len())
+            != (first.row_totals.len(), first.col_totals.len())
+        {
+            return Err(RangeError::Malformed);
+        }
+        for (row, (ours, theirs)) in (0_u32..).zip(first.cells.iter().zip(&other.cells)) {
+            for (col, pair) in (0_u32..).zip(ours.iter().zip(theirs)) {
+                match pair {
+                    (Some(a), Some(b)) if a != b => return Err(RangeError::Inconsistent),
+                    // One edition prints what the other withholds.
+                    (Some(_), None) | (None, Some(_)) => return Ok(Some((row, col))),
+                    _ => {}
+                }
+            }
+        }
+        released.extend(other.line_totals().chain(other.further_sums()));
+    }
+    let verdict = table_exposure(&table, &released, ExposureTolerance::REGISTERED)?;
+    let exposed = verdict.cells.iter().find(|cell| cell.2 != Exposure::Wide);
+    Ok(exposed.map(|&(row, col, _)| (row, col)))
 }
 
 /// Audit TOARC Table 2 municipal confidentiality (`>= 3` clients AND `>= 2` reporting tonnage,

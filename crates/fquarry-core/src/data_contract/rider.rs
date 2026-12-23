@@ -28,7 +28,6 @@ use fquarry_wire::envelope::{
     ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire, NextAction,
     RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
 };
-use fquarry_wire::exact::{BoundedCounter, PosixNanos};
 use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::steplog::blake3_digest;
 use fquarry_wire::{WireDigest, WorldRef};
@@ -2182,6 +2181,8 @@ pub struct WorkflowRiderStatusView {
 #[serde(deny_unknown_fields)]
 pub struct RiderStatusPayload {
     pub schema: String,
+    /// BLAKE3 of the registry bytes this answer was read from.
+    pub registry_digest: Digest,
     pub registry_schema_version: String,
     pub milestone: String,
     pub suite_rider_license_sha256: Digest,
@@ -2199,6 +2200,7 @@ pub struct RiderStatusQuery<'a> {
     pub show_open: Option<&'a str>,
     pub workflow_filter: Option<&'a str>,
     pub current_utc: i64,
+    /// BLAKE3 of the registry bytes. The payload reports it as `registry_digest`.
     pub build_digest: Digest,
 }
 
@@ -2314,16 +2316,9 @@ pub fn build_rider_status_envelope(
         ));
     }
 
-    let nanos = i128::from(query.current_utc).saturating_mul(1_000_000_000);
-    let lag = BoundedCounter::new(0).map_err(|e| {
-        RiderRefusal::new(
-            RiderRefusalReason::SchemaOrDecodeError,
-            format!("failed constructing BoundedCounter: {e}"),
-        )
-    })?;
-
     let payload = RiderStatusPayload {
         schema: "fquarry.policy.rider_status.v1".to_string(),
+        registry_digest: query.build_digest.clone(),
         registry_schema_version: registry.schema_version.clone(),
         milestone: registry.milestone.clone(),
         suite_rider_license_sha256: registry.suite_rider_license_sha256.clone(),
@@ -2340,14 +2335,8 @@ pub fn build_rider_status_envelope(
         world: WorldRef::Reality,
         status: Status::Ok,
         exit: ExitCode::Ok,
-        as_of: EvidenceCutView {
-            cut_id: Some(format!("rider-status-cut-{}", query.current_utc)),
-            committed_head: Some(query.build_digest.as_str().to_string()),
-            valid_at: Some(PosixNanos(nanos)),
-            known_at: Some(PosixNanos(nanos)),
-            freshness_lag_ms: Some(lag),
-            completeness: "Complete".to_string(),
-        },
+        // A registry has no committed head, and the host clock is no witnessed time (INV-SURF-13).
+        as_of: EvidenceCutView::unavailable(),
         build: query.build_digest.clone(),
         mandate: None,
         data: Some(payload),

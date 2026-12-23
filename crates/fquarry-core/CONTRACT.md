@@ -457,7 +457,13 @@ withheld cells.
 `Inconsistent` means that no assignment meets the totals, as with rounded ones. `TooLarge` is more than 4,096
 cells or hidden flows, 8,192 nodes, or 100,000 augmenting steps; it counts steps, never time. A release path
 refuses on any `Exact` or `Narrow` cell and on every error, with 252 (exit 7), as `examples/range_audit_case.rs`
-does. No registered verb reaches the module yet; BD-019.02 and BD-029 are its consumers.
+does. BD-029 will call it for plant meters.
+
+The release guard `G-DATA-CONF` calls it for tables (BD-019.02): `guards::audit_published_tables` takes the
+candidate tables and those released earlier, joins the editions that share a `table_id`, and refuses with
+`withheld_cell_exposed` or `withheld_cells_not_auditable`. A cell that one edition prints and another withholds
+counts as exposed. A table without a withheld cell passes unaudited. `fquarry data license-check` and
+`fquarry data export` reach it through `prior_released_tables` and `candidate_tables`.
 
 No claim: `Wide` covers the sums the caller lists and nothing else a reader may know, such as a producer's own
 figure. It does not replace the three-operation floor of California's PRC §2207(g), which `data_contract` checks.

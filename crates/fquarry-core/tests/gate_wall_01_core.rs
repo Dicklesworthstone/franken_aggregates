@@ -64,6 +64,8 @@ fn core_g_data_conf_enforces_701_provenance_wall_own_invoice_exception_and_462_c
         prior_released_cells: &[],
         candidate_cells: &[],
         known_single_operations: &known_ops,
+        prior_released_tables: &[],
+        candidate_tables: &[],
         toarc_cells: &[],
         clean_room_admission: None,
     };
