@@ -136,6 +136,7 @@ pub fn stage(store: &Path, out: &Path) -> Result<Staged, IngestError> {
         sha256_wire_digest(&grants).as_str()
     ));
     let (calibration, holdout) = (nodes(&adopted, &CALIBRATION), nodes(&adopted, &HOLDOUT));
+    let lineage = [calibration.as_slice(), &holdout].concat();
     let synthetic = adopted
         .values()
         .any(|record| record.origin.is_non_real_substitute());
@@ -148,7 +149,7 @@ pub fn stage(store: &Path, out: &Path) -> Result<Staged, IngestError> {
         "grants_file": grants_file,
         "calibration_nodes": fields(&calibration),
         "holdout_nodes": fields(&holdout),
-        "lineage_graph": [calibration, holdout].concat(),
+        "lineage_graph": lineage,
         "compiled_geo_digests": [],
     }))?;
     files.push((grants_file, grants));

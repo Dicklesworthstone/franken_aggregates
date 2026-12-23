@@ -86,6 +86,22 @@ pub fn adopt(request: &AdoptRequest) -> Result<Adopted, IngestError> {
     let terms = read(snapshot.terms_sha256).map_err(from_mirror)?;
 
     let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML)?;
+    let agreement = registry.roster_agreement.as_ref();
+    if let Some(group) = agreement.and_then(|known| known.not_tabular(&request.source_id)) {
+        return Err(IngestError::new(
+            "FQUARRY-REF-260",
+            3,
+            "G-DATA-QUAR",
+            "not_tabular",
+            format!(
+                "`{}` holds no table ({}): {}",
+                request.source_id,
+                group.reason.as_str(),
+                group.why
+            ),
+            "fquarry data dialect list",
+        ));
+    }
     let [dialect] = registry.list_for_source(Some(&request.source_id))[..] else {
         return Err(IngestError::new(
             "FQUARRY-REF-260",

@@ -328,6 +328,34 @@ ignored tests `captured_*` in `tests/pdf_quarantine.rs` read the documents on th
 stay. All other tests use a script in the extractor's place that prints invented words, so they show nothing
 about Poppler. `tests/e2e/bd-019.06.sh` runs the pinned program on PDFs with invented figures.
 
+## Adoption and staging (BD-019.07)
+
+DESIGN (ADR-DATA-02, ADR-DATA-05): two commands carry a captured file from the mirror to `fquarry`.
+
+`fquarry-ingest adopt --mirror-dir DIR --store DIR --source ID [--receipt SHA256]` reads one receipt, checks the
+file and its terms against the receipt's digests, parses the file with its one registered dialect and stores four
+files: `objects/<sha256>`, `terms/<sha256>`, `rows/<sha256>` and `adoptions/<source>/<receipt>.json`. A workbook, a
+JSON answer or a PDF also needs the description of its table. Without `--receipt` the latest receipt is used.
+Everything is read and parsed before the first write, and the record is written last, so a refusal writes nothing.
+Adopting the same receipt again writes nothing. The store cannot lie inside the mirror, which is only read.
+
+The row object is `fquarry_wire::corpus::table_rows`. Contact columns that the dialect drops reach neither the rows
+nor the record. Text cells stay `Untrusted`. The object depends only on the file and its parse, so the same file
+always gives the same digest. A capture from a loopback address is recorded as `SyntheticFixture`.
+
+`fquarry-ingest stage --store DIR --out DIR` writes the folder that `fquarry corpus build --tier mvc-0` reads, from
+the latest adopted capture of every MVC-0 source. It reads every stored file again and checks its digest first, and
+replaces `corpus_inputs.json` last, so a refusal keeps the earlier stage. The answer names the sources that were
+staged, those of MVC-0 that nothing was adopted for, and adopted sources that MVC-0 does not contain.
+
+Refusals: a missing or changed file, a receipt without a file, or a record in the wrong place is FQUARRY-REF-267
+(exit 8); a source without exactly one dialect is FQUARRY-REF-260 (exit 3), and so is a source that
+`[roster_agreement]` lists as `not_tabular`, with the reason given there; a usage error is FQUARRY-REF-492
+(exit 2). The parser's own refusals pass through.
+
+No claim: both commands show where bytes came from and that they parse. They do not judge what the figures mean,
+and a staged grant repeats the captured terms' digest without interpreting the terms.
+
 ## Supervised quarantine worker
 
 DESIGN (BD-019.03 / BD-011): the `fquarry-ingest` executable accepts one absolute local
