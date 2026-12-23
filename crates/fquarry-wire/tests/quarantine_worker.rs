@@ -4,11 +4,12 @@
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::quarantine_worker::{
     Biff8WorkbookProvenance, JsonTableColumn, JsonTableProvenance, JsonTableSelection,
-    JsonTableShape, MAX_JSON_TABLE_SELECTION_BYTES, MAX_WORKER_REPLY_BYTES,
-    QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal, QuarantineWorkerReply,
+    JsonTableShape, MAX_JSON_TABLE_SELECTION_BYTES, MAX_REPEATED_TABLES, MAX_WORKER_REPLY_BYTES,
+    PrintedSubtotal, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal, QuarantineWorkerReply,
     QuarantineWorkerRequest, QuarantineWorkerResult, QuarantineWorkerSummary, QuarantineZipWitness,
-    WorkbookColumn, WorkbookProvenance, WorkbookSelection, decode_json_table_selection,
-    decode_workbook_selection, decode_worker_reply,
+    RepeatedTables, RepeatedTablesReport, TableSubtotal, UnescapedQuotingWitness,
+    WORKER_REPLY_BUDGET, WorkbookColumn, WorkbookProvenance, WorkbookSelection,
+    decode_json_table_selection, decode_workbook_selection, decode_worker_reply,
 };
 use fquarry_wire::corpus::{QuarantineReportWire, sha256_wire_digest};
 
@@ -22,6 +23,7 @@ fn example() -> QuarantineWorkerReply {
         check_pii: true,
         workbook: None,
         json_table: None,
+        pdf_table: None,
     };
     let mut report = QuarantineReportWire {
         source_id: request.source_id.clone(),
@@ -52,6 +54,8 @@ fn example() -> QuarantineWorkerReply {
         workbook: None,
         biff8_workbook: None,
         json_table: None,
+        pdf_table: None,
+        unescaped_quoting: None,
     };
     QuarantineWorkerReply {
         request,
@@ -66,6 +70,32 @@ fn summary(reply: &mut QuarantineWorkerReply) -> &mut QuarantineWorkerSummary {
         QuarantineWorkerResult::Accepted { summary } => summary,
         _ => unreachable!(),
     }
+}
+
+#[test]
+fn rejoined_cells_must_match_the_member_or_the_plain_file() {
+    let decodes = |reply: &QuarantineWorkerReply| {
+        let bytes = serde_json::to_vec(reply).unwrap();
+        decode_worker_reply(&bytes, &reply.request, 0).is_ok()
+    };
+    let witness = |of: &[u8]| {
+        Some(UnescapedQuotingWitness {
+            cells_with_inner_quotes: 3,
+            rejoined_sha256: sha256_wire_digest(of),
+        })
+    };
+    let mut zipped = example();
+    summary(&mut zipped).unescaped_quoting = witness(b"synthetic member");
+    assert!(decodes(&zipped));
+    summary(&mut zipped).unescaped_quoting = witness(b"synthetic archive");
+    assert!(!decodes(&zipped));
+
+    let mut plain = example();
+    summary(&mut plain).zip_member = None;
+    summary(&mut plain).unescaped_quoting = witness(b"synthetic archive");
+    assert!(decodes(&plain));
+    summary(&mut plain).unescaped_quoting = witness(b"synthetic member");
+    assert!(!decodes(&plain));
 }
 
 #[test]
@@ -135,6 +165,7 @@ fn refusal_is_bound_to_its_nonzero_exit_without_source_messages() {
             exit_code: 7,
             guard: "G-DATA-CONF".into(),
             reason: "pii_residual_token_survived_quarantine".into(),
+            margins: None,
         },
     };
     let bytes = serde_json::to_vec(&reply).unwrap();
@@ -187,6 +218,7 @@ fn workbook_selection() -> WorkbookSelection {
                 output_header: "PRODUCTION_TONS".into(),
             },
         ],
+        repeated_tables: None,
     }
 }
 
@@ -202,8 +234,162 @@ fn workbook_reply() -> QuarantineWorkerReply {
         shared_strings_sha256: Some(sha256_wire_digest(b"shared strings XML")),
         expanded_xml_bytes: 2000,
         archive_entries: 6,
+        repeated_tables: None,
     });
     reply
+}
+
+/// Rows 3 to 10: title, header, two data rows, subtotal, header, one data row, subtotal. The first
+/// subtotal prints 100 for rows of 100 and 200.
+fn repeated_tables_reply() -> QuarantineWorkerReply {
+    let mut reply = workbook_reply();
+    let selection = reply.request.workbook.as_mut().unwrap();
+    selection.last_data_row = 10;
+    selection.repeated_tables = Some(RepeatedTables {
+        first_row: 3,
+        key_column: "PERMIT".into(),
+        total_column: "PRODUCTION_TONS".into(),
+        continued_columns: Vec::new(),
+        title_column: Some("COUNTY".into()),
+        subtotal_required: true,
+        grand_total_row: Some(12),
+    });
+    let table = |header_row, data_rows, sum: &str, printed: &str, difference: &str, row| {
+        let subtotal = PrintedSubtotal {
+            row,
+            printed: printed.into(),
+            difference: difference.into(),
+            formula_rows: Some((header_row + 1, row - 1)),
+        };
+        TableSubtotal {
+            header_row,
+            data_rows,
+            row_sum: sum.into(),
+            subtotal: Some(subtotal),
+        }
+    };
+    let candidate = summary(&mut reply);
+    candidate.accepted_tons_sum = "700".into();
+    candidate.report.rows_in = 3;
+    candidate.report.rows_accepted = 3;
+    candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+    candidate.workbook.as_mut().unwrap().repeated_tables = Some(RepeatedTablesReport {
+        tables: vec![
+            table(4, 2, "300", "100", "200", 7),
+            table(8, 1, "400", "400", "0", 10),
+        ],
+        title_rows: 1,
+        continued_rows: 0,
+        blank_rows: 0,
+        printed_grand_total: Some("500".into()),
+    });
+    reply
+}
+
+#[test]
+fn repeated_table_selections_name_their_columns_and_rows() {
+    let valid = repeated_tables_reply().request.workbook.unwrap();
+    assert!(valid.validate().is_ok());
+    let refused = |change: fn(&mut WorkbookSelection, &mut RepeatedTables)| {
+        let mut selection = valid.clone();
+        let mut repeated = selection.repeated_tables.take().unwrap();
+        change(&mut selection, &mut repeated);
+        selection.repeated_tables = Some(repeated);
+        selection.validate().is_err()
+    };
+    assert!(refused(|_, r| r.first_row = 0));
+    assert!(refused(|_, r| r.first_row = 5));
+    assert!(refused(|s, _| s.first_data_row = 6));
+    assert!(refused(|_, r| r.key_column = "Permit".into()));
+    assert!(refused(|_, r| r.total_column = r.key_column.clone()));
+    assert!(refused(|_, r| r.continued_columns = vec!["PERMIT".into()]));
+    assert!(refused(|_, r| r.continued_columns = vec!["MINERAL".into()]));
+    assert!(refused(|_, r| r.title_column = Some("permit".into())));
+    assert!(refused(|_, r| r.title_column = Some(String::new())));
+    assert!(refused(|_, r| r.grand_total_row = Some(10)));
+    assert!(refused(|_, r| r.grand_total_row = Some(1_048_577)));
+}
+
+#[test]
+fn repeated_table_reports_must_agree_with_themselves_and_their_selection() {
+    let decodes = |reply: &QuarantineWorkerReply| {
+        let bytes = serde_json::to_vec(reply).unwrap();
+        decode_worker_reply(&bytes, &reply.request, 0).is_ok()
+    };
+    assert!(decodes(&repeated_tables_reply()));
+    let refused = |change: fn(&mut RepeatedTablesReport)| {
+        let mut reply = repeated_tables_reply();
+        let workbook = summary(&mut reply).workbook.as_mut().unwrap();
+        change(workbook.repeated_tables.as_mut().unwrap());
+        !decodes(&reply)
+    };
+    // A difference that was hidden, and one that was made up.
+    assert!(refused(|r| r.tables[0]
+        .subtotal
+        .as_mut()
+        .unwrap()
+        .difference = "0".into()));
+    assert!(refused(|r| r.tables[1]
+        .subtotal
+        .as_mut()
+        .unwrap()
+        .printed = "399".into()));
+    // Rows lost, counted twice or out of place.
+    assert!(refused(|r| r.title_rows = 0));
+    assert!(refused(|r| r.blank_rows = u64::MAX));
+    assert!(refused(|r| r.tables[0].data_rows = 1));
+    assert!(refused(|r| r.tables[1].header_row = 6));
+    assert!(refused(|r| r.tables[0].header_row = 3));
+    assert!(refused(|r| r.tables[1].subtotal.as_mut().unwrap().row = 11));
+    assert!(refused(|r| {
+        r.tables.pop();
+    }));
+    // Something the selection asked for is missing.
+    assert!(refused(|r| r.tables[1].subtotal = None));
+    assert!(refused(|r| r.printed_grand_total = None));
+    assert!(refused(|r| r.printed_grand_total = Some("0500".into())));
+
+    let mut ignored = repeated_tables_reply();
+    let workbook = summary(&mut ignored).workbook.as_mut().unwrap();
+    workbook.repeated_tables = None;
+    assert!(!decodes(&ignored));
+    let mut unasked = repeated_tables_reply();
+    let selection = unasked.request.workbook.as_mut().unwrap();
+    selection.repeated_tables = None;
+    assert!(!decodes(&unasked));
+}
+
+#[test]
+fn the_largest_repeated_table_report_fits_the_reply_budget() {
+    let mut reply = repeated_tables_reply();
+    let tables = MAX_REPEATED_TABLES as u32;
+    let selection = reply.request.workbook.as_mut().unwrap();
+    selection.last_data_row = 3 + 3 * tables;
+    let repeated = selection.repeated_tables.as_mut().unwrap();
+    repeated.grand_total_row = Some(4 + 3 * tables);
+    let candidate = summary(&mut reply);
+    candidate.report.rows_in = u64::from(tables);
+    candidate.report.rows_accepted = u64::from(tables);
+    candidate.report.quarantine_sha256 = candidate.report.compute_report_sha256().unwrap();
+    let workbook = candidate.workbook.as_mut().unwrap();
+    let found = workbook.repeated_tables.as_mut().unwrap();
+    let mut table = found.tables[0].clone();
+    table.data_rows = 1;
+    table.row_sum = "123456789012".into();
+    found.tables = (0..tables)
+        .map(|index| {
+            let mut table = table.clone();
+            table.header_row = 4 + 3 * index;
+            let subtotal = table.subtotal.as_mut().unwrap();
+            subtotal.row = 6 + 3 * index;
+            subtotal.printed = "0".into();
+            subtotal.difference = "123456789012".into();
+            subtotal.formula_rows = Some((5 + 3 * index, 5 + 3 * index));
+            table
+        })
+        .collect();
+    let bytes = fquarry_wire::canonical::to_jcs_bytes(&reply, WORKER_REPLY_BUDGET).unwrap();
+    assert!(decode_worker_reply(&bytes, &reply.request, 0).is_ok());
 }
 
 #[test]

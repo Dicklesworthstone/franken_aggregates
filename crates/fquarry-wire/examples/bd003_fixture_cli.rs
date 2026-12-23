@@ -4,6 +4,7 @@
 //! `fquarry-wire`'s production `[dependencies]`). Reads `tests/fixtures/bd003_fixtures.json`
 //! and executes steps 2–9 of the BD-003 standalone smoke log.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -137,11 +138,13 @@ fn run_flag_mutations(root: &Value) -> Result<Value, (u8, String)> {
     let ok_jcs = canonicalize_jcs(&ok_bytes, budget()).map_err(|e| (e.exit_code, e.to_string()))?;
     let ok_str = std::str::from_utf8(&ok_jcs).map_err(|e| (8, e.to_string()))?;
 
-    let mut rejected = 0usize;
+    let mut refusals = Vec::new();
     for &flag in NoClaimFlags::flag_names() {
         let mutated = ok_str.replacen(&format!("\"{flag}\":false"), &format!("\"{flag}\":true"), 1);
         match decode_envelope_strict::<Value>(mutated.as_bytes(), budget()) {
-            Err(err) if err.code == FQUARRY_REF_491 && err.exit_code == 8 => rejected += 1,
+            Err(err) if err.code == FQUARRY_REF_491 && err.exit_code == 8 => {
+                refusals.push(err.code)
+            }
             other => {
                 return Err((
                     8,
@@ -152,9 +155,9 @@ fn run_flag_mutations(root: &Value) -> Result<Value, (u8, String)> {
     }
     Ok(json!({
         "step": "flag-mutations",
-        "rejected": rejected,
+        "rejected": refusals.len(),
         "total": NoClaimFlags::flag_names().len(),
-        "expected_refusal": FQUARRY_REF_491
+        "refusal_codes": BTreeSet::from_iter(refusals)
     }))
 }
 
@@ -181,10 +184,12 @@ fn run_malformed(root: &Value) -> Result<Value, (u8, String)> {
         ),
     ];
 
-    let mut rejected = 0usize;
+    let mut refusals = Vec::new();
     for (name, payload) in cases {
         match decode_envelope_strict::<Value>(payload.as_bytes(), budget()) {
-            Err(err) if err.code == FQUARRY_REF_491 && err.exit_code == 8 => rejected += 1,
+            Err(err) if err.code == FQUARRY_REF_491 && err.exit_code == 8 => {
+                refusals.push(err.code)
+            }
             other => {
                 return Err((
                     8,
@@ -195,9 +200,9 @@ fn run_malformed(root: &Value) -> Result<Value, (u8, String)> {
     }
     Ok(json!({
         "step": "malformed",
-        "rejected": rejected,
+        "rejected": refusals.len(),
         "total": 3,
-        "expected_refusal": FQUARRY_REF_491
+        "refusal_codes": BTreeSet::from_iter(refusals)
     }))
 }
 
@@ -231,7 +236,7 @@ fn run_decoder_negatives(root: &Value) -> Result<Value, (u8, String)> {
     let negatives = root["decoder_negatives_14"]
         .as_array()
         .ok_or((8, "missing decoder_negatives_14".to_string()))?;
-    let mut rejected = 0usize;
+    let mut refusals = Vec::new();
     for case in negatives {
         let id = case["id"].as_str().unwrap_or("unknown");
         let target = case["target"].as_str().unwrap_or("");
@@ -243,15 +248,15 @@ fn run_decoder_negatives(root: &Value) -> Result<Value, (u8, String)> {
             _ => None,
         };
         match err {
-            Some(e) if e.code == FQUARRY_REF_491 && e.exit_code == 8 => rejected += 1,
+            Some(e) if e.code == FQUARRY_REF_491 && e.exit_code == 8 => refusals.push(e.code),
             other => return Err((8, format!("negative {id} not rejected with 491: {other:?}"))),
         }
     }
     Ok(json!({
         "step": "decoder-negatives",
-        "rejected": rejected,
+        "rejected": refusals.len(),
         "total": negatives.len(),
-        "expected_refusal": FQUARRY_REF_491
+        "refusal_codes": BTreeSet::from_iter(refusals)
     }))
 }
 
@@ -261,11 +266,14 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
     let ok_jcs = canonicalize_jcs(&ok_bytes, budget()).map_err(|e| (e.exit_code, e.to_string()))?;
     let ok_str = std::str::from_utf8(&ok_jcs).map_err(|e| (8, e.to_string()))?;
 
-    let mut rejected = 0usize;
-    let expect_491 =
+    let mut refusals = Vec::new();
+    let mut expect_491 =
         |label: &str, res: Result<(), fquarry_wire::WireError>| -> Result<(), (u8, String)> {
             match res {
-                Err(e) if e.code == FQUARRY_REF_491 && e.exit_code == 8 => Ok(()),
+                Err(e) if e.code == FQUARRY_REF_491 && e.exit_code == 8 => {
+                    refusals.push(e.code);
+                    Ok(())
+                }
                 other => Err((
                     8,
                     format!("strict-json case `{label}` not rejected with 491: {other:?}"),
@@ -283,7 +291,6 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
         ("negative_zero", br#"{"x":-0}"#.as_slice()),
     ] {
         expect_491(label, parse_strict_json(raw, budget()).map(|_| ()))?;
-        rejected += 1;
     }
 
     // Numeric timestamp (both safe-range and >2^53)
@@ -291,12 +298,10 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
         "numeric_timestamp_safe",
         from_strict_json::<PosixNanos>(b"1700000000", budget()).map(|_| ()),
     )?;
-    rejected += 1;
     expect_491(
         "numeric_timestamp_large",
         from_strict_json::<PosixNanos>(b"9007199254740993", budget()).map(|_| ()),
     )?;
-    rejected += 1;
 
     // Unknown field & unknown envelope schema version
     let unk = format!("{{\"bogus\":1,{}", &ok_str[1..]);
@@ -304,14 +309,12 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
         "unknown_field",
         decode_envelope_strict::<Value>(unk.as_bytes(), budget()).map(|_| ()),
     )?;
-    rejected += 1;
 
     let bad_ver = ok_str.replacen("fquarry.envelope.v1", "fquarry.envelope.v9", 1);
     expect_491(
         "unknown_version",
         decode_envelope_strict::<Value>(bad_ver.as_bytes(), budget()).map(|_| ()),
     )?;
-    rejected += 1;
 
     // Caller byte-bound and nesting-bound rejections
     let tight_bytes = DecodeBudget::new(8, 64, 8, 16);
@@ -319,14 +322,12 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
         "byte_budget",
         parse_strict_json(br#"{"long_key":"long_value"}"#, tight_bytes).map(|_| ()),
     )?;
-    rejected += 1;
 
     let tight_depth = DecodeBudget::new(1024, 1024, 2, 16);
     expect_491(
         "nesting_budget",
         parse_strict_json(br#"{"a":{"b":{"c":1}}}"#, tight_depth).map(|_| ()),
     )?;
-    rejected += 1;
 
     // Altered signed body, schema, and purpose refused with FQUARRY-REF-491
     let signed = SignedJsonPayload::new("fquarry.parity.v1", "bd003_strict_check", ExactI128(42))
@@ -347,7 +348,6 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
             budget(),
         ),
     )?;
-    rejected += 1;
 
     let mut alt_schema = signed.clone();
     alt_schema.schema = "fquarry.parity.v2".to_string();
@@ -361,7 +361,6 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
             budget(),
         ),
     )?;
-    rejected += 1;
 
     let mut alt_purpose = signed;
     alt_purpose.purpose = "other_purpose".to_string();
@@ -375,7 +374,6 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
             budget(),
         ),
     )?;
-    rejected += 1;
 
     // Key reordering & escape invariance + Unicode scalar distinctness (NFC vs NFD)
     let jcs_a = canonicalize_jcs(br#"{ "z" : "hello\/world" , "\u0061" : 1 }"#, budget())
@@ -398,11 +396,11 @@ fn run_strict_json(root: &Value) -> Result<Value, (u8, String)> {
 
     Ok(json!({
         "step": "strict-json",
-        "rejected": rejected,
+        "rejected": refusals.len(),
         "total": 13,
         "jcs_invariance_ok": true,
         "unicode_distinct_ok": true,
-        "expected_refusal": FQUARRY_REF_491
+        "refusal_codes": BTreeSet::from_iter(refusals)
     }))
 }
 

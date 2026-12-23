@@ -5,6 +5,7 @@
 //! Boundary: pure wire DTOs depending solely on `std`, `serde`, `serde_json`, and `blake3`.
 
 pub mod delimited;
+pub mod pdf_table;
 pub mod quarantine_worker;
 
 use serde::{Deserialize, Serialize};

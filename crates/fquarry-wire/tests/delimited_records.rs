@@ -1,7 +1,87 @@
 //! Logical-record known answers and independent CSV-encoding properties.
 
-use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedErrorKind, DelimitedRecords};
+use fquarry_wire::corpus::delimited::{
+    DelimitedBudget, DelimitedError, DelimitedErrorKind, DelimitedRecord, DelimitedRecords,
+    QuoteRule,
+};
 use proptest::prelude::*;
+
+/// Pipe-delimited CRLF text of a publisher that does not escape quotes.
+fn unescaped(text: &str) -> Result<Vec<DelimitedRecord<'_>>, DelimitedError> {
+    let budget = DelimitedBudget::default();
+    DelimitedRecords::with_rule(text, "|", QuoteRule::PublisherUnescaped, "crlf", budget)?.collect()
+}
+
+#[test]
+fn unescaped_inner_quotes_are_kept_byte_for_byte() {
+    for (cell, kept) in [
+        (r#""I-59 "Exit"""#, r#"I-59 "Exit""#),
+        (r#""a""b""#, r#"a""b"#),
+        (r#""""#, ""),
+        (r#""O'Neal""#, "O'Neal"),
+        (r#"""""#, r#"""#),
+        ("", ""),
+        ("12.5", "12.5"),
+    ] {
+        let text = format!("ID|NOTE|N\r\n\"7\"|{cell}|\r\n");
+        let records = unescaped(&text).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[1].fields, ["7", kept, ""], "cell {cell}");
+        assert_eq!(records[1].rejoined('|'), records[1].raw);
+        assert_eq!((records[1].record_number, records[1].start_line), (2, 2));
+        assert_eq!(
+            &text[records[1].byte_start..records[1].byte_end],
+            records[1].raw
+        );
+    }
+}
+
+#[test]
+fn records_with_more_than_one_reading_refuse_under_the_unescaped_rule() {
+    use DelimitedErrorKind::*;
+    // A header and two good rows, then the third row, on line 4.
+    let good = "ID|NOTE\r\n\"1\"|\"a \"b\" c\"\r\n2|\r\n";
+    for (row, kind) in [
+        ("\"3\"|\"a|b\"\r\n", UnexpectedDelimiterCount),
+        ("\"3\"\r\n", UnexpectedDelimiterCount),
+        ("\r\n", UnexpectedDelimiterCount),
+        ("3|\"open\r\n", UnterminatedQuotedField),
+        ("3|\"\r\n", UnterminatedQuotedField),
+        ("3|a\"b\r\n", QuoteInUnquotedField),
+        ("3|shut\"\r\n", QuoteInUnquotedField),
+        ("3|x\n", UnexpectedLineEnding),
+        ("3|\"x\ny\"\r\n", UnexpectedLineEnding),
+        ("3|x\ry\r\n", UnexpectedLineEnding),
+        ("3|x\r", UnexpectedLineEnding),
+    ] {
+        let error = unescaped(&format!("{good}{row}")).unwrap_err();
+        assert_eq!(error.kind, kind, "row {row:?}");
+        assert_eq!((error.record_number, error.start_line), (4, 4));
+        assert!(error.byte_offset >= good.len());
+    }
+    // The last record may end with the file.
+    assert_eq!(unescaped(&format!("{good}3|x")).unwrap().len(), 4);
+
+    let budget = DelimitedBudget::default();
+    let rule = QuoteRule::PublisherUnescaped;
+    let error = DelimitedRecords::with_rule("a|b", "|", rule, "cr", budget);
+    assert_eq!(error.err().unwrap().kind, InvalidLineEnding);
+    // The default rule reads the good rows as malformed, as it always has.
+    let default: Result<Vec<_>, _> = DelimitedRecords::new(good, "|", budget).unwrap().collect();
+    assert_eq!(default.unwrap_err().kind, CharactersAfterClosingQuote);
+}
+
+#[test]
+fn rejoining_shows_a_changed_cell_and_an_escaped_quote() {
+    let text = "ID|NOTE\r\n7|\"a \"b\" c\"\r\n";
+    let mut record = unescaped(text).unwrap().remove(1);
+    record.fields[1].pop();
+    assert_ne!(record.rejoined('|'), record.raw);
+    let escaped = DelimitedRecords::new("7|\"a\"\"b\"", "|", DelimitedBudget::default());
+    let record = escaped.unwrap().next().unwrap().unwrap();
+    assert_eq!(record.fields[1], "a\"b");
+    assert_ne!(record.rejoined('|'), record.raw);
+}
 
 #[test]
 fn quoted_crlf_bom_empty_fields_and_source_positions_are_preserved() {
@@ -181,5 +261,61 @@ proptest! {
             parsed.into_iter().map(|record| record.fields).collect::<Vec<_>>(),
             rows,
         );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    /// Tables of 1 to 60 columns and 0 to 5,000 rows. The cells come from a pool, in an order drawn
+    /// from `seed`, and hold any Latin-1 character except the separator, CR and LF.
+    #[test]
+    fn unescaped_tables_read_back_and_one_separator_more_or_less_refuses(
+        width in 1usize..=60,
+        rows in prop_oneof![3 => 0usize..=12, 1 => 0usize..=5_000],
+        pool in prop::collection::vec(
+            prop::collection::vec(
+                prop_oneof![1 => Just('"'), 4 => (0u8..=255).prop_map(char::from)]
+                    .prop_filter("cell text", |c| !matches!(*c, '|' | '\r' | '\n')),
+                0..10,
+            ).prop_map(String::from_iter),
+            1..40,
+        ),
+        seed in any::<u64>(),
+        at in any::<prop::sample::Index>(),
+    ) {
+        let mut state = seed;
+        let mut cell = || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            pool[(state >> 33) as usize % pool.len()].clone()
+        };
+        let header: Vec<String> = (0..width).map(|column| format!("C{column}")).collect();
+        let mut table = vec![header];
+        table.extend((0..rows).map(|_| (0..width).map(|_| cell()).collect()));
+        let mut text = String::new();
+        for row in &table {
+            let quoted: Vec<_> = row.iter().map(|cell| format!("\"{cell}\"")).collect();
+            text.push_str(&quoted.join("|"));
+            text.push_str("\r\n");
+        }
+
+        let records = unescaped(&text).unwrap();
+        prop_assert!(records.iter().all(|record| record.rejoined('|') == record.raw));
+        let fields: Vec<_> = records.into_iter().map(|record| record.fields).collect();
+        prop_assert_eq!(&fields, &table);
+
+        // One line alone cannot show that its own width is wrong.
+        if rows > 0 {
+            // Anywhere inside the table. After the last line ending it would start a new record.
+            let mut more = text.clone();
+            let place = at.index(text.len());
+            more.insert((0..=place).rev().find(|&i| text.is_char_boundary(i)).unwrap(), '|');
+            prop_assert!(unescaped(&more).is_err());
+            if width > 1 {
+                let separators: Vec<_> = text.match_indices('|').map(|(i, _)| i).collect();
+                let mut less = text.clone();
+                less.remove(separators[at.index(separators.len())]);
+                prop_assert!(unescaped(&less).is_err());
+            }
+        }
     }
 }

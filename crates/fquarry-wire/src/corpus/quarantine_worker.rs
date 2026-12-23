@@ -1,6 +1,7 @@
 //! Bounded, content-bound summaries from the isolated ingest worker (BD-019.03 / BD-011).
 //! No row values, raw input, filesystem authority, or source-admission claims cross this DTO.
 
+use super::pdf_table::{PdfMarginReport, PdfTableProvenance, PdfTableSelection};
 use super::{QuarantineReportWire, is_zero_digest};
 use crate::canonical::{DecodeBudget, from_strict_json};
 use crate::{WireDigest, WireError, WireErrorKind};
@@ -9,9 +10,11 @@ use std::collections::BTreeSet;
 
 pub const QUARANTINE_WORKER_SCHEMA: &str = "fquarry.quarantine-worker.v1";
 pub const MAX_WORKER_INPUT_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_WORKER_REPLY_BYTES: usize = 16 * 1024;
+pub const MAX_WORKER_REPLY_BYTES: usize = 64 * 1024;
 pub const WORKER_REPLY_BUDGET: DecodeBudget =
-    DecodeBudget::new(MAX_WORKER_REPLY_BYTES, 32 * 1024, 12, 1024);
+    DecodeBudget::new(MAX_WORKER_REPLY_BYTES, 128 * 1024, 12, 4096);
+/// Tables one repeated selection may find. A reply of this many still fits the reply budget.
+pub const MAX_REPEATED_TABLES: usize = 300;
 pub const MAX_WORKBOOK_SELECTION_BYTES: usize = 8 * 1024;
 pub const WORKBOOK_SELECTION_BUDGET: DecodeBudget =
     DecodeBudget::new(MAX_WORKBOOK_SELECTION_BYTES, 16 * 1024, 6, 800);
@@ -113,6 +116,34 @@ pub struct WorkbookSelection {
     pub first_data_row: u32,
     pub last_data_row: u32,
     pub columns: Vec<WorkbookColumn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_tables: Option<RepeatedTables>,
+}
+
+/// Several tables of one layout below each other (BD-019.05). The caller names every column and row
+/// used here, and a row that fits no rule refuses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatedTables {
+    /// First row of the outer range, which ends at `last_data_row`. The first header in it must be
+    /// at `header_row`, and every table must repeat that header exactly.
+    pub first_row: u32,
+    /// Output header of the column that every data row fills.
+    pub key_column: String,
+    /// Output header of the whole-number column that the subtotals add up.
+    pub total_column: String,
+    /// Output headers of columns that may go on below a data row, in rows that hold nothing else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continued_columns: Vec<String>,
+    /// If given, every data row also gets its table's title under this output header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_column: Option<String>,
+    /// A subtotal is a row whose total is a formula. If none is required, a total that was typed in
+    /// as a number cannot be told from data.
+    pub subtotal_required: bool,
+    /// A row below the range that prints the total of all tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grand_total_row: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +171,21 @@ impl WorkbookColumn {
     }
 }
 
+fn is_output_header(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+}
+
 impl WorkbookSelection {
+    /// First row that may hold data: `first_data_row`, or the start of the outer range.
+    fn first_row(&self) -> u32 {
+        self.repeated_tables
+            .as_ref()
+            .map_or(self.first_data_row, |repeated| repeated.first_row)
+    }
+
     pub fn validate(&self) -> Result<(), WireError> {
         if self.sheet.is_empty()
             || self.sheet.chars().count() > 31
@@ -157,7 +202,7 @@ impl WorkbookSelection {
         {
             return Err(invalid("invalid workbook table selection"));
         }
-        let rows = self.last_data_row - self.first_data_row + 1;
+        let rows = (self.last_data_row + 1).saturating_sub(self.first_row());
         if rows > 250_000 || u64::from(rows) * self.columns.len() as u64 > 2_000_000 {
             return Err(invalid("workbook table selection exceeds cell budget"));
         }
@@ -171,10 +216,7 @@ impl WorkbookSelection {
                 || column.expected_header.is_empty()
                 || column.expected_header.len() > 512
                 || column.expected_header.contains('\0')
-                || column.output_header.is_empty()
-                || column.output_header.len() > 128
-                || column.output_header.trim() != column.output_header
-                || column.output_header.chars().any(char::is_control)
+                || !is_output_header(&column.output_header)
                 || !outputs.insert(column.output_header.to_ascii_uppercase())
             {
                 return Err(invalid(
@@ -182,6 +224,32 @@ impl WorkbookSelection {
                 ));
             }
             previous = index;
+        }
+        if let Some(repeated) = &self.repeated_tables {
+            let (key, total) = (&repeated.key_column, &repeated.total_column);
+            let selected = |name: &String| {
+                self.columns
+                    .iter()
+                    .any(|column| &column.output_header == name)
+            };
+            if !(1..=self.header_row).contains(&repeated.first_row)
+                || self.first_data_row != self.header_row + 1
+                || key == total
+                || !selected(key)
+                || !selected(total)
+                || repeated
+                    .continued_columns
+                    .iter()
+                    .any(|name| !selected(name) || name == key || name == total)
+                || repeated.title_column.as_ref().is_some_and(|name| {
+                    !is_output_header(name) || outputs.contains(&name.to_ascii_uppercase())
+                })
+                || repeated
+                    .grand_total_row
+                    .is_some_and(|row| row <= self.last_data_row || row > 1_048_576)
+            {
+                return Err(invalid("invalid repeated workbook table selection"));
+            }
         }
         let encoded = crate::canonical::to_jcs_bytes(self, WORKBOOK_SELECTION_BUDGET)?;
         if encoded.len() > MAX_WORKBOOK_SELECTION_BYTES {
@@ -209,6 +277,105 @@ pub struct WorkbookProvenance {
     pub shared_strings_sha256: Option<WireDigest>,
     pub expanded_xml_bytes: u64,
     pub archive_entries: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_tables: Option<RepeatedTablesReport>,
+}
+
+/// Every row of a repeated-table range by kind, and each table against its printed subtotal. Row
+/// numbers are worksheet rows. Sums and printed values are canonical signed decimals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatedTablesReport {
+    pub tables: Vec<TableSubtotal>,
+    pub title_rows: u64,
+    pub continued_rows: u64,
+    pub blank_rows: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed_grand_total: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableSubtotal {
+    pub header_row: u32,
+    pub data_rows: u64,
+    pub row_sum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtotal: Option<PrintedSubtotal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedSubtotal {
+    pub row: u32,
+    pub printed: String,
+    /// `row_sum` less `printed`. A difference is reported and never repaired.
+    pub difference: String,
+    /// First and last row that the subtotal's formula adds up, if it is one `SUM` over the total
+    /// column. It is read as evidence and never evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_rows: Option<(u32, u32)>,
+}
+
+fn canonical_integer(text: &str) -> Option<i128> {
+    text.parse::<i128>()
+        .ok()
+        .filter(|value| value.to_string() == text)
+}
+
+impl RepeatedTablesReport {
+    /// Whether the report fits its selection, its own arithmetic and the quarantine report's
+    /// `rows_in`. The rows of all kinds must add up to the whole range.
+    fn is_consistent(
+        &self,
+        selection: &WorkbookSelection,
+        repeated: &RepeatedTables,
+        rows_in: u64,
+    ) -> bool {
+        let last = selection.last_data_row;
+        let (mut next, mut data_rows) = (repeated.first_row, 0u64);
+        let mut counted = Some(self.tables.len() as u64);
+        for kind in [self.title_rows, self.continued_rows, self.blank_rows] {
+            counted = counted.and_then(|rows| rows.checked_add(kind));
+        }
+        for table in &self.tables {
+            if !(next..=last).contains(&table.header_row) {
+                return false;
+            }
+            next = table.header_row + 1;
+            let Some(sum) = canonical_integer(&table.row_sum) else {
+                return false;
+            };
+            if let Some(subtotal) = &table.subtotal {
+                let difference = canonical_integer(&subtotal.printed)
+                    .and_then(|printed| sum.checked_sub(printed));
+                if !(next..=last).contains(&subtotal.row)
+                    || u64::from(subtotal.row - next) < table.data_rows
+                    || difference.is_none()
+                    || difference != canonical_integer(&subtotal.difference)
+                {
+                    return false;
+                }
+                next = subtotal.row + 1;
+                counted = counted.and_then(|rows| rows.checked_add(1));
+            } else if repeated.subtotal_required {
+                return false;
+            }
+            data_rows = data_rows.saturating_add(table.data_rows);
+        }
+        self.tables
+            .first()
+            .is_some_and(|table| table.header_row == selection.header_row)
+            && self.tables.len() <= MAX_REPEATED_TABLES
+            && data_rows == rows_in
+            && counted.and_then(|rows| rows.checked_add(data_rows))
+                == Some(u64::from(last - repeated.first_row + 1))
+            && self.printed_grand_total.is_some() == repeated.grand_total_row.is_some()
+            && self
+                .printed_grand_total
+                .iter()
+                .all(|printed| canonical_integer(printed).is_some())
+    }
 }
 
 /// Native CFB v3 / BIFF8 extraction evidence for the exact requested worksheet.
@@ -240,6 +407,8 @@ pub struct QuarantineWorkerRequest {
     pub workbook: Option<WorkbookSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_table: Option<JsonTableSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_table: Option<PdfTableSelection>,
 }
 
 impl QuarantineWorkerRequest {
@@ -252,15 +421,23 @@ impl QuarantineWorkerRequest {
         {
             return Err(invalid("invalid quarantine worker request identity"));
         }
-        if self.workbook.is_some() && self.json_table.is_some() {
+        let selections = [
+            self.workbook.is_some(),
+            self.json_table.is_some(),
+            self.pdf_table.is_some(),
+        ];
+        if selections.into_iter().filter(|given| *given).count() > 1 {
             return Err(invalid(
-                "workbook and JSON table selections are mutually exclusive",
+                "workbook, JSON and PDF table selections are mutually exclusive",
             ));
         }
         if let Some(selection) = &self.workbook {
             selection.validate()?;
         }
         if let Some(selection) = &self.json_table {
+            selection.validate()?;
+        }
+        if let Some(selection) = &self.pdf_table {
             selection.validate()?;
         }
         Ok(())
@@ -276,6 +453,16 @@ pub struct QuarantineZipWitness {
     pub archive_bytes: u64,
     pub member_bytes: u64,
     pub archive_entries: u64,
+}
+
+/// What reading a file under `quote_rule = "publisher_unescaped"` kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnescapedQuotingWitness {
+    /// Cells, the header's included, whose text holds a quote the publisher did not escape.
+    pub cells_with_inner_quotes: u64,
+    /// SHA-256 of the file rebuilt from its decoded cells. It must equal the original's.
+    pub rejoined_sha256: WireDigest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,6 +481,10 @@ pub struct QuarantineWorkerSummary {
     pub biff8_workbook: Option<Biff8WorkbookProvenance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_table: Option<JsonTableProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_table: Option<PdfTableProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unescaped_quoting: Option<UnescapedQuotingWitness>,
 }
 
 /// Only fixed refusal identities cross the worker boundary. Source-bearing error
@@ -305,7 +496,13 @@ pub struct QuarantineWorkerRefusal {
     pub exit_code: u8,
     pub guard: String,
     pub reason: String,
+    /// Only for `PDF_TOTALS_MISMATCH`: which printed totals the table contradicts, and by how much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margins: Option<PdfMarginReport>,
 }
+
+/// The reason of a refusal whose table contradicts a total that its page prints.
+pub const PDF_TOTALS_MISMATCH: &str = "pdf_totals_mismatch";
 
 impl QuarantineWorkerRefusal {
     pub fn canonical_code(&self) -> Option<&'static str> {
@@ -400,6 +597,15 @@ pub fn decode_worker_reply(
             {
                 return Err(invalid("quarantine worker ZIP provenance is invalid"));
             }
+            if let Some(quoting) = &summary.unescaped_quoting {
+                let original = summary
+                    .zip_member
+                    .as_ref()
+                    .map_or(&expected.content_sha256, |zip| &zip.member_sha256);
+                if &quoting.rejoined_sha256 != original {
+                    return Err(invalid("decoded cells do not rebuild the original file"));
+                }
+            }
             if summary.parsed_ole2_biff8 != summary.biff8_workbook.is_some() {
                 return Err(invalid(
                     "native BIFF8 parsing requires bound workbook provenance",
@@ -411,6 +617,16 @@ pub fn decode_worker_reply(
                 &summary.biff8_workbook,
             ) {
                 (Some(selection), Some(workbook), None) => {
+                    let rows_match = match (&selection.repeated_tables, &workbook.repeated_tables) {
+                        (Some(repeated), Some(found)) => {
+                            found.is_consistent(selection, repeated, report.rows_in)
+                        }
+                        (None, None) => {
+                            report.rows_in
+                                == u64::from(selection.last_data_row - selection.first_data_row + 1)
+                        }
+                        _ => false,
+                    };
                     if workbook.archive_sha256 != expected.content_sha256
                         || is_zero_digest(&workbook.worksheet_sha256)
                         || workbook
@@ -422,8 +638,7 @@ pub fn decode_worker_reply(
                         || !(1..=1024).contains(&workbook.archive_entries)
                         || summary.zip_member.is_some()
                         || summary.parsed_ole2_biff8
-                        || report.rows_in
-                            != u64::from(selection.last_data_row - selection.first_data_row + 1)
+                        || !rows_match
                     {
                         return Err(invalid(
                             "quarantine worker workbook provenance or selected row count is invalid",
@@ -441,6 +656,7 @@ pub fn decode_worker_reply(
                         || !(1..=1_000_000).contains(&workbook.records_scanned)
                         || workbook.records_scanned > workbook.workbook_stream_bytes / 4
                         || selection.last_data_row > 65_536
+                        || selection.repeated_tables.is_some()
                         || selection
                             .columns
                             .iter()
@@ -486,6 +702,27 @@ pub fn decode_worker_reply(
                     ));
                 }
             }
+            match (&expected.pdf_table, &summary.pdf_table) {
+                (Some(selection), Some(table)) => {
+                    if !table.is_consistent(selection, &expected.content_sha256, report.rows_in)
+                        || summary.zip_member.is_some()
+                        || summary.workbook.is_some()
+                        || summary.biff8_workbook.is_some()
+                        || summary.json_table.is_some()
+                        || summary.parsed_ole2_biff8
+                    {
+                        return Err(invalid(
+                            "quarantine worker PDF table provenance, counts or totals are invalid",
+                        ));
+                    }
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(invalid(
+                        "quarantine worker PDF table selection was not honored",
+                    ));
+                }
+            }
         }
         QuarantineWorkerResult::Refused { refusal } => {
             if refusal.canonical_code().is_none()
@@ -497,6 +734,17 @@ pub fn decode_worker_reply(
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             {
                 return Err(invalid("quarantine worker refusal identity is invalid"));
+            }
+            let honest = match (&expected.pdf_table, &refusal.margins) {
+                (Some(selection), Some(margins)) => {
+                    refusal.reason == PDF_TOTALS_MISMATCH
+                        && margins.mismatches()
+                        && margins.is_consistent(selection, None)
+                }
+                (_, margins) => margins.is_none() && refusal.reason != PDF_TOTALS_MISMATCH,
+            };
+            if !honest {
+                return Err(invalid("quarantine worker totals report is invalid"));
             }
         }
     }

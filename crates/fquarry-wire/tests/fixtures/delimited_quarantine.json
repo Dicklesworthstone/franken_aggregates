@@ -41,10 +41,10 @@
       }
     },
     {
-      "id": "msha_pipe_multiline",
+      "id": "msha_pipe_inner_quotes",
       "source_id": "msha.mines",
       "dialect_id": "msha_pipe_zip_v1",
-      "text": "MINE_ID|HOURS|CURRENT_MINE_NAME\r\n4100001|12|\"North\r\nPlant\"\r\n",
+      "text": "MINE_ID|HOURS|CURRENT_MINE_NAME\r\n4100001|12|\"North \"A\" Plant\"\r\n",
       "accepted_tons_sum": "0",
       "report": {
         "source_id": "msha.mines",

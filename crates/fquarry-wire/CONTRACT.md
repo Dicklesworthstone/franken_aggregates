@@ -41,7 +41,7 @@ closures (`main`, `ingest`, `mcp`, `oracle`; ADR-SUB-02, plan §12.4, §36.4).
 
 The quarantine worker protocol binds SHA-256 of the complete input and of the exact
 embedded registry bytes, source/dialect identifiers and requested PII checking. Replies
-are limited to 16 KiB and use the existing strict JSON codec (including duplicate-key
+are limited to 64 KiB and use the existing strict JSON codec (including duplicate-key
 and unknown-field refusal). Accepted summaries require matching identities and process
 exit, exact row conservation without overflow or dropped rows, zero residual PII,
 verified report digest and a canonical `i128` decimal total. ZIP witnesses bind the
@@ -63,6 +63,15 @@ cannot coexist with ZIP-member evidence, and `parsed_ole2_biff8` is true exactly
 BIFF8 evidence is present. Legacy synthetic BIFF8TBL fixtures do not claim native parsing.
 These scope and shape checks do not parse worksheets or certify whole-source completeness.
 
+DESIGN (BD-019.05, repeated tables): `workbook.repeated_tables` selects several tables of one layout below
+each other, for XLSX only. Its columns are named by output header, `first_data_row` must follow `header_row`
+directly, and the grand-total row must lie below the range. The accepted reply must then carry a
+`repeated_tables` report, and without the request it must not. The report is refused unless its tables are in
+order and inside the range, the first header is at `header_row`, every difference equals the row sum less the
+printed value, the data rows add up to `rows_in`, the rows of all kinds add up to the range, and every
+subtotal and grand total that was asked for is there. At most 300 tables fit; the reply limit is 64 KiB. The
+report holds row numbers, counts and exact integers, and no source text.
+
 DESIGN (BD-019.03 / ADR-DATA-05, native JSON): the optional `json_table` request declares an RFC 6901
 `pointer`, a `record_array` or `arcgis_feature_set` shape, and an ordered, exhaustive mapping
 from native `field` names to `output_header` identities. Strict decoding rejects unknown or
@@ -77,6 +86,15 @@ at 250,000, selected cells at 2,000,000, and `null_cells` cannot exceed their pr
 evidence cannot coexist with ZIP, XLSX or BIFF8 extraction evidence. Requests and summaries
 that omit JSON metadata retain their existing encoding. Native decoding and row values remain
 inside ingest; these checks establish neither whole-service coverage nor source admission.
+
+DESIGN (BD-019.06, PDF tables): `corpus::pdf_table` holds the request and the report for one described table on
+the pages of a PDF. A selection has at most 8 KiB, 64 pages and 64 columns. Its columns must run from left to right
+without overlap, its output headers must be unique, and its totals must name whole-number columns. It excludes
+the workbook and JSON selections. An accepted reply is refused unless it names the original document's digest, has
+a row count for every page that adds up to `rows_in`, counts every cell of every extracted column, has exactly
+the total lines that were asked for, and contradicts none of them. A report with a withheld cell may not give a
+difference in any line. A refusal carries a margin report only for the reason `pdf_totals_mismatch`, and then it
+must. At most 300 total lines fit. No cell of the table crosses this boundary, only printed totals.
 
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
@@ -160,6 +178,17 @@ records, preserves trailing empty fields, and does not create an extra record fr
 last terminator. Each result borrows its complete raw record and carries a logical
 ordinal, physical start line and byte range. Invalid quote placement or an unterminated
 quoted field terminates the iterator with a content-free error.
+
+That is `QuoteRule::Rfc4180`, the default. `QuoteRule::PublisherUnescaped` (BD-019.04) is for a
+publisher that wraps text in quotes and leaves the quotes inside as they are:
+
+- DERIVATION. A record of W cells has W - 1 separators. If it has exactly that many, there is one
+  way to split it, so no cell holds a separator and every inner quote is text. W is the width of the
+  first record. Any other count has more than one reading, and refuses.
+- A record ends at the first CR or LF, which must be the dialect's `line_ending`.
+- A cell has no quote, or one outer pair that is removed. The text inside is kept byte for byte, and
+  `""` inside it stays two characters.
+- `DelimitedRecord::rejoined` rebuilds the record from its decoded cells.
 
 The caller supplies byte, field and record limits. Defaults permit 256 MiB decoded
 input/record bytes, 1,048,576 fields per record and 16,777,216 records; all exceed the

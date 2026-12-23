@@ -6,6 +6,21 @@
 use std::fmt;
 use std::iter::FusedIterator;
 
+use serde::{Deserialize, Serialize};
+
+/// How a publisher treats a quote inside a quoted cell (`quote_rule` in `FMT-DIALECT-1`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteRule {
+    /// Inner quotes are doubled, and a quoted cell may hold separators and newlines.
+    #[default]
+    Rfc4180,
+    /// Text is wrapped in quotes and inner quotes are not escaped. Every record must have as many
+    /// cells as the first. With W - 1 separators there is one way to split a record into W cells,
+    /// so no cell holds a separator and inner quotes are text. Any other count refuses.
+    PublisherUnescaped,
+}
+
 /// Explicit bounds on decoded input and the records produced from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DelimitedBudget {
@@ -43,9 +58,30 @@ pub struct DelimitedRecord<'a> {
     pub byte_end: usize,
 }
 
+impl DelimitedRecord<'_> {
+    /// The record rebuilt from its decoded cells. `raw` only says which cells have an outer pair of
+    /// quotes. The result equals `raw` exactly when `QuoteRule::PublisherUnescaped` lost nothing.
+    pub fn rejoined(&self, delimiter: char) -> String {
+        let mut out = String::with_capacity(self.raw.len());
+        for (index, field) in self.fields.iter().enumerate() {
+            if index > 0 {
+                out.push(delimiter);
+            }
+            // While the rebuilt part matches, this cell starts at `out.len()` in `raw`.
+            let rest = self.raw.get(out.len()..).unwrap_or_default();
+            let quote = if rest.starts_with('"') { "\"" } else { "" };
+            out.push_str(quote);
+            out.push_str(field);
+            out.push_str(quote);
+        }
+        out
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DelimitedErrorKind {
     InvalidDelimiter,
+    InvalidLineEnding,
     InputBudgetExceeded,
     RecordBudgetExceeded,
     FieldBudgetExceeded,
@@ -53,12 +89,15 @@ pub enum DelimitedErrorKind {
     QuoteInUnquotedField,
     CharactersAfterClosingQuote,
     UnterminatedQuotedField,
+    UnexpectedDelimiterCount,
+    UnexpectedLineEnding,
 }
 
 impl DelimitedErrorKind {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::InvalidDelimiter => "invalid_delimited_separator",
+            Self::InvalidLineEnding => "invalid_delimited_line_ending",
             Self::InputBudgetExceeded => "delimited_input_budget_exceeded",
             Self::RecordBudgetExceeded => "delimited_record_budget_exceeded",
             Self::FieldBudgetExceeded => "delimited_field_budget_exceeded",
@@ -66,6 +105,8 @@ impl DelimitedErrorKind {
             Self::QuoteInUnquotedField => "quote_in_unquoted_field",
             Self::CharactersAfterClosingQuote => "characters_after_closing_quote",
             Self::UnterminatedQuotedField => "unterminated_quoted_field",
+            Self::UnexpectedDelimiterCount => "unexpected_delimiter_count",
+            Self::UnexpectedLineEnding => "unexpected_line_ending",
         }
     }
 }
@@ -106,13 +147,22 @@ enum FieldState {
 
 /// Streaming, single-pass record decoder. A failure permanently ends the iterator.
 ///
-/// Quotes may open only at a field boundary. Inside quoted fields, doubled quotes decode to
-/// one quote and newlines retain their original bytes. After a closing quote, only a delimiter,
-/// record terminator, or EOF is valid. LF, CRLF, and CR terminate unquoted records. Blank
-/// physical records are emitted as one empty field; a final terminator does not invent a row.
+/// `QuoteRule::Rfc4180`: quotes may open only at a field boundary. Inside quoted fields, doubled
+/// quotes decode to one quote and newlines retain their original bytes. After a closing quote, only
+/// a delimiter, record terminator, or EOF is valid. LF, CRLF, and CR terminate unquoted records.
+/// Blank physical records are emitted as one empty field.
+///
+/// `QuoteRule::PublisherUnescaped`: a record ends at the first CR or LF, which must be the
+/// dialect's line ending. A cell has no quote, or an outer pair around text kept byte for byte.
+///
+/// Under both rules a final terminator does not invent a row.
 pub struct DelimitedRecords<'a> {
     text: &'a str,
     delimiter: char,
+    /// The only line ending allowed; set under `QuoteRule::PublisherUnescaped`.
+    unescaped_ending: Option<&'static str>,
+    /// Cells in the first record, for `QuoteRule::PublisherUnescaped`.
+    width: Option<usize>,
     budget: DelimitedBudget,
     position: usize,
     line: u64,
@@ -121,9 +171,22 @@ pub struct DelimitedRecords<'a> {
 }
 
 impl<'a> DelimitedRecords<'a> {
+    /// Records under `QuoteRule::Rfc4180`.
     pub fn new(
         text: &'a str,
         delimiter: &str,
+        budget: DelimitedBudget,
+    ) -> Result<Self, DelimitedError> {
+        Self::with_rule(text, delimiter, QuoteRule::Rfc4180, "", budget)
+    }
+
+    /// Records under a dialect's `quote_rule`. `line_ending` is the registry's `crlf` or `lf`;
+    /// `QuoteRule::Rfc4180` accepts every ending and ignores it.
+    pub fn with_rule(
+        text: &'a str,
+        delimiter: &str,
+        rule: QuoteRule,
+        line_ending: &str,
         budget: DelimitedBudget,
     ) -> Result<Self, DelimitedError> {
         let initial_error = |kind| DelimitedError {
@@ -138,12 +201,20 @@ impl<'a> DelimitedRecords<'a> {
             (Some(c), None) if !matches!(c, '"' | '\r' | '\n' | '\0') => c,
             _ => return Err(initial_error(DelimitedErrorKind::InvalidDelimiter)),
         };
+        let unescaped_ending = match (rule, line_ending) {
+            (QuoteRule::Rfc4180, _) => None,
+            (QuoteRule::PublisherUnescaped, "crlf") => Some("\r\n"),
+            (QuoteRule::PublisherUnescaped, "lf") => Some("\n"),
+            _ => return Err(initial_error(DelimitedErrorKind::InvalidLineEnding)),
+        };
         if text.len() > budget.max_input_bytes {
             return Err(initial_error(DelimitedErrorKind::InputBudgetExceeded));
         }
         Ok(Self {
             text,
             delimiter,
+            unescaped_ending,
+            width: None,
             budget,
             position: if text.starts_with('\u{feff}') { 3 } else { 0 },
             line: 1,
@@ -180,6 +251,9 @@ impl<'a> DelimitedRecords<'a> {
         let start_line = self.line;
         if self.records_seen >= self.budget.max_records {
             return Err(self.error(DelimitedErrorKind::RecordCountBudgetExceeded, start_line));
+        }
+        if let Some(ending) = self.unescaped_ending {
+            return self.read_unescaped_record(ending);
         }
         let mut fields = Vec::new();
         let mut field = String::new();
@@ -266,6 +340,64 @@ impl<'a> DelimitedRecords<'a> {
             fields,
             record_number: self.records_seen,
             start_line,
+            byte_start: start,
+            byte_end: end,
+        })
+    }
+
+    /// One record under `QuoteRule::PublisherUnescaped`: one line, split at every separator.
+    fn read_unescaped_record(
+        &mut self,
+        ending: &str,
+    ) -> Result<DelimitedRecord<'a>, DelimitedError> {
+        let text = self.text;
+        let (start, line) = (self.position, self.line);
+        let rest = &text[start..];
+        let raw = &rest[..rest.find(['\r', '\n']).unwrap_or(rest.len())];
+        let end = start + raw.len();
+        if raw.len() > self.budget.max_record_bytes {
+            return Err(self.error(DelimitedErrorKind::RecordBudgetExceeded, line));
+        }
+        let terminated = end < text.len();
+        if terminated && !text[end..].starts_with(ending) {
+            self.position = end;
+            return Err(self.error(DelimitedErrorKind::UnexpectedLineEnding, line));
+        }
+        let width = raw.matches(self.delimiter).count() + 1;
+        if width > self.budget.max_fields {
+            return Err(self.error(DelimitedErrorKind::FieldBudgetExceeded, line));
+        }
+        if *self.width.get_or_insert(width) != width {
+            return Err(self.error(DelimitedErrorKind::UnexpectedDelimiterCount, line));
+        }
+
+        let mut fields = Vec::with_capacity(width);
+        for cell in raw.split(self.delimiter) {
+            // An error found in this cell points at its first byte.
+            let field = match cell.strip_prefix('"') {
+                Some(opened) => opened
+                    .strip_suffix('"')
+                    .ok_or_else(|| self.error(DelimitedErrorKind::UnterminatedQuotedField, line))?,
+                None if cell.contains('"') => {
+                    return Err(self.error(DelimitedErrorKind::QuoteInUnquotedField, line));
+                }
+                None => cell,
+            };
+            fields.push(field.to_owned());
+            self.position += cell.len() + self.delimiter.len_utf8();
+        }
+
+        self.position = end;
+        if terminated {
+            self.position += ending.len();
+            self.line += 1;
+        }
+        self.records_seen += 1;
+        Ok(DelimitedRecord {
+            raw,
+            fields,
+            record_number: self.records_seen,
+            start_line: line,
             byte_start: start,
             byte_end: end,
         })
