@@ -30,6 +30,8 @@ export function rng(seed: number) {
 export interface Loop {
   /** Draws one frame soon, even when motion is reduced. */
   poke(): void;
+  /** On screen, or about to be. */
+  readonly shown: boolean;
 }
 /** Calls draw on every frame while `root` is on screen and the page is visible. */
 export function loop(root: Element, draw: (dt: number, now: number) => void, running = !reduced): Loop {
@@ -66,6 +68,9 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
     poke() {
       once = true;
       wake();
+    },
+    get shown() {
+      return shown;
     },
   };
 }
@@ -201,18 +206,104 @@ export function took(root: ParentNode) {
     if (el && ms !== undefined) el.textContent = ms < 1 ? "Solved in under 1 ms on your device" : `Solved in ${fmt(ms, ms < 10 ? 1 : 0)} ms on your device`;
   };
 }
+export const saving = () => !!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+
+/* ---------- Building scenes: one at a time, the one nearest the reader first ---------- */
+/** The page's words come first: scenes start once the browser has shown its first picture. */
+const painted = new Promise<void>((go) => {
+  if (typeof document === "undefined") return go();
+  setTimeout(go, 1500);
+  if (performance.getEntriesByName("first-contentful-paint").length) return go();
+  if (PerformanceObserver.supportedEntryTypes?.includes("paint")) new PerformanceObserver(() => go()).observe({ type: "paint", buffered: true });
+  else requestAnimationFrame(() => setTimeout(go));
+});
+const queue: { box: Element; go: () => void }[] = [];
+/** Work a scene has left once it is built, such as sending it to the graphics card, and where it stands. */
+const finishing = new Map<Promise<unknown>, Element>();
+const building = new Set<Element>();
+/** How far off screen something is, in pixels. */
+export const away = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  return Math.max(0, r.top - innerHeight, -r.bottom);
+};
+const near = (el: Element) => away(el) < Math.max(900, innerHeight);
+/** The place a canvas belongs to while its scene is being built. Only part of it may be on screen. */
+const place = (el: Element) => [...building].find((b) => b.contains(el)) ?? el;
+/** True while the reader is looking at the place where a scene will be. It is then built as fast as it can be. */
+export const watched = (el: Element) => away(place(el)) === 0;
+const rank = (el: Element) => (watched(el) ? 2 : near(el) ? 1 : 0);
+/** True for a scene that stands further from the reader than one that is being built beside it. */
+export const yields = (el: Element) => [...building].some((b) => rank(b) > rank(place(el)));
+function next() {
+  queue.sort((a, b) => away(a.box) - away(b.box));
+  const first = queue[0];
+  // After a jump down the page, the scene the reader is looking at doesn't wait for one that is further off.
+  if (!first || [...building].some((b) => rank(b) >= rank(first.box))) return;
+  queue.shift();
+  building.add(first.box);
+  first.go();
+}
+if (typeof document !== "undefined") addEventListener("scroll", () => queue.length && next(), { passive: true });
+export function finish<T>(box: Element, work: Promise<T>): Promise<T> {
+  finishing.set(work, box);
+  const done = () => void finishing.delete(work);
+  work.then(done, done);
+  return work;
+}
 /** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
 export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promise<T | undefined> {
-  const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
-  try {
-    if (!saving) return await load();
-  } catch (error) {
-    console.warn("This figure is shown without its 3D view", error);
+  if (!saving()) {
+    await painted;
+    await new Promise<void>((go) => {
+      queue.push({ box, go });
+      queueMicrotask(next);
+    });
+    const leave = () => {
+      if (building.delete(box)) next();
+    };
+    // A slow download doesn't hold up the others.
+    setTimeout(leave, 8000);
+    try {
+      return await load();
+    } catch (error) {
+      console.warn("This figure is shown without its 3D view", error);
+    } finally {
+      const mine = [...finishing].filter(([, at]) => box.contains(at) || at.contains(box));
+      void Promise.allSettled(mine.map(([work]) => work)).then(leave);
+    }
   }
   box.classList.add("flat");
 }
-/** Lets the page answer a tap or a scroll in the middle of a long piece of work. */
-export const breathe = () => new Promise<void>((go) => setTimeout(go));
+/** The next frame the page draws. */
+export const frame = () => new Promise<void>((go) => requestAnimationFrame(() => go()));
+/** Does something that can wait when the page has a moment to spare. */
+export const idly = (work: () => void) => void (typeof requestIdleCallback === "function" ? requestIdleCallback(work, { timeout: 2000 }) : setTimeout(work, 300));
+/** When the present slice of building work ends. */
+let until = 0;
+/** Comes back after the page has had its turn, without the wait of a few milliseconds that timers have. */
+const turn = new MessageChannel();
+/**
+ * Lets the page draw, scroll and answer a tap in the middle of a long piece of work. It costs nothing
+ * until a slice of a few milliseconds is used up, so it can stand inside a loop.
+ */
+export const breathe = () => {
+  if (performance.now() < until) return Promise.resolve();
+  return new Promise<void>((go) => {
+    const on = (left: number) => {
+      until = performance.now() + left;
+      go();
+    };
+    if ([...building].some(watched)) {
+      turn.port1.addEventListener("message", () => on(9), { once: true });
+      turn.port1.start();
+      return turn.port2.postMessage(0);
+    }
+    // A scene the reader is about to see goes ahead; one that is further off uses moments when the page is idle.
+    const wanted = [...building].some(near) || queue.some((q) => near(q.box));
+    if (wanted || typeof requestIdleCallback !== "function") setTimeout(on, 0, 6);
+    else requestIdleCallback((idle) => on(Math.min(10, Math.max(4, idle.timeRemaining() - 1))), { timeout: 150 });
+  });
+};
 /** Shown when the engine cannot answer, in place of a stale number. */
 export function failed(root: HTMLElement, why = "") {
   root.dataset.failed = "";
