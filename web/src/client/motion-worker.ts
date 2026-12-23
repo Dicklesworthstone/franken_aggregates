@@ -396,10 +396,50 @@ const SCENES: Record<string, Make> = {
 };
 export { COARSE, FINE, HAND, init, Survey, Truck, Works, f64, place, slab, SCENES };
 
+/** What the page asks of a scene: to start it, to move it on by some seconds, or to end it. */
+interface Ask {
+  key: number;
+  url?: string;
+  scene?: string;
+  spec?: never;
+  seconds?: number;
+  input?: Record<string, number>;
+  close?: boolean;
+}
+/**
+ * Lets scenes take turns, since a blast asks for hundreds of steps at once. One that is starting goes first,
+ * because the reader is looking at its empty place. Each scene still gets its own requests in order, and
+ * shares nothing with the others, so whose turn it is changes no result.
+ */
+export function turns(serve: (ask: Ask) => Promise<void>) {
+  const waiting = new Map<number, Ask[]>();
+  const { port1, port2 } = new MessageChannel();
+  let busy = false;
+  return async (ask: Ask) => {
+    // Nobody hears the steps of a scene that has ended.
+    if (ask.close) waiting.delete(ask.key);
+    waiting.set(ask.key, [...(waiting.get(ask.key) ?? []), ask]);
+    if (busy) return;
+    busy = true;
+    while (waiting.size) {
+      const [key, asks] = [...waiting].find(([, [first]]) => first!.scene) ?? waiting.entries().next().value!;
+      waiting.delete(key);
+      if (asks.length > 1) waiting.set(key, asks.slice(1));
+      await serve(asks[0]!);
+      // New requests come in between two steps.
+      await new Promise<unknown>((go) => {
+        port1.onmessage = go;
+        port2.postMessage(0);
+      });
+    }
+    busy = false;
+  };
+}
+
 if (typeof document === "undefined" && typeof (globalThis as { Bun?: unknown }).Bun === "undefined") {
   const open = new Map<number, Scene>();
   let ready: Promise<unknown> | undefined;
-  self.onmessage = async ({ data }: MessageEvent<{ key: number; url?: string; scene?: string; spec?: never; seconds?: number; input?: Record<string, number>; close?: boolean }>) => {
+  const take = turns(async (data) => {
     const { key } = data;
     try {
       if (data.scene) {
@@ -421,5 +461,6 @@ if (typeof document === "undefined" && typeof (globalThis as { Bun?: unknown }).
     } catch (error) {
       postMessage({ key, error: String(error) });
     }
-  };
+  });
+  self.onmessage = ({ data }: MessageEvent<Ask>) => void take(data);
 }

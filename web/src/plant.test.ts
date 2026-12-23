@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { turns } from "./client/motion-worker";
 import { crown, spread } from "./figures/_bed";
 import { Fine, passes, SPLIT } from "./figures/_fine";
 import { CHUTES, COURSES, DECK, DECKS, FEED, HOP, HOPPER, leant, LIP, MAIN, PAD, PAN, PARKED, PRODUCTS, raised, SCREEN, SPOUT, TAIL, TRUCK, type Slide, upFloor } from "./figures/_plan";
@@ -190,6 +191,25 @@ test("the quick way to smooth a part's bends gives the numbers three gives", () 
   for (const form of forms) {
     for (const bend of [0.4, 0.7, 1.2]) expect(creased(form(), bend).getAttribute("normal").array).toEqual(toCreasedNormals(form(), bend).getAttribute("normal").array);
   }
+});
+
+test("a scene that asks far ahead doesn't hold up the others", async () => {
+  const done: string[] = [];
+  const names = ["", "blast", "plant", "truck"];
+  const take = turns(async (a) => {
+    done.push(`${names[a.key]} ${a.scene ? "starts" : a.close ? "ends" : a.seconds}`);
+    // The plant starts, and the truck ends, while the blast has hundreds of steps to go.
+    if (done.length === 2) for (const ask of [{ key: 2, seconds: 1 }, { key: 2, seconds: 2 }]) void take(ask);
+    if (done.length === 5) void take({ key: 1, close: true });
+  });
+  void take({ key: 1, scene: "blast" });
+  for (let i = 1; i <= 330; i++) void take({ key: 1, seconds: i });
+  const all = take({ key: 3, seconds: 1 });
+  void take({ key: 3, close: true });
+  void take({ key: 2, scene: "plant" });
+  await all;
+  for (let i = 0; i < 50; i++) await new Promise((go) => setTimeout(go));
+  expect(done).toEqual(["blast starts", "plant starts", "blast 1", "truck ends", "plant 1", "plant 2", "blast ends"]);
 });
 
 test("a stone too small to follow is weighed whole, on the fines belt", () => {
