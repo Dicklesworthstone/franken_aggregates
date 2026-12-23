@@ -20,7 +20,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "b0a358b44f8ae0d392ebe3cc2b63c0ff7e6e858dbd0246ede60bbbe9bca70ca6",
+        "expected_roster": "fa365fcff5a13b43a7413d9889a282359fc9b263c80b7edfefd64582dfc89276",
         "mutated_controls": "af6b6fbb8279d8caef9403ea8555d764fd88ba16a33bcd429e93afaabb3ad5c0"
       }
     },
@@ -30,112 +30,112 @@
       "steps": [
         {
           "step": "P1",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "N1",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "N2",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "N3",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "N4",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M01",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M02",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M03",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M04",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M05",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M06",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M07",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M08",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M09",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M10",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
         },
         {
           "step": "M11",
-          "world": "Replay",
+          "world": "Sim",
           "required_detail_fields": [
             "cut"
           ]
@@ -146,97 +146,97 @@
       {
         "step": "P1",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "N1",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 3
       },
       {
         "step": "N2",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       },
       {
         "step": "N3",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       },
       {
         "step": "N4",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 4
       },
       {
         "step": "M01",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       },
       {
         "step": "M02",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "M03",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "M04",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "M05",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "M06",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 0
       },
       {
         "step": "M07",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 4
       },
       {
         "step": "M08",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       },
       {
         "step": "M09",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 4
       },
       {
         "step": "M10",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 4
       },
       {
         "step": "M11",
         "expected_cut": "cut.m0.gate_geo_04.v1",
-        "expected_world": "Replay",
+        "expected_world": "Sim",
         "expected_exit_code": 8
       }
     ],

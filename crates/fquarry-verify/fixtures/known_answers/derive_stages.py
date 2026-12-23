@@ -3678,8 +3678,10 @@ def geo_04(load, digest):
         "node_id": name, "role": role, "label": label, "easting_mftus": str(east), "northing_mftus": str(north),
         "navd88_elev_mftus": str(height), "sigma_xy_mm": str(xy), "sigma_z_mm": str(z),
     } for name, role, label, east, north, height, xy, z in GEO_SURVEY]))
+    made_up = partial(Step, world="Sim")
     for name, code in cases.items():
         manifest, body = load(f"{name}.manifest".lower()), load(f"{name}.body.jcs".lower())
+        assert body["producer"]["synthetic"], name
         exchanges[name] = manifest, body, mapping, GEO_ASKED["at"]
         measured = [geo_measured(lane) for lane in body["lanes"]]
         answer = geo_answer(name, cut, exchanges[name], exits)
@@ -3698,7 +3700,7 @@ def geo_04(load, digest):
              [code, exits[code] if code else 0]),
             (f"{name}, qualified lanes", answer["qualified_lanes"], [] if code else ["lane-yard-to-gate"]),
         ]
-        steps.append(Step(name, answer, answer["exit_code"], answer["refusal_code"]))
+        steps.append(made_up(name, answer, answer["exit_code"], answer["refusal_code"]))
     controls = geo_changes(exchanges["P1"][1])
     for name, (base, change, apply) in controls.items():
         manifest, body, changed_mapping = (json.loads(jcs(part)) for part in exchanges[base][:3])
@@ -3708,7 +3710,7 @@ def geo_04(load, digest):
             manifest |= {"bytes": str(len(jcs(body))), "body": blake3(jcs(body))}
         at = int(body["valid"]["end_ns"]) if name == "M10" else GEO_ASKED["at"]
         answer = geo_answer(name, cut, (manifest, body, changed_mapping, at), exits, {"base": base, "change": change})
-        steps.append(Step(name, answer, answer["exit_code"], answer["refusal_code"]))
+        steps.append(made_up(name, answer, answer["exit_code"], answer["refusal_code"]))
     files = ["support_mapping", *(f"{name}.{part}".lower() for name in cases for part in ("manifest", "body.jcs"))]
     return {
         "gate": "GATE-GEO-04",

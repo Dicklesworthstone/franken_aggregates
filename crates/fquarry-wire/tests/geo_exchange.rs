@@ -412,22 +412,50 @@ fn fmt_geo_1_round_trip_crs_binding_cut_validity_conflicts_and_not_applicable_ch
     );
 }
 
-fn arb_cert_state() -> impl Strategy<Value = CertificateState> {
-    let w = window(START_NS, END_NS);
-    let stale = window(START_NS, CUT_NS - 1);
-    prop_oneof![
-        Just(CertificateState::VerifiedTrue {
+const ASKED: GeoQueryContext<'static> = GeoQueryContext {
+    expected_purpose: PURPOSE,
+    expected_from: "yard-1",
+    expected_to: "gate-1",
+    cut_ns: PosixNanos(CUT_NS),
+    budget: DecodeBudget::standard(),
+};
+
+/// The one state that proves a predicate: verified if the predicate applies, else ruled inapplicable.
+fn proof(applies: bool) -> CertificateState {
+    let valid = window(START_NS, END_NS);
+    if applies {
+        CertificateState::VerifiedTrue {
             witness: "wit:ok".into(),
-            valid: w,
-        }),
-        Just(CertificateState::VerifiedTrue {
-            witness: "wit:stale".into(),
-            valid: stale,
+            valid,
+        }
+    } else {
+        CertificateState::NotApplicable {
+            witness: "wit:na".into(),
+            rule: "RULE-NA".into(),
+            valid,
+        }
+    }
+}
+
+fn arb_cert_state() -> impl Strategy<Value = CertificateState> {
+    let verified = |witness: &str, valid| CertificateState::VerifiedTrue {
+        witness: witness.into(),
+        valid,
+    };
+    prop_oneof![
+        Just(proof(true)),
+        Just(proof(false)),
+        Just(verified("wit:stale", window(START_NS, CUT_NS))),
+        Just(verified("wit:early", window(CUT_NS + 1, END_NS))),
+        Just(CertificateState::NotApplicable {
+            witness: "wit:na".into(),
+            rule: "RULE-NA".into(),
+            valid: window(START_NS, CUT_NS),
         }),
         Just(CertificateState::VerifiedFalse {
             witness: "wit:no".into(),
             rule: "RULE-NO".into(),
-            valid: w,
+            valid: window(START_NS, END_NS),
             reason: "posted".into(),
         }),
         Just(CertificateState::UnknownUnchecked {
@@ -437,126 +465,187 @@ fn arb_cert_state() -> impl Strategy<Value = CertificateState> {
             expired_at: PosixNanos(CUT_NS - 1),
             prior_witness: "wit:old".into(),
         }),
-        Just(CertificateState::NotApplicable {
-            witness: "wit:na".into(),
-            rule: "RULE-NA".into(),
-            valid: w,
-        }),
     ]
 }
 
+/// The operands of a scope that the reader leaves to the predicate. The other four belong to the lane.
+const PREDICATE_OPERANDS: usize = 3;
+
+/// Makes one operand of a scope name something else.
+fn name_another(scope: &mut LaneCertificateScopeRef, operand: usize, suffix: &str) {
+    let operand = match operand {
+        0 => &mut scope.vehicle_class,
+        1 => &mut scope.product_use,
+        2 => &mut scope.service_predicate,
+        3 => &mut scope.route_id,
+        4 => &mut scope.direction_from,
+        5 => &mut scope.direction_to,
+        _ => &mut scope.predicate_kind,
+    };
+    operand.push_str(suffix);
+}
+
+/// A lane's certificate for one requested predicate: its state, and the operand that names something else, if any.
+type Certificate = Option<(CertificateState, Option<usize>)>;
+
+/// Mostly a proof, so that whole lanes qualify too.
+fn arb_certificate(applies: bool) -> impl Strategy<Value = Certificate> {
+    let other = prop::option::of(0..PREDICATE_OPERANDS);
+    prop_oneof![
+        6 => Just(Some((proof(applies), None))),
+        1 => prop::option::weighted(0.8, (arb_cert_state(), other)),
+    ]
+}
+
+/// Whether the lane starts at the yard that is asked for, the state of its road, and what it shows for each predicate
+/// of `reqs_for`.
+type LaneShows = (bool, CertificateState, [Certificate; 4]);
+
+fn arb_lane() -> impl Strategy<Value = LaneShows> {
+    let road = prop_oneof![6 => Just(proof(true)), 1 => arb_cert_state()];
+    let certificates = [true, true, true, false].map(arb_certificate);
+    (any::<bool>(), road, certificates)
+}
+
+fn lane_that_shows(number: usize, (from_yard, road, certificates): &LaneShows) -> DirectedLane {
+    let from = if *from_yard { "yard-1" } else { "pit-1" };
+    let id = format!("l{number}");
+    let mut lane = qualified_lane(&id, from, "gate-1", window(START_NS, END_NS));
+    lane.physical.state = road.clone();
+    let requested = reqs_for(&lane);
+    (lane.legal, lane.eligible, lane.operable) = Default::default();
+    for ((mut scope, _), certificate) in requested.into_iter().zip(certificates) {
+        let Some((state, other)) = certificate.clone() else {
+            continue;
+        };
+        if let Some(operand) = other {
+            name_another(&mut scope, operand, "_other");
+        }
+        let list = match scope.predicate_kind.as_str() {
+            "legal" => &mut lane.legal,
+            "eligible" => &mut lane.eligible,
+            _ => &mut lane.operable,
+        };
+        list.push(ScopedLaneCertificate { scope, state });
+    }
+    lane
+}
+
+fn artifact_that_shows(lanes: &[LaneShows]) -> CompiledGeoArtifact {
+    let lanes = lanes.iter().enumerate();
+    let mut artifact = base_artifact(lanes.map(|(n, shows)| lane_that_shows(n, shows)).collect());
+    artifact.nodes.push(GeoNode {
+        id: "pit-1".into(),
+        role: "Origin".into(),
+        label: "Pit 1".into(),
+    });
+    artifact
+}
+
+fn turn_around(lane: &mut DirectedLane) {
+    std::mem::swap(&mut lane.from, &mut lane.to);
+}
+
 proptest! {
-    /// Property (a) (`INV-GEO-3`): firm supply is admitted IFF physical is valid `VerifiedTrue`,
-    /// every applicable predicate has a scope-matched valid `VerifiedTrue`, and every inapplicable
-    /// predicate has a scope-matched valid `NotApplicable`.
+    /// Property (a) (`INV-GEO-3`): a lane supplies firmly iff its road and every applicable predicate are verified for
+    /// exactly the operands asked for, and the inapplicable one is ruled out for them. `show`, `explain` and `verify`
+    /// agree on it for a whole lane set, which decodes to what was encoded in every certificate state.
     #[test]
     fn prop_inv_geo_3_firm_supply_iff_all_scoped_witnesses_valid(
-        phys_state in arb_cert_state(),
-        legal_app_state in arb_cert_state(),
-        legal_na_state in arb_cert_state(),
-        elig_state in arb_cert_state(),
-        oper_state in arb_cert_state(),
+        lanes in prop::collection::vec(arb_lane(), 1..5),
     ) {
-        let cut = PosixNanos(CUT_NS);
-        let lane = DirectedLane {
-            id: "l1".into(),
-            from: "yard-1".into(),
-            to: "gate-1".into(),
-            metrics: LaneQuantityRefs {
-                distance_m: ExactU128(300),
-                elevation_delta_mm: ExactI128(0),
-            },
-            physical: ScopedLaneCertificate {
-                scope: scope("physical", "l1", "yard-1", "gate-1", "class8_80k", "item247", "road_phys"),
-                state: phys_state.clone(),
-            },
-            legal: vec![
-                ScopedLaneCertificate {
-                    scope: scope("legal", "l1", "yard-1", "gate-1", "class8_80k", "item247", "bridge_80k"),
-                    state: legal_app_state.clone(),
-                },
-                ScopedLaneCertificate {
-                    scope: scope("legal", "l1", "yard-1", "gate-1", "class8_80k", "item247", "rail_xing"),
-                    state: legal_na_state.clone(),
-                },
-            ],
-            eligible: vec![ScopedLaneCertificate {
-                scope: scope("eligible", "l1", "yard-1", "gate-1", "class8_80k", "item247", "dot_src"),
-                state: elig_state.clone(),
-            }],
-            operable: vec![ScopedLaneCertificate {
-                scope: scope("operable", "l1", "yard-1", "gate-1", "class8_80k", "item247", "scale_hrs"),
-                state: oper_state.clone(),
-            }],
+        let artifact = artifact_that_shows(&lanes);
+        let (manifest, raw) = pack(&artifact, PURPOSE);
+        let decoded = CompiledGeoArtifact::decode_strict(&raw, ASKED.budget).expect("decodes");
+        prop_assert_eq!(&decoded.lanes, &artifact.lanes);
+
+        let proofs = [true, true, true, false].map(|applies| Some((proof(applies), None)));
+        let firm: Vec<bool> = lanes
+            .iter()
+            .map(|(_, road, certificates)| *road == proof(true) && *certificates == proofs)
+            .collect();
+        let named = |wanted: bool| -> Vec<String> {
+            let lanes = firm.iter().enumerate().filter(|(_, firm)| **firm == wanted);
+            lanes.map(|(number, _)| format!("l{number}")).collect()
         };
 
-        let is_valid_true = |st: &CertificateState| matches!(st, CertificateState::VerifiedTrue { valid, .. } if valid.contains(cut));
-        let is_valid_na = |st: &CertificateState| matches!(st, CertificateState::NotApplicable { valid, .. } if valid.contains(cut));
+        let shown = geo_show(&manifest, &raw, &ASKED, reqs_for).expect("show");
+        let admitted: Vec<bool> = shown.lane_states.iter().map(|l| l.firm_supply_admitted).collect();
+        prop_assert_eq!(&admitted, &firm);
+        let explained = geo_explain(&manifest, &raw, &ASKED, reqs_for).expect("explain");
+        let excluded: Vec<String> = explained.excluded_lanes.into_iter().map(|(id, _)| id).collect();
+        prop_assert_eq!((explained.qualified_lanes, excluded), (named(true), named(false)));
 
-        let expected = is_valid_true(&phys_state)
-            && is_valid_true(&legal_app_state)
-            && is_valid_na(&legal_na_state)
-            && is_valid_true(&elig_state)
-            && is_valid_true(&oper_state);
-
-        let res = evaluate_lane_firm_supply(&lane, &reqs_for(&lane), cut);
-        prop_assert_eq!(res.is_ok(), expected);
+        let connected = lanes.iter().zip(&firm).any(|((from_yard, ..), firm)| *from_yard && *firm);
+        match geo_verify(&manifest, &raw, &supmap(), &ASKED, reqs_for) {
+            Ok(report) => {
+                prop_assert!(connected);
+                prop_assert_eq!(report.qualified_lanes, named(true));
+            }
+            Err(refusal) => {
+                prop_assert!(!connected);
+                prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_206, 4));
+            }
+        }
     }
 
-    /// Property (b): reversing lane direction or changing declared purpose while keeping the
-    /// manifest digest valid ALWAYS yields `FQUARRY-REF-207` (exit 8).
+    /// Property (b): under a valid digest, a lane turned against its certificates, a connection that only leads the
+    /// other way, and another purpose all fail binding (`FQUARRY-REF-207`, exit 8), whatever the certificates say.
     #[test]
     fn prop_reversed_direction_or_wrong_purpose_with_valid_digest_gives_ref_207(
-        reverse_dir in any::<bool>(),
-        alt_purpose_idx in 0u8..3,
+        mut lanes in prop::collection::vec(arb_lane(), 1..5),
+        one in any::<prop::sample::Index>(),
+        purpose in "[a-z0-9_.]{1,40}",
     ) {
-        let wrong_purpose = match alt_purpose_idx {
-            0 => "wrong.purpose.survey.v1",
-            1 => "wrong.purpose.blast.v1",
-            _ => "wrong.purpose.export.v1",
-        };
-        let ctx = GeoQueryContext {
-            expected_purpose: PURPOSE,
-            expected_from: "yard-1",
-            expected_to: "gate-1",
-            cut_ns: PosixNanos(CUT_NS),
-            budget: DecodeBudget::standard(),
-        };
-        let (art, purp) = if reverse_dir {
-            (
-                base_artifact(vec![qualified_lane("l-rev", "gate-1", "yard-1", window(START_NS, END_NS))]),
-                PURPOSE,
-            )
-        } else {
-            (
-                base_artifact(vec![qualified_lane("l1", "yard-1", "gate-1", window(START_NS, END_NS))]),
-                wrong_purpose,
-            )
-        };
-        let (m, raw) = pack(&art, purp);
-        let err = geo_verify(&m, &raw, &supmap(), &ctx, reqs_for).expect_err("must fail REF-207");
-        prop_assert_eq!(err.refusal_code, FQUARRY_REF_207);
-        prop_assert_eq!(err.exit_code, 8);
+        prop_assume!(purpose != PURPOSE);
+        lanes[0].0 = true; // at least one lane from the yard
+        let artifact = artifact_that_shows(&lanes);
+
+        let mut one_turned = artifact.clone();
+        turn_around(one.get_mut(&mut one_turned.lanes));
+        let mut all_turned = artifact.clone();
+        for lane in &mut all_turned.lanes {
+            turn_around(lane);
+            let lists = [&mut lane.legal, &mut lane.eligible, &mut lane.operable];
+            let listed = lists.into_iter().flatten();
+            for certificate in listed.chain([&mut lane.physical]) {
+                let scope = &mut certificate.scope;
+                std::mem::swap(&mut scope.direction_from, &mut scope.direction_to);
+            }
+        }
+        for (changed, purpose) in
+            [(&one_turned, PURPOSE), (&all_turned, PURPOSE), (&artifact, purpose.as_str())]
+        {
+            let (manifest, raw) = pack(changed, purpose);
+            prop_assert_eq!(&manifest.body, &blake3_bytes(&raw));
+            let refusal = geo_verify(&manifest, &raw, &supmap(), &ASKED, reqs_for).expect_err("207");
+            prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_207, 8));
+        }
     }
 
-    /// Property (c): any certificate whose operands (`vehicle_class` or `product_use`) differ from
-    /// the requested predicate leaves the requested predicate unproved (`FQUARRY-REF-206`, exit 4).
+    /// Property (c): a proof for any other operand leaves the requested predicate unproved (`FQUARRY-REF-206`, exit 4).
+    /// If the operand is the lane's own, the exchange contradicts itself and the reader refuses it before that (207).
     #[test]
     fn prop_mismatched_certificate_operands_always_refuse_ref_206(
-        mismatch_vehicle in any::<bool>(),
-        alt_tag in "[a-z0-9_]{3,10}",
+        which in 0usize..4,
+        operand in 0usize..7,
+        suffix in "[a-z0-9_]{1,10}",
     ) {
-        prop_assume!(alt_tag != "class8_80k" && alt_tag != "item247");
         let mut lane = qualified_lane("l1", "yard-1", "gate-1", window(START_NS, END_NS));
-        if mismatch_vehicle {
-            lane.legal[0].scope.vehicle_class = alt_tag;
-        } else {
-            lane.eligible[0].scope.product_use = alt_tag;
-        }
-        let err = evaluate_lane_firm_supply(&lane, &reqs_for(&lane), PosixNanos(CUT_NS))
-            .expect_err("operand mismatch must refuse REF-206");
-        prop_assert_eq!(err.refusal_code, FQUARRY_REF_206);
-        prop_assert_eq!(err.exit_code, 4);
+        let certificate = match which {
+            0 => &mut lane.legal[0],
+            1 => &mut lane.legal[1],
+            2 => &mut lane.eligible[0],
+            _ => &mut lane.operable[0],
+        };
+        name_another(&mut certificate.scope, operand, &suffix);
+        let refusal = evaluate_lane_firm_supply(&lane, &reqs_for(&lane), ASKED.cut_ns).expect_err("206");
+        prop_assert_eq!((refusal.refusal_code, refusal.exit_code), (FQUARRY_REF_206, 4));
+
+        let (manifest, raw) = pack(&base_artifact(vec![lane]), PURPOSE);
+        let refusal = geo_verify(&manifest, &raw, &supmap(), &ASKED, reqs_for).expect_err("refused");
+        let code = if operand < PREDICATE_OPERANDS { FQUARRY_REF_206 } else { FQUARRY_REF_207 };
+        prop_assert_eq!(refusal.refusal_code, code);
     }
 }
 
