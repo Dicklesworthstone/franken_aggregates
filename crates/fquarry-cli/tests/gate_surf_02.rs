@@ -122,10 +122,22 @@ fn invoke_cli(args: &[&str]) -> (i32, Vec<u8>, Envelope<Value>) {
     (status_code, canonical, envelope)
 }
 
+/// The text of an input that the gate's battery registers, by its name in `cases.toml`.
+fn registered_input(name: &str) -> String {
+    let path =
+        repo_root().join("crates/fquarry-verify/fixtures/known_answers/gate-surf-02/cases.toml");
+    let cases: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    cases["inputs"][name].as_str().unwrap().to_owned()
+}
+
 fn invoke_with_json_file(route: &[&str], payload: &Value) -> (i32, Vec<u8>, Envelope<Value>) {
+    invoke_with_input(route, &serde_json::to_vec(payload).unwrap())
+}
+
+fn invoke_with_input(route: &[&str], input: &[u8]) -> (i32, Vec<u8>, Envelope<Value>) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("input.json");
-    fs::write(&path, serde_json::to_vec(payload).unwrap()).unwrap();
+    fs::write(&path, input).unwrap();
     let mut args = route.to_vec();
     args.extend(["--input", path.to_str().unwrap(), "--json"]);
     invoke_cli(&args)
@@ -856,25 +868,40 @@ fn gate_surf_02_exit9_recovery_resolves_original_occurrence_and_rejects_mutation
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
+    // A time and an amount of any i128, and an amount of 1 over any u128: the CLI prints them as BD-003's codec does, and
+    // JavaScript reads the same numbers from what it printed.
     #[test]
     fn prop_random_i128_and_u128_roundtrip_identically_across_rust_and_js_bigint(
-        signed in prop::collection::vec(any::<i128>(), 1..12),
-        unsigned in prop::collection::vec(any::<u128>(), 1..12),
+        at in any::<i128>(),
+        num in any::<i128>(),
+        den in 1..=u128::MAX,
     ) {
-        let mut batch = Vec::new();
-        let mut expected = Vec::new();
-        for v in signed {
-            let encoded = to_jcs_bytes(&ExactI128(v), DecodeBudget::standard()).unwrap();
-            let s: String = serde_json::from_slice(&encoded).unwrap();
-            expected.push(s.clone());
-            batch.push(json!({"kind": "i128", "value": s}));
-        }
-        for v in unsigned {
-            let encoded = to_jcs_bytes(&ExactU128(v), DecodeBudget::standard()).unwrap();
-            let s: String = serde_json::from_slice(&encoded).unwrap();
-            expected.push(s.clone());
-            batch.push(json!({"kind": "u128", "value": s}));
-        }
+        let answer = |num: i128, den: u128| {
+            let mut query: Value = serde_json::from_str(&registered_input("plain")).unwrap();
+            query["at"] = json!(at.to_string());
+            query["source"]["quantity"]["amount"] =
+                json!({"num": num.to_string(), "den": den.to_string()});
+            let (code, _, envelope) = invoke_with_json_file(&["unit", "explain"], &query);
+            assert_eq!(code, 0, "{envelope:?}");
+            let data = envelope.data.unwrap();
+            (data["at"].clone(), data["converted"]["quantity"]["amount"].clone())
+        };
+        let (emitted_at, whole) = answer(num, 1);
+        let (_, part) = answer(1, den);
+        let emitted = [&emitted_at, &whole["num"], &part["den"]];
+        let codec = [
+            to_jcs_bytes(&ExactI128(at), DecodeBudget::standard()).unwrap(),
+            to_jcs_bytes(&ExactI128(num), DecodeBudget::standard()).unwrap(),
+            to_jcs_bytes(&ExactU128(den), DecodeBudget::standard()).unwrap(),
+        ];
+        prop_assert_eq!(emitted.map(|value| value.to_string().into_bytes()), codec);
+
+        let batch: Vec<Value> = ["i128", "i128", "u128"]
+            .into_iter()
+            .zip(emitted)
+            .map(|(kind, value)| json!({"kind": kind, "value": value}))
+            .collect();
+        let expected = vec![at.to_string(), num.to_string(), den.to_string()];
         let dir = tempdir().unwrap();
         let batch_path = dir.path().join("batch.json");
         fs::write(&batch_path, serde_json::to_vec(&batch).unwrap()).unwrap();
@@ -914,5 +941,27 @@ proptest! {
         prop_assert_eq!(env.flags, NoClaimFlags::FALSE);
         let reencoded = encode_canonical(&env).unwrap();
         prop_assert_eq!(reencoded, canonical);
+    }
+
+    // A registered input, as it is or with one random character replaced: answered or refused, stdout is one canonical
+    // envelope with false flags and the exit code of the process (`invoke_cli` checks these for every call).
+    #[test]
+    fn prop_any_edit_of_a_registered_input_yields_one_canonical_envelope(
+        (name, route) in prop::sample::select(vec![
+            ("plain", ["unit", "explain"]),
+            ("moist", ["unit", "explain"]),
+            ("time", ["time", "cut"]),
+        ]),
+        edit in prop::option::weighted(0.9, (any::<prop::sample::Index>(), b' '..=b'~')),
+    ) {
+        let mut input = registered_input(name).into_bytes();
+        if let Some((place, character)) = edit {
+            let place = place.index(input.len());
+            input[place] = character;
+        }
+        let (code, canonical, env) = invoke_with_input(&route, &input);
+        prop_assert!(edit.is_some() || code == 0);
+        prop_assert!(env.status.matches_exit(env.exit));
+        prop_assert_eq!(encode_canonical(&env).unwrap(), canonical);
     }
 }

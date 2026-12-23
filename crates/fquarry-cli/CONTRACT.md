@@ -197,6 +197,11 @@ dropped. Atom order and splitting mass at an identical location do not affect th
 the original committed bytes remain the evidence. The registered resolver supplies the
 archived scaled outcome under the original publisher unit and target vintage.
 
+The archived outcome of a row on the BLS index WPU1321 or on the USGS tons of stone or of sand and gravel is one
+entry of the `claims` that `claim show --input` answers from a store, saved as a JSON file beside the snapshot. A
+number typed by hand is refused for these rows with FQUARRY-REF-222 (exit 8). See `OUTCOME_CLAIMS` in
+fquarry-ledger's contract.
+
 The immutable `crps_score` receipt contains `actual_value_scaled`,
 `forecast_loss_scaled`, `baseline_loss_scaled` and `improvement_scaled`.
 Losses use exact finite-distribution CRPS, `E|X-y| - E|X-X'|/2`, in the target's
@@ -531,9 +536,10 @@ route takes this schema (FQUARRY-REF-492, exit 2).
 `claim` is an id from core's `MEASURES`; an unknown one refuses with the list. `receipt_sha256` is the mirror
 receipt of the file. `support` is a postal code, or `US` for every row of a file that names states. `period` is a
 year and is left out for a list as it stood at the capture. A claim on BLS quarry counts takes a quarter such as
-`2026-Q1`, and also a county's five digits as `support`. A claim on the crushed stone that USGS reports takes a
-state or `US` and a year or quarter, and answers in metric tons. A figure that BLS or USGS withholds refuses with
-FQUARRY-REF-201 (exit 3).
+`2026-Q1`, and also a county's five digits as `support`. A claim on the crushed stone or the sand and gravel that
+USGS reports takes a state or `US` and a year or quarter, and answers in metric tons. A claim on the BLS price index
+takes `US` and a month such as `2026-11`, or a year for its average, and answers in thousandths of an index point. A
+figure that BLS or USGS withholds or does not survey refuses with FQUARRY-REF-201 (exit 3).
 
 Each answer gives value, unit, support, period, capture time, first availability (`Unknown` as long as no outside
 witness proves it), evidence class, publisher, licence tier, the digests of receipt,
