@@ -690,17 +690,6 @@ pub fn sec_budgeted_probe_get(
     }
 }
 
-/// Compute SHA-256 digest of a file on disk for e2e output-digest accounting.
-pub fn sha256_file(path: &std::path::Path) -> Result<Digest, MirrorError> {
-    let bytes = std::fs::read(path).map_err(|e| {
-        MirrorError::new(
-            RefusalCode::CasIntegrityFailed,
-            format!("failed reading '{}' for digest: {e}", path.display()),
-        )
-    })?;
-    Ok(Digest::sha256(&bytes))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

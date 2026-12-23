@@ -88,6 +88,15 @@ fn assert_refuses(sheet: Vec<u8>, expected: &str) {
     assert!(!error.to_string().contains("Total Recycling"));
 }
 
+/// A FORMAT record: the format's number, then its code as a one-byte-per-character string.
+fn format_record(id: u16, code: &str) -> Vec<u8> {
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend((code.len() as u16).to_le_bytes());
+    body.push(0);
+    body.extend(code.as_bytes());
+    fixture::record(0x041E, &body)
+}
+
 #[test]
 fn native_workbook_matches_tabular_policy_and_binds_all_consumed_identities() {
     let expected = quarantine_bytes(
@@ -333,6 +342,62 @@ fn exact_numeric_values_and_formats_have_no_rounding_or_unit_guessing() {
         assert_eq!(
             parse(&input.container, selection()).unwrap_err().reason,
             "unsupported_biff8_numeric_style"
+        );
+    }
+    // The ids Excel itself stores in a workbook, as counted in the captured Virginia file, and one
+    // custom format. The strings are Excel's own.
+    let stored = [
+        (5, r##""$"#,##0_);\("$"#,##0\)"##),
+        (6, r##""$"#,##0_);[Red]\("$"#,##0\)"##),
+        (7, r##""$"#,##0.00_);\("$"#,##0.00\)"##),
+        (8, r##""$"#,##0.00_);[Red]\("$"#,##0.00\)"##),
+        (41, r##"_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)"##),
+        (
+            42,
+            r##"_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"_);_(@_)"##,
+        ),
+        (43, r##"_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)"##),
+        (
+            44,
+            r##"_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)"##,
+        ),
+        (164, "0.0"),
+    ]
+    .map(|(id, code)| format_record(id, code))
+    .concat();
+    let unused =
+        fixture::workbook_with_parts(sheet.clone(), stored.clone(), fixture::shared_strings());
+    assert_eq!(
+        parse(&unused.container, selection()).unwrap().accepted_rows,
+        parse(&fixture::selected_workbook().container, selection())
+            .unwrap()
+            .accepted_rows,
+        "stored formats that no selected cell uses change nothing"
+    );
+    for format in [5, 44, 164] {
+        let mut style = vec![0u8; 20];
+        fixture::put16(&mut style, 2, format);
+        let mut styled = old.clone();
+        fixture::put16(&mut styled, 8, 2);
+        let used = fixture::workbook_with_parts(
+            substitute(&sheet, &old, &styled),
+            [stored.clone(), fixture::record(0x00E0, &style)].concat(),
+            fixture::shared_strings(),
+        );
+        assert_eq!(
+            parse(&used.container, selection()).unwrap_err().reason,
+            "unsupported_biff8_numeric_style"
+        );
+    }
+    for plain in 0..=4 {
+        let redefined = fixture::workbook_with_parts(
+            sheet.clone(),
+            format_record(plain, "0%"),
+            fixture::shared_strings(),
+        );
+        assert_eq!(
+            parse(&redefined.container, selection()).unwrap_err().reason,
+            "redefined_biff8_builtin_format"
         );
     }
     let scaled = substitute(&sheet, &old, &fixture::rk(3, 1, (2500 << 2) | 3));

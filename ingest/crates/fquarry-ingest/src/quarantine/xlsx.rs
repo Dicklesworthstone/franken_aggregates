@@ -499,6 +499,11 @@ fn plain_format_code(code: &str) -> bool {
         && decimals.bytes().all(|b| matches!(b, b'#' | b'0' | b'?'))
 }
 
+/// Built-in number formats that do not change what a number means.
+fn plain_builtin(id: u32) -> bool {
+    matches!(id, 0..=4 | 11..=13 | 37..=40 | 48 | 49)
+}
+
 /// Retain numeric values only under known plain numeric formats. Date, time,
 /// percentage, currency, other custom and inherited nonnumeric styles are not inferred.
 fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
@@ -513,10 +518,12 @@ fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
             let id = required_attribute(node, "numFmtId")?
                 .parse::<u32>()
                 .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
-            if !node.has_tag_name((SHEET_NS, "numFmt")) || id < 164 || !ids.insert(id) {
+            // Excel may list its own currency and accounting formats here. They stay not plain, and
+            // a format that is trusted as plain may not get a new meaning.
+            if !node.has_tag_name((SHEET_NS, "numFmt")) || plain_builtin(id) || !ids.insert(id) {
                 return Err(refusal("invalid_xlsx_numeric_style"));
             }
-            if node.attribute("formatCode").is_some_and(plain_format_code) {
+            if id >= 164 && node.attribute("formatCode").is_some_and(plain_format_code) {
                 plain_custom.insert(id);
             }
         }
@@ -527,7 +534,7 @@ fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
             .unwrap_or("0")
             .parse::<u32>()
             .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
-        Ok(matches!(id, 0..=4 | 11..=13 | 37..=40 | 48 | 49) || plain_custom.contains(&id))
+        Ok(plain_builtin(id) || plain_custom.contains(&id))
     };
     let mut bases = Vec::new();
     if let Some(container) = unique_child(root, "cellStyleXfs")? {

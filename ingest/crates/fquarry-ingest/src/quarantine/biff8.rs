@@ -15,6 +15,8 @@ const MAX_RECORD_BYTES: usize = 8224;
 const MAX_STRINGS: usize = 250_000;
 const MAX_STRING_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TABLE_BYTES: usize = 128 * 1024 * 1024;
+/// Built-in number formats 0 to 4 show a number as itself: General, 0, 0.00, #,##0 and #,##0.00.
+const LAST_PLAIN_FORMAT: u16 = 4;
 
 pub(super) struct DecodedTable {
     pub text: String,
@@ -254,8 +256,10 @@ impl Globals {
                         parent,
                     });
                 }
-                // Redefining built-in formats would invalidate their fixed meaning.
-                0x041E if word(record.data, 0)? < 164 => {
+                // Excel stores its own currency and accounting formats (5 to 8, 41 to 44) in every
+                // workbook. A selected cell that uses one refuses below. Only a new meaning for a
+                // format that is accepted as plain could change a value unseen.
+                0x041E if word(record.data, 0)? <= LAST_PLAIN_FORMAT => {
                     return Err(refusal("redefined_biff8_builtin_format"));
                 }
                 _ => {}
@@ -274,7 +278,7 @@ impl Globals {
                 .formats
                 .get(index)
                 .ok_or_else(|| refusal("invalid_biff8_cell_format_index"))?;
-            if format.number > 4 {
+            if format.number > LAST_PLAIN_FORMAT {
                 return Err(refusal("unsupported_biff8_numeric_style"));
             }
             current = format.parent;

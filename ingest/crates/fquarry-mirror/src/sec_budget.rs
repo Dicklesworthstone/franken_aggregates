@@ -110,18 +110,6 @@ impl SharedSecRateLimiter {
         })
     }
 
-    pub fn max_requests(&self) -> usize {
-        self.max_requests
-    }
-
-    pub fn window_ms(&self) -> u64 {
-        self.window_ms
-    }
-
-    pub fn state_path(&self) -> &Path {
-        &self.state_path
-    }
-
     /// Read current persisted state snapshot (for diagnostics/tests).
     pub fn inspect_state(&self) -> Result<DurableBucketState, MirrorError> {
         let proc_mtx = in_process_mutex_for(&self.lock_path);

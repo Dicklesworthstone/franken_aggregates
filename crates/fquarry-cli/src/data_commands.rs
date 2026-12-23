@@ -2,7 +2,7 @@
 //!
 //! Backs the M0 remedies for `FQUARRY-REF-251`, `FQUARRY-REF-252`, `FQUARRY-REF-253`,
 //! and `FQUARRY-REF-264`, and evaluates `G-DATA-LIC` / `G-DATA-CONF` over the compiled
-//! `FMT-DATASRC-1` catalogs (`registries/sources.toml` + `registries/m0_week1_mirror.toml`)
+//! `FMT-DATASRC-1` catalogs (`registries/sources.toml` + `registries/m0_week1_mirror_r2.toml`)
 //! as well as explicit JSON export/joint-release fixtures supplied via `--export-path`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +45,8 @@ use crate::{base, read_local_bytes, status};
 /// Compiled `FMT-DATASRC-1` curated source-rights catalog (`registries/sources.toml`).
 pub const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
 
-/// Compiled `FMT-DATASRC-1` frozen M0 Week-1 mirror roster (`registries/m0_week1_mirror.toml`).
-pub const M0_WEEK1_MIRROR_TOML: &str = include_str!("../../../registries/m0_week1_mirror.toml");
+/// Compiled `FMT-DATASRC-1` M0 Week-1 mirror roster: the revision of BD-018.04, not the first frozen roster.
+pub const M0_WEEK1_MIRROR_TOML: &str = include_str!("../../../registries/m0_week1_mirror_r2.toml");
 
 const DEFAULT_ACCESS_TIME_NS: i128 = 1_795_996_800_000_000_000; // 2026-11-30T00:00:00Z
 const DEFAULT_EXPORT_RECIPIENT: &str = "staged-human-review";
@@ -153,7 +153,7 @@ pub fn execute(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
             code: "FQUARRY-REF-534",
             exit: 8,
             message: format!(
-                "embedded m0_week1_mirror.toml failed strict decode: {}",
+                "embedded m0_week1_mirror_r2.toml failed strict decode: {}",
                 e.message
             ),
         })?;

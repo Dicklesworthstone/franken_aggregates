@@ -208,24 +208,24 @@ notes = "DOT installed-bid measurand only (RL-AGG-04); separate letting/award/pu
 
 [[dialects]]
 dialect_id = "bls_qcew_csv_v1"
-source_ids = ["bls.qcew", "bls.ppi"]
+source_ids = ["bls.qcew"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
 container = "csv_or_json"
 header_divergence_allowed = false
-unit_native = "index"
+unit_native = "column_defined"
 mass_price_basis = "bls_official_series"
 crs = "none"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["N", "D", "W", "x"]
 untrusted_text_columns = ["AREA_TITLE", "INDUSTRY_TITLE"]
-notes = "BLS QCEW/PPI; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0."
+notes = "BLS QCEW; preserve non-disclosed suppression codes as typed Absence (E824); never coerce to 0."
 
 [[dialects]]
 dialect_id = "bls_api_json_v1"
-source_ids = ["bls.oews"]
+source_ids = ["bls.oews", "bls.oews_wage", "bls.ppi", "bls.ppi_212312", "bls.ppi_212321"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
@@ -238,7 +238,7 @@ subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["-"]
 untrusted_text_columns = []
-notes = "BLS public API answer: one array of year, period and value for a series. The series id fixes the unit: dollars an hour for a mean hourly wage, dollars a year for an annual one (E825)."
+notes = "BLS public API answer: one array of year, period and value for a series. The series id fixes the unit: an index number for a producer price (E823), dollars an hour for a mean hourly wage, dollars a year for an annual one (E825)."
 
 [[dialects]]
 dialect_id = "eia_macro_csv_v1"
@@ -607,8 +607,11 @@ notes = "BC Geological Survey aggregate potential reports (T3IsolatedOrFactsOnly
 path = "registries/m0_week1_mirror.toml"
 sha256 = "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4"
 
+[[roster_agreement.rosters]]
+path = "registries/m0_week1_mirror_r2.toml"
+sha256 = "ba0230d540905d9ac8242e06ea9a80a4a106c68f5620af34dddf370c25a4371a"
+
 [roster_agreement.read_as]
-"bls.ppi" = "bls_qcew_csv_v1"
 "eia.diesel" = "eia_macro_csv_v1"
 "eia.power" = "eia_macro_csv_v1"
 
@@ -616,6 +619,7 @@ sha256 = "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4"
 reason = "IndexPage"
 why = "A web page that links to files, asks for a search or describes a program. It holds no rows of data."
 source_ids = [
+  "bls.developers",
   "doj_ftc.cases",
   "dot.faf5_6.rosap",
   "dot.ntad.hub",
@@ -638,7 +642,7 @@ source_ids = [
 
 [[roster_agreement.not_tabular]]
 reason = "Document"
-why = "Text for people: a case document, a regulation, a notice, a guide or a report on one pit."
+why = "Text for people: a case document, a regulation, a specification, a notice, a guide, a list of pits or suppliers, or a report on one pit."
 source_ids = [
   "bls.ppi_notice",
   "doj_ftc.doc_1453206",
@@ -652,10 +656,13 @@ source_ids = [
   "doj_ftc.doc_nj_asphalt",
   "doj_ftc.doc_vmc_flrock",
   "dot.faf5_6.faf6_guide",
+  "ky.kytc",
   "msha.hours_def",
   "nc.deq_dot.suppliers_pdf",
   "sec.edgar.rule_1304",
   "wa.wsdot.asa_sample",
+  "wa.wsdot.standard_specifications",
+  "west.az_nv_ut.az_cleared_ms",
 ]
 
 [[roster_agreement.not_tabular]]

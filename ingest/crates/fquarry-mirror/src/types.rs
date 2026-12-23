@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as Sha2Digest, Sha256};
 use std::fmt;
 
-/// Maximum admitted HTTP payload size per fetch (`10 MiB`, App. E.1 / §38.4 `TooLarge`).
-pub const MAX_FETCH_BYTES: u64 = 10 * 1024 * 1024;
+/// Maximum admitted HTTP payload size per fetch (§38.4 `TooLarge`). It equals the archive limit of `fquarry-ingest`:
+/// a larger capture could not be read. The largest Week-1 file is `MinesProdQuarterly.zip`, about 54 MB (R6a).
+pub const MAX_FETCH_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 32-byte SHA-256 digest serialized canonically as 64 lowercase hexadecimal characters.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

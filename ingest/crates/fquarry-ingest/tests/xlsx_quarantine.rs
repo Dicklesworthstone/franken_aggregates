@@ -344,23 +344,56 @@ fn date_percentage_currency_and_custom_formats_are_not_silently_treated_as_nativ
         )
         .is_ok()
     );
-    let redefined = format!(
-        r#"<styleSheet xmlns="{SHEET_NS}"><numFmts><numFmt numFmtId="0" formatCode="0%"/></numFmts><cellXfs><xf numFmtId="0"/></cellXfs></styleSheet>"#
-    );
-    assert_eq!(
+    // A file may list Excel's own currency format. Cells may not use it, whatever code it lists.
+    let listed = |used: u32, code: &str| {
+        let styles = format!(
+            r#"<styleSheet xmlns="{SHEET_NS}"><numFmts><numFmt numFmtId="44" formatCode="{code}"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="{used}"/></cellXfs></styleSheet>"#
+        );
         parse(
             &workbook(
-                SHEET,
+                &selected,
                 Some(SHARED),
-                Some(&redefined),
-                CompressionMethod::Stored
+                Some(&styles),
+                CompressionMethod::Stored,
             ),
+            selection(),
+        )
+    };
+    let currency = "_(&quot;$&quot;* #,##0.00_)";
+    assert_eq!(
+        listed(3, currency).unwrap().accepted_rows,
+        parse(
+            &workbook(SHEET, Some(SHARED), None, CompressionMethod::Stored),
             selection()
         )
-        .unwrap_err()
-        .reason,
-        "invalid_xlsx_numeric_style"
+        .unwrap()
+        .accepted_rows
     );
+    for code in [currency, "0"] {
+        assert_eq!(
+            listed(44, code).unwrap_err().reason,
+            "unsupported_xlsx_numeric_style"
+        );
+    }
+    for plain in [0, 4, 11, 37, 49] {
+        let redefined = format!(
+            r#"<styleSheet xmlns="{SHEET_NS}"><numFmts><numFmt numFmtId="{plain}" formatCode="0%"/></numFmts><cellXfs><xf numFmtId="0"/></cellXfs></styleSheet>"#
+        );
+        assert_eq!(
+            parse(
+                &workbook(
+                    SHEET,
+                    Some(SHARED),
+                    Some(&redefined),
+                    CompressionMethod::Stored
+                ),
+                selection()
+            )
+            .unwrap_err()
+            .reason,
+            "invalid_xlsx_numeric_style"
+        );
+    }
 }
 
 #[test]

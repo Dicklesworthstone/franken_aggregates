@@ -93,6 +93,7 @@ intersecting merges or conditional formats, unsupported numeric date/percentage/
 custom formats, duplicate coordinates, malformed XML, DTDs and external relationships
 refuse FQUARRY-REF-261 (exit 8). Known plain numeric formats do not change native units.
 A custom format is plain only if its code groups digits and sets decimals, such as `#,##0.0??`.
+A listed built-in format is never made plain by its code, and redefining a plain one refuses.
 
 Decimal and exponent integer values are expanded exactly without binary floating point.
 Nonintegral or out-of-i128 values remain lexical text, so the existing worker total refuses
@@ -195,7 +196,9 @@ are accepted. There is no binary-float arithmetic, rounding, formula evaluation 
 cached-value fallback. Fractional, nonfinite and out-of-range numeric cells refuse
 `FQUARRY-REF-261` even in ancillary selected columns; supporting exact fractional
 measurements requires a later explicit value contract. Date, percent, currency,
-custom numeric formats and unsafe style inheritance also refuse. The native source
+custom numeric formats and unsafe style inheritance also refuse. Excel stores its own
+currency and accounting formats in every workbook, so a stored format refuses only when a
+selected cell uses it or when it redefines one of the plain formats 0 to 4. The native source
 ton basis remains unverified and is never silently converted to short or metric tons.
 
 Every selected row remains in the report, including absent records and hidden rows.

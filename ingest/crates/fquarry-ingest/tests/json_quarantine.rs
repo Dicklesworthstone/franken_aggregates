@@ -55,7 +55,7 @@ fn one_column() -> JsonTableSelection {
 fn integer(value: i128) -> CellValue {
     CellValue::Integer {
         value,
-        unit_native: "index".into(),
+        unit_native: "column_defined".into(),
     }
 }
 

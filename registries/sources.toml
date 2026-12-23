@@ -50,7 +50,7 @@ mor_case_refs = ["E724", "E725", "E726", "E727", "E728", "E729", "E730", "E731"]
 [[sources]]
 source_id = "usgs.mis_conagg"
 display_group = "usgs.mis_ts"
-canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q2-conagg.pdf"
+canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q3-conag.pdf"
 publisher = "USGS NMIC"
 terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
 dialect_id = "usgs_mis_pdf_v1"
@@ -78,10 +78,10 @@ mor_case_refs = ["E735", "E736", "E737", "E738"]
 [[sources]]
 source_id = "bls.ppi"
 display_group = "bls.eia_macro"
-canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/WPU1321"
 publisher = "USDOL BLS"
-terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
-dialect_id = "bls_qcew_csv_v1"
+terms_url = "https://www.bls.gov/developers/termsOfService.htm"
+dialect_id = "bls_api_json_v1"
 cadence = "Monthly"
 licence = { tier = "T1PublicDomain" }
 expected_status = "Live"
@@ -93,7 +93,7 @@ source_id = "bls.qcew"
 display_group = "bls.eia_macro"
 canonical_url = "https://data.bls.gov/cew/data/api/2026/1/industry/212312.csv"
 publisher = "USDOL BLS"
-terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+terms_url = "https://www.bls.gov/bls/linksite.htm"
 dialect_id = "bls_qcew_csv_v1"
 cadence = "Quarterly"
 licence = { tier = "T1PublicDomain" }

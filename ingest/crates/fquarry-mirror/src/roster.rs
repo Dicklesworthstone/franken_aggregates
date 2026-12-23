@@ -55,7 +55,10 @@ pub struct MirrorRoster {
 pub struct RosterRevision {
     pub predecessor_sha256: Digest,
     pub reason: String,
-    /// The addresses the earlier roster does not have.
+    /// Addresses that App. E of the plan gives word for word, for sources that the earlier roster does not have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan_urls: Vec<String>,
+    /// The other addresses the earlier roster does not have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_urls: Vec<NewUrl>,
 }
@@ -65,7 +68,7 @@ pub struct RosterRevision {
 #[serde(deny_unknown_fields)]
 pub struct NewUrl {
     pub url: String,
-    /// The `canonical_url` of a source of the earlier roster.
+    /// The `canonical_url` of a source of the earlier roster, or of a new source whose address stands before this one.
     pub index_url: String,
     /// The receipt of that source's capture.
     pub index_receipt: Digest,
@@ -392,7 +395,8 @@ impl FrozenRoster {
     /// Check that this roster revises `before` and rewrites none of its history. It names `before` by digest and was
     /// frozen later. Every earlier source keeps its place, publisher, licence, group, dialect and lane, and a
     /// discontinued series stays exactly as it is. An address is either known from `before`, one series of the BLS API
-    /// that `before` has, or listed with the captured page it was read from.
+    /// that `before` has, or listed with the captured page it was read from. An added source may also have an address
+    /// that the revision lists as one of App. E.
     pub fn check_revises(&self, before: &FrozenRoster) -> Result<RosterChanges, MirrorError> {
         let refuse = |detail: String| {
             MirrorError::new(
@@ -426,14 +430,16 @@ impl FrozenRoster {
 
         let mut known: BTreeSet<&str> = old.sources.iter().flat_map(addresses).collect();
         for listed in &revision.new_urls {
-            if !old
-                .sources
-                .iter()
-                .any(|e| e.canonical_url == listed.index_url)
-            {
+            let index = listed.index_url.as_str();
+            let is_source = |roster: &MirrorRoster| {
+                let mut sources = roster.sources.iter();
+                sources.any(|e| e.canonical_url == index)
+            };
+            // A page read from a captured page may link to the next address, once it is a captured source itself.
+            if !is_source(old) && !(known.contains(index) && is_source(new)) {
                 return Err(refuse(format!(
-                    "'{}' was read from '{}', which is no source of that roster",
-                    listed.url, listed.index_url
+                    "'{}' was read from '{index}', which is no source of that roster and no page listed before it",
+                    listed.url
                 )));
             }
             known.insert(&listed.url);
@@ -476,11 +482,13 @@ impl FrozenRoster {
         for entry in new.sources.iter().skip(old.sources.len()) {
             changes.added.push(entry.source_id.clone());
         }
-        for entry in &new.sources {
+        for (place, entry) in new.sources.iter().enumerate() {
+            let is_added = place >= old.sources.len();
             for address in addresses(entry) {
                 let is_series = address == entry.canonical_url
                     && old.sources.iter().any(|base| names_bls_series(base, entry));
-                if !is_series && !known.contains(address) {
+                let in_plan = is_added && revision.plan_urls.iter().any(|url| url == address);
+                if !is_series && !in_plan && !known.contains(address) {
                     return Err(refuse(format!(
                         "source '{}' has the address '{address}' and no page it was read from",
                         entry.source_id
@@ -515,16 +523,21 @@ impl FrozenRoster {
                 .ok_or_else(|| refuse("its receipt admitted no copy of"))?;
             let bytes = cas.read_verified(&page.cas_uri, &Digest(page.content_sha256))?;
             let text = String::from_utf8_lossy(&bytes);
-            // A page names another page of its own host from the root.
+            // A page names another page of its own host from the root, and one below its own folder from there.
             let origin = |url: &str| url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
             let own_host = origin(&new.url) == origin(&new.index_url);
             let from_root = new.url[origin(&new.url).len()..].to_owned();
+            let page_path = new.index_url.split(['?', '#']).next().unwrap_or_default();
+            let folder = page_path.rfind('/').map_or("", |end| &page_path[..=end]);
+            let from_folder = new.url.strip_prefix(folder).unwrap_or_default();
             let is_link = |target: &str| {
                 ['"', '\'']
                     .iter()
                     .any(|quote| text.contains(&format!("{quote}{target}{quote}")))
             };
-            if !is_link(&new.url) && !(own_host && from_root.len() > 1 && is_link(&from_root)) {
+            let is_local_link = (from_root.len() > 1 && is_link(&from_root))
+                || (!from_folder.is_empty() && is_link(from_folder));
+            if !is_link(&new.url) && !(own_host && is_local_link) {
                 return Err(refuse("no link to it in the captured copy of"));
             }
         }

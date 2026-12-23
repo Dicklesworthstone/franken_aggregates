@@ -13,6 +13,7 @@ use fquarry_mirror::{
 use proptest::prelude::*;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::{fs, thread};
 use tempfile::TempDir;
@@ -84,6 +85,7 @@ fn second(before: &FrozenRoster) -> MirrorRoster {
     after.revision = Some(RosterRevision {
         predecessor_sha256: before.raw_digest,
         reason: "The terms page was a notice.".into(),
+        plan_urls: Vec::new(),
         new_urls: vec![NewUrl {
             url: "https://data.example.org/terms".into(),
             index_url: "https://data.example.org/notice".into(),
@@ -117,6 +119,13 @@ fn a_revision_names_its_predecessor_and_reports_what_changed() {
         error.message.contains("https://data.example.org/later/"),
         "{error}"
     );
+    let mut from_plan = more.clone();
+    let revision = from_plan.revision.as_mut().expect("revision");
+    revision.plan_urls = vec!["https://data.example.org/later/".into()];
+    let changes = freeze(&from_plan)
+        .check_revises(&before)
+        .expect("an address of the plan");
+    assert_eq!(changes.added, ["later"]);
     let revision = more.revision.as_mut().expect("revision");
     let mut listed = revision.new_urls[0].clone();
     listed.url = "https://data.example.org/later/".into();
@@ -139,9 +148,61 @@ fn a_revision_names_its_predecessor_and_reports_what_changed() {
 }
 
 #[test]
+fn the_revision_of_the_week1_roster_touches_only_the_sources_it_names() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let load = |name: &str| {
+        MirrorRoster::load_file(&repository.join("registries").join(name)).expect(name)
+    };
+    let before = load("m0_week1_mirror.toml");
+    let after = load("m0_week1_mirror_r2.toml");
+    assert_eq!(
+        after.raw_digest.to_hex(),
+        "ba0230d540905d9ac8242e06ea9a80a4a106c68f5620af34dddf370c25a4371a"
+    );
+    let changes = after.check_revises(&before).expect("a valid revision");
+    assert_eq!(
+        changes.changed,
+        [
+            "msha.prod_quarterly",
+            "usgs.mis_conagg",
+            "bls.ppi",
+            "bls.ppi_notice",
+            "bls.qcew",
+            "bls.oews"
+        ]
+    );
+    assert_eq!(
+        changes.added,
+        [
+            "bls.developers",
+            "bls.ppi_212312",
+            "bls.ppi_212321",
+            "bls.oews_wage",
+            "wa.wsdot.standard_specifications",
+            "west.az_nv_ut.az_cleared_ms",
+            "ky.kytc"
+        ]
+    );
+    assert_eq!(changes.unchanged, 98);
+
+    // App. E of the plan has every address that the revision says it has.
+    let plan = repository.join("COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md");
+    let plan = fs::read_to_string(plan).expect("the plan");
+    let mut parts = plan.split("\n## ");
+    let catalog = parts
+        .find(|part| part.starts_with("Appendix E"))
+        .expect("App. E");
+    let revision = after.roster.revision.expect("a revision");
+    assert_eq!(revision.plan_urls.len(), 3);
+    for url in &revision.plan_urls {
+        assert!(catalog.contains(&format!("`{url}`")), "{url}");
+    }
+}
+
+#[test]
 fn a_revision_that_edits_history_is_refused() {
     type Edit = fn(&mut MirrorRoster);
-    let edits: [(&str, Edit); 14] = [
+    let edits: [(&str, Edit); 15] = [
         ("predecessor", |r| {
             r.revision.as_mut().unwrap().predecessor_sha256 = Digest::sha256(b"another");
         }),
@@ -173,6 +234,12 @@ fn a_revision_that_edits_history_is_refused() {
         }),
         ("https://data.example.org/guess", |r| {
             r.sources[1].canonical_url = "https://data.example.org/guess".into();
+        }),
+        // The plan gives addresses to new sources. An earlier one changes its address only by a page it was read from.
+        ("https://data.example.org/planned", |r| {
+            r.sources[1].canonical_url = "https://data.example.org/planned".into();
+            r.revision.as_mut().unwrap().plan_urls =
+                vec!["https://data.example.org/planned".into()];
         }),
         ("https://data.example.org/series/WPU1321?a=b", |r| {
             r.sources[1].canonical_url.push_str("?a=b");
@@ -303,16 +370,17 @@ fn fetch_into(cas: &MirrorCas, source: &RosterEntry) -> FetchResult {
 fn a_new_address_must_be_a_link_in_the_captured_page() {
     let (base, _) = serve(&[
         (
-            "/notice",
+            "/news/notice",
             200,
-            r#"<a href="/terms">Terms</a> <a href='https://other.example.org/'>Other</a> /plain"#,
+            r#"<a href="/terms">Terms</a> <a href='https://other.example.org/'>Other</a>
+               <a href="sets/hours.zip">Hours</a> /plain"#,
         ),
         ("/rules", 200, "rules"),
     ]);
     let dir = TempDir::new().expect("temp dir");
     let cas = MirrorCas::new(dir.path().join("mirror"));
     let mut notice = entry("notice");
-    notice.canonical_url = format!("{base}/notice");
+    notice.canonical_url = format!("{base}/news/notice");
     notice.dialect_id = "test_notice_html_v1".into();
     notice.terms_url = format!("{base}/rules");
     let captured = fetch_into(&cas, &notice)
@@ -326,6 +394,7 @@ fn a_new_address_must_be_a_link_in_the_captured_page() {
         after.revision = Some(RosterRevision {
             predecessor_sha256: before.raw_digest,
             reason: "A terms page.".into(),
+            plan_urls: Vec::new(),
             new_urls: vec![NewUrl {
                 url: url.into(),
                 index_url: notice.canonical_url.clone(),
@@ -339,8 +408,12 @@ fn a_new_address_must_be_a_link_in_the_captured_page() {
     };
     check(&format!("{base}/terms"), captured).expect("linked from the root of its host");
     check("https://other.example.org/", captured).expect("linked in full");
+    check(&format!("{base}/news/sets/hours.zip"), captured).expect("linked from its own folder");
     for url in [
         format!("{base}/plain"),
+        format!("{base}/news/plain"),
+        format!("{base}/sets/hours.zip"),
+        format!("{base}/news/"),
         format!("{base}/term"),
         "https://other.example.org/terms".into(),
     ] {
@@ -364,6 +437,76 @@ fn a_new_address_must_be_a_link_in_the_captured_page() {
             .message
             .contains("admitted no copy")
     );
+}
+
+#[test]
+fn a_page_read_from_a_captured_page_may_lead_to_the_next_address() {
+    let (base, _) = serve(&[
+        ("/notice", 200, r#"<a href="/guide">Guide</a>"#),
+        ("/guide", 200, r#"<a href="/terms">Terms</a>"#),
+        ("/rules", 200, "rules"),
+    ]);
+    let dir = TempDir::new().expect("temp dir");
+    let cas = MirrorCas::new(dir.path().join("mirror"));
+    let capture = |id: &str| {
+        let mut page = entry(id);
+        page.canonical_url = format!("{base}/{id}");
+        page.terms_url = format!("{base}/rules");
+        let receipt = fetch_into(&cas, &page).receipt;
+        (page, receipt.receipt_digest().expect("digest"))
+    };
+    let (notice, notice_receipt) = capture("notice");
+    let (guide, guide_receipt) = capture("guide");
+    let before = freeze(&roster(vec![notice.clone()]));
+    let mut corrected = notice.clone();
+    corrected.terms_url = format!("{base}/terms");
+    let read = |path: &str, page: &RosterEntry, index_receipt: Digest| NewUrl {
+        url: format!("{base}{path}"),
+        index_url: page.canonical_url.clone(),
+        index_receipt,
+    };
+    let revise = |new_urls: [&NewUrl; 2], sources: [&RosterEntry; 2]| {
+        let mut after = before.roster.clone();
+        after.frozen_at_utc = "2026-12-23T00:00:00Z".into();
+        after.revision = Some(RosterRevision {
+            predecessor_sha256: before.raw_digest,
+            reason: "The terms page is two links away.".into(),
+            plan_urls: Vec::new(),
+            new_urls: new_urls.map(Clone::clone).into(),
+        });
+        after.sources = sources.map(Clone::clone).into();
+        freeze(&after)
+    };
+    let first = read("/guide", &notice, notice_receipt);
+    let second = read("/terms", &guide, guide_receipt);
+
+    let after = revise([&first, &second], [&corrected, &guide]);
+    let changes = after.check_revises(&before).expect("two steps");
+    assert_eq!(
+        (changes.changed, changes.added),
+        (vec!["notice".to_owned()], vec!["guide".to_owned()])
+    );
+    after.check_new_urls(&cas).expect("both links stand there");
+
+    // The guide listed too late, and the guide known by address only.
+    let mut other = guide.clone();
+    other.canonical_url = notice.canonical_url.clone();
+    for refused in [
+        revise([&second, &first], [&corrected, &guide]),
+        revise([&first, &second], [&corrected, &other]),
+    ] {
+        let error = refused.check_revises(&before).expect_err("no such page");
+        assert!(
+            error.message.contains("no page listed before it"),
+            "{error}"
+        );
+    }
+    // The notice itself has no link to the terms.
+    let claimed = read("/terms", &notice, notice_receipt);
+    let after = revise([&first, &claimed], [&corrected, &guide]);
+    after.check_revises(&before).expect("every page is known");
+    let error = after.check_new_urls(&cas).expect_err("no such link");
+    assert!(error.message.contains("no link"), "{error}");
 }
 
 #[test]
@@ -472,6 +615,7 @@ proptest! {
         after.revision = Some(RosterRevision {
             predecessor_sha256: before.raw_digest,
             reason: "Generated.".into(),
+            plan_urls: Vec::new(),
             new_urls: Vec::new(),
         });
         for (source, edit) in after.sources.iter_mut().zip(&edits) {

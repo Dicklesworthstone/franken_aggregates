@@ -113,7 +113,10 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
    earlier source is missing, moved, or has another publisher, licence, group, dialect or lane, if a
    discontinued series differs in anything, or if a source that is to be fetched has a notice for its terms
    page. Each new address is either the BLS API address of an earlier source with one series id added, or is
-   listed under `new_urls` with a source of the earlier roster and the receipt of its capture.
+   listed under `new_urls` with a source of the earlier roster and the receipt of its capture. A page listed there
+   may in turn lead to an address after it, if the revision has that page as a source. A source that the earlier
+   roster lacks may also have an address listed under `plan_urls`: App. E gives those word for word, which a test
+   checks for the committed revision.
    With `--mirror-dir`, the captured page must contain the address as a quoted link (`FQUARRY-REF-267`, exit 8);
    without it, the output says `"new_urls_checked": false`. The first frozen roster names a BLS notice as the
    terms of its BLS sources. It keeps decoding, and its receipts stay as they are.

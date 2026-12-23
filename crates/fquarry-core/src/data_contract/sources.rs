@@ -79,6 +79,9 @@ pub struct MirrorRosterFile {
 pub struct MirrorRosterRevision {
     pub predecessor_sha256: WireDigest,
     pub reason: String,
+    /// Addresses of added sources that App. E of the plan gives word for word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan_urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_urls: Vec<MirrorRosterNewUrl>,
 }

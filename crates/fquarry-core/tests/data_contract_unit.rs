@@ -26,10 +26,12 @@ use fquarry_core::ids::{EvidenceCutId, TenantId, WitnessRef};
 use fquarry_core::time::{AvailabilityBound, HalfOpenInterval};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
+use fquarry_wire::corpus::sha256_wire_digest;
 use fquarry_wire::exact::PosixNanos;
 use proptest::prelude::*;
 
 const MIRROR_ROSTER_TOML: &str = include_str!("../../../registries/m0_week1_mirror.toml");
+const REVISED_ROSTER_TOML: &str = include_str!("../../../registries/m0_week1_mirror_r2.toml");
 const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
 
 const T_NOW: PosixNanos = PosixNanos(1_795_996_800_000_000_000); // 2026-11-30T00:00:00Z
@@ -245,6 +247,7 @@ fn a_corrected_mirror_roster_decodes_and_leaves_the_first_one_as_it_was() {
     let (older, receipt) = ("5b".repeat(32), "07".repeat(32));
     let corrected = format!(
         "{head}[revision]\npredecessor_sha256 = \"{older}\"\nreason = \"wrong terms page\"\n\
+         plan_urls = [\"https://example.org/guide.pdf\"]\n\
          [[revision.new_urls]]\nurl = \"https://example.org/terms\"\n\
          index_url = \"https://example.org/notice\"\nindex_receipt = \"{receipt}\"\n\
          [[sources]]{sources}"
@@ -256,6 +259,7 @@ fn a_corrected_mirror_roster_decodes_and_leaves_the_first_one_as_it_was() {
         serde_json::json!({
             "predecessor_sha256": older,
             "reason": "wrong terms page",
+            "plan_urls": ["https://example.org/guide.pdf"],
             "new_urls": [{
                 "url": "https://example.org/terms",
                 "index_url": "https://example.org/notice",
@@ -272,6 +276,11 @@ fn a_corrected_mirror_roster_decodes_and_leaves_the_first_one_as_it_was() {
 
 #[test]
 fn golden_decodes_real_m0_week1_mirror_and_sources_registries() {
+    // The digest BD-018.01 recorded when it froze the roster. `fquarry-mirror` pins the same one.
+    assert_eq!(
+        sha256_wire_digest(MIRROR_ROSTER_TOML.as_bytes()).as_str(),
+        "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4",
+    );
     let (mirror, mirror_digest) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML)
         .expect("BD-018.01 frozen m0_week1_mirror.toml must decode unchanged");
     assert_eq!(mirror.schema_version, "FMT-DATASRC-1");
@@ -281,6 +290,17 @@ fn golden_decodes_real_m0_week1_mirror_and_sources_registries() {
     );
     let (_, mirror_digest_2) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML).unwrap();
     assert_eq!(mirror_digest, mirror_digest_2);
+
+    // Its revision (BD-018.04) names it by digest, keeps every source and adds seven.
+    let (revised, _) = decode_mirror_roster_strict(REVISED_ROSTER_TOML).unwrap();
+    let revision = revised.revision.expect("a revision");
+    let frozen = sha256_wire_digest(MIRROR_ROSTER_TOML.as_bytes());
+    assert_eq!(revision.predecessor_sha256, frozen);
+    assert_eq!(revised.sources.len(), mirror.sources.len() + 7);
+    for (before, after) in mirror.sources.iter().zip(&revised.sources) {
+        assert_eq!(before.source_id, after.source_id);
+        assert_eq!(before.licence, after.licence);
+    }
 
     let (sources, sources_digest) = decode_sources_registry_strict(SOURCES_TOML)
         .expect("registries/sources.toml must decode strictly");

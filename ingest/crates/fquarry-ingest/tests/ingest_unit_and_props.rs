@@ -1222,7 +1222,7 @@ fn planted_negatives_defect6_cross_registry_sources_dialects_join() {
 
     // Planted mismatch catches stale dialect_id (`FQUARRY-REF-260`, exit 3).
     let err = reg
-        .require_dialect("bls_api_json_v1", "bls.ppi")
+        .require_dialect("bls_qcew_csv_v1", "bls.ppi")
         .unwrap_err();
     assert_eq!(err.code, FQUARRY_REF_260);
     assert_eq!(err.exit_code, 3);
