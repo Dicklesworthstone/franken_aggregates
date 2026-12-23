@@ -274,8 +274,8 @@ def _target_milestone_matches(row_milestone: str, target_milestone: str) -> bool
 def read_roster(entry: dict, gate: str, repo_root: pathlib.Path) -> tuple[str, dict | None]:
     """Why the roster of a design does not hold ("" if it does), and the stage registration it names, if any.
 
-    `expected_roster` names committed step-roster files, separated by commas, or one `stage.json`. `mutated_controls`
-    names steps of those files, or repeats the digest that the registration in `stage.json` gives its controls.
+    `expected_roster` names committed step-roster files, separated by commas. One of them may be a `stage.json`.
+    `mutated_controls` then repeats the digest that its registration gives the controls, and otherwise names steps.
     """
     steps: set[str] = set()
     registration = None
