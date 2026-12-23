@@ -3,7 +3,7 @@
 # each command and records what it observed.
 #
 #   bd-019.07.sh                                     three invented files, captured from a server on 127.0.0.1
-#   bd-019.07.sh captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS
+#   bd-019.07.sh captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS QCEW PPI
 #                                                    the captured files in the mirror's folder, each by the SHA-256 of
 #                                                    its receipt: every source of MVC-0 whose capture our readers can
 #                                                    read. Run it as a user that may read the mirror. The adopted
@@ -12,6 +12,8 @@
 #
 # Needs prebuilt binaries of one commit, as absolute paths, and starts no build:
 #   XTASK_BIN, FQUARRY_BIN, FQUARRY_INGEST_BIN, and FQUARRY_MIRROR_BIN for the invented files
+# The captured files also need READER_TESTS_DIR, the folder with the test programs delimited_quarantine,
+# json_quarantine, pdf_quarantine and xlsx_quarantine of fquarry-ingest.
 # This is a producer's own check (`PassSelfVerified`), never a gate `Pass`: the bead's `bundle` and `verify` steps
 # need the independent verifier and are not here yet.
 # Exit 0: every step matched. 5: the script could not start. 8: a step differed.
@@ -24,12 +26,20 @@ MODE="${1:-invented}"
 NEEDED=(XTASK_BIN FQUARRY_BIN FQUARRY_INGEST_BIN)
 case "$MODE:$#" in
   invented:0 | invented:1) ROSTER="$ROSTERS/bd019_07_roster.json"; WORLD=Sim; NEEDED+=(FQUARRY_MIRROR_BIN) ;;
-  captured:10) ROSTER="$ROSTERS/bd019_07_captured_roster.json"; WORLD=Reality ;;
-  *) echo "usage: bd-019.07.sh [invented | captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS]" >&2; exit 5 ;;
+  captured:12) ROSTER="$ROSTERS/bd019_07_captured_roster.json"; WORLD=Reality ;;
+  *) echo "usage: bd-019.07.sh [invented | captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS QCEW PPI]" >&2
+    exit 5 ;;
 esac
 for name in "${NEEDED[@]}"; do
   if [[ "${!name:-}" != /* || ! -x "${!name}" ]]; then
     echo "bd-019.07: $name must be the absolute path of a prebuilt executable" >&2
+    exit 5
+  fi
+done
+for name in delimited json pdf xlsx; do
+  program="${READER_TESTS_DIR:-}/${name}_quarantine"
+  if [[ "$MODE" == captured && ( "$program" != /*/* || ! -x "$program" ) ]]; then
+    echo "bd-019.07: READER_TESTS_DIR must be the absolute path of a folder with ${name}_quarantine" >&2
     exit 5
   fi
 done
@@ -97,6 +107,7 @@ STONE=msha.mines.stone_sand_gravel
 
 if [[ "$MODE" == captured ]]; then
   MIRROR="$2" MINES="$3" HOURS="$4" PA="$5" VA="$6" OK="$7" BRSQC="$8" CRSQC="$9" USGS="${10}"
+  QCEW="${11}" PPI="${12}"
   FIXTURES="$REPO_ROOT/ingest/crates/fquarry-ingest/tests/fixtures"
   pdf() { # <step> <source> <receipt> <table>
     adopt "$1" "$MIRROR" "$2" --receipt "$3" --pdf-table-json "$(<"$FIXTURES/$4.json")"
@@ -111,6 +122,8 @@ if [[ "$MODE" == captured ]]; then
   pdf adopt-brsqc txdot.brsqc "$BRSQC" txdot_brsqc_2026_tables_1_9
   pdf adopt-crsqc txdot.crsqc "$CRSQC" txdot_crsqc_2026_table
   pdf adopt-usgs usgs.mis_conagg "$USGS" usgs_mis_2026q2_table_2
+  adopt adopt-qcew "$MIRROR" bls.qcew --receipt "$QCEW"
+  adopt adopt-ppi "$MIRROR" bls.ppi --receipt "$PPI" --json-table-json "$(<"$FIXTURES/bls_series_table.json")"
   stage
   step corpus-build 0 "${BUILT[@]}" -- "${BUILD[@]}" --real-only
   # Every code in the file's STATE column, by a separate Python reader.
@@ -123,6 +136,43 @@ if [[ "$MODE" == captured ]]; then
   show sum-of-states 0 --detail-from-stdout value=/data/result/value
   query mixed-kinds compare "$STONE $MINES PA -" "pa.dep_im.permits $PA PA 2025"
   show mixed-kinds 3 --expect-refusal FQUARRY-REF-101
+  JOBS=bls.qcew.crushed_limestone.jobs_in_third_month
+  query quarry-jobs - "bls.qcew.crushed_limestone.establishments $QCEW US 2026-Q1" "$JOBS $QCEW US 2026-Q1" \
+    "$JOBS $QCEW TX 2026-Q1" "$JOBS $QCEW AL 2026-Q1" "$JOBS $QCEW PA 2026-Q1" "$JOBS $QCEW 48091 2026-Q1"
+  show quarry-jobs 0
+  # BLS withholds the jobs of Puerto Rico's two quarries and prints a 0 there.
+  query withheld-jobs - "$JOBS $QCEW PR 2026-Q1"
+  show withheld-jobs 3 --expect-refusal FQUARRY-REF-201
+  SOLD=usgs.mis_conagg.crushed_stone.sold_or_used
+  FIVE=()
+  for place in TX PA MO FL OH; do FIVE+=("$SOLD $USGS $place 2026-Q2"); done
+  query stone-sold - "$SOLD $USGS US 2026-Q2" "$SOLD $USGS US 2025" "$SOLD $USGS AK 2025" "${FIVE[@]}"
+  show stone-sold 0
+  query stone-of-five sum "${FIVE[@]}"
+  show stone-of-five 0 --detail-from-stdout value=/data/result/value
+  # USGS withholds Delaware's figures.
+  query stone-withheld - "$SOLD $USGS DE 2026-Q2"
+  show stone-withheld 3 --expect-refusal FQUARRY-REF-201
+  # The readers' own tests on captured files, which stay out of the repository. Exactly six have to run. What a
+  # test prints stays in this folder.
+  cat >"$OUT/work/reader_tests.sh" <<'SH'
+set -euo pipefail
+passed=0
+for name in delimited json pdf xlsx; do
+  log="$0.$name.log"
+  "$1/${name}_quarantine" --ignored >"$log" 2>&1 || { grep '^test ' "$log" >&2; exit 8; }
+  count="$(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; 0 ignored;.*/\1/p' "$log")"
+  passed=$((passed + ${count:-0}))
+done
+printf '{"tests_run":%s}\n' "$passed"
+[[ "$passed" == 6 ]] || exit 8
+SH
+  CAS="$MIRROR/cas/sha256"
+  WORKBOOK="$(python3 -I -c 'import json, sys
+digest = json.load(open(sys.argv[1]))["record"]["request"]["content_sha256"]
+print(digest[:2] + "/" + digest)' "$OUT/adopt-pa.json")" || exit 8
+  FQUARRY_MIRROR_CAS="$CAS" FQUARRY_PA_WORKBOOK="$CAS/$WORKBOOK" step reader-tests 0 \
+    --detail-from-stdout tests_run -- bash "$OUT/work/reader_tests.sh" "$READER_TESTS_DIR"
   "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
   # Expected values come from separate Python readers of the captured files, never from these programs.
@@ -145,23 +195,58 @@ assert (mines["files_written"], again["files_written"]) == (4, 0) and mines["rec
 accepted = {
     "hours": ("msha.hours", 659493), "pa": ("pa.dep_im", 898), "va": ("va.dmm", 422), "ok": ("ok.dom", 11),
     "brsqc": ("txdot.brsqc", 122), "crsqc": ("txdot.crsqc", 205), "usgs": ("usgs.mis_conagg", 50),
+    "qcew": ("bls.qcew", 762), "ppi": ("bls.ppi", 37),
 }
 for step, expected in accepted.items():
     record = output(f"adopt-{step}")["record"]
     report = record["summary"]["report"]
     assert (record["request"]["source_id"], report["rows_accepted"]) == expected, step
     assert (report["rows_quarantined"], report["rows_dropped"]) == (0, 0), step
+
+
+def rows(step):
+    """The rows in the store, each as a dict of its cells."""
+    (path,) = (out / "store").rglob(output(step)["record"]["rows_sha256"])
+    header, *lines = map(json.loads, path.read_text().splitlines())
+    names = [column["name"] for column in header["columns"]]
+    return [dict(zip(names, line[2:], strict=True)) for line in lines]
+
+
+# BLS, crushed limestone quarries by county, state and nation, first quarter of 2026. BLS prints 0 for a figure that
+# it withholds. Those cells hold no figure here, and a 0 without a mark stays a 0.
+qcew = rows("adopt-qcew")
+absent = [cell for row in qcew for cell in row.values() if isinstance(cell, dict)]
+withheld, unexplained = ({"absent": reason, "printed": "0"} for reason in ("agency_suppressed", "not_observable"))
+assert (absent.count(withheld), absent.count(unexplained), len(absent)) == (20125, 119, 20244)
+assert output("adopt-qcew")["record"]["summary"]["suppressed_cells_count"] == 20125
+areas = {row["area_fips"]: row for row in qcew}
+assert len(areas) == 762
+for area, expected in {"US000": (1181, 23500, 1636), "48000": (68, 1728, 2181), "42000": (88, 2052, 1487)}.items():
+    assert tuple(areas[area][name] for name in ("qtrly_estabs", "month3_emplvl", "avg_wkly_wage")) == expected, area
+states, counties = {}, {}
+for row in qcew:
+    if row["agglvl_code"] == "58":
+        states[row["area_fips"][:2]] = row["qtrly_estabs"]
+    elif row["agglvl_code"] == "78":
+        counties[row["area_fips"][:2]] = counties.get(row["area_fips"][:2], 0) + row["qtrly_estabs"]
+assert states == counties and (len(states), sum(states.values())) == (41, 1183)
+# BLS, price index of construction sand, gravel and crushed stone. The last four months are preliminary.
+ppi = [tuple(row[name] for name in ("YEAR", "PERIOD", "VALUE", "FOOTNOTE_CODE")) for row in rows("adopt-ppi")]
+assert ppi[:4] == [("2026", "M11", "563.250", "P"), ("2026", "M10", "563.105", "P"), ("2026", "M09", "562.974", "P"),
+                   ("2026", "M08", "562.137", "P")]
+assert [row[:3] for row in ppi if row[1] == "M13"] == [("2025", "M13", "526.841"), ("2024", "M13", "492.475")]
+assert {row[3] for row in ppi[4:]} == {None}
 stage = output("stage")
 assert sorted(stage["staged"]) == sorted(["msha.mines", *(source for source, _ in accepted.values())]), stage
 assert not stage["synthetic"] and stage["not_in_corpus"] == []
 # No capture of these is a table that our readers can read: a web page, a refused request or a file of another form.
 assert stage["missing"] == [
-    "atri.costs", "bls.ppi", "bls.qcew", "doj_ftc.doc_1999_2492", "doj_ftc.doc_cemex_rinker",
-    "doj_ftc.doc_nj_asphalt", "eia.diesel", "ia.dot_t203", "nc.deq_dot", "or.odot_dogami", "sc.scdot_qpl2",
-    "sec.edgar", "sec.edgar.rule_1304", "sec.edgar.sk1304", "tceq.apo", "txdot.bids", "usgs.agg_ts", "wa.wsdot",
+    "atri.costs", "doj_ftc.doc_1999_2492", "doj_ftc.doc_cemex_rinker", "doj_ftc.doc_nj_asphalt", "eia.diesel",
+    "ia.dot_t203", "nc.deq_dot", "or.odot_dogami", "sc.scdot_qpl2", "sec.edgar", "sec.edgar.rule_1304",
+    "sec.edgar.sk1304", "tceq.apo", "txdot.bids", "usgs.agg_ts", "wa.wsdot",
 ], stage["missing"]
 built = output("corpus-build")["data"]
-assert (built["synthetic"], built["real_only"], built["source_count"]) == (False, True, 8)
+assert (built["synthetic"], built["real_only"], built["source_count"]) == (False, True, 10)
 assert not output("claim-show")["synthetic"]
 
 nation, permits, tons, permits_va, tons_va = output("claim-show")["data"]["claims"]
@@ -185,6 +270,26 @@ assert len(differs) == 1 and "Potter" in differs[0]["table"], differs
 assert [differs[0][name] for name in ("header_row", "row_sum", "printed", "difference")] == [
     974, "128800", "126800", "2000"], differs
 assert (permits_va["method"]["rows_used"], permits_va["value"], tons_va["value"]) == (422, "422", "68927119")
+
+quarries = output("quarry-jobs")["data"]["claims"]
+assert [(claim["counted"], claim["support"], claim["value"]) for claim in quarries] == [
+    ("establishment", ["US"], "1181"), ("job", ["US"], "23500"), ("job", ["TX"], "1728"), ("job", ["AL"], "821"),
+    ("job", ["PA"], "2052"), ("job", ["48091"], "371")], quarries
+assert {claim["period"] for claim in quarries} == {"2026-Q1"}
+assert [claim["findings"] for claim in quarries] == [[{"finding": "territories_not_included"}]] * 2 + [[]] * 4
+
+# USGS, crushed stone sold or used, read by eye from a picture of the page. It prints thousands of metric tons.
+sold = output("stone-sold")["data"]["claims"]
+assert [(*claim["support"], claim["period"], claim["value"]) for claim in sold] == [
+    ("US", "2026-Q2", "413000000"), ("US", "2025", "1480000000"), ("AK", "2025", "485000"),
+    ("TX", "2026-Q2", "46400000"), ("PA", "2026-Q2", "27400000"), ("MO", "2026-Q2", "23500000"),
+    ("FL", "2026-Q2", "21200000"), ("OH", "2026-Q2", "21000000")], sold
+assert {(claim["unit"], claim["method"]["printed_in"]) for claim in sold} == {("mt", "thousand_mt")}
+estimate = {"finding": "estimated_by_publisher", "rounding": {"significant_digits": 3}}
+nation = [{"finding": "territories_not_included"}, estimate, {"finding": "total_not_checked"}]
+assert [claim["findings"] for claim in sold] == [nation] * 2 + [[estimate]] * 6, sold
+# The report's text calls these five the leading states and gives them 139 million together, before rounding.
+assert output("stone-of-five")["data"]["result"]["value"] == "139500000"
 PY
   echo "bd-019.07: the captured files matched; step log: $LOG"
   exit 0
