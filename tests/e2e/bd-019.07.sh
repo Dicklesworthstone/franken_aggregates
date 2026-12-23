@@ -170,6 +170,7 @@ import http.server
 import io
 import os
 import pathlib
+import struct
 import sys
 import zipfile
 
@@ -222,9 +223,50 @@ workbook = {
     f'Type="{OFFICE}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
     "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{MAIN}"><sheetData>{body}</sheetData></worksheet>',
 }
-# The older framing of the Virginia table that the dialect still reads: magic, tag, length, rows.
-rows = b"PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\nV1\tInvented Stone\tCrushed Stone\t500\r\n"
-virginia = bytes.fromhex("d0cf11e0a1b11ae1") + b"BIFF8TBL" + len(rows).to_bytes(4, "little") + rows
+END, FREE = 0xFFFFFFFE, 0xFFFFFFFF
+
+
+def record(kind, data=b""):
+    return struct.pack("<HH", kind, len(data)) + data
+
+
+def begin(kind):
+    return record(0x0809, struct.pack("<4H2I", 0x0600, kind, 0x0DBB, 0x07CC, 0x41, 6))
+
+
+def entry(name, kind, child, start, size):
+    text = name.encode("utf-16-le")
+    return struct.pack("<64sHBB3I36xIQ", text, len(text) + 2, kind, 1, FREE, FREE, child, start, size)
+
+
+def excel97(name, rows):
+    """One worksheet as Excel 97 stored it: a stream of records inside a compound file."""
+    cells = b""
+    for at, row in enumerate(rows):
+        for column, value in enumerate(row):
+            place = struct.pack("<3H", at, column, 1)
+            if isinstance(value, int):
+                cells += record(0x0203, place + struct.pack("<d", value))
+            else:
+                cells += record(0x0204, place + struct.pack("<HB", len(value), 0) + value.encode("latin-1"))
+    book = begin(5) + record(0x00E0, struct.pack("<4xH14x", 0xFFF5)) + record(0x00E0, bytes(20))
+    # The sheet's own record says where the sheet starts: after that record and the end mark.
+    book += record(0x0085, struct.pack("<I4B", len(book) + 12 + len(name) + 4, 0, 0, len(name), 0) + name.encode())
+    stream = (book + record(0x000A) + begin(0x10) + cells + record(0x000A)).ljust(4096, b"\0")
+    assert len(stream) == 4096
+    head = struct.pack("<8s16x5H6x9I", bytes.fromhex("d0cf11e0a1b11ae1"), 0x3E, 3, 0xFFFE, 9, 6, 0, 1, 1, 0, 4096,
+                       END, 0, END, 0) + struct.pack("<109I", 0, *[FREE] * 108)
+    # Sector 0 is the allocation table, 1 the directory and 2 to 9 the stream.
+    table = struct.pack("<128I", 0xFFFFFFFD, END, *range(3, 10), END, *[FREE] * 118)
+    folder = entry("Root Entry", 5, 1, END, 0) + entry("Workbook", 2, FREE, 2, len(stream))
+    return head + table + folder.ljust(512, b"\0") + stream
+
+
+virginia = excel97("2025", [
+    ("COMPANY NAME", "PERMIT", "TYPE", "TONNAGE"),
+    ("Invented Stone", "V1", "Crushed Stone", 500),
+    ("Invented Gravel", "V2", "Sand & Gravel", 250),
+])
 pages = {
     "/terms": b"Invented terms",
     "/msha.mines": archive({"Mines.txt": ("\r\n".join(mines) + "\r\n").encode("latin-1")}),
@@ -277,11 +319,15 @@ for file, page in (("manifest", ""), ("gone", "/gone")):
         text += "\n[[sources]]" + entry.rstrip() + "\n"
     (work / f"{file}.toml").write_text(text)
 (work / "config.toml").write_text(f'mirror_user = "{user}"\nloopback_test_mode = true\ntimeout_ms = 5000\n')
-columns = zip("ABC", ("Company", "Permit", "Production"), ("OPERATOR_NAME", "PERMIT_ID", "PRODUCTION_TONS"))
-(work / "pa.json").write_text(json.dumps({
-    "sheet": "2025", "header_row": 1, "first_data_row": 2, "last_data_row": 3,
-    "columns": [{"column": c, "expected_header": e, "output_header": o} for c, e, o in columns],
-}))
+tables = {
+    "pa": (("Company", "OPERATOR_NAME"), ("Permit", "PERMIT_ID"), ("Production", "PRODUCTION_TONS")),
+    "va": (("COMPANY NAME", "COMPANY"), ("PERMIT", "PERMIT_NO"), ("TYPE", "COMMODITY"), ("TONNAGE", "SOURCE_TONS")),
+}
+for state, columns in tables.items():
+    (work / f"{state}.json").write_text(json.dumps({
+        "sheet": "2025", "header_row": 1, "first_data_row": 2, "last_data_row": 3,
+        "columns": [{"column": c, "expected_header": e, "output_header": o} for c, (e, o) in zip("ABCD", columns)],
+    }))
 PY
 unset FQUARRY_PRINCIPAL FQUARRY_MIRROR_CONFIG
 MIRROR="$OUT/mirror"
@@ -302,11 +348,11 @@ refused_adopt() { # <step> <mirror folder>
 capture capture 0 manifest msha.mines "$MIRROR"
 capture capture-pa 0 manifest pa.dep_im "$MIRROR"
 capture capture-va 0 manifest va.dmm "$MIRROR"
-MINES="$(receipt capture)" PA="$(receipt capture-pa)"
+MINES="$(receipt capture)" PA="$(receipt capture-pa)" VA="$(receipt capture-va)"
 adopt adopt "$MIRROR" msha.mines
 adopt adopt-again "$MIRROR" msha.mines
 adopt adopt-pa "$MIRROR" pa.dep_im --workbook-table-json "$(<"$OUT/work/pa.json")"
-adopt adopt-va "$MIRROR" va.dmm
+adopt adopt-va "$MIRROR" va.dmm --workbook-table-json "$(<"$OUT/work/va.json")"
 stage
 step corpus-build 0 "${BUILT[@]}" -- "${BUILD[@]}"
 # A capture from this computer is an invented file, and the real corpus must not take it.
@@ -314,7 +360,8 @@ step real-only 8 --expect-refusal FQUARRY-REF-259 --detail-from-stdout reason=/r
   "$FQUARRY_BIN" corpus build --tier mvc-0 --real-only --out "$OUT/mvc0-real.json" --json
 query claim-show ratio "$STONE $MINES PA -" "$STONE $MINES US -"
 show claim-show 0 --detail-from-stdout result=/data/result
-query claim-pa - "pa.dep_im.permits $PA PA 2025" "pa.dep_im.production $PA PA 2025"
+query claim-pa - "pa.dep_im.permits $PA PA 2025" "pa.dep_im.production $PA PA 2025" \
+  "va.dmm.permits $VA VA 2025" "va.dmm.production $VA VA 2025"
 show claim-pa 0
 query mixed-kinds compare "$STONE $MINES PA -" "pa.dep_im.permits $PA PA 2025"
 show mixed-kinds 3 --expect-refusal FQUARRY-REF-101
@@ -384,8 +431,9 @@ assert (state["value"], state["method"]["rows_excluded"]) == ("2", 3), state
 assert (nation["value"], nation["method"]["rows_excluded"]) == ("3", 2), nation
 assert nation["method"]["by"] == {"142200": "2", "144200": "1"}, nation
 assert nation["source"]["content_sha256"] == first["record"]["request"]["content_sha256"]
-permits, tons = output("claim-pa")["data"]["claims"]
+permits, tons, permits_va, tons_va = output("claim-pa")["data"]["claims"]
 assert (permits["value"], permits["counted"], tons["value"]) == ("2", "permit", "300"), (permits, tons)
+assert (permits_va["value"], permits_va["counted"], tons_va["value"]) == ("2", "permit", "750"), (permits_va, tons_va)
 refused = out / "refused-store"
 assert not refused.exists() or not any(path.is_file() for path in refused.rglob("*")), "a refusal wrote a file"
 PY
