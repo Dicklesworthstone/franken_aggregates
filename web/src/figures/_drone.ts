@@ -31,8 +31,8 @@ function through(points: readonly P2[], x: number) {
   }
   return points.at(-1)![1];
 }
-/** Copies of a rotor drawn across the time a camera's shutter is open. */
-const [GHOSTS, SHUTTER] = [22, 1 / 640];
+/** Copies of a rotor drawn across the time that one picture on the screen stands for. */
+const [GHOSTS, PICTURE] = [36, 1 / 60];
 
 type Finish = "shell" | "dark" | "metal" | "copper" | "glass" | "lens" | "red" | "green" | "white" | "grille";
 
@@ -427,7 +427,7 @@ export async function craft(): Promise<Craft> {
   rolls.add(eye);
 
   await breathe();
-  // Bell, hub and two blades of each rotor. Several copies stand for one turning while the shutter is open.
+  // Bell, hub and two blades of each rotor. Several copies stand for one that turns while a picture is shown.
   const rotors = ROTORS.map(([sx, sz, way]) => {
     const mount = new THREE.Group();
     mount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis(sx, sz, way));
@@ -464,13 +464,15 @@ export async function craft(): Promise<Craft> {
       rotors.forEach(({ bell, wing, way }, i) => {
         const [angle, rate] = spins[i]!;
         bell.rotation.y = angle;
-        const sweep = way * Math.min(rate * SHUTTER, Math.PI / 2);
+        // From half a turn on, the two blades pass everywhere: a disc, which looks the same from any starting angle.
+        const sweep = Math.min(rate * PICTURE, Math.PI);
+        const from = sweep < Math.PI ? angle : 0;
         for (let k = 0; k < GHOSTS; k++) {
-          for (const half of [0, 1]) wing.setMatrixAt(k * 2 + half, m.makeRotationY(angle + (sweep * k) / (GHOSTS - 1) + half * Math.PI));
+          for (const half of [0, 1]) wing.setMatrixAt(k * 2 + half, m.makeRotationY(from + (way * sweep * k) / GHOSTS + half * Math.PI));
         }
         wing.instanceMatrix.needsUpdate = true;
         const material = wing.material as THREE.MeshPhysicalMaterial;
-        material.opacity = 1 - 0.89 * Math.min(1, rate / 90);
+        material.opacity = 1 - 0.9 * (sweep / Math.PI) ** 0.5;
       });
     },
   };
