@@ -2,20 +2,18 @@
 //! and the Day-1 standalone forecast manifest writer (`xtask::forecast_day1`).
 
 mod mined_chain;
+mod mined_evidence;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use fquarry_wire::commitment_log::{
-    CommitmentKind, CommitmentManifest, TIME_EVIDENCE_SCHEMA, TimeEvidence, commitment_entry,
-};
+use fquarry_wire::commitment_log::TimeEvidence;
 use fquarry_wire::hex::HexBytes;
-use fquarry_wire::time_anchor::{
-    ANCHOR_POLICY, AnchorPolicy, AnchorStep, TIME_ANCHOR_SCHEMA, TimeAnchorProof,
-};
-use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorPolicy};
+use mined_chain::TEST_ANCHOR_POLICY;
+use mined_evidence::mined_time_evidence;
 use proptest::prelude::*;
 use tempfile::TempDir;
 use xtask::forecast_day1::{
@@ -901,41 +899,11 @@ fn test_live_witness_config_for_seed(seed: [u8; 32]) -> (SigningKey, WitnessTrus
     (signing_key, cfg)
 }
 
-/// Time evidence for one commitment: a manifest signed by `signing_key`, under a chain mined here whose
-/// median later block time is `upper_bound_ns`.
-fn mined_time_evidence(
-    signing_key: &SigningKey,
-    commitment_digest: Digest,
-    upper_bound_ns: i128,
-) -> TimeEvidence {
-    let salt = HexBytes([0x42; 32]);
-    let entry = commitment_entry(
-        CommitmentKind::Forecast,
-        &salt,
-        &HexBytes(*commitment_digest.as_bytes()),
-    );
-    let manifest = CommitmentManifest::after(None, vec![entry]).unwrap();
-    let subject = manifest.subject().unwrap();
-    let median = u32::try_from(upper_bound_ns / 1_000_000_000).unwrap();
-    let signature = signing_key.sign(&manifest.signing_preimage().unwrap());
-    TimeEvidence {
-        schema: TIME_EVIDENCE_SCHEMA.to_string(),
-        manifest,
-        manifest_signature: HexBytes(signature.to_bytes()),
-        salt,
-        proof: TimeAnchorProof {
-            schema: TIME_ANCHOR_SCHEMA.to_string(),
-            subject,
-            steps: vec![AnchorStep::Sha256],
-            headers: mine_on(sha256(&subject.0), median),
-        },
-    }
-}
-
 /// [`mined_time_evidence`] from the live test witness.
 fn live_time_evidence(commitment_digest: Digest, upper_bound_ns: i128) -> TimeEvidence {
     let signing_key = SigningKey::from_bytes(&LIVE_WITNESS_SEED);
-    mined_time_evidence(&signing_key, commitment_digest, upper_bound_ns)
+    let commitment = HexBytes(*commitment_digest.as_bytes());
+    mined_time_evidence(&signing_key, commitment, upper_bound_ns)
 }
 
 fn proof_digest(evidence: &TimeEvidence) -> Digest {
@@ -1558,7 +1526,7 @@ fn genuine_signature_without_matching_time_evidence_refused() {
     // The same manifest signed by a key that is not the trust root's.
     let stranger = mined_time_evidence(
         &SigningKey::from_bytes(&OTHER_WITNESS_SEED),
-        comm_digest,
+        HexBytes(*comm_digest.as_bytes()),
         LIVE_UPPER_BOUND_NS,
     );
     refuse(

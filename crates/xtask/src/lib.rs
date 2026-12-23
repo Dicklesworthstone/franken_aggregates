@@ -20,3 +20,4 @@ pub mod smokelog;
 pub mod stack_admission;
 pub mod stack_use;
 pub mod time_witness;
+pub mod verify_bundle;

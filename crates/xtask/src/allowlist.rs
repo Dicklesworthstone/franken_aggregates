@@ -92,6 +92,13 @@ pub const ALLOWED_XTASK_COMMANDS: &[XtaskCommandSpec] = &[
         gate: "GATE-FCST-01",
         kill_criterion: "Retire only if superseded by a dedicated witness binary under its own OS user that reads the same commitment log and issues byte-identical records.",
     },
+    XtaskCommandSpec {
+        name: "verify-bundle",
+        owner: "WP-06/BD-068.02",
+        consumer: "tests/e2e battery scripts, the producer, witness and verifier accounts of the BD-013 run",
+        gate: "GATE-VERIFY-01",
+        kill_criterion: "Retire only if superseded by a first-class producer that seals byte-identical bundles from observed step logs.",
+    },
 ];
 
 /// Look up a command name in the `xtask` allowlist.

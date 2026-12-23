@@ -2330,6 +2330,7 @@ pub fn run_int_slice_004() -> Result<(Slice004Result, Vec<String>), SliceError> 
             target_state: "L".into(),
             accuracy: ExactRatio::new(95, 100).expect("95%"),
             criterion: EvidenceValueCriterion::MinimaxExpectedRegret,
+            prior_interval: None,
             value_of_evidence: regret_reduction,
             residual_regret: with_test_regret,
         },

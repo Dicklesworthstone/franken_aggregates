@@ -875,7 +875,8 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
     let tmp = isolated_tempdir_outside_repo();
 
     // Stub `rch` asserting strict remote flags, clean-overlay, locked `-p fquarry-runtime --target`,
-    // and zero RCH_CARGO_WRAPPER_BYPASS=1; routes darwin -> mminiold and linux -> ts1.
+    // and zero RCH_CARGO_WRAPPER_BYPASS=1; routes darwin -> mminiold and linux -> ts1. The first linux
+    // dispatch answers that every worker is busy (103), so the script has to submit it again.
     let fake_rch = tmp.path().join("fake_rch_ok.sh");
     fs::write(
         &fake_rch,
@@ -895,6 +896,11 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
              exit 0\n\
              ;;\n\
            *\"exec --clean-overlay --base \"*\"--no-overlay -- cargo build --locked -j 1 -p fquarry-runtime --target x86_64-unknown-linux-gnu\"*)\n\
+             if [[ ! -e \"$0.busy\" ]]; then\n\
+               : >\"$0.busy\"\n\
+               echo '[RCH] remote required; refusing local fallback (all workers at capacity)' >&2\n\
+               exit 103\n\
+             fi\n\
              echo '   Compiling fquarry-runtime v0.1.0'\n\
              echo '[RCH] remote ts1 (2.3s)'\n\
              exit 0\n\
@@ -926,6 +932,7 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
         )
         .env("BD00102_SKIP_METADATA", "1")
         .env("BD00102_OFFLINE", "0")
+        .env("BD00102_DISPATCH_PAUSE_SECS", "0")
         .output()
         .expect("run bd-001.02.sh via fake rch");
 
@@ -969,6 +976,21 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
         x86_64["detail"]["runner_receipt_id"].as_str(),
         Some("RchWorker@ts1")
     );
+    assert!(tmp.path().join("fake_rch_ok.sh.busy").exists());
+
+    // Both receipts stay beside the log, because BD-066 admits them.
+    for (step, target) in [
+        ("build-aarch64", "aarch64-apple-darwin"),
+        ("build-x86_64", "x86_64-unknown-linux-gnu"),
+    ] {
+        let path = tmp
+            .path()
+            .join(format!("rch_dispatch_ok.{step}.receipt.json"));
+        let kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("kept receipt")).expect("receipt JSON");
+        assert_eq!(kept["receipt"]["target"].as_str(), Some(target));
+        assert_eq!(kept["receipt"]["status"].as_str(), Some("Succeeded"));
+    }
 }
 
 #[cfg(unix)]
@@ -1058,6 +1080,7 @@ fn smoke_script_planted_negatives_wrong_triple_dispatch_failure_local_fallback_a
         )
         .env("BD00102_SKIP_METADATA", "1")
         .env("BD00102_OFFLINE", "0")
+        .env("BD00102_DISPATCH_ATTEMPTS", "1")
         .output()
         .expect("run dispatch-failure planted negative");
     assert_eq!(fail_out.status.code(), Some(EXIT_VERIFY_FAILURE));
