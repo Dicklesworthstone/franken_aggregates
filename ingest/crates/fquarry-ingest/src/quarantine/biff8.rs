@@ -22,25 +22,38 @@ pub(super) struct DecodedTable {
 }
 
 pub(super) fn decode_table(
-    raw: &[u8], selection: &WorkbookSelection, dialect: &DialectRow,
+    raw: &[u8],
+    selection: &WorkbookSelection,
+    dialect: &DialectRow,
 ) -> Result<DecodedTable, IngestError> {
-    selection.validate().map_err(|_| refusal("invalid_workbook_table_selection"))?;
+    selection
+        .validate()
+        .map_err(|_| refusal("invalid_workbook_table_selection"))?;
     if selection.last_data_row > 65_536
-        || selection.columns.iter().any(|column| column.column_index().is_none_or(|index| index > 256))
+        || selection
+            .columns
+            .iter()
+            .any(|column| column.column_index().is_none_or(|index| index > 256))
     {
         return Err(refusal("biff8_table_coordinate_out_of_range"));
     }
     if dialect.delimiter != "\t" {
         return Err(refusal("unsupported_biff8_table_delimiter"));
     }
-    let pii: BTreeSet<String> = dialect.pii_drop_columns.iter()
-        .map(|name| name.to_ascii_uppercase()).collect();
+    let pii: BTreeSet<String> = dialect
+        .pii_drop_columns
+        .iter()
+        .map(|name| name.to_ascii_uppercase())
+        .collect();
     if selection.columns.iter().any(|column| {
         pii.contains(&column.expected_header.trim().to_ascii_uppercase())
             && !pii.contains(&column.output_header.to_ascii_uppercase())
     }) {
         return Err(IngestError::new(
-            FQUARRY_REF_265, 7, "G-DATA-CONF", "biff8_pii_column_mapping_refused",
+            FQUARRY_REF_265,
+            7,
+            "G-DATA-CONF",
+            "biff8_pii_column_mapping_refused",
             "A native personal-contact column cannot become a retained output column",
             "fquarry data dialect list",
         ));
@@ -48,7 +61,10 @@ pub(super) fn decode_table(
     let stream = workbook_stream(raw)?;
     let mut records_scanned = 0;
     let globals = Globals::read(&stream.bytes, &mut records_scanned)?;
-    let selected = globals.sheets.iter().find(|sheet| sheet.name == selection.sheet)
+    let selected = globals
+        .sheets
+        .iter()
+        .find(|sheet| sheet.name == selection.sheet)
         .filter(|sheet| sheet.kind == 0)
         .ok_or_else(|| refusal("biff8_selected_worksheet_missing"))?;
     for sheet in &globals.sheets {
@@ -56,10 +72,20 @@ pub(super) fn decode_table(
             return Err(refusal("invalid_biff8_sheet_offset"));
         }
     }
-    let end = globals.sheets.iter().filter(|sheet| sheet.offset > selected.offset)
-        .map(|sheet| sheet.offset).min().unwrap_or(stream.bytes.len());
+    let end = globals
+        .sheets
+        .iter()
+        .filter(|sheet| sheet.offset > selected.offset)
+        .map(|sheet| sheet.offset)
+        .min()
+        .unwrap_or(stream.bytes.len());
     let (text, consumed_end) = selected_table(
-        &stream.bytes, selected.offset, end, selection, &globals, &mut records_scanned,
+        &stream.bytes,
+        selected.offset,
+        end,
+        selection,
+        &globals,
+        &mut records_scanned,
     )?;
     Ok(DecodedTable {
         text,
@@ -89,7 +115,9 @@ struct Records<'a, 'b> {
 
 impl<'a> Records<'a, '_> {
     fn peek(&self) -> Result<Record<'a>, IngestError> {
-        let header = self.bytes.get(self.offset..self.offset.saturating_add(4))
+        let header = self
+            .bytes
+            .get(self.offset..self.offset.saturating_add(4))
             .filter(|_| self.offset + 4 <= self.end)
             .ok_or_else(|| refusal("truncated_biff8_record"))?;
         let length = word(header, 2)? as usize;
@@ -97,7 +125,11 @@ impl<'a> Records<'a, '_> {
         if length > MAX_RECORD_BYTES || end > self.end {
             return Err(refusal("invalid_biff8_record_length"));
         }
-        Ok(Record { kind: word(header, 0)?, data: &self.bytes[self.offset + 4..end], end })
+        Ok(Record {
+            kind: word(header, 0)?,
+            data: &self.bytes[self.offset + 4..end],
+            end,
+        })
     }
 
     fn next(&mut self) -> Result<Record<'a>, IngestError> {
@@ -112,8 +144,10 @@ impl<'a> Records<'a, '_> {
 }
 
 fn require_bof(record: &Record<'_>, kind: u16) -> Result<(), IngestError> {
-    if record.kind != 0x0809 || record.data.len() != 16
-        || word(record.data, 0)? != 0x0600 || word(record.data, 2)? != kind
+    if record.kind != 0x0809
+        || record.data.len() != 16
+        || word(record.data, 0)? != 0x0600
+        || word(record.data, 2)? != kind
     {
         return Err(refusal("unsupported_biff8_substream"));
     }
@@ -140,9 +174,19 @@ struct Globals {
 
 impl Globals {
     fn read(bytes: &[u8], count: &mut u64) -> Result<Self, IngestError> {
-        let mut records = Records { bytes, offset: 0, end: bytes.len(), count };
+        let mut records = Records {
+            bytes,
+            offset: 0,
+            end: bytes.len(),
+            count,
+        };
         require_bof(&records.next()?, 0x0005)?;
-        let mut result = Self { sheets: Vec::new(), strings: Vec::new(), formats: Vec::new(), end: 0 };
+        let mut result = Self {
+            sheets: Vec::new(),
+            strings: Vec::new(),
+            formats: Vec::new(),
+            end: 0,
+        };
         let mut names = BTreeSet::new();
         let mut offsets = BTreeSet::new();
         let mut saw_sst = false;
@@ -157,19 +201,28 @@ impl Globals {
                 0x002F => return Err(refusal("encrypted_biff8_workbook")),
                 0x0085 => {
                     let data = record.data;
-                    if data.len() < 8 || data[4] > 2 || !matches!(data[5], 0 | 1 | 2 | 6)
-                        || data[6] == 0 || data[6] > 31 || data[7] > 1
+                    if data.len() < 8
+                        || data[4] > 2
+                        || !matches!(data[5], 0 | 1 | 2 | 6)
+                        || data[6] == 0
+                        || data[6] > 31
+                        || data[7] > 1
                     {
                         return Err(refusal("invalid_biff8_sheet_declaration"));
                     }
                     let name = unicode(&data[8..], data[6] as usize, data[7] == 1)?;
                     let offset = dword(data, 0)? as usize;
-                    if !names.insert(name.to_ascii_lowercase()) || !offsets.insert(offset)
+                    if !names.insert(name.to_ascii_lowercase())
+                        || !offsets.insert(offset)
                         || result.sheets.len() >= 1024
                     {
                         return Err(refusal("duplicate_or_over_budget_biff8_sheet"));
                     }
-                    result.sheets.push(Sheet { name, offset, kind: data[5] });
+                    result.sheets.push(Sheet {
+                        name,
+                        offset,
+                        kind: data[5],
+                    });
                 }
                 0x00FC => {
                     if saw_sst {
@@ -188,8 +241,15 @@ impl Globals {
                     }
                     let flags = word(record.data, 4)?;
                     let parent = (flags >> 4) as usize;
-                    let parent = if flags & 4 != 0 && parent == 0x0FFF { None } else { Some(parent) };
-                    result.formats.push(CellFormat { number: word(record.data, 2)?, parent });
+                    let parent = if flags & 4 != 0 && parent == 0x0FFF {
+                        None
+                    } else {
+                        Some(parent)
+                    };
+                    result.formats.push(CellFormat {
+                        number: word(record.data, 2)?,
+                        parent,
+                    });
                 }
                 // Redefining built-in formats would invalidate their fixed meaning.
                 0x041E if word(record.data, 0)? < 164 => {
@@ -207,7 +267,9 @@ impl Globals {
             if !seen.insert(index) || seen.len() > 32 {
                 return Err(refusal("invalid_biff8_format_inheritance"));
             }
-            let format = self.formats.get(index)
+            let format = self
+                .formats
+                .get(index)
                 .ok_or_else(|| refusal("invalid_biff8_cell_format_index"))?;
             if format.number > 4 {
                 return Err(refusal("unsupported_biff8_numeric_style"));
@@ -223,7 +285,12 @@ fn unicode(bytes: &[u8], count: usize, wide: bool) -> Result<String, IngestError
         return Err(refusal("invalid_biff8_unicode_length"));
     }
     let units: Vec<u16> = if wide {
-        bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect()
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect()
     } else {
         bytes.iter().map(|byte| u16::from(*byte)).collect()
     };
@@ -255,9 +322,12 @@ impl StringSegments<'_> {
 
     fn take(&mut self, count: usize) -> Result<&[u8], IngestError> {
         self.advance()?;
-        let end = self.offset.checked_add(count)
+        let end = self
+            .offset
+            .checked_add(count)
             .ok_or_else(|| refusal("invalid_biff8_shared_string_length"))?;
-        let value = self.parts[self.part].get(self.offset..end)
+        let value = self.parts[self.part]
+            .get(self.offset..end)
             .ok_or_else(|| refusal("split_biff8_string_metadata"))?;
         self.offset = end;
         Ok(value)
@@ -280,13 +350,21 @@ impl StringSegments<'_> {
         if count > 32767 || flags & !0x0D != 0 {
             return Err(refusal("unsupported_biff8_shared_string"));
         }
-        let metadata_bytes = if flags & 8 != 0 { 2 } else { 0 }
-            + if flags & 4 != 0 { 4 } else { 0 };
+        let metadata_bytes =
+            if flags & 8 != 0 { 2 } else { 0 } + if flags & 4 != 0 { 4 } else { 0 };
         if self.parts[self.part].len() - self.offset < metadata_bytes {
             return Err(refusal("split_biff8_string_metadata"));
         }
-        let runs = if flags & 8 != 0 { word(self.take(2)?, 0)? as usize } else { 0 };
-        let extended = if flags & 4 != 0 { dword(self.take(4)?, 0)? as usize } else { 0 };
+        let runs = if flags & 8 != 0 {
+            word(self.take(2)?, 0)? as usize
+        } else {
+            0
+        };
+        let extended = if flags & 4 != 0 {
+            dword(self.take(4)?, 0)? as usize
+        } else {
+            0
+        };
         let mut wide = flags & 1 != 0;
         let mut units = Vec::with_capacity(count);
         while units.len() < count {
@@ -299,7 +377,11 @@ impl StringSegments<'_> {
                 wide = flag == 1;
             }
             let bytes = self.take(if wide { 2 } else { 1 })?;
-            units.push(if wide { u16::from_le_bytes([bytes[0], bytes[1]]) } else { u16::from(bytes[0]) });
+            units.push(if wide {
+                u16::from_le_bytes([bytes[0], bytes[1]])
+            } else {
+                u16::from(bytes[0])
+            });
         }
         for _ in 0..runs {
             // A complete FormatRun stays together even when the run array
@@ -314,13 +396,20 @@ impl StringSegments<'_> {
     }
 
     fn finished(&self) -> bool {
-        self.parts.iter().enumerate().skip(self.part)
+        self.parts
+            .iter()
+            .enumerate()
+            .skip(self.part)
             .all(|(index, part)| part.len() == if index == self.part { self.offset } else { 0 })
     }
 }
 
 fn shared_strings(parts: &[&[u8]]) -> Result<Vec<String>, IngestError> {
-    let mut cursor = StringSegments { parts, part: 0, offset: 0 };
+    let mut cursor = StringSegments {
+        parts,
+        part: 0,
+        offset: 0,
+    };
     let header = cursor.take(8)?;
     let count = dword(header, 4)? as usize;
     if count > MAX_STRINGS || dword(header, 0)? < count as u32 {
@@ -330,7 +419,8 @@ fn shared_strings(parts: &[&[u8]]) -> Result<Vec<String>, IngestError> {
     let mut bytes = 0usize;
     for _ in 0..count {
         let value = cursor.text()?;
-        bytes = bytes.checked_add(value.len())
+        bytes = bytes
+            .checked_add(value.len())
             .filter(|bytes| *bytes <= MAX_STRING_BYTES)
             .ok_or_else(|| refusal("biff8_shared_string_budget_exceeded"))?;
         strings.push(value);
@@ -371,9 +461,15 @@ impl SelectedCells<'_> {
             }
             return Ok(());
         }
-        let cost = value.len().checked_mul(2).and_then(|size| size.checked_add(3))
+        let cost = value
+            .len()
+            .checked_mul(2)
+            .and_then(|size| size.checked_add(3))
             .ok_or_else(|| refusal("biff8_table_byte_budget_exceeded"))?;
-        self.bytes = self.bytes.checked_add(cost).filter(|size| *size <= MAX_TABLE_BYTES)
+        self.bytes = self
+            .bytes
+            .checked_add(cost)
+            .filter(|size| *size <= MAX_TABLE_BYTES)
             .ok_or_else(|| refusal("biff8_table_byte_budget_exceeded"))?;
         self.values.insert((row, column), value.to_owned());
         Ok(())
@@ -381,21 +477,39 @@ impl SelectedCells<'_> {
 
     fn intersects(&self, first_row: u32, last_row: u32, first_col: u32, last_col: u32) -> bool {
         let rows = (first_row..=last_row).contains(&self.selection.header_row)
-            || (first_row <= self.selection.last_data_row && last_row >= self.selection.first_data_row);
+            || (first_row <= self.selection.last_data_row
+                && last_row >= self.selection.first_data_row);
         rows && self.columns.range(first_col..=last_col).next().is_some()
     }
 }
 
 fn selected_table(
-    bytes: &[u8], offset: usize, end: usize, selection: &WorkbookSelection,
-    globals: &Globals, count: &mut u64,
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    selection: &WorkbookSelection,
+    globals: &Globals,
+    count: &mut u64,
 ) -> Result<(String, usize), IngestError> {
-    let mut records = Records { bytes, offset, end, count };
+    let mut records = Records {
+        bytes,
+        offset,
+        end,
+        count,
+    };
     require_bof(&records.next()?, 0x0010)?;
-    let columns = selection.columns.iter().enumerate()
-        .map(|(index, column)| (column.column_index().expect("validated column"), index)).collect();
+    let columns = selection
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| (column.column_index().expect("validated column"), index))
+        .collect();
     let mut cells = SelectedCells {
-        selection, columns, seen: BTreeSet::new(), values: BTreeMap::new(), bytes: 0,
+        selection,
+        columns,
+        seen: BTreeSet::new(),
+        values: BTreeMap::new(),
+        bytes: 0,
     };
     let consumed_end = loop {
         let record = records.next()?;
@@ -410,8 +524,10 @@ fn selected_table(
                 return Err(refusal("unsupported_legacy_biff_cell_record"));
             }
             0x0200 => {
-                if data.len() != 14 || dword(data, 0)? > dword(data, 4)?
-                    || dword(data, 4)? > 65_536 || word(data, 8)? > word(data, 10)?
+                if data.len() != 14
+                    || dword(data, 0)? > dword(data, 4)?
+                    || dword(data, 4)? > 65_536
+                    || word(data, 8)? > word(data, 10)?
                     || word(data, 10)? > 256
                 {
                     return Err(refusal("invalid_biff8_dimensions"));
@@ -438,7 +554,9 @@ fn selected_table(
                         cells.insert(row, column, &exact_rk(dword(data, 6)?)?.to_string())?;
                     }
                     0x00FD if data.len() == 10 => {
-                        let value = globals.strings.get(dword(data, 6)? as usize)
+                        let value = globals
+                            .strings
+                            .get(dword(data, 6)? as usize)
                             .ok_or_else(|| refusal("invalid_biff8_shared_string_index"))?;
                         cells.insert(row, column, value)?;
                     }
@@ -457,7 +575,10 @@ fn selected_table(
                 let first = word(data, 2)?;
                 let last = word(data, data.len().saturating_sub(2))?;
                 let stride = if record.kind == 0x00BD { 6 } else { 2 };
-                if first > last || last > 255 || data.len() != 6 + (usize::from(last - first) + 1) * stride {
+                if first > last
+                    || last > 255
+                    || data.len() != 6 + (usize::from(last - first) + 1) * stride
+                {
                     return Err(refusal("invalid_biff8_multiple_cell_record"));
                 }
                 if cells.selected_row(row) {
@@ -478,8 +599,14 @@ fn selected_table(
                     return Err(refusal("invalid_biff8_merged_cells"));
                 }
                 for range in data[2..].as_chunks::<8>().0 {
-                    let (first_row, last_row) = (u32::from(word(range, 0)?) + 1, u32::from(word(range, 2)?) + 1);
-                    let (first_col, last_col) = (u32::from(word(range, 4)?) + 1, u32::from(word(range, 6)?) + 1);
+                    let (first_row, last_row) = (
+                        u32::from(word(range, 0)?) + 1,
+                        u32::from(word(range, 2)?) + 1,
+                    );
+                    let (first_col, last_col) = (
+                        u32::from(word(range, 4)?) + 1,
+                        u32::from(word(range, 6)?) + 1,
+                    );
                     if first_row > last_row || first_col > last_col || last_col > 256 {
                         return Err(refusal("invalid_biff8_merged_cells"));
                     }
@@ -518,12 +645,24 @@ fn selected_table(
         }
     }
     let mut text = String::new();
-    append_row(&mut text, selection.columns.iter().map(|column| column.output_header.as_str()))?;
+    append_row(
+        &mut text,
+        selection
+            .columns
+            .iter()
+            .map(|column| column.output_header.as_str()),
+    )?;
     for row in selection.first_data_row..=selection.last_data_row {
-        append_row(&mut text, selection.columns.iter().map(|column| {
-            cells.values.get(&(row, column.column_index().expect("validated column")))
-                .map(String::as_str).unwrap_or("")
-        }))?;
+        append_row(
+            &mut text,
+            selection.columns.iter().map(|column| {
+                cells
+                    .values
+                    .get(&(row, column.column_index().expect("validated column")))
+                    .map(String::as_str)
+                    .unwrap_or("")
+            }),
+        )?;
     }
     Ok((text, consumed_end))
 }
@@ -540,7 +679,11 @@ fn exact_number(bits: u64, divide_by_100: bool) -> Result<i128, IngestError> {
     if mantissa == 0 {
         return Ok(0);
     }
-    let mut shift = if exponent == 0 { -1074 } else { exponent - 1023 - 52 };
+    let mut shift = if exponent == 0 {
+        -1074
+    } else {
+        exponent - 1023 - 52
+    };
     if divide_by_100 {
         // Cancel 100 = 25 * 2^2 before shifting, so a representable scaled
         // integer does not overflow an intermediate unscaled magnitude.
@@ -586,18 +729,32 @@ fn exact_rk(value: u32) -> Result<i128, IngestError> {
     }
 }
 
-fn append_row<'a>(output: &mut String, values: impl Iterator<Item = &'a str>) -> Result<(), IngestError> {
+fn append_row<'a>(
+    output: &mut String,
+    values: impl Iterator<Item = &'a str>,
+) -> Result<(), IngestError> {
     for (index, value) in values.enumerate() {
-        let cost = value.len().checked_mul(2).and_then(|size| size.checked_add(3))
+        let cost = value
+            .len()
+            .checked_mul(2)
+            .and_then(|size| size.checked_add(3))
             .ok_or_else(|| refusal("biff8_table_byte_budget_exceeded"))?;
-        if output.len().checked_add(cost).is_none_or(|size| size > MAX_TABLE_BYTES) {
+        if output
+            .len()
+            .checked_add(cost)
+            .is_none_or(|size| size > MAX_TABLE_BYTES)
+        {
             return Err(refusal("biff8_table_byte_budget_exceeded"));
         }
-        if index > 0 { output.push('\t'); }
+        if index > 0 {
+            output.push('\t');
+        }
         output.push('"');
         for character in value.chars() {
             output.push(character);
-            if character == '"' { output.push('"'); }
+            if character == '"' {
+                output.push('"');
+            }
         }
         output.push('"');
     }
@@ -607,7 +764,10 @@ fn append_row<'a>(output: &mut String, values: impl Iterator<Item = &'a str>) ->
 
 pub(super) fn refusal(reason: &'static str) -> IngestError {
     IngestError::new(
-        FQUARRY_REF_261, 8, "G-DATA-QUAR", reason,
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        reason,
         "BIFF8 input does not satisfy the explicitly selected, bounded integer-table contract",
         "fquarry data dialect list",
     )
@@ -620,7 +780,8 @@ mod tests {
     #[test]
     fn binary_numbers_are_exact_including_large_integers_and_signed_boundary() {
         for (bits, expected) in [
-            (0, 0), (0x8000_0000_0000_0000, 0),
+            (0, 0),
+            (0x8000_0000_0000_0000, 0),
             (0x4039_0000_0000_0000, 25),
             (0x4340_0000_0000_0001, 9_007_199_254_740_994),
             (0xC340_0000_0000_0001, -9_007_199_254_740_994),
@@ -630,26 +791,41 @@ mod tests {
             assert_eq!(exact_number(bits, false).unwrap(), expected);
         }
         for bits in [0x3FE0_0000_0000_0000, 1] {
-            assert_eq!(exact_number(bits, false).unwrap_err().reason, "non_integral_biff8_number");
+            assert_eq!(
+                exact_number(bits, false).unwrap_err().reason,
+                "non_integral_biff8_number"
+            );
         }
         for bits in [0x47E0_0000_0000_0000, 0x47F0_0000_0000_0000] {
-            assert_eq!(exact_number(bits, false).unwrap_err().reason, "biff8_integer_out_of_range");
+            assert_eq!(
+                exact_number(bits, false).unwrap_err().reason,
+                "biff8_integer_out_of_range"
+            );
         }
         for bits in [0x7FF0_0000_0000_0000, 0x7FF8_0000_0000_0000] {
-            assert_eq!(exact_number(bits, false).unwrap_err().reason, "non_finite_biff8_number");
+            assert_eq!(
+                exact_number(bits, false).unwrap_err().reason,
+                "non_finite_biff8_number"
+            );
         }
     }
 
     #[test]
     fn rk_integer_float_and_decimal_scaling_never_round() {
         for (value, expected) in [
-            ((25u32 << 2) | 2, 25), (((-25i32 as u32) << 2) | 2, -25),
-            ((2500u32 << 2) | 3, 25), (((-2500i32 as u32) << 2) | 3, -25),
-            (0x4039_0000, 25), (0x40A3_8801, 25),
+            ((25u32 << 2) | 2, 25),
+            (((-25i32 as u32) << 2) | 2, -25),
+            ((2500u32 << 2) | 3, 25),
+            (((-2500i32 as u32) << 2) | 3, -25),
+            (0x4039_0000, 25),
+            (0x40A3_8801, 25),
         ] {
             assert_eq!(exact_rk(value).unwrap(), expected);
         }
-        assert_eq!(exact_rk((25 << 2) | 3).unwrap_err().reason, "non_integral_biff8_number");
+        assert_eq!(
+            exact_rk((25 << 2) | 3).unwrap_err().reason,
+            "non_integral_biff8_number"
+        );
     }
 
     #[test]
@@ -657,28 +833,54 @@ mod tests {
         let mut first = [3u32.to_le_bytes(), 3u32.to_le_bytes()].concat();
         first.extend_from_slice(&[6, 0, 0, b'N', b'o', b'r']);
         let second = [
-            1, b't', 0, b'h', 0, 0xE9, 0,
-            2, 0, 1, 0x3D, 0xD8, 0xA7, 0xDE,
-            2, 0, 9, 2, 0, b'X', 0, b'Y', 0, 0, 0, 0, 0,
+            1, b't', 0, b'h', 0, 0xE9, 0, 2, 0, 1, 0x3D, 0xD8, 0xA7, 0xDE, 2, 0, 9, 2, 0, b'X', 0,
+            b'Y', 0, 0, 0, 0, 0,
         ];
         let third = [1, 0, 0, 0];
-        assert_eq!(shared_strings(&[&first, &second, &third]).unwrap(), ["Northé", "🚧", "XY"]);
+        assert_eq!(
+            shared_strings(&[&first, &second, &third]).unwrap(),
+            ["Northé", "🚧", "XY"]
+        );
         let partial_run = &second[..second.len() - 2];
-        assert_eq!(shared_strings(&[&first, partial_run, &[0, 0, 1, 0, 0, 0]])
-            .unwrap_err().reason, "split_biff8_string_metadata");
+        assert_eq!(
+            shared_strings(&[&first, partial_run, &[0, 0, 1, 0, 0, 0]])
+                .unwrap_err()
+                .reason,
+            "split_biff8_string_metadata"
+        );
     }
 
     #[test]
     fn string_counts_and_record_counts_cannot_drive_unbounded_allocations() {
         let header = [u32::MAX.to_le_bytes(), u32::MAX.to_le_bytes()].concat();
-        assert_eq!(shared_strings(&[&header]).unwrap_err().reason, "biff8_shared_string_budget_exceeded");
+        assert_eq!(
+            shared_strings(&[&header]).unwrap_err().reason,
+            "biff8_shared_string_budget_exceeded"
+        );
         let mut count = MAX_RECORDS;
-        let mut records = Records { bytes: &[0x0A, 0, 0, 0], offset: 0, end: 4, count: &mut count };
-        assert_eq!(records.next().err().unwrap().reason, "biff8_record_budget_exceeded");
+        let mut records = Records {
+            bytes: &[0x0A, 0, 0, 0],
+            offset: 0,
+            end: 4,
+            count: &mut count,
+        };
+        assert_eq!(
+            records.next().err().unwrap().reason,
+            "biff8_record_budget_exceeded"
+        );
         let split_character: &[u8] = &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, b'A'];
-        assert_eq!(shared_strings(&[split_character, &[1, 0]]).unwrap_err().reason, "split_biff8_string_metadata");
+        assert_eq!(
+            shared_strings(&[split_character, &[1, 0]])
+                .unwrap_err()
+                .reason,
+            "split_biff8_string_metadata"
+        );
         let split_metadata: &[u8] = &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8];
-        assert_eq!(shared_strings(&[split_metadata, &[1, 0, b'A', 0, 0, 0, 0]])
-            .unwrap_err().reason, "split_biff8_string_metadata");
+        assert_eq!(
+            shared_strings(&[split_metadata, &[1, 0, b'A', 0, 0, 0, 0]])
+                .unwrap_err()
+                .reason,
+            "split_biff8_string_metadata"
+        );
     }
 }

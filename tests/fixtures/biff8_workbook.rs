@@ -17,7 +17,9 @@ pub fn workbook_with_worksheet(worksheet: Vec<u8>) -> SyntheticWorkbook {
 }
 
 pub fn workbook_with_parts(
-    worksheet: Vec<u8>, extra_globals: Vec<u8>, strings: Vec<u8>,
+    worksheet: Vec<u8>,
+    extra_globals: Vec<u8>,
+    strings: Vec<u8>,
 ) -> SyntheticWorkbook {
     let mut stream = bof(0x0005);
     let mut style = vec![0u8; 20];
@@ -44,7 +46,11 @@ pub fn workbook_with_parts(
     // Normal FAT stream: CFB's mini-stream cutoff is 4096 bytes. Padding is
     // outside every BIFF substream and is included in the stream digest.
     stream.resize(stream.len().max(4096), 0);
-    SyntheticWorkbook { container: compound_file(&stream), workbook_stream: stream, worksheet }
+    SyntheticWorkbook {
+        container: compound_file(&stream),
+        workbook_stream: stream,
+        worksheet,
+    }
 }
 
 pub fn selected_worksheet() -> Vec<u8> {
@@ -84,8 +90,18 @@ pub fn selected_worksheet() -> Vec<u8> {
 
 pub fn shared_strings() -> Vec<u8> {
     let values = [
-        "Permit", "Native Tons", "Company", "Kind", "Hours", "P1", "P2", "P3",
-        "Total Recycling Corp", "North & \"Synthetic\"\nQuarry", "W", "SUBTOTAL",
+        "Permit",
+        "Native Tons",
+        "Company",
+        "Kind",
+        "Hours",
+        "P1",
+        "P2",
+        "P3",
+        "Total Recycling Corp",
+        "North & \"Synthetic\"\nQuarry",
+        "W",
+        "SUBTOTAL",
     ];
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&13u32.to_le_bytes());
@@ -94,7 +110,9 @@ pub fn shared_strings() -> Vec<u8> {
         let units: Vec<u16> = value.encode_utf16().collect();
         bytes.extend_from_slice(&(units.len() as u16).to_le_bytes());
         bytes.push(1);
-        for unit in units { bytes.extend_from_slice(&unit.to_le_bytes()); }
+        for unit in units {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
     }
     record(0x00FC, &bytes)
 }
@@ -134,7 +152,9 @@ pub fn label(row: u16, column: u16, text: &str) -> Vec<u8> {
     let units: Vec<u16> = text.encode_utf16().collect();
     payload.extend_from_slice(&(units.len() as u16).to_le_bytes());
     payload.push(1);
-    for unit in units { payload.extend_from_slice(&unit.to_le_bytes()); }
+    for unit in units {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
     record(0x0204, &payload)
 }
 
@@ -167,7 +187,11 @@ pub fn compound_file(stream: &[u8]) -> Vec<u8> {
     const FREE: u32 = 0xFFFF_FFFF;
     let mini = stream.len() < 4096;
     let data_start = if mini { 3usize } else { 2 };
-    let logical_size = if mini { stream.len().div_ceil(64) * 64 } else { stream.len() };
+    let logical_size = if mini {
+        stream.len().div_ceil(64) * 64
+    } else {
+        stream.len()
+    };
     let data_sectors = logical_size.div_ceil(512);
     let sectors = data_start + data_sectors;
     assert!(sectors <= 128 && !stream.is_empty());
@@ -189,20 +213,49 @@ pub fn compound_file(stream: &[u8]) -> Vec<u8> {
     raw[512..1024].fill(0xFF);
     put32(&mut raw, 512, 0xFFFF_FFFD);
     put32(&mut raw, 516, END);
-    if mini { put32(&mut raw, 520, END); }
-    for index in data_start..sectors {
-        put32(&mut raw, 512 + index * 4, if index + 1 == sectors { END } else { (index + 1) as u32 });
+    if mini {
+        put32(&mut raw, 520, END);
     }
-    let root = directory_entry("Root Entry", 5, 1, if mini { data_start as u32 } else { END },
-        if mini { logical_size as u64 } else { 0 });
-    let book = directory_entry("Workbook", 2, FREE, if mini { 0 } else { data_start as u32 }, stream.len() as u64);
+    for index in data_start..sectors {
+        put32(
+            &mut raw,
+            512 + index * 4,
+            if index + 1 == sectors {
+                END
+            } else {
+                (index + 1) as u32
+            },
+        );
+    }
+    let root = directory_entry(
+        "Root Entry",
+        5,
+        1,
+        if mini { data_start as u32 } else { END },
+        if mini { logical_size as u64 } else { 0 },
+    );
+    let book = directory_entry(
+        "Workbook",
+        2,
+        FREE,
+        if mini { 0 } else { data_start as u32 },
+        stream.len() as u64,
+    );
     raw[1024..1152].copy_from_slice(&root);
     raw[1152..1280].copy_from_slice(&book);
     if mini {
         raw[1536..2048].fill(0xFF);
         let mini_count = stream.len().div_ceil(64);
         for index in 0..mini_count {
-            put32(&mut raw, 1536 + index * 4, if index + 1 == mini_count { END } else { (index + 1) as u32 });
+            put32(
+                &mut raw,
+                1536 + index * 4,
+                if index + 1 == mini_count {
+                    END
+                } else {
+                    (index + 1) as u32
+                },
+            );
         }
     }
     let start = (data_start + 1) * 512;
@@ -212,8 +265,14 @@ pub fn compound_file(stream: &[u8]) -> Vec<u8> {
 
 fn directory_entry(name: &str, kind: u8, child: u32, start: u32, size: u64) -> [u8; 128] {
     let mut entry = [0u8; 128];
-    for (index, unit) in name.encode_utf16().enumerate() { put16(&mut entry, index * 2, unit); }
-    put16(&mut entry, 64, ((name.encode_utf16().count() + 1) * 2) as u16);
+    for (index, unit) in name.encode_utf16().enumerate() {
+        put16(&mut entry, index * 2, unit);
+    }
+    put16(
+        &mut entry,
+        64,
+        ((name.encode_utf16().count() + 1) * 2) as u16,
+    );
     entry[66] = kind;
     entry[67] = 1;
     put32(&mut entry, 68, 0xFFFF_FFFF);

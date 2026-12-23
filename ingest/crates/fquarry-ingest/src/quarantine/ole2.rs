@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use crate::IngestError;
 
-use super::biff8::refusal;
 use super::OLE2_BIFF8_MAGIC;
+use super::biff8::refusal;
 
 const SECTOR_BYTES: usize = 512;
 const MINI_BYTES: usize = 64;
@@ -24,17 +24,22 @@ pub(super) struct WorkbookStream {
 }
 
 pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError> {
-    if raw.len() < 3 * SECTOR_BYTES || raw.len() > MAX_CONTAINER_BYTES
-        || !raw.len().is_multiple_of(SECTOR_BYTES) || !raw.starts_with(&OLE2_BIFF8_MAGIC)
+    if raw.len() < 3 * SECTOR_BYTES
+        || raw.len() > MAX_CONTAINER_BYTES
+        || !raw.len().is_multiple_of(SECTOR_BYTES)
+        || !raw.starts_with(&OLE2_BIFF8_MAGIC)
     {
         return Err(refusal("invalid_or_over_budget_ole2_container"));
     }
     // This reader deliberately supports the original 512-byte-sector CFB v3
     // format used by BIFF8. Other CFB revisions require a separate contract.
-    if word(raw, 26)? != 3 || word(raw, 28)? != 0xFFFE
-        || word(raw, 30)? != 9 || word(raw, 32)? != 6
+    if word(raw, 26)? != 3
+        || word(raw, 28)? != 0xFFFE
+        || word(raw, 30)? != 9
+        || word(raw, 32)? != 6
         || raw[34..40].iter().any(|byte| *byte != 0)
-        || dword(raw, 40)? != 0 || dword(raw, 56)? != 4096
+        || dword(raw, 40)? != 0
+        || dword(raw, 56)? != 4096
     {
         return Err(refusal("unsupported_ole2_header"));
     }
@@ -42,8 +47,10 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
     let fat_count = dword(raw, 44)? as usize;
     let difat_count = dword(raw, 72)? as usize;
     let mini_fat_count = dword(raw, 64)? as usize;
-    if fat_count < sectors.div_ceil(128) || fat_count > sectors
-        || difat_count > sectors || mini_fat_count > sectors
+    if fat_count < sectors.div_ceil(128)
+        || fat_count > sectors
+        || difat_count > sectors
+        || mini_fat_count > sectors
         || mini_fat_count > MAX_STREAM_BYTES / MINI_BYTES / 128
     {
         return Err(refusal("ole2_allocation_table_budget_exceeded"));
@@ -102,9 +109,15 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
     }
     let mut reader = ChainReader { raw, fat, claimed };
     let directory = reader.read(dword(raw, 48)?, None, MAX_DIRECTORY_BYTES)?;
-    let entries = directory.as_chunks::<128>().0.iter().map(|entry| Entry::decode(entry))
+    let entries = directory
+        .as_chunks::<128>()
+        .0
+        .iter()
+        .map(|entry| Entry::decode(entry))
         .collect::<Result<Vec<_>, _>>()?;
-    let root = entries.first().filter(|entry| entry.kind == 5)
+    let root = entries
+        .first()
+        .filter(|entry| entry.kind == 5)
         .ok_or_else(|| refusal("missing_ole2_root_directory"))?;
     if root.left != FREE || root.right != FREE {
         return Err(refusal("invalid_ole2_root_directory"));
@@ -119,7 +132,8 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
         if id == 0 || depth > 32 || !visited.insert(id) {
             return Err(refusal("invalid_ole2_directory_tree"));
         }
-        let entry = entries.get(id as usize)
+        let entry = entries
+            .get(id as usize)
             .filter(|entry| matches!(entry.kind, 1 | 2))
             .ok_or_else(|| refusal("invalid_ole2_directory_tree"))?;
         pending.push((entry.left, depth));
@@ -129,8 +143,10 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
         } else if entry.child != FREE {
             return Err(refusal("invalid_ole2_stream_directory"));
         }
-        if depth == 0 && entry.kind == 2
-            && (entry.name.eq_ignore_ascii_case("Workbook") || entry.name.eq_ignore_ascii_case("Book"))
+        if depth == 0
+            && entry.kind == 2
+            && (entry.name.eq_ignore_ascii_case("Workbook")
+                || entry.name.eq_ignore_ascii_case("Book"))
             && selected.replace(entry).is_some()
         {
             return Err(refusal("ambiguous_ole2_workbook_stream"));
@@ -149,7 +165,9 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
             return Err(refusal("invalid_ole2_mini_stream"));
         }
         let mini_fat_bytes = reader.read(
-            dword(raw, 60)?, Some(mini_fat_count * SECTOR_BYTES), MAX_STREAM_BYTES / 16,
+            dword(raw, 60)?,
+            Some(mini_fat_count * SECTOR_BYTES),
+            MAX_STREAM_BYTES / 16,
         )?;
         let mini_stream = reader.read(root.start, Some(root_size), MAX_STREAM_BYTES)?;
         let mut mini_claimed = vec![false; root_size / MINI_BYTES];
@@ -167,24 +185,34 @@ pub(super) fn workbook_stream(raw: &[u8]) -> Result<WorkbookStream, IngestError>
         }
         bytes
     };
-    Ok(WorkbookStream { bytes, container_sectors: sectors as u64 })
+    Ok(WorkbookStream {
+        bytes,
+        container_sectors: sectors as u64,
+    })
 }
 
 fn bounded_size(size: u64) -> Result<usize, IngestError> {
-    usize::try_from(size).ok().filter(|size| *size <= MAX_STREAM_BYTES)
+    usize::try_from(size)
+        .ok()
+        .filter(|size| *size <= MAX_STREAM_BYTES)
         .ok_or_else(|| refusal("ole2_stream_byte_budget_exceeded"))
 }
 
 fn sector(raw: &[u8], id: u32) -> Result<&[u8], IngestError> {
-    let start = (id as usize).checked_add(1).and_then(|value| value.checked_mul(SECTOR_BYTES))
+    let start = (id as usize)
+        .checked_add(1)
+        .and_then(|value| value.checked_mul(SECTOR_BYTES))
         .ok_or_else(|| refusal("invalid_ole2_sector_index"))?;
-    let end = start.checked_add(SECTOR_BYTES)
+    let end = start
+        .checked_add(SECTOR_BYTES)
         .ok_or_else(|| refusal("invalid_ole2_sector_index"))?;
-    raw.get(start..end).ok_or_else(|| refusal("invalid_ole2_sector_index"))
+    raw.get(start..end)
+        .ok_or_else(|| refusal("invalid_ole2_sector_index"))
 }
 
 fn claim(claimed: &mut [bool], id: u32) -> Result<(), IngestError> {
-    let value = claimed.get_mut(id as usize)
+    let value = claimed
+        .get_mut(id as usize)
         .ok_or_else(|| refusal("invalid_ole2_sector_index"))?;
     if std::mem::replace(value, true) {
         return Err(refusal("ole2_sector_chain_cycle_or_overlap"));
@@ -199,7 +227,12 @@ struct ChainReader<'a> {
 }
 
 impl ChainReader<'_> {
-    fn read(&mut self, mut id: u32, size: Option<usize>, limit: usize) -> Result<Vec<u8>, IngestError> {
+    fn read(
+        &mut self,
+        mut id: u32,
+        size: Option<usize>,
+        limit: usize,
+    ) -> Result<Vec<u8>, IngestError> {
         if size.is_some_and(|size| size > limit) {
             return Err(refusal("ole2_stream_byte_budget_exceeded"));
         }
@@ -212,7 +245,9 @@ impl ChainReader<'_> {
             }
             claim(&mut self.claimed, id)?;
             bytes.extend_from_slice(sector(self.raw, id)?);
-            id = *self.fat.get(id as usize)
+            id = *self
+                .fat
+                .get(id as usize)
                 .ok_or_else(|| refusal("invalid_ole2_sector_index"))?;
             count += 1;
         }
@@ -243,34 +278,54 @@ impl Entry {
             String::new()
         } else {
             let len = word(bytes, 64)? as usize;
-            if !matches!(kind, 1 | 2 | 5) || !(2..=64).contains(&len) || !len.is_multiple_of(2)
+            if !matches!(kind, 1 | 2 | 5)
+                || !(2..=64).contains(&len)
+                || !len.is_multiple_of(2)
                 || word(bytes, len - 2)? != 0
             {
                 return Err(refusal("invalid_ole2_directory_entry"));
             }
-            let units: Vec<u16> = bytes[..len - 2].as_chunks::<2>().0.iter()
-                .map(|pair| u16::from_le_bytes(*pair)).collect();
+            let units: Vec<u16> = bytes[..len - 2]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect();
             if units.contains(&0) {
                 return Err(refusal("invalid_ole2_directory_name"));
             }
             String::from_utf16(&units).map_err(|_| refusal("invalid_ole2_directory_name"))?
         };
         Ok(Self {
-            name, kind, left: dword(bytes, 68)?, right: dword(bytes, 72)?,
-            child: dword(bytes, 76)?, start: dword(bytes, 116)?,
+            name,
+            kind,
+            left: dword(bytes, 68)?,
+            right: dword(bytes, 72)?,
+            child: dword(bytes, 76)?,
+            start: dword(bytes, 116)?,
             size: u64::from(dword(bytes, 120)?) | (u64::from(dword(bytes, 124)?) << 32),
         })
     }
 }
 
 pub(super) fn word(bytes: &[u8], offset: usize) -> Result<u16, IngestError> {
-    let value = bytes.get(offset..offset.saturating_add(2))
+    let value = bytes
+        .get(offset..offset.saturating_add(2))
         .ok_or_else(|| refusal("truncated_biff8_structure"))?;
-    Ok(u16::from_le_bytes(value.try_into().map_err(|_| refusal("truncated_biff8_structure"))?))
+    Ok(u16::from_le_bytes(
+        value
+            .try_into()
+            .map_err(|_| refusal("truncated_biff8_structure"))?,
+    ))
 }
 
 pub(super) fn dword(bytes: &[u8], offset: usize) -> Result<u32, IngestError> {
-    let value = bytes.get(offset..offset.saturating_add(4))
+    let value = bytes
+        .get(offset..offset.saturating_add(4))
         .ok_or_else(|| refusal("truncated_biff8_structure"))?;
-    Ok(u32::from_le_bytes(value.try_into().map_err(|_| refusal("truncated_biff8_structure"))?))
+    Ok(u32::from_le_bytes(
+        value
+            .try_into()
+            .map_err(|_| refusal("truncated_biff8_structure"))?,
+    ))
 }

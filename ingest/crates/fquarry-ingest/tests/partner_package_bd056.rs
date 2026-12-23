@@ -47,7 +47,9 @@ fn compute_partner_package_digest() -> String {
             let path = entry.path();
             if path.is_dir() {
                 walk(base, &path, out);
-            } else if path.is_file() && path.file_name().and_then(|n| n.to_str()) != Some("EVIDENCE_LEAD_REVIEW.md") {
+            } else if path.is_file()
+                && path.file_name().and_then(|n| n.to_str()) != Some("EVIDENCE_LEAD_REVIEW.md")
+            {
                 let rel = path
                     .strip_prefix(base)
                     .unwrap()
@@ -87,7 +89,11 @@ fn bd056_package_completeness_digest_honesty_and_zero_pii() {
     ];
     for doc in required_docs {
         let p = root.join(doc);
-        assert!(p.is_file(), "missing required WP-31/§6.5 doc: {}", p.display());
+        assert!(
+            p.is_file(),
+            "missing required WP-31/§6.5 doc: {}",
+            p.display()
+        );
         let text = fs::read_to_string(&p).expect("read utf8 doc");
         assert!(!text.trim().is_empty(), "empty doc: {doc}");
         verify_no_personal_data_markers(doc, &text).expect("zero PII in docs/partner");
@@ -168,7 +174,8 @@ fn bd056_all_seven_synthetic_exports_quarantine_and_resolve_all_join_keys() {
 
     // Also verify registries/dialects.toml itself decodes cleanly.
     let dialects_toml = fs::read_to_string(root.join("registries/dialects.toml")).unwrap();
-    let (_reg, _) = DialectRegistryFile::decode_strict(&dialects_toml).expect("dialects.toml valid");
+    let (_reg, _) =
+        DialectRegistryFile::decode_strict(&dialects_toml).expect("dialects.toml valid");
 
     let mut accepted_tables: BTreeMap<String, Vec<BTreeMap<String, String>>> = BTreeMap::new();
     let mut total_suppressed = 0u64;
@@ -201,7 +208,10 @@ fn bd056_all_seven_synthetic_exports_quarantine_and_resolve_all_join_keys() {
         // Every dropped PII column must be absent from emitted headers.
         for &dropped in schema.pii_drop_columns {
             assert!(
-                !outcome.headers.iter().any(|h| h.eq_ignore_ascii_case(dropped)),
+                !outcome
+                    .headers
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(dropped)),
                 "dropped column `{dropped}` survived in `{}` headers",
                 schema.family
             );
@@ -249,7 +259,10 @@ fn bd056_all_seven_synthetic_exports_quarantine_and_resolve_all_join_keys() {
         accepted_tables.insert(schema.family.to_owned(), plain_rows);
     }
 
-    assert!(total_suppressed >= 5, "examples must demonstrate typed suppressed cells");
+    assert!(
+        total_suppressed >= 5,
+        "examples must demonstrate typed suppressed cells"
+    );
 
     // Every join key in `PARTNER_JOIN_KEY_RULES` resolves across all 7 exports!
     let join_report = verify_partner_join_keys(&accepted_tables).expect("all join keys resolve");
@@ -261,7 +274,10 @@ fn bd056_all_seven_synthetic_exports_quarantine_and_resolve_all_join_keys() {
     let mut broken = accepted_tables.clone();
     broken.get_mut("ar").unwrap()[0].insert("TICKET_ID".to_owned(), "SYN-TKT-DANGLING".to_owned());
     let fk_err = verify_partner_join_keys(&broken).unwrap_err();
-    assert_eq!((fk_err.code.as_str(), fk_err.exit_code), (FQUARRY_REF_261, 8));
+    assert_eq!(
+        (fk_err.code.as_str(), fk_err.exit_code),
+        (FQUARRY_REF_261, 8)
+    );
 
     // Negative control 2: zero-coerced suppression -> FQUARRY-REF-254 (exit 3).
     let quotes_dialect = &rows[5];
@@ -275,7 +291,10 @@ RECORD,SYN-SITE-01,SYN-QTE-99,SYN-ACCT-A,SYN-PROD-57,FOB_PLANT_WET_SYNTHETIC,0,1
         &QuarantineOptions::default(),
     )
     .unwrap_err();
-    assert_eq!((supp_err.code.as_str(), supp_err.exit_code), (FQUARRY_REF_254, 3));
+    assert_eq!(
+        (supp_err.code.as_str(), supp_err.exit_code),
+        (FQUARRY_REF_254, 3)
+    );
 
     // Negative control 3: leaked dropped-column sentinel token in free-text note -> FQUARRY-REF-265 (exit 7).
     let tickets_dialect = &rows[0];
@@ -292,7 +311,10 @@ RECORD,SYN-SITE-01,SYN-SHIFT-1,SYN-TKT-9,SYN-SCL-9,SYN-LOT-1,SYN-PROD-57,SYN-ACC
         },
     )
     .unwrap_err();
-    assert_eq!((pii_err.code.as_str(), pii_err.exit_code), (FQUARRY_REF_265, 7));
+    assert_eq!(
+        (pii_err.code.as_str(), pii_err.exit_code),
+        (FQUARRY_REF_265, 7)
+    );
 
     // Negative control 4: simulated 1-row drop -> FQUARRY-REF-261 (exit 8).
     let tickets_raw = fs::read(root.join("docs/partner/examples/tickets.csv")).unwrap();
@@ -306,7 +328,10 @@ RECORD,SYN-SITE-01,SYN-SHIFT-1,SYN-TKT-9,SYN-SCL-9,SYN-LOT-1,SYN-PROD-57,SYN-ACC
         },
     )
     .unwrap_err();
-    assert_eq!((drop_err.code.as_str(), drop_err.exit_code), (FQUARRY_REF_261, 8));
+    assert_eq!(
+        (drop_err.code.as_str(), drop_err.exit_code),
+        (FQUARRY_REF_261, 8)
+    );
 }
 
 #[test]

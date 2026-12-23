@@ -169,7 +169,11 @@ fn duplicate_decoded_keys_even_outside_selected_table_and_bad_shapes_refuse() {
             selection("/rows", JsonTableShape::RecordArray, &[("value", "VALUE")]),
         )
         .unwrap_err();
-        assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-261", 8), "{raw}");
+        assert_eq!(
+            (err.code.as_str(), err.exit_code),
+            ("FQUARRY-REF-261", 8),
+            "{raw}"
+        );
         assert!(!err.to_string().contains("unused"));
     }
     let raw = r#"{"rows":[[{"value":7}]]}"#;
@@ -303,7 +307,10 @@ fn numeric_privacy_tokens_survive_normalization_and_later_rows() {
             },
         )
         .unwrap_err();
-        assert_eq!((error.code.as_str(), error.exit_code), ("FQUARRY-REF-265", 7));
+        assert_eq!(
+            (error.code.as_str(), error.exit_code),
+            ("FQUARRY-REF-265", 7)
+        );
         assert!(!error.to_string().contains("2025550101"));
     }
     let raw = br#"[{"CONTACT_PHONE":"2025550101","value":8}]"#;

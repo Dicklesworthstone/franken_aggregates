@@ -39,20 +39,30 @@ struct ContentTypes {
 }
 
 pub(super) fn decode_table(
-    raw: &[u8], selection: &WorkbookSelection, dialect: &DialectRow,
+    raw: &[u8],
+    selection: &WorkbookSelection,
+    dialect: &DialectRow,
 ) -> Result<DecodedTable, IngestError> {
-    selection.validate().map_err(|_| refusal("invalid_workbook_table_selection"))?;
+    selection
+        .validate()
+        .map_err(|_| refusal("invalid_workbook_table_selection"))?;
     if dialect.delimiter != "," {
         return Err(refusal("unsupported_workbook_delimiter"));
     }
-    let pii: BTreeSet<String> = dialect.pii_drop_columns.iter()
-        .map(|name| name.to_ascii_uppercase()).collect();
+    let pii: BTreeSet<String> = dialect
+        .pii_drop_columns
+        .iter()
+        .map(|name| name.to_ascii_uppercase())
+        .collect();
     for column in &selection.columns {
         if pii.contains(&column.expected_header.trim().to_ascii_uppercase())
             && !pii.contains(&column.output_header.to_ascii_uppercase())
         {
             return Err(IngestError::new(
-                FQUARRY_REF_265, 7, "G-DATA-CONF", "xlsx_pii_column_mapping_refused",
+                FQUARRY_REF_265,
+                7,
+                "G-DATA-CONF",
+                "xlsx_pii_column_mapping_refused",
                 "A native personal-contact column cannot be renamed into a retained output column",
                 "fquarry data dialect list",
             ));
@@ -73,8 +83,8 @@ pub(super) fn decode_table(
     if !workbook_root.has_tag_name((SHEET_NS, "workbook")) {
         return Err(refusal("unsupported_xlsx_workbook"));
     }
-    let sheets = unique_child(workbook_root, "sheets")?
-        .ok_or_else(|| refusal("missing_xlsx_sheets"))?;
+    let sheets =
+        unique_child(workbook_root, "sheets")?.ok_or_else(|| refusal("missing_xlsx_sheets"))?;
     let mut names = BTreeSet::new();
     let mut sheet_ids = BTreeSet::new();
     let mut selected_id = None;
@@ -83,7 +93,8 @@ pub(super) fn decode_table(
             return Err(refusal("unsupported_xlsx_sheet_declaration"));
         }
         let name = required_attribute(sheet, "name")?;
-        let id = sheet.attribute((DOCUMENT_REL_NS, "id"))
+        let id = sheet
+            .attribute((DOCUMENT_REL_NS, "id"))
             .ok_or_else(|| refusal("missing_xlsx_sheet_relationship"))?;
         if !names.insert(name) || !sheet_ids.insert(id) {
             return Err(refusal("duplicate_xlsx_sheet_identity"));
@@ -94,10 +105,13 @@ pub(super) fn decode_table(
     }
     let selected_id = selected_id.ok_or_else(|| refusal("xlsx_selected_sheet_missing"))?;
     let workbook_rel_bytes = read_part(
-        &mut archive, &relationship_part(workbook_path), &mut expanded,
+        &mut archive,
+        &relationship_part(workbook_path),
+        &mut expanded,
     )?;
     let workbook_rels = relationships(&parse_xml(&workbook_rel_bytes)?, workbook_path)?;
-    let sheet_rel = workbook_rels.get(selected_id)
+    let sheet_rel = workbook_rels
+        .get(selected_id)
         .filter(|rel| relation_kind(&rel.kind, "worksheet"))
         .ok_or_else(|| refusal("invalid_xlsx_sheet_relationship"))?;
     content.require(&sheet_rel.target, "worksheet")?;
@@ -136,9 +150,12 @@ pub(super) fn decode_table(
 }
 
 fn read_part(
-    archive: &mut BoundedZipArchive<'_>, path: &str, expanded: &mut usize,
+    archive: &mut BoundedZipArchive<'_>,
+    path: &str,
+    expanded: &mut usize,
 ) -> Result<Vec<u8>, IngestError> {
-    let remaining = MAX_EXPANDED_XML_BYTES.checked_sub(*expanded)
+    let remaining = MAX_EXPANDED_XML_BYTES
+        .checked_sub(*expanded)
         .ok_or_else(|| refusal("xlsx_expanded_xml_budget_exceeded"))?;
     let bytes = archive.read_member(path, remaining.min(MAX_XML_PART_BYTES))?;
     *expanded += bytes.len();
@@ -156,9 +173,18 @@ fn parse_xml_with_limit(bytes: &[u8], nodes_limit: u32) -> Result<Document<'_>, 
         return Err(refusal("xlsx_dtd_forbidden"));
     }
     let text = std::str::from_utf8(bytes).map_err(|_| refusal("xlsx_xml_not_utf8"))?;
-    let doc = Document::parse_with_options(text, ParsingOptions { allow_dtd: false, nodes_limit })
-        .map_err(|_| refusal("invalid_or_over_budget_xlsx_xml"))?;
-    if doc.descendants().any(|node| node.ancestors().take(65).count() > 64) {
+    let doc = Document::parse_with_options(
+        text,
+        ParsingOptions {
+            allow_dtd: false,
+            nodes_limit,
+        },
+    )
+    .map_err(|_| refusal("invalid_or_over_budget_xlsx_xml"))?;
+    if doc
+        .descendants()
+        .any(|node| node.ancestors().take(65).count() > 64)
+    {
         return Err(refusal("xlsx_xml_depth_exceeded"));
     }
     Ok(doc)
@@ -168,8 +194,15 @@ fn content_types(doc: &Document<'_>) -> Result<ContentTypes, IngestError> {
     if !doc.root_element().has_tag_name((CONTENT_NS, "Types")) {
         return Err(refusal("invalid_xlsx_content_types"));
     }
-    let mut types = ContentTypes { defaults: BTreeMap::new(), overrides: BTreeMap::new() };
-    for node in doc.root_element().children().filter(|node| node.is_element()) {
+    let mut types = ContentTypes {
+        defaults: BTreeMap::new(),
+        overrides: BTreeMap::new(),
+    };
+    for node in doc
+        .root_element()
+        .children()
+        .filter(|node| node.is_element())
+    {
         let mime = required_attribute(node, "ContentType")?.to_owned();
         let duplicate = if node.has_tag_name((CONTENT_NS, "Default")) {
             let extension = required_attribute(node, "Extension")?;
@@ -179,7 +212,10 @@ fn content_types(doc: &Document<'_>) -> Result<ContentTypes, IngestError> {
             if !path.starts_with('/') {
                 return Err(refusal("invalid_xlsx_content_types"));
             }
-            types.overrides.insert(resolve_target("", path)?, mime).is_some()
+            types
+                .overrides
+                .insert(resolve_target("", path)?, mime)
+                .is_some()
         } else {
             return Err(refusal("invalid_xlsx_content_types"));
         };
@@ -192,9 +228,12 @@ fn content_types(doc: &Document<'_>) -> Result<ContentTypes, IngestError> {
 
 impl ContentTypes {
     fn require(&self, path: &str, kind: &str) -> Result<(), IngestError> {
-        let expected = format!("application/vnd.openxmlformats-officedocument.spreadsheetml.{kind}+xml");
-        let actual = self.overrides.get(path)
-            .or_else(|| path.rsplit_once('.').and_then(|(_, extension)| self.defaults.get(extension)));
+        let expected =
+            format!("application/vnd.openxmlformats-officedocument.spreadsheetml.{kind}+xml");
+        let actual = self.overrides.get(path).or_else(|| {
+            path.rsplit_once('.')
+                .and_then(|(_, extension)| self.defaults.get(extension))
+        });
         if actual != Some(&expected) {
             return Err(refusal("unsupported_xlsx_part_content_type"));
         }
@@ -202,22 +241,41 @@ impl ContentTypes {
     }
 }
 
-fn relationships(doc: &Document<'_>, owner: &str) -> Result<BTreeMap<String, Relationship>, IngestError> {
-    if !doc.root_element().has_tag_name((PACKAGE_REL_NS, "Relationships")) {
+fn relationships(
+    doc: &Document<'_>,
+    owner: &str,
+) -> Result<BTreeMap<String, Relationship>, IngestError> {
+    if !doc
+        .root_element()
+        .has_tag_name((PACKAGE_REL_NS, "Relationships"))
+    {
         return Err(refusal("invalid_xlsx_relationships"));
     }
     let mut result = BTreeMap::new();
-    for node in doc.root_element().children().filter(|node| node.is_element()) {
+    for node in doc
+        .root_element()
+        .children()
+        .filter(|node| node.is_element())
+    {
         if !node.has_tag_name((PACKAGE_REL_NS, "Relationship"))
-            || node.attribute("TargetMode").is_some_and(|mode| mode != "Internal")
+            || node
+                .attribute("TargetMode")
+                .is_some_and(|mode| mode != "Internal")
         {
             return Err(refusal("external_or_invalid_xlsx_relationship"));
         }
         let id = required_attribute(node, "Id")?;
-        if id.is_empty() || result.insert(id.to_owned(), Relationship {
-            kind: required_attribute(node, "Type")?.to_owned(),
-            target: resolve_target(owner, required_attribute(node, "Target")?)?,
-        }).is_some() {
+        if id.is_empty()
+            || result
+                .insert(
+                    id.to_owned(),
+                    Relationship {
+                        kind: required_attribute(node, "Type")?.to_owned(),
+                        target: resolve_target(owner, required_attribute(node, "Target")?)?,
+                    },
+                )
+                .is_some()
+        {
             return Err(refusal("duplicate_xlsx_relationship_id"));
         }
     }
@@ -225,14 +283,20 @@ fn relationships(doc: &Document<'_>, owner: &str) -> Result<BTreeMap<String, Rel
 }
 
 fn relation_kind(kind: &str, suffix: &str) -> bool {
-    kind.strip_prefix(DOCUMENT_REL_NS).and_then(|value| value.strip_prefix('/')) == Some(suffix)
+    kind.strip_prefix(DOCUMENT_REL_NS)
+        .and_then(|value| value.strip_prefix('/'))
+        == Some(suffix)
 }
 
 fn unique_relation<'a>(
-    relations: &'a BTreeMap<String, Relationship>, kind: &str,
+    relations: &'a BTreeMap<String, Relationship>,
+    kind: &str,
 ) -> Result<Option<&'a str>, IngestError> {
     let mut result = None;
-    for relation in relations.values().filter(|relation| relation_kind(&relation.kind, kind)) {
+    for relation in relations
+        .values()
+        .filter(|relation| relation_kind(&relation.kind, kind))
+    {
         if result.replace(relation.target.as_str()).is_some() {
             return Err(refusal("ambiguous_xlsx_part_relationship"));
         }
@@ -241,13 +305,20 @@ fn unique_relation<'a>(
 }
 
 fn resolve_target(owner: &str, target: &str) -> Result<String, IngestError> {
-    if target.is_empty() || target.chars().any(|c| c.is_control() || "\\:%?#".contains(c)) {
+    if target.is_empty()
+        || target
+            .chars()
+            .any(|c| c.is_control() || "\\:%?#".contains(c))
+    {
         return Err(refusal("invalid_xlsx_part_target"));
     }
     let mut parts: Vec<&str> = if target.starts_with('/') {
         Vec::new()
     } else {
-        owner.rsplit_once('/').map(|(parent, _)| parent.split('/').collect()).unwrap_or_default()
+        owner
+            .rsplit_once('/')
+            .map(|(parent, _)| parent.split('/').collect())
+            .unwrap_or_default()
     };
     for component in target.strip_prefix('/').unwrap_or(target).split('/') {
         match component {
@@ -275,15 +346,20 @@ fn relationship_part(owner: &str) -> String {
 }
 
 fn required_attribute<'a, 'input>(
-    node: Node<'a, 'input>, name: &str,
+    node: Node<'a, 'input>,
+    name: &str,
 ) -> Result<&'a str, IngestError> {
-    node.attribute(name).ok_or_else(|| refusal("missing_xlsx_attribute"))
+    node.attribute(name)
+        .ok_or_else(|| refusal("missing_xlsx_attribute"))
 }
 
 fn unique_child<'a, 'input>(
-    node: Node<'a, 'input>, name: &str,
+    node: Node<'a, 'input>,
+    name: &str,
 ) -> Result<Option<Node<'a, 'input>>, IngestError> {
-    let mut children = node.children().filter(|child| child.has_tag_name((SHEET_NS, name)));
+    let mut children = node
+        .children()
+        .filter(|child| child.has_tag_name((SHEET_NS, name)));
     let first = children.next();
     if children.next().is_some() {
         return Err(refusal("duplicate_xlsx_element"));
@@ -303,7 +379,9 @@ fn shared_strings(doc: &Document<'_>) -> Result<Vec<String>, IngestError> {
             return Err(refusal("invalid_xlsx_shared_string"));
         }
         let text = rich_text(item)?;
-        bytes = bytes.checked_add(text.len()).ok_or_else(|| refusal("xlsx_string_budget_exceeded"))?;
+        bytes = bytes
+            .checked_add(text.len())
+            .ok_or_else(|| refusal("xlsx_string_budget_exceeded"))?;
         if bytes > MAX_EXPANDED_XML_BYTES || strings.len() >= 250_000 {
             return Err(refusal("xlsx_string_budget_exceeded"));
         }
@@ -344,14 +422,20 @@ fn literal_text(node: Node<'_, '_>) -> Result<String, IngestError> {
     if node.children().any(|child| child.is_element()) {
         return Err(refusal("invalid_xlsx_text_element"));
     }
-    Ok(node.children().filter(|child| child.is_text()).filter_map(|child| child.text()).collect())
+    Ok(node
+        .children()
+        .filter(|child| child.is_text())
+        .filter_map(|child| child.text())
+        .collect())
 }
 
 /// SpreadsheetML escapes UTF-16 code units independently of XML entities.
 /// Decode once, so _x005F_x0041_ remains the literal _x0041_ rather than "A".
 fn decode_xstring(text: &str) -> Result<String, IngestError> {
     fn escaped_unit(bytes: &[u8]) -> Option<u16> {
-        if bytes.len() < 7 || &bytes[..2] != b"_x" || bytes[6] != b'_'
+        if bytes.len() < 7
+            || &bytes[..2] != b"_x"
+            || bytes[6] != b'_'
             || !bytes[2..6].iter().all(u8::is_ascii_hexdigit)
         {
             return None;
@@ -372,13 +456,17 @@ fn decode_xstring(text: &str) -> Result<String, IngestError> {
             } else {
                 u32::from(unit)
             };
-            let character = char::from_u32(codepoint).ok_or_else(|| refusal("invalid_xlsx_utf16_escape"))?;
+            let character =
+                char::from_u32(codepoint).ok_or_else(|| refusal("invalid_xlsx_utf16_escape"))?;
             if character.is_control() && !matches!(character, '\t' | '\n' | '\r') {
                 return Err(refusal("unsupported_xlsx_control_text"));
             }
             result.push(character);
         } else {
-            let character = rest.chars().next().ok_or_else(|| refusal("invalid_xlsx_text"))?;
+            let character = rest
+                .chars()
+                .next()
+                .ok_or_else(|| refusal("invalid_xlsx_text"))?;
             result.push(character);
             rest = &rest[character.len_utf8()..];
         }
@@ -390,7 +478,10 @@ fn decode_xstring(text: &str) -> Result<String, IngestError> {
 /// percentage, currency, custom and inherited nonnumeric styles are not inferred.
 fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
     fn plain_format(node: Node<'_, '_>) -> Result<bool, IngestError> {
-        let id = node.attribute("numFmtId").unwrap_or("0").parse::<u32>()
+        let id = node
+            .attribute("numFmtId")
+            .unwrap_or("0")
+            .parse::<u32>()
             .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
         Ok(matches!(id, 0..=4 | 11..=13 | 37..=40 | 48 | 49))
     }
@@ -401,7 +492,8 @@ fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
     if let Some(custom) = unique_child(root, "numFmts")? {
         let mut ids = BTreeSet::new();
         for node in custom.children().filter(|node| node.is_element()) {
-            let id = required_attribute(node, "numFmtId")?.parse::<u32>()
+            let id = required_attribute(node, "numFmtId")?
+                .parse::<u32>()
                 .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
             if !node.has_tag_name((SHEET_NS, "numFmt")) || id < 164 || !ids.insert(id) {
                 return Err(refusal("invalid_xlsx_numeric_style"));
@@ -424,8 +516,12 @@ fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
                 return Err(refusal("invalid_xlsx_numeric_style"));
             }
             let base = if let Some(index) = node.attribute("xfId") {
-                let index = index.parse::<usize>().map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
-                *bases.get(index).ok_or_else(|| refusal("invalid_xlsx_numeric_style"))?
+                let index = index
+                    .parse::<usize>()
+                    .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
+                *bases
+                    .get(index)
+                    .ok_or_else(|| refusal("invalid_xlsx_numeric_style"))?
             } else {
                 true
             };
@@ -445,14 +541,20 @@ struct TableValues {
 }
 
 fn selected_table(
-    doc: &Document<'_>, selection: &WorkbookSelection, shared: &[String], formats: &[bool],
+    doc: &Document<'_>,
+    selection: &WorkbookSelection,
+    shared: &[String],
+    formats: &[bool],
     pii: &BTreeSet<String>,
 ) -> Result<TableValues, IngestError> {
     let root = doc.root_element();
     if !root.has_tag_name((SHEET_NS, "worksheet")) {
         return Err(refusal("invalid_xlsx_worksheet"));
     }
-    let columns: BTreeMap<u32, usize> = selection.columns.iter().enumerate()
+    let columns: BTreeMap<u32, usize> = selection
+        .columns
+        .iter()
+        .enumerate()
         .map(|(index, column)| (column.column_index().expect("validated column"), index))
         .collect();
     if let Some(merges) = unique_child(root, "mergeCells")? {
@@ -466,14 +568,18 @@ fn selected_table(
         }
     }
     // Conditional number formats can change the apparent measurement basis too.
-    for node in root.children().filter(|node| node.has_tag_name((SHEET_NS, "conditionalFormatting"))) {
+    for node in root
+        .children()
+        .filter(|node| node.has_tag_name((SHEET_NS, "conditionalFormatting")))
+    {
         for range in required_attribute(node, "sqref")?.split_ascii_whitespace() {
             if intersects_selection(range, selection, &columns)? {
                 return Err(refusal("xlsx_selected_conditional_format"));
             }
         }
     }
-    let data = unique_child(root, "sheetData")?.ok_or_else(|| refusal("missing_xlsx_sheet_data"))?;
+    let data =
+        unique_child(root, "sheetData")?.ok_or_else(|| refusal("missing_xlsx_sheet_data"))?;
     let mut rows = BTreeMap::<u32, Vec<String>>::new();
     let mut selected_bytes = 0usize;
     let mut numeric_raw_for_scan = Vec::new();
@@ -504,13 +610,16 @@ fn selected_table(
             if let Some(values) = &mut values {
                 if let Some(&index) = columns.get(&column) {
                     let mut value = cell_text(cell, shared, formats)?;
-                    if row_number != selection.header_row && !pii.is_empty()
+                    if row_number != selection.header_row
+                        && !pii.is_empty()
                         && cell.attribute("t").unwrap_or("n") == "n"
                         && let Some(raw_node) = unique_child(cell, "v")?
                     {
                         let raw = literal_text(raw_node)?;
                         if raw.as_str() != value.as_ref() {
-                            if pii.contains(&selection.columns[index].output_header.to_ascii_uppercase()) {
+                            if pii.contains(
+                                &selection.columns[index].output_header.to_ascii_uppercase(),
+                            ) {
                                 normalized_pii_values.push(value.to_string());
                                 value = Cow::Owned(raw);
                             } else {
@@ -531,13 +640,24 @@ fn selected_table(
             rows.insert(row_number, values);
         }
     }
-    let header = rows.remove(&selection.header_row)
+    let header = rows
+        .remove(&selection.header_row)
         .ok_or_else(|| refusal("xlsx_header_row_missing"))?;
-    if header.iter().zip(&selection.columns).any(|(actual, column)| actual != &column.expected_header) {
+    if header
+        .iter()
+        .zip(&selection.columns)
+        .any(|(actual, column)| actual != &column.expected_header)
+    {
         return Err(refusal("xlsx_header_identity_mismatch"));
     }
     let mut result = String::new();
-    append_csv_row(&mut result, selection.columns.iter().map(|column| column.output_header.as_str()))?;
+    append_csv_row(
+        &mut result,
+        selection
+            .columns
+            .iter()
+            .map(|column| column.output_header.as_str()),
+    )?;
     let empty = vec![String::new(); selection.columns.len()];
     // Missing XML rows/cells mean empty positions, not permission to shorten the
     // declared table. Hidden/filter state does not remove a selected row.
@@ -545,19 +665,30 @@ fn selected_table(
         let values = rows.get(&row).unwrap_or(&empty);
         append_csv_row(&mut result, values.iter().map(String::as_str))?;
     }
-    Ok(TableValues { text: result, numeric_raw_for_scan, normalized_pii_values })
+    Ok(TableValues {
+        text: result,
+        numeric_raw_for_scan,
+        normalized_pii_values,
+    })
 }
 
 fn reserve_table_value(used: &mut usize, value: &str, limit: usize) -> Result<(), IngestError> {
-    let cost = value.len().checked_mul(2).and_then(|size| size.checked_add(3))
+    let cost = value
+        .len()
+        .checked_mul(2)
+        .and_then(|size| size.checked_add(3))
         .ok_or_else(|| refusal("xlsx_table_byte_budget_exceeded"))?;
-    *used = used.checked_add(cost).filter(|size| *size <= limit)
+    *used = used
+        .checked_add(cost)
+        .filter(|size| *size <= limit)
         .ok_or_else(|| refusal("xlsx_table_byte_budget_exceeded"))?;
     Ok(())
 }
 
 fn row_number(text: &str) -> Result<u32, IngestError> {
-    let row = text.parse::<u32>().map_err(|_| refusal("invalid_xlsx_row_coordinate"))?;
+    let row = text
+        .parse::<u32>()
+        .map_err(|_| refusal("invalid_xlsx_row_coordinate"))?;
     if row == 0 || row > 1_048_576 || text != row.to_string() {
         return Err(refusal("invalid_xlsx_row_coordinate"));
     }
@@ -569,7 +700,8 @@ fn coordinate(text: &str) -> Result<(u32, u32), IngestError> {
     if letters == 0 || letters > 3 {
         return Err(refusal("invalid_xlsx_cell_coordinate"));
     }
-    let column = text.as_bytes()[..letters].iter()
+    let column = text.as_bytes()[..letters]
+        .iter()
         .fold(0u32, |value, byte| value * 26 + u32::from(*byte - b'A' + 1));
     if column > 16_384 {
         return Err(refusal("invalid_xlsx_cell_coordinate"));
@@ -578,7 +710,9 @@ fn coordinate(text: &str) -> Result<(u32, u32), IngestError> {
 }
 
 fn intersects_selection(
-    range: &str, selection: &WorkbookSelection, columns: &BTreeMap<u32, usize>,
+    range: &str,
+    selection: &WorkbookSelection,
+    columns: &BTreeMap<u32, usize>,
 ) -> Result<bool, IngestError> {
     let (first, last) = range.split_once(':').unwrap_or((range, range));
     let (first_col, first_row) = coordinate(first)?;
@@ -592,9 +726,14 @@ fn intersects_selection(
 }
 
 fn cell_text<'a>(
-    cell: Node<'_, '_>, shared: &'a [String], formats: &[bool],
+    cell: Node<'_, '_>,
+    shared: &'a [String],
+    formats: &[bool],
 ) -> Result<Cow<'a, str>, IngestError> {
-    if cell.children().any(|node| node.has_tag_name((SHEET_NS, "f"))) {
+    if cell
+        .children()
+        .any(|node| node.has_tag_name((SHEET_NS, "f")))
+    {
         return Err(refusal("xlsx_formula_cell"));
     }
     for child in cell.children().filter(|node| node.is_element()) {
@@ -602,9 +741,14 @@ fn cell_text<'a>(
             return Err(refusal("unsupported_xlsx_cell_element"));
         }
     }
-    let style = cell.attribute("s").unwrap_or("0").parse::<usize>()
+    let style = cell
+        .attribute("s")
+        .unwrap_or("0")
+        .parse::<usize>()
         .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
-    let plain_style = *formats.get(style).ok_or_else(|| refusal("invalid_xlsx_numeric_style"))?;
+    let plain_style = *formats
+        .get(style)
+        .ok_or_else(|| refusal("invalid_xlsx_numeric_style"))?;
     let value = unique_child(cell, "v")?;
     let inline = unique_child(cell, "is")?;
     let kind = cell.attribute("t").unwrap_or("n");
@@ -628,8 +772,12 @@ fn cell_text<'a>(
     }
     match kind {
         "s" => {
-            let index = value.parse::<usize>().map_err(|_| refusal("invalid_xlsx_shared_string_index"))?;
-            shared.get(index).map(|text| Cow::Borrowed(text.as_str()))
+            let index = value
+                .parse::<usize>()
+                .map_err(|_| refusal("invalid_xlsx_shared_string_index"))?;
+            shared
+                .get(index)
+                .map(|text| Cow::Borrowed(text.as_str()))
                 .ok_or_else(|| refusal("invalid_xlsx_shared_string_index"))
         }
         "n" if plain_style => exact_numeric(&value).map(Cow::Owned),
@@ -654,8 +802,12 @@ fn exact_numeric(text: &str) -> Result<String, IngestError> {
         _ => (false, token),
     };
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-        Some(index) => (&unsigned[..index], unsigned[index + 1..].parse::<i32>()
-            .map_err(|_| refusal("unsupported_xlsx_numeric_value"))?),
+        Some(index) => (
+            &unsigned[..index],
+            unsigned[index + 1..]
+                .parse::<i32>()
+                .map_err(|_| refusal("unsupported_xlsx_numeric_value"))?,
+        ),
         None => (unsigned, 0),
     };
     if !(-10_000..=10_000).contains(&exponent) {
@@ -663,7 +815,10 @@ fn exact_numeric(text: &str) -> Result<String, IngestError> {
     }
     let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     if (integer.is_empty() && fraction.is_empty())
-        || !integer.bytes().chain(fraction.bytes()).all(|byte| byte.is_ascii_digit())
+        || !integer
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|byte| byte.is_ascii_digit())
     {
         return Err(refusal("unsupported_xlsx_numeric_value"));
     }
@@ -673,8 +828,8 @@ fn exact_numeric(text: &str) -> Result<String, IngestError> {
         return Ok("0".to_owned());
     }
     let without_zeroes = digits.trim_end_matches('0');
-    let scale = i64::from(exponent) - fraction.len() as i64
-        + (digits.len() - without_zeroes.len()) as i64;
+    let scale =
+        i64::from(exponent) - fraction.len() as i64 + (digits.len() - without_zeroes.len()) as i64;
     if scale < 0 || without_zeroes.len() as i64 + scale > 39 {
         return Ok(token.to_owned());
     }
@@ -686,16 +841,27 @@ fn exact_numeric(text: &str) -> Result<String, IngestError> {
     for _ in 0..scale {
         expanded.push('0');
     }
-    Ok(expanded.parse::<i128>().map(|value| value.to_string()).unwrap_or_else(|_| token.to_owned()))
+    Ok(expanded
+        .parse::<i128>()
+        .map(|value| value.to_string())
+        .unwrap_or_else(|_| token.to_owned()))
 }
 
 fn append_csv_row<'a>(
-    output: &mut String, values: impl Iterator<Item = &'a str>,
+    output: &mut String,
+    values: impl Iterator<Item = &'a str>,
 ) -> Result<(), IngestError> {
     for (index, value) in values.enumerate() {
-        let expansion = value.len().checked_mul(2).and_then(|size| size.checked_add(3))
+        let expansion = value
+            .len()
+            .checked_mul(2)
+            .and_then(|size| size.checked_add(3))
             .ok_or_else(|| refusal("xlsx_table_byte_budget_exceeded"))?;
-        if output.len().checked_add(expansion).is_none_or(|size| size > MAX_TABLE_BYTES) {
+        if output
+            .len()
+            .checked_add(expansion)
+            .is_none_or(|size| size > MAX_TABLE_BYTES)
+        {
             return Err(refusal("xlsx_table_byte_budget_exceeded"));
         }
         if index > 0 {
@@ -716,7 +882,10 @@ fn append_csv_row<'a>(
 
 fn refusal(reason: &'static str) -> IngestError {
     IngestError::new(
-        FQUARRY_REF_261, 8, "G-DATA-QUAR", reason,
+        FQUARRY_REF_261,
+        8,
+        "G-DATA-QUAR",
+        reason,
         "XLSX input does not satisfy the explicitly selected, bounded table contract",
         "fquarry data dialect list",
     )
@@ -730,11 +899,24 @@ mod tests {
     fn exact_numeric_values_never_round_through_binary_float() {
         for (source, expected) in [
             ("9007199254740993", "9007199254740993"),
-            ("1.25E2", "125"), ("-0.000e9000", "0"), ("25.00", "25"),
-            ("0.0005E4", "5"), ("1200e-2", "12"), ("12e-2", "12e-2"),
-            ("170141183460469231731687303715884105727", "170141183460469231731687303715884105727"),
-            ("-170141183460469231731687303715884105728", "-170141183460469231731687303715884105728"),
-            ("170141183460469231731687303715884105728", "170141183460469231731687303715884105728"),
+            ("1.25E2", "125"),
+            ("-0.000e9000", "0"),
+            ("25.00", "25"),
+            ("0.0005E4", "5"),
+            ("1200e-2", "12"),
+            ("12e-2", "12e-2"),
+            (
+                "170141183460469231731687303715884105727",
+                "170141183460469231731687303715884105727",
+            ),
+            (
+                "-170141183460469231731687303715884105728",
+                "-170141183460469231731687303715884105728",
+            ),
+            (
+                "170141183460469231731687303715884105728",
+                "170141183460469231731687303715884105728",
+            ),
         ] {
             assert_eq!(exact_numeric(source).unwrap(), expected);
         }

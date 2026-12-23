@@ -22,7 +22,12 @@ fn main() -> ExitCode {
         Err(_) => return ExitCode::from(8),
     };
     let mut stdout = std::io::stdout().lock();
-    if stdout.write_all(&bytes).and_then(|_| stdout.write_all(b"\n")).and_then(|_| stdout.flush()).is_err() {
+    if stdout
+        .write_all(&bytes)
+        .and_then(|_| stdout.write_all(b"\n"))
+        .and_then(|_| stdout.flush())
+        .is_err()
+    {
         return ExitCode::from(5);
     }
     ExitCode::from(reply.exit_code())
