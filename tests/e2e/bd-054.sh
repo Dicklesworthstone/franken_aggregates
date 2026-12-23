@@ -5,10 +5,14 @@
 # Drives ONLY prebuilt Rust binaries (`xtask`, `fquarry-verify`, and
 # `examples/int_slices_case`) — ZERO `cargo test` calls, ZERO placeholder receipt IDs,
 # ZERO hardcoded durations or exit codes. Runs live `xtask slices` across all five M0
-# vertical slices + all 14 live `--negative` refusal controls + live `fquarry-verify
+# vertical slices + every live `--negative` refusal control + live `fquarry-verify
 # bundle --trust` on an Ed25519-signed positive bundle (`ExternalBinary` rerun -> real
 # `rcpt:verify:<64-hex>`) + 5 mutated bundles (exit 8 each) + missing/reordered/duplicate
 # `steps.jsonl` exit-8 checks.
+#
+# INT-SLICE-001 runs on one captured file. BD054_STORE names a store that `fquarry-ingest adopt`
+# wrote, and BD054_RECEIPT the SHA-256 of the mirror receipt of `msha.mines` in it. Without both the
+# script exits 5; it has no file to fall back on. The verifier's user has to be able to read the store.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -31,6 +35,13 @@ for bin in "$XTASK_BIN" "$VERIFY_BIN" "$CASE_BIN"; do
     exit 5
   fi
 done
+
+if [[ -z "${BD054_STORE:-}" || -z "${BD054_RECEIPT:-}" ]]; then
+  echo "BD054_STORE and BD054_RECEIPT have to name a captured msha.mines record" >&2
+  exit 5
+fi
+STORE="$(cd "$BD054_STORE" && pwd -P)" || exit 5
+CAPTURED=(--store "$STORE" --receipt "$BD054_RECEIPT")
 
 # Ensure ExternalBinary is not group/world-writable as required by fquarry-verify.
 chmod 0755 "$CASE_BIN" || true
@@ -133,21 +144,22 @@ log_step_json() {
   "$XTASK_BIN" "${args[@]}" >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
 }
 
-# Steps 1..5: execute each live M0 vertical slice through `xtask slices --root <repo> --slice <ID>`
+# Steps 1..5: execute each live M0 vertical slice through `xtask slices --root <repo> --slice <ID>`.
+# The last field says whether the slice's data are invented.
 SLICE_SPECS=(
-  "run-int-slice-001|INT-SLICE-001|Reality|5"
-  "run-int-slice-002|INT-SLICE-002|Sim|5"
-  "run-int-slice-003|INT-SLICE-003|Sim|5"
-  "run-int-slice-004|INT-SLICE-004|Sim|4"
-  "run-int-slice-005|INT-SLICE-005|Replay|5"
+  "run-int-slice-001|INT-SLICE-001|Reality|5|false"
+  "run-int-slice-002|INT-SLICE-002|Sim|5|true"
+  "run-int-slice-003|INT-SLICE-003|Sim|5|true"
+  "run-int-slice-004|INT-SLICE-004|Sim|4|true"
+  "run-int-slice-005|INT-SLICE-005|Replay|5|true"
 )
 
 BUILD_DIGEST=""
 for spec in "${SLICE_SPECS[@]}"; do
-  IFS='|' read -r STEP_NAME SLICE_ID WORLD_NAME EXP_LINKS <<<"$spec"
+  IFS='|' read -r STEP_NAME SLICE_ID WORLD_NAME EXP_LINKS EXP_SYNTHETIC <<<"$spec"
   SLICE_OUT="$OUT_DIR/${STEP_NAME}.json"
   t0="$(now_ms)"
-  run_expect_exit 0 "$SLICE_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT" --slice "$SLICE_ID" --output "$OUT_DIR/${STEP_NAME}_written.json"
+  run_expect_exit 0 "$SLICE_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT" "${CAPTURED[@]}" --slice "$SLICE_ID" --output "$OUT_DIR/${STEP_NAME}_written.json"
   t1="$(now_ms)"
   IFS='|' read -r S_BUILD S_OUT_DIG <<<"$(python3 -I -c '
 import json, sys
@@ -159,13 +171,13 @@ assert s["slice_id"] == sys.argv[2], s
 assert s["disposition"] == "PassSelfVerified", s
 assert s["negative_controls_passed"] is True, s
 assert s["first_failing_link"] is None, s
-assert s["synthetic"] is True, s
+assert s["synthetic"] is (sys.argv[4] == "true"), s
 assert len(s["links_executed"]) == int(sys.argv[3]), s
 assert len(d["build_digest"]) == 64 and len(s["output_digest"]) == 64, d
 # Reject known fallback sentinel hashes from Defect #1
 assert s["output_digest"] != "0" * 64, s
 print(d["build_digest"] + "|" + s["output_digest"])
-' "$SLICE_OUT" "$SLICE_ID" "$EXP_LINKS")"
+' "$SLICE_OUT" "$SLICE_ID" "$EXP_LINKS" "$EXP_SYNTHETIC")"
   if [[ -z "$BUILD_DIGEST" ]]; then
     BUILD_DIGEST="$S_BUILD"
   elif [[ "$BUILD_DIGEST" != "$S_BUILD" ]]; then
@@ -175,13 +187,13 @@ print(d["build_digest"] + "|" + s["output_digest"])
   DET_JSON="$(python3 -I -c 'import json,sys; print(json.dumps({"build_digest":sys.argv[1],"cut":sys.argv[2],"output_digest":sys.argv[3]}, sort_keys=True, separators=(",",":")))' \
     "$S_BUILD" "$CUT_ID" "$S_OUT_DIG")"
   log_step_json "$STEP_NAME" "$WORLD_NAME" 0 "" \
-    "xtask slices --root ${REPO_ROOT} --slice ${SLICE_ID}" \
+    "xtask slices --root ${REPO_ROOT} ${CAPTURED[*]} --slice ${SLICE_ID}" \
     "$SLICE_OUT" "$((t1 - t0))" "$DET_JSON"
 done
 
 # Also confirm full 5-slice summary produces distinct non-constant output digests across all 5 slices.
 FULL_OUT="$OUT_DIR/all_slices.json"
-run_expect_exit 0 "$FULL_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT"
+run_expect_exit 0 "$FULL_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT" "${CAPTURED[@]}"
 python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -191,12 +203,24 @@ digs = [s["output_digest"] for s in d["slices"]]
 assert len(set(digs)) == 5, f"duplicate slice output digests: {digs}"
 ' "$FULL_OUT" "$BUILD_DIGEST"
 
-# Step 6: negative-controls — execute all 14 live `--negative` refusal controls via `xtask slices`
+# Without the captured record the first slice fails at its first link and the other four still pass.
+NO_RECORD_OUT="$OUT_DIR/no_record.json"
+run_expect_exit 8 "$NO_RECORD_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT"
+python3 -I -c '
+import json, sys
+first, *others = json.load(open(sys.argv[1]))["slices"]
+assert (first["disposition"], first["first_failing_link"]) == ("Fail", "mirror-cas-store"), first
+assert first["synthetic"] is True and first["links_executed"] == [], first
+assert [s["disposition"] for s in others] == ["PassSelfVerified"] * 4, others
+' "$NO_RECORD_OUT"
+
+# Step 6: negative-controls — execute every live `--negative` refusal control via `xtask slices`
 NEG_SPECS=(
   "slice001-cas-tamper|8|FQUARRY-REF-267"
   "slice001-cas-missing|8|FQUARRY-REF-267"
   "slice001-t2-no-notice|7|FQUARRY-REF-253"
   "slice001-t4-banned|7|FQUARRY-REF-251"
+  "slice001-invented-record|8|FQUARRY-REF-259"
   "slice002-dry-on-wet|3|FQUARRY-REF-102"
   "slice003-double-count|3|FQUARRY-REF-101"
   "slice003-partial-cycle|3|FQUARRY-REF-101"
@@ -232,12 +256,12 @@ t1="$(now_ms)"
 NEG_DET="$(python3 -I -c 'import json,sys; print(json.dumps({"build_digest":sys.argv[1],"controls_checked":sys.argv[2],"cut":sys.argv[3]}, sort_keys=True, separators=(",",":")))' \
   "$BUILD_DIGEST" "$NEG_CHECKED" "$CUT_ID")"
 log_step_json "negative-controls" "Replay" 0 "" \
-  "xtask slices --negative <14-controls> (exact refusal codes + exit codes)" \
+  "xtask slices --negative <${NEG_CHECKED} controls> (exact refusal codes + exit codes)" \
   "$OUT_DIR/neg_slice005-wrong-key.json" "$((t1 - t0))" "$NEG_DET"
 
 # Step 7: verify-positive-bundle — emit Ed25519-signed positive + 5 mutated bundles and run live `fquarry-verify bundle --trust`
 BUNDLE_META="$OUT_DIR/bundle_meta.json"
-EMIT_ARGS=(emit-bundles --out-dir "$BUNDLES_DIR" --trust-out "${STAGING_TRUST_DIR}/trust_root.json" --host "$ACTUAL_HOST" --case-bin "$CASE_BIN" --verify-bin "$VERIFY_BIN")
+EMIT_ARGS=(emit-bundles --out-dir "$BUNDLES_DIR" --trust-out "${STAGING_TRUST_DIR}/trust_root.json" --host "$ACTUAL_HOST" --case-bin "$CASE_BIN" --verify-bin "$VERIFY_BIN" "${CAPTURED[@]}")
 if [[ "$TWO_USER_MODE" == "true" ]]; then
   EMIT_ARGS+=(--two-user)
 fi
@@ -344,4 +368,4 @@ for pair in "missing:$MISSING_LOG" "reordered:$REORDERED_LOG" "duplicate:$DUPLIC
   fi
 done
 
-echo "BD-054 INT-SLICE-001..005 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; stage=${STAGE_DIGEST}; receipt=${RECEIPT_ID}; 8/8 hash-linked steps + 14 live negative controls + 5 mutated bundles + missing/reordered/duplicate step-log exit-8 controls verified; summary=${SUMMARY_PATH})"
+echo "BD-054 INT-SLICE-001..005 E2E PASS (${CUSTODY_MODE}; host=${ACTUAL_HOST}; stage=${STAGE_DIGEST}; receipt=${RECEIPT_ID}; 8/8 hash-linked steps + ${NEG_CHECKED} live negative controls + 5 mutated bundles + missing/reordered/duplicate step-log exit-8 controls verified; summary=${SUMMARY_PATH})"

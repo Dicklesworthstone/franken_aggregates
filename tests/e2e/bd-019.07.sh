@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# BD-019.07 e2e: from a mirror receipt to a typed claim, with the shipped programs only. `xtask e2e-log run` executes
+# each command and records what it observed.
+#
+#   bd-019.07.sh                                     three invented files, captured from a server on 127.0.0.1
+#   bd-019.07.sh captured MIRROR MINES PA VA         the captured files in the mirror's folder, each by the SHA-256 of
+#                                                    its receipt. Run it as a user that may read the mirror. The
+#                                                    adopted store stays in the output folder on that host. The log
+#                                                    holds digests and counts, and no name or permit.
+#
+# Needs prebuilt binaries of one commit, as absolute paths, and starts no build:
+#   XTASK_BIN, FQUARRY_BIN, FQUARRY_INGEST_BIN, and FQUARRY_MIRROR_BIN for the invented files
+# This is a producer's own check (`PassSelfVerified`), never a gate `Pass`: the bead's `bundle` and `verify` steps
+# need the independent verifier and are not here yet.
+# Exit 0: every step matched. 5: the script could not start. 8: a step differed.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO_ROOT"
+ROSTERS="$REPO_ROOT/crates/fquarry-cli/tests/fixtures"
+MODE="${1:-invented}"
+NEEDED=(XTASK_BIN FQUARRY_BIN FQUARRY_INGEST_BIN)
+case "$MODE:$#" in
+  invented:0 | invented:1) ROSTER="$ROSTERS/bd019_07_roster.json"; WORLD=Sim; NEEDED+=(FQUARRY_MIRROR_BIN) ;;
+  captured:5) ROSTER="$ROSTERS/bd019_07_captured_roster.json"; WORLD=Reality ;;
+  *) echo "usage: bd-019.07.sh [invented | captured MIRROR MINES PA VA]" >&2; exit 5 ;;
+esac
+for name in "${NEEDED[@]}"; do
+  if [[ "${!name:-}" != /* || ! -x "${!name}" ]]; then
+    echo "bd-019.07: $name must be the absolute path of a prebuilt executable" >&2
+    exit 5
+  fi
+done
+RUN_ID="${RUN_ID:-bd-019.07-$MODE-$(date -u +%Y%m%dT%H%M%SZ)}"
+OUT="${BD01907_OUT_DIR:-$REPO_ROOT/out/bd-019.07/$RUN_ID}"
+LOG="$OUT/steps.jsonl"
+STORE="$OUT/store"
+[[ ! -e "$OUT" ]] || { echo "bd-019.07: output directory exists: $OUT" >&2; exit 5; }
+mkdir -p "$OUT/work" || exit 5
+"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG" >"$OUT/begin.json"
+
+step() { # <name> <expected exit> [e2e-log options...] -- <command...>
+  local name="$1" want="$2" options=()
+  shift 2
+  while [[ "$1" != "--" ]]; do options+=("$1"); shift; done
+  shift
+  "$XTASK_BIN" e2e-log run --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --step "$name" --world "$WORLD" \
+    --expect-exit "$want" --stdout-file "$OUT/$name.json" --stderr-file "$OUT/$name.err" \
+    --input dialects=registries/dialects.toml ${options[@]+"${options[@]}"} -- "$@" || {
+    echo "bd-019.07: $name differed" >&2
+    cat "$OUT/$name.json" "$OUT/$name.err" >&2 || true
+    exit 8
+  }
+}
+ADOPTED=(--detail-from-stdout files_written=/files_written --detail-from-stdout rows_sha256=/record/rows_sha256
+  --detail-from-stdout content_sha256=/record/request/content_sha256
+  --detail-from-stdout rows=/record/summary/report/rows_accepted)
+adopt() { # <step> <mirror folder> <source> [adopt options...]
+  local name="$1" mirror="$2" source="$3"
+  shift 3
+  step "$name" 0 "${ADOPTED[@]}" -- \
+    "$FQUARRY_INGEST_BIN" adopt --mirror-dir "$mirror" --store "$STORE" --source "$source" "$@"
+}
+stage() {
+  step stage 0 --detail-from-stdout staged=/staged --detail-from-stdout missing=/missing \
+    --detail-from-stdout synthetic=/synthetic -- \
+    "$FQUARRY_INGEST_BIN" stage --store "$STORE" --out "$OUT/stage"
+}
+# `corpus build` finds the folder `stage` beside the file it writes.
+BUILD=("$FQUARRY_BIN" corpus build --tier mvc-0 --out "$OUT/mvc0.json" --json)
+BUILT=(--detail-from-stdout manifest_sha256=/data/manifest_sha256 --detail-from-stdout source_count=/data/source_count
+  --detail-from-stdout synthetic=/data/synthetic)
+show() { # <step> <expected exit> [e2e-log options...]
+  local name="$1" want="$2"
+  shift 2
+  step "$name" "$want" --input "query=$OUT/work/$name.json" "$@" -- \
+    "$FQUARRY_BIN" claim show --input "$OUT/work/$name.json" --json
+}
+# Writes the query of a `show` step: the operation, then `claim receipt support period` for each claim, `-` for none.
+query() { # <step> <operation> <claim...>
+  python3 -I - "$OUT/work/$1.json" "$STORE" "${@:2}" <<'PY'
+import json
+import pathlib
+import sys
+
+path, store, operation, *claims = sys.argv[1:]
+names = ("claim", "receipt_sha256", "support", "period")
+rows = [dict(zip(names, claim.split())) for claim in claims]
+rows = [{name: value for name, value in row.items() if value != "-"} for row in rows]
+query = {"schema": "fquarry.table-claim-query.v1", "store": store, "claims": rows}
+pathlib.Path(path).write_text(json.dumps(query | ({} if operation == "-" else {"operation": operation})))
+PY
+}
+STONE=msha.mines.stone_sand_gravel
+
+if [[ "$MODE" == captured ]]; then
+  MIRROR="$2" MINES="$3" PA="$4" VA="$5"
+  FIXTURES="$REPO_ROOT/ingest/crates/fquarry-ingest/tests/fixtures"
+  adopt adopt-mines "$MIRROR" msha.mines --receipt "$MINES"
+  adopt adopt-mines-again "$MIRROR" msha.mines --receipt "$MINES"
+  adopt adopt-pa "$MIRROR" pa.dep_im --receipt "$PA" \
+    --workbook-table-json "$(<"$FIXTURES/pa_dep_im_2025_tables.json")"
+  adopt adopt-va "$MIRROR" va.dmm --receipt "$VA" --workbook-table-json "$(<"$FIXTURES/va_dmm_2025_table.json")"
+  stage
+  step corpus-build 0 "${BUILT[@]}" -- "${BUILD[@]}" --real-only
+  # Every code in the file's STATE column, by a separate Python reader.
+  STATES=(AK AL AR AS AZ CA CO CT DE FL GA GU HI IA ID IL IN KS KY LA MA MD ME MI MN MO MP MS MT NC ND NE NH NJ NM NV
+    NY OH OK OR PA PR RI SC SD TN TX UT VA VI VT WA WI WV WY)
+  query claim-show - "$STONE $MINES US -" "pa.dep_im.permits $PA PA 2025" "pa.dep_im.production $PA PA 2025" \
+    "va.dmm.permits $VA VA 2025" "va.dmm.production $VA VA 2025"
+  show claim-show 0
+  query sum-of-states sum "${STATES[@]/#/$STONE $MINES }"
+  show sum-of-states 0 --detail-from-stdout value=/data/result/value
+  query mixed-kinds compare "$STONE $MINES PA -" "pa.dep_im.permits $PA PA 2025"
+  show mixed-kinds 3 --expect-refusal FQUARRY-REF-101
+  "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
+
+  # Expected values come from separate Python readers of the captured files, never from these programs.
+  python3 -I - "$OUT" <<'PY'
+import json
+import pathlib
+import sys
+
+out = pathlib.Path(sys.argv[1])
+
+
+def output(step):
+    return json.loads((out / f"{step}.json").read_text())
+
+
+mines, again = output("adopt-mines"), output("adopt-mines-again")
+assert mines["record"]["request"]["content_sha256"].startswith("44ba4e7fb0fc324e"), "another file of MSHA"
+assert mines["record"]["summary"]["report"]["rows_accepted"] == 92167
+assert (mines["files_written"], again["files_written"]) == (4, 0) and mines["record"] == again["record"]
+stage = output("stage")
+assert sorted(stage["staged"]) == ["msha.mines", "pa.dep_im", "va.dmm"] and len(stage["missing"]) == 23
+built = output("corpus-build")["data"]
+assert (built["synthetic"], built["real_only"], built["source_count"]) == (False, True, 3)
+assert not output("claim-show")["synthetic"]
+
+nation, permits, tons, permits_va, tons_va = output("claim-show")["data"]["claims"]
+assert (nation["value"], nation["unit"], nation["counted"]) == ("10306", "count", "mine_id")
+assert (nation["method"]["rows_total"], nation["method"]["rows_excluded"]) == (92167, 92167 - 10306)
+codes = nation["method"]["by"]
+assert (codes["142200"], codes["144200"], codes["324100"], codes["327400"]) == ("1906", "5523", "98", "70")
+assert sum(map(int, codes.values())) == 10306
+states = output("sum-of-states")["data"]
+assert states["result"]["value"] == "10306" and states["result"]["method"]["by"] == codes
+by_state = {claim["support"][0]: claim["value"] for claim in states["claims"]}
+some = {"PA": "389", "TX": "798", "MN": "587", "WI": "578", "NY": "489", "MI": "434", "CA": "343", "VA": "153"}
+assert len(by_state) == 55 and some.items() <= by_state.items(), by_state
+
+assert (permits["method"]["rows_used"], tons["value"], tons["unit"]) == (898, "103947203", "source_ton_unverified")
+# Two permits stand on two rows each, with different tons. So the 898 rows name 896 permits.
+assert (permits["value"], permits["counted"]) == ("896", "permit"), permits
+assert {"finding": "repeated_identifiers", "rows": 2} in permits["findings"], permits
+differs =[found for found in tons["findings"] if found["finding"] == "printed_total_differs"]
+assert len(differs) == 1 and "Potter" in differs[0]["table"], differs
+assert [differs[0][name] for name in ("header_row", "row_sum", "printed", "difference")] == [
+    974, "128800", "126800", "2000"], differs
+assert (permits_va["method"]["rows_used"], permits_va["value"], tons_va["value"]) == (422, "422", "68927119")
+PY
+  echo "bd-019.07: the captured files matched; step log: $LOG"
+  exit 0
+fi
+
+# Three invented files and their pages. A path outside this table answers 503.
+python3 -I - "$OUT/work" >>"$OUT/server.log" 2>&1 <<'PY' &
+import http.server
+import io
+import os
+import pathlib
+import sys
+import zipfile
+
+work = pathlib.Path(sys.argv[1])
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+PACKAGE = "http://schemas.openxmlformats.org/package/2006"
+OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+
+
+def archive(parts):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as file:
+        for path, content in parts.items():
+            file.writestr(path, content)
+    return data.getvalue()
+
+
+mines = [
+    "MINE_ID|CURRENT_MINE_NAME|CURRENT_MINE_STATUS|STATE|PRIMARY_CANVASS|PRIMARY_SIC_CD",
+    '3600001|"Invented "North" Quarry"|Active|PA|Stone|142200',
+    '3600002|"Invented Gr\u00fcn Pit"|Intermittent|PA|SandAndGravel|144200',
+    '4400003|"Invented South Quarry"|Active|VA|Stone|142200',
+    '4400004|"Invented Old Quarry"|Abandoned|VA|Stone|142200',
+    '3600005|"Invented Mine"|Active|PA|Coal(Bituminous)|122200',
+]
+sheet = [("Company", "Permit", "Production"), ("Invented Pit", "P1", 100), ("Invented Quarry", "P2", 200)]
+
+
+def cell(at, value):
+    if isinstance(value, int):
+        return f'<c r="{at}"><v>{value}</v></c>'
+    return f'<c r="{at}" t="inlineStr"><is><t>{value}</t></is></c>'
+
+
+body = "".join(
+    f'<row r="{number}">' + "".join(cell(f"{'ABC'[i]}{number}", value) for i, value in enumerate(row)) + "</row>"
+    for number, row in enumerate(sheet, 1)
+)
+workbook = {
+    "[Content_Types].xml": f'<Types xmlns="{PACKAGE}/content-types"><Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    f'<Override PartName="/xl/workbook.xml" ContentType="{TYPE}.sheet.main+xml"/>'
+    f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{TYPE}.worksheet+xml"/></Types>',
+    "_rels/.rels": f'<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="book" '
+    f'Type="{OFFICE}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    "xl/workbook.xml": f'<workbook xmlns="{MAIN}" xmlns:r="{OFFICE}"><sheets>'
+    '<sheet name="2025" sheetId="1" r:id="sheet"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="sheet" '
+    f'Type="{OFFICE}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{MAIN}"><sheetData>{body}</sheetData></worksheet>',
+}
+# The older framing of the Virginia table that the dialect still reads: magic, tag, length, rows.
+rows = b"PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\nV1\tInvented Stone\tCrushed Stone\t500\r\n"
+virginia = bytes.fromhex("d0cf11e0a1b11ae1") + b"BIFF8TBL" + len(rows).to_bytes(4, "little") + rows
+pages = {
+    "/terms": b"Invented terms",
+    "/msha.mines": archive({"Mines.txt": ("\r\n".join(mines) + "\r\n").encode("latin-1")}),
+    "/pa.dep_im": archive(workbook),
+    "/va.dmm": virginia,
+}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        found = pages.get(self.path)
+        self.send_response(503 if found is None else 200)
+        self.send_header("Content-Length", str(len(found or b"")))
+        self.end_headers()
+        self.wfile.write(found or b"")
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+(work / "port.new").write_text(str(server.server_port))
+os.replace(work / "port.new", work / "port")
+server.serve_forever()
+PY
+SERVER=$!
+trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+for _ in $(seq 1 100); do [[ -s "$OUT/work/port" ]] && break; sleep 0.1; done
+[[ -s "$OUT/work/port" ]] || { echo "bd-019.07: the local server did not start; see $OUT/server.log" >&2; exit 5; }
+
+# The frozen roster's own entries for the three sources, with local addresses.
+python3 -I - "$OUT/work" "$(<"$OUT/work/port")" "$(id -un)" registries/m0_week1_mirror.toml <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+work, port, user, roster = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4])
+head = '''schema_version = "FMT-DATASRC-1"
+roster_id = "bd-019.07-loopback"
+milestone = "M0"
+frozen_at_utc = "2026-11-29T00:00:00Z"
+catalog_verified_date = "2026-11-28"
+'''
+entries = roster.read_text().split("[[sources]]")[1:]
+for file, page in (("manifest", ""), ("gone", "/gone")):
+    text = head
+    for source in ("msha.mines", "pa.dep_im", "va.dmm"):
+        (entry,) = (entry for entry in entries if f'\nsource_id = "{source}"\n' in entry)
+        for name, path in (("canonical_url", page or f"/{source}"), ("terms_url", "/terms")):
+            entry, count = re.subn(rf'(?m)^{name} = ".*"$', f'{name} = "http://127.0.0.1:{port}{path}"', entry)
+            assert count == 1, (source, name)
+        text += "\n[[sources]]" + entry.rstrip() + "\n"
+    (work / f"{file}.toml").write_text(text)
+(work / "config.toml").write_text(f'mirror_user = "{user}"\nloopback_test_mode = true\ntimeout_ms = 5000\n')
+columns = zip("ABC", ("Company", "Permit", "Production"), ("OPERATOR_NAME", "PERMIT_ID", "PRODUCTION_TONS"))
+(work / "pa.json").write_text(json.dumps({
+    "sheet": "2025", "header_row": 1, "first_data_row": 2, "last_data_row": 3,
+    "columns": [{"column": c, "expected_header": e, "output_header": o} for c, e, o in columns],
+}))
+PY
+unset FQUARRY_PRINCIPAL FQUARRY_MIRROR_CONFIG
+MIRROR="$OUT/mirror"
+capture() { # <step> <expected exit> <manifest> <source> <mirror folder> [e2e-log options...]
+  local name="$1" want="$2" manifest="$OUT/work/$3.toml" source="$4" mirror="$5"
+  shift 5
+  step "$name" "$want" --input "manifest=$manifest" --detail-from-stdout receipt_id \
+    --detail-from-stdout endpoint_status "$@" -- \
+    "$FQUARRY_MIRROR_BIN" fetch --manifest "$manifest" --source "$source" --config "$OUT/work/config.toml" \
+    --mirror-dir "$mirror"
+}
+receipt() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["receipt_id"])' "$OUT/$1.json"; }
+refused_adopt() { # <step> <mirror folder>
+  step "$1" 8 --expect-refusal FQUARRY-REF-267 --detail-from-stdout reason=/reason -- \
+    "$FQUARRY_INGEST_BIN" adopt --mirror-dir "$2" --store "$OUT/refused-store" --source msha.mines
+}
+
+capture capture 0 manifest msha.mines "$MIRROR"
+capture capture-pa 0 manifest pa.dep_im "$MIRROR"
+capture capture-va 0 manifest va.dmm "$MIRROR"
+MINES="$(receipt capture)" PA="$(receipt capture-pa)"
+adopt adopt "$MIRROR" msha.mines
+adopt adopt-again "$MIRROR" msha.mines
+adopt adopt-pa "$MIRROR" pa.dep_im --workbook-table-json "$(<"$OUT/work/pa.json")"
+adopt adopt-va "$MIRROR" va.dmm
+stage
+step corpus-build 0 "${BUILT[@]}" -- "${BUILD[@]}"
+# A capture from this computer is an invented file, and the real corpus must not take it.
+step real-only 8 --expect-refusal FQUARRY-REF-259 --detail-from-stdout reason=/refusal/reason -- \
+  "$FQUARRY_BIN" corpus build --tier mvc-0 --real-only --out "$OUT/mvc0-real.json" --json
+query claim-show ratio "$STONE $MINES PA -" "$STONE $MINES US -"
+show claim-show 0 --detail-from-stdout result=/data/result
+query claim-pa - "pa.dep_im.permits $PA PA 2025" "pa.dep_im.production $PA PA 2025"
+show claim-pa 0
+query mixed-kinds compare "$STONE $MINES PA -" "pa.dep_im.permits $PA PA 2025"
+show mixed-kinds 3 --expect-refusal FQUARRY-REF-101
+
+# Copies of the mirror and of the store, each with one byte changed.
+python3 -I - "$OUT" <<'PY'
+import json
+import pathlib
+import shutil
+import sys
+
+out = pathlib.Path(sys.argv[1])
+record = json.loads((out / "adopt.json").read_text())["record"]
+
+
+def damage(copy, digest):
+    (path,) = (path for path in (out / copy).rglob(digest) if path.is_file())
+    data = bytearray(path.read_bytes())
+    data[-3] ^= 1
+    path.chmod(0o644)
+    path.write_bytes(data)
+
+
+for copy, digest in (("tampered", record["request"]["content_sha256"]), ("other-terms", record["terms_sha256"])):
+    shutil.copytree(out / "mirror", out / copy)
+    damage(copy, digest)
+shutil.copytree(out / "store", out / "tampered-store")
+damage("tampered-store", record["rows_sha256"])
+query = json.loads((out / "work/claim-show.json").read_text())
+(out / "work/tampered-rows.json").write_text(json.dumps(query | {"store": str(out / "tampered-store")}))
+PY
+refused_adopt tamper "$OUT/tampered"
+refused_adopt tampered-terms "$OUT/other-terms"
+show tampered-rows 8 --expect-refusal FQUARRY-REF-267
+capture unavailable 5 gone msha.mines "$OUT/gone" --expect-refusal FQUARRY-REF-255
+refused_adopt adopt-unavailable "$OUT/gone"
+"$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
+
+# Known answers, worked out by hand from the rows above.
+python3 -I - "$OUT" <<'PY'
+import json
+import pathlib
+import sys
+
+out = pathlib.Path(sys.argv[1])
+
+
+def output(step):
+    return json.loads((out / f"{step}.json").read_text())
+
+
+first, again = output("adopt"), output("adopt-again")
+assert (first["files_written"], again["files_written"]) == (4, 0) and first["record"] == again["record"]
+assert first["record"]["summary"]["report"]["rows_accepted"] == 5
+stage = output("stage")
+assert stage["synthetic"] and sorted(stage["staged"]) == ["msha.mines", "pa.dep_im", "va.dmm"], stage
+assert "ok.dom" in stage["missing"] and len(stage["missing"]) == 23, stage["missing"]
+built = output("corpus-build")["data"]
+assert (built["synthetic"], built["source_count"]) == (True, 3), built
+assert not (out / "mvc0-real.json").exists()
+
+# Two of the five mines are active stone or gravel operations in Pennsylvania, and three in all.
+shown = output("claim-show")
+assert shown["synthetic"] and shown["data"]["result"] == {"num": "2", "den": "3"}, shown["data"]
+state, nation = shown["data"]["claims"]
+assert (state["value"], state["method"]["rows_excluded"]) == ("2", 3), state
+assert (nation["value"], nation["method"]["rows_excluded"]) == ("3", 2), nation
+assert nation["method"]["by"] == {"142200": "2", "144200": "1"}, nation
+assert nation["source"]["content_sha256"] == first["record"]["request"]["content_sha256"]
+permits, tons = output("claim-pa")["data"]["claims"]
+assert (permits["value"], permits["counted"], tons["value"]) == ("2", "permit", "300"), (permits, tons)
+refused = out / "refused-store"
+assert not refused.exists() or not any(path.is_file() for path in refused.rglob("*")), "a refusal wrote a file"
+PY
+echo "bd-019.07: every step matched; step log: $LOG"

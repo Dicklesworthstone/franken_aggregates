@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Runs one known-answer battery from its pins to a verdict. Each tests/e2e/bd-021.NN.sh names its gate and case program:
-#   battery.sh run GATE CASE_PROGRAM      GATE is a folder of crates/fquarry-verify/fixtures/known_answers
+#   battery.sh run GATE CASE_PROGRAM [STEPS PROGRAM ARG...]
+# GATE is a folder of crates/fquarry-verify/fixtures/known_answers. STEPS are checks of the gate's own, one name or more
+# joined by commas: after the cases, `PROGRAM ARG... NAME` runs for each, finds the cases' answers in
+# $OUT/cases/*.answer and must end with exit 0.
 #
-# Steps: pins, every registered case and control, oracle, bundle, verify, and verify-mutated-omit, -reorder, -duplicate
-# and -alter. `xtask e2e-log run` runs and records each one. What a case must answer comes from the gate's stage.json,
-# which derive_stages.py derives from the fixtures without product code.
+# Steps: pins, every registered case and control, STEPS, oracle, bundle, verify, and verify-mutated-omit, -reorder,
+# -duplicate and -alter. `xtask e2e-log run` runs and records each one. What a case must answer comes from the gate's
+# stage.json, which derive_stages.py derives from the fixtures without product code.
 #
 # The bundle step runs the registered steps again in a log of their own, because a bundle holds those steps and nothing
 # else. Then each principal does its part with its own key: the producer drafts and seals, the witness signs what it
 # read in the log, and the verifier writes the trust root.
+#
+# For a gate whose entry point is `external_binary`, the verifier reruns the case program itself. The cases then get the
+# exported commit and the measured runner instead of a fixture folder, and $OUT/stage.json adds these and the program's
+# digest to the committed stage.
 #
 # Needs xtask, fquarry-verify and the case program, built from the commit under test.
 #   BATTERY_BIN_DIR    the folder they were built in (default: $CARGO_TARGET_DIR/debug or target/debug)
@@ -24,8 +31,11 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 REPO="$PWD"
 MODE="${1:?run or bundle}" GATE="${2:?gate folder}" CASE_PROGRAM="${3:?case program}"
+OWN_STEPS="${4:-}"
+shift $(($# < 4 ? $# : 4)) # what is left runs each of the gate's own steps
 FIXTURES="crates/fquarry-verify/fixtures/known_answers"
 STAGE="$REPO/$FIXTURES/$GATE/stage.json"
+[[ "$MODE" != bundle ]] || STAGE="$BATTERY_STAGE"
 BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-$REPO/target}/debug}"
 XTASK="$BIN_DIR/xtask" VERIFY="$BIN_DIR/fquarry-verify" CASE="$BIN_DIR/examples/$CASE_PROGRAM"
 PRODUCER="${BATTERY_PRODUCER:-}" WITNESS="${BATTERY_WITNESS:-}" VERIFIER="${BATTERY_VERIFIER:-}"
@@ -53,7 +63,9 @@ log_step() {
 # log_cases OS_USER LOG ROSTER RUN_ID FOLDER [e2e-log options...]: every registered case and control, in order.
 log_cases() {
   local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs kind input options
+  local case_options=()
   shift 5
+  while IFS= read -r input; do case_options+=("$input"); done <"$OUT/case-options"
   while IFS=$'\t' read -r step expected refusal answer inputs; do
     options=()
     while read -r input; do options+=(--input "$input"); done <"$OUT/inputs"
@@ -62,10 +74,14 @@ log_cases() {
       "{\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\"}" \
       "${options[@]}" "$@" --output "$step=$folder/$step.answer" --stdout-file "$folder/$step.out" \
       --stderr-file "$folder/$step.err" -- \
-      "$CASE" --fixtures "$FIXTURES/$GATE" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
+      "$CASE" "${case_options[@]}" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
     [[ "$(python3 -I tests/e2e/lib/b3sum.py "$folder/$step.answer")" == "$answer" ]] ||
       stop "$step answered $(cat "$folder/$step.answer"), which is not the answer derived from the fixtures"
   done <"$OUT/steps"
+}
+
+oracle_of() { # STAGE_FILE: its oracle, or nothing
+  python3 -I -c 'import json,sys; print(*json.load(open(sys.argv[1]))["registration"]["allowed_oracles"][:1])' "$1"
 }
 
 public_key() { # OS_USER KEY_FILE
@@ -74,10 +90,12 @@ public_key() { # OS_USER KEY_FILE
 }
 
 bundle() {
-  local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle start end change
+  local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle oracle_input=() oracle_claim=() start end change
   local producer="${PRODUCER:-local-producer}" witness="${WITNESS:-local-witness}"
-  oracle="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["registration"]["allowed_oracles"][0])' \
-    "$STAGE")"
+  oracle="$(oracle_of "$STAGE")"
+  if [[ -n "$oracle" ]]; then
+    oracle_input=(--input "oracle=$OUT/oracle.out") oracle_claim=(--oracle "$oracle=oracle")
+  fi
   start="$(python3 -I -c 'import time; print(time.time_ns())')"
   end="$((start + 3600000000000))"
   by "$PRODUCER" "$XTASK" verify-bundle keygen --key "$p/key"
@@ -85,10 +103,11 @@ bundle() {
 
   by "$PRODUCER" "$XTASK" verify-bundle roster --stage "$STAGE" --out "$p/roster.json"
   by "$PRODUCER" "$XTASK" e2e-log begin --log "$p/log.jsonl" --roster "$p/roster.json" --run-id "$RUN_ID-registered"
-  log_cases "$PRODUCER" "$p/log.jsonl" "$p/roster.json" "$RUN_ID-registered" "$p" --input "oracle=$OUT/oracle.out"
+  log_cases "$PRODUCER" "$p/log.jsonl" "$p/roster.json" "$RUN_ID-registered" "$p" \
+    ${oracle_input[@]+"${oracle_input[@]}"}
   by "$PRODUCER" "$XTASK" verify-bundle draft --stage "$STAGE" --manifest "$MANIFEST" --log "$p/log.jsonl" \
     --commit "$COMMIT" --commit-tree "$TREE" --bin-dir "$BIN_DIR" --producer "$producer" \
-    --storage "file://$p" --oracle "$oracle=oracle" --out "$p/draft.json"
+    --storage "file://$p" ${oracle_claim[@]+"${oracle_claim[@]}"} --out "$p/draft.json"
   by "$WITNESS" "$XTASK" verify-bundle witness --draft "$p/draft.json" --stage "$STAGE" --log "$p/log.jsonl" \
     --window-start "$start" --window-end "$end" --principal "$witness" --key-id "$witness-1" --key "$w/key" \
     --out "$w/witness.json"
@@ -153,16 +172,32 @@ print(json.load(open(sys.argv[1]))["registration"]["expected_steps"][0]["expecte
 stages steps >"$OUT/steps"
 stages inputs >"$OUT/inputs"
 LAST_CASE="$(awk -F '\t' '$3 == "-" {last = $1} END {print last}' "$OUT/steps")"
-export BATTERY_BIN_DIR="$BIN_DIR" RUN_ID OUT COMMIT TREE MANIFEST CUT LAST_CASE
+printf '%s\n' --fixtures "$FIXTURES/$GATE" >"$OUT/case-options"
+if grep -q '"kind": "external_binary"' "$STAGE"; then
+  python3 -I - "$STAGE" "$MANIFEST" "$OUT" "$CASE" "$("$XTASK" check-rider blake3 --file "$CASE")" "$TREE" <<'PY'
+import json, os, sys
+stage, manifest, out, program, digest, tree = sys.argv[1:]
+stage, runner = json.load(open(stage)), json.load(open(manifest))["runner"]
+options = {"--fixtures": os.path.abspath(tree), "--runner-kind": runner["kind"], "--runner-host": runner["host"]}
+stage["registration"]["allowed_args"] += [
+    {"flag": flag, "allowed_values": [value]} for flag, value in options.items()]
+stage["registration"]["registered_entrypoint"] |= {"executable_path": os.path.abspath(program), "binary_digest": digest}
+json.dump(stage, open(f"{out}/stage.json", "x"), indent=2)
+open(f"{out}/case-options", "w").writelines(f"{word}\n" for option in options.items() for word in option)
+PY
+  STAGE="$OUT/stage.json"
+fi
+export BATTERY_BIN_DIR="$BIN_DIR" BATTERY_STAGE="$STAGE" RUN_ID OUT COMMIT TREE MANIFEST CUT LAST_CASE
 
 LOG="$OUT/smoke_log.jsonl" ROSTER="$OUT/roster.json"
-python3 -I - "$OUT/steps" "$GATE" "$ROSTER" <<'PY'
+ORACLE="$(oracle_of "$STAGE")"
+python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$OWN_STEPS${ORACLE:+,oracle}" <<'PY'
 import json, sys
 cases = [line.split("\t")[0] for line in open(sys.argv[1])]
 fields = ["case_id", "expected_digest", "inputs_digest"]
 steps = [
     {"step": step, "world": "Replay", "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
-    for step in ["pins", *cases, "oracle", "bundle", "verify",
+    for step in ["pins", *cases, *filter(None, sys.argv[4].split(",")), "bundle", "verify",
                  "verify-mutated-omit", "verify-mutated-reorder", "verify-mutated-duplicate", "verify-mutated-alter"]
 ]
 roster = {"schema": "fquarry.step_roster.v1", "roster_id": f"{sys.argv[2]}-e2e-v2", "steps": steps}
@@ -182,7 +217,10 @@ step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file 
   --stderr-file "$OUT/pins.err" -- python3 -I "$FIXTURES/derive_stages.py" check "$GATE"
 mkdir "$OUT/cases"
 log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
-step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
+for own in ${OWN_STEPS//,/ }; do
+  step "$own" 0 - --stdout-file "$OUT/$own.out" --stderr-file "$OUT/$own.err" -- "$@" "$own"
+done
+[[ -z "$ORACLE" ]] || step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
   python3 -I "$FIXTURES/derive_stages.py" oracle "$GATE"
 step bundle 0 - --stdout-file "$OUT/bundle.out" --stderr-file "$OUT/bundle.err" \
   --output "bundle=$OUT/producer/bundle.json" --output "omit=$OUT/producer/omit-bundle.json" \

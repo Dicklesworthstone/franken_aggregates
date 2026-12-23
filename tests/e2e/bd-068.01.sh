@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # BD-068.01 whole-milestone collection & assembly e2e on a synthetic 3-stage milestone
-# + M0 driver script verification (bd-067.sh, bd-068.sh, bd-025.sh). Zero heredocs.
+# + M0 driver script verification (bd-068.sh, bd-025.sh) and the M0 scope check. Zero heredocs.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -94,12 +94,14 @@ t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
 S5_DIG="$(sha256_file "$OUT_DIR/step5.log")"
 log_step "neg-controls-exit-8" "cargo test negative controls + bd-068/025.sh exit 8" 8 "$OUT_DIR/step5.log" "$((t1 - t0))" "neg-controls" "$S5_DIG" "$S5_DIG" "self-verified-neg"
 
-# Step 6: run live BD-067 exact-M0 driver script against registries/m0_stage_keys.toml!
+# Step 6: the exact M0 scope of this tree. tests/e2e/bd-067.sh runs the whole gate with its controls and the verifier.
 t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-BD067_XTASK_BIN="$XTASK_BIN" "$REPO_ROOT/tests/e2e/bd-067.sh" >"$OUT_DIR/bd067_live.json"
+SCOPE_CHECK=("$XTASK_BIN" check-allowlist --milestone M0 --stage-registry registries/m0_stage_keys.toml
+  --runner-kind rch --runner-host "$(hostname)")
+(cd "$REPO_ROOT" && env -i PATH="$PATH" "${SCOPE_CHECK[@]}") >"$OUT_DIR/bd067_live.json"
 t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
 S6_DIG="$(sha256_file "$OUT_DIR/bd067_live.json")"
-log_step "verify-m0-drivers-and-scope" "tests/e2e/bd-067.sh --milestone M0 --stage-registry registries/m0_stage_keys.toml" 0 "$OUT_DIR/bd067_live.json" "$((t1 - t0))" "bd067-exact-m0" "$S6_DIG" "$S6_DIG" "self-verified-bd067"
+log_step "verify-m0-drivers-and-scope" "${SCOPE_CHECK[*]}" 0 "$OUT_DIR/bd067_live.json" "$((t1 - t0))" "bd067-exact-m0" "$S6_DIG" "$S6_DIG" "self-verified-bd067"
 
 "$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
-echo "BD-068.01 e2e passed: 6/6 hash-linked steps verified + BD-067 exact-M0 allowlist EXIT 0 ($SUMMARY_PATH)"
+echo "BD-068.01 e2e passed: 6/6 hash-linked steps verified + exact M0 scope check exit 0 ($SUMMARY_PATH)"
