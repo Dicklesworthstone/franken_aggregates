@@ -5,19 +5,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::WireDigest;
-use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
-use fquarry_wire::corpus::quarantine_worker::{Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, WorkbookProvenance, WorkbookSelection};
+use fquarry_wire::corpus::quarantine_worker::{
+    Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, WorkbookProvenance,
+    WorkbookSelection,
+};
+use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectRow;
 use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 
-mod zip_container;
-mod xlsx;
 mod biff8;
-mod ole2;
 mod json;
+mod ole2;
+mod xlsx;
+mod zip_container;
 
 pub use zip_container::{
     MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
@@ -145,10 +148,21 @@ pub fn quarantine_bytes(
     opts: &QuarantineOptions,
 ) -> Result<QuarantineOutcome, IngestError> {
     let DecodedContainer {
-        text, parsed_ole2_biff8, zip_member, workbook, biff8_workbook, json_table,
-        numeric_raw_for_scan, normalized_pii_values, null_cells,
-    } =
-        decode_container_and_charset(dialect, raw, opts.workbook.as_ref(), opts.json_table.as_ref())?;
+        text,
+        parsed_ole2_biff8,
+        zip_member,
+        workbook,
+        biff8_workbook,
+        json_table,
+        numeric_raw_for_scan,
+        normalized_pii_values,
+        null_cells,
+    } = decode_container_and_charset(
+        dialect,
+        raw,
+        opts.workbook.as_ref(),
+        opts.json_table.as_ref(),
+    )?;
 
     let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
         .map_err(|e| delimited_refusal(source_id, dialect, e))?;
@@ -175,13 +189,19 @@ pub fn quarantine_bytes(
         });
     };
 
-    let raw_headers: Vec<String> = header.fields.into_iter()
+    let raw_headers: Vec<String> = header
+        .fields
+        .into_iter()
         .map(|h| h.trim().to_owned())
         .collect();
 
     let header_reason = if raw_headers.iter().any(String::is_empty) {
         Some("empty_delimited_header")
-    } else if raw_headers.iter().map(|h| h.to_ascii_uppercase()).collect::<BTreeSet<_>>().len()
+    } else if raw_headers
+        .iter()
+        .map(|h| h.to_ascii_uppercase())
+        .collect::<BTreeSet<_>>()
+        .len()
         != raw_headers.len()
     {
         Some("duplicate_delimited_header")
@@ -194,8 +214,14 @@ pub fn quarantine_bytes(
             8,
             "G-DATA-QUAR",
             reason,
-            format!("header on source line {} must contain nonempty, unique column identities", header.start_line),
-            format!("fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report", dialect.dialect_id),
+            format!(
+                "header on source line {} must contain nonempty, unique column identities",
+                header.start_line
+            ),
+            format!(
+                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
+                dialect.dialect_id
+            ),
         ));
     }
 
@@ -241,8 +267,11 @@ pub fn quarantine_bytes(
         .filter(|h| !pii_cols.contains(&h.to_ascii_uppercase()))
         .cloned()
         .collect();
-    let header_indices: BTreeMap<&str, usize> = raw_headers.iter()
-        .enumerate().map(|(index, name)| (name.as_str(), index)).collect();
+    let header_indices: BTreeMap<&str, usize> = raw_headers
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect();
 
     let mut rows_in: u64 = 0;
     let mut accepted_rows = Vec::new();
@@ -311,11 +340,14 @@ pub fn quarantine_bytes(
             if pii_cols.contains(&col_upper) {
                 extract_pii_tokens(val, &mut pii_tokens_for_scan);
             } else {
-                raw_row_map.insert(col.clone(), if json_table.is_some() {
-                    val.clone()
-                } else {
-                    val.trim().to_owned()
-                });
+                raw_row_map.insert(
+                    col.clone(),
+                    if json_table.is_some() {
+                        val.clone()
+                    } else {
+                        val.trim().to_owned()
+                    },
+                );
             }
         }
 
@@ -344,7 +376,10 @@ pub fn quarantine_bytes(
         let mut typed_cells = BTreeMap::new();
         for (col, val) in &raw_row_map {
             let cell = if null_cells.contains(&(row_num, header_indices[col.as_str()])) {
-                CellValue::Absent { raw_token: "null".into(), reason: AbsenceReason::NotObservable }
+                CellValue::Absent {
+                    raw_token: "null".into(),
+                    reason: AbsenceReason::NotObservable,
+                }
             } else {
                 parse_typed_cell(
                     col,
@@ -423,7 +458,10 @@ pub fn quarantine_bytes(
                 }
             }
         }
-        for raw_hay in malformed_pii_raw_lines.iter().chain(numeric_raw_for_scan.iter()) {
+        for raw_hay in malformed_pii_raw_lines
+            .iter()
+            .chain(numeric_raw_for_scan.iter())
+        {
             let hay_digits: String = raw_hay
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric())
@@ -531,8 +569,12 @@ fn decode_container_and_charset(
         }
         let decoded = json::decode_table(raw, selection, dialect)?;
         return Ok(DecodedContainer {
-            text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
-            workbook: None, biff8_workbook: None, json_table: Some(decoded.provenance),
+            text: decoded.text,
+            parsed_ole2_biff8: false,
+            zip_member: None,
+            workbook: None,
+            biff8_workbook: None,
+            json_table: Some(decoded.provenance),
             numeric_raw_for_scan: decoded.numeric_raw_for_scan,
             normalized_pii_values: decoded.normalized_pii_values,
             null_cells: decoded.null_cells,
@@ -545,25 +587,36 @@ fn decode_container_and_charset(
         if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
             let decoded = biff8::decode_table(raw, selection, dialect)?;
             return Ok(DecodedContainer {
-                text: decoded.text, parsed_ole2_biff8: true, zip_member: None,
-                workbook: None, biff8_workbook: Some(decoded.provenance),
-                json_table: None, null_cells: BTreeSet::new(),
-                numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+                text: decoded.text,
+                parsed_ole2_biff8: true,
+                zip_member: None,
+                workbook: None,
+                biff8_workbook: Some(decoded.provenance),
+                json_table: None,
+                null_cells: BTreeSet::new(),
+                numeric_raw_for_scan: Vec::new(),
+                normalized_pii_values: Vec::new(),
             });
         }
         if dialect.container != "xlsx_or_csv" || !zip_container::looks_like_zip(raw) {
             return Err(IngestError::new(
-                FQUARRY_REF_261, 8, "G-DATA-QUAR", "workbook_selection_requires_xlsx",
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "workbook_selection_requires_xlsx",
                 "A workbook table selection requires native XLS/XLSX bytes and its registered workbook dialect",
                 "fquarry data dialect list",
             ));
         }
         let decoded = xlsx::decode_table(raw, selection, dialect)?;
         return Ok(DecodedContainer {
-            text: decoded.text, parsed_ole2_biff8: false, zip_member: None,
+            text: decoded.text,
+            parsed_ole2_biff8: false,
+            zip_member: None,
             workbook: Some(decoded.provenance),
             biff8_workbook: None,
-            json_table: None, null_cells: BTreeSet::new(),
+            json_table: None,
+            null_cells: BTreeSet::new(),
             numeric_raw_for_scan: decoded.numeric_raw_for_scan,
             normalized_pii_values: decoded.normalized_pii_values,
         });
@@ -571,7 +624,10 @@ fn decode_container_and_charset(
     if zip_container::looks_like_zip(raw) {
         if dialect.container == "xlsx_or_csv" {
             return Err(IngestError::new(
-                FQUARRY_REF_261, 8, "G-DATA-QUAR", "missing_workbook_table_selection",
+                FQUARRY_REF_261,
+                8,
+                "G-DATA-QUAR",
+                "missing_workbook_table_selection",
                 "XLSX input requires an explicit worksheet, header, row range and column mapping",
                 "fquarry data quarantine --file <p> --workbook-table <selection.json> --worker-bin <absolute-ingest-binary> --dialect <id> --source <id>",
             ));
@@ -589,10 +645,14 @@ fn decode_container_and_charset(
         let member = zip_container::extract_tabular_member(raw)?;
         return Ok(DecodedContainer {
             text: decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
-            parsed_ole2_biff8: false, zip_member: Some(member.provenance), workbook: None,
+            parsed_ole2_biff8: false,
+            zip_member: Some(member.provenance),
+            workbook: None,
             biff8_workbook: None,
-            json_table: None, null_cells: BTreeSet::new(),
-            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+            json_table: None,
+            null_cells: BTreeSet::new(),
+            numeric_raw_for_scan: Vec::new(),
+            normalized_pii_values: Vec::new(),
         });
     }
     // Legacy synthetic BIFF8TBL framing remains a tabular fixture only. Native
@@ -601,17 +661,26 @@ fn decode_container_and_charset(
         let payload = extract_biff8_tabular_stream(raw)?;
         return Ok(DecodedContainer {
             text: decode_bytes_with_encoding(&dialect.encoding, &payload)?,
-            parsed_ole2_biff8: false, zip_member: None, workbook: None, biff8_workbook: None,
-            json_table: None, null_cells: BTreeSet::new(),
-            numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+            parsed_ole2_biff8: false,
+            zip_member: None,
+            workbook: None,
+            biff8_workbook: None,
+            json_table: None,
+            null_cells: BTreeSet::new(),
+            numeric_raw_for_scan: Vec::new(),
+            normalized_pii_values: Vec::new(),
         });
     }
     Ok(DecodedContainer {
         text: decode_bytes_with_encoding(&dialect.encoding, raw)?,
-        parsed_ole2_biff8: false, zip_member: None, workbook: None,
+        parsed_ole2_biff8: false,
+        zip_member: None,
+        workbook: None,
         biff8_workbook: None,
-        json_table: None, null_cells: BTreeSet::new(),
-        numeric_raw_for_scan: Vec::new(), normalized_pii_values: Vec::new(),
+        json_table: None,
+        null_cells: BTreeSet::new(),
+        numeric_raw_for_scan: Vec::new(),
+        normalized_pii_values: Vec::new(),
     })
 }
 
@@ -709,11 +778,13 @@ fn classify_row_structurally(
     let row_kind = get_ci("ROW_KIND")
         .or_else(|| get_ci("RECORD_TYPE"))
         .or_else(|| get_ci("SECTION"))
-        .unwrap_or("").trim();
+        .unwrap_or("")
+        .trim();
     let permit_id = get_ci("PERMIT_ID")
         .or_else(|| get_ci("PERMIT_NO"))
         .or_else(|| get_ci("MINE_ID"))
-        .unwrap_or("").trim();
+        .unwrap_or("")
+        .trim();
 
     match subtotal_rule {
         "structural_blank_permit_and_summary_marker" => {

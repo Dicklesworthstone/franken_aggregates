@@ -28,11 +28,17 @@ const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001
 
 fn args(file: &Path, dialect: &str, source: &str, worker: Option<&Path>) -> Vec<String> {
     let mut result = vec![
-        "data".into(), "quarantine".into(),
-        "--file".into(), file.to_str().unwrap().into(),
-        "--dialect".into(), dialect.into(),
-        "--source".into(), source.into(),
-        "--emit-report".into(), "--check-pii".into(), "--json".into(),
+        "data".into(),
+        "quarantine".into(),
+        "--file".into(),
+        file.to_str().unwrap().into(),
+        "--dialect".into(),
+        dialect.into(),
+        "--source".into(),
+        source.into(),
+        "--emit-report".into(),
+        "--check-pii".into(),
+        "--json".into(),
     ];
     if let Some(worker) = worker {
         result.extend(["--worker-bin".into(), worker.to_str().unwrap().into()]);
@@ -80,7 +86,11 @@ fn stored_zip_members(members: &[(&str, &[u8])]) -> Vec<u8> {
         for byte in *bytes {
             crc ^= u32::from(*byte);
             for _ in 0..8 {
-                crc = if crc & 1 == 0 { crc >> 1 } else { (crc >> 1) ^ 0xedb8_8320 };
+                crc = if crc & 1 == 0 {
+                    crc >> 1
+                } else {
+                    (crc >> 1) ^ 0xedb8_8320
+                };
             }
         }
         crc = !crc;
@@ -132,12 +142,14 @@ fn zip_requires_an_available_explicit_isolated_worker() {
     let file = temp.path().join("input.zip");
     fs::write(&file, stored_zip("rows.txt", ROWS)).unwrap();
     let (_, missing_option) = invoke(
-        &args(&file, "msha_pipe_zip_v1", "msha.mines", None), temp.path(),
+        &args(&file, "msha_pipe_zip_v1", "msha.mines", None),
+        temp.path(),
     );
     assert_refusal(&missing_option, "FQUARRY-REF-531", 4);
     let absent = temp.path().join("not-built-ingest-worker");
     let (_, missing_binary) = invoke(
-        &args(&file, "msha_pipe_zip_v1", "msha.mines", Some(&absent)), temp.path(),
+        &args(&file, "msha_pipe_zip_v1", "msha.mines", Some(&absent)),
+        temp.path(),
     );
     assert_refusal(&missing_binary, "FQUARRY-REF-531", 4);
 }
@@ -161,7 +173,8 @@ fn native_biff8_requires_an_available_explicit_isolated_worker() {
     let file = temp.path().join("input.xls");
     fs::write(&file, biff8_fixture::selected_workbook().container).unwrap();
     let (_, missing_option) = invoke(
-        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", None), temp.path(),
+        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", None),
+        temp.path(),
     );
     assert_refusal(&missing_option, "FQUARRY-REF-531", 4);
     let absent = temp.path().join("not-built-ingest-worker");
@@ -180,8 +193,18 @@ fn worker_options_refuse_relative_binaries_stdin_and_invalid_deadlines() {
     fs::write(&file, ROWS).unwrap();
     let missing = temp.path().join("not-built-ingest-worker");
     let mut cases = vec![
-        args(&file, "msha_pipe_zip_v1", "msha.mines", Some(Path::new("relative-worker"))),
-        args(Path::new("-"), "msha_pipe_zip_v1", "msha.mines", Some(&missing)),
+        args(
+            &file,
+            "msha_pipe_zip_v1",
+            "msha.mines",
+            Some(Path::new("relative-worker")),
+        ),
+        args(
+            Path::new("-"),
+            "msha_pipe_zip_v1",
+            "msha.mines",
+            Some(&missing),
+        ),
     ];
     let mut no_worker = args(&file, "msha_pipe_zip_v1", "msha.mines", None);
     no_worker.extend(["--timeout-ms".into(), "10".into()]);
@@ -239,7 +262,11 @@ fn workbook_table_requires_worker_and_validates_selection_before_spawning() {
         fs::write(&table, bytes).unwrap();
         let (rendered, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
         assert_refusal(&envelope, "FQUARRY-REF-492", 2);
-        assert!(!String::from_utf8(rendered).unwrap().contains("private-invalid-selection"));
+        assert!(
+            !String::from_utf8(rendered)
+                .unwrap()
+                .contains("private-invalid-selection")
+        );
     }
 }
 
@@ -262,13 +289,15 @@ fn json_requires_isolated_worker_and_explicit_valid_selection() {
     let missing_worker = temp.path().join("not-built-ingest-worker");
     fs::write(&input, br#"{"records":[]}"#).unwrap();
     let (_, envelope) = invoke(
-        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None), temp.path(),
+        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None),
+        temp.path(),
     );
     assert_refusal(&envelope, "FQUARRY-REF-531", 4);
     // A JSON-only registered dialect cannot fall back to delimited text.
     fs::write(&input, b"VALUE\n1\n").unwrap();
     let (_, envelope) = invoke(
-        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None), temp.path(),
+        &args(&input, "tceq_nc_permit_json_v1", "tceq.apo", None),
+        temp.path(),
     );
     assert_refusal(&envelope, "FQUARRY-REF-531", 4);
     let valid = json_table_selection("record_array");
@@ -299,11 +328,22 @@ fn json_requires_isolated_worker_and_explicit_valid_selection() {
         fs::write(&table, bytes).unwrap();
         let (rendered, envelope) = invoke(&with_table(Some(&missing_worker)), temp.path());
         assert_refusal(&envelope, "FQUARRY-REF-492", 2);
-        assert!(!String::from_utf8(rendered).unwrap().contains("private-invalid-selection"));
+        assert!(
+            !String::from_utf8(rendered)
+                .unwrap()
+                .contains("private-invalid-selection")
+        );
     }
     // Conflicting selectors are usage errors before either selection is read.
     let mut conflicting = with_table(Some(&missing_worker));
-    conflicting.extend(["--workbook-table".into(), temp.path().join("absent-selection").to_str().unwrap().into()]);
+    conflicting.extend([
+        "--workbook-table".into(),
+        temp.path()
+            .join("absent-selection")
+            .to_str()
+            .unwrap()
+            .into(),
+    ]);
     let (_, envelope) = invoke(&conflicting, temp.path());
     assert_refusal(&envelope, "FQUARRY-REF-492", 2);
 }
@@ -317,7 +357,11 @@ fn assert_selected_tons_contract(cwd: &Path, worker: Option<&Path>) {
         "not-an-integer",
     ] {
         // A malformed selected column must not silently fall back to TONS=25.
-        fs::write(&file, format!("PERMIT_ID,PRODUCTION_TONS,TONS\nP1,{value},25\n")).unwrap();
+        fs::write(
+            &file,
+            format!("PERMIT_ID,PRODUCTION_TONS,TONS\nP1,{value},25\n"),
+        )
+        .unwrap();
         let (_, envelope) = invoke(&args(&file, "pa_dep_im_xlsx_v1", "pa.dep_im", worker), cwd);
         assert_refusal(&envelope, "FQUARRY-REF-261", 8);
         assert_eq!(
@@ -327,7 +371,11 @@ fn assert_selected_tons_contract(cwd: &Path, worker: Option<&Path>) {
     }
     // Missing and suppressed selected quantities stay typed; neither selects
     // the lower-priority numeric field or adds its value to the exact total.
-    fs::write(&file, b"PERMIT_ID,PRODUCTION_TONS,TONS\nP1,,25\nP2,W,25\nP3,25,99\n").unwrap();
+    fs::write(
+        &file,
+        b"PERMIT_ID,PRODUCTION_TONS,TONS\nP1,,25\nP2,W,25\nP3,25,99\n",
+    )
+    .unwrap();
     let (_, envelope) = invoke(&args(&file, "pa_dep_im_xlsx_v1", "pa.dep_im", worker), cwd);
     assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
     let data = envelope.data.as_ref().unwrap();
@@ -347,8 +395,15 @@ fn configured_worker() -> PathBuf {
     let path = PathBuf::from(std::env::var_os("FQUARRY_INGEST_TEST_BIN").expect(
         "set FQUARRY_INGEST_TEST_BIN to a separately built absolute fquarry-ingest executable",
     ));
-    assert!(path.is_absolute(), "FQUARRY_INGEST_TEST_BIN must be absolute");
-    assert!(path.is_file(), "configured ingest worker does not exist: {}", path.display());
+    assert!(
+        path.is_absolute(),
+        "FQUARRY_INGEST_TEST_BIN must be absolute"
+    );
+    assert!(
+        path.is_file(),
+        "configured ingest worker does not exist: {}",
+        path.display()
+    );
     fs::canonicalize(path).unwrap()
 }
 
@@ -381,7 +436,8 @@ fn supervised_ingest_cross_closure_round_trip() {
         fs::write(temp.path().join(collision), b"unrelated ambient file").unwrap();
     }
     let (rendered, envelope) = invoke(
-        &args(&file, "msha_pipe_zip_v1", "msha.mines", Some(&worker)), temp.path(),
+        &args(&file, "msha_pipe_zip_v1", "msha.mines", Some(&worker)),
+        temp.path(),
     );
     assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
     let data = envelope.data.as_ref().unwrap();
@@ -390,11 +446,13 @@ fn supervised_ingest_cross_closure_round_trip() {
     assert_eq!(data["report"]["rows_dropped"], 0);
     assert_eq!(data["accepted_tons_sum"], "25");
     assert_eq!(data["content_digest"], sha256_wire_digest(&raw).as_str());
-    assert_eq!(data["ingest_worker"]["zip_member"]["member_sha256"], sha256_wire_digest(ROWS).as_str());
+    assert_eq!(
+        data["ingest_worker"]["zip_member"]["member_sha256"],
+        sha256_wire_digest(ROWS).as_str()
+    );
     assert_eq!(data["ingest_worker"]["independently_admitted"], false);
-    let witness: ProcessWitness = serde_json::from_value(
-        data["ingest_worker"]["process_witness"].clone(),
-    ).unwrap();
+    let witness: ProcessWitness =
+        serde_json::from_value(data["ingest_worker"]["process_witness"].clone()).unwrap();
     assert_reaped(&witness, 0);
     let rendered = String::from_utf8(rendered).unwrap();
     assert!(!rendered.contains("private-row-marker"));
@@ -403,29 +461,46 @@ fn supervised_ingest_cross_closure_round_trip() {
     let plain = temp.path().join("input.txt");
     fs::write(&plain, ROWS).unwrap();
     let (_, plain_envelope) = invoke(
-        &args(&plain, "msha_pipe_zip_v1", "msha.mines", None), temp.path(),
+        &args(&plain, "msha_pipe_zip_v1", "msha.mines", None),
+        temp.path(),
     );
     assert_eq!(plain_envelope.exit.as_u8(), 0);
-    assert_eq!(data["report"], plain_envelope.data.as_ref().unwrap()["report"]);
+    assert_eq!(
+        data["report"],
+        plain_envelope.data.as_ref().unwrap()["report"]
+    );
 
     let pii = b"USDOT_NUMBER,LEGAL_NAME,EMAIL_ADDRESS\n1,secret-person@example.test,secret-person@example.test\n";
     let malformed = b"PK\x03\x04private-corrupt-archive-marker";
     for (bytes, dialect, source, code, exit, reason) in [
         (
-            pii.as_slice(), "fmcsa_census_csv_v1", "fmcsa.census",
-            "FQUARRY-REF-265", 7, "pii_residual_token_survived_quarantine",
+            pii.as_slice(),
+            "fmcsa_census_csv_v1",
+            "fmcsa.census",
+            "FQUARRY-REF-265",
+            7,
+            "pii_residual_token_survived_quarantine",
         ),
         (
-            malformed.as_slice(), "msha_pipe_zip_v1", "msha.mines",
-            "FQUARRY-REF-261", 8, "invalid_zip_archive",
+            malformed.as_slice(),
+            "msha_pipe_zip_v1",
+            "msha.mines",
+            "FQUARRY-REF-261",
+            8,
+            "invalid_zip_archive",
         ),
     ] {
         fs::write(&file, bytes).unwrap();
-        let (rendered, envelope) = invoke(&args(&file, dialect, source, Some(&worker)), temp.path());
+        let (rendered, envelope) =
+            invoke(&args(&file, dialect, source, Some(&worker)), temp.path());
         assert_refusal(&envelope, code, exit);
         assert_eq!(envelope.refusal.as_ref().unwrap().reason, reason);
         let rendered = String::from_utf8(rendered).unwrap();
-        for private in ["secret-person", "example.test", "private-corrupt-archive-marker"] {
+        for private in [
+            "secret-person",
+            "example.test",
+            "private-corrupt-archive-marker",
+        ] {
             assert!(!rendered.contains(private));
         }
 
@@ -433,7 +508,8 @@ fn supervised_ingest_cross_closure_round_trip() {
         // same real nonzero exchange at the runtime seam to observe its reap.
         let request = QuarantineWorkerRequest {
             schema: QUARANTINE_WORKER_SCHEMA.into(),
-            source_id: source.into(), dialect_id: dialect.into(),
+            source_id: source.into(),
+            dialect_id: dialect.into(),
             content_sha256: sha256_wire_digest(bytes),
             dialect_registry_sha256: sha256_wire_digest(DIALECTS.as_bytes()),
             check_pii: true,
@@ -441,9 +517,12 @@ fn supervised_ingest_cross_closure_round_trip() {
             json_table: None,
         };
         let (reply, witness) = run_quarantine_worker(
-            &worker, &fs::canonicalize(&file).unwrap(), &request,
+            &worker,
+            &fs::canonicalize(&file).unwrap(),
+            &request,
             &ExecutionControl::new(Duration::from_secs(30)),
-        ).unwrap();
+        )
+        .unwrap();
         assert_reaped(&witness, i32::from(exit));
         match reply.result {
             QuarantineWorkerResult::Refused { refusal } => {
@@ -455,11 +534,17 @@ fn supervised_ingest_cross_closure_round_trip() {
     }
 
     // Dropping the phone column must also block its numeric copy from a total.
-    let numeric_pii = b"USDOT_NUMBER,LEGAL_NAME,TELEPHONE,TONS\n1,Safe Carrier,2025550101,2025550101\n";
+    let numeric_pii =
+        b"USDOT_NUMBER,LEGAL_NAME,TELEPHONE,TONS\n1,Safe Carrier,2025550101,2025550101\n";
     fs::write(&file, numeric_pii).unwrap();
     for selected_worker in [None, Some(worker.as_path())] {
         let (rendered, envelope) = invoke(
-            &args(&file, "fmcsa_census_csv_v1", "fmcsa.census", selected_worker),
+            &args(
+                &file,
+                "fmcsa_census_csv_v1",
+                "fmcsa.census",
+                selected_worker,
+            ),
             temp.path(),
         );
         assert_refusal(&envelope, "FQUARRY-REF-265", 7);
@@ -539,15 +624,28 @@ fn supervised_xlsx_cross_closure_round_trip() {
     assert_eq!(data["content_digest"], sha256_wire_digest(&raw).as_str());
     let ingest = &data["ingest_worker"];
     assert_eq!(ingest["workbook_selection"], selection);
-    assert_eq!(ingest["workbook"]["archive_sha256"], sha256_wire_digest(&raw).as_str());
-    assert_eq!(ingest["workbook"]["worksheet_sha256"], sha256_wire_digest(worksheet).as_str());
+    assert_eq!(
+        ingest["workbook"]["archive_sha256"],
+        sha256_wire_digest(&raw).as_str()
+    );
+    assert_eq!(
+        ingest["workbook"]["worksheet_sha256"],
+        sha256_wire_digest(worksheet).as_str()
+    );
     assert_eq!(ingest["workbook"]["archive_entries"], 5);
-    assert_eq!(ingest["workbook"]["expanded_xml_bytes"], members.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>());
+    assert_eq!(
+        ingest["workbook"]["expanded_xml_bytes"],
+        members
+            .iter()
+            .map(|(_, bytes)| bytes.len() as u64)
+            .sum::<u64>()
+    );
     assert!(ingest["workbook"]["shared_strings_sha256"].is_null());
     assert!(ingest["zip_member"].is_null());
     assert_eq!(ingest["parsed_ole2_biff8"], false);
     assert_eq!(ingest["independently_admitted"], false);
-    let witness: ProcessWitness = serde_json::from_value(ingest["process_witness"].clone()).unwrap();
+    let witness: ProcessWitness =
+        serde_json::from_value(ingest["process_witness"].clone()).unwrap();
     assert_reaped(&witness, 0);
     assert!(!String::from_utf8(rendered).unwrap().contains("private-"));
 
@@ -555,7 +653,10 @@ fn supervised_xlsx_cross_closure_round_trip() {
     fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
     let (rendered, refused) = invoke(&command, temp.path());
     assert_refusal(&refused, "FQUARRY-REF-261", 8);
-    assert_eq!(refused.refusal.as_ref().unwrap().reason, "xlsx_header_identity_mismatch");
+    assert_eq!(
+        refused.refusal.as_ref().unwrap().reason,
+        "xlsx_header_identity_mismatch"
+    );
     assert!(!String::from_utf8(rendered).unwrap().contains("private-"));
 }
 
@@ -585,7 +686,10 @@ fn supervised_biff8_cross_closure_round_trip() {
     assert_eq!(data["report"]["rows_excluded"], 1);
     assert_eq!(data["report"]["rows_dropped"], 0);
     assert_eq!(data["report"]["structural_subtotals_tagged"], 1);
-    assert_eq!(data["content_digest"], sha256_wire_digest(&workbook.container).as_str());
+    assert_eq!(
+        data["content_digest"],
+        sha256_wire_digest(&workbook.container).as_str()
+    );
     let ingest = &data["ingest_worker"];
     assert_eq!(ingest["workbook_selection"], selection);
     assert!(ingest["workbook"].is_null());
@@ -593,13 +697,23 @@ fn supervised_biff8_cross_closure_round_trip() {
     assert_eq!(ingest["parsed_ole2_biff8"], true);
     assert_eq!(ingest["independently_admitted"], false);
     let provenance = &ingest["biff8_workbook"];
-    assert_eq!(provenance["container_sha256"], sha256_wire_digest(&workbook.container).as_str());
-    assert_eq!(provenance["workbook_stream_sha256"], sha256_wire_digest(&workbook.workbook_stream).as_str());
-    assert_eq!(provenance["worksheet_sha256"], sha256_wire_digest(&workbook.worksheet).as_str());
+    assert_eq!(
+        provenance["container_sha256"],
+        sha256_wire_digest(&workbook.container).as_str()
+    );
+    assert_eq!(
+        provenance["workbook_stream_sha256"],
+        sha256_wire_digest(&workbook.workbook_stream).as_str()
+    );
+    assert_eq!(
+        provenance["worksheet_sha256"],
+        sha256_wire_digest(&workbook.worksheet).as_str()
+    );
     assert_eq!(provenance["workbook_stream_bytes"], 4096);
     assert_eq!(provenance["container_sectors"], 10);
     assert_eq!(provenance["records_scanned"], 30);
-    let witness: ProcessWitness = serde_json::from_value(ingest["process_witness"].clone()).unwrap();
+    let witness: ProcessWitness =
+        serde_json::from_value(ingest["process_witness"].clone()).unwrap();
     assert_reaped(&witness, 0);
     let rendered = String::from_utf8(rendered).unwrap();
     for private in ["Total Recycling Corp", "North &", "WRONG_YEAR_HEADER"] {
@@ -610,11 +724,19 @@ fn supervised_biff8_cross_closure_round_trip() {
     fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
     let (rendered, refused) = invoke(&command, temp.path());
     assert_refusal(&refused, "FQUARRY-REF-261", 8);
-    assert_eq!(refused.refusal.as_ref().unwrap().reason, "biff8_header_identity_mismatch");
-    assert!(!String::from_utf8(rendered).unwrap().contains("private-wrong-native-header"));
+    assert_eq!(
+        refused.refusal.as_ref().unwrap().reason,
+        "biff8_header_identity_mismatch"
+    );
+    assert!(
+        !String::from_utf8(rendered)
+            .unwrap()
+            .contains("private-wrong-native-header")
+    );
 
     let (_, missing_selection) = invoke(
-        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&worker)), temp.path(),
+        &args(&file, "va_dmm_xls_biff8_v1", "va.dmm", Some(&worker)),
+        temp.path(),
     );
     assert_refusal(&missing_selection, "FQUARRY-REF-261", 8);
 }
@@ -645,7 +767,10 @@ fn supervised_json_cross_closure_round_trip() {
     assert_eq!(data["report"]["rows_dropped"], 0);
     let ingest = &data["ingest_worker"];
     assert_eq!(ingest["json_table_selection"], selection);
-    assert_eq!(ingest["json_table"]["document_sha256"], sha256_wire_digest(raw).as_str());
+    assert_eq!(
+        ingest["json_table"]["document_sha256"],
+        sha256_wire_digest(raw).as_str()
+    );
     assert_eq!(ingest["json_table"]["selected_rows"], 3);
     assert_eq!(ingest["json_table"]["selected_columns"], 3);
     assert_eq!(ingest["json_table"]["null_cells"], 1);
@@ -654,8 +779,15 @@ fn supervised_json_cross_closure_round_trip() {
     assert!(ingest["zip_member"].is_null());
     assert!(ingest["workbook"].is_null());
     assert!(ingest["biff8_workbook"].is_null());
-    assert_reaped(&serde_json::from_value(ingest["process_witness"].clone()).unwrap(), 0);
-    assert!(!String::from_utf8(rendered).unwrap().contains("private-json-marker"));
+    assert_reaped(
+        &serde_json::from_value(ingest["process_witness"].clone()).unwrap(),
+        0,
+    );
+    assert!(
+        !String::from_utf8(rendered)
+            .unwrap()
+            .contains("private-json-marker")
+    );
 
     let raw = br#"{"records":{"features":[
         {"attributes":{"id":"A","value":25,"note":"private-arcgis-marker"},"geometry":{"x":1.25,"y":2.5}},
@@ -675,14 +807,30 @@ fn supervised_json_cross_closure_round_trip() {
     assert_eq!(data["report"]["rows_dropped"], 0);
     let ingest = &data["ingest_worker"];
     assert_eq!(ingest["json_table_selection"], selection);
-    assert_eq!(ingest["json_table"]["document_sha256"], sha256_wire_digest(raw).as_str());
+    assert_eq!(
+        ingest["json_table"]["document_sha256"],
+        sha256_wire_digest(raw).as_str()
+    );
     assert_eq!(ingest["json_table"]["null_cells"], 1);
-    assert_reaped(&serde_json::from_value(ingest["process_witness"].clone()).unwrap(), 0);
-    assert!(!String::from_utf8(rendered).unwrap().contains("private-arcgis-marker"));
+    assert_reaped(
+        &serde_json::from_value(ingest["process_witness"].clone()).unwrap(),
+        0,
+    );
+    assert!(
+        !String::from_utf8(rendered)
+            .unwrap()
+            .contains("private-arcgis-marker")
+    );
 
-    fs::write(&file, br#"{"records":{"features":[],"exceededTransferLimit":true}}"#).unwrap();
+    fs::write(
+        &file,
+        br#"{"records":{"features":[],"exceededTransferLimit":true}}"#,
+    )
+    .unwrap();
     let (_, refused) = invoke(&command, temp.path());
     assert_refusal(&refused, "FQUARRY-REF-261", 8);
-    assert_eq!(refused.refusal.as_ref().unwrap().reason, "arcgis_truncated_response");
+    assert_eq!(
+        refused.refusal.as_ref().unwrap().reason,
+        "arcgis_truncated_response"
+    );
 }
-

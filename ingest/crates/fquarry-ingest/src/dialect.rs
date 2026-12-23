@@ -372,7 +372,13 @@ pub mod partner {
                 "STATUS_FLAG",
                 "HISTORIAN_NOTE",
             ],
-            join_keys: &["SITE_ID", "SHIFT_ID", "LOT_ID", "PRODUCT_CODE", "EQUIPMENT_ID"],
+            join_keys: &[
+                "SITE_ID",
+                "SHIFT_ID",
+                "LOT_ID",
+                "PRODUCT_CODE",
+                "EQUIPMENT_ID",
+            ],
             pii_drop_columns: &[],
             suppression_tokens: &["NA", "W"],
             untrusted_text_columns: &["HISTORIAN_NOTE"],
@@ -509,7 +515,14 @@ pub mod partner {
         JoinKeyRule {
             key_column: "SITE_ID",
             owner_family: "tickets",
-            referencing_families: &["scale", "plant_historian", "lab", "maintenance", "quotes", "ar"],
+            referencing_families: &[
+                "scale",
+                "plant_historian",
+                "lab",
+                "maintenance",
+                "quotes",
+                "ar",
+            ],
         },
         JoinKeyRule {
             key_column: "SHIFT_ID",
@@ -587,7 +600,10 @@ pub mod partner {
                     8,
                     "G-DATA-QUAR",
                     "missing_partner_family",
-                    format!("missing accepted rows for partner family `{}`", schema.family),
+                    format!(
+                        "missing accepted rows for partner family `{}`",
+                        schema.family
+                    ),
                     "fquarry data dialect list",
                 ));
             };
@@ -722,9 +738,7 @@ pub mod partner {
                     && line_bytes[i + 1..i + 4].iter().all(u8::is_ascii_digit)
                 {
                     let mut j = i + 5;
-                    while j < line_bytes.len()
-                        && matches!(line_bytes[j], b' ' | b'-' | b'.')
-                    {
+                    while j < line_bytes.len() && matches!(line_bytes[j], b' ' | b'-' | b'.') {
                         j += 1;
                     }
                     if j + 8 <= line_bytes.len()
@@ -751,7 +765,18 @@ pub mod partner {
                 c.is_whitespace()
                     || matches!(
                         c,
-                        ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | '|' | '=' | '/'
+                        ',' | ';'
+                            | '"'
+                            | '\''
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '<'
+                            | '>'
+                            | '|'
+                            | '='
+                            | '/'
                     )
             }) {
                 let trimmed =
@@ -782,14 +807,12 @@ pub mod partner {
                     ));
                 }
                 let bytes = token.as_bytes();
-                let phone_bytes = if bytes.len() == 14
-                    && bytes[0] == b'1'
-                    && matches!(bytes[1], b'-' | b'.')
-                {
-                    &bytes[2..]
-                } else {
-                    bytes
-                };
+                let phone_bytes =
+                    if bytes.len() == 14 && bytes[0] == b'1' && matches!(bytes[1], b'-' | b'.') {
+                        &bytes[2..]
+                    } else {
+                        bytes
+                    };
                 let is_phone = phone_bytes.len() == 12
                     && ((phone_bytes[3] == b'-' && phone_bytes[7] == b'-')
                         || (phone_bytes[3] == b'.' && phone_bytes[7] == b'.'))

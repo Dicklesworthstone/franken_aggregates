@@ -10,8 +10,8 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_INPUT_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal,
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
-    QuarantineWorkerSummary, QuarantineZipWitness,
-    decode_workbook_selection, decode_json_table_selection,
+    QuarantineWorkerSummary, QuarantineZipWitness, decode_json_table_selection,
+    decode_workbook_selection,
 };
 
 use crate::dialect::DialectRegistryFile;
@@ -35,10 +35,21 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
             i += 1;
             continue;
         }
-        if !matches!(flag, "--file" | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256" | "--workbook-table-json" | "--json-table-json") {
+        if !matches!(
+            flag,
+            "--file"
+                | "--source"
+                | "--dialect"
+                | "--content-sha256"
+                | "--registry-sha256"
+                | "--workbook-table-json"
+                | "--json-table-json"
+        ) {
             return Err("unknown worker option");
         }
-        let value = args.get(i + 1).filter(|s| !s.is_empty())
+        let value = args
+            .get(i + 1)
+            .filter(|s| !s.is_empty())
             .ok_or("missing worker option value")?;
         if values.insert(flag, value.as_str()).is_some() {
             return Err("duplicate worker option");
@@ -59,21 +70,29 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
         dialect_registry_sha256: WireDigest::parse_hex(get("--registry-sha256")?)
             .map_err(|_| "invalid registry digest")?,
         check_pii,
-        workbook: values.get("--workbook-table-json")
+        workbook: values
+            .get("--workbook-table-json")
             .map(|value| decode_workbook_selection(value.as_bytes()))
-            .transpose().map_err(|_| "invalid workbook table selection")?,
-        json_table: values.get("--json-table-json")
+            .transpose()
+            .map_err(|_| "invalid workbook table selection")?,
+        json_table: values
+            .get("--json-table-json")
             .map(|value| decode_json_table_selection(value.as_bytes()))
-            .transpose().map_err(|_| "invalid JSON table selection")?,
+            .transpose()
+            .map_err(|_| "invalid JSON table selection")?,
     };
-    request.validate().map_err(|_| "invalid worker request identity")?;
+    request
+        .validate()
+        .map_err(|_| "invalid worker request identity")?;
     Ok((path, request))
 }
 
 pub fn quarantine_file(path: &Path, request: QuarantineWorkerRequest) -> QuarantineWorkerReply {
     let result = run_file(path, &request);
     let result = match result {
-        Ok(summary) => QuarantineWorkerResult::Accepted { summary: Box::new(summary) },
+        Ok(summary) => QuarantineWorkerResult::Accepted {
+            summary: Box::new(summary),
+        },
         Err(error) => QuarantineWorkerResult::Refused {
             refusal: QuarantineWorkerRefusal {
                 code: error.code,
@@ -86,8 +105,13 @@ pub fn quarantine_file(path: &Path, request: QuarantineWorkerRequest) -> Quarant
     QuarantineWorkerReply { request, result }
 }
 
-fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<QuarantineWorkerSummary, IngestError> {
-    request.validate().map_err(|_| refusal("FQUARRY-REF-232", 8, "invalid_worker_request"))?;
+fn run_file(
+    path: &Path,
+    request: &QuarantineWorkerRequest,
+) -> Result<QuarantineWorkerSummary, IngestError> {
+    request
+        .validate()
+        .map_err(|_| refusal("FQUARRY-REF-232", 8, "invalid_worker_request"))?;
     if sha256_wire_digest(DIALECTS_TOML.as_bytes()) != request.dialect_registry_sha256 {
         return Err(refusal("FQUARRY-REF-232", 8, "worker_registry_mismatch"));
     }
@@ -95,46 +119,84 @@ fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<Quarantine
     let dialect = registry.require_dialect(&request.dialect_id, &request.source_id)?;
     let io_error = |_| refusal("FQUARRY-REF-235", 5, "worker_input_unreadable");
     if !std::fs::metadata(path).map_err(io_error)?.is_file() {
-        return Err(refusal("FQUARRY-REF-235", 5, "worker_input_not_regular_file"));
+        return Err(refusal(
+            "FQUARRY-REF-235",
+            5,
+            "worker_input_not_regular_file",
+        ));
     }
     let file = File::open(path).map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
     if !metadata.is_file() || metadata.len() > MAX_WORKER_INPUT_BYTES as u64 {
-        return Err(refusal("FQUARRY-REF-261", 8, "worker_input_budget_exceeded"));
+        return Err(refusal(
+            "FQUARRY-REF-261",
+            8,
+            "worker_input_budget_exceeded",
+        ));
     }
     let mut raw = Vec::new();
-    file.take((MAX_WORKER_INPUT_BYTES + 1) as u64).read_to_end(&mut raw).map_err(io_error)?;
+    file.take((MAX_WORKER_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(io_error)?;
     if raw.len() > MAX_WORKER_INPUT_BYTES {
-        return Err(refusal("FQUARRY-REF-261", 8, "worker_input_budget_exceeded"));
+        return Err(refusal(
+            "FQUARRY-REF-261",
+            8,
+            "worker_input_budget_exceeded",
+        ));
     }
     if sha256_wire_digest(&raw) != request.content_sha256 {
-        return Err(refusal("FQUARRY-REF-232", 8, "worker_input_digest_mismatch"));
+        return Err(refusal(
+            "FQUARRY-REF-232",
+            8,
+            "worker_input_digest_mismatch",
+        ));
     }
-    let outcome = quarantine_bytes(&request.source_id, dialect, &raw, &QuarantineOptions {
-        enforce_pii_residual_scan: request.check_pii,
-        workbook: request.workbook.clone(),
-        json_table: request.json_table.clone(),
-        ..QuarantineOptions::default()
-    })?;
+    let outcome = quarantine_bytes(
+        &request.source_id,
+        dialect,
+        &raw,
+        &QuarantineOptions {
+            enforce_pii_residual_scan: request.check_pii,
+            workbook: request.workbook.clone(),
+            json_table: request.json_table.clone(),
+            ..QuarantineOptions::default()
+        },
+    )?;
     if outcome.report.pii_tokens_detected != 0 {
-        return Err(IngestError::new("FQUARRY-REF-265", 7, "G-DATA-CONF",
-            "pii_residual_token_survived_quarantine", "residual PII detected", "fquarry data dialect list"));
+        return Err(IngestError::new(
+            "FQUARRY-REF-265",
+            7,
+            "G-DATA-CONF",
+            "pii_residual_token_survived_quarantine",
+            "residual PII detected",
+            "fquarry data dialect list",
+        ));
     }
     // Mirror the public CLI's column precedence and checked native integer sum.
     // No inferred units, subtotal values, or quarantined rows enter this total.
     let mut total = 0i128;
     for row in &outcome.accepted_rows {
-        let cell = ["PRODUCTION_TONS", "SOURCE_TONS", "TONS"].iter().find_map(|name| {
-            row.cells.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)
-        });
+        let cell = ["PRODUCTION_TONS", "SOURCE_TONS", "TONS"]
+            .iter()
+            .find_map(|name| {
+                row.cells
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value)
+            });
         match cell {
             Some(CellValue::Integer { value, .. }) => {
-                total = total.checked_add(*value).ok_or_else(|| {
-                    refusal("FQUARRY-REF-261", 8, "accepted_tons_sum_overflow")
-                })?;
+                total = total
+                    .checked_add(*value)
+                    .ok_or_else(|| refusal("FQUARRY-REF-261", 8, "accepted_tons_sum_overflow"))?;
             }
             Some(CellValue::Text { .. }) => {
-                return Err(refusal("FQUARRY-REF-261", 8, "accepted_tons_value_not_exact_integer"));
+                return Err(refusal(
+                    "FQUARRY-REF-261",
+                    8,
+                    "accepted_tons_value_not_exact_integer",
+                ));
             }
             Some(CellValue::Empty | CellValue::Absent { .. }) | None => {}
         }
@@ -158,6 +220,12 @@ fn run_file(path: &Path, request: &QuarantineWorkerRequest) -> Result<Quarantine
 }
 
 fn refusal(code: &'static str, exit: u8, reason: &'static str) -> IngestError {
-    IngestError::new(code, exit, "G-DATA-QUAR", reason,
-        "quarantine worker could not verify its bounded input", "fquarry data dialect list")
+    IngestError::new(
+        code,
+        exit,
+        "G-DATA-QUAR",
+        reason,
+        "quarantine worker could not verify its bounded input",
+        "fquarry data dialect list",
+    )
 }

@@ -1,8 +1,6 @@
 //! Logical-record known answers and independent CSV-encoding properties.
 
-use fquarry_wire::corpus::delimited::{
-    DelimitedBudget, DelimitedErrorKind, DelimitedRecords,
-};
+use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedErrorKind, DelimitedRecords};
 use proptest::prelude::*;
 
 #[test]
@@ -51,8 +49,14 @@ fn empty_input_final_terminators_and_blank_records_have_distinct_cardinality() {
 fn malformed_quoting_is_terminal_and_errors_never_include_field_contents() {
     for (data, kind) in [
         ("1,private\"token", DelimitedErrorKind::QuoteInUnquotedField),
-        ("1,\"private\"token", DelimitedErrorKind::CharactersAfterClosingQuote),
-        ("1,\"private\nsecret", DelimitedErrorKind::UnterminatedQuotedField),
+        (
+            "1,\"private\"token",
+            DelimitedErrorKind::CharactersAfterClosingQuote,
+        ),
+        (
+            "1,\"private\nsecret",
+            DelimitedErrorKind::UnterminatedQuotedField,
+        ),
     ] {
         let text = format!("ID,NOTES\r\n{data}");
         let mut records = DelimitedRecords::new(&text, ",", DelimitedBudget::default()).unwrap();
@@ -73,7 +77,8 @@ fn malformed_quoting_is_terminal_and_errors_never_include_field_contents() {
 fn syntax_budgets_refuse_before_exceeding_their_declared_boundaries() {
     for delimiter in ["", "||", "\"", "\r", "\n", "\0"] {
         let error = DelimitedRecords::new("a", delimiter, DelimitedBudget::default())
-            .err().unwrap();
+            .err()
+            .unwrap();
         assert_eq!(error.kind, DelimitedErrorKind::InvalidDelimiter);
     }
     let input_budget = DelimitedBudget {
@@ -82,29 +87,50 @@ fn syntax_budgets_refuse_before_exceeding_their_declared_boundaries() {
     };
     assert!(DelimitedRecords::new("abc", ",", input_budget).is_ok());
     assert_eq!(
-        DelimitedRecords::new("abcd", ",", input_budget).err().unwrap().kind,
+        DelimitedRecords::new("abcd", ",", input_budget)
+            .err()
+            .unwrap()
+            .kind,
         DelimitedErrorKind::InputBudgetExceeded,
     );
     let record_budget = DelimitedBudget {
         max_record_bytes: 3,
         ..DelimitedBudget::default()
     };
-    assert!(DelimitedRecords::new("abc\r\n", ",", record_budget)
-        .unwrap().next().unwrap().is_ok());
+    assert!(
+        DelimitedRecords::new("abc\r\n", ",", record_budget)
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_ok()
+    );
     assert_eq!(
         DelimitedRecords::new("abcd", ",", record_budget)
-            .unwrap().next().unwrap().unwrap_err().kind,
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap_err()
+            .kind,
         DelimitedErrorKind::RecordBudgetExceeded,
     );
     let field_budget = DelimitedBudget {
         max_fields: 2,
         ..DelimitedBudget::default()
     };
-    assert!(DelimitedRecords::new("a,", ",", field_budget)
-        .unwrap().next().unwrap().is_ok());
+    assert!(
+        DelimitedRecords::new("a,", ",", field_budget)
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_ok()
+    );
     assert_eq!(
         DelimitedRecords::new("a,b,", ",", field_budget)
-            .unwrap().next().unwrap().unwrap_err().kind,
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap_err()
+            .kind,
         DelimitedErrorKind::FieldBudgetExceeded,
     );
     let record_count_budget = DelimitedBudget {

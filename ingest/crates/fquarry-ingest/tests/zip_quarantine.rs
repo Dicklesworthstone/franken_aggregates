@@ -11,7 +11,8 @@ use fquarry_ingest::{IngestError, sha256_wire_digest};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const DIALECTS: &str = include_str!("../../../../registries/dialects.toml");
-const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n4100001|\"San Jos\xe9\r\nQuarry\"|12500\r\n";
+const ROWS: &[u8] =
+    b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n4100001|\"San Jos\xe9\r\nQuarry\"|12500\r\n";
 
 fn archive(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
@@ -29,7 +30,9 @@ fn archive(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
 
 fn quarantine(raw: &[u8]) -> Result<fquarry_ingest::quarantine::QuarantineOutcome, IngestError> {
     let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS).unwrap();
-    let dialect = registry.require_dialect("msha_pipe_zip_v1", "msha.mines").unwrap();
+    let dialect = registry
+        .require_dialect("msha_pipe_zip_v1", "msha.mines")
+        .unwrap();
     quarantine_bytes("msha.mines", dialect, raw, &QuarantineOptions::default())
 }
 
@@ -48,7 +51,9 @@ fn central_offsets(raw: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     for _ in 0..count {
         offsets.push(at);
-        let field = |offset: usize| u16::from_le_bytes(raw[at + offset..at + offset + 2].try_into().unwrap()) as usize;
+        let field = |offset: usize| {
+            u16::from_le_bytes(raw[at + offset..at + offset + 2].try_into().unwrap()) as usize
+        };
         at += 46 + field(28) + field(30) + field(32);
     }
     offsets
@@ -64,7 +69,14 @@ fn stored_and_deflated_archives_preserve_plain_text_rows_and_original_digests() 
     assert!(plain.zip_member.is_none());
     assert_eq!(plain.report.rows_in, 1);
     for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
-        let raw = archive(&[("data/", b""), ("README.md", b"Synthetic fixture"), ("data/Mines.TXT", ROWS)], method);
+        let raw = archive(
+            &[
+                ("data/", b""),
+                ("README.md", b"Synthetic fixture"),
+                ("data/Mines.TXT", ROWS),
+            ],
+            method,
+        );
         let out = quarantine(&raw).unwrap();
         let provenance = out.zip_member.as_ref().unwrap();
         assert_eq!(out.report, plain.report);
@@ -88,8 +100,15 @@ fn stored_and_deflated_archives_preserve_plain_text_rows_and_original_digests() 
 fn every_registered_msha_source_can_decode_a_single_tabular_zip() {
     let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS).unwrap();
     let raw = archive(&[("snapshot.tsv", ROWS)], CompressionMethod::Deflated);
-    for source in ["msha.mines", "msha.ctrl_hist", "msha.hours", "msha.prod_quarterly"] {
-        let dialect = registry.require_dialect("msha_pipe_zip_v1", source).unwrap();
+    for source in [
+        "msha.mines",
+        "msha.ctrl_hist",
+        "msha.hours",
+        "msha.prod_quarterly",
+    ] {
+        let dialect = registry
+            .require_dialect("msha_pipe_zip_v1", source)
+            .unwrap();
         let out = quarantine_bytes(source, dialect, &raw, &QuarantineOptions::default()).unwrap();
         assert_eq!(out.report.source_id, source);
         assert_eq!(out.report.rows_accepted, 1);
@@ -115,7 +134,10 @@ fn data_descriptors_and_archive_comments_are_supported() {
     raw.extend_from_slice(comment);
     let out = quarantine(&raw).unwrap();
     assert_eq!(out.report, quarantine(ROWS).unwrap().report);
-    assert_eq!(out.zip_member.unwrap().archive_sha256, sha256_wire_digest(&raw));
+    assert_eq!(
+        out.zip_member.unwrap().archive_sha256,
+        sha256_wire_digest(&raw)
+    );
 }
 
 #[test]
@@ -124,7 +146,10 @@ fn empty_tabular_member_is_integrity_checked_and_conserves_zero_rows() {
     let out = quarantine(&raw).unwrap();
     assert_eq!(out.report.rows_in, 0);
     assert!(out.report.conserves_rows());
-    assert_eq!(out.zip_member.unwrap().member_sha256, sha256_wire_digest(b""));
+    assert_eq!(
+        out.zip_member.unwrap().member_sha256,
+        sha256_wire_digest(b"")
+    );
     let mut bad_crc = raw;
     let central = central_offsets(&bad_crc)[0];
     bad_crc[14..18].copy_from_slice(&1_u32.to_le_bytes());
@@ -134,14 +159,32 @@ fn empty_tabular_member_is_integrity_checked_and_conserves_zero_rows() {
 
 #[test]
 fn archives_with_no_unique_tabular_member_refuse_without_guessing() {
-    assert_refuses(&archive(&[], CompressionMethod::Stored), "empty_zip_archive");
-    assert_refuses(&archive(&[("data/", b""), ("README.md", ROWS)], CompressionMethod::Stored), "missing_zip_tabular_member");
-    assert_refuses(&archive(&[("Mines.txt", ROWS), ("Definition.txt", b"not mine data")], CompressionMethod::Stored), "ambiguous_zip_members");
+    assert_refuses(
+        &archive(&[], CompressionMethod::Stored),
+        "empty_zip_archive",
+    );
+    assert_refuses(
+        &archive(
+            &[("data/", b""), ("README.md", ROWS)],
+            CompressionMethod::Stored,
+        ),
+        "missing_zip_tabular_member",
+    );
+    assert_refuses(
+        &archive(
+            &[("Mines.txt", ROWS), ("Definition.txt", b"not mine data")],
+            CompressionMethod::Stored,
+        ),
+        "ambiguous_zip_members",
+    );
 }
 
 #[test]
 fn duplicate_central_directory_names_cannot_be_hidden_by_zip_indexing() {
-    let mut raw = archive(&[("first.txt", ROWS), ("other.txt", ROWS)], CompressionMethod::Stored);
+    let mut raw = archive(
+        &[("first.txt", ROWS), ("other.txt", ROWS)],
+        CompressionMethod::Stored,
+    );
     let central = central_offsets(&raw)[1];
     let local = local_offset(&raw, central);
     raw[local + 30..local + 39].copy_from_slice(b"first.txt");
@@ -151,11 +194,29 @@ fn duplicate_central_directory_names_cannot_be_hidden_by_zip_indexing() {
 
 #[test]
 fn traversal_absolute_drive_and_control_names_are_refused() {
-    for name in ["../Mines.txt", "/Mines.txt", "dir/../Mines.txt", "dir//Mines.txt", "./Mines.txt", "C:/Mines.txt", "dir\\Mines.txt", "bad\nMines.txt"] {
-        assert_refuses(&archive(&[(name, ROWS)], CompressionMethod::Stored), "unsafe_zip_member_name");
+    for name in [
+        "../Mines.txt",
+        "/Mines.txt",
+        "dir/../Mines.txt",
+        "dir//Mines.txt",
+        "./Mines.txt",
+        "C:/Mines.txt",
+        "dir\\Mines.txt",
+        "bad\nMines.txt",
+    ] {
+        assert_refuses(
+            &archive(&[(name, ROWS)], CompressionMethod::Stored),
+            "unsafe_zip_member_name",
+        );
     }
     // Every member is checked, including non-tabular files that would otherwise be ignored.
-    assert_refuses(&archive(&[("Mines.txt", ROWS), ("../README.md", b"ignored")], CompressionMethod::Stored), "unsafe_zip_member_name");
+    assert_refuses(
+        &archive(
+            &[("Mines.txt", ROWS), ("../README.md", b"ignored")],
+            CompressionMethod::Stored,
+        ),
+        "unsafe_zip_member_name",
+    );
 }
 
 #[test]
@@ -247,20 +308,34 @@ fn executable_prefixes_and_unaccounted_trailing_bytes_refuse() {
 #[test]
 fn xlsx_is_not_misreported_as_a_single_delimited_header() {
     let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS).unwrap();
-    let dialect = registry.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
-    let raw = archive(&[("xl/worksheets/sheet1.xml", b"<worksheet/>")], CompressionMethod::Deflated);
-    let error = quarantine_bytes("pa.dep_im", dialect, &raw, &QuarantineOptions::default()).unwrap_err();
+    let dialect = registry
+        .require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
+        .unwrap();
+    let raw = archive(
+        &[("xl/worksheets/sheet1.xml", b"<worksheet/>")],
+        CompressionMethod::Deflated,
+    );
+    let error =
+        quarantine_bytes("pa.dep_im", dialect, &raw, &QuarantineOptions::default()).unwrap_err();
     assert_eq!(error.reason, "missing_workbook_table_selection");
 }
 
 #[test]
 fn numeric_scalar_copies_of_removed_personal_tokens_are_refused() {
     let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS).unwrap();
-    let dialect = registry.require_dialect("fmcsa_census_csv_v1", "fmcsa.census").unwrap();
+    let dialect = registry
+        .require_dialect("fmcsa_census_csv_v1", "fmcsa.census")
+        .unwrap();
     for phone in ["2025550101", "02025550101"] {
-        let raw = format!("USDOT_NUMBER,LEGAL_NAME,TELEPHONE,TONS\n1,Safe Carrier,{phone},{phone}\n");
-        let error = quarantine_bytes("fmcsa.census", dialect, raw.as_bytes(),
-            &QuarantineOptions::default()).unwrap_err();
+        let raw =
+            format!("USDOT_NUMBER,LEGAL_NAME,TELEPHONE,TONS\n1,Safe Carrier,{phone},{phone}\n");
+        let error = quarantine_bytes(
+            "fmcsa.census",
+            dialect,
+            raw.as_bytes(),
+            &QuarantineOptions::default(),
+        )
+        .unwrap_err();
         assert_eq!(error.code, "FQUARRY-REF-265");
         assert_eq!(error.exit_code, 7);
         assert_eq!(error.reason, "pii_residual_token_survived_quarantine");

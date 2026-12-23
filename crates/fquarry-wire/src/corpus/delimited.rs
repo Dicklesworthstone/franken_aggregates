@@ -85,7 +85,11 @@ impl fmt::Display for DelimitedError {
         write!(
             f,
             "{} at byte {} (record {}, source line {}, record starts on line {})",
-            self.kind.reason(), self.byte_offset, self.record_number, self.line, self.start_line
+            self.kind.reason(),
+            self.byte_offset,
+            self.record_number,
+            self.line,
+            self.start_line
         )
     }
 }
@@ -204,7 +208,11 @@ impl<'a> DelimitedRecords<'a> {
                 break;
             }
 
-            let consumed = if newline_len > 0 { newline_len } else { c.len_utf8() };
+            let consumed = if newline_len > 0 {
+                newline_len
+            } else {
+                c.len_utf8()
+            };
             if self.position - start + consumed > self.budget.max_record_bytes {
                 return Err(self.error(DelimitedErrorKind::RecordBudgetExceeded, start_line));
             }
@@ -215,7 +223,9 @@ impl<'a> DelimitedRecords<'a> {
                         state = FieldState::Start;
                     } else if c == '"' {
                         if state == FieldState::Unquoted {
-                            return Err(self.error(DelimitedErrorKind::QuoteInUnquotedField, start_line));
+                            return Err(
+                                self.error(DelimitedErrorKind::QuoteInUnquotedField, start_line)
+                            );
                         }
                         state = FieldState::Quoted;
                     } else {
@@ -238,7 +248,9 @@ impl<'a> DelimitedRecords<'a> {
                         self.push_field(&mut fields, &mut field, start_line)?;
                         state = FieldState::Start;
                     } else {
-                        return Err(self.error(DelimitedErrorKind::CharactersAfterClosingQuote, start_line));
+                        return Err(
+                            self.error(DelimitedErrorKind::CharactersAfterClosingQuote, start_line)
+                        );
                     }
                 }
             }

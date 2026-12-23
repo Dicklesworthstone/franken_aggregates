@@ -4,16 +4,12 @@ use std::fs;
 
 use fquarry_cli::run;
 use fquarry_wire::canonical::to_jcs_bytes;
-use fquarry_wire::corpus::{
-    CORPUS_WIRE_BUDGET, QuarantineReportWire, sha256_wire_digest,
-};
+use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, QuarantineReportWire, sha256_wire_digest};
 use fquarry_wire::envelope::{Envelope, ExitCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const CASES: &str = include_str!(
-    "../../fquarry-wire/tests/fixtures/delimited_quarantine.json"
-);
+const CASES: &str = include_str!("../../fquarry-wire/tests/fixtures/delimited_quarantine.json");
 
 fn fixture() -> Value {
     let value: Value = serde_json::from_str(CASES).unwrap();
@@ -64,7 +60,10 @@ fn public_quarantine_matches_ingest_known_answers_and_original_content_digest() 
         report.verify_digest().unwrap();
         assert!(report.conserves_rows());
         assert_eq!(data["accepted_tons_sum"], case["accepted_tons_sum"]);
-        assert_eq!(data["content_digest"], sha256_wire_digest(text.as_bytes()).as_str());
+        assert_eq!(
+            data["content_digest"],
+            sha256_wire_digest(text.as_bytes()).as_str()
+        );
         if case["id"] == "multiline_phantom_row" {
             assert_eq!(report.rows_in, 1);
             assert_eq!(report.rows_accepted, 1);
@@ -82,7 +81,12 @@ fn public_quarantine_refuses_malformed_quotes_and_colliding_headers() {
             "pa_dep_im_xlsx_v1",
             "pa.dep_im",
         );
-        assert_eq!(output.exit, ExitCode::VerificationFailure, "case {}", case["id"]);
+        assert_eq!(
+            output.exit,
+            ExitCode::VerificationFailure,
+            "case {}",
+            case["id"]
+        );
         let refusal = output.refusal.as_ref().unwrap();
         assert_eq!(refusal.code, "FQUARRY-REF-261");
         assert_eq!(refusal.reason, case["reason"].as_str().unwrap());
@@ -154,12 +158,19 @@ fn synthetic_biff8_framing_refuses_undeclared_trailing_bytes() {
     framed.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     framed.extend_from_slice(payload);
 
-    let run_file = || run(&[
-        "data".into(), "quarantine".into(), "--file".into(),
-        input.to_str().unwrap().into(), "--dialect".into(),
-        "va_dmm_xls_biff8_v1".into(), "--source".into(),
-        "va.dmm".into(), "--json".into(),
-    ]);
+    let run_file = || {
+        run(&[
+            "data".into(),
+            "quarantine".into(),
+            "--file".into(),
+            input.to_str().unwrap().into(),
+            "--dialect".into(),
+            "va_dmm_xls_biff8_v1".into(),
+            "--source".into(),
+            "va.dmm".into(),
+            "--json".into(),
+        ])
+    };
 
     fs::write(&input, &framed).unwrap();
     let valid = run_file();
