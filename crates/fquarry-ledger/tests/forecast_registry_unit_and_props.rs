@@ -524,10 +524,11 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
         .unwrap();
     assert!(appended);
     assert_eq!(registration.witness_upper_bound_ns, at(100));
-    assert_eq!(
-        registration.cas_time_evidence_ref,
-        Some(digest_of(&honest_bytes))
-    );
+    let body = digest_of(&honest_bytes);
+    let stored = |path: &str, digest: &WireDigest| fs::read(root.join(path).join(digest.as_str())).unwrap();
+    assert_eq!(stored("cas/objects", &body), honest_bytes);
+    let exchange = stored("cas/exchanges", &registration.cas_time_evidence_ref.unwrap());
+    assert!(String::from_utf8(exchange).unwrap().contains(body.as_str()));
 
     // Each later import proves the recorded bound again from the stored bytes.
     ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
