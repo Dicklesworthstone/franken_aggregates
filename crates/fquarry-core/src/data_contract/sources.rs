@@ -67,7 +67,29 @@ pub struct MirrorRosterFile {
     pub milestone: String,
     pub frozen_at_utc: String,
     pub catalog_verified_date: String,
+    /// Present in a roster that corrects an earlier one. `fquarry-mirror roster-freeze` compares the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<MirrorRosterRevision>,
     pub sources: Vec<MirrorRosterEntry>,
+}
+
+/// What a corrected roster says about the one before it (BD-018.04 wire shape).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorRosterRevision {
+    pub predecessor_sha256: WireDigest,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_urls: Vec<MirrorRosterNewUrl>,
+}
+
+/// An address the earlier roster does not have, and the receipt of the captured page that links to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorRosterNewUrl {
+    pub url: String,
+    pub index_url: String,
+    pub index_receipt: WireDigest,
 }
 
 /// Single endpoint row in `registries/m0_week1_mirror.toml` (BD-018.01 wire shape).

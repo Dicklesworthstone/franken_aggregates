@@ -230,6 +230,47 @@ fn statutory_constants_and_canonical_rights_roundtrip() {
 }
 
 #[test]
+fn a_corrected_mirror_roster_decodes_and_leaves_the_first_one_as_it_was() {
+    let (first, first_digest) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML).unwrap();
+    assert!(first.revision.is_none());
+    assert!(
+        serde_json::to_value(&first)
+            .unwrap()
+            .get("revision")
+            .is_none(),
+        "the first roster keeps its canonical bytes"
+    );
+
+    let (head, sources) = MIRROR_ROSTER_TOML.split_once("[[sources]]").unwrap();
+    let (older, receipt) = ("5b".repeat(32), "07".repeat(32));
+    let corrected = format!(
+        "{head}[revision]\npredecessor_sha256 = \"{older}\"\nreason = \"wrong terms page\"\n\
+         [[revision.new_urls]]\nurl = \"https://example.org/terms\"\n\
+         index_url = \"https://example.org/notice\"\nindex_receipt = \"{receipt}\"\n\
+         [[sources]]{sources}"
+    );
+    let (second, second_digest) = decode_mirror_roster_strict(&corrected).unwrap();
+    let revision = second.revision.as_ref().expect("revision");
+    assert_eq!(
+        serde_json::to_value(revision).unwrap(),
+        serde_json::json!({
+            "predecessor_sha256": older,
+            "reason": "wrong terms page",
+            "new_urls": [{
+                "url": "https://example.org/terms",
+                "index_url": "https://example.org/notice",
+                "index_receipt": receipt,
+            }],
+        })
+    );
+    assert_eq!(second.sources, first.sources);
+    assert_ne!(second_digest, first_digest);
+
+    let unknown = corrected.replace("reason = ", "note = \"\"\nreason = ");
+    assert!(decode_mirror_roster_strict(&unknown).is_err());
+}
+
+#[test]
 fn golden_decodes_real_m0_week1_mirror_and_sources_registries() {
     let (mirror, mirror_digest) = decode_mirror_roster_strict(MIRROR_ROSTER_TOML)
         .expect("BD-018.01 frozen m0_week1_mirror.toml must decode unchanged");
