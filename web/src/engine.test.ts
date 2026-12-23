@@ -5,9 +5,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sealedRequest, span, SUBJECTS } from "./client/forecasts";
 import { BOOK, filingRequest, roadRequest, SUITES, truckRequest } from "./client/open";
 import type { Op, Ops, Reply } from "./client/ops";
 import { run } from "./client/wasi";
+import { tape } from "./forecasts";
 
 const module = new WebAssembly.Module(readFileSync(join(import.meta.dir, "../engine/dist/engine.wasm")));
 const ask = async <K extends Op>(op: K, q: object = {}) => JSON.parse(await run(module, JSON.stringify({ op, ...q }))) as Reply<K>;
@@ -182,6 +184,33 @@ test("the ledger refuses the oversale, books a double-click once, and every forg
   expect(book.checker).toEqual({ ok: true, free: "1000", reserved: "8975", physical: "9975" });
   const forged = await Promise.all([1, 2, 3].map((effort) => data("ledger", { opening: BOOK.opening, events: BOOK.events, edit: 0, to: 600, effort })));
   expect(forged.map((f) => (f.checker.ok ? "missed" : f.checker.code))).toEqual(["FQUARRY-REF-232", "FQUARRY-REF-232", "FQUARRY-REF-233"]);
+});
+
+test("a sealed forecast is scored for any outcome, and one changed digit is refused", async () => {
+  const at = async (id: string, outcome: number) => {
+    const r = await data("forecast", sealedRequest(tape[id]!, outcome));
+    return [r.baseline, r.penalty, r.baseline_penalty, r.lead];
+  };
+  // Worked out from the committed files with Python's fractions, by the sum over pairs of values.
+  expect(await at("rl-agg-03.wpu1321.2026-12", 564000)).toEqual(["564390", "396", "390", -1]);
+  expect(await at("rl-agg-03.wpu1321.2026-12", 560000)).toEqual(["564390", "3157", "4390", 1]);
+  expect(await at("rl-agg-02.stone.us.2026q4", 400000)).toEqual(["375000", "12977", "25000", 1]);
+  expect(await at("rl-agg-02.stone.tx.2027q1", 60000)).toEqual(["47300", "10605", "12700", 1]);
+  const stone = await data("forecast", sealedRequest(tape["rl-agg-02.stone.us.2026q4"]!, 0));
+  expect(stone.stones.map((v) => Number(v) / 1000)).toEqual([364, 366, 370, 371, 371, 371, 371, 375, 377, 377, 379, 379, 383, 386, 393, 394, 394, 394, 401, 420]);
+  // b3sum of the commitment as it is stored.
+  expect(stone.seal).toBe("6059dec0291bcbee53ca1f843be5577dfc1f43f1dc4ca0f7fba0d877b54a1ed9");
+  const picks = Object.values(SUBJECTS).flatMap((s) => s.times.map(([t]) => ({ s, id: s.id(t) })));
+  expect(picks.map((p) => p.id).sort()).toEqual(Object.keys(tape));
+  for (const { s, id } of picks) {
+    const forged = await ask("forecast", sealedRequest(tape[id]!, 0, true));
+    expect([id, forged.ok, !forged.ok && forged.refusal?.code, !forged.ok && forged.refusal?.exit]).toEqual([id, false, "FQUARRY-REF-308", 8]);
+    // The slider covers every stone and the rule of thumb, and stops only at values it can name.
+    const odds = await data("forecast", sealedRequest(tape[id]!, 0));
+    const { lo, hi, start } = span(s, odds);
+    const all = [...odds.stones, odds.baseline].map(Number);
+    expect([id, odds.stones.length, lo < Math.min(...all), hi > Math.max(...all), lo < start && start < hi, [lo, hi, start].map((v) => v % s.step)]).toEqual([id, 20, true, true, true, [0, 0, 0]]);
+  }
 });
 
 test("the bench runs every suite the page draws, and notices a changed last digit", async () => {

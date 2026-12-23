@@ -7,7 +7,8 @@
 //! product closures.
 //!
 //! Inputs are synthetic except in `filing` and `road`, which take published figures the page
-//! cites. A reply is an illustration, never a claim about a real site.
+//! cites, and in `forecast`, which takes the project's own committed forecasts. A reply is an
+//! illustration, never a claim about a real site.
 
 mod live;
 
@@ -756,6 +757,7 @@ fn answer(q: &Value) -> Out {
         "filing" => live::filing(q),
         "road" => live::road(q),
         "ledger" => live::ledger(q),
+        "forecast" => live::forecast(q),
         other => Err(bad(format!("unknown op {other}"))),
     }
 }
@@ -766,7 +768,7 @@ fn main() {
     let reply = match std::io::stdin().read_to_string(&mut raw) {
         Ok(_) => match serde_json::from_str::<Value>(&raw) {
             Ok(q) => {
-                synthetic = !matches!(q.get("op").and_then(Value::as_str), Some("filing" | "road"));
+                synthetic = !matches!(q.get("op").and_then(Value::as_str), Some("filing" | "road" | "forecast"));
                 answer(&q)
             }
             Err(e) => Err(bad(e.to_string())),

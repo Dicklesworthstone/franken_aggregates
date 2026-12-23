@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative, resolve } from "node:path";
 import { benchPath, enginePath } from "./answers";
 import { checks, demos } from "./demos";
+import { file as forecastFile } from "./forecasts";
 import { chapters, foot, home, index, nav } from "./home";
 import { origin, shell, type Shell } from "./layout";
 import { machines } from "./machines";
@@ -106,7 +107,7 @@ for (const [name, pkg, file] of [
 }
 // The state outlines in the page are drawn from us-atlas.
 emit("data/us-atlas-license.txt", readFileSync(join(root, "node_modules/us-atlas/LICENSE")));
-for (const [path, data] of quarryFiles) emit(path, data);
+for (const [path, data] of [...quarryFiles, forecastFile]) emit(path, data);
 
 /* ---------- Pages ---------- */
 const version = (file: string) => `${file}?v=${hash(readFileSync(join(out, file)))}`;

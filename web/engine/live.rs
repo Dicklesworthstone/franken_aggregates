@@ -1,5 +1,5 @@
 //! The page's live demos: a truck against federal law, a filing against itself, a road at
-//! published prices and a ledger someone edits.
+//! published prices, a ledger someone edits and the forecasts the project has committed to.
 
 use super::*;
 
@@ -8,6 +8,7 @@ use fquarry_ledger::effect::{
     EffectIdentity, EffectIndex, EffectPhase, EffectPreflight, EffectRequest, FrameDisposition,
     StoredDisposition,
 };
+use fquarry_ledger::forecast_registry as tape;
 use fquarry_ledger::frame::{JOURNAL_FRAME_SCHEMA_V1, JournalFrame, frame_digest};
 use fquarry_ledger::journal::JournalContext;
 use fquarry_ledger::reservation as book;
@@ -521,3 +522,45 @@ pub fn ledger(q: &Value) -> Out {
     Ok(json!({"log": log, "seals": seals, "checker": checker, "bytes": size}))
 }
 
+/* ---------- Forecast: sealed before the news, scored once it's out ---------- */
+
+/// How many stones a forecast is drawn with. Each stands for the same chance.
+const STONES: usize = 20;
+
+fn tape_err(e: tape::ForecastRegistryError) -> Fail {
+    refused(e.code(), e.exit_code(), e.message())
+}
+
+/// A committed forecast, held against its own seal and then scored for one outcome beside its baseline.
+pub fn forecast(q: &Value) -> Out {
+    let part = |key: &str| q.get(key).and_then(Value::as_str).ok_or_else(|| bad(format!("missing {key}")));
+    let (given, rule) = (part("distribution")?.as_bytes(), part("baseline")?.as_bytes());
+    let (sealed, _, seal) = tape::decode_commitment_strict(part("commitment")?.as_bytes()).map_err(tape_err)?;
+    sealed.verify_pinned_streams(given, rule, part("inputs")?.as_bytes()).map_err(tape_err)?;
+    let lane = sealed.lane.as_str();
+    let read = |bytes, role| tape::decode_committed_discrete_distribution(bytes, role, lane).map_err(tape_err);
+    let odds = read(given, tape::StreamRole::Distribution)?;
+    let base = read(rule, tape::StreamRole::Baseline)?;
+    let [point] = base.atoms.as_slice() else { return Err(bad("the baseline is not one value")) };
+
+    // Stone k lies at the value where the chances, added up from the left, first reach (2k + 1) / 2n.
+    let (mut stones, mut sum) = (Vec::with_capacity(STONES), fm::ExactRatio::from_integer(0));
+    for atom in &odds.atoms {
+        sum = sum.checked_add(atom.weight.into())?;
+        while stones.len() < STONES
+            && fm::ExactRatio::new(2 * stones.len() as i128 + 1, 2 * STONES as u128)? <= sum
+        {
+            stones.push(atom.value_scaled.0.to_string());
+        }
+    }
+    let score = tape::score_crps_exact(&odds, &base, int(q, "outcome")?, lane).map_err(tape_err)?;
+    let (mine, rules) = (score.forecast_loss_scaled, score.baseline_loss_scaled);
+    Ok(json!({
+        "seal": seal.to_string(),
+        "stones": stones,
+        "baseline": point.value_scaled.0.to_string(),
+        "penalty": show(mine.num(), mine.den(), 0)?,
+        "baseline_penalty": show(rules.num(), rules.den(), 0)?,
+        "lead": score.improvement_scaled.num().signum(),
+    }))
+}

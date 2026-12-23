@@ -118,6 +118,17 @@ export interface Ledger {
   checker: { ok: true; free: string; reserved: string; physical: string } | { ok: false; code: string; exit: number; why: string };
   bytes: number;
 }
+/** A sealed forecast of a published number, held against its seal and scored for one outcome. Whole numbers, as committed. */
+export interface Forecast {
+  seal: string;
+  /** Twenty values of equal chance, from low to high. */
+  stones: string[];
+  baseline: string;
+  penalty: string;
+  baseline_penalty: string;
+  /** Which penalty is lower: 1 the forecast's, -1 the baseline's, 0 neither. */
+  lead: -1 | 0 | 1;
+}
 export interface Check {
   id: string;
   title: string;
@@ -130,6 +141,7 @@ export interface Ops {
   filing: Filing;
   road: Road;
   ledger: Ledger;
+  forecast: Forecast;
   bench: { cases: Check[]; faults: Check[] };
   slate: Slate;
   plan: { profit: string; produced: string[]; overflow: string[] };

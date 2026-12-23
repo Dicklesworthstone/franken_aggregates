@@ -3,11 +3,13 @@ import { answer, reply } from "./answers";
 import { refusalCard, sourceCard } from "./client/cards";
 import { CHEATS } from "./client/cheats";
 import { shellText, stepList, STEPS, tankList } from "./client/durable";
+import { FIRST, headline, penalty, sealVerdict, shown, SUBJECTS } from "./client/forecasts";
 import { blendRequest, deskRequest, evidenceRequest, MARGIN, MIX, mixRequest, OPEN, pileRequest, PRODUCTS, SETTINGS } from "./client/open";
 import { reading } from "./figures/_seis";
 import { felt, line, Shake, sound } from "./figures/_shake";
 import { HOUSE_FACTS } from "./measured";
 import { about, commands, KIND, lanes, LICENCE, RETRY, refusals, sources, statement, tier, TOPICS } from "./facts";
+import { file as forecastFile, opening as sealed, tape } from "./forecasts";
 import { crateUrl, escape, registry, repo } from "./layout";
 import { bars, figure, grouped, icon, key, range, read, section, seg, toggle, usd, verdict, type Chapter } from "./parts";
 import { perTonne } from "./states";
@@ -618,6 +620,7 @@ const LANE: Record<string, [what: string, by: string, when: string]> = {
   "RL-AGG-04": ["Prices bid on highway contracts", "State DOTs", "each letting"],
   "RL-AGG-05": ["Hours worked at each mine", "MSHA", "each quarter"],
 };
+const SEALED = ["Ten", "Eleven", "Twelve", "Thirteen", "Fourteen"][Object.keys(tape).length - 10];
 const first = sources.find((s) => s.source_id === "msha.mines")!;
 const rail = await answer("rail", { ...O.rail, outputs: [O.rail.low, O.rail.high] });
 const outside: Chapter = {
@@ -684,10 +687,31 @@ const outside: Chapter = {
     section({
       id: "forecasts",
       kick: "Forecasts",
-      heading: "Five predictions, *locked before the news*.",
-      text: "A lane commits to a number before the agency or company publishes it, and is scored on what came out. Nobody gets to remember a better forecast afterward.",
-      more: ["The lane registry", registry("forecast_lanes")],
-      body: figure({
+      heading: `${SEALED} forecasts, *locked before the news*.`,
+      text: "On December 23, 2026 the project sealed its odds for numbers that the Bureau of Labor Statistics and the Geological Survey had yet to publish. Each forecast is scored on what comes out, and nobody gets to remember a better one afterward.",
+      more: ["The sealed files", `${repo}/tree/main/registries/day1_tape`],
+      body: `${figure({
+        name: "odds",
+        finding: headline(sealed.subject, FIRST.time, sealed.range.start, sealed.reply.lead),
+        hint: "Each stone is one chance in twenty. Drag the outcome and see who wins.",
+        from: ["fquarry-ledger", "registries/day1_tape"],
+        live: true,
+        body: `<div class="odds-view"><svg role="img" aria-label="The forecast as twenty stones of equal chance along the values the number could take, with last year’s pattern and the outcome you choose."></svg></div>
+<div class="panel"><div class="odds-picks">${seg("subject", "What is forecast", Object.entries(SUBJECTS).map(([id, s]) => [id, s.name]), FIRST.subject)}${Object.entries({ quarter: SUBJECTS.stone!, month: SUBJECTS.price! }).map(([name, s]) => `<div data-when="${name}"${name === "quarter" ? "" : " hidden"}>${seg(name, "For when", s.times, s.times[0]![0])}</div>`).join("")}</div>
+${range("outcome", "The published number", sealed.range.lo, sealed.range.hi, sealed.subject.step, sealed.range.start, `${shown(sealed.subject, sealed.range.start)} ${sealed.subject.unit}`)}
+<div class="reads">${read("penalty", "Forecast’s penalty", penalty(sealed.subject, sealed.reply.penalty), sealed.subject.unit, sealed.reply.lead > 0 ? "good" : "")}${read("rule", "Last year’s pattern", penalty(sealed.subject, sealed.reply.baseline_penalty), sealed.subject.unit, sealed.reply.lead < 0 ? "good" : "")}</div>
+${toggle("forge", "Change one digit of the forecast")}${verdict(...sealVerdict(sealed.reply))}</div>
+<script type="application/json" data-tape>${JSON.stringify(forecastFile[0])}</script>`,
+        caption: "Index values are from BLS and tonnage from the USGS survey for the third quarter of 2026, both read on December 23, 2026. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
+        how: {
+          rules: [
+            ["Price forecast", "the latest index × last year’s change over the same months × each miss that this rule made before"],
+            ["Tonnage forecast", "the same quarter last year × (1 + half of each yearly change the survey prints), weighted by tons"],
+            ["Penalty", "the average distance from the stones to the outcome − half the average distance between two stones"],
+          ],
+          text: "The lower penalty wins. For a single number, such as last year’s pattern, the penalty is its distance from the outcome. Your browser checks the seal and works out the score with the Rust that will score the forecasts when the numbers are published. Neither rule has shown an edge over last year’s pattern yet, so this is their first real test.",
+        },
+      })}${figure({
         name: "lanes",
         finding: `*${lanes.length} lanes*, from highway bids to the hours worked at every mine`,
         from: ["registries/forecast_lanes.toml"],
@@ -699,7 +723,7 @@ const outside: Chapter = {
             return `<li><p><b>${what}</b><span>${by}, ${when}</span></p><div class="track" aria-hidden="true"><i></i><i></i><i></i></div></li>`;
           })
           .join("")}</ol><p class="track-key" aria-hidden="true"><span>Predict</span><span>Published</span><span>Score</span></p>`,
-      }),
+      })}`,
     }),
 };
 
