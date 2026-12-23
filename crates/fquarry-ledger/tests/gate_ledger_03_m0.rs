@@ -28,7 +28,7 @@ use fquarry_ledger::replay::interpret::{
 };
 use fquarry_ledger::restore::{BackupManifest, create_authenticated_backup, restore_clean_host};
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactRatio, PosixNanos};
 use proptest::prelude::*;
 use tempfile::tempdir;
@@ -850,6 +850,26 @@ fn b1_b2_b3_b4_p1_p2_replay_budget_controls() {
     let (b_rt, _): (ReplayBudget, _) =
         from_strict_json(&b_bytes, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
     assert_eq!(b_rt, budget);
+    let faults = [
+        ReplayFault::DecodeBudget,
+        ReplayFault::ReferenceCycle,
+        ReplayFault::ArithmeticBudget,
+        ReplayFault::IterationBudget,
+        ReplayFault::SameTimestampProgress,
+    ];
+    let failures = [
+        StorageFailure::ProcessCrash,
+        StorageFailure::KernelCrash,
+        StorageFailure::PowerLoss,
+        StorageFailure::NoSpace,
+        StorageFailure::IoError,
+        StorageFailure::Corruption,
+        StorageFailure::DiskLoss,
+    ];
+    let bytes = to_jcs_bytes(&(faults, failures), DecodeBudget::standard()).unwrap();
+    let (decoded, _): (([ReplayFault; 5], [StorageFailure; 7]), _) =
+        from_strict_json(&bytes, DecodeBudget::standard()).unwrap();
+    assert_eq!(decoded, (faults, failures));
 
     // B1: decoded-byte limit 64 on compressed RLE stream -> accept 64, refuse 65th (REF-236, exit 8)!
     let meter = ReplayBudgetMeter::new(budget).unwrap();
@@ -860,6 +880,22 @@ fn b1_b2_b3_b4_p1_p2_replay_budget_controls() {
     let err_b1 = meter.decode_rle_bounded(&bad_65).unwrap_err();
     assert_eq!(err_b1.fault, Some(ReplayFault::DecodeBudget));
     assert_eq!((err_b1.code, err_b1.exit_code), (FQUARRY_REF_236, 8));
+
+    // The encoded limit (1,024) holds on its own: these streams of empty runs decode to nothing.
+    assert!(meter.decode_rle_bounded(&[0; 1024]).unwrap().is_empty());
+    let err_encoded = meter.decode_rle_bounded(&[0; 1026]).unwrap_err();
+    assert_eq!(err_encoded.fault, Some(ReplayFault::DecodeBudget));
+    assert_eq!(
+        (err_encoded.code, err_encoded.exit_code),
+        (FQUARRY_REF_236, 8)
+    );
+
+    // 8 references of one node are the limit; the 9th refuses, far below the total of 128.
+    let fan = |references| BTreeMap::from([("A".to_owned(), vec!["B".to_owned(); references])]);
+    assert_eq!(meter.check_reference_graph(&fan(8)).unwrap(), 8);
+    let err_fan = meter.check_reference_graph(&fan(9)).unwrap_err();
+    assert_eq!(err_fan.fault, Some(ReplayFault::DecodeBudget));
+    assert_eq!((err_fan.code, err_fan.exit_code), (FQUARRY_REF_236, 8));
 
     // B2: 2-node reference cycle -> rejected by active-path checking (REF-236, exit 8)!
     let mut cycle = BTreeMap::new();

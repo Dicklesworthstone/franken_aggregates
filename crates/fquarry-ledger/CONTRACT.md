@@ -823,6 +823,17 @@ bound and whether the artifact holds the first print. `resolve_against_snapshot`
 the submitted snapshot and refuses FQUARRY-REF-222 (exit 8) on any difference, which leaves the row open. So a
 witness for one row cannot resolve another, and nobody but the witness can report a missing first print.
 
+DESIGN (ADR-FCST-02, ADR-DATA-07): `OUTCOME_CLAIMS` names the frozen rows whose outcome is a typed claim of
+`fquarry-core` (BD-019.07): the BLS index WPU1321 and the USGS tons of crushed stone and of construction sand and
+gravel. Their artifact is one entry of the `claims` that `fquarry claim show` prints, so the outcome carries the
+digests of the captured file, its receipt and its terms. A bare number is refused for them, because nobody could
+trace it. The claim must have the row's measure, place, period, unit and scale. Tons are divided back into the
+thousands that the page prints, and a remainder refuses. A capture that is invented, that came before the period was
+over or that already holds later periods refuses too, since its figure need not be the first print. Each of these is
+FQUARRY-REF-222 (exit 8), and replay applies the same check (`decode_archived_outcome`). Rows without an entry, now
+the issuer's shipments and MSHA's quarterly hours, still take `{"actual_value_scaled":"<i128>"}`. The claim does not
+prove when the publisher first printed the figure. That stays with the publication witness.
+
 DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled`,
 `brier_exact_ratio` and `crps_discrete_exact_scaled`. MAE reads
 `{"median_scaled":"<i128>"}` and records absolute errors. Brier requires strict committed

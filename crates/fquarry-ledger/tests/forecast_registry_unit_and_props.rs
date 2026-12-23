@@ -16,7 +16,7 @@ use std::sync::Barrier;
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::EvidenceCutId;
-use fquarry_ledger::cas::{CasStore, StoreLimits};
+use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_ledger::forecast_registry::{
     AlarmEventSpec, BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION,
     COMMITMENT_SIGNING_PURPOSE, CRPS_DISCRETE_EXACT_RULE,
@@ -31,18 +31,20 @@ use fquarry_ledger::forecast_registry::{
     RawTapeEntry, RowDispositionRecord, SelectionCalibrationSupport, SpendEntry, StreamRole,
     TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
-    audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_commitment_strict,
-    decode_committed_discrete_distribution, decode_committed_probability,
+    audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_archived_outcome,
+    decode_commitment_strict, decode_committed_discrete_distribution, decode_committed_probability,
     diagnose_discrete_forecast, dot_effective_observations, dot_min_monthly_items,
     dual_chronology_eligible,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
-    load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
-    resolve_against_snapshot, score_brier_exact, score_crps_exact,
+    load_external_witness_trust_config, outcome_request, read_bd048_tape_dir,
+    register_gate_fcst_03_dot_monitor, resolve_against_snapshot, score_brier_exact,
+    score_crps_exact,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::commitment_log::TimeEvidence;
 use fquarry_wire::exact::{ExactI128, ExactRatio, PosixNanos};
+use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use fquarry_wire::hex::HexBytes;
 use fquarry_wire::time_anchor::ANCHOR_POLICY;
 use mined_chain::TEST_ANCHOR_POLICY;
@@ -168,8 +170,16 @@ fn make_snapshot_and_artifact(
     trust: &WitnessTrustConfig,
     spec: SnapshotSpec<'_>,
 ) -> (MirrorSnapshotOutcome, Vec<u8>) {
-    let artifact_bytes =
-        format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual_scaled).into_bytes();
+    let artifact = format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual_scaled);
+    make_snapshot_of(sk, trust, spec, artifact.into_bytes())
+}
+
+fn make_snapshot_of(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    spec: SnapshotSpec<'_>,
+    artifact_bytes: Vec<u8>,
+) -> (MirrorSnapshotOutcome, Vec<u8>) {
     let artifact_digest = digest_of(&artifact_bytes);
     let pub_wit =
         make_signed_pub_witness(sk, trust, "pub.bls.2026-12.first", &artifact_digest, &spec);
@@ -3279,4 +3289,264 @@ fn fresh_eyes_pass2_rejects_duplicate_tape_entry_lane_mismatch_and_overwrite_res
         (overwrite_err.code(), overwrite_err.exit_code()),
         ("FQUARRY-REF-222", 8)
     );
+}
+
+const PRICES: &str = "bls.ppi.wpu1321";
+const STONE: &str = "usgs.mis_conagg.crushed_stone.sold_or_used";
+const GRAVEL: &str = "usgs.mis_conagg.sand_and_gravel.sold_or_used";
+const OTHER_CLAIM: (&str, u8) = ("FQUARRY-REF-222", 8);
+
+/// A claim as `fquarry claim show` prints it, written by hand with invented digests.
+fn printed_claim(measure: &str, value: &str, place: &str, period: &str) -> Value {
+    let digest = "ab".repeat(32);
+    let index = measure == PRICES;
+    let mut claim = json!({
+        "claim": measure,
+        "value": value,
+        "unit": if index { "index" } else { "mt" },
+        "support": [place],
+        "period": period,
+        "as_of": "1799000000000000000",
+        "first_available": "Unknown",
+        "evidence": "Derived",
+        "source": {
+            "source_id": "a.source",
+            "publisher": "A publisher",
+            "licence": {"tier": "T1PublicDomain"},
+            "retrieved_url": "https://example.org/file",
+            "receipt_sha256": digest,
+            "content_sha256": digest,
+            "terms_sha256": digest,
+            "rows_sha256": digest,
+            "synthetic": false,
+        },
+        "method": {
+            "column": "VALUE",
+            "printed_in": if index { "points, 1982 = 100" } else { "thousand_mt" },
+            "selected": {},
+            "rows_total": 37,
+            "rows_used": 1,
+            "rows_excluded": 36,
+        },
+        "findings": [{"finding": "preliminary"}, {"finding": "estimated_by_publisher"}],
+    });
+    if index {
+        claim["parts_per_unit"] = json!(1000);
+    }
+    claim
+}
+
+fn frozen_day1_rows() -> Vec<OpportunityRow> {
+    let roster = include_str!("../../../registries/day1_tape/roster.json");
+    serde_json::from_str::<OpportunityRoster>(roster)
+        .unwrap()
+        .rows
+}
+
+#[test]
+fn every_frozen_index_and_tons_row_takes_its_own_claim_and_no_other() {
+    let rows = frozen_day1_rows();
+    // The index passes as it is. Tons are read back in the thousands that the page prints.
+    #[rustfmt::skip]
+    let asked = [
+        ("rl-agg-03.wpu1321.2026-12", PRICES, "563400", "US", "2026-12", 563_400),
+        ("rl-agg-03.wpu1321.2027-01", PRICES, "564000", "US", "2027-01", 564_000),
+        ("rl-agg-03.wpu1321.2027-02", PRICES, "564001", "US", "2027-02", 564_001),
+        ("rl-agg-03.wpu1321.2027-03", PRICES, "1", "US", "2027-03", 1),
+        ("rl-agg-02.stone.us.2026q4", STONE, "355000000", "US", "2026-Q4", 355_000),
+        ("rl-agg-02.stone.tx.2026q4", STONE, "45100000", "TX", "2026-Q4", 45_100),
+        ("rl-agg-02.stone.us.2027q1", STONE, "300000000", "US", "2027-Q1", 300_000),
+        ("rl-agg-02.stone.tx.2027q1", STONE, "44000000", "TX", "2027-Q1", 44_000),
+        ("rl-agg-02.sand-gravel.us.2026q4", GRAVEL, "215000000", "US", "2026-Q4", 215_000),
+        ("rl-agg-02.sand-gravel.tx.2026q4", GRAVEL, "24000000", "TX", "2026-Q4", 24_000),
+        ("rl-agg-02.sand-gravel.us.2027q1", GRAVEL, "160000000", "US", "2027-Q1", 160_000),
+        ("rl-agg-02.sand-gravel.tx.2027q1", GRAVEL, "23000000", "TX", "2027-Q1", 23_000),
+    ];
+    let claims = asked.map(|(_, measure, value, place, period, _)| {
+        serde_json::to_vec(&printed_claim(measure, value, place, period)).unwrap()
+    });
+    for (own, (id, measure, _, place, period, outcome)) in asked.iter().enumerate() {
+        let row = rows.iter().find(|row| row.opportunity == *id).unwrap();
+        let request = outcome_request(row).unwrap();
+        assert_eq!(
+            (&*request.claim, &*request.support, request.period.as_deref()),
+            (*measure, *place, Some(*period))
+        );
+        for (other, claim) in claims.iter().enumerate() {
+            let read = decode_archived_outcome(claim, row, false);
+            if own == other {
+                assert_eq!(read.unwrap(), *outcome, "{id}");
+            } else {
+                let error = read.unwrap_err();
+                assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM, "{id}");
+            }
+        }
+        let typed_by_hand = br#"{"actual_value_scaled":"1"}"#;
+        let error = decode_archived_outcome(typed_by_hand, row, false).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM, "{id}");
+    }
+
+    // No claim is known yet for shipments of an issuer and for MSHA's quarterly hours.
+    let others = rows
+        .iter()
+        .filter(|row| asked.iter().all(|(id, ..)| row.opportunity != *id));
+    let mut without_claim = 0;
+    for row in others {
+        let read = decode_archived_outcome(br#"{"actual_value_scaled":"7"}"#, row, false);
+        assert_eq!(read.unwrap(), 7);
+        assert!(decode_archived_outcome(&claims[0], row, false).is_err());
+        assert_eq!(outcome_request(row), None);
+        without_claim += 1;
+    }
+    assert_eq!(without_claim, 2);
+}
+
+#[test]
+fn a_claim_that_differs_from_its_row_in_one_thing_is_refused() {
+    let rows = frozen_day1_rows();
+    let row = rows
+        .iter()
+        .find(|row| row.opportunity == "rl-agg-02.stone.tx.2026q4")
+        .unwrap();
+    let good = printed_claim(STONE, "45100000", "TX", "2026-Q4");
+    let read = |claim: &Value, synthetic_roster| {
+        decode_archived_outcome(&serde_json::to_vec(claim).unwrap(), row, synthetic_roster)
+    };
+    assert_eq!(read(&good, false).unwrap(), 45_100);
+    for (what, at, wrong) in [
+        ("measure", "/claim", json!(GRAVEL)),
+        ("place", "/support", json!(["OK"])),
+        ("two places", "/support", json!(["OK", "TX"])),
+        ("no such place", "/support", json!(["XX"])),
+        ("quarter", "/period", json!("2026-Q3")),
+        ("year", "/period", json!("2026")),
+        ("short tons", "/unit", json!("st")),
+        ("printed unit", "/method/printed_in", json!("thousand_st")),
+        ("remainder", "/value", json!("45100500")),
+        ("invented capture", "/source/synthetic", json!(true)),
+        (
+            "later quarters",
+            "/findings/0/finding",
+            json!("later_periods_in_file"),
+        ),
+        ("too early", "/findings/0/finding", json!("period_not_over")),
+    ] {
+        let mut claim = good.clone();
+        *claim.pointer_mut(at).unwrap() = wrong;
+        let error = read(&claim, false).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM, "{what}");
+    }
+    for (what, field, added) in [
+        ("scale", "parts_per_unit", json!(1000)),
+        ("a number too", "actual_value_scaled", json!("45100")),
+        ("an unknown field", "note", json!("rounded")),
+    ] {
+        let mut claim = good.clone();
+        claim[field] = added;
+        let error = read(&claim, false).unwrap_err();
+        assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM, "{what}");
+    }
+    // An invented roster may be resolved from an invented capture.
+    let mut invented = good;
+    invented["source"]["synthetic"] = json!(true);
+    assert_eq!(read(&invented, true).unwrap(), 45_100);
+}
+
+/// The fixture tape with the unit and place that the frozen index rows have.
+fn build_signed_index_tape(sk: &SigningKey, trust: &WitnessTrustConfig) -> RawDay1Tape {
+    let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
+    let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+    roster.rows[0].publisher_unit = "index points x 1000".into();
+    roster.rows[0].support = "United States, one national index".into();
+    let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+    tape.roster_raw_bytes = roster_bytes;
+
+    let entry = &mut tape.entries[0];
+    let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+    commitment.roster_digest = roster_digest;
+    commitment.unit = "index points x 1000".into();
+    let (commitment_bytes, commitment_digest) = commitment.canonical_bytes_and_digest().unwrap();
+    entry.commitment_raw_bytes = commitment_bytes;
+    let mut witness: IntakeWitnessRecord =
+        serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+    witness.commitment_digest = commitment_digest;
+    (entry.witness_raw_bytes, entry.time_evidence) = attest(sk, &mut witness);
+    tape
+}
+
+#[test]
+fn a_typed_claim_resolves_a_row_and_replay_reads_it_again() {
+    let (sk, trust) = fixture_keypair();
+    let tape = build_signed_index_tape(&sk, &trust);
+    let cut = EvidenceCutId::new("cut.typed.outcome").unwrap();
+    let december = printed_claim(PRICES, "31200", "US", "2026-12");
+    let snapshot_of = |claim: &Value, first_print_available| {
+        let spec = SnapshotSpec {
+            first_print_available,
+            ..SnapshotSpec::bls_first_print()
+        };
+        make_snapshot_of(&sk, &trust, spec, serde_json::to_vec(claim).unwrap())
+    };
+    let dir = tempdir().unwrap();
+    let import = |name: &str| {
+        let root = dir.path().join(name);
+        let store = ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None);
+        (root, store.unwrap())
+    };
+
+    let (root, mut store) = import("resolved");
+    let (snapshot, artifact) = snapshot_of(&december, true);
+    let receipt = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    // Forecast 31250 and baseline 31000 against 31200.
+    assert_eq!(receipt.actual_value_scaled, Some(31_200));
+    assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
+    assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
+
+    // The claim of November says the same number. Put into the archive in place of December's, it is refused.
+    let november = printed_claim(PRICES, "31200", "US", "2026-11");
+    let november = serde_json::to_vec(&november).unwrap();
+    let context = ExchangeExpectation::new(
+        "forecast_resolution_snapshot_raw",
+        &reopened.state().evidence_cut,
+        ExpectedParent::Head(reopened.state().roster_cas_ref.digest().clone()),
+        "bd020-resolver",
+        "public-monitor-lane",
+        BodyEncoding::Opaque,
+    )
+    .unwrap();
+    let cas = CasStore::open_existing(root.join("cas"), StoreLimits::default()).unwrap();
+    let manifest = context.manifest_for(&november).unwrap();
+    let planted = cas.put_exchange(&november, &manifest, &context).unwrap();
+    rewrite_forecast_journal(&root, |frames| {
+        let event = &mut frames[1]["event"];
+        event["snapshot_artifact_cas_ref"] = json!(planted.digest().as_str());
+        event["receipt"]["artifact"] = json!(digest_of(&november).as_str());
+    });
+    let error = ForecastTapeStore::open_existing(&root).unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM);
+    assert!(error.to_string().contains("another period"), "{error}");
+
+    // A file with later months cannot show the first print. The row then closes without a score.
+    let mut later = december;
+    later["findings"] = json!([{"finding": "later_periods_in_file"}]);
+    let (root, mut store) = import("no-first-print");
+    let (snapshot, artifact) = snapshot_of(&later, true);
+    let error = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), OTHER_CLAIM);
+    let (snapshot, artifact) = snapshot_of(&later, false);
+    let receipt = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
+    assert_eq!(
+        (receipt.closure, receipt.scored),
+        (OpportunityDisposition::Unresolved, false)
+    );
+    let reopened = ForecastTapeStore::open_existing(&root).unwrap();
+    assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
 }

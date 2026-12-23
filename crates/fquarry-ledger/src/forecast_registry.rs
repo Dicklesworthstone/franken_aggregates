@@ -32,6 +32,10 @@ use std::path::{Component, Path, PathBuf};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use fquarry_core::data_contract::rights::UnitBasisSpec;
+use fquarry_core::data_contract::table_claim::{
+    TableClaim, TableClaimRequest, TableFinding, place_code, place_name,
+};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
 use fquarry_core::refusal::RefusalCode;
@@ -853,6 +857,148 @@ pub fn decode_archived_actual_scaled(
         )
     })?;
     parse_canonical_i128_str(s, "actual_value_scaled")
+}
+
+/// How a frozen row reads its outcome from a typed claim (BD-019.07). A claim in another unit or scale is another
+/// claim, and nothing is converted.
+struct OutcomeClaim {
+    resolver: &'static str,
+    /// Stands in the row's `series` and tells the tables of one report apart.
+    series: &'static str,
+    publisher_unit: &'static str,
+    claim: &'static str,
+    unit: UnitBasisSpec,
+    parts_per_unit: Option<u32>,
+    printed_in: &'static str,
+    /// How much of the claim's value makes one of the row's unit.
+    value_per_row_unit: i128,
+}
+
+const fn sold_or_used(series: &'static str, claim: &'static str) -> OutcomeClaim {
+    OutcomeClaim {
+        resolver: "resolver.usgs.mis_conagg.v1",
+        series,
+        publisher_unit: "thousand metric tons",
+        claim,
+        unit: UnitBasisSpec::Mt,
+        parts_per_unit: None,
+        printed_in: "thousand_mt",
+        value_per_row_unit: 1000,
+    }
+}
+
+const OUTCOME_CLAIMS: &[OutcomeClaim] = &[
+    OutcomeClaim {
+        resolver: "resolver.bls.wpu1321.v1",
+        series: "WPU1321",
+        publisher_unit: "index points x 1000",
+        claim: "bls.ppi.wpu1321",
+        unit: UnitBasisSpec::Index,
+        parts_per_unit: Some(1000),
+        printed_in: "points, 1982 = 100",
+        value_per_row_unit: 1,
+    },
+    sold_or_used(
+        ": crushed stone sold or used by producers",
+        "usgs.mis_conagg.crushed_stone.sold_or_used",
+    ),
+    sold_or_used(
+        ": construction sand and gravel sold or used by producers",
+        "usgs.mis_conagg.sand_and_gravel.sold_or_used",
+    ),
+];
+
+fn outcome_claim_of(row: &OpportunityRow) -> Option<&'static OutcomeClaim> {
+    OUTCOME_CLAIMS.iter().find(|known| {
+        known.resolver == row.resolver
+            && known.publisher_unit == row.publisher_unit
+            && row.series.contains(known.series)
+    })
+}
+
+/// The question whose answer [`decode_archived_outcome`] takes for `row`. `None` for a row without a typed claim.
+pub fn outcome_request(row: &OpportunityRow) -> Option<TableClaimRequest> {
+    Some(TableClaimRequest {
+        claim: outcome_claim_of(row)?.claim.to_owned(),
+        support: place_code(row.support.split(',').next()?)?.to_owned(),
+        period: Some(row.period.clone()),
+    })
+}
+
+/// The outcome of `row` in the row's own unit, from the archived artifact.
+///
+/// A row with an entry in [`OUTCOME_CLAIMS`] takes a typed claim on the same measure, place and period, as
+/// `fquarry claim show` prints it. A bare number is refused there, because nobody could trace it to a captured file.
+/// Any other row takes the bare number of [`decode_archived_actual_scaled`].
+///
+/// Resolving and replaying both call this, so no journal can hold an outcome that resolving refuses. Both do so only
+/// for a row whose first print was available.
+pub fn decode_archived_outcome(
+    bytes: &[u8],
+    row: &OpportunityRow,
+    synthetic_roster: bool,
+) -> Result<i128, ForecastRegistryError> {
+    let refuse = |why: &str| {
+        ForecastRegistryError::chronology_or_roster(
+            format!("archived outcome of `{}`: {why}", row.opportunity),
+            &row.lane,
+        )
+    };
+    let known = outcome_claim_of(row);
+    let jcs = canonicalize_jcs(bytes, FORECAST_BUDGET)?;
+    let fields: BTreeMap<String, serde_json::Value> =
+        serde_json::from_slice(&jcs).map_err(|_| refuse("the artifact is not a JSON object"))?;
+    let known = match (known, fields.contains_key("claim")) {
+        (None, false) => return decode_archived_actual_scaled(bytes, &row.lane),
+        (None, true) => return Err(refuse("no typed claim is known for this row")),
+        (Some(_), false) => return Err(refuse("this row takes a typed claim, not a bare number")),
+        (Some(known), true) => known,
+    };
+    let claim: TableClaim = serde_json::from_slice(&jcs)
+        .map_err(|error| refuse(&format!("the claim cannot be read: {error}")))?;
+    let row_place = row.support.split(',').next();
+    let places: Vec<_> = claim
+        .support
+        .iter()
+        .map(|place| place_name(place))
+        .collect();
+    let differences = [
+        (
+            claim.claim != known.claim,
+            "the claim measures something else",
+        ),
+        (places != [row_place], "the claim is about another place"),
+        (
+            claim.period.as_ref() != Some(&row.period),
+            "the claim is about another period",
+        ),
+        (
+            claim.unit != known.unit
+                || claim.parts_per_unit != known.parts_per_unit
+                || claim.method.printed_in.as_deref() != Some(known.printed_in),
+            "the claim has another unit or scale",
+        ),
+        (
+            claim.source.synthetic && !synthetic_roster,
+            "an invented capture says nothing about a real row",
+        ),
+        (
+            claim.findings.contains(&TableFinding::PeriodNotOver),
+            "the file was captured before the period was over",
+        ),
+        (
+            claim.findings.contains(&TableFinding::LaterPeriodsInFile),
+            "the file has later periods, so the figure need not be the first print",
+        ),
+        (
+            claim.value.0 % known.value_per_row_unit != 0,
+            "the value has a part that the publisher does not print",
+        ),
+    ];
+    match differences.iter().find(|(differs, _)| *differs) {
+        Some((_, why)) => Err(refuse(why)),
+        None => Ok(claim.value.0 / known.value_per_row_unit),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3664,7 +3810,7 @@ fn verify_recorded_resolution(
     }
     if receipt.closure == OpportunityDisposition::Resolved {
         require_supported_score(row)?;
-        let actual = decode_archived_actual_scaled(artifact, &reg.lane)?;
+        let actual = decode_archived_outcome(artifact, row, tape.roster.synthetic)?;
         if row.scoring_baseline.scoring_rule == BRIER_EXACT_RATIO_RULE {
             let expected = committed_brier_score(cas, tape, reg, actual)?;
             if receipt.scored
@@ -3738,7 +3884,7 @@ fn verify_recorded_resolution(
 ///   this opportunity and cell.
 /// - **Committed CAS scoring:** reads `distribution.bin` and `baseline.bin` directly from `cas`
 ///   via `CasStore::get_exchange` (verifying context + BLAKE3) and verifies `actual_value_scaled`
-///   matches `decode_archived_actual_scaled(snapshot_artifact_bytes)`.
+///   matches [`decode_archived_outcome`] of the snapshot's bytes.
 /// - **Conservative `min` disclosure lower bound:** snapshot can only tighten (N5), never loosen
 ///   the frozen roster bound.
 /// - **N6 (wrong revision -> `222`), N7 (future ancestor -> `222`), N8 (missing first print ->
@@ -3951,7 +4097,8 @@ pub fn resolve_against_snapshot(
     require_supported_score(&row)?;
 
     // Verify actual outcome directly against the archived resolving bytes.
-    let archived_actual = decode_archived_actual_scaled(snapshot_artifact_bytes, &row.lane)?;
+    let archived_actual =
+        decode_archived_outcome(snapshot_artifact_bytes, &row, tape.roster.synthetic)?;
     if let Some(declared_actual) = snapshot.actual_value_scaled
         && declared_actual != archived_actual
     {
