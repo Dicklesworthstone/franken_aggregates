@@ -12,7 +12,9 @@
 # verify-mutated-omit (without the last control), -reorder, -duplicate and -alter (exit 8 each).
 # lib/battery.sh describes the run, its environment and what it does not show.
 #
-# A control ends with exit 0: its answer records the refusal that the evaluator gave, with its code and exit.
+# A control ends with exit 0: its answer records the refusal that the evaluator gave, with its code and exit. The
+# record of its step holds the whole answer.
 # The cases run through the verifier's own evaluator. The product's reconciliation comes with BD-028 and BD-029 (M1).
 set -euo pipefail
+export BATTERY_CASE_DETAILS="answer="
 exec bash "$(dirname "${BASH_SOURCE[0]}")/lib/battery.sh" run gate-tally-01 gate_tally_01_case

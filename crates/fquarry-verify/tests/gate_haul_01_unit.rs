@@ -539,6 +539,18 @@ fn scope_posting_gate_return_lot_service_and_unknown_metadata_controls() {
         Some(FQUARRY_REF_870)
     );
     assert_eq!(r20.assessment.exit_code, FQUARRY_REF_870_EXIT);
+    // The fixture lacks both the source approval and the use. Each one alone refuses a load that is legal otherwise.
+    for missing in ["source_approval_valid", "product_use_approved"] {
+        let mut lot = by_step["haul-05"].clone();
+        lot.inputs.insert(
+            missing.to_string(),
+            fquarry_verify::known_answers::haul::TomlValue::Bool(false),
+        );
+        let alone = evaluate_fixture_inputs(&lot).expect(missing);
+        assert_eq!(alone.refusal_code.as_deref(), Some(FQUARRY_REF_870));
+        assert_eq!(alone.exit_code, FQUARRY_REF_870_EXIT);
+        assert!(!alone.firm_assessment);
+    }
 
     let r21 = run_case(&by_step["haul-21"], GATE_HAUL_01_CUT).expect("haul-21");
     assert_eq!(

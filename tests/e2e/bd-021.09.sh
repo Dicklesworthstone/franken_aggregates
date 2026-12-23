@@ -9,6 +9,8 @@
 # verify-mutated-omit (without mutated-controls), -reorder, -duplicate and -alter (exit 8 each).
 # lib/battery.sh describes the run, its environment and what it does not show.
 #
+# A refused truck ends with exit 0: its answer, which the record of its step holds, has the refusal's code and exit.
 # The cases run through the verifier's own evaluator. No production payload kernel exists before BD-034.
 set -euo pipefail
+export BATTERY_CASE_DETAILS="answer="
 exec bash "$(dirname "${BASH_SOURCE[0]}")/lib/battery.sh" run gate-haul-01 gate_haul_01_case
