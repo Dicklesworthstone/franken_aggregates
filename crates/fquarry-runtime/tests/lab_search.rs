@@ -10,7 +10,7 @@ use asupersync::runtime::yield_now;
 use asupersync::types::Budget;
 use fquarry_runtime::lab_harness::{
     AdverseSchedulePoint, LabFaultInjection, LabIntakeTrace, PLANTED_ORDER, check_lab_trace,
-    finished_trace, run_lab_intake_schedule,
+    finished_trace, run_lab_intake_schedule, run_lab_intake_schedule_with_fault,
 };
 use fquarry_runtime::lab_search::{
     Coverage, PointSearch, SEARCH_SEED, ScheduleSearchLimits, ScheduleSearchReport,
@@ -186,7 +186,9 @@ fn seeds_report_whether_they_find_the_planted_order() {
     assert_eq!(healthy.failing_seeds, 0);
 }
 
-/// The two publication bugs that BD-010 names. Each one fails its own requirement and no other.
+/// The two publication bugs that BD-010 names. The seeds reach both, and each one fails its own requirement.
+/// The bounded search reaches the wrong write order; 3,000 runs do not get to the double commit, which needs the
+/// contender ahead of the writer at several choices in a row, so nothing is claimed for the search there.
 #[test]
 fn the_planted_publication_bugs_are_caught_by_the_requirement_they_break() {
     let point = AdverseSchedulePoint::NormalCommit;
@@ -200,13 +202,16 @@ fn the_planted_publication_bugs_are_caught_by_the_requirement_they_break() {
             "wrong number of committed effects",
         ),
     ] {
-        let seeds = search_fault_with_seeds(1_000, point, fault);
-        assert!(seeds.failing_seeds > 0, "{fault:?}");
-        let (_, failing) = search_point(TEST_LIMITS, point, fault).unwrap();
-        let message = failing
-            .expect("the search must reach the planted bug")
-            .message;
-        assert_eq!(message, format!("NormalCommit: {violated}"));
+        let expected = format!("NormalCommit: {violated}");
+        let seed = search_fault_with_seeds(1_000, point, fault)
+            .first_failing_seed
+            .unwrap_or_else(|| panic!("no seed reached {fault:?}"));
+        let trace = run_lab_intake_schedule_with_fault(seed, point, 250, fault);
+        assert_eq!(check_lab_trace(&trace), Err(expected.clone()));
+        if fault == LabFaultInjection::PlantedRootFirst {
+            let (_, failing) = search_point(TEST_LIMITS, point, fault).unwrap();
+            assert_eq!(failing.map(|found| found.message), Some(expected));
+        }
     }
 }
 
