@@ -62,7 +62,7 @@ if [[ "$MODE" == captured ]]; then
   "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
   # Expected values were measured on the captured files with a separate Python reader, before this code ran.
-  python3 -I - "$OUT" <<'PY'
+  python3 -I - "$OUT" <<'PY' || exit 8
 import json
 import pathlib
 import sys
@@ -189,7 +189,7 @@ done
 "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
 # Known answers, worked out by hand from the rows above.
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" <<'PY' || exit 8
 import json
 import pathlib
 import sys

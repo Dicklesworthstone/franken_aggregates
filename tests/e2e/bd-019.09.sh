@@ -87,7 +87,7 @@ step too-large table 7 error
 "$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
   >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
 
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" <<'PY' || exit 8
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 refused = {"refusal_code": "FQUARRY-REF-252"}

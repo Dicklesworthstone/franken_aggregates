@@ -3,10 +3,12 @@
 # each command and records what it observed.
 #
 #   bd-019.07.sh                                     three invented files, captured from a server on 127.0.0.1
-#   bd-019.07.sh captured MIRROR MINES PA VA         the captured files in the mirror's folder, each by the SHA-256 of
-#                                                    its receipt. Run it as a user that may read the mirror. The
-#                                                    adopted store stays in the output folder on that host. The log
-#                                                    holds digests and counts, and no name or permit.
+#   bd-019.07.sh captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS
+#                                                    the captured files in the mirror's folder, each by the SHA-256 of
+#                                                    its receipt: every source of MVC-0 whose capture our readers can
+#                                                    read. Run it as a user that may read the mirror. The adopted
+#                                                    store stays in the output folder on that host. The log holds
+#                                                    digests and counts, and no name or permit.
 #
 # Needs prebuilt binaries of one commit, as absolute paths, and starts no build:
 #   XTASK_BIN, FQUARRY_BIN, FQUARRY_INGEST_BIN, and FQUARRY_MIRROR_BIN for the invented files
@@ -22,8 +24,8 @@ MODE="${1:-invented}"
 NEEDED=(XTASK_BIN FQUARRY_BIN FQUARRY_INGEST_BIN)
 case "$MODE:$#" in
   invented:0 | invented:1) ROSTER="$ROSTERS/bd019_07_roster.json"; WORLD=Sim; NEEDED+=(FQUARRY_MIRROR_BIN) ;;
-  captured:5) ROSTER="$ROSTERS/bd019_07_captured_roster.json"; WORLD=Reality ;;
-  *) echo "usage: bd-019.07.sh [invented | captured MIRROR MINES PA VA]" >&2; exit 5 ;;
+  captured:10) ROSTER="$ROSTERS/bd019_07_captured_roster.json"; WORLD=Reality ;;
+  *) echo "usage: bd-019.07.sh [invented | captured MIRROR MINES HOURS PA VA OK BRSQC CRSQC USGS]" >&2; exit 5 ;;
 esac
 for name in "${NEEDED[@]}"; do
   if [[ "${!name:-}" != /* || ! -x "${!name}" ]]; then
@@ -94,13 +96,21 @@ PY
 STONE=msha.mines.stone_sand_gravel
 
 if [[ "$MODE" == captured ]]; then
-  MIRROR="$2" MINES="$3" PA="$4" VA="$5"
+  MIRROR="$2" MINES="$3" HOURS="$4" PA="$5" VA="$6" OK="$7" BRSQC="$8" CRSQC="$9" USGS="${10}"
   FIXTURES="$REPO_ROOT/ingest/crates/fquarry-ingest/tests/fixtures"
+  pdf() { # <step> <source> <receipt> <table>
+    adopt "$1" "$MIRROR" "$2" --receipt "$3" --pdf-table-json "$(<"$FIXTURES/$4.json")"
+  }
   adopt adopt-mines "$MIRROR" msha.mines --receipt "$MINES"
   adopt adopt-mines-again "$MIRROR" msha.mines --receipt "$MINES"
   adopt adopt-pa "$MIRROR" pa.dep_im --receipt "$PA" \
     --workbook-table-json "$(<"$FIXTURES/pa_dep_im_2025_tables.json")"
   adopt adopt-va "$MIRROR" va.dmm --receipt "$VA" --workbook-table-json "$(<"$FIXTURES/va_dmm_2025_table.json")"
+  adopt adopt-hours "$MIRROR" msha.hours --receipt "$HOURS"
+  pdf adopt-ok ok.dom "$OK" ok_dom_2025_table
+  pdf adopt-brsqc txdot.brsqc "$BRSQC" txdot_brsqc_2026_tables_1_9
+  pdf adopt-crsqc txdot.crsqc "$CRSQC" txdot_crsqc_2026_table
+  pdf adopt-usgs usgs.mis_conagg "$USGS" usgs_mis_2026q2_table_2
   stage
   step corpus-build 0 "${BUILT[@]}" -- "${BUILD[@]}" --real-only
   # Every code in the file's STATE column, by a separate Python reader.
@@ -116,7 +126,7 @@ if [[ "$MODE" == captured ]]; then
   "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
   # Expected values come from separate Python readers of the captured files, never from these programs.
-  python3 -I - "$OUT" <<'PY'
+  python3 -I - "$OUT" <<'PY' || exit 8
 import json
 import pathlib
 import sys
@@ -132,10 +142,26 @@ mines, again = output("adopt-mines"), output("adopt-mines-again")
 assert mines["record"]["request"]["content_sha256"].startswith("44ba4e7fb0fc324e"), "another file of MSHA"
 assert mines["record"]["summary"]["report"]["rows_accepted"] == 92167
 assert (mines["files_written"], again["files_written"]) == (4, 0) and mines["record"] == again["record"]
+accepted = {
+    "hours": ("msha.hours", 659493), "pa": ("pa.dep_im", 898), "va": ("va.dmm", 422), "ok": ("ok.dom", 11),
+    "brsqc": ("txdot.brsqc", 122), "crsqc": ("txdot.crsqc", 205), "usgs": ("usgs.mis_conagg", 50),
+}
+for step, expected in accepted.items():
+    record = output(f"adopt-{step}")["record"]
+    report = record["summary"]["report"]
+    assert (record["request"]["source_id"], report["rows_accepted"]) == expected, step
+    assert (report["rows_quarantined"], report["rows_dropped"]) == (0, 0), step
 stage = output("stage")
-assert sorted(stage["staged"]) == ["msha.mines", "pa.dep_im", "va.dmm"] and len(stage["missing"]) == 23
+assert sorted(stage["staged"]) == sorted(["msha.mines", *(source for source, _ in accepted.values())]), stage
+assert not stage["synthetic"] and stage["not_in_corpus"] == []
+# No capture of these is a table that our readers can read: a web page, a refused request or a file of another form.
+assert stage["missing"] == [
+    "atri.costs", "bls.ppi", "bls.qcew", "doj_ftc.doc_1999_2492", "doj_ftc.doc_cemex_rinker",
+    "doj_ftc.doc_nj_asphalt", "eia.diesel", "ia.dot_t203", "nc.deq_dot", "or.odot_dogami", "sc.scdot_qpl2",
+    "sec.edgar", "sec.edgar.rule_1304", "sec.edgar.sk1304", "tceq.apo", "txdot.bids", "usgs.agg_ts", "wa.wsdot",
+], stage["missing"]
 built = output("corpus-build")["data"]
-assert (built["synthetic"], built["real_only"], built["source_count"]) == (False, True, 3)
+assert (built["synthetic"], built["real_only"], built["source_count"]) == (False, True, 8)
 assert not output("claim-show")["synthetic"]
 
 nation, permits, tons, permits_va, tons_va = output("claim-show")["data"]["claims"]
@@ -401,7 +427,7 @@ refused_adopt adopt-unavailable "$OUT/gone"
 "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
 # Known answers, worked out by hand from the rows above.
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" <<'PY' || exit 8
 import json
 import pathlib
 import sys

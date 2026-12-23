@@ -72,7 +72,7 @@ step rfc4180-unchanged 8 pa_dep_im_xlsx_v1 pa.dep_im "${REFUSED[@]}"
 "$XTASK_BIN" e2e-log check "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --require-observed >"$OUT/summary.json"
 
 # Known answers, worked out by hand from the files above. The digests come from the files themselves.
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" <<'PY' || exit 8
 import hashlib
 import json
 import pathlib
