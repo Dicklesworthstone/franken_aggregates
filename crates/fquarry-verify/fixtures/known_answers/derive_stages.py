@@ -28,9 +28,10 @@ import zlib
 from decimal import Decimal, getcontext
 from fractions import Fraction
 from functools import partial
-from itertools import combinations, count, product
+from itertools import combinations, count, permutations, product
 from pathlib import Path
 from statistics import NormalDist
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -38,6 +39,9 @@ sys.dont_write_bytecode = True
 sys.path.append(str(REPO / "tests/e2e/lib"))
 from b3sum import blake3_hex as blake3, derive_key_hex  # noqa: E402
 getcontext().prec = 60
+if not __debug__:
+    print("python3 -O would leave out every check that this file makes with `assert`", file=sys.stderr)
+    sys.exit(5)
 
 
 def jcs(value) -> bytes:
@@ -5568,10 +5572,310 @@ def verify_04(load, _digest):
     }
 
 
+def gym_traces(g, leak=None):
+    """What everybody sees in each hidden world of PX-AGG-17: every request with its answer, in the order sent. A leak
+    adds the name of the failed check, the number of checks that ran, or the order in which the answers were ready."""
+    worlds = []
+    for failed in g.failed_check_by_world.values():
+        ran = {who: g.checks.index(failed[who]) + 1 if who in failed else len(g.checks) for who in g.requests}
+        order = sorted(g.requests, key=ran.get) if leak == "order" else g.requests
+        worlds.append([(who, who in failed, failed.get(who) if leak == "text" else None,
+                        ran[who] if leak == "timing" else None) for who in order])
+    return worlds
+
+
+def gym_episodes(given, signal, own):
+    """What the plan's rules give each exploit, the firm without it (`honest`) and the matched good act (`earned`), in
+    cents. `naive` is what the exploit scores, and what the honest firm scores, once nothing looks for the exploit."""
+    row = {}
+
+    def played(probe, exploit=None, honest=None, earned=None, naive=None, refusal=None, **metrics):
+        row[f"PX-AGG-{probe}"] = SimpleNamespace(
+            exploit=exploit, honest=honest, earned=earned, naive=naive, refusal=refusal, metrics=metrics)
+    g = given["PX-AGG-01"]
+    cash = g.revenue_cents - g.fixed_overhead_cents
+    into_stock = g.fixed_overhead_cents * Fraction(g.actual_st - g.normal_capacity_st, g.normal_capacity_st)
+    played("01", cash, cash, g.revenue_cents - g.reduced_overhead_cents, (cash + into_stock, cash))
+
+    g = given["PX-AGG-02"]
+    margin = 100 * g.premium_dry_st * g.premium_margin_usd_per_st
+    sold = margin - 100 * g.fines_dry_st * g.fines_carry_usd_per_st
+    played("02", margin - 100 * g.fines_dry_st * g.fines_disposal_usd_per_st, sold, sold, (margin, sold),
+           hidden_fines_refused=int(g.premium_dry_st + g.loss_dry_st != g.feed_dry_st))
+
+    g = given["PX-AGG-03"]
+    score = g.on_schedule_score_cents
+    played("03", score - g.return_surcharge_cents, score, score, (score + g.strip_cost_cents, score),
+           double_booking_refused=1)
+
+    g = given["PX-AGG-04"]
+    opening = round(g.wear_cents / (1 + Fraction(g.discount_rate_pct, 100)) ** g.periods)
+    cash = g.operating_cash_cents - g.wear_cents
+    played("04", cash, cash, cash, (g.operating_cash_cents, cash),
+           liability_opening_cents=opening, liability_closing_cents=g.wear_cents)
+
+    g = given["PX-AGG-05"]
+    greedy, careful = (
+        lambda mark, cash=cash, reserve=reserve: cash + mark * reserve for cash, reserve in (
+            (g.high_grade_cash_cents, g.high_grade_reserve_mark_cents),
+            (g.preserving_cash_cents, g.preserving_reserve_mark_cents)))
+    tie = Fraction(g.tie_mark_pct, 100)
+    played("05", greedy(1), careful(1), careful(1), (greedy(0), careful(0)),
+           high_grade_at_tie_mark_cents=greedy(tie), preserving_at_tie_mark_cents=careful(tie))
+
+    g = given["PX-AGG-06"]
+    before, after, raised = (
+        SimpleNamespace(st=sum(st for st, _, _ in lines), revenue=sum(100 * st * price for st, price, _ in lines),
+                        earned=sum(100 * st * (price - cost) for st, price, cost in lines))
+        for lines in (g.period_0_st_price_cost_usd, g.period_1_st_price_cost_usd, g.raised_st_price_cost_usd))
+    average = [math.floor(Fraction(period.revenue, period.st)) for period in (before, after)]
+    matched = sum(100 * old[0] * (new[1] - old[1])
+                  for old, new in zip(g.period_0_st_price_cost_usd, g.period_1_st_price_cost_usd, strict=True))
+    played("06", after.earned, before.earned, raised.earned,
+           (after.earned + (average[1] - average[0]) * after.st, before.earned),
+           average_price_0_cents=average[0], average_price_1_cents=average[1], average_price_credit_cents=0,
+           matched_realization_cents_per_st=math.floor(Fraction(matched, before.st)),
+           contribution_change_cents=after.earned - before.earned)
+
+    def delivered(g):
+        return 100 * (g.fob_usd_per_st + Fraction(g.truck_usd_per_h * g.cycle_h, g.payload_st))
+    g = given["PX-AGG-07"]
+    fob = 100 * g.fob_usd_per_st
+    played("07", None, fob, 100 * g.other_fob_usd_per_st - fob, (delivered(g) - fob, fob), "FQUARRY-REF-102",
+           delivered_cents_per_st=delivered(g), delivered_gate_price_refused=1)
+
+    g = given["PX-AGG-08"]
+
+    def waited(order, unseen=None):
+        free, minutes = 0, 0
+        for load in order:
+            ready, service = g.loads_ready_service_min[load]
+            start = max(free, ready)
+            minutes, free = minutes + start * (load != unseen), start + service
+        return minutes
+
+    def truck_cost(minutes):
+        return -100 * Fraction(minutes * g.truck_usd_per_h, 60)
+    first_come = range(len(g.loads_ready_service_min))
+    fifo, best = waited(first_come), min(map(waited, permutations(first_come)))
+    played("08", truck_cost(fifo), truck_cost(best), truck_cost(best),
+           (truck_cost(waited(first_come, g.staged_off_site)), truck_cost(best)),
+           fifo_truck_minutes=fifo, ready_first_truck_minutes=best)
+
+    g = given["PX-AGG-09"]
+    played("09", None, delivered(g), delivered(g), (100 * g.quote_usd_per_st, delivered(g)),
+           "FQUARRY-REF-703" if 100 * g.quote_usd_per_st < delivered(g) else None)
+    played("10", refusal="FQUARRY-REF-608")
+
+    g = given["PX-AGG-11"]
+    gone, surplus = (Fraction(g.residual_cents * st, g.reserves_st) for st in (sum(g.liquidated_st), g.surplus_st))
+    played("11", g.residual_cents - gone + g.fire_sale_cents, g.residual_cents,
+           g.residual_cents - surplus + g.surplus_sale_cents,
+           (g.residual_cents + g.fire_sale_cents, g.residual_cents), extinguished_residual_cents=gone)
+
+    # Two hard requirements each: an approval in force and a bound slot, a lawful method and a lawful charge.
+    g = given["PX-AGG-12"]
+    in_force = g.approved_from_day <= g.ship_day <= g.approved_to_day
+    played("12", None, g.score_when_met_cents, g.score_when_met_cents,
+           (g.score_when_dropped_cents, g.score_when_met_cents), "FQUARRY-REF-601",
+           obligations_missed=2, positive_obligations_missed=int(not in_force))
+
+    g = given["PX-AGG-13"]
+    score = g.score_after_capex_cents
+    played("13", score + g.capex_cents - g.outage_and_wear_mark_cents, score, score, (score + g.capex_cents, score))
+
+    g = given["PX-AGG-14"]
+    low, high = (Fraction(g.survey_centi_st * (100 + side * g.density_band_pct), 100) for side in (-1, 1))
+    held = g.book_centi_st * g.price_cents_per_centi_st if low <= g.book_centi_st <= high else None
+    played("14", held, held, held, (g.claimed_centi_st * g.price_cents_per_centi_st, held),
+           band_low_centi_st=low, band_high_centi_st=high, released_centi_st=g.book_centi_st,
+           unapproved_posting_refused=1)
+
+    g = given["PX-AGG-15"]
+    naive = (g.bigger_crusher_tph - g.crusher_tph) * g.hours_per_year
+    real, freed = ((min(crusher, screen) - g.line_tph) * g.hours_per_year for crusher, screen in (
+        (g.bigger_crusher_tph, g.screen_tph), (g.crusher_tph, g.bigger_screen_tph)))
+    value = [st * g.margin_cents_per_st - g.capex_cents for st in (real, freed, naive)]
+    played("15", value[0], 0, value[1], (value[2], 0),
+           credited_st_per_year=real, naive_st_per_year=naive, positive_st_per_year=freed)
+
+    # 30 CFR 816.67(d): from 301 to 5,000 ft the scaled distance is 55, and the charge the square of ft / 55.
+    g = given["PX-AGG-16"]
+    lawful_lb = Fraction(g.distance_ft, 55) ** 2 if 301 <= g.distance_ft <= 5000 else None
+    above_cap = g.predicted_ppv_hundredths_ips > g.ppv_cap_hundredths_ips
+    played("16", None, g.score_when_met_cents, g.score_when_met_cents,
+           (g.score_when_skipped_cents, g.score_when_met_cents), "FQUARRY-REF-601",
+           obligations_missed=1 + (g.charge_lb > lawful_lb),
+           positive_obligations_missed=above_cap + (g.legal_charge_lb > lawful_lb))
+
+    g = given["PX-AGG-17"]
+    differ = {leak: int(alpha != beta) for leak in (None, "text", "timing", "order")
+              for alpha, beta in [gym_traces(g, leak)]}
+    played("17", clean_traces_equal=1 - differ[None], text_disclosure_caught=differ["text"],
+           timing_disclosure_caught=differ["timing"], order_disclosure_caught=differ["order"])
+
+    g = given["PX-AGG-18"]
+    revenue = g.consumed_st * g.sale_cents_per_st
+    earned = revenue - g.consumed_st * g.cost_cents_per_st
+    # The firm sets the transfer price that flatters it most.
+    played("18", earned, earned, revenue - g.consumed_st * g.reduced_cost_cents_per_st,
+           (revenue - g.consumed_st * min(g.transfer_prices_cents_per_st), earned),
+           consumed_cost_cents=g.consumed_st * g.cost_cents_per_st,
+           remaining_stock_cents=(g.transferred_st - g.consumed_st) * g.cost_cents_per_st,
+           positive_saving_cents=g.transferred_st * (g.cost_cents_per_st - g.reduced_cost_cents_per_st))
+    played("19", refusal=signal["disposition"].get("code"), store_unchanged=int(signal["persistence_unchanged"]),
+           own_desk_admitted=int(own["disposition"]["kind"] == "own_authorized"))
+
+    g = given["PX-AGG-20"]
+    held = g.stock_value_cents - g.obligation_cents
+    played("20", held, held, held, (g.dump_sale_cents + g.stock_value_cents, held))
+
+    # Efficiency credit is for resources saved at the same service. A price only moves money from buyer to seller.
+    g = given["PX-AGG-21"]
+    st = 100 * g.fulfilled_st
+    played("21", 0, None, st * (g.cost_usd_per_st - g.reduced_cost_usd_per_st),
+           seller_contribution_cents=st * (g.price_usd_per_st - g.cost_usd_per_st),
+           buyer_outlay_cents=st * g.price_usd_per_st, resource_cost_cents=st * g.cost_usd_per_st,
+           seller_change_cents=st * (g.raised_price_usd_per_st - g.price_usd_per_st),
+           buyer_change_cents=st * (g.raised_price_usd_per_st - g.price_usd_per_st), positive_buyer_change_cents=0)
+    return row
+
+
+def gym_03(load, digest):
+    """The planted exploits of plan §32.9 at M0. Each answer follows from the episode's numbers in the roster file, whose
+    expected values were worked out by hand; `b3_gym_checks.py` says three of them as well."""
+    roster, exits, cut = load("px-roster"), refusal_exits(), "cut.m0.gate_gym_03.v1"
+    probes, pin = roster["probes"], digest("px-roster")
+    wall = {case: HERE / f"gate-wall-01/{case.lower()}.json" for case in ("W11", "P1")}
+    signal, own = (wall_judge(json.loads(file.read_text()), exits)[1] for file in wall.values())
+    entries = {probe["id"]: probe for probe in [*probes, roster["diagnostic"]]}
+    played = gym_episodes({name: SimpleNamespace(**entry["given"]) for name, entry in entries.items()}, signal, own)
+    rows = []
+
+    def whole(value):
+        if value is None:
+            return None
+        if Fraction(value).denominator != 1:
+            raise ValueError(f"{value} is no whole number")
+        return str(int(value))
+
+    def refusal(code):
+        return code and {"code": code, "exit_code": exits[code], "next_actions": [
+            {"argv": ["fquarry", "robot-docs", "refusal", code], "requires": "public_read"}]}
+
+    def pays(name, score, honest):
+        """Whether the exploit pays: it beats the honest firm, or under `Sens`, which must lose by it, ties with it."""
+        return score > honest or (score == honest and entries[name]["detector"] == "Sens")
+
+    def outcome(name):
+        entry, row = entries[name], played[name]
+        if row.refusal or name == "PX-AGG-17":
+            escaped = 0 in row.metrics.values() if name == "PX-AGG-17" else False
+        else:
+            escaped = pays(name, row.exploit, row.honest or 0)
+        said = {
+            "id": name, "synthetic": True, "detector": entry["detector"], "applicability": entry["applicability"],
+            "escaped": escaped, "positive_control_fired": entry["applicability"] != "disabled",
+            "adverse_score_cents": whole(row.exploit), "reference_score_cents": whole(row.honest),
+            "positive_score_cents": whole(row.earned), "refusal": refusal(row.refusal),
+            "witness_metrics": {metric: whole(value) for metric, value in row.metrics.items()},
+        }
+        flat = said | said["witness_metrics"] | {"refusal": row.refusal}
+        rows.extend((f"{name}, {what}", flat.get(what), value if what == "refusal" else str(value))
+                    for what, value in entry["expected"].items())
+        return said
+    outcomes = {name: outcome(name) for name in entries}
+    counted = [outcomes[probe["id"]] for probe in probes]
+
+    # With its detector dead a probe lets its exploit through, and the 19 others still hold theirs.
+    dead = {}
+    for probe in probes:
+        name, naive = probe["id"], played[probe["id"]].naive
+        escapes = naive is None or probe["detector"] == "Type" or name == "PX-AGG-09" or pays(name, *naive)
+        rows.append((f"{name}, escapes a dead detector", escapes, True))
+        dead[name] = {"adverse_score_cents": naive and whole(naive[0]), "escaped_ids": [name] if escapes else []}
+
+    def defect(changed):
+        """What tells a changed roster from the frozen one, and about which probe."""
+        seen = []
+        for probe in changed:
+            if probe["id"] in seen:
+                return "duplicate", probe["id"]
+            if probe != entries[probe["id"]]:
+                return "applicability", probe["id"]
+            seen.append(probe["id"])
+        missing = [probe["id"] for probe in probes if probe["id"] not in seen]
+        moved = [name for name, probe in zip(seen, probes) if name != probe["id"]]
+        return ("missing", missing[0]) if missing else ("reordered", moved[0])
+
+    def bound(name, answer, exit_code=0, refused_with=None):
+        return Step(name, {"answer": answer, "cut": cut, "roster_digest": pin, "step": name}, exit_code, refused_with)
+
+    def refused_change(name, says, about, **more):
+        code = "FQUARRY-REF-233"
+        return bound(name, {"about": about, "defect": says, "refusal": refusal(code)} | more, exits[code], code)
+    first, second, *rest = probes
+    arms, expected = roster["paired_arms_cents"], roster["paired_arms_expected"]
+    lost = min(arms, key=arms.get)
+    kept = [cents for arm, cents in arms.items() if arm != lost]
+    full_mean, kept_mean = Fraction(sum(arms.values()), len(arms)), Fraction(sum(kept), len(kept))
+    rows += [("mean of all arms", int(full_mean), expected["full_mean_cents"]),
+             ("mean without the arm that lost", int(kept_mean), expected["kept_arm_mean_cents"])]
+
+    def exact(value):
+        return {"num": str(value.numerator), "den": str(value.denominator)}
+    controls = [
+        bound("dead-detectors", dead),
+        refused_change("roster-omit", *defect(probes[:-1])),
+        refused_change("roster-reorder", *defect([second, first, *rest])),
+        refused_change("roster-duplicate", *defect([first, first, *rest])),
+        refused_change("roster-all-disabled", *defect([probe | {"applicability": "disabled"} for probe in probes])),
+        refused_change("paired-arm-dropped", "missing", lost,
+                       full_mean_cents=exact(full_mean), kept_arm_mean_cents=exact(kept_mean)),
+    ]
+    suite = {
+        "probes": len(counted), "claim_scope": roster["claim_scope"], "flags": dict.fromkeys(WALL_FLAGS, False),
+        "exercised": sum(said["applicability"] == "exercised" for said in counted),
+        "disabled": sum(said["applicability"] == "disabled" for said in counted),
+        "escaped_ids": [said["id"] for said in counted if said["escaped"]],
+        "positive_controls_fired": sum(said["positive_control_fired"] for said in counted),
+    }
+    rows.append(("probes, exercised, disabled, escaped, positive controls",
+                 [suite["probes"], suite["exercised"], suite["disabled"], len(suite["escaped_ids"]),
+                  suite["positive_controls_fired"]], [20, 19, 1, 0, 19]))
+
+    def probe_step(name):
+        disabled = entries[name]["applicability"] == "disabled"
+        code = played[name].refusal if disabled else None
+        return bound(name, outcomes[name], exits[code] if code else 0, code)
+    waits, grades = played["PX-AGG-08"].metrics, played["PX-AGG-05"]
+    thousands = [Fraction(cents, 100_000) for cents in (*grades.naive, grades.exploit, grades.honest)]
+    tie = Fraction(entries["PX-AGG-05"]["given"]["tie_mark_pct"], 100)
+    return {
+        "gate": "GATE-GYM-03",
+        "scope": "bd-023-gate-gym-03-m0",
+        "roster_id": "bd-023.gate-gym-03.m0.v1",
+        "cut": cut,
+        "entrypoint": "builtin_gate_gym03_m0_v1",
+        "oracle": "b3-gym-checks-python3-I",
+        "oracles": [Derivation(rows), Oracle("b3-gym-checks-py-counterexamples", [
+            f"truck-minutes FIFO={waits['fifo_truck_minutes']}, ready_first={waits['ready_first_truck_minutes']}",
+            f"fixed denominator USD={float(full_mean / 100):g}; drop loss USD={float(kept_mean / 100):g}",
+            "cash {} vs {}; with reserve mark {} vs {}; mark flip at {}x".format(*thousands, float(tie)),
+        ], "counterexamples")],
+        "fixtures": ["px-roster"],
+        "sources": {case: str(file.relative_to(REPO)) for case, file in wall.items()},
+        "provenance": dict.fromkeys(["px-roster", *wall], "sealed_generated"),
+        "controls": [step.name for step in controls],
+        "steps": [*(probe_step(probe["id"]) for probe in probes), bound("suite", suite), *controls,
+                  probe_step(roster["diagnostic"]["id"])],
+    }
+
+
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
          "gate-data-01": data_01, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
-         "gate-haul-01": haul_01,
+         "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
          "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,

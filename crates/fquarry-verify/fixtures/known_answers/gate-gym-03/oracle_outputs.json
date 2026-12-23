@@ -1,0 +1,13 @@
+{
+  "schema": "fquarry.gate_gym_03.oracle_outputs.v1",
+  "gate": "GATE-GYM-03",
+  "milestone": "M0",
+  "oracles": [
+    {
+      "id": "b3-gym-checks-py-counterexamples",
+      "source_path": "planning/brenner/deliverables/scripts/b3_gym_checks.py",
+      "script_blake3": "4b36913a7006bda3034ad46f52cef89a2f0c7a1e787f61b5660ad3caa5be6921",
+      "stdout_blake3": "ef59e725b51084fdcac27aa87591d3d96fa2b293553a2289e3e9cd677fe91831"
+    }
+  ]
+}

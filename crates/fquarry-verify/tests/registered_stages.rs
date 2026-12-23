@@ -3,6 +3,7 @@
 //! `derive_stages.py` writes `stage.json` from the fixtures' hand-derived or oracle answers and uses no product code,
 //! so these tests compare the product with an independent answer. They do not show that the fixtures are right.
 
+use fquarry_verify::exploits::runner;
 use fquarry_verify::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use fquarry_verify::gates::steplog_verify::compute_roster_digest;
 use fquarry_verify::gates::trust_root::StageRegistration;
@@ -74,6 +75,12 @@ const BATTERIES: &[Battery] = &[
         geo_m0::gate_geo_04_m0_pinned_inputs,
         geo_m0::gate_geo_04_m0_mutated_controls_digest,
         geo_m0::rerun_gate_geo_04_m0_v1
+    ),
+    battery!(
+        "gate-gym-03",
+        runner::gate_gym_03_m0_pinned_inputs,
+        runner::gate_gym_03_m0_mutated_controls_digest,
+        runner::rerun_gate_gym_03_m0_v1
     ),
     battery!(
         "gate-haul-01",

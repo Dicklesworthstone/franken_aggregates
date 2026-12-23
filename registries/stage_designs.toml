@@ -486,8 +486,8 @@ bead = "BD-023"
 fallback = "date moves (block claim)"
 kind = "producer_registered"
 producer = "BD-023"
-expected_roster = "crates/fquarry-verify/tests/fixtures/bd023_roster.json"
-mutated_controls = "mutated-controls, diagnostic-px-agg-21, verify-mutated-omit, verify-mutated-reorder, verify-mutated-duplicate, verify-mutated-altered-expected, verify-mutated-poisoned-input"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-gym-03/stage.json"
+mutated_controls = "c50d827abf4c428961dd46f7d12e405a460e796fc71dcbb0251d871a5a4f5aaf"
 
 [[stages]]
 stage_key = "eab7226faf8d6b74c16aadca6ed2a4e94aa57e949831e9432ac68bd09d0924b6"
