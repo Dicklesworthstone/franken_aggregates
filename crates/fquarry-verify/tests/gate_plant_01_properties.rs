@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Property tests for all 5 `GATE-PLANT-01` M0 invariants (`BD-021.05` / `fq-hbb`):
+//! Property tests of `GATE-PLANT-01` at M0 (`BD-021.05` / `fq-hbb`):
 //!   (a) Strong duality: for random caps K (each 0..=10^6 dry st, exact) and H (0..=10^4 h),
 //!       exact primal objective == dual objective and every mu_j in [-d_j, c_j].
 //!   (b) Concavity & monotonicity: V is concave in every RHS (pi+ <= pi- at every b) and
@@ -234,66 +234,38 @@ proptest! {
         }
     }
 
-    /// (d) INV-PLANT-1: random subdivisions, merges, zero-net cycles, retries, and residuals
-    /// (steps up to 10^5, quanta 0..=10^9) preserve exact dry/water totals and monotonic abs residual sum.
+    /// (d) INV-PLANT-1, numerical account: residuals of either sign, single or in runs of up to 10^5, add up without
+    /// cancelling, and the account closes only while their absolute sum stays within the bound.
     #[test]
-    fn prop_inv_plant_1_custody_and_monotonic_abs_residual(
-        q_a in 0u128..=1_000_000_000u128,
-        q_b in 0u128..=1_000_000_000u128,
-        water in 0u128..=1_000_000_000u128,
-        split_frac in 0u128..=100u128,
-        cycle_frac in 0u128..=100u128,
-        bulk_steps in 0u64..=100_000u64,
-        step_residuals in prop::collection::vec(-1000i128..=1000i128, 1..=16),
+    fn prop_inv_plant_1_residuals_never_cancel(
+        bound_kg in 0i128..=20,
+        runs in prop::collection::vec(
+            (-1_000i128..=1_000, prop_oneof![9 => 0u64..=4, 1 => 0u64..=100_000]),
+            1..=16,
+        ),
     ) {
-        let c_a = MassComponentId("comp_a".to_string());
-        let c_b = MassComponentId("comp_b".to_string());
-        let c_a1 = MassComponentId("comp_a1".to_string());
-        let c_a2 = MassComponentId("comp_a2".to_string());
-
-        let mut custody = CustodyMass {
-            quantum_kg: PlantRatio::from_int(1),
-            dry_by_component: vec![(c_a.clone(), q_a), (c_b.clone(), q_b)],
-            water,
-        };
-        let initial_dry = custody.total_dry_quanta().unwrap();
-        let part1 = (q_a * split_frac) / 100;
-        let part2 = q_a - part1;
-        custody.subdivide_component(&c_a, c_a1.clone(), part1, c_a2.clone(), part2).unwrap();
-        prop_assert_eq!(custody.total_dry_quanta().unwrap(), initial_dry);
-
-        let cyc = (part1 * cycle_frac) / 100;
-        let mut seen = BTreeSet::new();
-        custody.transfer_idempotent("tx-fwd", &mut seen, &c_a1, c_b.clone(), cyc).unwrap();
-        // Idempotent retry must not double-transfer.
-        custody.transfer_idempotent("tx-fwd", &mut seen, &c_a1, c_b.clone(), cyc).unwrap();
-        custody.transfer_idempotent("tx-back", &mut seen, &c_b, c_a1.clone(), cyc).unwrap();
-        prop_assert_eq!(custody.total_dry_quanta().unwrap(), initial_dry);
-
-        custody.merge_components(&c_a1, &c_a2, c_a).unwrap();
-        prop_assert_eq!(custody.total_dry_quanta().unwrap(), initial_dry);
-        prop_assert_eq!(custody.water, water);
-
-        // Numerical conservation account: absolute_residual_sum_kg is strictly non-decreasing.
-        let mut acc = NumericalConservationAccount::new(
+        let mut account = NumericalConservationAccount::new(
             MassComponentId("dry".to_string()),
             "plant/prop",
             "prop-ep",
-            BigRat::from_int(10),
+            BigRat::from_int(bound_kg),
         )
         .unwrap();
-        let mut prev_abs = acc.absolute_residual_sum_kg.clone();
-        if bulk_steps > 0 {
-            acc.record_repeated_residual(&BigRat::from_frac(1, 1000).unwrap(), bulk_steps)
-                .unwrap();
-            prop_assert!(acc.absolute_residual_sum_kg >= prev_abs);
-            prev_abs = acc.absolute_residual_sum_kg.clone();
-        }
-        for r_milli in step_residuals {
-            acc.record_residual(&BigRat::from_frac(r_milli, 1000).unwrap())
-                .unwrap();
-            prop_assert!(acc.absolute_residual_sum_kg >= prev_abs);
-            prev_abs = acc.absolute_residual_sum_kg.clone();
+        let (mut signed_g, mut absolute_g) = (0i128, 0i128);
+        for (residual_g, count) in runs {
+            let before = account.absolute_residual_sum_kg.clone();
+            let residual_kg = BigRat::from_frac(residual_g, 1_000).unwrap();
+            if count == 1 {
+                account.record_residual(&residual_kg).unwrap();
+            } else {
+                account.record_repeated_residual(&residual_kg, count).unwrap();
+            }
+            signed_g += residual_g * i128::from(count);
+            absolute_g += residual_g.abs() * i128::from(count);
+            prop_assert!(account.absolute_residual_sum_kg >= before);
+            prop_assert_eq!(&account.signed_residual_kg, &BigRat::from_frac(signed_g, 1_000).unwrap());
+            prop_assert_eq!(&account.absolute_residual_sum_kg, &BigRat::from_frac(absolute_g, 1_000).unwrap());
+            prop_assert_eq!(account.check_global_closure().is_ok(), absolute_g <= bound_kg * 1_000);
         }
     }
 
@@ -351,16 +323,88 @@ proptest! {
             base_cert.pi_h.minus_usd_per_unit.div(&sixty).unwrap(),
             scaled_h_cert.pi_h.minus_usd_per_unit
         );
-        // Check kappa_j in USD/kst against exact kappa_j in USD/st * 1000 using matching delta = 1 st = 1/1000 kst:
-        for (base_k, scaled_k) in base_cert.kappas.iter().zip(scaled_cert.kappas.iter()) {
+        // Check kappa_j and mu_j in USD/kst against USD/st * 1000 using matching delta = 1 st = 1/1000 kst:
+        let per_st = base_cert.kappas.iter().chain(&base_cert.mus);
+        for (base, scaled) in per_st.zip(scaled_cert.kappas.iter().chain(&scaled_cert.mus)) {
             prop_assert_eq!(
-                &base_k.plus_usd_per_unit.mul(&thousand).unwrap(),
-                &scaled_k.plus_usd_per_unit
+                &base.plus_usd_per_unit.mul(&thousand).unwrap(),
+                &scaled.plus_usd_per_unit
             );
             prop_assert_eq!(
-                &base_k.minus_usd_per_unit.mul(&thousand).unwrap(),
-                &scaled_k.minus_usd_per_unit
+                &base.minus_usd_per_unit.mul(&thousand).unwrap(),
+                &scaled.minus_usd_per_unit
             );
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// (d) INV-PLANT-1, custody: a random sequence of 0 to 10^5 subdivisions, merges, there-and-back transfers and
+    /// retries keeps the exact dry and water totals after every step, and a retry changes nothing at all.
+    #[test]
+    fn prop_inv_plant_1_custody_survives_any_sequence(
+        quanta in prop::collection::vec(0u128..=1_000_000_000, 1..=4),
+        water in 0u128..=1_000_000_000,
+        steps in 0u32..=100_000,
+        seed in any::<u64>(),
+    ) {
+        let named = |name: String| MassComponentId(name);
+        let dry: u128 = quanta.iter().sum();
+        let mut custody = CustodyMass {
+            quantum_kg: PlantRatio::from_int(1),
+            dry_by_component: quanta
+                .iter()
+                .enumerate()
+                .map(|(at, held)| (named(format!("opening-{at}")), *held))
+                .collect(),
+            water,
+        };
+        let mut state = seed;
+        let mut draw = |below: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % below
+        };
+        let mut seen = BTreeSet::new();
+        let mut last_transfer = None;
+        for step in 0..steps {
+            let count = custody.dry_by_component.len();
+            let at = draw(count);
+            let (part, held) = custody.dry_by_component[at].clone();
+            let (other, _) = custody.dry_by_component[(at + 1) % count].clone();
+            let some = held * draw(101) as u128 / 100;
+            match draw(4) {
+                0 if count < 8 => custody
+                    .subdivide_component(
+                        &part,
+                        named(format!("{step}-a")),
+                        some,
+                        named(format!("{step}-b")),
+                        held - some,
+                    )
+                    .unwrap(),
+                1 if count > 1 => custody.merge_components(&part, &other, named(format!("{step}-m"))).unwrap(),
+                2 => {
+                    let opening = custody.clone();
+                    let there = format!("{step}-there");
+                    custody.transfer_idempotent(&there, &mut seen, &part, other.clone(), some).unwrap();
+                    custody
+                        .transfer_idempotent(&format!("{step}-back"), &mut seen, &other, part.clone(), some)
+                        .unwrap();
+                    prop_assert_eq!(&custody, &opening);
+                    last_transfer = Some((there, part, other, some));
+                }
+                _ => {
+                    if let Some((id, from, to, moved)) = &last_transfer {
+                        let before = custody.clone();
+                        custody.transfer_idempotent(id, &mut seen, from, to.clone(), *moved).unwrap();
+                        prop_assert_eq!(&custody, &before);
+                    }
+                }
+            }
+            prop_assert_eq!(custody.total_dry_quanta().unwrap(), dry);
+            prop_assert_eq!(custody.water, water);
         }
     }
 }

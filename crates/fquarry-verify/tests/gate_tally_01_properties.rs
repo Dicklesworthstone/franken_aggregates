@@ -1,18 +1,33 @@
 //! Property and metamorphic tests for `fquarry-verify::known_answers::tally`
 //! (BD-021.06 / `fq-caz`, `INV-TALLY-1..5`, `INV-P9`, §40.4 V3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_verify::known_answers::tally::{
-    AttributionDisposition, BigRat, CustodyMass, METRIC_TONNES_PER_SHORT_TON_DEN,
-    METRIC_TONNES_PER_SHORT_TON_NUM, MeasuredOrAbsent, MovementBookingKind, ReservationLedger,
+    AttributionDisposition, BigRat, CustodyMass, FQUARRY_REF_851, FQUARRY_REF_851_EXIT,
+    FQUARRY_REF_854, FQUARRY_REF_854_EXIT, METRIC_TONNES_PER_SHORT_TON_DEN,
+    METRIC_TONNES_PER_SHORT_TON_NUM, MeasuredOrAbsent, MovementBookingKind,
+    ReclaimableInventoryView, RehandleWitness, ReservationLedger, SegregationAssumption,
     SurveyPostingBasis, combine_independent_gaussians, evaluate_2x2_joint_chi2,
-    evaluate_survey_posting_gate, solve_constrained_empty_pile_wls, solve_single_constraint_wls,
+    evaluate_reclaim_schedule, evaluate_survey_posting_gate, jacobian_rank_2col_by_minors,
+    solve_constrained_empty_pile_wls, solve_single_constraint_wls,
 };
 use proptest::prelude::*;
 
 fn r(n: i128, d: u128) -> BigRat {
     BigRat::new(n, d).unwrap()
+}
+
+/// 1 to 16 lots (two dry components and water, in quanta) and the order in which their tickets arrive: every lot at
+/// least once, up to 32 of them again.
+fn shipments() -> impl Strategy<Value = (Vec<(u128, u128, u128)>, Vec<usize>)> {
+    (1usize..=16).prop_flat_map(|n| {
+        let lots = prop::collection::vec((0u128..=100_000, 0u128..=100_000, 0u128..=20_000), n);
+        let arrivals = prop::collection::vec(0..n, 0..=32).prop_flat_map(move |again| {
+            Just((0..n).chain(again).collect::<Vec<usize>>()).prop_shuffle()
+        });
+        (lots, arrivals)
+    })
 }
 
 proptest! {
@@ -152,60 +167,48 @@ proptest! {
         prop_assert_eq!(joint.chi2, block);
     }
 
-    /// (5) Random partitions of a `CustodyMass` into <= 16 lots in random order with random replays:
-    /// dry and water quanta sum exactly and replays add zero debits.
+    /// (5) `INV-TALLY-1`, `INV-TALLY-2`: a `CustodyMass` split into <= 16 lots and shipped in random order with
+    /// random replays leaves the stock once. Dry and water quanta sum exactly, a replay adds no debit, and a lot
+    /// counted twice does not balance.
     #[test]
-    fn prop_custody_partition_reorder_and_replay_exact(
-        lot_dry_a in prop::collection::vec(0u64..=100_000, 1..=16),
-        lot_dry_b in prop::collection::vec(0u64..=100_000, 1..=16),
-        lot_water in prop::collection::vec(0u64..=20_000, 1..=16),
-        replay_indices in prop::collection::vec(0usize..16, 0..=8),
-    ) {
-        let n = lot_dry_a.len().min(lot_dry_b.len()).min(lot_water.len());
-        let mut lots = Vec::with_capacity(n);
-        let mut tot_a = 0u128;
-        let mut tot_b = 0u128;
-        let mut tot_w = 0u128;
-        for i in 0..n {
-            let da = u128::from(lot_dry_a[i]);
-            let db = u128::from(lot_dry_b[i]);
-            let dw = u128::from(lot_water[i]);
-            tot_a += da;
-            tot_b += db;
-            tot_w += dw;
-            lots.push(CustodyMass::new(
-                "milli_st",
-                BTreeMap::from([("c_a".to_string(), da), ("c_b".to_string(), db)]),
-                dw,
-            ));
+    fn prop_custody_partition_reorder_and_replay_exact((lots, arrivals) in shipments()) {
+        let mass = |(a, b, water): (u128, u128, u128)| {
+            CustodyMass::new("milli_st", BTreeMap::from([("c_a".to_string(), a), ("c_b".to_string(), b)]), water)
+        };
+        let totals = lots.iter().fold((0, 0, 0), |sum, lot| (sum.0 + lot.0, sum.1 + lot.1, sum.2 + lot.2));
+        let source = [mass(totals)];
+        let mut shipped: Vec<CustodyMass> = Vec::new();
+        let mut keys = BTreeSet::new();
+        let mut ledger = ReservationLedger::new(totals.0 + totals.1 + 7, totals.2 + 3);
+        ledger.reserve("eff:p", "rev:0", totals.0 + totals.1).unwrap();
+        for &lot in &arrivals {
+            let (a, b, water) = lots[lot];
+            let (_, was_retry) = ledger
+                .fulfil(
+                    "eff:p",
+                    &format!("trn:{lot}"),
+                    a + b,
+                    water,
+                    MeasuredOrAbsent::Measured(a + b + water),
+                    MovementBookingKind::ExternalSale,
+                )
+                .unwrap();
+            prop_assert_eq!(was_retry, !keys.insert(lot));
+            prop_assert_eq!(ledger.stock_debit_count, keys.len() as u64);
+            if !was_retry {
+                shipped.push(mass(lots[lot]));
+            }
         }
-        let source = CustodyMass::new(
-            "milli_st",
-            BTreeMap::from([("c_a".to_string(), tot_a), ("c_b".to_string(), tot_b)]),
-            tot_w,
-        );
+        prop_assert_eq!(ledger.settle("eff:p").unwrap(), totals.0 + totals.1);
+        prop_assert_eq!((ledger.free_dry_quanta, ledger.free_water_quanta), (7, 3));
+        prop_assert_eq!(ledger.destination_dry_quanta, totals.0 + totals.1);
+        prop_assert_eq!(ledger.destination_water_quanta, totals.2);
 
-        let fwd = CustodyMass::check_conservation(std::slice::from_ref(&source), &lots).unwrap();
-        prop_assert_eq!(fwd.total_dry().unwrap(), tot_a + tot_b);
-        prop_assert_eq!(fwd.water, tot_w);
-
-        let mut rev = lots.clone();
-        rev.reverse();
-        let rev_sum = CustodyMass::check_conservation(std::slice::from_ref(&source), &rev).unwrap();
-        prop_assert_eq!(&rev_sum, &fwd);
-
-        // Idempotent replay stream keyed by lot index
-        let mut committed: BTreeMap<usize, CustodyMass> = BTreeMap::new();
-        for (idx, lot) in lots.iter().enumerate() {
-            committed.entry(idx).or_insert_with(|| lot.clone());
-        }
-        for &ri in &replay_indices {
-            let idx = ri % n;
-            committed.entry(idx).or_insert_with(|| lots[idx].clone());
-        }
-        let distinct: Vec<CustodyMass> = committed.into_values().collect();
-        let rep_sum = CustodyMass::check_conservation(std::slice::from_ref(&source), &distinct).unwrap();
-        prop_assert_eq!(&rep_sum, &fwd);
+        let moved = CustodyMass::check_conservation(&source, &shipped).unwrap();
+        prop_assert_eq!(moved.canonical_components(), source[0].canonical_components());
+        prop_assert_eq!(moved.water, totals.2);
+        shipped.push(mass(lots[arrivals[0]]));
+        prop_assert_eq!(CustodyMass::check_conservation(&source, &shipped).is_ok(), lots[arrivals[0]] == (0, 0, 0));
     }
 
     /// (6) Random partial sequences summing to <= the reservation satisfy
@@ -317,6 +320,74 @@ proptest! {
         }
         for w in intents.windows(2) {
             prop_assert_eq!(&w[0], &w[1]);
+        }
+    }
+
+    /// (9) `INV-TALLY-3`: two biases are told apart only by two rows that are not proportional. Months that all lie on
+    /// one line `(a, b)` are refused, however many there are; one check row off that line is enough.
+    #[test]
+    fn prop_two_biases_need_two_independent_rows(
+        (a, b) in (-1_000i128..=1_000, -1_000i128..=1_000),
+        months in prop::collection::vec(-12i128..=12, 1..=12),
+        (along, off) in (-12i128..=12, -1i128..=1),
+    ) {
+        let mut rows: Vec<(i128, i128)> = months.iter().map(|m| (m * a, m * b)).collect();
+        let any = rows.iter().any(|row| *row != (0, 0));
+        let on_one_line = jacobian_rank_2col_by_minors(&rows);
+        prop_assert_eq!(on_one_line.rank, usize::from(any));
+        let refusal = on_one_line.refusal.unwrap();
+        prop_assert_eq!((refusal.code.as_str(), refusal.exit_code), (FQUARRY_REF_851, FQUARRY_REF_851_EXIT));
+
+        let (c, d) = (along * a + off, along * b);
+        rows.push((c, d));
+        let with_check_row = jacobian_rank_2col_by_minors(&rows);
+        let independent = any && a * d != b * c;
+        prop_assert_eq!(with_check_row.rank == 2, independent);
+        prop_assert_eq!(with_check_row.refusal.is_none(), independent);
+    }
+
+    /// (10) `INV-TALLY-5`: buried stock is supply only after the stock above it has been moved, at the loader's rate,
+    /// and never more than there is. Nothing is lost. A stale hold or another destination makes it no supply.
+    #[test]
+    fn prop_buried_stock_waits_for_the_stock_above_it(
+        (above, buried) in (0u64..=500, 1u64..=500),
+        (water_above, water_buried) in (0u64..=50, 0u64..=50),
+        (rate, hours) in (1u64..=200, 0u64..=12),
+    ) {
+        let stock = |dry: u64, water: u64| {
+            CustodyMass::single_dry("milli_st", "q", u128::from(dry) * 1_000, u128::from(water) * 1_000)
+        };
+        let view = ReclaimableInventoryView {
+            buried_parcel_id: "pcl:buried".into(),
+            buried_mass: stock(buried, water_buried),
+            view_hold_epoch: 1,
+            current_hold_epoch: 1,
+            expected_destination: "node:pad".into(),
+            rehandle: RehandleWitness {
+                blocking_parcel_id: "pcl:above".into(),
+                destination: Some("node:pad".into()),
+                loader_rate_dry_st_per_h: rate,
+                blocking_mass: stock(above, water_above),
+            },
+            segregation: SegregationAssumption::Segregated,
+            quantum_scale_per_st: 1_000,
+        };
+        let plan = evaluate_reclaim_schedule(&view, hours).unwrap();
+        prop_assert_eq!(plan.cleared_dry_st, (rate * hours).min(above));
+        prop_assert_eq!(plan.reclaimed_buried_dry_st, (rate * hours).saturating_sub(above).min(buried));
+        prop_assert_eq!(plan.total_conserved_dry_st, above + buried);
+        prop_assert_eq!(plan.total_conserved_water_st, water_above + water_buried);
+        if plan.reclaimed_buried_dry_st == buried {
+            prop_assert_eq!(plan.reclaimed_buried_water_st, water_buried);
+        }
+
+        let mut stale = view.clone();
+        stale.current_hold_epoch = 2;
+        let mut elsewhere = view;
+        elsewhere.rehandle.destination = Some("node:other".into());
+        for no_supply in [stale, elsewhere] {
+            let refusal = evaluate_reclaim_schedule(&no_supply, hours).unwrap_err();
+            prop_assert_eq!((refusal.code.as_str(), refusal.exit_code), (FQUARRY_REF_854, FQUARRY_REF_854_EXIT));
         }
     }
 }

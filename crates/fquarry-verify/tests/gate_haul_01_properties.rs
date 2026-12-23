@@ -73,25 +73,40 @@ proptest! {
         );
     }
 
-    /// Legality is monotone: if a load vector `w` is legal on a layout/route, every `w' <= w` is also legal.
+    /// Legality is monotone: if a load vector `w` is legal on a layout and route, every `w' <= w` is legal there too.
+    /// A gross of up to 100,000 lb is spread over 2 to 9 axles with an outer span of at most 120 ft.
     #[test]
     fn prop_legality_is_monotone_under_componentwise_load_reduction(
-        n in 2usize..=6usize,
-        spacings_raw in prop::collection::vec(4i128..=20i128, 5),
-        loads_raw in prop::collection::vec(0u64..=25_000u64, 6),
-        deltas_raw in prop::collection::vec(0u64..=25_000u64, 6),
+        n in 2usize..=9usize,
+        spacings_raw in prop::collection::vec(4i128..=15i128, 8),
+        gross in 0u64..=100_000u64,
+        shares in prop::collection::vec(1u64..=4u64, 9),
+        kept_pct in prop::collection::vec(0u64..=100u64, 9),
+        posted_lb in 20_000u64..=100_000u64,
     ) {
         let spacings: Vec<ExactRatio> = spacings_raw
             .into_iter()
             .take(n - 1)
             .map(ExactRatio::from_int)
             .collect();
-        let w: Vec<u64> = loads_raw.into_iter().take(n).collect();
-        let w_prime: Vec<u64> = w
-            .iter()
-            .zip(deltas_raw.into_iter().take(n))
-            .map(|(&load, d)| load.saturating_sub(d))
-            .collect();
+        let all_shares: u64 = shares[..n].iter().sum();
+        let w: Vec<u64> = shares[..n].iter().map(|share| gross * share / all_shares).collect();
+        let w_prime: Vec<u64> = w.iter().zip(&kept_pct).map(|(load, kept)| load * kept / 100).collect();
+        let route = [RouteSegment {
+            segment_id: "SEG-PROP".to_string(),
+            direction_allowed: true,
+            weight_rule_known: true,
+            posting: Some(SeasonalWeightOverride {
+                max_gross_lb: posted_lb,
+                effective_start: "2026-01-01".to_string(),
+                effective_end: "2026-12-31".to_string(),
+            }),
+            turn_gate_ok: true,
+        }];
+        let on_route =
+            |loads: &[u64]| evaluate_route_segments(&route, loads.iter().sum(), "2026-06-15", false).is_ok();
+        prop_assert_eq!(on_route(&w), w.iter().sum::<u64>() <= posted_lb);
+        prop_assert!(!on_route(&w) || on_route(&w_prime));
 
         let truck = TruckConfig {
             vehicle_id: "PROP-VEH".to_string(),

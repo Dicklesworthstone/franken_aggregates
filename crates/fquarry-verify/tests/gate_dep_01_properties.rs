@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Property tests for all 5 `GATE-DEP-01` M0 invariants (`BD-021.03` / `fq-bm6`):
+//! Property tests of `GATE-DEP-01` at M0 (`BD-021.03` / `fq-bm6`):
 //!   (a) Multiplicative bridge permutation invariance (1..=8 fractions in [0, 1), den <= 10^4).
 //!   (b) Additive bridge equals opening * (1 - sum fractions) when disjoint and refuses when sum > 1
 //!       or when a mask is reused.
@@ -7,14 +7,18 @@
 //!       sequences (bank 0..=10^6 dry st, yields 0..=100% in 1/100 steps).
 //!   (d) Exact unit rescaling (`st <-> Mst`) leaves every answer unchanged.
 //!   (e) Bank debits and custody credits sum to the exact same quanta.
+//!   (f) Every permit, depth, setback and lease limit is a hard mask.
+//!   (g) Layers 5-7 need the common joint schedule.
 
 use fquarry_verify::known_answers::dep::{
     BigRat, BridgeFormula, BridgeMask, ClaimId, DepRatio, FQUARRY_REF_110, FQUARRY_REF_110_EXIT,
-    LayerProjectionRequest, ParcelRightId, ReserveLayer, ReserveLayerEntry, ReserveMassBasis,
-    ReserveRevisionCause, RoyaltyBearingFlowBasis, RoyaltyDenominatorKind, RoyaltyTermsRef,
-    ScenarioBridgeRequest, TimeWindow, UnitScale, close_bank_and_custody,
-    evaluate_deepening_burden, evaluate_layer_projection, evaluate_royalty_basis,
-    evaluate_scenario_bridge,
+    FQUARRY_REF_801, FQUARRY_REF_801_EXIT, FQUARRY_REF_803, FQUARRY_REF_803_EXIT,
+    FeasibleScheduleRef, JointReserveProjection, LayerProjectionRequest, ParcelRightId,
+    ReserveLayer, ReserveLayerEntry, ReserveMassBasis, ReserveRevisionCause, RightsPermitMask,
+    RoyaltyBearingFlowBasis, RoyaltyDenominatorKind, RoyaltyTermsRef, ScenarioBridgeRequest,
+    TimeWindow, UnitScale, close_bank_and_custody, evaluate_deepening_burden,
+    evaluate_layer_projection, evaluate_royalty_basis, evaluate_scenario_bridge,
+    validate_joint_schedule, validate_rights_permit_mask,
 };
 use proptest::prelude::*;
 
@@ -327,5 +331,47 @@ proptest! {
             closure.total_mass_dry_st,
             DepRatio::new(expected_sum_lb, 2_000).unwrap()
         );
+    }
+
+    /// (f) `INV-DEP-3`: an advance passes iff it stays inside the permit, no deeper than allowed, no closer than the
+    /// setback and no later than the lease. One broken limit is enough, whatever the others say.
+    #[test]
+    fn prop_every_permit_limit_is_a_hard_mask(
+        inside in any::<bool>(),
+        (depth, setback, lease) in (2u64..2_000, 2u64..2_000, 20_260_103u32..20_991_229),
+        (deeper, closer, later) in (0u64..=4, 0u64..=4, 0u32..=4),
+    ) {
+        let answer = validate_rights_permit_mask(&RightsPermitMask {
+            permit_envelope_ok: inside,
+            planned_depth_ft: depth + deeper - 2,
+            max_permitted_depth_ft: depth,
+            setback_distance_ft: setback + 2 - closer,
+            min_statutory_setback_ft: setback,
+            advance_date_yyyymmdd: lease + later - 2,
+            lease_expiry_yyyymmdd: lease,
+        });
+        if inside && deeper <= 2 && closer <= 2 && later <= 2 {
+            prop_assert!(answer.is_ok(), "{answer:?}");
+        } else {
+            let refusal = answer.unwrap_err();
+            prop_assert_eq!((refusal.code.as_str(), refusal.exit_code), (FQUARRY_REF_801, FQUARRY_REF_801_EXIT));
+        }
+    }
+
+    /// (g) `INV-DEP-4`: layers 5-7 project only the schedule that §26 names for the horizon.
+    #[test]
+    fn prop_layers_5_to_7_need_the_common_schedule(named in prop::option::of(0u8..3), common in 0u8..3) {
+        let schedule = |number: u8| FeasibleScheduleRef(format!("sched:s26:{number}"));
+        let answer = validate_joint_schedule(&JointReserveProjection {
+            horizon_id: "horizon-2026-q1".to_string(),
+            schedule: named.map(schedule),
+            expected_s26_schedule: schedule(common),
+        });
+        if named == Some(common) {
+            prop_assert!(answer.is_ok(), "{answer:?}");
+        } else {
+            let refusal = answer.unwrap_err();
+            prop_assert_eq!((refusal.code.as_str(), refusal.exit_code), (FQUARRY_REF_803, FQUARRY_REF_803_EXIT));
+        }
     }
 }
