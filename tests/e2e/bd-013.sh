@@ -14,10 +14,15 @@
 #   on the trust-root path, so it cannot replace or relink the trust root.
 # - A provisioning failure exits 5 (foundation I/O) or 7 (custody/authorization) with a
 #   `BD-013 PROVISIONING FAILED` message, never 1.
+# - Run the script as `$FQUARRY_PRODUCER_USER`: that user builds the bundles.
 # - On a single-OS-user workstation, this script uses distinct Ed25519 producer, witness,
 #   and verifier principals, runs locally, and honestly records `custody_mode` as
 #   `single_os_user_local_pass_self_verified` (AC 9 remains pending a two-user runner;
 #   single-user runs never claim cross-UID custody).
+#
+# The last step needs Linux with `bwrap` and `strace`: it reruns the gate with no network and nothing
+# writable. `$BD013_OUT_DIR` keeps the step log and what a second verifier run needs: the positive
+# bundle, the trust root and the first report.
 
 set -euo pipefail
 
@@ -88,6 +93,12 @@ WORKDIR="$(mktemp -d "${WORKDIR_BASE}/fquarry_bd_013_XXXXXX")" || {
 }
 VERIFIER_DIR=""
 TWO_USER_MODE="false"
+for tool in bwrap strace; do
+  command -v "$tool" >/dev/null || {
+    echo "BD-013 PROVISIONING FAILED (exit 5): the offline step needs ${tool} (Linux)" >&2
+    exit 5
+  }
+done
 
 # shellcheck disable=SC2329
 cleanup() {
@@ -117,6 +128,8 @@ CURRENT_USER="$(id -un)"
 PRODUCER_OS_USER="${FQUARRY_PRODUCER_USER:-$CURRENT_USER}"
 VERIFIER_OS_USER="${FQUARRY_VERIFIER_USER:-$CURRENT_USER}"
 CUSTODY_MODE="single_os_user_local_pass_self_verified"
+[[ "$PRODUCER_OS_USER" == "$CURRENT_USER" ]] ||
+  provision_fail 7 "run this script as ${PRODUCER_OS_USER}; ${CURRENT_USER} would build the bundles"
 if [[ "$PRODUCER_OS_USER" != "$VERIFIER_OS_USER" ]]; then
   if sudo -n -u "$VERIFIER_OS_USER" true 2>/dev/null; then
     TWO_USER_MODE="true"
@@ -692,6 +705,14 @@ b["steps"][2]["seq"] = "3"
 write_bundle("steplog_gap", b)
 
 b = base_bundle()
+b["steps"][1]["seq"], b["steps"][2]["seq"] = "2", "1"
+write_bundle("steplog_reorder", b)
+
+b = base_bundle()
+b["steps"][1]["seq"] = "0"
+write_bundle("steplog_duplicate", b)
+
+b = base_bundle()
 b["steps"][2]["prev"] = blake3_hex(b"broken-link")
 write_bundle("steplog_broken_hash", b)
 
@@ -716,6 +737,8 @@ as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root.json" "$TRUST_ROOT"
   provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${TRUST_ROOT}"
 as_verifier install -m 0600 "${STAGING_TRUST_DIR}/trust_root_same_principal.json" "$TRUST_ROOT_SAME" ||
   provision_fail 7 "verifier ${VERIFIER_OS_USER} could not install ${TRUST_ROOT_SAME}"
+install -m 0644 "${BUNDLES_DIR}/positive.json" "${STAGING_TRUST_DIR}/trust_root.json" "$OUT_ROOT" ||
+  provision_fail 5 "cannot keep the positive bundle and its trust root in ${OUT_ROOT}"
 if [[ "$TWO_USER_MODE" == "true" ]]; then
   rm -f "${STAGING_TRUST_DIR}/trust_root.json" "${STAGING_TRUST_DIR}/trust_root_same_principal.json"
 fi
@@ -729,21 +752,23 @@ record_step "build-toy-bundle" "generate Ed25519-signed positive, witness-signed
   "{\"os_user\":\"${PRODUCER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${POS_BUNDLE_ID}\",\"verdict\":\"built\",\"receipt_id\":\"none\"}" \
   "positive_bundle_id=${POS_BUNDLE_ID}"
 
+# With no network interface but loopback, with every file system read-only and with an empty environment.
+OFFLINE=(bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc env -i)
+OFFLINE_TRACE="${WORKDIR}/offline.trace"
+
 run_verifier() {
   local extra_env="$1"
   shift
+  if [[ "$extra_env" == "offline" ]]; then
+    as_verifier "${OFFLINE[@]}" strace -f -qq \
+      -e trace='%network,openat,?open,?openat2,?creat,truncate,ftruncate,/^(rename|link|unlink|symlink|mkdir|mknod)' \
+      "$VERIFY_BIN" "$@" 2>"$OFFLINE_TRACE"
+    return
+  fi
   if [[ "$TWO_USER_MODE" == "true" ]]; then
-    if [[ "$extra_env" == "clean" ]]; then
-      sudo -n -u "$VERIFIER_OS_USER" env -i "$VERIFY_BIN" "$@"
-    else
-      sudo -n -u "$VERIFIER_OS_USER" "$VERIFY_BIN" "$@"
-    fi
+    sudo -n -u "$VERIFIER_OS_USER" "$VERIFY_BIN" "$@"
   else
-    if [[ "$extra_env" == "clean" ]]; then
-      env -i "$VERIFY_BIN" "$@"
-    else
-      "$VERIFY_BIN" "$@"
-    fi
+    "$VERIFY_BIN" "$@"
   fi
 }
 
@@ -812,6 +837,7 @@ check_control() {
 
   local detail
   detail="{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${bid}\",\"verdict\":\"${vkind}:${inner}\",\"receipt_id\":\"${rcpt}\"}"
+  [[ "$step_name" != "verify-positive" ]] || install -m 0644 "$out_file" "$OUT_ROOT"
   record_step "$step_name" "fquarry-verify $*" "$rc" "$ref" "$((t_end - t_start))" "$detail"
 }
 
@@ -883,7 +909,8 @@ record_step "verify-ineligible-controls" "fquarry-verify bundle (4 AC-12 Ineligi
 # Step 16: BD-017 step-log tamper controls (exact inner kinds + real mutated bundle IDs)
 t0="$(now_ms)"
 TAMPER_BIDS=()
-for item in "steplog_gap:sequence_gap" "steplog_broken_hash:broken_hash_link"; do
+for item in "steplog_gap:sequence_gap" "steplog_reorder:sequence_reorder" \
+  "steplog_duplicate:sequence_duplicate" "steplog_broken_hash:broken_hash_link"; do
   name="${item%%:*}"
   expected_inner="${item#*:}"
   set +e
@@ -902,10 +929,11 @@ for item in "steplog_gap:sequence_gap" "steplog_broken_hash:broken_hash_link"; d
   TAMPER_BIDS+=("$bid")
 done
 t1="$(now_ms)"
-record_step "verify-steplog-tamper" "fquarry-verify bundle (steplog sequence_gap + broken_hash_link)" 8 "FQUARRY-REF-233" "$((t1 - t0))" \
-  "{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${TAMPER_BIDS[0]}\",\"checked_bundle_ids\":[\"${TAMPER_BIDS[0]}\",\"${TAMPER_BIDS[1]}\"],\"verdict\":\"Fail:sequence_gap,broken_hash_link\",\"receipt_id\":\"none\"}"
+record_step "verify-steplog-tamper" "fquarry-verify bundle (steplog sequence_gap, sequence_reorder, sequence_duplicate, broken_hash_link)" 8 "FQUARRY-REF-233" "$((t1 - t0))" \
+  "{\"os_user\":\"${VERIFIER_OS_USER}\",\"custody_mode\":\"${CUSTODY_MODE}\",\"inputs_digest\":\"${INPUTS_DIGEST}\",\"bundle_id\":\"${TAMPER_BIDS[0]}\",\"checked_bundle_ids\":[\"${TAMPER_BIDS[0]}\",\"${TAMPER_BIDS[1]}\",\"${TAMPER_BIDS[2]}\",\"${TAMPER_BIDS[3]}\"],\"verdict\":\"Fail:4/4\",\"receipt_id\":\"none\"}"
 
-# Step 17: offline read-only execution with cleared environment (`env -i`).
+# Step 17: the same gate with no network, nothing writable and an empty environment. The trace shows that the
+# verifier opens no file for writing, so no ledger either, and asks for no network.
 # Read-only trust root in a verifier-owned 0500 directory; read-only bundle in a producer-owned 0555 directory.
 RO_TRUST_DIR="${VERIFIER_DIR}/readonly"
 RO_BUNDLE_DIR="${WORKDIR}/readonly"
@@ -920,9 +948,25 @@ install -m 0444 "${BUNDLES_DIR}/positive.json" "${RO_BUNDLE_DIR}/positive.json" 
   provision_fail 5 "cannot stage read-only bundle in ${RO_BUNDLE_DIR}"
 chmod 0555 "$RO_BUNDLE_DIR" || provision_fail 5 "cannot make ${RO_BUNDLE_DIR} read-only"
 if [[ "$TWO_USER_MODE" == "true" ]]; then
-  check_control "verify-offline-readonly" 0 "Pass" "pass" "clean" bundle --trust "${RO_TRUST_DIR}/trust_root.json" --authority-key "$AUTHORITY_PK_HEX" "${RO_BUNDLE_DIR}/positive.json"
+  check_control "verify-offline-readonly" 0 "Pass" "pass" "offline" bundle --trust "${RO_TRUST_DIR}/trust_root.json" --authority-key "$AUTHORITY_PK_HEX" "${RO_BUNDLE_DIR}/positive.json"
 else
-  check_control "verify-offline-readonly" 0 "Pass" "pass" "clean" bundle --trust "${RO_TRUST_DIR}/trust_root.json" "${RO_BUNDLE_DIR}/positive.json"
+  check_control "verify-offline-readonly" 0 "Pass" "pass" "offline" bundle --trust "${RO_TRUST_DIR}/trust_root.json" "${RO_BUNDLE_DIR}/positive.json"
+fi
+
+if grep -E '^(\[pid +[0-9]+\] )?([a-z]*(socket|connect|send|recv|bind|listen|accept|rename|link|mkdir|mknod|truncate|creat)[a-z0-9]*\(|open.*O_(WRONLY|RDWR|CREAT|TRUNC|APPEND))' \
+  "$OFFLINE_TRACE" >&2; then
+  echo "FAIL [verify-offline-readonly]: the verifier made the calls above" >&2
+  exit 8
+fi
+grep -qF "${RO_BUNDLE_DIR}/positive.json" "$OFFLINE_TRACE" || {
+  echo "FAIL [verify-offline-readonly]: the trace does not show the verifier reading its bundle" >&2
+  exit 8
+}
+# The sandbox must stop what the verifier never tried: a write to its own folder, and a connection.
+if as_verifier "${OFFLINE[@]}" touch "${VERIFIER_DIR}/probe" 2>/dev/null ||
+  as_verifier "${OFFLINE[@]}" bash -c 'exec 3<>/dev/udp/192.0.2.1/9' 2>/dev/null; then
+  echo "FAIL [verify-offline-readonly]: the sandbox let a write or a connection through" >&2
+  exit 8
 fi
 
 # Validate our own BD-017 step log with `xtask e2e-log check` (exit 0).
