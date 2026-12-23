@@ -759,7 +759,8 @@ fn a_committed_intake_gives_a_witness_that_no_changed_field_survives() {
         assert_eq!(witness.differences(graph), []);
 
         let other = Digest::of_bytes(b"another");
-        let edits: [(&str, &dyn Fn(&mut RuntimeWitness)); 11] = [
+        type Edit<'a> = &'a dyn Fn(&mut RuntimeWitness);
+        let edits: [(&str, Edit); 11] = [
             ("graph digest", &|w| w.graph = other),
             ("target", &|w| w.target.0.push('x')),
             ("lock digest", &|w| w.lock_digest = other),

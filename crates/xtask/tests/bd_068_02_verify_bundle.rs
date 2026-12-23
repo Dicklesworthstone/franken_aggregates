@@ -572,7 +572,8 @@ fn the_verifier_refuses_what_a_dishonest_producer_seals() {
     bench.trust_root("manifest.json", "root.json");
 
     // Each change is made after the witness signed, and sealed with the producer's real key.
-    let changes: [(&str, fn(&mut Value)); 4] = [
+    type Change = fn(&mut Value);
+    let changes: [(&str, Change); 4] = [
         ("steps", |draft| {
             draft["steps"][1]["duration_ms"] = json!("987654321")
         }),

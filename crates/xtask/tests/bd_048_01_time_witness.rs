@@ -522,7 +522,7 @@ fn real_time_stamps_admit_one_forecast_and_find_the_other_late() {
                 > 1
         );
         let mut broken = headers.clone();
-        broken[6] = broken[5].clone();
+        broken[6] = broken[5];
         let err = complete(&broken).unwrap_err();
         assert!(
             err.message.contains("does not name the header before it"),
