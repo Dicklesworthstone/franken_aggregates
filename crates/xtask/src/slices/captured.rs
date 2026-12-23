@@ -1,9 +1,10 @@
 //! INT-SLICE-001: a captured file, its licence, its accepted rows under a cut, a typed claim and a stored
 //! receipt (BD-054, BD-019.07).
 //!
-//! The file is MSHA's list of mines, as `fquarry-ingest adopt` took it over from the mirror. The slice runs
-//! on such a capture only. If it is not named, is missing or has changed, the slice refuses, and nothing
-//! stands in for it. The invented file below exists for the negative controls and is refused as well.
+//! The file is the USGS report on crushed stone in one quarter, as `fquarry-ingest adopt` took it over from the
+//! mirror. The slice runs on such a capture only. If it is not named, is missing or has changed, the slice
+//! refuses, and nothing stands in for it. The invented file below exists for the negative controls and is
+//! refused as well.
 
 use std::fs;
 use std::io;
@@ -14,9 +15,7 @@ use fquarry_core::data_contract::rights::{
     BanReason, DataContractError, LicenceSet, LicenceTier, SourceGrantRef,
 };
 use fquarry_core::data_contract::sources::decode_sources_registry_strict;
-use fquarry_core::data_contract::table_claim::{
-    EVERY_STATE, TableClaim, TableClaimRequest, table_claims,
-};
+use fquarry_core::data_contract::table_claim::{TableClaim, TableClaimRequest, table_claims};
 use fquarry_core::ids::{EvidenceCutId, IdError, PublicCutRef, SiteCalendarId, WorldRef};
 use fquarry_core::time::{AvailabilityBound, CutCompleteness, EvidenceCut, EvidenceCutFields};
 use fquarry_ledger::CasError;
@@ -24,6 +23,10 @@ use fquarry_ledger::adopted::{AdoptedError, AdoptedFile};
 use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::corpus::pdf_table::{
+    PdfColumn, PdfColumnCount, PdfContent, PdfExtractorIdentity, PdfMarginEvidence,
+    PdfMarginReport, PdfTableProvenance, PdfTableSelection,
+};
 use fquarry_wire::corpus::quarantine_worker::{
     QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRequest, QuarantineWorkerSummary,
 };
@@ -41,9 +44,12 @@ use serde_json::json;
 use super::{SliceError, SliceRefusal};
 use crate::canonical::to_canonical_json_bytes;
 
-const SOURCE: &str = "msha.mines";
-/// Mines at work in stone and in sand and gravel, over the whole country. MSHA's files give no tons.
-const CLAIM: &str = "msha.mines.stone_sand_gravel";
+const SOURCE: &str = "usgs.mis_conagg";
+/// Crushed stone that producers in Texas sold or used in one quarter. The USGS prints it in thousands of metric
+/// tons and calls it an estimate.
+const CLAIM: &str = "usgs.mis_conagg.crushed_stone.sold_or_used";
+const SUPPORT: &str = "TX";
+const PERIOD: &str = "2026-Q2";
 const SOURCES_TOML: &str = include_str!("../../../../registries/sources.toml");
 const DAY_NANOS: i128 = 86_400_000_000_000;
 
@@ -79,7 +85,7 @@ impl Progress {
     }
 
     fn refuse(&self, code: &str, exit_code: u8, why: impl Into<String>) -> SliceError {
-        SliceRefusal::new(code, exit_code, self.link, self.done.clone(), why, None)
+        SliceRefusal::new(code, exit_code, self.link, self.done.clone(), why)
     }
 
     fn store(&self, e: AdoptedError) -> SliceError {
@@ -188,8 +194,8 @@ fn slice_001(
     at.next("typed-claim");
     let request = TableClaimRequest {
         claim: CLAIM.to_owned(),
-        support: EVERY_STATE.to_owned(),
-        period: None,
+        support: SUPPORT.to_owned(),
+        period: Some(PERIOD.to_owned()),
     };
     let claim = table_claims(&source, record, rows, &[request])
         .map_err(|e| at.refuse(e.code(), e.exit_code(), e.to_string()))?
@@ -242,39 +248,97 @@ fn slice_001(
     ))
 }
 
-/// An invented list of two mines, one of them abandoned. It is no MSHA record.
-const INVENTED: &str = "MINE_ID|CURRENT_MINE_STATUS|STATE|PRIMARY_CANVASS|PRIMARY_SIC_CD
-invented-1|Active|PA|Stone|142200
-invented-2|Abandoned|PA|Stone|142200
-";
+/// The bytes of an invented report and its table, in thousands of metric tons. No figure is from the USGS.
+const INVENTED: &str = "An invented report: Ohio 20, Texas 40.";
+const INVENTED_TONS: [(&str, i128); 2] = [("Ohio", 20), ("Texas", 40)];
+const INVENTED_UNIT: &str = "thousand_mt";
 
-/// Writes a store below `store` that holds the invented list, labelled as synthetic.
+/// Where the invented table would stand on its page, and what a reader of it would have reported.
+fn invented_page() -> (PdfTableSelection, PdfTableProvenance) {
+    let column = |left: u32, name: &str, content: PdfContent, unit: Option<&str>| PdfColumn {
+        left,
+        right: left + 1,
+        content,
+        output_header: Some(name.to_owned()),
+        unit: unit.map(str::to_owned),
+    };
+    let columns = vec![
+        column(0, "STATE", PdfContent::Label, None),
+        column(1, "QTY_2026_Q2", PdfContent::Integer, Some(INVENTED_UNIT)),
+    ];
+    let rows = INVENTED_TONS.len() as u64;
+    let invented = sha256_wire_digest(b"invented");
+    let report = PdfTableProvenance {
+        document_sha256: sha256_wire_digest(INVENTED.as_bytes()),
+        extractor: PdfExtractorIdentity {
+            version: "invented".to_owned(),
+            program_sha256: invented.clone(),
+            library_sha256: invented.clone(),
+        },
+        text_sha256: invented,
+        rows_per_page: vec![rows],
+        words_not_extracted: 0,
+        columns: ["STATE", "QTY_2026_Q2"]
+            .map(|name| PdfColumnCount {
+                column: name.to_owned(),
+                printed: rows,
+                withheld: 0,
+                no_figure: 0,
+            })
+            .into(),
+        margins: PdfMarginReport {
+            evidence: PdfMarginEvidence::NoMarginEvidence,
+            lines: Vec::new(),
+            suspect: None,
+        },
+    };
+    let selection = PdfTableSelection {
+        first_page: 1,
+        last_page: 1,
+        heading: "Crushed stone sold or used by producers".to_owned(),
+        first_number: None,
+        header_end: "STATE".to_owned(),
+        ends: Vec::new(),
+        columns,
+        row_column: "QTY_2026_Q2".to_owned(),
+        row_tolerance: 1,
+        no_figure: Vec::new(),
+        flag: None,
+        totals: None,
+    };
+    (selection, report)
+}
+
+/// Writes a store below `store` that holds the invented report, labelled as synthetic.
 pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
     let invalid = |e: fquarry_wire::WireError| io::Error::other(e.to_string());
-    let mut lines = INVENTED.lines().map(|line| line.split('|'));
-    let columns: Vec<_> = lines
-        .next()
-        .into_iter()
-        .flatten()
-        .map(|name| AcceptedColumn {
-            name: name.to_owned(),
-            unit_native: None,
+    let (page, page_report) = invented_page();
+    let columns = page
+        .columns
+        .iter()
+        .map(|column| AcceptedColumn {
+            name: column.output_header.clone().unwrap_or_default(),
+            unit_native: column.unit.clone(),
         })
         .collect();
     let rows: Vec<_> = (1..)
-        .zip(lines)
-        .map(|(row_number, cells)| AcceptedRow {
+        .zip(INVENTED_TONS)
+        .map(|(row_number, (state, value))| AcceptedRow {
             row_number,
             is_duplicate_candidate: false,
-            cells: cells
-                .map(|text| CellValue::Text {
-                    value: Untrusted::new(text.to_owned()),
-                })
-                .collect(),
+            cells: vec![
+                CellValue::Text {
+                    value: Untrusted::new(state.to_owned()),
+                },
+                CellValue::Integer {
+                    value,
+                    unit_native: INVENTED_UNIT.to_owned(),
+                },
+            ],
         })
         .collect();
     let count = rows.len() as u64;
-    let dialect_id = "msha_pipe_zip_v1";
+    let dialect_id = "usgs_mis_pdf_v1";
     let mut report = QuarantineReportWire {
         source_id: SOURCE.to_owned(),
         dialect_id: dialect_id.to_owned(),
@@ -311,7 +375,7 @@ pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
     let record = AdoptionRecord {
         schema: ADOPTION_SCHEMA.to_owned(),
         receipt_sha256: receipt.clone(),
-        retrieved_url: "http://127.0.0.1/invented/Mines.zip".to_owned(),
+        retrieved_url: "http://127.0.0.1/invented/report.pdf".to_owned(),
         // 2026-11-30T00:00:00Z.
         retrieved_at: PosixNanos(1_795_996_800_000_000_000),
         endpoint_status: "Live".to_owned(),
@@ -328,7 +392,7 @@ pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
             check_pii: true,
             workbook: None,
             json_table: None,
-            pdf_table: None,
+            pdf_table: Some(page),
         },
         summary: QuarantineWorkerSummary {
             report,
@@ -339,7 +403,7 @@ pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
             workbook: None,
             biff8_workbook: None,
             json_table: None,
-            pdf_table: None,
+            pdf_table: Some(page_report),
             unescaped_quoting: None,
         },
     };
@@ -350,7 +414,7 @@ pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
         ("terms", record.terms_sha256.as_str(), terms),
         ("rows", record.rows_sha256.as_str(), rows.as_slice()),
         (
-            "adoptions/msha.mines",
+            "adoptions/usgs.mis_conagg",
             adoption.as_str(),
             encoded.as_slice(),
         ),
@@ -369,14 +433,7 @@ pub fn write_invented_record(store: &Path) -> io::Result<CapturedRecord> {
 pub(super) fn negative_control(name: &str) -> Result<(), SliceError> {
     let failed = |e: io::Error| {
         let why = format!("the invented record could not be written: {e}");
-        SliceRefusal::new(
-            "FQUARRY-REF-235",
-            5,
-            "negative-dispatch",
-            Vec::new(),
-            why,
-            None,
-        )
+        SliceRefusal::new("FQUARRY-REF-235", 5, "negative-dispatch", Vec::new(), why)
     };
     let folder = tempfile::tempdir().map_err(failed)?;
     let record = write_invented_record(folder.path()).map_err(failed)?;

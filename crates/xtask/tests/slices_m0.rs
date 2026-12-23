@@ -7,6 +7,7 @@ use std::process::Command;
 
 use ed25519_dalek::SigningKey;
 use fquarry_core::contract::{DecisionCardError, EvidenceValueCriterion};
+use fquarry_core::data_contract::rights::UnitBasisSpec;
 use fquarry_core::money::{ExactRatio, Money};
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_wire::corpus::sha256_wire_digest;
@@ -15,11 +16,11 @@ use proptest::prelude::*;
 use tempfile::tempdir;
 use xtask::canonical::{Digest, canonical_json_digest};
 use xtask::slices::{
-    CapturedRecord, M0_SLICE_IDS, SliceRosterSpec, TicketRevisionEntry, compute_real_build_digest,
-    conserve_parcel_mass, m0_slice_roster, price_quantity_on_basis, reconcile_ticket_population,
-    run_all_m0_slices, run_int_slice_001, run_int_slice_002, run_int_slice_003, run_int_slice_004,
-    run_int_slice_005, run_slice_negative_control, validate_slice_link_order, verify_paired_arms,
-    write_invented_record,
+    CapturedRecord, M0_SLICE_IDS, SliceRosterSpec, TicketRevisionEntry, bound_ticket_population,
+    compute_real_build_digest, conserve_parcel_mass, m0_slice_roster, price_quantity_on_basis,
+    reconcile_ticket_population, run_all_m0_slices, run_int_slice_001, run_int_slice_002,
+    run_int_slice_003, run_int_slice_004, run_int_slice_005, run_slice_negative_control,
+    validate_slice_link_order, verify_paired_arms, write_invented_record,
 };
 
 fn repo_root() -> PathBuf {
@@ -33,7 +34,7 @@ fn repo_root() -> PathBuf {
 
 fn adoption_path(record: &CapturedRecord) -> PathBuf {
     let name = format!("{}.json", record.receipt.as_str());
-    record.store.join("adoptions/msha.mines").join(name)
+    record.store.join("adoptions/usgs.mis_conagg").join(name)
 }
 
 fn edit_adoption(record: &CapturedRecord, from: &str, to: &str) {
@@ -44,7 +45,7 @@ fn edit_adoption(record: &CapturedRecord, from: &str, to: &str) {
 }
 
 /// The invented record with the label of a capture, in a test's own folder. It shows that the links
-/// work. Only the end-to-end script runs the slice on a file from MSHA.
+/// work. Only the end-to-end script runs the slice on a report from the USGS.
 fn relabelled_record(store: &Path) -> CapturedRecord {
     let record = write_invented_record(store).unwrap();
     edit_adoption(&record, "\"SyntheticFixture\"", "\"RealPublicCapture\"");
@@ -131,11 +132,13 @@ fn slices_command_takes_a_store_and_a_receipt_together() {
 
 #[test]
 fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
-    // INT-SLICE-001: of the two invented mines one is at work, and the other is counted as left out.
+    // INT-SLICE-001: the invented report prints 40 thousand metric tons for Texas and 20 for Ohio.
     let folder = tempdir().unwrap();
     let record = relabelled_record(folder.path());
     let (s1, s1_links) = run_int_slice_001(Some(&record)).expect("slice 001");
-    assert_eq!(s1.claim.value, ExactI128(1));
+    assert_eq!(s1.claim.value, ExactI128(40_000));
+    assert_eq!(s1.claim.unit, UnitBasisSpec::Mt);
+    assert_eq!(s1.claim.method.printed_in.as_deref(), Some("thousand_mt"));
     assert_eq!(s1.claim.method.rows_total, 2);
     assert_eq!(s1.claim.method.rows_excluded, 1);
     assert_eq!(s1.claim.source.receipt_sha256, record.receipt);
@@ -179,7 +182,11 @@ fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
     );
     assert!(s3.double_count_refused_ref_101);
     assert!(s3.partial_cycle_refused_ref_101);
-    assert!(s3.unresolved_alias_degraded_exit_4);
+    // One load of 25.00 st if the two names are one, 50.00 st if they are two.
+    assert_eq!(s3.aliased_tickets.lower_centi_st, 2_500);
+    assert_eq!(s3.aliased_tickets.upper_centi_st, 5_000);
+    assert_eq!(s3.aliased_tickets.exit_code, 4);
+    assert_eq!(s3.aliased_tickets.reasons.len(), 1);
     assert_eq!(
         s3_links,
         m0_slice_roster("INT-SLICE-003").unwrap().expected_links
@@ -300,14 +307,12 @@ fn planted_negatives_for_bd054_defects_1_through_6_and_bd006_defect_11() {
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:unique:2".into(),
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
     ];
     assert_eq!(
@@ -329,21 +334,18 @@ fn planted_negatives_for_bd054_defects_1_through_6_and_bd006_defect_11() {
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:fork".into(),
             revision_id: "rev:2".into(),
             supersedes: Some("rev:1".into()),
             wet_centi_st: 2_300,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:fork".into(),
             revision_id: "rev:3".into(),
             supersedes: Some("rev:1".into()),
             wet_centi_st: 2_200,
-            unresolved_alias: false,
         },
     ];
     assert!(matches!(
@@ -432,13 +434,15 @@ proptest! {
     }
 
     /// Property (b): counted population equals the sum of the latest revision of each distinct
-    /// ticket and never double counts (1–20 tickets with optional linked revisions).
+    /// ticket and never double counts (1–20 tickets with random linked revisions). While two of the
+    /// tickets may be one load, that sum is the upper bound, and the lower one lacks the heavier.
     #[test]
     fn prop_counted_population_equals_latest_revisions_never_double_counts(
-        tickets in prop::collection::vec((100u64..=6_000u64, prop::option::of(100u64..=6_000u64)), 1..=20)
+        tickets in prop::collection::vec((100u64..=6_000u64, prop::option::of(100u64..=6_000u64)), 1..=20),
+        alias in prop::option::of(any::<(prop::sample::Index, prop::sample::Index)>()),
     ) {
         let mut entries = Vec::new();
-        let mut expected_sum: u64 = 0;
+        let mut latest = Vec::new();
         for (idx, (orig_mass, maybe_rev)) in tickets.iter().enumerate() {
             let act = format!("tkt:prop:{idx}");
             entries.push(TicketRevisionEntry {
@@ -446,7 +450,6 @@ proptest! {
                 revision_id: "rev:1".into(),
                 supersedes: None,
                 wet_centi_st: *orig_mass,
-                unresolved_alias: false,
             });
             if let Some(rev_mass) = maybe_rev {
                 entries.push(TicketRevisionEntry {
@@ -454,15 +457,23 @@ proptest! {
                     revision_id: "rev:2".into(),
                     supersedes: Some("rev:1".into()),
                     wet_centi_st: *rev_mass,
-                    unresolved_alias: false,
                 });
-                expected_sum += *rev_mass;
-            } else {
-                expected_sum += *orig_mass;
             }
+            latest.push(maybe_rev.unwrap_or(*orig_mass));
         }
+        let expected_sum: u64 = latest.iter().sum();
         let reconciled = reconcile_ticket_population(&entries, false).expect("reconcile");
         prop_assert_eq!(reconciled, expected_sum);
+
+        let pair = alias.map(|(a, b)| (a.index(latest.len()), b.index(latest.len())));
+        if let Some((a, b)) = pair.filter(|(a, b)| a != b) {
+            let names = [a, b].map(|idx| format!("tkt:prop:{idx}"));
+            let bounded = bound_ticket_population(&entries, &[[names[0].as_str(), names[1].as_str()]])
+                .expect("bounds");
+            prop_assert_eq!(bounded.lower_centi_st, expected_sum - latest[a].max(latest[b]));
+            prop_assert_eq!(bounded.upper_centi_st, expected_sum);
+            prop_assert_eq!(bounded.exit_code, 4);
+        }
     }
 
     /// Property (c): invoice cents equal BD-005 HalfEven rounding of exact quantity * rate
@@ -531,7 +542,6 @@ fn pass1_audit_regressions_honest_synthetic_flag_and_supersession_cycles_and_for
         revision_id: "rev:2".into(),
         supersedes: Some("rev:nonexistent".into()),
         wet_centi_st: 2_300,
-        unresolved_alias: false,
     }];
     assert!(matches!(
         reconcile_ticket_population(&dangling, false),
@@ -544,14 +554,12 @@ fn pass1_audit_regressions_honest_synthetic_flag_and_supersession_cycles_and_for
             revision_id: "rev:1".into(),
             supersedes: Some("rev:2".into()),
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:1".into(),
             revision_id: "rev:2".into(),
             supersedes: Some("rev:1".into()),
             wet_centi_st: 2_300,
-            unresolved_alias: false,
         },
     ];
     assert!(matches!(

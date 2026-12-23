@@ -11,13 +11,14 @@ use std::path::Path;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use fquarry_core::contract::{
-    ClaimScope, CompatibleWorldWitness, CountedActivityId, CountedMember, DECISION_CARD_SCHEMA_V1,
-    DecisionActionOption, DecisionActionSet, DecisionAuthorityGroup, DecisionCard,
-    DecisionCardError, DecisionEvaluationGroup, DecisionEvidenceCostGroup, DecisionEvidenceGroup,
-    DecisionIdentityAndScope, DecisionReversalsGroup, DerivationRecipeId, EvidenceClass,
-    EvidenceValueCriterion, MeasurandFamily, MeasurandId, ObservationOperatorId, PopulationGrain,
-    PopulationManifest, QuantityClaim, SourceEvidence, SourceRecordId, SumRecipe, ValueState,
-    aggregate_quantities,
+    ActivityAlias, ClaimError, ClaimScope, CompatibleWorldWitness, CountedActivityId,
+    CountedMember, DECISION_CARD_SCHEMA_V1, DecisionActionOption, DecisionActionSet,
+    DecisionAuthorityGroup, DecisionCard, DecisionCardError, DecisionEvaluationGroup,
+    DecisionEvidenceCostGroup, DecisionEvidenceGroup, DecisionIdentityAndScope,
+    DecisionReversalsGroup, DerivationRecipeId, EvidenceClass, EvidenceValueCriterion,
+    MeasurandFamily, MeasurandId, ObservationOperatorId, PopulationGrain, PopulationManifest,
+    QuantityClaim, SourceEvidence, SourceRecordId, SumRecipe, ValueState, aggregate_quantities,
+    aggregate_with_aliases,
 };
 use fquarry_core::ids::{
     CardId, ClaimId, CountedFlowId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId,
@@ -51,6 +52,7 @@ use fquarry_sealer::truth::{
     SealedCustodyFixture, SealerEngine,
 };
 use fquarry_wire::canonical::DecodeBudget;
+use fquarry_wire::envelope::DegradeReason;
 use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
 use fquarry_wire::fa_intent::{FA_INTENT_SCHEMA_V1, FaIntentEnvelope, PostSlotKey};
@@ -213,7 +215,6 @@ pub struct SliceRefusal {
     pub detail: String,
     pub failing_link: String,
     pub completed_links: Vec<String>,
-    pub degrade_reason: Option<String>,
 }
 
 /// Slice results carry the refusal boxed: `SliceRefusal` is larger than clippy's `result_large_err`
@@ -227,7 +228,6 @@ impl SliceRefusal {
         failing_link: &str,
         completed_links: Vec<String>,
         detail: impl Into<String>,
-        degrade_reason: Option<String>,
     ) -> SliceError {
         Box::new(Self {
             refusal_code: refusal_code.to_owned(),
@@ -235,7 +235,6 @@ impl SliceRefusal {
             detail: detail.into(),
             failing_link: failing_link.to_owned(),
             completed_links,
-            degrade_reason,
         })
     }
 }
@@ -473,7 +472,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "fixture-slate-mass",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let wet = pair.wet().quantity.amount();
@@ -490,7 +488,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "fixture-slate-mass",
             links,
             "mass conservation failed on 25 st @ 4% water",
-            None,
         ));
     }
     links.push("fixture-slate-mass".to_owned());
@@ -503,7 +500,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "custody-lot-cell",
             links.clone(),
             format!("tempdir failed: {e}"),
-            None,
         )
     })?;
     let config = build_slice_reservation_config(
@@ -525,7 +521,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "custody-lot-cell",
             links.clone(),
             format!("Cell::open failed: {e}"),
-            None,
         )
     })?;
     links.push("custody-lot-cell".to_owned());
@@ -548,7 +543,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links.clone(),
             format!("reserve commit failed: {e}"),
-            None,
         )
     })?;
     if res_commit.result.disposition != FrameDisposition::Committed {
@@ -558,7 +552,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links,
             "expected reserve to commit",
-            None,
         ));
     }
 
@@ -579,7 +572,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links.clone(),
             format!("fulfil commit failed: {e}"),
-            None,
         )
     })?;
 
@@ -593,7 +585,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
                 "reservation-and-ticket",
                 links.clone(),
                 e.to_string(),
-                None,
             )
         })?
         .commit(Some(&res_commit.tip), &fulfil_req, |_, _| {
@@ -606,7 +597,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
                 "reservation-and-ticket",
                 links.clone(),
                 format!("exact retry failed: {e}"),
-                None,
             )
         })?;
 
@@ -637,7 +627,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links.clone(),
             format!("Cell reopen failed: {e}"),
-            None,
         )
     })?;
     let verified_journal = reopened.read().map_err(|e| {
@@ -647,7 +636,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links.clone(),
             format!("Cell read failed: {e}"),
-            None,
         )
     })?;
     let replayed = replay_reservations(
@@ -663,7 +651,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links.clone(),
             format!("replay_reservations failed: {e}"),
-            None,
         )
     })?;
     let stock_bal = replayed.balance("wet_centi_st").expect("wet_centi_st");
@@ -684,7 +671,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "reservation-and-ticket",
             links,
             "ledger reservation idempotency or conflict check failed",
-            None,
         ));
     }
     links.push("reservation-and-ticket".to_owned());
@@ -698,7 +684,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "invoice-event",
             links,
             "dry-basis price on wet quantity unexpectedly succeeded",
-            None,
         ));
     }
     let wet_basis = pair.wet().quantity.basis();
@@ -709,7 +694,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "invoice-event",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     if invoice.minor_units() != 45_000 {
@@ -719,7 +703,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             "invoice-event",
             links,
             format!("expected 45000 minor units, got {}", invoice.minor_units()),
-            None,
         ));
     }
     links.push("invoice-event".to_owned());
@@ -727,14 +710,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
     // Link 5: fa-outbox-intent — compute every field dynamically from committed state & persist in CasStore!
     let effect_key = "eff:m0:slice-002:ticket-0001".to_owned();
     let gross_fold_bytes = to_canonical_json_bytes(&invoice).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "fa-outbox-intent",
-            links.clone(),
-            e,
-            None,
-        )
+        SliceRefusal::new("FQUARRY-REF-491", 8, "fa-outbox-intent", links.clone(), e)
     })?;
     let gross_fold = wire_digest_of(&gross_fold_bytes);
     let body_obj = serde_json::json!({
@@ -747,14 +723,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
         "synthetic": true,
     });
     let intent_body_bytes = to_canonical_json_bytes(&body_obj).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "fa-outbox-intent",
-            links.clone(),
-            e,
-            None,
-        )
+        SliceRefusal::new("FQUARRY-REF-491", 8, "fa-outbox-intent", links.clone(), e)
     })?;
     let intent_body = String::from_utf8(intent_body_bytes).expect("jcs utf8");
     let intent = FaIntentEnvelope {
@@ -785,7 +754,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
                 "fa-outbox-intent",
                 links.clone(),
                 e.to_string(),
-                None,
             )
         })?;
     let cut_id = EvidenceCutId::new("cut:m0:slice-002").expect("cut");
@@ -795,16 +763,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
         ExpectedParent::Head(journal_tip_digest.clone()),
         &intent,
     )
-    .map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "fa-outbox-intent",
-            links.clone(),
-            e,
-            None,
-        )
-    })?;
+    .map_err(|e| SliceRefusal::new("FQUARRY-REF-491", 8, "fa-outbox-intent", links.clone(), e))?;
     links.push("fa-outbox-intent".to_owned());
 
     Ok((
@@ -838,7 +797,17 @@ pub struct TicketRevisionEntry {
     pub revision_id: String,
     pub supersedes: Option<String>,
     pub wet_centi_st: u64,
-    pub unresolved_alias: bool,
+}
+
+/// What tickets weigh together while two of their names may be one load (§8.4). It is no total.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundedTickets {
+    pub lower_centi_st: u64,
+    pub upper_centi_st: u64,
+    /// 4 while such a pair is open.
+    pub exit_code: u8,
+    pub reasons: Vec<DegradeReason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -857,35 +826,22 @@ pub struct Slice003Result {
     pub adjustment_fa_intent: FaIntentEnvelope,
     pub double_count_refused_ref_101: bool,
     pub partial_cycle_refused_ref_101: bool,
-    pub unresolved_alias_degraded_exit_4: bool,
+    /// The two tickets again, as if a record had raised the question whether they are one load.
+    pub aliased_tickets: BoundedTickets,
 }
 
-/// Reconcile a set of ticket revisions to the exact counted population (sum of the unique active
-/// latest revision of every distinct `ticket_activity_id`, never double-counting superseded originals).
-///
-/// - Any `unresolved_alias == true` returns bounded degraded exit 4 (`FQUARRY-REF-201`).
-/// - When `include_superseded_raw == true` (negative control), passes all revisions directly into
-///   `PopulationManifest::digest()`. If `PopulationManifest::digest()` unexpectedly succeeds,
-///   returns `Ok(u64::MAX)` (NEVER fabricates `Err(FQUARRY-REF-101)`) so a regression genuinely
-///   fails the negative control!
-/// - Enforces per-activity supersession graph integrity: EVERY distinct `ticket_activity_id`
-///   must have **exactly one** active (non-superseded) revision (catching partial cycles alongside
-///   healthy tickets AND forks!).
-pub fn reconcile_ticket_population(
-    revisions: &[TicketRevisionEntry],
-    include_superseded_raw: bool,
-) -> Result<u64, SliceError> {
-    if revisions.iter().any(|r| r.unresolved_alias) {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-201",
-            4,
-            "population-reconciliation",
-            Vec::new(),
-            "unresolved ticket alias yields bounded degraded result (cannot invent activity ID)",
-            Some("UnresolvedTicketAlias".into()),
-        ));
-    }
+fn population_refusal(e: ClaimError) -> SliceError {
+    SliceRefusal::new(
+        e.code(),
+        e.exit_code(),
+        "population-reconciliation",
+        Vec::new(),
+        e.to_string(),
+    )
+}
 
+/// The scope and the cut of every ticket of this slice.
+fn ticket_scope() -> (ClaimScope, EvidenceCut) {
     let basis = QtyBasis {
         unit: TonUnit::Short,
         state: MassState::AsWeighedWet,
@@ -922,7 +878,19 @@ pub fn reconcile_ticket_population(
         counted_flow: CountedFlowId::new("flow:gate-01:shipments").expect("cf"),
         basis,
     };
+    (scope, evidence_cut)
+}
 
+/// The sum of the latest revision of every ticket. A superseded original is never counted beside it.
+///
+/// `include_superseded_raw` is the negative control: it hands every revision to
+/// `PopulationManifest::digest()`, which has to refuse. If it does not, the raw sum comes back, so the control
+/// fails and nothing here makes up the refusal.
+pub fn reconcile_ticket_population(
+    revisions: &[TicketRevisionEntry],
+    include_superseded_raw: bool,
+) -> Result<u64, SliceError> {
+    let (scope, evidence_cut) = ticket_scope();
     if include_superseded_raw {
         // Real negative control: pack raw revisions into PopulationManifest; ONLY refuse if
         // `PopulationManifest::digest()` genuinely refuses — never fabricate REF-101 on `Ok(_)`!
@@ -949,7 +917,6 @@ pub fn reconcile_ticket_population(
                 "population-reconciliation",
                 Vec::new(),
                 format!("double-counted ticket activity refused by PopulationManifest: {err:?}"),
-                None,
             )),
             Ok(_) => {
                 // Honest failure path for the negative control: compute raw double-counted sum
@@ -966,7 +933,52 @@ pub fn reconcile_ticket_population(
     if revisions.is_empty() {
         return Ok(0);
     }
+    let claims = ticket_claims(revisions, &scope)?;
+    let total = aggregate_quantities(&ticket_sum(&scope), &claims.iter().collect::<Vec<_>>())
+        .map_err(population_refusal)?
+        .project_at_cut(&scope, &evidence_cut, &BTreeSet::new())
+        .map_err(population_refusal)?;
+    centi_st(total.value)
+}
 
+/// The same sum while each pair in `aliases` may be one load under two names: at least the lighter ticket of
+/// the pair, at most both.
+pub fn bound_ticket_population(
+    revisions: &[TicketRevisionEntry],
+    aliases: &[[&str; 2]],
+) -> Result<BoundedTickets, SliceError> {
+    let (scope, evidence_cut) = ticket_scope();
+    let claims = ticket_claims(revisions, &scope)?;
+    let aliases = aliases
+        .iter()
+        .map(|[a, b]| {
+            ActivityAlias::new(
+                CountedActivityId::new(a).expect("act"),
+                CountedActivityId::new(b).expect("act"),
+                SourceRecordId::new("src:gate-01:alias-review").expect("src"),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(population_refusal)?;
+    let refs: Vec<_> = claims.iter().collect();
+    let total = aggregate_with_aliases(&ticket_sum(&scope), &refs, &aliases)
+        .map_err(population_refusal)?
+        .project_at_cut(&scope, &evidence_cut, &BTreeSet::new())
+        .map_err(population_refusal)?;
+    Ok(BoundedTickets {
+        lower_centi_st: centi_st(total.lower.or(total.value))?,
+        upper_centi_st: centi_st(total.upper.or(total.value))?,
+        exit_code: total.exit_code(),
+        reasons: total.reasons,
+    })
+}
+
+/// The latest revision of each ticket, as a claim of its own. A ticket whose revisions leave no latest one, or
+/// more than one, refuses.
+fn ticket_claims(
+    revisions: &[TicketRevisionEntry],
+    scope: &ClaimScope,
+) -> Result<Vec<QuantityClaim>, SliceError> {
     // Validate per-activity supersession graph integrity:
     // 1. No duplicate (activity, revision) pair.
     // 2. Every `supersedes` target exists for the same activity and is not self-referential.
@@ -985,7 +997,6 @@ pub fn reconcile_ticket_population(
                     "duplicate revision `({}/{})` in ticket population",
                     r.ticket_activity_id, r.revision_id
                 ),
-                None,
             ));
         }
     }
@@ -1002,7 +1013,6 @@ pub fn reconcile_ticket_population(
                         "self-superseding revision `({}/{})`",
                         r.ticket_activity_id, r.revision_id
                     ),
-                    None,
                 ));
             }
             if !existing_pairs.contains(&(r.ticket_activity_id.as_str(), prev.as_str())) {
@@ -1015,7 +1025,6 @@ pub fn reconcile_ticket_population(
                         "dangling supersedes target `{prev}` for activity `{}`",
                         r.ticket_activity_id
                     ),
-                    None,
                 ));
             }
             superseded_revs.insert((r.ticket_activity_id.as_str(), prev.as_str()));
@@ -1045,7 +1054,6 @@ pub fn reconcile_ticket_population(
                         "supersession fork on activity `{act}` left {} active revisions",
                         multiple.len()
                     ),
-                    None,
                 ));
             }
             None => {
@@ -1055,7 +1063,6 @@ pub fn reconcile_ticket_population(
                     "population-reconciliation",
                     Vec::new(),
                     format!("supersession cycle on activity `{act}` left zero active revisions"),
-                    None,
                 ));
             }
         }
@@ -1076,20 +1083,11 @@ pub fn reconcile_ticket_population(
                     .map(|s| RevisionId::new(s).expect("sup")),
             }],
         };
-        let d = pm.digest().map_err(|e| {
-            SliceRefusal::new(
-                e.code(),
-                e.exit_code(),
-                "population-reconciliation",
-                Vec::new(),
-                e.to_string(),
-                None,
-            )
-        })?;
+        let d = pm.digest().map_err(population_refusal)?;
         let pop = pm.resolve(&d).expect("resolve");
         let q = Qty::with_basis(
             ExactRatio::new(entry.wet_centi_st as i128, 100).expect("ratio"),
-            basis,
+            scope.basis,
         );
         let claim = QuantityClaim::numeric(
             scope.clone(),
@@ -1103,94 +1101,40 @@ pub fn reconcile_ticket_population(
             },
             ValueState::Known,
         )
-        .map_err(|e| {
-            SliceRefusal::new(
-                e.code(),
-                e.exit_code(),
-                "population-reconciliation",
-                Vec::new(),
-                e.to_string(),
-                None,
-            )
-        })?;
+        .map_err(population_refusal)?;
         claims.push(claim);
     }
+    Ok(claims)
+}
 
-    let recipe = SumRecipe {
+fn ticket_sum(scope: &ClaimScope) -> SumRecipe {
+    SumRecipe {
         id: DerivationRecipeId::new("recipe:gate-01:sum-distinct-tickets").expect("rec"),
         scope: scope.clone(),
         evidence_ceiling: EvidenceClass::Derived,
-    };
-    let refs: Vec<&QuantityClaim> = claims.iter().collect();
-    let agg = aggregate_quantities(&recipe, &refs).map_err(|e| {
-        SliceRefusal::new(
-            e.code(),
-            e.exit_code(),
-            "population-reconciliation",
-            Vec::new(),
-            e.to_string(),
-            None,
-        )
-    })?;
-    let projection = agg
-        .project_at_cut(&scope, &evidence_cut, &BTreeSet::new())
-        .map_err(|e| {
-            SliceRefusal::new(
-                e.code(),
-                e.exit_code(),
-                "population-reconciliation",
-                Vec::new(),
-                e.to_string(),
-                None,
-            )
-        })?;
-    let agg_qty = projection.value.ok_or_else(|| {
-        SliceRefusal::new(
-            "FQUARRY-REF-101",
-            3,
-            "population-reconciliation",
-            Vec::new(),
-            "aggregated ticket claim projected no numeric quantity",
-            None,
-        )
-    })?;
-    let centi_ratio = agg_qty
-        .amount()
-        .checked_mul(ExactRatio::from_integer(100))
-        .map_err(|_| {
+    }
+}
+
+/// A weight of the tickets in hundredths of a short ton.
+fn centi_st(weight: Option<Qty>) -> Result<u64, SliceError> {
+    weight
+        .and_then(|weight| {
+            weight
+                .amount()
+                .checked_mul(ExactRatio::from_integer(100))
+                .ok()
+        })
+        .filter(|hundredths| hundredths.den() == 1)
+        .and_then(|hundredths| u64::try_from(hundredths.num()).ok())
+        .ok_or_else(|| {
             SliceRefusal::new(
                 "FQUARRY-REF-101",
                 3,
                 "population-reconciliation",
                 Vec::new(),
-                "aggregated centi-ton conversion overflowed",
-                None,
+                "the tickets have no weight in whole hundredths of a short ton",
             )
-        })?;
-    if centi_ratio.den() != 1 || centi_ratio.num() < 0 {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-101",
-            3,
-            "population-reconciliation",
-            Vec::new(),
-            format!(
-                "non-integer or negative centi-ton total {}/{}",
-                centi_ratio.num(),
-                centi_ratio.den()
-            ),
-            None,
-        ));
-    }
-    u64::try_from(centi_ratio.num()).map_err(|_| {
-        SliceRefusal::new(
-            "FQUARRY-REF-101",
-            3,
-            "population-reconciliation",
-            Vec::new(),
-            "aggregated centi-ton total exceeded u64",
-            None,
-        )
-    })
+        })
 }
 
 /// Run `INT-SLICE-003` through real `fquarry-ledger::cell::Cell` (`Reserve` -> `Fulfil` x2 ->
@@ -1208,7 +1152,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "ticket-correction-cell",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let config = build_slice_reservation_config(
@@ -1230,7 +1173,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "ticket-correction-cell",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
 
@@ -1282,7 +1224,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
                 "ticket-correction-cell",
                 links.clone(),
                 format!("commit {tr} failed: {e}"),
-                None,
             )
         })?;
         if committed.result.disposition != expected_disp {
@@ -1292,7 +1233,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
                 "ticket-correction-cell",
                 links,
                 format!("unexpected disposition for {tr}"),
-                None,
             ));
         }
     }
@@ -1309,7 +1249,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "ticket-correction-cell",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let verified_journal = reopened.read().map_err(|e| {
@@ -1319,7 +1258,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "ticket-correction-cell",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let replayed = replay_reservations(
@@ -1335,7 +1273,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "ticket-correction-cell",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let bal = replayed.balance("wet_centi_st").expect("wet_centi_st");
@@ -1364,7 +1301,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
                 "custody correction replay mismatch: physical={}, reserved={}, orig_kept={original_kept_in_journal}",
                 bal.physical, bal.reserved
             ),
-            None,
         ));
     }
     let custody_journal_tip_digest = verified_journal.tip().expect("tip").digest().clone();
@@ -1377,14 +1313,12 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:gate-01:002".into(),
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
     ];
     let mut later = initial.clone();
@@ -1393,7 +1327,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
         revision_id: "rev:2".into(),
         supersedes: Some("rev:1".into()),
         wet_centi_st: 2_300,
-        unresolved_alias: false,
     });
 
     let init_pop = reconcile_ticket_population(&initial, false).map_err(|mut e| {
@@ -1412,7 +1345,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "population-reconciliation",
             links,
             "reconciled population disagrees with replayed custody cell debit",
-            None,
         ));
     }
 
@@ -1428,37 +1360,33 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             revision_id: "rev:1".into(),
             supersedes: Some("rev:2".into()),
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:gate-01:001".into(),
             revision_id: "rev:2".into(),
             supersedes: Some("rev:1".into()),
             wet_centi_st: 2_400,
-            unresolved_alias: false,
         },
         TicketRevisionEntry {
             ticket_activity_id: "tkt:gate-01:002".into(),
             revision_id: "rev:1".into(),
             supersedes: None,
             wet_centi_st: 2_500,
-            unresolved_alias: false,
         },
     ];
     let partial_cycle_refused_ref_101 = matches!(
         reconcile_ticket_population(&partial_cycle, false),
         Err(ref e) if e.refusal_code == "FQUARRY-REF-101" && e.exit_code == 3
     );
-    // Negative control 3: unresolved alias degrades cleanly exit 4 with DegradeReason.
-    let mut alias_case = initial.clone();
-    alias_case[1].unresolved_alias = true;
-    let unresolved_alias_degraded_exit_4 = matches!(
-        reconcile_ticket_population(&alias_case, false),
-        Err(e) if e.exit_code == 4 && e.degrade_reason.is_some()
-    );
+    // If nobody can say whether the two tickets are one load, their weight has bounds and no total.
+    let pair = ["tkt:gate-01:001", "tkt:gate-01:002"];
+    let aliased_tickets = bound_ticket_population(&initial, &[pair]).map_err(|mut e| {
+        e.completed_links = links.clone();
+        e
+    })?;
     if !double_count_refused_ref_101
         || !partial_cycle_refused_ref_101
-        || !unresolved_alias_degraded_exit_4
+        || aliased_tickets.exit_code != 4
     {
         return Err(SliceRefusal::new(
             "FQUARRY-REF-101",
@@ -1466,7 +1394,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "population-reconciliation",
             links,
             "INT-SLICE-003 reconciliation negative control failed",
-            None,
         ));
     }
     links.push("population-reconciliation".to_owned());
@@ -1508,21 +1435,13 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             "invoice-adjustment",
             links,
             "INT-SLICE-003 exact reconciliation arithmetic mismatch",
-            None,
         ));
     }
     links.push("invoice-adjustment".to_owned());
 
     // Link 4: net-cash-outbox — persist real adjustment `FaIntentEnvelope` on its own occurrence!
     let adj_fold_bytes = to_canonical_json_bytes(&adj_delta).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "net-cash-outbox",
-            links.clone(),
-            e,
-            None,
-        )
+        SliceRefusal::new("FQUARRY-REF-491", 8, "net-cash-outbox", links.clone(), e)
     })?;
     let adj_body_obj = serde_json::json!({
         "adjustment_minor_units": adj_delta.minor_units().to_string(),
@@ -1536,14 +1455,7 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
         "synthetic": true,
     });
     let adj_body = String::from_utf8(to_canonical_json_bytes(&adj_body_obj).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "net-cash-outbox",
-            links.clone(),
-            e,
-            None,
-        )
+        SliceRefusal::new("FQUARRY-REF-491", 8, "net-cash-outbox", links.clone(), e)
     })?)
     .expect("jcs utf8");
     let adj_intent = FaIntentEnvelope {
@@ -1574,7 +1486,6 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
                 "net-cash-outbox",
                 links.clone(),
                 e.to_string(),
-                None,
             )
         })?;
     let cut_id = EvidenceCutId::new("cut:m0:slice-003").expect("cut");
@@ -1584,16 +1495,7 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
         ExpectedParent::Head(custody_journal_tip_digest.clone()),
         &adj_intent,
     )
-    .map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-491",
-            8,
-            "net-cash-outbox",
-            links.clone(),
-            e,
-            None,
-        )
-    })?;
+    .map_err(|e| SliceRefusal::new("FQUARRY-REF-491", 8, "net-cash-outbox", links.clone(), e))?;
     links.push("net-cash-outbox".to_owned());
 
     Ok((
@@ -1611,7 +1513,7 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
             adjustment_fa_intent: decoded_adj,
             double_count_refused_ref_101,
             partial_cycle_refused_ref_101,
-            unresolved_alias_degraded_exit_4,
+            aliased_tickets,
         },
         links,
     ))
@@ -1777,11 +1679,10 @@ pub fn run_int_slice_004() -> Result<(Slice004Result, Vec<String>), SliceError> 
     card.validate().map_err(|e| {
         SliceRefusal::new(
             "FQUARRY-REF-201",
-            4,
+            3,
             "decision-card-validate",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     links.push("decision-card-validate".to_owned());
@@ -1830,11 +1731,10 @@ pub fn run_int_slice_004() -> Result<(Slice004Result, Vec<String>), SliceError> 
     {
         return Err(SliceRefusal::new(
             "FQUARRY-REF-201",
-            4,
+            3,
             "incomplete-card-controls",
             links,
             "INT-SLICE-004 DecisionCard negative controls did not refuse",
-            None,
         ));
     }
     links.push("incomplete-card-controls".to_owned());
@@ -1910,7 +1810,6 @@ pub fn verify_paired_arms(
             "paired-receipt-verify",
             Vec::new(),
             format!("paired trial requires exactly 2 arms, got {}", arms.len()),
-            None,
         ));
     }
     let baseline = &arms[0];
@@ -1926,8 +1825,7 @@ pub fn verify_paired_arms(
             8,
             "paired-receipt-verify",
             Vec::new(),
-            "paired arms must appear in canonical order (baseline_fifo -> candidate_ready_first) with distinct frozen policies",
-            None,
+            "the arms come as baseline_fifo, then candidate_ready_first, each with its own frozen policy",
         ));
     }
     for arm in arms {
@@ -1938,7 +1836,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 "paired arm cut_id does not match declared paired_cut_id",
-                None,
             ));
         }
         arm.attestation.verify_signature(sealer_vk).map_err(|e| {
@@ -1948,7 +1845,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 format!("sealer attestation signature invalid: {}", e.message()),
-                None,
             )
         })?;
         let att_digest = arm.attestation.digest().map_err(|e| {
@@ -1958,7 +1854,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 e.message(),
-                None,
             )
         })?;
         if arm.release.attestation_digest != att_digest
@@ -1972,19 +1867,11 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 "ReleaseProjection does not match signed ScopedAttestation",
-                None,
             ));
         }
         // Structural INV-P1 check over the exact canonical JCS bytes of the public release projection!
         let rel_bytes = to_canonical_json_bytes(&arm.release).map_err(|e| {
-            SliceRefusal::new(
-                "FQUARRY-REF-491",
-                8,
-                "paired-receipt-verify",
-                Vec::new(),
-                e,
-                None,
-            )
+            SliceRefusal::new("FQUARRY-REF-491", 8, "paired-receipt-verify", Vec::new(), e)
         })?;
         let rel_str = std::str::from_utf8(&rel_bytes).expect("jcs utf8");
         for tok in forbidden_secret_tokens {
@@ -1995,7 +1882,6 @@ pub fn verify_paired_arms(
                     "paired-receipt-verify",
                     Vec::new(),
                     "INV-P1 violation: sealed truth or seed token appeared in ReleaseProjection",
-                    None,
                 ));
             }
         }
@@ -2007,7 +1893,6 @@ pub fn verify_paired_arms(
             "paired-receipt-verify",
             Vec::new(),
             "paired arms were not evaluated on the same sealed world_handle",
-            None,
         ));
     }
 
@@ -2019,7 +1904,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 "baseline score overflow",
-                None,
             )
         })?;
     let cand_score =
@@ -2030,7 +1914,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 "candidate score overflow",
-                None,
             )
         })?;
     let attested_score_delta = cand_score.checked_sub(base_score).ok_or_else(|| {
@@ -2040,7 +1923,6 @@ pub fn verify_paired_arms(
             "paired-receipt-verify",
             Vec::new(),
             "attested score delta overflow",
-            None,
         )
     })?;
     // For the §32.1 two-load fixture, attested ready-first saves strictly more than baseline FIFO
@@ -2055,7 +1937,6 @@ pub fn verify_paired_arms(
                 "paired-receipt-verify",
                 Vec::new(),
                 "paired waiting-minute delta overflowed i64",
-                None,
             )
         })?;
     if attested_score_delta <= 0 || wait_delta >= 0 {
@@ -2065,9 +1946,9 @@ pub fn verify_paired_arms(
             "paired-receipt-verify",
             Vec::new(),
             format!(
-                "paired contrast inconsistent with attested ready-first advantage: score_delta={attested_score_delta}, wait_delta={wait_delta}"
+                "the attested scores differ by {attested_score_delta} and the waits by {wait_delta}, \
+                 so they do not both favour ready-first"
             ),
-            None,
         ));
     }
     Ok((wait_delta, attested_score_delta))
@@ -2108,7 +1989,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             "sealer-vault-seal",
             links.clone(),
             e.to_string(),
-            None,
         )
     })?;
     let sealer_sk = SigningKey::from_bytes(&[0x55u8; 32]);
@@ -2127,7 +2007,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             "sealer-vault-seal",
             links.clone(),
             e.message(),
-            None,
         )
     })?;
 
@@ -2157,7 +2036,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             "sealer-vault-seal",
             links.clone(),
             e.message(),
-            None,
         )
     })?;
     links.push("sealer-vault-seal".to_owned());
@@ -2195,7 +2073,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
     let rf_att = engine
@@ -2207,7 +2084,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
 
@@ -2221,7 +2097,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
     let rf_replay = engine
@@ -2233,7 +2108,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
     let auditor_replay_matched = fifo_replay == fifo_att && rf_replay == rf_att;
@@ -2261,7 +2135,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             "paired-arms-execute",
             links,
             "sealer auditor replay or host-import admission check failed",
-            None,
         ));
     }
 
@@ -2273,7 +2146,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
     let rf_rel = ReleaseProjection::from_attestation(&rf_att, &fixture.public_observable_code)
@@ -2284,7 +2156,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
                 "paired-arms-execute",
                 links.clone(),
                 e.message(),
-                None,
             )
         })?;
     links.push("paired-arms-execute".to_owned());
@@ -2334,7 +2205,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             format!(
                 "unexpected paired results: fifo={fifo_wait}, rf={rf_wait}, delta={delta}, score_delta={score_delta}"
             ),
-            None,
         ));
     }
 
@@ -2402,7 +2272,6 @@ pub fn run_int_slice_005() -> Result<(Slice005Result, Vec<String>), SliceError> 
             "paired-receipt-verify",
             links,
             "INT-SLICE-005 paired negative controls did not all refuse exit 8",
-            None,
         ));
     }
     links.push("paired-receipt-verify".to_owned());
@@ -2443,7 +2312,6 @@ pub const M0_SLICE_NEGATIVE_CONTROLS: &[&str] = &[
     "slice002-dry-on-wet",
     "slice003-double-count",
     "slice003-partial-cycle",
-    "slice003-unresolved-alias",
     "slice004-missing-witness",
     "slice004-missing-cost",
     "slice004-forged-residual",
@@ -2472,7 +2340,6 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
                         "invoice-event",
                         vec!["fixture-slate-mass".into()],
                         e.to_string(),
-                        None,
                     )
                 })
         }
@@ -2483,14 +2350,12 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
                     revision_id: "rev:1".into(),
                     supersedes: None,
                     wet_centi_st: 2_500,
-                    unresolved_alias: false,
                 },
                 TicketRevisionEntry {
                     ticket_activity_id: "tkt:gate-01:002".into(),
                     revision_id: "rev:2".into(),
                     supersedes: Some("rev:1".into()),
                     wet_centi_st: 2_300,
-                    unresolved_alias: false,
                 },
             ];
             reconcile_ticket_population(&entries, true).map(|_| ())
@@ -2502,33 +2367,20 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
                     revision_id: "rev:1".into(),
                     supersedes: Some("rev:2".into()),
                     wet_centi_st: 2_500,
-                    unresolved_alias: false,
                 },
                 TicketRevisionEntry {
                     ticket_activity_id: "tkt:1".into(),
                     revision_id: "rev:2".into(),
                     supersedes: Some("rev:1".into()),
                     wet_centi_st: 2_300,
-                    unresolved_alias: false,
                 },
                 TicketRevisionEntry {
                     ticket_activity_id: "tkt:2".into(),
                     revision_id: "rev:1".into(),
                     supersedes: None,
                     wet_centi_st: 2_500,
-                    unresolved_alias: false,
                 },
             ];
-            reconcile_ticket_population(&entries, false).map(|_| ())
-        }
-        "slice003-unresolved-alias" => {
-            let entries = vec![TicketRevisionEntry {
-                ticket_activity_id: "tkt:alias".into(),
-                revision_id: "rev:1".into(),
-                supersedes: None,
-                wet_centi_st: 2_500,
-                unresolved_alias: true,
-            }];
             reconcile_ticket_population(&entries, false).map(|_| ())
         }
         "slice004-missing-witness" => {
@@ -2537,11 +2389,10 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
             s4.card.validate().map_err(|e| {
                 SliceRefusal::new(
                     "FQUARRY-REF-201",
-                    4,
+                    3,
                     "decision-card-validate",
                     vec!["ka-agg-26-regret".into()],
                     e.to_string(),
-                    None,
                 )
             })
         }
@@ -2551,11 +2402,10 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
             s4.card.validate().map_err(|e| {
                 SliceRefusal::new(
                     "FQUARRY-REF-201",
-                    4,
+                    3,
                     "decision-card-validate",
                     vec!["ka-agg-26-regret".into()],
                     e.to_string(),
-                    None,
                 )
             })
         }
@@ -2571,11 +2421,10 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
             s4.card.validate().map_err(|e| {
                 SliceRefusal::new(
                     "FQUARRY-REF-201",
-                    4,
+                    3,
                     "decision-card-validate",
                     vec!["ka-agg-26-regret".into()],
                     e.to_string(),
-                    None,
                 )
             })
         }
@@ -2614,7 +2463,6 @@ pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
             "negative-dispatch",
             Vec::new(),
             format!("unknown negative control `{other}`"),
-            None,
         )),
     }
 }
@@ -2774,7 +2622,7 @@ pub fn run_all_m0_slices(
     let s3_neg_ok = s3_out.as_ref().is_ok_and(|(r, _)| {
         r.double_count_refused_ref_101
             && r.partial_cycle_refused_ref_101
-            && r.unresolved_alias_degraded_exit_4
+            && r.aliased_tickets.exit_code == 4
     });
     slices.push(finalize_slice_record(
         "INT-SLICE-003",
