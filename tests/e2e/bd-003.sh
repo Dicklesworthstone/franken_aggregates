@@ -18,7 +18,9 @@
 #   9. signed-bytes      — record canonical JCS and preimage BLAKE3-256 digests of the 6 parity values
 #
 # Each record also carries `inputs_digest` (BLAKE3-256 of bd003_fixtures.json),
-# `expected_exit`, `observed_exit`, and `FQUARRY-REF-491` where rejections are expected.
+# `expected_exit`, `observed_exit`, and `FQUARRY-REF-491` where rejections are expected. The
+# record's `refusal_code` is the code the decoder returned, as the example printed it; a step
+# whose observed code differs from the expected one fails with exit 8.
 #
 # Note: This producer smoke log earns NO early GATE-SURF-02 Pass verdict; BD-068
 # independently verifies it at M0 receipt collection (ADR-VERIFY-05, ADJ-R1-3).
@@ -199,6 +201,11 @@ PY
         outputs_json="{\"stdout\":\"${out_digest}\"}"
     fi
 
+    local observed_refusal=""
+    if [[ "${rc}" -eq 0 ]]; then
+        observed_refusal="$(jq -r '.refusal_codes // [] | join(",")' "${out_file}")"
+    fi
+
     detail_json="$(python3 - "${INPUTS_DIGEST}" "${rc}" "${expected_refusal}" "${out_file}" <<'PY'
 import json, pathlib, sys
 
@@ -229,7 +236,7 @@ PY
         "Reality" \
         "${cmd_str}" \
         "${rc}" \
-        "${expected_refusal}" \
+        "${observed_refusal}" \
         "$((t1 - t0))" \
         "${outputs_json}" \
         "${detail_json}"
@@ -237,6 +244,10 @@ PY
     if [[ "${rc}" -ne 0 ]]; then
         echo "BD-003 step ${step_idx} (${step_name}) failed with exit ${rc}" >&2
         exit "${rc}"
+    fi
+    if [[ "${observed_refusal}" != "${expected_refusal}" ]]; then
+        echo "BD-003 step ${step_idx} (${step_name}): refusal '${observed_refusal}', not '${expected_refusal}'" >&2
+        exit 8
     fi
 }
 

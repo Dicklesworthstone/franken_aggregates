@@ -9,7 +9,10 @@
 #   5. floating-channel  the copy with the old `channel = "stable"` file; exit 8, FQUARRY-REF-530
 #
 # Both builds use the same commit (BD00103_COMMIT, default HEAD) and no RUSTUP_TOOLCHAIN. A build counts
-# only if its log shows the pinned rustc compiling `fquarry_runtime`. Every exit code is the observed one.
+# only if it returned a new `libfquarry_runtime.rlib` and the version that rustc writes into the library is
+# the pinned one. Every exit code is the observed one.
+# Incremental compilation is off because the Mac worker's target folder can be on a network drive, where
+# stale incremental folders cannot be removed.
 # Needs XTASK_BIN, a prebuilt `xtask` for this host. It writes no verdict: BD-068 checks the log at M0.
 set -euo pipefail
 
@@ -87,20 +90,50 @@ stack_check "$REPO_ROOT"
 observe "$OUT/check-ingest.json" "${STACK[@]}"
 record check-ingest 0 "" "$RC" "$MS" "$OUT/check-ingest.json" "" "${STACK[@]}"
 
-build() { # <step> <target> [rch options...]
-  local step="$1" target="$2" problem=""
-  shift 2
-  local command=(rch exec "$@" --clean-overlay --base "$COMMIT" --no-overlay --
-    cargo build -v --locked -j 2 -p fquarry-runtime --target "$target")
-  observe "$OUT/$step.log" env RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary "${command[@]}"
-  cat "$OUT/$step.log.stderr" >>"$OUT/$step.log"
-  if ! grep -q "toolchains/$PIN-$target/bin/rustc --crate-name fquarry_runtime " "$OUT/$step.log"; then
-    problem="the log does not show rustc $PIN compiling fquarry_runtime"
-  fi
-  record "$step" 0 "" "$RC" "$MS" "$OUT/$step.log" "$problem" "${command[@]}"
+build_command() { # <target> [rch options...]
+  local target="$1"
+  shift
+  BUILD=(rch exec "$@" --clean-overlay --base "$COMMIT" --no-overlay --
+    cargo build -v --locked -j 2 --config build.incremental=false -p fquarry-runtime --target "$target")
 }
-build build-aarch64 aarch64-apple-darwin --worker "${BD00103_MAC_WORKER:-mac-mini-max}"
-build build-x86_64 x86_64-unknown-linux-gnu
+
+build() { # <step> <target> [rch options...]
+  local step="$1"
+  build_command "${@:2}"
+  : >"$OUT/$step.started"
+  # rch ends with 103 or 120 if every worker was busy, and with 1 and this message if a worker did not confirm
+  # that it took the build. None of these says anything about the build, so ask again.
+  for _ in {1..40}; do
+    observe "$OUT/$step.log" env RCH_REQUIRE_REMOTE=1 RCH_QUEUE_WHEN_BUSY=1 RCH_VISIBILITY=summary "${BUILD[@]}"
+    [[ "$RC" == 103 || "$RC" == 120 ]] ||
+      command grep -q 'selection remains unconfirmed' "$OUT/$step.log.stderr" || break
+    sleep 75
+  done
+  echo "$RC $MS" >"$OUT/$step.exit"
+}
+
+record_build() { # the arguments that `build` had
+  local step="$1" problem="" built library="${CARGO_TARGET_DIR:-target}/$2/debug/libfquarry_runtime.rlib"
+  build_command "${@:2}"
+  read -r RC MS <"$OUT/$step.exit"
+  cat "$OUT/$step.log.stderr" >>"$OUT/$step.log"
+  built="$(command grep -a -o -m1 'rustc [0-9][0-9.]* ([0-9a-f]* [0-9-]*)' "$library" | head -1 || true)"
+  if [[ ! "$library" -nt "$OUT/$step.started" ]]; then
+    problem="the build returned no new $library"
+  elif [[ "$built" != "rustc $PIN ("* ]]; then
+    problem="$library was built by '$built', expected rustc $PIN"
+  fi
+  echo "$library: $built" >>"$OUT/$step.log"
+  record "$step" 0 "" "$RC" "$MS" "$OUT/$step.log" "$problem" "${BUILD[@]}"
+}
+AARCH64=(build-aarch64 aarch64-apple-darwin --worker "${BD00103_MAC_WORKER:-mac-mini-max}")
+X86_64=(build-x86_64 x86_64-unknown-linux-gnu)
+# The two builds do not depend on each other, so they wait for their workers at the same time.
+build "${AARCH64[@]}" &
+build "${X86_64[@]}" &
+wait
+record_build "${AARCH64[@]}"
+record_build "${X86_64[@]}"
 
 printf '[toolchain]\nchannel = "stable"\n' >"$COPY/rust-toolchain.toml"
 stack_check "$COPY"

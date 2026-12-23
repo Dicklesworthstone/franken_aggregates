@@ -191,7 +191,8 @@ log_step "recompute-commitments" "Replay" 0 "" \
   "$OUT_DIR/show_ok.json" "$REG_JHEAD" "$((t1 - t0))" \
   "$REG_RDIG" "$REG_CDIG" "$REG_WID" "$REG_CUT" "$REG_JHEAD"
 
-# Step 3: verify-witnesses — live `fquarry forecast register` on N1 (late), N2 (swapped inputs), N3 (wrong opp) -> all REF-308 exit 8
+# Step 3: verify-witnesses — live `fquarry forecast register` on N1 (late), N2 (swapped inputs), N3 (wrong opp), a record
+# without its Bitcoin proof, and one that states another time than the proof shows -> each REF-308 exit 8 for its own reason
 t0="$(now_ms)"
 run_expect_exit 8 "$OUT_DIR/n1_late.json" \
   "$FQUARRY_BIN" forecast register --opportunity opp.bls.wpu1321.2026-12 --tape-dir "${FIX_DIR}/tape_n1_late" --witness-config "$EXT_TRUST" --json
@@ -199,15 +200,20 @@ run_expect_exit 8 "$OUT_DIR/n2_inputs.json" \
   "$FQUARRY_BIN" forecast register --opportunity opp.bls.wpu1321.2026-12 --tape-dir "${FIX_DIR}/tape_n2_inputs" --witness-config "$EXT_TRUST" --json
 run_expect_exit 8 "$OUT_DIR/n3_opp.json" \
   "$FQUARRY_BIN" forecast register --opportunity opp.bls.wpu1321.2026-12 --tape-dir "${FIX_DIR}/tape_n3_opp" --witness-config "$EXT_TRUST" --json
+run_expect_exit 8 "$OUT_DIR/time_absent.json" \
+  "$FQUARRY_BIN" forecast register --opportunity opp.bls.wpu1321.2026-12 --tape-dir "${FIX_DIR}/tape_time_absent" --witness-config "$EXT_TRUST" --json
+run_expect_exit 8 "$OUT_DIR/time_early.json" \
+  "$FQUARRY_BIN" forecast register --opportunity opp.bls.wpu1321.2026-12 --tape-dir "${FIX_DIR}/tape_time_early" --witness-config "$EXT_TRUST" --json
 python3 -I -c '
 import json, sys
-for p in sys.argv[1:]:
-    d = json.load(open(p))
-    assert d["refusal"]["code"] == "FQUARRY-REF-308", (p, d)
-' "$OUT_DIR/n1_late.json" "$OUT_DIR/n2_inputs.json" "$OUT_DIR/n3_opp.json"
+reasons = ["late intake (N1)", "commitment_digest", "commitment_digest", "absent", "the stated upper bound differs"]
+for p, reason in zip(sys.argv[1:], reasons, strict=True):
+    refusal = json.load(open(p))["refusal"]
+    assert refusal["code"] == "FQUARRY-REF-308" and reason in refusal["why"], (p, refusal)
+' "$OUT_DIR/n1_late.json" "$OUT_DIR/n2_inputs.json" "$OUT_DIR/n3_opp.json" "$OUT_DIR/time_absent.json" "$OUT_DIR/time_early.json"
 t1="$(now_ms)"
 log_step "verify-witnesses" "Replay" 0 "" \
-  "fquarry forecast register N1 (late) + N2 (swapped inputs) + N3 (wrong opp) -> REF-308 exit 8" \
+  "fquarry forecast register N1 (late) + N2 (swapped inputs) + N3 (wrong opp) + no time proof + wrong stated time -> REF-308 exit 8" \
   "$OUT_DIR/n3_opp.json" "$REG_CDIG" "$((t1 - t0))" \
   "$REG_RDIG" "$REG_CDIG" "$REG_WID" "$REG_CUT" "$REG_JHEAD"
 

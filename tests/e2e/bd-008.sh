@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Synthetic artifact, journal and local-cell smoke; no independent gate Pass.
+# BD-008's eleven GATE-LEDGER-01 fixture steps, then an independent reading of the bytes that the exchange,
+# journal and cell examples store. Synthetic stock only; no independent gate Pass.
+#
+# BD008_PREBUILT=1 uses the binaries already in BD008_TARGET_DIR instead of building them through rch:
+#   cargo test --no-run -p fquarry-ledger --test gate_ledger_01
+#   cargo build -p fquarry-ledger --example exchange_round_trip --example journal_round_trip --example cell_round_trip
+# Exit 0: every step matched. 8: a step differed or its test did not run. 5: the script could not start.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
-for required in python3 rch b3sum; do
+PREBUILT="${BD008_PREBUILT:-0}"
+for required in python3 b3sum $([[ "${PREBUILT}" == 1 ]] || echo rch); do
     command -v "${required}" >/dev/null || { echo "missing required tool: ${required}" >&2; exit 5; }
 done
 RUN_ID="${BD008_RUN_ID:-bd-008-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT_DIR="${BD008_OUT_DIR:-${REPO_ROOT}/runs/bd-008/${RUN_ID}}"
 TARGET_DIR="${BD008_TARGET_DIR:-${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry_bd008}"
-python3 -I - "${RUN_ID}" "${OUT_DIR}" "${TARGET_DIR}" <<'PY'
-import json, pathlib, shlex, subprocess, sys, time, zlib
-run_id, destination, target_arg = sys.argv[1:]
+python3 -I - "${RUN_ID}" "${OUT_DIR}" "${TARGET_DIR}" "${PREBUILT}" <<'PY'
+import json, os, pathlib, shlex, subprocess, sys, time, zlib
+run_id, destination, target_arg, prebuilt = sys.argv[1:]
 out, target = pathlib.Path(destination).resolve(), pathlib.Path(target_arg).resolve()
 try:
     out.mkdir(parents=True, exist_ok=False)
@@ -23,7 +30,7 @@ def encoded(value):
 def digest(data):
     return subprocess.run(["b3sum", "--no-names"], input=data, capture_output=True, check=True).stdout.decode().strip()
 body = b'{"mass_short_tons":"25","ticket":"fixture-001"}'
-inputs = digest(encoded({"source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "journal_source": digest(pathlib.Path("crates/fquarry-ledger/examples/journal_round_trip.rs").read_bytes()), "cell_source": digest(pathlib.Path("crates/fquarry-ledger/examples/cell_round_trip.rs").read_bytes()), "body": digest(body)}))
+inputs = digest(encoded({"gate_source": digest(pathlib.Path("crates/fquarry-ledger/tests/gate_ledger_01.rs").read_bytes()), "fixture_source": digest(pathlib.Path("crates/fquarry-ledger/tests/cell_fixture/mod.rs").read_bytes()), "source": digest(pathlib.Path("crates/fquarry-ledger/examples/exchange_round_trip.rs").read_bytes()), "journal_source": digest(pathlib.Path("crates/fquarry-ledger/examples/journal_round_trip.rs").read_bytes()), "cell_source": digest(pathlib.Path("crates/fquarry-ledger/examples/cell_round_trip.rs").read_bytes()), "body": digest(body)}))
 def execute(step, argv):
     started = time.monotonic_ns()
     try:
@@ -35,30 +42,99 @@ def execute(step, argv):
     for name, data in [("stdout", process.stdout), ("stderr", process.stderr)]:
         (out / f"{step}.{name}").write_bytes(data)
     return process, duration
-def log(step, argv, process, duration, expected, errors):
-    refusal = None
-    try:
-        value = json.loads(process.stdout)
-        if isinstance(value, dict): refusal = value.get("refusal_code")
-    except (ValueError, TypeError): pass
+def log(step, argv, process, duration, expected, errors, fixture=None):
+    refusal, exit_code = None, process.returncode
+    if fixture is not None:
+        refusal, exit_code = fixture.get("refusal_code"), fixture.get("exit_code")
+    else:
+        try:
+            value = json.loads(process.stdout)
+            if isinstance(value, dict): refusal = value.get("refusal_code")
+        except (ValueError, TypeError): pass
     record = {"run_id": run_id, "step": step, "world": "Sim", "synthetic": True,
-              "command": shlex.join(argv), "argv_digest": digest(encoded(argv)), "exit_code": process.returncode,
+              "command": shlex.join(argv), "argv_digest": digest(encoded(argv)), "exit_code": exit_code,
               "refusal_code": refusal, "duration_ms": duration,
               "output_digests": {"stdout": digest(process.stdout), "stderr": digest(process.stderr)},
               "detail": {"inputs_digest": inputs, "expected": expected, "matched_expected": not errors,
                          "errors": errors, "spawn_error": getattr(process, "spawn_error", None)}}
+    if fixture is not None:
+        record["detail"].update(fixture=fixture, test_exit_code=process.returncode)
     with (out / "smoke_log.jsonl").open("ab") as stream:
         stream.write(encoded(record) + b"\n")
-build = ["rch", "--no-self-healing", "exec", "--", "env", f"CARGO_TARGET_DIR={target}",
-         "cargo", "build", "--quiet", "--locked", "-p", "fquarry-ledger", "--example", "exchange_round_trip", "--example", "journal_round_trip", "--example", "cell_round_trip"]
-process, duration = execute("build-ledger-examples", build)
-errors = [] if process.returncode == 0 else [f"build exit {process.returncode}"]
-log("build-ledger-examples", build, process, duration, {"exit_code": 0}, errors)
-if errors:
-    print(f"BD-008: {errors[0]}; build log: {out / 'smoke_log.jsonl'}")
+examples = ["exchange_round_trip", "journal_round_trip", "cell_round_trip"]
+if prebuilt != "1":
+    cargo = ["rch", "--no-self-healing", "exec", "--", "env", f"CARGO_TARGET_DIR={target}", "cargo"]
+    for step, command in [
+        ("build-gate-test", ["test", "--no-run", "--quiet", "--locked", "-p", "fquarry-ledger", "--test", "gate_ledger_01"]),
+        ("build-ledger-examples", ["build", "--quiet", "--locked", "-p", "fquarry-ledger"]
+         + [word for name in examples for word in ("--example", name)]),
+    ]:
+        process, duration = execute(step, cargo + command)
+        if process.returncode != 0:
+            log(step, cargo + command, process, duration, {"exit_code": 0}, [f"build exit {process.returncode}"])
+            print(f"BD-008: {step} exit {process.returncode}; build log: {out / 'smoke_log.jsonl'}")
+            raise SystemExit(8)
+candidates = [path for path in (target / "debug/deps").glob("gate_ledger_01-*") if not path.suffix and os.access(path, os.X_OK)]
+if not candidates:
+    print(f"BD-008: no gate_ledger_01 test binary under {target / 'debug/deps'}", file=sys.stderr)
+    raise SystemExit(5)
+gate = str(max(candidates, key=lambda path: path.stat().st_mtime))
+
+# By hand from plan sections 13.7 and 33.5. The cell opens with 100 st; a shipment takes 60 st, or 20 st in step 10,
+# exactly once. Columns: stock, reserved and debited st; frames and distinct effects in the journal; whether the
+# last request moved the head; its disposition; the refusal seen on the way.
+STEPS = [
+    ("01-open-empty-cell", "open_empty_cell", 100, 0, 0, 0, 0, False, None, None, 0),
+    ("02-cas-put-and-verify", "cas_put_and_verify", 100, 0, 0, 0, 0, False, None, None, 0),
+    ("03-reserve-60", "reserve_sixty", 100, 60, 0, 1, 1, True, "Committed", None, 0),
+    ("04-fulfil-60", "reserve_and_fulfil_sixty", 40, 0, 60, 2, 2, True, "Committed", None, 0),
+    ("05-interruption", "interrupted_before_head_replacement", 40, 0, 60, 2, 2, True, "Committed", "FQUARRY-REF-235", 5),
+    ("06-lost-acknowledgement", "lost_acknowledgement", 40, 0, 60, 2, 2, True, "Committed", "FQUARRY-REF-310", 9),
+    ("07-exact-retry", "exact_retry", 40, 0, 60, 2, 2, False, "Committed", None, 0),
+    ("08-changed-payload", "changed_payload", 40, 0, 60, 2, 2, False, None, "FQUARRY-REF-306", 6),
+    ("09-new-occurrence", "new_occurrence_same_transition", 40, 0, 60, 3, 2, True, "Committed", None, 0),
+    ("10-ticket-accepted-twice", "twenty_ton_ticket_accepted_twice", 80, 0, 20, 3, 2, True, "Committed", None, 0),
+    ("11-verify-final-head", "verify_final_head", 40, 0, 60, 2, 2, False, "Committed", None, 0),
+]
+MARK, heads, failed = "gate_ledger_01 {", {}, []
+for step, case, stock, reserved, debited, frames, effects, moved, disposition, refusal, code in STEPS:
+    argv = [gate, case, "--exact", "--nocapture"]
+    process, duration = execute(step, argv)
+    expected = {"case": case, "stock_st": str(stock), "reserved_st": str(reserved), "debited_st": str(debited),
+                "frames": frames, "effects": effects, "disposition": disposition, "refusal_code": refusal,
+                "exit_code": code}
+    text, fixture, errors = process.stdout.decode(errors="replace"), {}, []
+    if process.returncode != 0:
+        errors.append(f"test exit {process.returncode}")
+    if "test result: ok. 1 passed; 0 failed; 0 ignored" not in text:
+        errors.append("the named test did not run and pass")
+    lines = [line[line.index(MARK) + len(MARK) - 1:] for line in text.splitlines() if MARK in line]
+    if len(lines) == 1:
+        fixture = json.loads(lines[0])
+        before, after = fixture.get("head_before"), fixture.get("head_after")
+        heads[case] = (before, after)
+        errors += [f"{key} is {fixture.get(key)!r}, expected {value!r}" for key, value in expected.items() if fixture.get(key) != value]
+        if (before != after) != moved:
+            errors.append(f"head moved: {before != after}, expected {moved}")
+    else:
+        errors.append(f"{len(lines)} fixture lines, expected 1")
+    # The same requests give the same bytes, so the heads of separate cells must agree.
+    reserve_head = heads.get("reserve_sixty", (None, None))[1]
+    final_head = heads.get("reserve_and_fulfil_sixty", (None, None))[1]
+    same = {"open_empty_cell": None, "cas_put_and_verify": None, "reserve_sixty": None,
+            "reserve_and_fulfil_sixty": reserve_head, "interrupted_before_head_replacement": reserve_head,
+            "lost_acknowledgement": reserve_head, "exact_retry": final_head, "changed_payload": final_head,
+            "new_occurrence_same_transition": final_head, "verify_final_head": final_head}
+    if case in same and fixture.get("head_before") != same[case]:
+        errors.append("the head before this step differs from the step that made it")
+    log(step, argv, process, duration, expected | {"head_moved": moved}, errors, fixture)
+    print(f"{step:26} {'ok' if not errors else '; '.join(errors)}")
+    failed += [step] if errors else []
+if failed:
+    print(f"BD-008: {len(failed)} of {len(STEPS)} steps failed; log: {out / 'smoke_log.jsonl'}")
     raise SystemExit(8)
 argv = [str(target / "debug/examples/exchange_round_trip"), str(out / "store")]
-process, duration = execute("exchange-round-trip", argv)
+process, duration = execute("bytes-exchange-round-trip", argv)
 expected = {"body_bytes": str(len(body)), "body_digest": digest(body), "exact_retry_matched": True}
 errors = []
 try:
@@ -81,12 +157,12 @@ try:
     assert len(list((out / "store/objects").iterdir())) == 1 and len(list((out / "store/exchanges").iterdir())) == 1, "one immutable body and manifest"
 except (AssertionError, ValueError, KeyError, TypeError, OSError) as error:
     errors.append(str(error))
-log("exchange-round-trip", argv, process, duration, expected, errors)
+log("bytes-exchange-round-trip", argv, process, duration, expected, errors)
 if errors:
     print(f"BD-008: {'; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
     raise SystemExit(8)
 argv = [str(target / "debug/examples/journal_round_trip"), str(out / "journal-store")]
-process, duration = execute("journal-round-trip", argv)
+process, duration = execute("bytes-journal-round-trip", argv)
 expected = {"stock_dry_short_tons": "40", "reserved_dry_short_tons": "0", "free_dry_short_tons": "40",
             "entries": 3, "original_effects": 2, "tip_sequence": "2"}
 errors = []
@@ -141,12 +217,12 @@ try:
     assert (stock, reserved, stock - reserved) == (40, 0, 40), "independent 100 minus 60 arithmetic"
 except (AssertionError, ValueError, KeyError, TypeError, OSError, IndexError) as error:
     errors.append(str(error))
-log("journal-round-trip", argv, process, duration, expected, errors)
+log("bytes-journal-round-trip", argv, process, duration, expected, errors)
 if errors:
     print(f"BD-008: {'; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
     raise SystemExit(8)
 argv = [str(target / "debug/examples/cell_round_trip"), str(out / "active-cell")]
-process, duration = execute("cell-round-trip", argv)
+process, duration = execute("bytes-cell-round-trip", argv)
 expected = {"stock_dry_short_tons": "40", "reserved_dry_short_tons": "0", "free_dry_short_tons": "40",
             "entries": 4, "original_effects": 2, "aliases": 1, "refused_requests": 1, "tip_sequence": "3"}
 errors = []
@@ -229,7 +305,7 @@ try:
     assert (stock, reserved, stock - reserved, len(originals), aliases, refusals) == (40, 0, 40, 2, 1, 1), "independent active stock and disposition fold"
 except (AssertionError, ValueError, KeyError, TypeError, OSError, IndexError) as error:
     errors.append(str(error))
-log("cell-round-trip", argv, process, duration, expected, errors)
-print(f"BD-008: {'matched exchange, journal and fenced cell bytes' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
+log("bytes-cell-round-trip", argv, process, duration, expected, errors)
+print(f"BD-008: {'eleven steps matched; exchange, journal and fenced cell bytes matched' if not errors else '; '.join(errors)}; producer log: {out / 'smoke_log.jsonl'}")
 raise SystemExit(8 if errors else 0)
 PY

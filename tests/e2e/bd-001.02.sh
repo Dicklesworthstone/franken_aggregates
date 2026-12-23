@@ -40,6 +40,9 @@ CARGO_BIN="${BD00102_CARGO_BIN:-cargo}"
 EXPLICIT_CARGO_STUB="${BD00102_CARGO_BIN:-}"
 RCH_BIN="${BD00102_RCH_BIN:-rch}"
 RCH_BASE="${BD00102_RCH_BASE:-}"
+# The tree that `xtask` checks. Give an export of the commit in BD00102_RCH_BASE when this checkout holds other
+# work, so that each receipt describes the commit that was built.
+CHECK_ROOT="${BD00102_CHECK_ROOT:-$REPO_ROOT}"
 TARGET_AARCH64="${BD00102_TARGET_AARCH64:-aarch64-apple-darwin}"
 TARGET_X86_64="${BD00102_TARGET_X86_64:-x86_64-unknown-linux-gnu}"
 FALLBACK_NIGHTLY_CHANNEL="nightly-2026-08-31"
@@ -516,34 +519,39 @@ record_xtask_step() {
     "$argv_digest" "$actual_exit" "$expected_exit" "$expected_refusal" \
     "$expected_build_status" "$target_triple" "$duration_ms" "$stdout_digest" \
     "$out_file" "$err_file" "$build_log_path" "$build_log_digest"
+
+  # The build receipts are part of the hand-off set that BD-066 admits, so they stay beside the log.
+  if [[ "$expected_build_status" != "NONE" ]]; then
+    cp "$out_file" "${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.receipt.json"
+  fi
 }
 
 # Optionally capture real `cargo metadata` JSON per target when cargo is available and not offline.
 META_AARCH64_ARGS=()
 META_X86_64_ARGS=()
 if [[ "${BD00102_OFFLINE:-0}" != "1" && "${BD00102_SKIP_METADATA:-0}" != "1" ]] && command -v "$CARGO_BIN" >/dev/null 2>&1; then
-  if "$CARGO_BIN" metadata --format-version 1 --filter-platform aarch64-apple-darwin >"$WORKDIR/meta_aarch64.json" 2>"$WORKDIR/meta_aarch64.err"; then
+  if "$CARGO_BIN" metadata --manifest-path "$CHECK_ROOT/Cargo.toml" --format-version 1 --filter-platform aarch64-apple-darwin >"$WORKDIR/meta_aarch64.json" 2>"$WORKDIR/meta_aarch64.err"; then
     META_AARCH64_ARGS=(--metadata-json "$WORKDIR/meta_aarch64.json")
   fi
-  if "$CARGO_BIN" metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu >"$WORKDIR/meta_x86_64.json" 2>"$WORKDIR/meta_x86_64.err"; then
+  if "$CARGO_BIN" metadata --manifest-path "$CHECK_ROOT/Cargo.toml" --format-version 1 --filter-platform x86_64-unknown-linux-gnu >"$WORKDIR/meta_x86_64.json" 2>"$WORKDIR/meta_x86_64.err"; then
     META_X86_64_ARGS=(--metadata-json "$WORKDIR/meta_x86_64.json")
   fi
 fi
 
 # Step 1: lock-check (`xtask check-stack-use`, exit 0).
 record_xtask_step "lock-check" 0 "NONE" "NONE" "$HOST_TARGET" "NONE" \
-  check-stack-use --root "$REPO_ROOT" --target "$HOST_TARGET" \
+  check-stack-use --root "$CHECK_ROOT" --target "$HOST_TARGET" \
   ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"}
 
 # Step 2: graph-aarch64 (`TargetGraph` extraction for `aarch64-apple-darwin`).
 record_xtask_step "graph-aarch64" 0 "NONE" "NONE" "aarch64-apple-darwin" "NONE" \
-  check-stack-use --root "$REPO_ROOT" --target aarch64-apple-darwin \
+  check-stack-use --root "$CHECK_ROOT" --target aarch64-apple-darwin \
   ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
   ${META_AARCH64_ARGS[@]+"${META_AARCH64_ARGS[@]}"}
 
 # Step 3: graph-x86_64 (`TargetGraph` extraction for `x86_64-unknown-linux-gnu`).
 record_xtask_step "graph-x86_64" 0 "NONE" "NONE" "x86_64-unknown-linux-gnu" "NONE" \
-  check-stack-use --root "$REPO_ROOT" --target x86_64-unknown-linux-gnu \
+  check-stack-use --root "$CHECK_ROOT" --target x86_64-unknown-linux-gnu \
   ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
   ${META_X86_64_ARGS[@]+"${META_X86_64_ARGS[@]}"}
 
@@ -671,15 +679,20 @@ run_candidate_build_step() {
       else
         local raw_build_log="$WORKDIR/${step_name}.cargo.raw.log"
         persisted_log="${SMOKE_LOG_DIR}/${SMOKE_LOG_BASE}.${step_name}.cargo.log"
-        local build_rc=0
-        set +e
-        RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary RCH_QUEUE_WHEN_BUSY=1 \
-          run_with_clean_cargo_env "$RCH_BIN" exec \
-            --clean-overlay --base "$base_commit" --no-overlay -- \
-            cargo build --locked -j 1 -p fquarry-runtime --target "$target_triple" \
-            >"$raw_build_log" 2>&1
-        build_rc=$?
-        set -e
+        local build_rc=0 attempt
+        # 103 and 120 mean that rch never started the build, because every worker was busy.
+        for (( attempt = 1; attempt <= ${BD00102_DISPATCH_ATTEMPTS:-60}; attempt++ )); do
+          (( attempt == 1 )) || sleep "${BD00102_DISPATCH_PAUSE_SECS:-45}"
+          set +e
+          RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary RCH_QUEUE_WHEN_BUSY=1 \
+            run_with_clean_cargo_env "$RCH_BIN" exec \
+              --clean-overlay --base "$base_commit" --no-overlay -- \
+              cargo build --locked -j 1 -p fquarry-runtime --target "$target_triple" \
+              --config build.incremental=false >"$raw_build_log" 2>&1
+          build_rc=$?
+          set -e
+          [[ "$build_rc" == 103 || "$build_rc" == 120 ]] || break
+        done
         python3 "$TRUNCATE_LOG_HELPER" "$raw_build_log" "$persisted_log"
         local rch_parsed rch_state rch_worker rch_remote_exit
         rch_parsed="$(python3 "$PARSE_RCH_WORKER_HELPER" "$raw_build_log")"
@@ -705,7 +718,7 @@ run_candidate_build_step() {
 
   # Always record the stable candidate receipt (a failed stable build stays recorded and is never overwritten).
   record_xtask_step "$step_name" 0 "NONE" "Succeeded" "$target_triple" "$persisted_log" \
-    check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
+    check-stack-use --root "$CHECK_ROOT" --target "$target_triple" \
     ${step_runner_args[@]+"${step_runner_args[@]}"} \
     --candidate-receipt --build-status "$status_arg" \
     ${meta_args[@]+"${meta_args[@]}"}
@@ -758,7 +771,7 @@ run_candidate_build_step() {
       fi
     fi
     record_xtask_step "$nightly_step" 0 "NONE" "Succeeded" "$target_triple" "$nightly_persisted_log" \
-      check-stack-use --root "$REPO_ROOT" --target "$target_triple" \
+      check-stack-use --root "$CHECK_ROOT" --target "$target_triple" \
       ${nightly_runner_args[@]+"${nightly_runner_args[@]}"} \
       --allow-fallback-nightly --toolchain-override "$FALLBACK_NIGHTLY_CHANNEL" \
       --candidate-receipt --build-status "$nightly_status_arg" \
@@ -784,7 +797,7 @@ idx=1
 for cid in "${CONTROLS[@]}"; do
   record_xtask_step "negative-control-NC${idx}" 8 "FQUARRY-REF-530" "NONE" \
     "x86_64-unknown-linux-gnu" "NONE" \
-    check-stack-use --root "$REPO_ROOT" --controls-dir "$CONTROLS_DIR" --control "$cid"
+    check-stack-use --root "$CHECK_ROOT" --controls-dir "$CONTROLS_DIR" --control "$cid"
   idx=$((idx + 1))
 done
 

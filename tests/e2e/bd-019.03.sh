@@ -41,12 +41,14 @@ now_ms() {
   python3 -I -c 'import time; print(int(time.time()*1000))'
 }
 
-# Build quarantine test fixtures (zero heredocs).
+# Synthetic rows, invented to exercise row handling. Each file is sized so that its sum is the total its
+# publisher prints, so a matching sum shows correct adding and says nothing about the publisher's file.
+# The captured PA workbook is read by tests/e2e/bd-019.05.sh.
 python3 -I -c '
 import os, struct, sys
 fdir = sys.argv[1]
 
-with open(os.path.join(fdir, "pa_2025.csv"), "w") as f:
+with open(os.path.join(fdir, "synthetic_pa_rows.csv"), "w") as f:
     f.write("ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINE_NAME,COUNTY,MINERAL,PRODUCTION_TONS,HOURS\n")
     f.write("PERMIT,PA-001,Total Recycling Corp,Fullerton Slag Bank,Lehigh,Slag,425000,14200\n")
     f.write("PERMIT,PA-002,Gettysburg Stone Co,Gettysburg Quarry,Adams,Crushed Stone,193414,9761\n")
@@ -61,7 +63,7 @@ for i in range(1, 422):
 va_lines.append("VA-0422\tOperator 422\tCrushed Stone\t304119\r\n")
 va_payload = "".join(va_lines).encode("latin-1")
 ole2 = bytes([0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1]) + b"BIFF8TBL" + struct.pack("<I", len(va_payload)) + va_payload
-with open(os.path.join(fdir, "va_2025.xls"), "wb") as f:
+with open(os.path.join(fdir, "synthetic_va_biff8tbl_rows.xls"), "wb") as f:
     f.write(ole2)
 
 # Raw unframed 512-byte OLE2 `.xls` negative control (MUST refuse FQUARRY-REF-531 exit 4 without a worker).
@@ -69,7 +71,7 @@ raw_ole2 = bytes([0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1]) + bytes(504)
 with open(os.path.join(fdir, "va_raw_unframed.xls"), "wb") as f:
     f.write(raw_ole2)
 
-with open(os.path.join(fdir, "ok_2025.csv"), "w") as f:
+with open(os.path.join(fdir, "synthetic_ok_rows.csv"), "w") as f:
     f.write("ROW_KIND,PERMIT_ID,OPERATOR,COUNTY,MINERAL,SOURCE_TONS\n")
     f.write("PERMIT,OK-101,Red River Quarry,Murray,Limestone,45110302\n")
     f.write("PERMIT,OK-102,Tulsa Stone Co,Tulsa,Limestone,44000000\n")
@@ -177,12 +179,12 @@ t1="$(now_ms)"
 log_step "adopt" "Reality" "atri.costs" "atri_costs_pdf_v1" 0 "" "ingest_e2e_case --mode adopt --out-dir $OUT_DIR/adopted" "$OUT_DIR/adopt.json" "$(sha256_file "$OUT_DIR/adopt.json")" 0 "$((t1 - t0))"
 
 # Steps 2-5: Quarantine PA, VA (OLE2 BIFF8TBL), OK, MSHA (latin-1 pipe CRLF)
-run_fq "quarantine-pa" "Replay" "pa.dep_im" "pa_dep_im_xlsx_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/pa_2025.csv")" \
-  data quarantine --file "$OUT_DIR/fixtures/pa_2025.csv" --dialect pa_dep_im_xlsx_v1 --source pa.dep_im --emit-report --check-pii --json
+run_fq "quarantine-pa" "Replay" "pa.dep_im" "pa_dep_im_xlsx_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/synthetic_pa_rows.csv")" \
+  data quarantine --file "$OUT_DIR/fixtures/synthetic_pa_rows.csv" --dialect pa_dep_im_xlsx_v1 --source pa.dep_im --emit-report --check-pii --json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["accepted_tons_sum"]=="103947203" and d["report"]["duplicate_candidates_flagged"]==2 and d["report"]["rows_dropped"]==0' "$OUT_DIR/quarantine-pa.json"
 
-run_fq "quarantine-va" "Replay" "va.dmm" "va_dmm_xls_biff8_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/va_2025.xls")" \
-  data quarantine --file "$OUT_DIR/fixtures/va_2025.xls" --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report --check-pii --json
+run_fq "quarantine-va" "Replay" "va.dmm" "va_dmm_xls_biff8_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/synthetic_va_biff8tbl_rows.xls")" \
+  data quarantine --file "$OUT_DIR/fixtures/synthetic_va_biff8tbl_rows.xls" --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report --check-pii --json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["accepted_tons_sum"]=="68927119" and d["report"]["rows_accepted"]==422' "$OUT_DIR/quarantine-va.json"
 
 # Planted Defect 7(a) check: a raw 512-byte OLE2 `.xls` MUST refuse. Only the isolated ingest worker
@@ -198,8 +200,8 @@ if [[ "$RAW_OLE2_RC" -ne 4 ]]; then
 fi
 python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1])); assert e["refusal"]["code"]=="FQUARRY-REF-531" and e.get("data") is None, e' "$OUT_DIR/va_raw_ole2_refusal.json"
 
-run_fq "quarantine-ok" "Replay" "ok.dom" "ok_dom_pdf_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/ok_2025.csv")" \
-  data quarantine --file "$OUT_DIR/fixtures/ok_2025.csv" --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json
+run_fq "quarantine-ok" "Replay" "ok.dom" "ok_dom_pdf_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/synthetic_ok_rows.csv")" \
+  data quarantine --file "$OUT_DIR/fixtures/synthetic_ok_rows.csv" --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["accepted_tons_sum"]=="89110302" and d["report"]["rows_excluded"]==2' "$OUT_DIR/quarantine-ok.json"
 
 run_fq "quarantine-msha" "Replay" "msha.mines" "msha_pipe_zip_v1" 0 "" "$(sha256_file "$OUT_DIR/fixtures/msha_latin1.txt")" \
@@ -213,8 +215,8 @@ run_fq "quarantine-pii-refusal" "Replay" "fmcsa.census" "fmcsa_census_csv_v1" 7 
 run_fq "quarantine-zero-suppression-refusal" "Replay" "usgs.agg_ts" "usgs_agg_ts_xlsx_v1" 3 "FQUARRY-REF-254" "$(sha256_file "$OUT_DIR/fixtures/usgs_zero_supp.csv")" \
   data quarantine --file "$OUT_DIR/fixtures/usgs_zero_supp.csv" --dialect usgs_agg_ts_xlsx_v1 --source usgs.agg_ts --json
 
-run_fq "quarantine-unregistered-dialect-refusal" "Replay" "pa.dep_im" "bogus_v9" 3 "FQUARRY-REF-260" "$(sha256_file "$OUT_DIR/fixtures/pa_2025.csv")" \
-  data quarantine --file "$OUT_DIR/fixtures/pa_2025.csv" --dialect bogus_v9 --source pa.dep_im --json
+run_fq "quarantine-unregistered-dialect-refusal" "Replay" "pa.dep_im" "bogus_v9" 3 "FQUARRY-REF-260" "$(sha256_file "$OUT_DIR/fixtures/synthetic_pa_rows.csv")" \
+  data quarantine --file "$OUT_DIR/fixtures/synthetic_pa_rows.csv" --dialect bogus_v9 --source pa.dep_im --json
 
 run_fq "dialect-list-remedy" "Reality" "pa.dep_im" "pa_dep_im_xlsx_v1" 0 "" "$ZERO_DIGEST" \
   data dialect list --source pa.dep_im --json

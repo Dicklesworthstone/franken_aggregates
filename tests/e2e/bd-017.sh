@@ -235,6 +235,12 @@ PY
 STEP1_OUT="${OUT_ROOT}/step1_build.log"
 T0="$(now_ms)"
 CLI_BIN=""
+# BD017_TARGET_BIN=1 means the caller just built the example into the cargo target dir, e.g. with
+# `xtask e2e-log script --package fquarry-wire --example bd017_steplog_cli -- tests/e2e/bd-017.sh`
+# at an exact commit on an rch worker, where there is no `rch` to delegate the build to.
+if [[ -z "${BD017_CLI_BIN:-}" && "${BD017_TARGET_BIN:-}" == "1" ]]; then
+    BD017_CLI_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/examples/bd017_steplog_cli"
+fi
 if [[ -n "${BD017_CLI_BIN:-}" ]]; then
     STEP1_CMD="check-executable ${BD017_CLI_BIN}"
     if [[ -x "${BD017_CLI_BIN}" ]]; then
@@ -461,3 +467,6 @@ if [[ "${FAILURES}" -ne 0 ]]; then
 fi
 
 echo "BD-017 smoke log written to ${SMOKE_LOG} (10 steps, 0 failures, valid_log_digest=${VALID_LOG_DIGEST})"
+# Echo the log itself so a run on an rch worker still returns the evidence.
+echo "BD-017 smoke log $(wc -c < "${SMOKE_LOG}" | tr -d ' ') bytes, blake3 $(b3_file_hex "${SMOKE_LOG}"):"
+cat "${SMOKE_LOG}"

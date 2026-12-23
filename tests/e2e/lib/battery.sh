@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Runs one known-answer battery from its pins to a verdict. Each tests/e2e/bd-021.NN.sh names its gate and case program:
+#   battery.sh run GATE CASE_PROGRAM      GATE is a folder of crates/fquarry-verify/fixtures/known_answers
+#
+# Steps: pins, every registered case and control, oracle, bundle, verify, and verify-mutated-omit, -reorder, -duplicate
+# and -alter. `xtask e2e-log run` runs and records each one. What a case must answer comes from the gate's stage.json,
+# which derive_stages.py derives from the fixtures without product code.
+#
+# The bundle step runs the registered steps again in a log of their own, because a bundle holds those steps and nothing
+# else. Then each principal does its part with its own key: the producer drafts and seals, the witness signs what it
+# read in the log, and the verifier writes the trust root.
+#
+# Needs xtask, fquarry-verify and the case program, built from the commit under test.
+#   BATTERY_BIN_DIR    the folder they were built in (default: $CARGO_TARGET_DIR/debug or target/debug)
+#   BATTERY_COMMIT     the full commit id, and BATTERY_TREE an export of it (default: an export of HEAD)
+#   BATTERY_MANIFEST   the CleanBuildManifest of that build (default: measured here)
+#   BATTERY_OUT        a new output folder outside the tree; BATTERY_RUN_ID names the run
+#   BATTERY_PRODUCER, BATTERY_WITNESS, BATTERY_VERIFIER   OS users, for a caller that may `sudo -u` to them
+# Without those users the caller plays all three parts. That shows that the mechanism works; it is no custody, and the
+# verdict stays a self-check (ADR-VERIFY-06, ADJ-R1-3).
+#
+# Exit 0: verdict Pass, and each altered bundle refused for its own defect. 8: a step differed. 5: it could not start.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+REPO="$PWD"
+MODE="${1:?run or bundle}" GATE="${2:?gate folder}" CASE_PROGRAM="${3:?case program}"
+FIXTURES="crates/fquarry-verify/fixtures/known_answers"
+STAGE="$REPO/$FIXTURES/$GATE/stage.json"
+BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-$REPO/target}/debug}"
+XTASK="$BIN_DIR/xtask" VERIFY="$BIN_DIR/fquarry-verify" CASE="$BIN_DIR/examples/$CASE_PROGRAM"
+PRODUCER="${BATTERY_PRODUCER:-}" WITNESS="${BATTERY_WITNESS:-}" VERIFIER="${BATTERY_VERIFIER:-}"
+
+stages() { python3 -I "$FIXTURES/derive_stages.py" "$1" "$GATE"; }
+stop() { echo "$GATE: $1" >&2; exit "${2:-8}"; }
+
+# by OS_USER PROGRAM ARG...: run the program as that user, or as the caller if the user is empty.
+by() {
+  local user="$1"
+  shift
+  if [[ -n "$user" ]]; then sudo -n -u "$user" -- "$@"; else "$@"; fi
+}
+
+# log_step OS_USER LOG ROSTER RUN_ID STEP EXIT REFUSAL|- DETAIL_JSON [e2e-log options...] -- PROGRAM ARG...
+log_step() {
+  local user="$1" log="$2" roster="$3" run="$4" step="$5" expected="$6" refusal="$7" detail="$8" status
+  shift 8
+  [[ "$refusal" == - ]] || set -- --expect-refusal "$refusal" "$@"
+  status="$(by "$user" "$XTASK" e2e-log run --log "$log" --roster "$roster" --run-id "$run" --step "$step" \
+    --world Replay --expect-exit "$expected" --detail-json "$detail" "$@")" || stop "step $step differed: $status"
+  TAIL="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["record_digest"])' "$status")"
+}
+
+# log_cases OS_USER LOG ROSTER RUN_ID FOLDER [e2e-log options...]: every registered case and control, in order.
+log_cases() {
+  local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs kind input options
+  shift 5
+  while IFS=$'\t' read -r step expected refusal answer inputs; do
+    options=()
+    while read -r input; do options+=(--input "$input"); done <"$OUT/inputs"
+    if [[ "$refusal" == - ]]; then kind=case; else kind=control; fi
+    log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" \
+      "{\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\"}" \
+      "${options[@]}" "$@" --output "$step=$folder/$step.answer" --stdout-file "$folder/$step.out" \
+      --stderr-file "$folder/$step.err" -- \
+      "$CASE" --fixtures "$FIXTURES/$GATE" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
+    [[ "$(python3 -I tests/e2e/lib/b3sum.py "$folder/$step.answer")" == "$answer" ]] ||
+      stop "$step answered $(cat "$folder/$step.answer"), which is not the answer derived from the fixtures"
+  done <"$OUT/steps"
+}
+
+public_key() { # OS_USER KEY_FILE
+  by "$1" "$XTASK" verify-bundle public-key --key "$2" |
+    python3 -I -c 'import json,sys; print(json.load(sys.stdin)["public_key_hex"])'
+}
+
+bundle() {
+  local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle start end change
+  local producer="${PRODUCER:-local-producer}" witness="${WITNESS:-local-witness}"
+  oracle="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["registration"]["allowed_oracles"][0])' \
+    "$STAGE")"
+  start="$(python3 -I -c 'import time; print(time.time_ns())')"
+  end="$((start + 3600000000000))"
+  by "$PRODUCER" "$XTASK" verify-bundle keygen --key "$p/key"
+  by "$WITNESS" "$XTASK" verify-bundle keygen --key "$w/key"
+
+  by "$PRODUCER" "$XTASK" verify-bundle roster --stage "$STAGE" --out "$p/roster.json"
+  by "$PRODUCER" "$XTASK" e2e-log begin --log "$p/log.jsonl" --roster "$p/roster.json" --run-id "$RUN_ID-registered"
+  log_cases "$PRODUCER" "$p/log.jsonl" "$p/roster.json" "$RUN_ID-registered" "$p" --input "oracle=$OUT/oracle.out"
+  by "$PRODUCER" "$XTASK" verify-bundle draft --stage "$STAGE" --manifest "$MANIFEST" --log "$p/log.jsonl" \
+    --commit "$COMMIT" --commit-tree "$TREE" --bin-dir "$BIN_DIR" --producer "$producer" \
+    --storage "file://$p" --oracle "$oracle=oracle" --out "$p/draft.json"
+  by "$WITNESS" "$XTASK" verify-bundle witness --draft "$p/draft.json" --stage "$STAGE" --log "$p/log.jsonl" \
+    --window-start "$start" --window-end "$end" --principal "$witness" --key-id "$witness-1" --key "$w/key" \
+    --out "$w/witness.json"
+  by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/draft.json" --witness "$w/witness.json" \
+    --key-id "$producer-1" --key "$p/key" --out "$p/bundle.json"
+
+  # What a producer would send that changes the run and signs the result: without the last case, with the first two
+  # steps swapped, with the first step twice, and with another answer to the last case.
+  by "$PRODUCER" python3 -I -c 'import json,sys
+folder, last = sys.argv[1:]
+draft = json.load(open(f"{folder}/draft.json"))
+steps, outputs = draft["steps"], draft["outputs"]
+for change, altered in {
+    "omit": {"steps": [step for step in steps if step["step"] != last]},
+    "reorder": {"steps": [steps[1], steps[0], *steps[2:]]},
+    "duplicate": {"steps": [steps[0], *steps]},
+    "alter": {"outputs": [{**each, "digest": "0" * 64} if each["name"] == last else each for each in outputs]},
+}.items():
+    json.dump({**draft, **altered}, open(f"{folder}/{change}-draft.json", "x"))' "$p" "$LAST_CASE"
+  for change in omit reorder duplicate alter; do
+    by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/$change-draft.json" --witness "$w/witness.json" \
+      --key-id "$producer-1" --key "$p/key" --out "$p/$change-bundle.json"
+  done
+
+  by "$VERIFIER" "$XTASK" verify-bundle trust-root --id "$GATE-trust-root" --verifier "${VERIFIER:-local-verifier}" \
+    --stage "$STAGE" --manifest "$MANIFEST" \
+    --producer "$producer:$producer-1:$(public_key "$PRODUCER" "$p/key")" \
+    --witness "$witness:$witness-1:$(public_key "$WITNESS" "$w/key")" --out "$v/trust.json"
+}
+
+if [[ "$MODE" == bundle ]]; then
+  bundle
+  exit 0
+fi
+[[ "$MODE" == run ]] || stop "unknown mode $MODE" 2
+
+for binary in "$XTASK" "$VERIFY" "$CASE"; do
+  [[ -x "$binary" ]] || stop "missing $binary; build xtask, fquarry-verify and the example $CASE_PROGRAM first" 5
+done
+RUN_ID="${BATTERY_RUN_ID:-$GATE-$(date -u +%Y%m%dT%H%M%SZ)}"
+OUT="${BATTERY_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/fquarry-battery.XXXXXX")/$RUN_ID}"
+[[ ! -e "$OUT" ]] || stop "the output folder $OUT exists" 5
+mkdir -p "$OUT" || exit 5
+for part in "producer $PRODUCER" "witness $WITNESS" "verifier $VERIFIER"; do
+  mkdir "$OUT/${part%% *}"
+  [[ -z "${part#* }" ]] || chown "${part#* }" "$OUT/${part%% *}"
+done
+if [[ -n "${BATTERY_COMMIT:-}" ]]; then
+  COMMIT="$BATTERY_COMMIT" TREE="${BATTERY_TREE:?BATTERY_COMMIT needs BATTERY_TREE}"
+else
+  COMMIT="$(git rev-parse HEAD)" TREE="$OUT/tree"
+  mkdir "$TREE"
+  git archive "$COMMIT" | tar -x -C "$TREE"
+fi
+MANIFEST="${BATTERY_MANIFEST:-$OUT/manifest.json}"
+if [[ -z "${BATTERY_MANIFEST:-}" ]]; then
+  "$XTASK" check-allowlist --runner-kind rch --runner-host "$(hostname)" --manifest-out "$MANIFEST" \
+    >"$OUT/check-allowlist.out" || stop "no build manifest: $(tail -c 600 "$OUT/check-allowlist.out")"
+fi
+CUT="$(python3 -I -c 'import json,sys
+print(json.load(open(sys.argv[1]))["registration"]["expected_steps"][0]["expected_cut"])' "$STAGE")"
+stages steps >"$OUT/steps"
+stages inputs >"$OUT/inputs"
+LAST_CASE="$(awk -F '\t' '$3 == "-" {last = $1} END {print last}' "$OUT/steps")"
+export BATTERY_BIN_DIR="$BIN_DIR" RUN_ID OUT COMMIT TREE MANIFEST CUT LAST_CASE
+
+LOG="$OUT/smoke_log.jsonl" ROSTER="$OUT/roster.json"
+python3 -I - "$OUT/steps" "$GATE" "$ROSTER" <<'PY'
+import json, sys
+cases = [line.split("\t")[0] for line in open(sys.argv[1])]
+fields = ["case_id", "expected_digest", "inputs_digest"]
+steps = [
+    {"step": step, "world": "Replay", "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
+    for step in ["pins", *cases, "oracle", "bundle", "verify",
+                 "verify-mutated-omit", "verify-mutated-reorder", "verify-mutated-duplicate", "verify-mutated-alter"]
+]
+roster = {"schema": "fquarry.step_roster.v1", "roster_id": f"{sys.argv[2]}-e2e-v2", "steps": steps}
+json.dump(roster, open(sys.argv[3], "x"))
+PY
+"$XTASK" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.out" || stop "no log" 5
+
+INPUTS="$(head -1 "$OUT/steps" | cut -f5)"
+# step NAME EXIT REFUSAL|- [e2e-log options...] -- PROGRAM ARG...: a step of this script's own log.
+step() {
+  local name="$1" expected="$2" refusal="$3"
+  shift 3
+  log_step "" "$LOG" "$ROSTER" "$RUN_ID" "$name" "$expected" "$refusal" \
+    "{\"case_id\":\"$GATE\",\"expected_digest\":null,\"inputs_digest\":\"$INPUTS\"}" "$@"
+}
+step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file "$OUT/pins.out" \
+  --stderr-file "$OUT/pins.err" -- python3 -I "$FIXTURES/derive_stages.py" check "$GATE"
+mkdir "$OUT/cases"
+log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
+step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
+  python3 -I "$FIXTURES/derive_stages.py" oracle "$GATE"
+step bundle 0 - --stdout-file "$OUT/bundle.out" --stderr-file "$OUT/bundle.err" \
+  --output "bundle=$OUT/producer/bundle.json" --output "omit=$OUT/producer/omit-bundle.json" \
+  --output "reorder=$OUT/producer/reorder-bundle.json" --output "duplicate=$OUT/producer/duplicate-bundle.json" \
+  --output "alter=$OUT/producer/alter-bundle.json" --output "trust-root=$OUT/verifier/trust.json" -- \
+  bash tests/e2e/lib/battery.sh bundle "$GATE" "$CASE_PROGRAM"
+
+AS_VERIFIER=()
+[[ -z "$VERIFIER" ]] || AS_VERIFIER=(sudo -n -u "$VERIFIER" --)
+judge() { # BUNDLE: the verifier's command, one word per line
+  printf '%s\n' ${AS_VERIFIER[@]+"${AS_VERIFIER[@]}"} env -i "$VERIFY" bundle --trust "$OUT/verifier/trust.json" \
+    --source-tree "$TREE" --json "$OUT/producer/$1"
+}
+COMMAND=()
+while IFS= read -r word; do COMMAND+=("$word"); done < <(judge bundle.json)
+step verify 0 - --input "bundle=$OUT/producer/bundle.json" --stdout-file "$OUT/verify.out" \
+  --stderr-file "$OUT/verify.err" --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun -- \
+  "${COMMAND[@]}"
+for change in omit reorder duplicate alter; do
+  case "$change" in
+    omit) defect="step coverage failure (OmittedStep)" ;;
+    reorder) defect="step coverage failure (ReorderedStep)" ;;
+    duplicate) defect="step coverage failure (DuplicateStep)" ;;
+    alter) defect="rerun output \`$LAST_CASE\` mismatch" ;;
+  esac
+  COMMAND=()
+  while IFS= read -r word; do COMMAND+=("$word"); done < <(judge "$change-bundle.json")
+  step "verify-mutated-$change" 8 FQUARRY-REF-233 --input "bundle=$OUT/producer/$change-bundle.json" \
+    --stdout-file "$OUT/$change.out" --stderr-file "$OUT/$change.err" -- "${COMMAND[@]}"
+  grep -qF "$defect" "$OUT/$change.out" ||
+    stop "the $change bundle was refused for another reason: $(cat "$OUT/$change.out")"
+done
+
+"$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
+  >"$OUT/check.out" || stop "the log does not check: $(cat "$OUT/check.out")"
+custody="one OS user, self-check only"
+[[ -z "$PRODUCER" || -z "$VERIFIER" ]] || custody="$PRODUCER and $VERIFIER"
+echo "$GATE: verdict Pass at commit $COMMIT ($custody); the four altered bundles were refused; log $LOG"
