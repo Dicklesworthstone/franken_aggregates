@@ -261,7 +261,8 @@ local `--file` through `fquarry-runtime::quarantine`. Build the worker from the 
 `ingest/Cargo.toml` workspace; main has no Cargo edge into ingest or its ZIP parser.
 The registered `--timeout-ms` option accepts 0 through 30000 (default 30000) and requires
 `--worker-bin`. Worker input is bounded to 64 MiB. Stdin remains available only on the
-existing inline path. ZIP signatures on that path require the worker with REF-531/4;
+existing inline path. ZIP signatures on that path require the worker with REF-531/4, and so does a table with
+the flag column of a `withheld_by_flag` rule, because only the worker turns its printed zeros into absences;
 an unavailable optional executable also returns REF-531/4 before dispatch.
 
 For example, a locally mirrored MSHA archive can be quarantined with:
@@ -529,9 +530,13 @@ route takes this schema (FQUARRY-REF-492, exit 2).
 
 `claim` is an id from core's `MEASURES`; an unknown one refuses with the list. `receipt_sha256` is the mirror
 receipt of the file. `support` is a postal code, or `US` for every row of a file that names states. `period` is a
-year and is left out for a list as it stood at the capture.
+year and is left out for a list as it stood at the capture. A claim on BLS quarry counts takes a quarter such as
+`2026-Q1`, and also a county's five digits as `support`. A claim on the crushed stone that USGS reports takes a
+state or `US` and a year or quarter, and answers in metric tons. A figure that BLS or USGS withholds refuses with
+FQUARRY-REF-201 (exit 3).
 
-Each answer gives value, unit, support, period, capture time, publisher, licence tier, the digests of receipt,
+Each answer gives value, unit, support, period, capture time, first availability (`Unknown` as long as no outside
+witness proves it), evidence class, publisher, licence tier, the digests of receipt,
 content, terms and rows, the rows used and excluded, and findings such as a printed total that differs. A
 combination comes in `result`, only for claims of one measure (FQUARRY-REF-101, exit 3). The rows' digest is
 checked before the first row is read. A missing or changed file, or a record of another receipt, refuses with
@@ -771,6 +776,10 @@ row conservation. Native JSON is accepted only under the registered `json`, `jso
 `csv_or_json` and `arcgis_json_or_csv` containers; the last requires `arcgis_feature_set`.
 JSON-looking input without a selection refuses, and a JSON-only dialect cannot fall back to
 delimited text.
+
+`bls_series` reads a whole answer of the BLS public data API. Its pointer is empty, and its columns must take all
+eight fields: `seriesID`, `year`, `period`, `periodName`, `latest`, `value`, `footnotes/code` and
+`footnotes/text`. The rules are in the `fquarry-ingest` contract.
 
 The decoder preserves number lexemes without binary floating-point conversion. Mathematically
 integral decimal and exponent values become exact checked `i128` integers; out-of-range

@@ -11,10 +11,18 @@
     { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-brsqc", "world": "Reality" },
     { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-crsqc", "world": "Reality" },
     { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-usgs", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-qcew", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-ppi", "world": "Reality" },
     { "required_detail_fields": ["missing", "staged", "synthetic"], "step": "stage", "world": "Reality" },
     { "required_detail_fields": ["manifest_sha256", "source_count", "synthetic"], "step": "corpus-build", "world": "Reality" },
     { "required_detail_fields": [], "step": "claim-show", "world": "Reality" },
     { "required_detail_fields": ["value"], "step": "sum-of-states", "world": "Reality" },
-    { "required_detail_fields": [], "step": "mixed-kinds", "world": "Reality" }
+    { "required_detail_fields": [], "step": "mixed-kinds", "world": "Reality" },
+    { "required_detail_fields": [], "step": "quarry-jobs", "world": "Reality" },
+    { "required_detail_fields": [], "step": "withheld-jobs", "world": "Reality" },
+    { "required_detail_fields": [], "step": "stone-sold", "world": "Reality" },
+    { "required_detail_fields": ["value"], "step": "stone-of-five", "world": "Reality" },
+    { "required_detail_fields": [], "step": "stone-withheld", "world": "Reality" },
+    { "required_detail_fields": ["tests_run"], "step": "reader-tests", "world": "Reality" }
   ]
 }

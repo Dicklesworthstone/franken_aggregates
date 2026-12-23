@@ -241,6 +241,7 @@ fn stored_tables_answer_with_value_unit_support_time_licence_and_digests() {
     assert_eq!(nation["unit"], "count");
     assert_eq!(nation["support"], json!(["US"]));
     assert_eq!(nation["as_of"], "1795996800000000000");
+    assert_eq!(nation["first_available"], "Unknown");
     assert_eq!(nation["source"]["licence"]["tier"], "T1PublicDomain");
     assert_eq!(nation["source"]["receipt_sha256"], json!(mines));
     assert_eq!(

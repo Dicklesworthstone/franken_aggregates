@@ -313,7 +313,7 @@ fn execute(
                 "json_table":"--json-table FILE selects an exact JSON pointer and exhaustive native-to-output column mapping",
                 "json_table_selection_fields":["pointer","shape","columns"],
                 "json_table_column_fields":["field","output_header"],
-                "json_table_shapes":["record_array","arcgis_feature_set"],
+                "json_table_shapes":["record_array","arcgis_feature_set","bls_series"],
                 "json_table_scope":"selected response table only; exact integers and explicit null absence; no geometry interpretation, whole-service coverage or source authentication",
                 "pdf_table":"--pdf-table FILE selects pages, the lines above and below one table, its columns by position and its printed totals",
                 "pdf_table_selection_fields":["first_page","last_page","heading","first_number","header_end","ends","columns","row_column","row_tolerance","no_figure","flag","totals"],

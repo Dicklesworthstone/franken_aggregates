@@ -25,6 +25,7 @@ use fquarry_wire::corpus::delimited::{
 use fquarry_wire::corpus::pdf_table::PdfExtractorPin;
 use fquarry_wire::corpus::quarantine_worker::QuarantineWorkerResult;
 use fquarry_wire::corpus::roster::RosterAgreement;
+use fquarry_wire::corpus::table_rows::WithheldByFlag;
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CORPUS_WIRE_BUDGET, CompiledSourceRef, CorpusTier, FMT_CORPUS_1,
     FMT_DIALECT_1, LineageRoleWire, MeasurementLineageWire, QuarantineReportWire,
@@ -84,6 +85,8 @@ struct DialectDocRow {
     untrusted_text_columns: Vec<String>,
     #[serde(default)]
     quote_rule: QuoteRule,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    withheld_by_flag: Vec<WithheldByFlag>,
     notes: String,
 }
 
@@ -570,6 +573,17 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             ),
             quarantine_remedy(file_path, dialect_id, source_id),
         ));
+    }
+    // The ingest worker alone turns the zeros of a flagged row into absences.
+    let mut flags = dialect.withheld_by_flag.iter().map(|rule| &rule.flag);
+    if flags.any(|flag| headers.contains(flag)) {
+        return Err(QueryError {
+            code: "FQUARRY-REF-531",
+            exit: 4,
+            message: "a table with a disclosure flag requires --worker-bin \
+                /absolute/path/to/fquarry-ingest from the isolated ingest build"
+                .into(),
+        });
     }
     let pii_cols: BTreeSet<String> = dialect
         .pii_drop_columns

@@ -462,6 +462,26 @@ fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negati
     ]));
     assert_eq!(qcew_ref.exit, ExitCode::DomainRefusal);
     assert_eq!(qcew_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-254");
+
+    // With the publisher's own flag column the zeros are absences, and only the ingest worker makes them so.
+    fs::write(
+        &qcew_empl_path,
+        "area_fips,disclosure_code,month3_emplvl\n48497,N,0\n",
+    )
+    .unwrap();
+    let flagged = run(&argv(&[
+        "data",
+        "quarantine",
+        "--file",
+        qcew_empl_path.to_str().unwrap(),
+        "--dialect",
+        "bls_qcew_csv_v1",
+        "--source",
+        "bls.qcew",
+        "--json",
+    ]));
+    assert_eq!(flagged.exit, ExitCode::Degraded);
+    assert_eq!(flagged.refusal.as_ref().unwrap().code, "FQUARRY-REF-531");
 }
 
 #[test]
