@@ -34,7 +34,6 @@ use fquarry_ledger::forecast_registry::{
     audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_archived_outcome,
     decode_commitment_strict, decode_committed_discrete_distribution, decode_committed_probability,
     diagnose_discrete_forecast, dot_effective_observations, dot_min_monthly_items,
-    dual_chronology_eligible,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, outcome_request, read_bd048_tape_dir,
     register_gate_fcst_03_dot_monitor, resolve_against_snapshot, score_brier_exact,
@@ -306,12 +305,14 @@ fn build_signed_tape(
 fn build_signed_two_opportunity_tape(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
+    second_vintage: &str,
 ) -> RawDay1Tape {
     let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
     let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
     let mut second = roster.rows[0].clone();
     second.opportunity = "opp.bls.wpu1321.2027-01".into();
     second.period = "2027-01".into();
+    second.outcome_vintage = second_vintage.into();
     roster.rows.push(second);
     let (roster_bytes, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
     tape.roster_raw_bytes = roster_bytes;
@@ -320,6 +321,7 @@ fn build_signed_two_opportunity_tape(
         let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
         commitment.roster_digest = roster_digest.clone();
         commitment.opportunity = row.opportunity.clone();
+        commitment.target_vintage = row.outcome_vintage.clone();
         let (bytes, digest) = commitment.canonical_bytes_and_digest().unwrap();
         entry.commitment_raw_bytes = bytes;
         let mut witness: IntakeWitnessRecord =
@@ -334,7 +336,7 @@ fn build_signed_two_opportunity_tape(
 #[test]
 fn witnessed_registration_appends_replays_scores_and_preserves_day1_genesis() {
     let (sk, trust) = fixture_keypair();
-    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let complete = build_signed_two_opportunity_tape(&sk, &trust, "preliminary_first_print");
     let mut day1 = complete.clone();
     let pending = day1.entries.pop().unwrap();
     let dir = tempdir().unwrap();
@@ -577,7 +579,7 @@ fn witnessed_registration_cannot_rewrite_a_closed_disposition_or_committed_witne
 #[test]
 fn concurrent_witnessed_registrations_preserve_both_admissions() {
     let (sk, trust) = fixture_keypair();
-    let complete = build_signed_two_opportunity_tape(&sk, &trust);
+    let complete = build_signed_two_opportunity_tape(&sk, &trust, "preliminary_first_print");
     let mut day1 = complete.clone();
     day1.entries.clear();
     let dir = tempdir().unwrap();
@@ -847,7 +849,11 @@ fn commitment_jcs_recomputation_key_order_invariant_and_one_byte_sensitive() {
 }
 
 /// Change what an entry commits to, with a genuine witness and time proof for the changed commitment.
-fn recommit(sk: &SigningKey, entry: &mut RawTapeEntry, change: fn(&mut ForecastCommitment)) {
+fn recommit(
+    sk: &SigningKey,
+    entry: &mut RawTapeEntry,
+    change: impl FnOnce(&mut ForecastCommitment),
+) {
     let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
     change(&mut commitment);
     let mut witness: IntakeWitnessRecord =
@@ -1395,7 +1401,7 @@ fn planted_negative_defect3_append_only_store_atomic_prevalidation_and_immutabil
 #[test]
 fn forecast_stale_and_concurrent_handles_preserve_both_resolutions() {
     let (sk, trust) = fixture_keypair();
-    let tape = build_signed_two_opportunity_tape(&sk, &trust);
+    let tape = build_signed_two_opportunity_tape(&sk, &trust, "preliminary_first_print");
     let cut = EvidenceCutId::new("cut.forecast.concurrent").unwrap();
     for concurrent in [false, true] {
         let dir = tempdir().unwrap();
@@ -3122,75 +3128,179 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    // Property (a): any single-byte tamper to a pinned stream, manifest, witness or time proof
-    // fails import BEFORE chronology.
+    // Property (a): one changed byte, wherever it is, is refused before chronology. The tape is late
+    // as it stands, so an import that got as far as chronology would say so.
     #[test]
     fn prop_single_byte_tamper_always_fails_import(
-        target_slot in 0usize..6,
-        flip_pos_pct in 0usize..100,
+        intake in 100i128..150,
+        inputs in prop::collection::vec(any::<u8>(), 1..200),
+        position in any::<prop::sample::Index>(),
+        flip in 1u8..=255,
     ) {
         let dir = tempdir().unwrap();
         let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
-        let (sk, trust) = fixture_keypair();
-        let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-        let buf = match target_slot {
-            0 => &mut tape.entries[0].commitment_raw_bytes,
-            1 => &mut tape.entries[0].distribution_bytes,
-            2 => &mut tape.entries[0].baseline_bytes,
-            3 => &mut tape.entries[0].input_bytes,
-            4 => &mut tape.entries[0].witness_raw_bytes,
-            _ => tape.entries[0].time_evidence.as_mut().unwrap(),
-        };
-        let idx = (flip_pos_pct * buf.len()) / 100;
-        let idx = idx.min(buf.len() - 1);
-        buf[idx] ^= 0x01;
         let cut = EvidenceCutId::new("cut.prop.tamper").unwrap();
-        let res = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None);
-        prop_assert!(res.is_err());
+        let (sk, trust) = fixture_keypair();
+        let (mut late, _, _) = build_signed_tape(&sk, &trust, intake, 100, Some(300), Some(90));
+        late.entries[0].input_bytes = inputs;
+        let pinned =
+            ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &late.entries[0].input_bytes);
+        recommit(&sk, &mut late.entries[0], |said| said.input_manifest = pinned);
+        let import =
+            |tape: &RawDay1Tape| import_day1_tape_into_cas(&cas, tape, &trust, &cut, None, false, None);
+        let untouched = import(&late).unwrap_err();
+        prop_assert!(untouched.message().contains("late intake (N1)"), "{untouched:?}");
+        for part in 0..7 {
+            let mut tape = late.clone();
+            let entry = &mut tape.entries[0];
+            let bytes = match part {
+                0 => &mut entry.commitment_raw_bytes,
+                1 => &mut entry.distribution_bytes,
+                2 => &mut entry.baseline_bytes,
+                3 => &mut entry.input_bytes,
+                4 => &mut entry.witness_raw_bytes,
+                5 => entry.time_evidence.as_mut().unwrap(),
+                _ => &mut tape.roster_raw_bytes,
+            };
+            let changed = position.index(bytes.len());
+            bytes[changed] ^= flip;
+            let error = import(&tape).unwrap_err();
+            prop_assert!(!error.message().contains("(N"), "part {part}, byte {changed}: {error:?}");
+        }
     }
 
-    // Property (b): resolver scores iff intake_upper < deadline AND intake_upper < disclosure_lower.
+    // Property (b): a forecast is scored iff its intake upper bound is strictly below both the deadline
+    // and the earliest disclosure, whether the roster knew that date or only the release shows it.
     #[test]
     fn prop_dual_chronology_exact_strict_inequality(
-        intake in -1000i128..1000,
-        deadline in -1000i128..1000,
-        disc_lo in -1000i128..1000,
+        intake in 100i128..108,
+        deadline in 100i128..108,
+        disclosed in prop::option::of(100i128..108),
+        roster_knew in any::<bool>(),
     ) {
-        let eligible = dual_chronology_eligible(intake, deadline, Some(disc_lo));
-        prop_assert_eq!(eligible, intake < deadline && intake < disc_lo);
-        prop_assert!(!dual_chronology_eligible(intake, deadline, None));
-    }
-
-    // Property (c): later revision editions never overwrite initial target_vintage (always REF-222).
-    #[test]
-    fn prop_later_revisions_never_overwrite_initial_target(rev_num in 1u32..100) {
         let dir = tempdir().unwrap();
         let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+        let cut = EvidenceCutId::new("cut.prop.chronology").unwrap();
         let (sk, trust) = fixture_keypair();
-        let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
-        let cut = EvidenceCutId::new("cut.prop.rev").unwrap();
-        let mut imported =
-            import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
-        let edition = format!("revised_print_v{rev_num}");
-        let (snap, art) = make_snapshot_and_artifact(
+        let expected = disclosed.filter(|_| roster_knew);
+        let (tape, _, _) = build_signed_tape(&sk, &trust, intake, deadline, expected, Some(90));
+        let (release, artifact) = make_snapshot_and_artifact(
             &sk,
             &trust,
             SnapshotSpec {
-                edition: &edition,
+                disclosure_lo: disclosed,
                 ..SnapshotSpec::bls_first_print()
             },
         );
-        let err = resolve_against_snapshot(&cas, &mut imported, &snap, &art, &trust, false)
-            .unwrap_err();
-        prop_assert_eq!(err.code(), "FQUARRY-REF-222");
-        prop_assert_eq!(err.exit_code(), 8);
+        let scored = import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None)
+            .and_then(|mut imported| {
+                resolve_against_snapshot(&cas, &mut imported, &release, &artifact, &trust, false)
+            })
+            .is_ok_and(|(receipt, _)| receipt.scored);
+        prop_assert_eq!(scored, intake < deadline && disclosed.is_some_and(|first| intake < first));
     }
 
-    // Property (d): omitted and open due rows keep closed_ratio_equals_one == false; evidenced
-    // closed dispositions (Declined, never bare Resolved!) on original capture close iff all closed.
+    // Property (c): whatever order the editions of a cell come in, each row closes on the first release
+    // of its own edition, keeps that receipt and refuses everything else.
+    #[test]
+    fn prop_later_revisions_never_overwrite_initial_target(
+        releases in prop::collection::vec((0usize..4, 1i128..100_000), 1..10),
+    ) {
+        const EDITIONS: [&str; 4] =
+            ["preliminary_first_print", "revised_1m", "revised_4m", "benchmark"];
+        const TARGETS: [(&str, &str); 2] = [
+            ("opp.bls.wpu1321.2026-12", EDITIONS[0]),
+            ("opp.bls.wpu1321.2027-01", EDITIONS[2]),
+        ];
+        let dir = tempdir().unwrap();
+        let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+        let cut = EvidenceCutId::new("cut.prop.rev").unwrap();
+        let (sk, trust) = fixture_keypair();
+        let tape = build_signed_two_opportunity_tape(&sk, &trust, TARGETS[1].1);
+        let mut imported =
+            import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
+        let mut kept: BTreeMap<String, _> = BTreeMap::new();
+        for (edition, value) in releases {
+            for (opp, target) in TARGETS {
+                let (release, artifact) = make_snapshot_and_artifact(
+                    &sk,
+                    &trust,
+                    SnapshotSpec {
+                        opp,
+                        edition: EDITIONS[edition],
+                        actual_scaled: value,
+                        ..SnapshotSpec::bls_first_print()
+                    },
+                );
+                let answer =
+                    resolve_against_snapshot(&cas, &mut imported, &release, &artifact, &trust, false);
+                if EDITIONS[edition] == target && !kept.contains_key(opp) {
+                    let (receipt, _) = answer.unwrap();
+                    prop_assert_eq!(receipt.edition.as_str(), target);
+                    prop_assert_eq!(receipt.actual_value_scaled, Some(value));
+                    prop_assert_eq!(
+                        receipt.abs_error_forecast_scaled,
+                        Some(31_250i128.abs_diff(value))
+                    );
+                    kept.insert(opp.to_string(), receipt);
+                } else {
+                    let error = answer.unwrap_err();
+                    prop_assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+                }
+                prop_assert_eq!(&imported.receipts, &kept);
+            }
+        }
+    }
+
+    // INV-FCST-4: a request spends once. Its retry gets the first answer, and another payload under the
+    // same name is refused without a spend.
+    #[test]
+    fn prop_a_claim_family_spends_each_request_once(
+        requests in prop::collection::vec((0u8..6, 0u8..2), 1..24),
+    ) {
+        let family = register_gate_fcst_03_dot_monitor(0).unwrap().claim_family;
+        let mut registry = ClaimFamilyRegistry::default();
+        registry.register_family(family.clone()).unwrap();
+        let mut spent: BTreeMap<u8, SpendEntry> = BTreeMap::new();
+        for (name, payload) in requests {
+            let canonical_request = digest_of(&[payload]);
+            if let Some(first) = spent.get(&name) {
+                let again = SpendEntry { canonical_request, ..first.clone() };
+                let answer = registry.record_spend(again.clone());
+                if again == *first {
+                    prop_assert_eq!(answer.unwrap(), (again, false));
+                } else {
+                    let error = answer.unwrap_err();
+                    prop_assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
+                }
+            } else {
+                let index = NonZeroU64::new(spent.len() as u64 + 1).unwrap();
+                let entry = SpendEntry {
+                    family: family.id.clone(),
+                    index,
+                    request: format!("request-{name}"),
+                    canonical_request,
+                    alpha: alpha_for_index(index).unwrap(),
+                    disposition: InferentialDisposition::Admitted,
+                };
+                prop_assert_eq!(registry.record_spend(entry.clone()).unwrap(), (entry.clone(), true));
+                spent.insert(name, entry);
+            }
+            // The sum of 1/[20 j (j + 1)] up to n is n/[20 (n + 1)]; 8,400 is a multiple of every
+            // denominator up to j = 6.
+            let spends = registry.spends_for(&family.id);
+            let n = spent.len() as u128;
+            prop_assert_eq!(spends.len() as u128, n);
+            let total: u128 = spends.iter().map(|spend| 8_400 / spend.alpha.den()).sum();
+            prop_assert_eq!(total, 420 * n / (n + 1));
+        }
+    }
+
+    // Property (d): every due row stays in the count, whether its submission was refused as late, is
+    // still open or is missing from the tape, and the ratio is 1 iff every row is closed.
     #[test]
     fn prop_roster_disposition_ratio_equals_one_iff_every_due_row_closed(
-        states in prop::collection::vec(0u8..3, 1..12),
+        states in prop::collection::vec(0u8..4, 1..12),
     ) {
         let dir = tempdir().unwrap();
         let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
@@ -3240,6 +3350,18 @@ proptest! {
                         opp.clone(),
                         RowDispositionRecord {
                             opportunity: opp,
+                            kind: OpportunityDisposition::Late,
+                            evidence_summary: "the submission came after the deadline".into(),
+                            evidence_digest: Some(digest_of(b"late submission")),
+                            refusal_code: Some("FQUARRY-REF-308".into()),
+                        },
+                    );
+                }
+                2 => {
+                    disps.insert(
+                        opp.clone(),
+                        RowDispositionRecord {
+                            opportunity: opp,
                             kind: OpportunityDisposition::Pending,
                             evidence_summary: "awaiting release".into(),
                             evidence_digest: None,
@@ -3271,7 +3393,15 @@ proptest! {
         let imported =
             import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
         let audit = audit_roster_coverage(&imported, None, false).unwrap();
-        let all_closed = states.iter().all(|&s| s == 0);
+        let rows_in = |state: u8| -> Vec<String> {
+            let rows = states.iter().enumerate().filter(|(_, s)| **s == state);
+            rows.map(|(i, _)| format!("opp.row.{i}")).collect()
+        };
+        prop_assert_eq!(audit.due_roster_rows, states.len());
+        prop_assert_eq!(audit.closed_dispositions, rows_in(0).len() + rows_in(1).len());
+        prop_assert_eq!(&audit.open_due_opportunities, &rows_in(2));
+        prop_assert_eq!(&audit.omitted_due_opportunities, &rows_in(3));
+        let all_closed = states.iter().all(|&s| s < 2);
         prop_assert_eq!(audit.closed_ratio_equals_one, all_closed);
         prop_assert_eq!(audit_roster_coverage(&imported, None, true).is_ok(), all_closed);
     }
