@@ -1,0 +1,18 @@
+{
+  "roster_id": "bd-006.gate-claim-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "world-family", "world": "Sim"},
+    {"step": "absence", "world": "Sim"},
+    {"step": "two-tickets", "world": "Sim"},
+    {"step": "revision", "world": "Sim"},
+    {"step": "double-count", "world": "Sim"},
+    {"step": "alias", "world": "Sim"},
+    {"step": "joint-uncertainty", "world": "Sim"},
+    {"step": "influence", "world": "Sim"},
+    {"step": "missing-root-and-false-proof", "world": "Sim"},
+    {"step": "bounds", "world": "Sim"},
+    {"step": "claim-audit", "world": "Sim"},
+    {"step": "decision-card", "world": "Sim"}
+  ]
+}

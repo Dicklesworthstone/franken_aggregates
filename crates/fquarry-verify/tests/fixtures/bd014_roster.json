@@ -9,6 +9,8 @@
     {"step": "neg-undated-url", "world": "Replay"},
     {"step": "neg-removed-stage-design", "world": "Replay"},
     {"step": "neg-script-digest-mismatch", "world": "Replay"},
+    {"step": "neg-missing-roster", "world": "Replay"},
+    {"step": "neg-unknown-control", "world": "Replay"},
     {"step": "neg-later-stage-without-producer", "world": "Replay"},
     {"step": "neg-later-stage-without-milestone", "world": "Replay"}
   ]

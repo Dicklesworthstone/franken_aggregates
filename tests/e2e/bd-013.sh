@@ -173,32 +173,7 @@ now_ms() {
   python3 -c 'import time; print(int(time.time() * 1000))'
 }
 
-ROSTER_FILE="${WORKDIR}/bd013_roster.json"
-cat >"$ROSTER_FILE" <<'JSON'
-{
-  "schema": "fquarry.step_roster.v1",
-  "roster_id": "bd-013-e2e-v1",
-  "steps": [
-    {"step": "build", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "provision-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "build-toy-bundle", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-positive", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-omitted-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-reordered-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-duplicate-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-wrong-cut", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-extra-step", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-unregistered-runner", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-substituted-principal", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-pending-shortfall", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-missing-bundle", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-unreadable-trust-root", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-ineligible-controls", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-steplog-tamper", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]},
-    {"step": "verify-offline-readonly", "world": "Replay", "required_detail_fields": ["os_user", "inputs_digest", "bundle_id", "verdict", "receipt_id"]}
-  ]
-}
-JSON
+ROSTER_FILE="${REPO_ROOT}/crates/fquarry-verify/tests/fixtures/bd013_roster.json"
 
 # Initialize BD-017 hash-linked step log.
 "${XTASK_CMD[@]}" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null

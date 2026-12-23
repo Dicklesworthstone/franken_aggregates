@@ -1,0 +1,15 @@
+{
+  "roster_id": "bd-048.01.time-witness.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "manifest", "world": "Synthetic"},
+    {"step": "sign", "world": "Synthetic"},
+    {"step": "verify-anchor", "world": "Synthetic"},
+    {"step": "broken-link", "world": "Synthetic"},
+    {"step": "cheap-chain", "world": "Synthetic"},
+    {"step": "late-proof", "world": "Synthetic"},
+    {"step": "duplicate-sequence", "world": "Synthetic"},
+    {"step": "forecast-accept", "world": "Synthetic"},
+    {"step": "forecast-refuse", "world": "Synthetic"}
+  ]
+}

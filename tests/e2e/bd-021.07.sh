@@ -135,39 +135,7 @@ now_ms() {
   python3 -I -c 'import time; print(int(time.time() * 1000))'
 }
 
-ROSTER_FILE="${WORKDIR}/bd021_07_roster.json"
-python3 -I - "$ROSTER_FILE" <<'PY'
-import json, sys
-steps = [
-    "fixture-digests",
-    "ka-agg-15-cases",
-    "blend-basis-controls",
-    "durability-and-receipt",
-    "assemble-bundle",
-    "verify-bundle",
-    "verify-mutated-omit",
-    "verify-mutated-reorder",
-    "verify-mutated-duplicate",
-]
-roster = {
-    "schema": "fquarry.step_roster.v1",
-    "roster_id": "bd-021-07-item1-e2e-v1",
-    "steps": [
-        {
-            "step": s,
-            "world": "Replay",
-            "required_detail_fields": (
-                ["inputs_digest", "case_id", "expected_digest", "receipt_id"]
-                if s == "verify-bundle"
-                else ["inputs_digest", "case_id", "expected_digest"]
-            ),
-        }
-        for s in steps
-    ],
-}
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump(roster, f, indent=2)
-PY
+ROSTER_FILE="${REPO_ROOT}/crates/fquarry-verify/tests/fixtures/bd021_07_roster.json"
 
 "${XTASK_CMD[@]}" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
 

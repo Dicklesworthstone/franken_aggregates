@@ -234,6 +234,11 @@ STEPS = [
     ("decision-card", [("decision-card", 0, None, card, check_card)]),
 ]
 
+ROSTER = json.loads(pathlib.Path("crates/fquarry-core/tests/fixtures/bd006_roster.json").read_text())
+if [step for step, _ in STEPS] != [row["step"] for row in ROSTER["steps"]]:
+    print("bd-006: these steps are not the registered ones", file=sys.stderr)
+    sys.exit(5)
+
 sources = ["crates/fquarry-core/examples/claim_rollup.rs", "crates/fquarry-core/tests/claim_fixtures/mod.rs"]
 inputs = digest(b"".join(pathlib.Path(p).read_bytes() for p in sources))
 failed = []

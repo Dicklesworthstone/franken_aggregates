@@ -165,7 +165,7 @@ step forecast-accept 0 '"status":"ok"' "${CHECK[@]}" "${EVIDENCE[@]}"
 step forecast-refuse 8 "has no time evidence" "${CHECK[@]}"
 
 STEPS="$(jq -r .step "$LOG" | paste -sd, -)"
-WANT=manifest,sign,verify-anchor,broken-link,cheap-chain,late-proof,duplicate-sequence,forecast-accept,forecast-refuse
+WANT="$(jq -r '.steps[].step' crates/xtask/tests/fixtures/bd048_01_roster.json | paste -sd, -)"
 if [[ "$STEPS" != "$WANT" ]]; then
   echo "bd-048.01: wrong step list: $STEPS" >&2
   FAILED=1

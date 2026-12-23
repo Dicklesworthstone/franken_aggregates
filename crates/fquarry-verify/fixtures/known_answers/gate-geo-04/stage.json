@@ -1,0 +1,340 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "support_mapping": "sealed_generated",
+    "p1.manifest": "sealed_generated",
+    "p1.body.jcs": "sealed_generated",
+    "n1.manifest": "sealed_generated",
+    "n1.body.jcs": "sealed_generated",
+    "n2.manifest": "sealed_generated",
+    "n2.body.jcs": "sealed_generated",
+    "n3.manifest": "sealed_generated",
+    "n3.body.jcs": "sealed_generated",
+    "n4.manifest": "sealed_generated",
+    "n4.body.jcs": "sealed_generated",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-GEO-04",
+    "scope": "bd-052-gate-geo-04-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "b0a358b44f8ae0d392ebe3cc2b63c0ff7e6e858dbd0246ede60bbbe9bca70ca6",
+        "mutated_controls": "af6b6fbb8279d8caef9403ea8555d764fd88ba16a33bcd429e93afaabb3ad5c0"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-052.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "P1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "N1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "N2",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "N3",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "N4",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M02",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M04",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M09",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "M11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "P1",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "N1",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "N2",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "N3",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "N4",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "M01",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "M02",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "M03",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "M04",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "M05",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "M06",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "M07",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "M08",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "M09",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "M10",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "M11",
+        "expected_cut": "cut.m0.gate_geo_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "16",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-geo-04-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_geo_04.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "fquarry-oracles-geo-m0-and-decimal-survey"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_geo04_m0_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "P1",
+        "digest": "08fdb9e90f389406857cbedc61ee900b30b85bf854190d2351345cc4a8e4531b"
+      },
+      {
+        "name": "N1",
+        "digest": "d5025175c44b15672f8f2f0d914634a887bc90cc92585dce55a7aa2bb3dc71b8"
+      },
+      {
+        "name": "N2",
+        "digest": "13c72bd87a8f24fe2091696d79dd3aaa67371aa28d3dd38d46ed0d3d125cfd0a"
+      },
+      {
+        "name": "N3",
+        "digest": "f18c0030976d136321d4a2ea0fd56c9de75673b51110f420c05f5650131b3061"
+      },
+      {
+        "name": "N4",
+        "digest": "04c4045c638b5bb1fd4caa80c64366e3274a687e710ffcf4b7bb6550283eb167"
+      },
+      {
+        "name": "M01",
+        "digest": "435c290b7eea007af6f91666a7d8ef6bd95a813f68cb8c6e00914702d726c1c3"
+      },
+      {
+        "name": "M02",
+        "digest": "cd31d03ad868dfb190bb3fd4e1ffc4ee4bb01e03a84f7a7d50d26b1d30ee6aec"
+      },
+      {
+        "name": "M03",
+        "digest": "60bdaee13b4ab2446613ff574b40c6610ed2b1bf5e8f64c97d43dbcb0d50f210"
+      },
+      {
+        "name": "M04",
+        "digest": "b02dca1c76013ab32e74d727f0b5ba32544cd825555bc3c4a8c739b8eef8e628"
+      },
+      {
+        "name": "M05",
+        "digest": "e2a4d19fe813e75a731ecb622ceaabf170587214f12bcee4b93ff1496381af21"
+      },
+      {
+        "name": "M06",
+        "digest": "e09098c8411d47edf8a2cfedbf4922eb7b6cda81b953f3c2c8759fc9858ce3df"
+      },
+      {
+        "name": "M07",
+        "digest": "7b34a34acffc254c18389201ddf7d274ea039d07172e562e67659152de1ba995"
+      },
+      {
+        "name": "M08",
+        "digest": "11b105caaeb78947ccc148ca1fb187537dbc3048779d6e6c495f76b61c9d552b"
+      },
+      {
+        "name": "M09",
+        "digest": "4a3a8f44eb5cd7d035610c04aebc6221ae77d27f04352d92cc1d2ce14c8e4dd8"
+      },
+      {
+        "name": "M10",
+        "digest": "52e975a534afda2632d2bdc32dede2054773c0ff553d43ebde7fd536e1365554"
+      },
+      {
+        "name": "M11",
+        "digest": "2dbe2b3119cf233e8ff901a6c09a14cbe42fd292c2d94e9fd85e48993109f3ec"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

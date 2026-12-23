@@ -100,6 +100,11 @@ STEPS = [
     ("11-verify-final-head", "verify_final_head", 40, 0, 60, 2, 2, False, "Committed", None, 0),
 ]
 MARK, heads, failed = "gate_ledger_01 {", {}, []
+ROSTER = json.loads(pathlib.Path("crates/fquarry-ledger/tests/fixtures/bd008_roster.json").read_text())
+if [row[0] for row in STEPS] != [row["step"] for row in ROSTER["steps"]]:
+    print("BD-008: these steps are not the registered ones", file=sys.stderr)
+    sys.exit(5)
+
 for step, case, stock, reserved, debited, frames, effects, moved, disposition, refusal, code in STEPS:
     argv = [gate, case, "--exact", "--nocapture"]
     process, duration = execute(step, argv)

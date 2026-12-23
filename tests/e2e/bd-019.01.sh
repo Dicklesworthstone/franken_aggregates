@@ -109,7 +109,7 @@ fi
 PRE_BUNDLE_LOG="${BUNDLE_OUT%.json}.pre_bundle_steplog.jsonl"
 mkdir -p "$(dirname "${LOG_PATH}")" "$(dirname "${BUNDLE_OUT}")"
 
-ROSTER_JSON="${WORK_DIR}/step_roster.json"
+ROSTER_JSON="${REPO_ROOT}/crates/xtask/tests/fixtures/bd019_01_roster.json"
 PRE_BUNDLE_ROSTER_JSON="${WORK_DIR}/pre_bundle_step_roster.json"
 
 M0_WORKFLOWS=(
@@ -155,72 +155,16 @@ else
 fi
 LICENSE_DIGEST_SET_JSON="{\"suite_rider_license_sha256\":\"${LICENSE_SHA256}\",\"suite_rider_license_blake3\":\"${LICENSE_BLAKE3}\"}"
 
-# Build both the full 35-step BD-017 StepRoster JSON (`fquarry.step_roster.v1`) and the exact
-# 33-step pre-bundle roster used to check the immutable pre-bundle log hashed into the bundle.
-python3 - "${ROSTER_JSON}" "${PRE_BUNDLE_ROSTER_JSON}" <<'PYEOF'
+# The pre-bundle log is hashed into the bundle, so its roster is the registered one without `bundle` and `verify`.
+python3 -I - "${ROSTER_JSON}" "${PRE_BUNDLE_ROSTER_JSON}" <<'PYEOF'
 import json, sys
 
-req_detail = ["inputs_digest", "workflow_id", "license_digest_set", "receipt_id"]
-admit_detail = req_detail + ["trust_class", "eligible_for_production_evidence"]
-pre_bundle_steps = [
-    "resolve",
-    "rider-status",
-    "pending-owner-review",
-    "reject-test-trust-root-admit",
-    "reject-test-trust-root-status",
-    "test-trust-root-rejected",
-    "admit:m0.main_build",
-    "admit:m0.ingest_closure",
-    "admit:m0.oracle_closure",
-    "admit:m0.frankensim_lifts",
-    "admit:m0.fa_subprocess_fixtures",
-    "admit:m0.local_deterministic_eval",
-    "restricted-party",
-    "remedy-rider-status",
-    "subprocess-wrap",
-    "http-wrap",
-    "empty-distribution-targets",
-    "spdx-spoof-e261-e579",
-    "short-commit-prefixes",
-    "fa-withdrawal",
-    "mutate-workflow",
-    "mutate-resolved-dependency-manifest",
-    "mutate-actor",
-    "mutate-beneficiary",
-    "mutate-access-plan",
-    "mutate-artifact-allowlist",
-    "mutate-validity-expired",
-    "mutate-validity-not-yet-valid",
-    "mutate-revocation-epoch",
-    "mutate-licensor-permission",
-    "mutate-review-signature",
-    "mutate-untrusted-review-key",
-    "mutate-license-single-byte",
-]
-full_steps = pre_bundle_steps + ["bundle", "verify"]
-
-def make_roster(roster_id, steps):
-    return {
-        "schema": "fquarry.step_roster.v1",
-        "roster_id": roster_id,
-        "steps": [
-            {
-                "step": s,
-                "world": "Reality",
-                "required_detail_fields": admit_detail if s.startswith("admit:") else req_detail,
-            }
-            for s in steps
-        ],
-    }
-
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump(make_roster("bd-019.01-gate-lic-01", full_steps), f, indent=2, sort_keys=True)
-with open(sys.argv[2], "w", encoding="utf-8") as f:
-    json.dump(make_roster("bd-019.01-gate-lic-01-pre-bundle", pre_bundle_steps), f, indent=2, sort_keys=True)
+roster = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [row["step"] for row in roster["steps"][-2:]] == ["bundle", "verify"]
+roster.update(roster_id=roster["roster_id"] + "-pre-bundle", steps=roster["steps"][:-2])
+json.dump(roster, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
 PYEOF
 
-# Initialize both the full 35-step BD-017 step log and the immutable 33-step pre-bundle
-# execution log (each bound to its own preregistered StepRoster genesis_prev).
 EXEC_RUN_ID="${RUN_ID}-exec"
 "${XTASK_BIN}" e2e-log begin --log "${LOG_PATH}" --roster "${ROSTER_JSON}" --run-id "${RUN_ID}" >/dev/null
 "${XTASK_BIN}" e2e-log begin --log "${PRE_BUNDLE_LOG}" --roster "${PRE_BUNDLE_ROSTER_JSON}" --run-id "${EXEC_RUN_ID}" >/dev/null

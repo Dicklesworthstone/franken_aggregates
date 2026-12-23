@@ -1,0 +1,24 @@
+{
+  "roster_id": "bd-067.gate-scope-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "record-cut", "world": "Replay"},
+    {"step": "tree-check", "world": "Replay"},
+    {"step": "p1", "world": "Replay"},
+    {"step": "n1", "world": "Replay"},
+    {"step": "n2", "world": "Replay"},
+    {"step": "n3", "world": "Replay"},
+    {"step": "n4", "world": "Replay"},
+    {"step": "n5", "world": "Replay"},
+    {"step": "n6", "world": "Replay"},
+    {"step": "n7", "world": "Replay"},
+    {"step": "n8", "world": "Replay"},
+    {"step": "n9", "world": "Replay"},
+    {"step": "n10", "world": "Replay"},
+    {"step": "n11", "world": "Replay"},
+    {"step": "n12", "world": "Replay"},
+    {"step": "d1", "world": "Replay"},
+    {"step": "bundle", "world": "Replay"},
+    {"step": "verify", "world": "Replay"}
+  ]
+}

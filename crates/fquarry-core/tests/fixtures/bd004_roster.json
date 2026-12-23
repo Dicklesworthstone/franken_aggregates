@@ -1,0 +1,17 @@
+{
+  "roster_id": "bd-004.gate-core-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "moisture", "world": "Sim"},
+    {"step": "metric", "world": "Sim"},
+    {"step": "asp", "world": "Sim"},
+    {"step": "moisture-missing-basis", "world": "Sim"},
+    {"step": "asp-missing-basis", "world": "Sim"},
+    {"step": "cut-dst-first", "world": "Sim"},
+    {"step": "cut-dst-second", "world": "Sim"},
+    {"step": "cut-late-recovery", "world": "Sim"},
+    {"step": "cut-superseded-approval", "world": "Sim"},
+    {"step": "cut-replay", "world": "Sim"},
+    {"step": "property-suite", "world": "Sim"}
+  ]
+}

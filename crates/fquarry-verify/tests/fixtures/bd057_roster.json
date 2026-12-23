@@ -1,0 +1,32 @@
+{
+  "roster_id": "bd-057.gate-verify-04.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "assemble-bundle", "world": "Replay"},
+    {"step": "copy-to-clean-host", "world": "Replay"},
+    {"step": "resolve-pin-fa", "world": "Replay"},
+    {"step": "resolve-pin-frankensim", "world": "Replay"},
+    {"step": "rebuild-clean-manifest", "world": "Replay"},
+    {"step": "rerun-bd-021.01", "world": "Replay"},
+    {"step": "rerun-bd-021.02", "world": "Replay"},
+    {"step": "rerun-bd-021.03", "world": "Replay"},
+    {"step": "rerun-bd-021.04", "world": "Replay"},
+    {"step": "rerun-bd-021.05", "world": "Replay"},
+    {"step": "rerun-bd-021.06", "world": "Replay"},
+    {"step": "rerun-bd-021.07", "world": "Replay"},
+    {"step": "rerun-bd-021.08", "world": "Replay"},
+    {"step": "rerun-bd-021.09", "world": "Replay"},
+    {"step": "rerun-bd-021.10", "world": "Replay"},
+    {"step": "rerun-bd-021.11", "world": "Replay"},
+    {"step": "rerun-bd-021.12", "world": "Replay"},
+    {"step": "rerun-bd-021.13", "world": "Replay"},
+    {"step": "rerun-bd-021.14", "world": "Replay"},
+    {"step": "rerun-bd-021.15", "world": "Replay"},
+    {"step": "rerun-bd-016", "world": "Replay"},
+    {"step": "check-premise-tags", "world": "Replay"},
+    {"step": "neg-substituted-head", "world": "Replay"},
+    {"step": "neg-missing-archive", "world": "Replay"},
+    {"step": "neg-altered-compile-input", "world": "Replay"},
+    {"step": "verify-bundle", "world": "Replay"}
+  ]
+}

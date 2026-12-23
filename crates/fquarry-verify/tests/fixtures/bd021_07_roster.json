@@ -1,0 +1,15 @@
+{
+  "roster_id": "bd-021-07-item1-e2e-v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "fixture-digests", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "ka-agg-15-cases", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "blend-basis-controls", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "durability-and-receipt", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "assemble-bundle", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "verify-bundle", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest", "receipt_id"]},
+    {"step": "verify-mutated-omit", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "verify-mutated-reorder", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]},
+    {"step": "verify-mutated-duplicate", "world": "Replay", "required_detail_fields": ["inputs_digest", "case_id", "expected_digest"]}
+  ]
+}

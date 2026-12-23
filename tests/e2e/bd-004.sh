@@ -239,12 +239,10 @@ grep -E '^test result:' "$PROP_OUT" | sed 's/^/  /'
 python3 -I - "$LOG" "$SUMMARY" "$RUN_ID" ${FAILED_STEPS[@]+"${FAILED_STEPS[@]}"} <<'PY'
 import json, sys
 log, summary, run_id, *failed = sys.argv[1:]
-expected = ["moisture", "metric", "asp", "moisture-missing-basis", "asp-missing-basis",
-            "cut-dst-first", "cut-dst-second", "cut-late-recovery", "cut-superseded-approval",
-            "cut-replay", "property-suite"]
+expected = [s["step"] for s in json.load(open("crates/fquarry-core/tests/fixtures/bd004_roster.json"))["steps"]]
 records = [json.loads(l) for l in open(log, encoding="utf-8")]
 steps = [r["step"] for r in records]
-order_ok = steps == expected and [r["seq"] for r in records] == list(range(1, 12))
+order_ok = steps == expected and [r["seq"] for r in records] == list(range(1, len(expected) + 1))
 json.dump({
     "run_id": run_id,
     "bead": "BD-004",

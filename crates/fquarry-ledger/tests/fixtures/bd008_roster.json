@@ -1,0 +1,17 @@
+{
+  "roster_id": "bd-008.gate-ledger-01.m0.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "01-open-empty-cell", "world": "Sim"},
+    {"step": "02-cas-put-and-verify", "world": "Sim"},
+    {"step": "03-reserve-60", "world": "Sim"},
+    {"step": "04-fulfil-60", "world": "Sim"},
+    {"step": "05-interruption", "world": "Sim"},
+    {"step": "06-lost-acknowledgement", "world": "Sim"},
+    {"step": "07-exact-retry", "world": "Sim"},
+    {"step": "08-changed-payload", "world": "Sim"},
+    {"step": "09-new-occurrence", "world": "Sim"},
+    {"step": "10-ticket-accepted-twice", "world": "Sim"},
+    {"step": "11-verify-final-head", "world": "Sim"}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "roster_id": "roster-bd-009-m0-v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {"step": "journal-help"},
+    {"step": "genesis-export-verify"},
+    {"step": "commit-real-journal"},
+    {"step": "export-real-bundle"},
+    {"step": "verify-unwitnessed"},
+    {"step": "verify-witnessed-resources-authority"},
+    {"step": "neg-unwitnessed-blank-pub-witness"},
+    {"step": "neg-attacker-key-checkpoint"},
+    {"step": "neg-producer-key-checkpoint"},
+    {"step": "neg-late-intake-chronology"},
+    {"step": "neg-tampered-checkpoint-digest"},
+    {"step": "neg-omission-tamper-and-determinism"},
+    {"step": "neg-trust-custody-and-symlink"}
+  ]
+}

@@ -271,13 +271,44 @@ def _target_milestone_matches(row_milestone: str, target_milestone: str) -> bool
     return False
 
 
+def read_roster(entry: dict, gate: str, repo_root: pathlib.Path) -> tuple[str, dict | None]:
+    """Why the roster of a design does not hold ("" if it does), and the stage registration it names, if any.
+
+    `expected_roster` names committed step-roster files, separated by commas, or one `stage.json`. `mutated_controls`
+    names steps of those files, or repeats the digest that the registration in `stage.json` gives its controls.
+    """
+    steps: set[str] = set()
+    registration = None
+    for rel in (part.strip() for part in entry.get("expected_roster", "").split(",")):
+        try:
+            roster = json.loads((repo_root / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            return f"cannot read roster `{rel}`: {type(err).__name__}", None
+        if "registration" in roster:
+            registration = roster["registration"]
+            if registration["gate"] != gate:
+                return f"`{rel}` registers {registration['gate']}", None
+            roster = registration["expected_roster"]
+        listed = {step["step"] for step in roster.get("steps", [])}
+        if not listed - steps:
+            return f"`{rel}` adds no step", None
+        steps |= listed
+    controls = entry.get("mutated_controls", "")
+    if registration is not None:
+        if controls != registration["operating_characteristic"]["Deterministic"]["mutated_controls"]:
+            return "mutated_controls is not the digest in the registration", None
+        return "", registration
+    missing = [name for name in (part.strip() for part in controls.split(",")) if name not in steps]
+    return (f"mutated controls that are no step of the roster: {', '.join(missing)}" if missing else ""), None
+
+
 def lint_stages(
     rows: list[dict],
     designs_data: dict,
     power_data: dict,
     repo_root: pathlib.Path,
     milestone: str = "M0",
-    trust_root_stages: set[str] | None = None,
+    trust_root_stages: list[dict] | None = None,
 ) -> dict:
     designs_by_key: dict[str, dict] = {}
     duplicate_design_keys: list[str] = []
@@ -314,11 +345,16 @@ def lint_stages(
 
         kind = entry.get("kind", "")
         is_target = _target_milestone_matches(ms, milestone)
+        registration = None
+        if is_target and kind in ("deterministic", "producer_registered"):
+            problem, registration = read_roster(entry, r["gate"], repo_root)
+            if problem:
+                invalid_designs.append(f"{r['gate']} ({k}): {problem}")
+        elif kind == "deterministic" and not (entry.get("expected_roster") and entry.get("mutated_controls")):
+            invalid_designs.append(f"{r['gate']} ({k}): deterministic design missing expected_roster or mutated_controls")
 
         if is_target:
             if kind == "deterministic":
-                if not entry.get("expected_roster") or not entry.get("mutated_controls"):
-                    invalid_designs.append(f"{r['gate']} ({k}): deterministic design missing expected_roster or mutated_controls")
                 counts_by_milestone[ms]["full_design"] += 1
             elif kind == "statistical":
                 req_stat = (
@@ -347,7 +383,9 @@ def lint_stages(
                 prod = str(entry.get("producer", "")).strip()
                 if not prod:
                     invalid_designs.append(f"{r['gate']} ({k}): producer_registered slot missing producer")
-                if trust_root_stages is not None and k not in trust_root_stages:
+                if trust_root_stages is not None and (registration is None or not any(
+                    all(stage.get(name) == value for name, value in registration.items()) for stage in trust_root_stages
+                )):
                     missing_producer_registrations.append(f"{r['gate']} ({k}, producer={prod})")
                 counts_by_milestone[ms]["producer_registered"] += 1
             else:
@@ -431,16 +469,15 @@ def main() -> int:
     repo_root = pathlib.Path(args.repo_root)
 
     plan_text = plan_path.read_text(encoding="utf-8")
-    plan_digest = blake3_hex(plan_text.encode("utf-8"))
     rows = parse_stage_rows(plan_text)
     designs_data = tomllib.loads(designs_path.read_text(encoding="utf-8"))
     power_data = tomllib.loads(power_path.read_text(encoding="utf-8"))
     mor_ids = load_mor_case_ids(mor_path.read_text(encoding="utf-8"))
 
-    trust_stages: set[str] | None = None
+    trust_stages: list[dict] | None = None
     if args.trust_root:
         tr = json.loads(pathlib.Path(args.trust_root).read_text(encoding="utf-8"))
-        trust_stages = {s["registered_stage"] for s in tr.get("stages", [])}
+        trust_stages = tr.get("stages", [])
 
     stage_report = lint_stages(rows, designs_data, power_data, repo_root, args.milestone, trust_stages)
     fact_failures = lint_fact_anchors(plan_text, mor_ids) if args.check_facts else []
@@ -448,7 +485,6 @@ def main() -> int:
     overall_passed = stage_report["passed"] and len(fact_failures) == 0
     report = {
         "schema": "fquarry.plan_lint_report.v1",
-        "plan_digest": plan_digest,
         "stage_report": stage_report,
         "fact_check_enabled": args.check_facts,
         "fact_failures": fact_failures,

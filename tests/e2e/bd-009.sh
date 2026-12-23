@@ -36,7 +36,7 @@ fi
 
 RUN_ID="${BD009_RUN_ID:-bd009-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 LOG_PATH="$OUT_DIR/steps.jsonl"
-ROSTER_PATH="$OUT_DIR/roster.json"
+ROSTER_PATH="crates/fquarry-verify/tests/fixtures/bd009_roster.json"
 HELPER="$OUT_DIR/bd009_helper.py"
 
 cat > "$HELPER" <<'PY'
@@ -258,14 +258,6 @@ elif cmd == "sha256":
     for p in sys.argv[2:]:
         h.update(open(p, "rb").read())
     print(h.hexdigest())
-elif cmd == "write_roster":
-    out_path = sys.argv[2]
-    steps = [{"step": s} for s in sys.argv[3:]]
-    write_jcs(out_path, {
-        "roster_id": "roster-bd-009-m0-v1",
-        "schema": "fquarry.step_roster.v1",
-        "steps": steps,
-    })
 elif cmd == "write_trust":
     trust_path = sys.argv[2]
     prod_pk, _ = ed25519_sign(PROD_SEED, b"")
@@ -490,23 +482,7 @@ else:
     raise SystemExit(f"unknown helper subcommand: {cmd}")
 PY
 
-STEPS=(
-  "journal-help"
-  "genesis-export-verify"
-  "commit-real-journal"
-  "export-real-bundle"
-  "verify-unwitnessed"
-  "verify-witnessed-resources-authority"
-  "neg-unwitnessed-blank-pub-witness"
-  "neg-attacker-key-checkpoint"
-  "neg-producer-key-checkpoint"
-  "neg-late-intake-chronology"
-  "neg-tampered-checkpoint-digest"
-  "neg-omission-tamper-and-determinism"
-  "neg-trust-custody-and-symlink"
-)
-
-python3 -I "$HELPER" write_roster "$ROSTER_PATH" "${STEPS[@]}"
+STEPS="$(grep -c '"step":' "$ROSTER_PATH")"
 "$XTASK_BIN" e2e-log begin --log "$LOG_PATH" --roster "$ROSTER_PATH" --run-id "$RUN_ID" >"$OUT_DIR/begin.json"
 
 TRUST_PATH="$OUT_DIR/trust_dir/trust.json"
@@ -842,7 +818,7 @@ record_step "neg-trust-custody-and-symlink" "Sim" "fquarry-verify journal (0666 
 # Verify complete BD-017 hash-linked log + 3 tamper controls (missing, reordered, duplicate -> exit 8).
 "$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER_PATH" >"$OUT_DIR/check_ok.json"
 
-head -n "$(( ${#STEPS[@]} - 1 ))" "$LOG_PATH" >"$OUT_DIR/tamper_missing.jsonl"
+head -n "$((STEPS - 1))" "$LOG_PATH" >"$OUT_DIR/tamper_missing.jsonl"
 set +e
 "$XTASK_BIN" e2e-log check --log "$OUT_DIR/tamper_missing.jsonl" --roster "$ROSTER_PATH" >/dev/null 2>&1
 rc_missing=$?
@@ -863,4 +839,4 @@ rc_dup=$?
 set -e
 [[ "$rc_dup" -eq 8 ]] || { echo "duplicate-step tamper expected exit 8, got $rc_dup" >&2; exit 8; }
 
-printf '{"status":"PassSelfVerified","bead":"BD-009","steps_logged":%d,"tamper_controls":"all_3_rejected_exit_8","store_readonly_verified":true}\n' "${#STEPS[@]}"
+printf '{"status":"PassSelfVerified","bead":"BD-009","steps_logged":%d,"tamper_controls":"all_3_rejected_exit_8","store_readonly_verified":true}\n' "$STEPS"

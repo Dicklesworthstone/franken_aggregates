@@ -3,8 +3,9 @@
 # Every step is run and recorded by `xtask e2e-log run`; the log holds the digests of the scripts, the plan, the
 # registries and MOR_CASE.md. No independent gate Pass: the producer ran it.
 #
-# Steps: run-oc-suite (the known answers of tools/oc/oc_suite.py); lint-m0-plan-cut (stage designs and FACT anchors of
-# the assembled plan, exit 0); neg-* (exit 8 each, and the report must name the planted defect and nothing else).
+# Steps: run-oc-suite (the known answers of tools/oc/oc_suite.py); lint-m0-plan-cut (exit 0: each M0 stage's committed
+# roster and controls, each later stage's producer, and the FACT anchors of the assembled plan); neg-* (exit 8 each,
+# and the report must name the planted defect and nothing else).
 # Needs one built binary: cargo build -p xtask   (BD014_XTASK_BIN)
 # Exit 0: every step matched. 8: a step differed. 5: the script could not start.
 set -euo pipefail
@@ -73,6 +74,9 @@ statistical = table("GATE-FCST-03", "BD-020")
 digest = re.search(r'script_digest = "(\w+)"', statistical)[1]
 wrong = ("1" if digest[0] == "0" else "0") + digest[1:]
 copy("neg-script-digest-mismatch.toml", designs, statistical, statistical.replace(digest, wrong))
+scope = table("GATE-SCOPE-01", "BD-067")
+copy("neg-missing-roster.toml", designs, scope, scope.replace("bd067_roster.json", "bd067_absent.json"))
+copy("neg-unknown-control.toml", designs, scope, scope.replace(", d1\"", ", d2\""))
 for field, name in [("producer", "producer"), ("design_milestone", "milestone")]:
     changed = re.sub(rf'(?m)^{field} = ".*"$', f'{field} = ""', slot)
     copy(f"neg-later-stage-without-{name}.toml", designs, slot, changed)
@@ -84,15 +88,15 @@ lint lint-m0-plan-cut 0 "$PLAN" "$DESIGNS"
 for name in neg-unanchored-fact neg-bad-mor-case-e-id neg-undated-url; do
   lint "$name" 8 "$OUT/$name.md" "$DESIGNS"
 done
-for name in neg-removed-stage-design neg-script-digest-mismatch neg-later-stage-without-producer \
-  neg-later-stage-without-milestone; do
+for name in neg-removed-stage-design neg-script-digest-mismatch neg-missing-roster neg-unknown-control \
+  neg-later-stage-without-producer neg-later-stage-without-milestone; do
   lint "$name" 8 "$PLAN" "$OUT/$name.toml"
 done
 "$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
   >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
 
 # What each report must say: the planted defect once, and no other.
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" <<'PY' || exit 8
 import json, sys
 from pathlib import Path
 
@@ -105,6 +109,8 @@ EXPECTED = {
     "neg-undated-url": ("fact_failures", "URL anchor without an access date"),
     "neg-removed-stage-design": ("uncovered_keys", "GATE-SCOPE-01"),
     "neg-script-digest-mismatch": ("script_digest_mismatches", "GATE-FCST-03"),
+    "neg-missing-roster": ("invalid_designs", "cannot read roster `crates/xtask/tests/fixtures/bd067_absent.json`"),
+    "neg-unknown-control": ("invalid_designs", "no step of the roster: d2"),
     "neg-later-stage-without-producer": ("invalid_designs", "requires both producer and design_milestone"),
     "neg-later-stage-without-milestone": ("invalid_designs", "requires both producer and design_milestone"),
 }
