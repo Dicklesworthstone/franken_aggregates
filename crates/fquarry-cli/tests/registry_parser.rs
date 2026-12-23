@@ -25,11 +25,25 @@ fn mutated(mut edit: impl FnMut(&mut toml::Value)) -> String {
 fn positive_route_and_alias_spellings_share_one_command_identity() {
     let registry = load();
     let direct = registry
-        .parse(&args(&["claim", "explain", "--ref", "example", "--input", "claim.json"]))
+        .parse(&args(&[
+            "claim",
+            "explain",
+            "--ref",
+            "example",
+            "--input",
+            "claim.json",
+        ]))
         .unwrap();
     for spelling in [
         args(&["claim", "explain", "example", "--input", "claim.json"]),
-        args(&["claim", "explain", "--id", "example", "--input", "claim.json"]),
+        args(&[
+            "claim",
+            "explain",
+            "--id",
+            "example",
+            "--input",
+            "claim.json",
+        ]),
         args(&["claim", "why", "example", "--input=claim.json"]),
         args(&["claim", "why", "--id=example", "--input=claim.json"]),
     ] {
@@ -82,12 +96,18 @@ fn an_option_alias_names_one_argument_of_its_command() {
                 .find(|option| option["name"].as_str() == Some("ref"))
                 .unwrap();
             let aliases = toml::Value::Array(vec![alias.into()]);
-            reference.as_table_mut().unwrap().insert("aliases".into(), aliases);
+            reference
+                .as_table_mut()
+                .unwrap()
+                .insert("aliases".into(), aliases);
         })
     };
     assert!(Registry::from_toml(&with_alias("claim-id"), SCOPE).is_ok());
     for taken in ["ref", "input", "json", "--id", "a.b", ""] {
-        assert!(Registry::from_toml(&with_alias(taken), SCOPE).is_err(), "{taken:?}");
+        assert!(
+            Registry::from_toml(&with_alias(taken), SCOPE).is_err(),
+            "{taken:?}"
+        );
     }
 }
 
@@ -106,20 +126,40 @@ fn future_routes_and_other_binaries_never_enter_the_main_parser() {
     ] {
         assert!(registry.parse(&invalid).is_err());
     }
-    let known = registry.parse(&args(&["action", "status", "--cell", "/synthetic-cell", "--occurrence", "original"])).unwrap();
+    let known = registry
+        .parse(&args(&[
+            "action",
+            "status",
+            "--cell",
+            "/synthetic-cell",
+            "--occurrence",
+            "original",
+        ]))
+        .unwrap();
     assert!(registry.find(&known.id).unwrap().handler_available);
 }
 
 #[test]
 fn argv_budget_and_literal_values_do_not_expand_commands() {
     let registry = load();
-    let parsed = registry.parse(&args(&[
-        "unit", "explain", "--input", "$(echo unsafe);literal.json",
-    ])).unwrap();
+    let parsed = registry
+        .parse(&args(&[
+            "unit",
+            "explain",
+            "--input",
+            "$(echo unsafe);literal.json",
+        ]))
+        .unwrap();
     assert_eq!(parsed.options["input"], "$(echo unsafe);literal.json");
     assert!(registry.parse(&vec!["--json".to_owned(); 129]).is_err());
-    assert!(registry.parse(&args(&["unit", "explain", "--input", &"x".repeat(4097)])).is_err());
-    let positional = registry.parse(&args(&["claim", "why", "--", "-literal"])).unwrap();
+    assert!(
+        registry
+            .parse(&args(&["unit", "explain", "--input", &"x".repeat(4097)]))
+            .is_err()
+    );
+    let positional = registry
+        .parse(&args(&["claim", "why", "--", "-literal"]))
+        .unwrap();
     assert_eq!(positional.options["ref"], "-literal");
 }
 
@@ -129,17 +169,29 @@ fn digest_is_stable_for_comments_and_row_order_but_binds_metadata() {
     let reversed = mutated(|document| {
         document["verbs"].as_array_mut().unwrap().reverse();
     });
-    assert_eq!(registry.digest(), Registry::from_toml(&reversed, SCOPE).unwrap().digest());
     assert_eq!(
         registry.digest(),
-        Registry::from_toml(&format!("# different comment\n{VERBS}"), SCOPE).unwrap().digest()
+        Registry::from_toml(&reversed, SCOPE).unwrap().digest()
+    );
+    assert_eq!(
+        registry.digest(),
+        Registry::from_toml(&format!("# different comment\n{VERBS}"), SCOPE)
+            .unwrap()
+            .digest()
     );
     let changed = mutated(|document| {
-        let row = document["verbs"].as_array_mut().unwrap()
-            .iter_mut().find(|row| row["id"].as_str() == Some("doctor")).unwrap();
+        let row = document["verbs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some("doctor"))
+            .unwrap();
         row["summary"] = toml::Value::String("changed operational meaning".into());
     });
-    assert_ne!(registry.digest(), Registry::from_toml(&changed, SCOPE).unwrap().digest());
+    assert_ne!(
+        registry.digest(),
+        Registry::from_toml(&changed, SCOPE).unwrap().digest()
+    );
 }
 
 #[test]
@@ -160,12 +212,21 @@ fn invalid_versions_fields_id_collisions_and_aliases_are_rejected() {
     assert!(Registry::from_toml(&duplicate, SCOPE).is_err());
     let collision = mutated(|document| {
         let rows = document["verbs"].as_array_mut().unwrap();
-        let a = rows.iter().find(|row| row["id"].as_str() == Some("doctor")).unwrap()["command"].clone();
-        let b = rows.iter_mut().find(|row| row["id"].as_str() == Some("triage")).unwrap();
+        let a = rows
+            .iter()
+            .find(|row| row["id"].as_str() == Some("doctor"))
+            .unwrap()["command"]
+            .clone();
+        let b = rows
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some("triage"))
+            .unwrap();
         b["aliases"] = toml::Value::Array(vec![a]);
     });
     assert!(Registry::from_toml(&collision, SCOPE).is_err());
-    let orphan_alias = format!("{VERBS}\n[[aliases]]\nalias = \"orphan\"\ntarget_verb = \"missing\"\nactive = true\n");
+    let orphan_alias = format!(
+        "{VERBS}\n[[aliases]]\nalias = \"orphan\"\ntarget_verb = \"missing\"\nactive = true\n"
+    );
     assert!(Registry::from_toml(&orphan_alias, SCOPE).is_err());
     let duplicate_table = format!("{VERBS}\n[aliases]\nunknown = true\n");
     assert!(Registry::from_toml(&duplicate_table, SCOPE).is_err());
@@ -175,11 +236,18 @@ fn invalid_versions_fields_id_collisions_and_aliases_are_rejected() {
 fn invalid_worlds_milestones_and_argument_schema_are_rejected() {
     for (field, value) in [
         ("worlds", toml::Value::Array(vec![])),
-        ("worlds", toml::Value::Array(vec![toml::Value::String("Actuator".into())])),
+        (
+            "worlds",
+            toml::Value::Array(vec![toml::Value::String("Actuator".into())]),
+        ),
         ("unlock_milestone", toml::Value::String("M5".into())),
-        ("flags", toml::Value::Array(vec![
-            toml::Value::String("--json".into()), toml::Value::String("--json".into()),
-        ])),
+        (
+            "flags",
+            toml::Value::Array(vec![
+                toml::Value::String("--json".into()),
+                toml::Value::String("--json".into()),
+            ]),
+        ),
     ] {
         let invalid = mutated(|document| {
             document["verbs"].as_array_mut().unwrap()[0][field] = value.clone();
@@ -206,8 +274,12 @@ fn scope_filters_unbound_routes_and_reports_roster_rows_not_yet_present() {
 #[test]
 fn option_values_are_filtered_independently_by_milestone() {
     let bounded = mutated(|document| {
-        let unit = document["verbs"].as_array_mut().unwrap()
-            .iter_mut().find(|row| row["id"].as_str() == Some("unit.explain")).unwrap();
+        let unit = document["verbs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some("unit.explain"))
+            .unwrap();
         let options = unit["options"].as_array_mut().unwrap();
         let data: toml::Value = toml::from_str(
             "name = \"tier\"\nvalue_name = \"TIER\"\nrequired = true\nvalues = [{ value = \"t0\", milestone = \"M0\" }, { value = \"t1\", milestone = \"M1\" }]"
@@ -215,11 +287,24 @@ fn option_values_are_filtered_independently_by_milestone() {
         options.push(data);
     });
     let registry = Registry::from_toml(&bounded, SCOPE).unwrap();
-    assert!(registry.parse(&args(&["unit", "explain", "--tier", "t0"])).is_ok());
-    assert!(registry.parse(&args(&["unit", "explain", "--tier", "t1"])).is_err());
+    assert!(
+        registry
+            .parse(&args(&["unit", "explain", "--tier", "t0"]))
+            .is_ok()
+    );
+    assert!(
+        registry
+            .parse(&args(&["unit", "explain", "--tier", "t1"]))
+            .is_err()
+    );
     assert!(registry.parse(&args(&["unit", "explain"])).is_err());
-    let option = registry.find("unit.explain").unwrap().options.iter()
-        .find(|option| option.name == "tier").unwrap();
+    let option = registry
+        .find("unit.explain")
+        .unwrap()
+        .options
+        .iter()
+        .find(|option| option.name == "tier")
+        .unwrap();
     assert_eq!(option.values.as_ref().unwrap().len(), 1);
 }
 
@@ -241,10 +326,16 @@ proptest! {
 
 #[test]
 fn standard_input_marker_is_an_explicit_input_value() {
-    let command = load().parse(&args(&["unit", "explain", "--input", "-", "--json"])).unwrap();
+    let command = load()
+        .parse(&args(&["unit", "explain", "--input", "-", "--json"]))
+        .unwrap();
     assert_eq!(command.options["input"], "-");
     assert!(command.flags.contains("json"));
-    assert!(load().parse(&args(&["unit", "explain", "--input", "--json"])).is_err());
+    assert!(
+        load()
+            .parse(&args(&["unit", "explain", "--input", "--json"]))
+            .is_err()
+    );
 }
 
 #[test]
@@ -258,18 +349,39 @@ fn help_is_declared_and_usable_without_required_positionals() {
         assert!(parsed.flags.contains("help"));
     }
     assert!(registry.parse(&args(&["robot-docs", "verb"])).is_err());
-    assert!(registry.parse(&args(&["robot-docs", "verb", "--help"])).is_ok());
+    assert!(
+        registry
+            .parse(&args(&["robot-docs", "verb", "--help"]))
+            .is_ok()
+    );
     assert_eq!(registry.parse(&args(&["--help"])).unwrap().id, "triage");
 }
 
 #[test]
 fn unit_plan_claim_selector_is_supported_without_duplicate_reference_forms() {
     let registry = load();
-    let parsed = registry.parse(&args(&["unit", "explain", "--claim", "short-ton", "--show-card"])).unwrap();
+    let parsed = registry
+        .parse(&args(&[
+            "unit",
+            "explain",
+            "--claim",
+            "short-ton",
+            "--show-card",
+        ]))
+        .unwrap();
     assert_eq!(parsed.options["claim"], "short-ton");
-    assert!(registry.parse(&args(&[
-        "unit", "explain", "--claim", "short-ton", "--ref", "short-ton",
-    ])).is_err());
+    assert!(
+        registry
+            .parse(&args(&[
+                "unit",
+                "explain",
+                "--claim",
+                "short-ton",
+                "--ref",
+                "short-ton",
+            ]))
+            .is_err()
+    );
 }
 
 #[test]
@@ -278,12 +390,26 @@ fn bd049_03_m1_obligation_verbs_absent_at_m0_and_admitted_at_m1() {
     // active parser (exit 2 / FQUARRY-REF-492) and appear only in future_verbs (INV-SCOPE-1).
     let m0 = load();
     for (id, argv) in [
-        ("obligation.list", args(&["obligation", "list", "--as-of", "cut:1", "--json"])),
-        ("obligation.explain", args(&["obligation", "explain", "--case", "obl:1", "--json"])),
-        ("evidence.request", args(&["evidence", "request", "--draft", "--case", "obl:1", "--json"])),
+        (
+            "obligation.list",
+            args(&["obligation", "list", "--as-of", "cut:1", "--json"]),
+        ),
+        (
+            "obligation.explain",
+            args(&["obligation", "explain", "--case", "obl:1", "--json"]),
+        ),
+        (
+            "evidence.request",
+            args(&[
+                "evidence", "request", "--draft", "--case", "obl:1", "--json",
+            ]),
+        ),
     ] {
         assert!(m0.find(id).is_none(), "{id} must not be active at M0");
-        assert!(m0.parse(&argv).is_err(), "{argv:?} must fail with CLI usage at M0");
+        assert!(
+            m0.parse(&argv).is_err(),
+            "{argv:?} must fail with CLI usage at M0"
+        );
     }
     assert!(m0.find_future_verb("obligation list").is_some());
     assert!(m0.find_future_verb("obligation explain").is_some());
@@ -310,19 +436,38 @@ fn bd049_03_m1_obligation_verbs_absent_at_m0_and_admitted_at_m1() {
     let m1 = Registry::from_toml(&m1_verbs, &m1_scope).expect("M1 registry parses");
 
     let p_list = m1
-        .parse(&args(&["obligation", "list", "--as-of", "cut:m1-1", "--json"]))
+        .parse(&args(&[
+            "obligation",
+            "list",
+            "--as-of",
+            "cut:m1-1",
+            "--json",
+        ]))
         .unwrap();
     assert_eq!(p_list.id, "obligation.list");
     assert_eq!(p_list.options["as-of"], "cut:m1-1");
 
     let p_exp = m1
-        .parse(&args(&["obligation", "explain", "--case", "obl:held-01", "--json"]))
+        .parse(&args(&[
+            "obligation",
+            "explain",
+            "--case",
+            "obl:held-01",
+            "--json",
+        ]))
         .unwrap();
     assert_eq!(p_exp.id, "obligation.explain");
     assert_eq!(p_exp.options["case"], "obl:held-01");
 
     let p_req = m1
-        .parse(&args(&["evidence", "request", "--draft", "--case", "obl:held-01", "--json"]))
+        .parse(&args(&[
+            "evidence",
+            "request",
+            "--draft",
+            "--case",
+            "obl:held-01",
+            "--json",
+        ]))
         .unwrap();
     assert_eq!(p_req.id, "evidence.request");
     assert!(p_req.flags.contains("draft"));

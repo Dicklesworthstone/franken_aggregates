@@ -1245,7 +1245,11 @@ fn exact_toolchain_pin_is_accepted_in_both_stable_closures() {
     assert_eq!(report.exit_code, EXIT_OK, "{:?}", report.violations);
     for file in ["rust-toolchain.toml", "ingest/rust-toolchain.toml"] {
         let text = fs::read_to_string(repo_root().join(file)).expect(file);
-        assert_eq!(check_exact_toolchain_pin(&text).as_deref(), Ok(PINNED_CHANNEL), "{file}");
+        assert_eq!(
+            check_exact_toolchain_pin(&text).as_deref(),
+            Ok(PINNED_CHANNEL),
+            "{file}"
+        );
     }
 }
 
@@ -1253,11 +1257,20 @@ fn exact_toolchain_pin_is_accepted_in_both_stable_closures() {
 fn floating_or_incomplete_toolchain_pin_refuses_ref_530() {
     let good = toolchain_text(PINNED_CHANNEL);
     // The main file as it stood before BD-001.03.
-    let before = "# Main targets stable Rust (GATE-SUB-STABLE-01).\n[toolchain]\nchannel = \"stable\"\n";
-    let mut bad: Vec<String> = ["stable", "beta", "1.98", "1.100.0-beta.1", "01.100.0", "", "nightly-2026-08-31"]
-        .iter()
-        .map(|channel| toolchain_text(channel))
-        .collect();
+    let before =
+        "# Main targets stable Rust (GATE-SUB-STABLE-01).\n[toolchain]\nchannel = \"stable\"\n";
+    let mut bad: Vec<String> = [
+        "stable",
+        "beta",
+        "1.98",
+        "1.100.0-beta.1",
+        "01.100.0",
+        "",
+        "nightly-2026-08-31",
+    ]
+    .iter()
+    .map(|channel| toolchain_text(channel))
+    .collect();
     bad.extend([
         before.to_string(),
         "[toolchain]\ncomponents = [\"rustfmt\", \"clippy\"]\n".to_string(),
@@ -1269,7 +1282,10 @@ fn floating_or_incomplete_toolchain_pin_refuses_ref_530() {
         bad.push(good.replace(&format!("\"{missing}\""), "\"rust-src\""));
     }
     for text in &bad {
-        assert_pin_refused(&check_with_toolchain(Some(text), None), "rust-toolchain.toml");
+        assert_pin_refused(
+            &check_with_toolchain(Some(text), None),
+            "rust-toolchain.toml",
+        );
         assert_pin_refused(
             &check_with_toolchain(Some(&good), Some(text)),
             "ingest/rust-toolchain.toml",

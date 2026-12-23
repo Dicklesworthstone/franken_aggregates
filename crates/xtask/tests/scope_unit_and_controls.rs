@@ -968,20 +968,31 @@ fn scope_check_refuses_missing_runner_identity_without_fabricating_placeholder()
 
 #[test]
 fn production_verb_registry_metadata_remains_in_scope_inventory() {
-    let registry: xtask::scope::VerbsRegistryFixture = toml::from_str(include_str!(
-        "../../../registries/verbs.toml"
-    ))
-    .expect("production registry parses under scope contract");
+    let registry: xtask::scope::VerbsRegistryFixture =
+        toml::from_str(include_str!("../../../registries/verbs.toml"))
+            .expect("production registry parses under scope contract");
     assert_eq!(registry.schema.as_deref(), Some("fquarry.verbs.v1"));
-    let claim = registry.verbs.iter().find(|verb| verb.id == "claim.explain")
+    let claim = registry
+        .verbs
+        .iter()
+        .find(|verb| verb.id == "claim.explain")
         .expect("claim explain row");
     assert_eq!(claim.aliases, vec!["claim why"]);
     assert!(claim.options.iter().any(|option| option.name == "input"));
-    assert_eq!(claim.positionals.as_ref().unwrap().bind_option.as_deref(), Some("ref"));
+    assert_eq!(
+        claim.positionals.as_ref().unwrap().bind_option.as_deref(),
+        Some("ref")
+    );
     let mut verbs = BTreeMap::new();
     verbs.insert(claim.id.clone(), claim.clone());
-    assert!(parse_and_validate_remedy("fquarry claim explain --ref example --show-flip", &verbs).is_ok());
-    let unknown = include_str!("../../../registries/verbs.toml")
-        .replacen("handler_available =", "invented_metadata =", 1);
+    assert!(
+        parse_and_validate_remedy("fquarry claim explain --ref example --show-flip", &verbs)
+            .is_ok()
+    );
+    let unknown = include_str!("../../../registries/verbs.toml").replacen(
+        "handler_available =",
+        "invented_metadata =",
+        1,
+    );
     assert!(toml::from_str::<xtask::scope::VerbsRegistryFixture>(&unknown).is_err());
 }

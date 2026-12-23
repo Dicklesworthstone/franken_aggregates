@@ -10,10 +10,13 @@ fn absent_cut_is_explicit_null_without_epoch_or_zero_lag() {
     view.validate().unwrap();
     let bytes = to_jcs_bytes(&view, DecodeBudget::standard()).unwrap();
     let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value, json!({
-        "cut_id": null, "committed_head": null, "valid_at": null,
-        "known_at": null, "freshness_lag_ms": null, "completeness": "Unavailable"
-    }));
+    assert_eq!(
+        value,
+        json!({
+            "cut_id": null, "committed_head": null, "valid_at": null,
+            "known_at": null, "freshness_lag_ms": null, "completeness": "Unavailable"
+        })
+    );
     let (decoded, canonical): (EvidenceCutView, _) =
         from_strict_json(&bytes, DecodeBudget::standard()).unwrap();
     decoded.validate().unwrap();
@@ -31,7 +34,10 @@ fn legacy_concrete_cut_keeps_identical_canonical_json() {
     assert_eq!(view.known_at, Some(PosixNanos(2)));
     assert_eq!(view.freshness_lag_ms, Some(BoundedCounter::new(0).unwrap()));
     assert_eq!(canonical, bytes);
-    assert_eq!(to_jcs_bytes(&view, DecodeBudget::standard()).unwrap(), bytes);
+    assert_eq!(
+        to_jcs_bytes(&view, DecodeBudget::standard()).unwrap(),
+        bytes
+    );
 }
 
 #[test]
@@ -53,16 +59,26 @@ fn verified_head_does_not_invent_observation_time() {
 #[test]
 fn missing_fields_and_false_attestations_are_rejected() {
     let original = serde_json::to_value(EvidenceCutView::unavailable()).unwrap();
-    for key in ["cut_id", "committed_head", "valid_at", "known_at", "freshness_lag_ms"] {
+    for key in [
+        "cut_id",
+        "committed_head",
+        "valid_at",
+        "known_at",
+        "freshness_lag_ms",
+    ] {
         let mut missing = original.clone();
         missing.as_object_mut().unwrap().remove(key);
         let bytes = serde_json::to_vec(&missing).unwrap();
-        assert!(from_strict_json::<EvidenceCutView>(&bytes, DecodeBudget::standard()).is_err(),
-            "missing {key} is not an explicit absence");
+        assert!(
+            from_strict_json::<EvidenceCutView>(&bytes, DecodeBudget::standard()).is_err(),
+            "missing {key} is not an explicit absence"
+        );
     }
     for (key, value) in [
-        ("cut_id", json!("cut-1")), ("committed_head", json!("head-1")),
-        ("valid_at", json!("0")), ("known_at", json!("0")),
+        ("cut_id", json!("cut-1")),
+        ("committed_head", json!("head-1")),
+        ("valid_at", json!("0")),
+        ("known_at", json!("0")),
         ("freshness_lag_ms", json!(0)),
     ] {
         let mut altered = original.clone();
@@ -70,7 +86,10 @@ fn missing_fields_and_false_attestations_are_rejected() {
         let bytes = serde_json::to_vec(&altered).unwrap();
         let (view, _): (EvidenceCutView, _) =
             from_strict_json(&bytes, DecodeBudget::standard()).unwrap();
-        assert!(view.validate().is_err(), "Unavailable must not attest {key}");
+        assert!(
+            view.validate().is_err(),
+            "Unavailable must not attest {key}"
+        );
     }
     let mut false_complete = original;
     false_complete["completeness"] = json!("complete");

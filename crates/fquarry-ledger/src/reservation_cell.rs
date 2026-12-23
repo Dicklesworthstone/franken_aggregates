@@ -6,12 +6,12 @@
 
 use fquarry_wire::canonical::DecodeBudget;
 
+use crate::CasError;
 use crate::effect::{EffectRequest, FrameDisposition};
 use crate::journal::{JournalError, VerifiedJournal};
 use crate::reservation::{
     ReservationConfig, ReservationError, ReservationLimits, ReservationState,
 };
-use crate::CasError;
 
 /// Rebuild balances from a complete verified prefix, rechecking domain laws.
 ///

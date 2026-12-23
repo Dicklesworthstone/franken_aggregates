@@ -426,10 +426,7 @@ pub fn decode_committed_probability(
     Ok(committed.probability)
 }
 
-fn validate_probability(
-    probability: ExactRatio,
-    lane: &str,
-) -> Result<(), ForecastRegistryError> {
+fn validate_probability(probability: ExactRatio, lane: &str) -> Result<(), ForecastRegistryError> {
     if probability.num() < 0 || probability.num().unsigned_abs() > probability.den() {
         return Err(ForecastRegistryError::chronology_or_roster(
             "committed Brier probability must be an exact ratio in [0,1]",
@@ -527,9 +524,7 @@ fn validate_discrete_forecast(
         }
     }
     let mut sorted = forecast.atoms.clone();
-    sorted.sort_unstable_by_key(|atom| {
-        (atom.value_scaled.0, atom.weight.num(), atom.weight.den())
-    });
+    sorted.sort_unstable_by_key(|atom| (atom.value_scaled.0, atom.weight.num(), atom.weight.den()));
     let mut atoms: Vec<DiscreteForecastAtom> = Vec::with_capacity(sorted.len());
     for atom in sorted {
         if let Some(previous) = atoms.last_mut()
@@ -631,16 +626,16 @@ fn discrete_crps_loss(
             .checked_add(CheckedRatio::from(adjacent[0].weight))
             .map_err(|_| crps_overflow(lane))?;
         if actual > left {
-            let below_outcome =
-                crps_gap_term(left.abs_diff(right.min(actual)), cumulative, lane)?;
+            let below_outcome = crps_gap_term(left.abs_diff(right.min(actual)), cumulative, lane)?;
             loss = loss
                 .checked_add(below_outcome)
                 .map_err(|_| crps_overflow(lane))?;
         }
         if actual < right {
-            let survival = one.checked_sub(cumulative).map_err(|_| crps_overflow(lane))?;
-            let above_outcome =
-                crps_gap_term(right.abs_diff(left.max(actual)), survival, lane)?;
+            let survival = one
+                .checked_sub(cumulative)
+                .map_err(|_| crps_overflow(lane))?;
+            let above_outcome = crps_gap_term(right.abs_diff(left.max(actual)), survival, lane)?;
             loss = loss
                 .checked_add(above_outcome)
                 .map_err(|_| crps_overflow(lane))?;
@@ -741,9 +736,7 @@ fn central_interval_diagnostic(
     nominal_percent: i128,
     lane: &str,
 ) -> Result<DiscreteIntervalDiagnostic, ForecastRegistryError> {
-    let ratio = |num, den| {
-        CheckedRatio::new(num, den).map_err(|_| interval_arithmetic_error(lane))
-    };
+    let ratio = |num, den| CheckedRatio::new(num, den).map_err(|_| interval_arithmetic_error(lane));
     let lower = discrete_quantile(forecast, ratio(100 - nominal_percent, 200)?, lane)?;
     let upper = discrete_quantile(forecast, ratio(100 + nominal_percent, 200)?, lane)?;
     let width = upper.abs_diff(lower);
@@ -2714,8 +2707,12 @@ impl<'de> Deserialize<'de> for CrpsScore {
                 formatter.write_str("a named exact CRPS score object")
             }
 
-            fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
-                let fields = Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let fields =
+                    Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
                 Ok(CrpsScore {
                     actual_value_scaled: fields.actual_value_scaled,
                     forecast_loss_scaled: fields.forecast_loss_scaled,
@@ -3368,11 +3365,7 @@ fn validate_raw_tape(
             .verify_precedes_witness(witness_upper, &commitment.lane)?;
 
         // Verify committed distribution and baseline streams parse cleanly before admission.
-        validate_committed_prediction(
-            &entry.distribution_bytes,
-            StreamRole::Distribution,
-            row,
-        )?;
+        validate_committed_prediction(&entry.distribution_bytes, StreamRole::Distribution, row)?;
         validate_committed_prediction(&entry.baseline_bytes, StreamRole::Baseline, row)?;
 
         validated_entries.push(ValidatedEntry {
@@ -3574,10 +3567,12 @@ fn require_supported_score(row: &OpportunityRow) -> Result<(), ForecastRegistryE
         row.scoring_baseline.scoring_rule.as_str(),
         "mae_exact_scaled" | BRIER_EXACT_RATIO_RULE | CRPS_DISCRETE_EXACT_RULE
     ) {
-        return Err(ForecastRegistryError::promotion_or_coverage_missing(format!(
-            "scoring rule `{}` for `{}` is not supported by the exact forecast scorers; the opportunity remains unscored",
-            row.scoring_baseline.scoring_rule, row.opportunity
-        )));
+        return Err(ForecastRegistryError::promotion_or_coverage_missing(
+            format!(
+                "scoring rule `{}` for `{}` is not supported by the exact forecast scorers; the opportunity remains unscored",
+                row.scoring_baseline.scoring_rule, row.opportunity
+            ),
+        ));
     }
     Ok(())
 }
@@ -3705,8 +3700,7 @@ fn verify_recorded_registration(
     )?;
     let witness_bytes = load("forecast_witness_raw", &reg.cas_witness_ref)?;
     let witness_jcs = canonicalize_jcs(&witness_bytes, FORECAST_BUDGET)?;
-    let (witness, _): (IntakeWitnessRecord, _) =
-        from_strict_json(&witness_jcs, FORECAST_BUDGET)?;
+    let (witness, _): (IntakeWitnessRecord, _) = from_strict_json(&witness_jcs, FORECAST_BUDGET)?;
     let holds_signed_proof = match &reg.cas_time_evidence_ref {
         Some(stream_ref) => {
             let evidence = TimeEvidence::decode(&load("forecast_time_evidence_raw", stream_ref)?)?;
@@ -3787,12 +3781,15 @@ fn verify_recorded_resolution(
     receipt: &ResolutionReceipt,
     artifact: &[u8],
 ) -> Result<(), ForecastRegistryError> {
-    let reg = tape.registrations.get(&receipt.opportunity).ok_or_else(|| {
-        ForecastRegistryError::chronology_or_roster(
-            "recorded resolution has no imported registration",
-            "RL-AGG-01",
-        )
-    })?;
+    let reg = tape
+        .registrations
+        .get(&receipt.opportunity)
+        .ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "recorded resolution has no imported registration",
+                "RL-AGG-01",
+            )
+        })?;
     let row = tape.roster.row_by_id(&receipt.opportunity).ok_or_else(|| {
         ForecastRegistryError::chronology_or_roster(
             "recorded resolution is absent from the frozen roster",
@@ -4241,8 +4238,11 @@ pub struct ForecastTapeStore {
 fn registration_evidence_cut(
     previous_head: &WireDigest,
 ) -> Result<EvidenceCutId, ForecastRegistryError> {
-    EvidenceCutId::new(&format!("cut.bd020.registration.{}", previous_head.as_str()))
-        .map_err(|e| ForecastRegistryError::wire(e.to_string()))
+    EvidenceCutId::new(&format!(
+        "cut.bd020.registration.{}",
+        previous_head.as_str()
+    ))
+    .map_err(|e| ForecastRegistryError::wire(e.to_string()))
 }
 
 fn require_unfilled_opportunity(
@@ -4330,16 +4330,10 @@ impl ForecastTapeStore {
         })?;
         let [forecast, baseline] =
             committed_prediction_bytes(&self.cas, &self.state, registration)?;
-        let forecast = decode_committed_discrete_distribution(
-            &forecast,
-            StreamRole::Distribution,
-            &row.lane,
-        )?;
-        let baseline = decode_committed_discrete_distribution(
-            &baseline,
-            StreamRole::Baseline,
-            &row.lane,
-        )?;
+        let forecast =
+            decode_committed_discrete_distribution(&forecast, StreamRole::Distribution, &row.lane)?;
+        let baseline =
+            decode_committed_discrete_distribution(&baseline, StreamRole::Baseline, &row.lane)?;
         let actual = score.actual_value_scaled.0;
         if score_crps_exact(&forecast, &baseline, actual, &row.lane)? != *score {
             return Err(ForecastRegistryError::chronology_or_roster(
@@ -4597,8 +4591,7 @@ impl ForecastTapeStore {
                                 &reg.lane,
                             ));
                         }
-                        genesis_commitments
-                            .insert(reg.opportunity.clone(), reg.commitment.clone());
+                        genesis_commitments.insert(reg.opportunity.clone(), reg.commitment.clone());
                         disp_map.insert(reg.opportunity.clone(), OpportunityDisposition::Pending);
                         reg_map.insert(reg.opportunity.clone(), reg);
                     }
@@ -4638,9 +4631,12 @@ impl ForecastTapeStore {
                         &cut,
                         &registration,
                     )?;
-                    st.dispositions
-                        .insert(registration.opportunity.clone(), OpportunityDisposition::Pending);
-                    st.registrations.insert(registration.opportunity.clone(), registration);
+                    st.dispositions.insert(
+                        registration.opportunity.clone(),
+                        OpportunityDisposition::Pending,
+                    );
+                    st.registrations
+                        .insert(registration.opportunity.clone(), registration);
                 }
                 ForecastTapeEvent::OpportunityResolved {
                     receipt,
@@ -4968,8 +4964,10 @@ impl ForecastTapeStore {
             "public-monitor-lane",
             BodyEncoding::Opaque,
         )?;
-        let roster_raw_bytes = self.cas
-            .get_exchange(&self.state.roster_cas_ref, &roster_exp)?.body;
+        let roster_raw_bytes = self
+            .cas
+            .get_exchange(&self.state.roster_cas_ref, &roster_exp)?
+            .body;
         let offered = RawDay1Tape {
             roster_raw_bytes,
             entries: vec![entry.clone()],
@@ -4977,19 +4975,43 @@ impl ForecastTapeStore {
             is_original_capture: self.state.is_original_capture,
         };
         let validated = validate_raw_tape(&offered, trust, None, allow_synthetic, None)?;
-        let ve = validated.validated_entries.into_iter().next().ok_or_else(|| {
-            ForecastRegistryError::chronology_or_roster(
-                "witnessed registration bundle contains no entry",
-                "RL-AGG-01",
-            )
-        })?;
+        let ve = validated
+            .validated_entries
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                ForecastRegistryError::chronology_or_roster(
+                    "witnessed registration bundle contains no entry",
+                    "RL-AGG-01",
+                )
+            })?;
         if let Some(existing) = self.state.registrations.get(&ve.commitment.opportunity) {
             let retained = [
-                ("forecast_commitment_raw", &existing.cas_commitment_ref, &entry.commitment_raw_bytes),
-                ("forecast_distribution_raw", &existing.cas_distribution_ref, &entry.distribution_bytes),
-                ("forecast_baseline_raw", &existing.cas_baseline_ref, &entry.baseline_bytes),
-                ("forecast_inputs_raw", &existing.cas_inputs_ref, &entry.input_bytes),
-                ("forecast_witness_raw", &existing.cas_witness_ref, &entry.witness_raw_bytes),
+                (
+                    "forecast_commitment_raw",
+                    &existing.cas_commitment_ref,
+                    &entry.commitment_raw_bytes,
+                ),
+                (
+                    "forecast_distribution_raw",
+                    &existing.cas_distribution_ref,
+                    &entry.distribution_bytes,
+                ),
+                (
+                    "forecast_baseline_raw",
+                    &existing.cas_baseline_ref,
+                    &entry.baseline_bytes,
+                ),
+                (
+                    "forecast_inputs_raw",
+                    &existing.cas_inputs_ref,
+                    &entry.input_bytes,
+                ),
+                (
+                    "forecast_witness_raw",
+                    &existing.cas_witness_ref,
+                    &entry.witness_raw_bytes,
+                ),
             ];
             let load = |purpose, cas_ref| {
                 load_forecast_stream(
@@ -5025,18 +5047,18 @@ impl ForecastTapeStore {
             ));
         }
         let cut = registration_evidence_cut(&self.head.head_digest)?;
-        let registration = persist_validated_entry(
-            &self.cas,
-            &self.state.roster_cas_ref,
-            &cut,
-            ve,
-        )?;
+        let registration =
+            persist_validated_entry(&self.cas, &self.state.roster_cas_ref, &cut, ve)?;
         self.append_event_locked(ForecastTapeEvent::ForecastRegistered {
             registration: registration.clone(),
         })?;
-        self.state.dispositions
-            .insert(registration.opportunity.clone(), OpportunityDisposition::Pending);
-        self.state.registrations.insert(registration.opportunity.clone(), registration.clone());
+        self.state.dispositions.insert(
+            registration.opportunity.clone(),
+            OpportunityDisposition::Pending,
+        );
+        self.state
+            .registrations
+            .insert(registration.opportunity.clone(), registration.clone());
         Ok((registration, true))
     }
 
@@ -5111,7 +5133,10 @@ impl ForecastTapeStore {
         Ok(())
     }
 
-    fn append_event_locked(&mut self, event: ForecastTapeEvent) -> Result<(), ForecastRegistryError> {
+    fn append_event_locked(
+        &mut self,
+        event: ForecastTapeEvent,
+    ) -> Result<(), ForecastRegistryError> {
         let next_seq = self.head.seq + 1;
         let frame = ForecastTapeFrame {
             schema: FORECAST_TAPE_FRAME_SCHEMA.into(),
@@ -5141,9 +5166,8 @@ fn lock_forecast_store(root: &Path, exclusive: bool) -> Result<File, ForecastReg
     ensure_non_symlink_dir(root)?;
     let path = root.join("LOCK");
     let open_existing = || {
-        let metadata = fs::symlink_metadata(&path).map_err(|e| {
-            ForecastRegistryError::io(format!("inspect forecast store lock: {e}"))
-        })?;
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|e| ForecastRegistryError::io(format!("inspect forecast store lock: {e}")))?;
         if !metadata.file_type().is_file() {
             return Err(ForecastRegistryError::chronology_or_roster(
                 "forecast store LOCK must be a regular non-symlink file",
@@ -5171,9 +5195,7 @@ fn lock_forecast_store(root: &Path, exclusive: bool) -> Result<File, ForecastReg
                     sync_parent_dir(&path)?;
                     file
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    open_existing()?
-                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => open_existing()?,
                 Err(error) => {
                     return Err(ForecastRegistryError::io(format!(
                         "create forecast store lock: {error}"

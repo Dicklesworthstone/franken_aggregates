@@ -634,10 +634,9 @@ impl Cell {
             let fm: FenceRecoveryDisk = self.read_control("FENCE_RECOVERY")?;
             let (old_epoch, candidate_epoch) = fm.validate()?;
             if epoch != old_epoch && epoch != candidate_epoch {
-                return Err(CasError::Integrity(
-                    "active fence is neither fence recovery endpoint",
-                )
-                .into());
+                return Err(
+                    CasError::Integrity("active fence is neither fence recovery endpoint").into(),
+                );
             }
             Some(fm)
         } else {
@@ -2170,11 +2169,22 @@ mod tests {
         // Live readers, old writer commits, and new claims MUST fail closed with
         // REF-310 (exit 9) instead of exposing an unsynced FENCE=2 as REF-231!
         let read_err = cell.read().unwrap_err();
-        assert_eq!((read_err.code(), read_err.exit_code()), ("FQUARRY-REF-310", 9));
-        let commit_err = writer1.commit(None, &request("attempt-1"), admit).unwrap_err();
-        assert_eq!((commit_err.code(), commit_err.exit_code()), ("FQUARRY-REF-310", 9));
+        assert_eq!(
+            (read_err.code(), read_err.exit_code()),
+            ("FQUARRY-REF-310", 9)
+        );
+        let commit_err = writer1
+            .commit(None, &request("attempt-1"), admit)
+            .unwrap_err();
+        assert_eq!(
+            (commit_err.code(), commit_err.exit_code()),
+            ("FQUARRY-REF-310", 9)
+        );
         let claim_err = cell.claim_writer().unwrap_err();
-        assert_eq!((claim_err.code(), claim_err.exit_code()), ("FQUARRY-REF-310", 9));
+        assert_eq!(
+            (claim_err.code(), claim_err.exit_code()),
+            ("FQUARRY-REF-310", 9)
+        );
 
         // Reopening permits explicit recovery without discarding FENCE_RECOVERY.
         let reopened = Cell::open(cell.root.clone(), context(), JournalLimits::default()).unwrap();
@@ -2183,9 +2193,16 @@ mod tests {
         // Negative control: forged FENCE_RECOVERY whose endpoints exclude FENCE=2 refuses REF-232.
         let saved = fs::read(cell.path("FENCE_RECOVERY")).unwrap();
         let forged = FenceRecoveryDisk::new(9, 10);
-        fs::write(cell.path("FENCE_RECOVERY"), encode_control(&forged).unwrap()).unwrap();
+        fs::write(
+            cell.path("FENCE_RECOVERY"),
+            encode_control(&forged).unwrap(),
+        )
+        .unwrap();
         let forged_err = reopened.recover().unwrap_err();
-        assert_eq!((forged_err.code(), forged_err.exit_code()), ("FQUARRY-REF-232", 8));
+        assert_eq!(
+            (forged_err.code(), forged_err.exit_code()),
+            ("FQUARRY-REF-232", 8)
+        );
         assert!(regular_present(&cell.path("FENCE_RECOVERY")).unwrap());
 
         // Valid FENCE_RECOVERY seals FENCE=2 durably and clears the barrier.
@@ -2197,7 +2214,13 @@ mod tests {
 
         // After recovery, epoch 2 is durable, old writer1 is cleanly fenced out (REF-231),
         // and the next claim advances monotonically to epoch 3.
-        assert_eq!(writer1.commit(None, &request("attempt-1"), admit).unwrap_err().code(), "FQUARRY-REF-231");
+        assert_eq!(
+            writer1
+                .commit(None, &request("attempt-1"), admit)
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-231"
+        );
         let writer3 = reopened.claim_writer().unwrap();
         assert_eq!(writer3.epoch(), 3);
     }
@@ -2211,13 +2234,17 @@ mod tests {
         // Plant 300 orphaned `.cell-<pid>-<seq>.part` files covering the next 300
         // sequence slots (well past the 128-slot probe window even under parallel tests).
         for offset in 0..300u64 {
-            let orphan = cell.root.join(format!(".cell-{pid}-{}.part", base_seq + offset));
+            let orphan = cell
+                .root
+                .join(format!(".cell-{pid}-{}.part", base_seq + offset));
             fs::write(&orphan, b"truncated crash staging bytes").unwrap();
         }
         // Staging a new writer claim sweeps the orphaned `.cell-*.part` files under
         // LOCK_EX instead of permanently failing with "cell staging names exhausted".
         let mut writer = cell.claim_writer().unwrap();
-        let committed = writer.commit(None, &request("attempt-after-sweep"), admit).unwrap();
+        let committed = writer
+            .commit(None, &request("attempt-after-sweep"), admit)
+            .unwrap();
         assert_eq!(committed.tip.sequence(), 0);
         let remaining_parts = fs::read_dir(&cell.root)
             .unwrap()
@@ -2228,7 +2255,10 @@ mod tests {
                 s.starts_with(".cell-") && s.ends_with(".part")
             })
             .count();
-        assert_eq!(remaining_parts, 0, "all orphaned .cell-*.part files must be swept");
+        assert_eq!(
+            remaining_parts, 0,
+            "all orphaned .cell-*.part files must be swept"
+        );
     }
 
     #[cfg(unix)]

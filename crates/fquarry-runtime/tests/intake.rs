@@ -63,11 +63,17 @@ fn balance(value: &Value, axis: &str, physical: &str, reserved: &str, free: &str
 fn economic_scope() -> EconomicScope {
     EconomicScope {
         coordinate: BookCoordinate::new(
-            EntityId::new("synthetic-company").unwrap(), "Management", "synthetic-period",
-        ).unwrap(),
+            EntityId::new("synthetic-company").unwrap(),
+            "Management",
+            "synthetic-period",
+        )
+        .unwrap(),
         money_basis: MoneyBasis::new(
             FaUnitRef::new("USD", "synthetic-v1").unwrap(),
-            Currency::new("USD").unwrap(), 2, PosixNanos(100), "synthetic-period",
+            Currency::new("USD").unwrap(),
+            2,
+            PosixNanos(100),
+            "synthetic-period",
             PriceBasis {
                 freight: FreightResponsibility::FobPlant,
                 freight_adjustment: FreightAdjustment::Unadjusted,
@@ -76,7 +82,8 @@ fn economic_scope() -> EconomicScope {
                 rebates: RebateBasis::Net,
                 tax: TaxBasis::Exclusive,
             },
-        ).unwrap(),
+        )
+        .unwrap(),
         policy: PolicyRef::new("synthetic-recognition-v1").unwrap(),
         policy_digest: WireDigest::parse_hex(&"6".repeat(64)).unwrap(),
     }
@@ -84,18 +91,32 @@ fn economic_scope() -> EconomicScope {
 
 fn classified_amount(scope: &EconomicScope, cents: i128) -> Vec<EconomicDraft> {
     let amount = EconomicLegAmount::Exact(ExactMoney::new(
-        scope.money_basis.clone(), ExactRatio::new(cents, 100).unwrap(),
+        scope.money_basis.clone(),
+        ExactRatio::new(cents, 100).unwrap(),
     ));
     vec![EconomicDraft {
         purpose: "product-sale".into(),
         policy: scope.policy.clone(),
-        legs: [("receivable", PostingSide::Debit), ("revenue", PostingSide::Credit)]
-            .into_iter().map(|(id, side)| EconomicEventLeg {
-                leg_id: id.into(), kind: EconomicLegKind::Product, side,
-                account: AccountCode::new(id).unwrap(), amount: amount.clone(),
-                freight_role: None, carrier: None, freight_leg_class: None, lot: None,
-            }).collect(),
-        custody: None, control_transfer_point: None, transfer_title_cutoff: None,
+        legs: [
+            ("receivable", PostingSide::Debit),
+            ("revenue", PostingSide::Credit),
+        ]
+        .into_iter()
+        .map(|(id, side)| EconomicEventLeg {
+            leg_id: id.into(),
+            kind: EconomicLegKind::Product,
+            side,
+            account: AccountCode::new(id).unwrap(),
+            amount: amount.clone(),
+            freight_role: None,
+            carrier: None,
+            freight_leg_class: None,
+            lot: None,
+        })
+        .collect(),
+        custody: None,
+        control_transfer_point: None,
+        transfer_title_cutoff: None,
     }]
 }
 
@@ -109,7 +130,11 @@ fn economic_aggregate_overflow_leaves_head_resources_and_occurrence_unchanged() 
     let reserve = provision(&root, scenario);
     execute(&root, &reserve).unwrap();
     let mut first = transition(
-        &reserve, "max-ship", "max-ticket", Some("reserve-1"), "Fulfilled",
+        &reserve,
+        "max-ship",
+        "max-ticket",
+        Some("reserve-1"),
+        "Fulfilled",
         json!({"Fulfil":{"amounts":amounts("20","15","3")}}),
     );
     // Each exact major-unit amount is MAX / 100, so each posting is exactly
@@ -127,12 +152,19 @@ fn economic_aggregate_overflow_leaves_head_resources_and_occurrence_unchanged() 
     let head = std::fs::read(root.join("cell/HEAD")).unwrap();
 
     let mut excess = transition(
-        &reserve, "overflow-ship", "overflow-ticket", Some("reserve-1"), "Fulfilled",
+        &reserve,
+        "overflow-ship",
+        "overflow-ticket",
+        Some("reserve-1"),
+        "Fulfilled",
         json!({"Fulfil":{"amounts":amounts("1","0","0")}}),
     );
     excess.economics = classified_amount(&scope, 1);
     let refusal = execute(&root, &excess).unwrap_err();
-    assert_eq!((refusal.code(), refusal.exit_code()), ("FQUARRY-REF-104", 3));
+    assert_eq!(
+        (refusal.code(), refusal.exit_code()),
+        ("FQUARRY-REF-104", 3)
+    );
     assert_eq!(std::fs::read(root.join("cell/HEAD")).unwrap(), head);
     let absent = status(&root, &excess.identity.occurrence).unwrap();
     assert_eq!(absent.data["status"], "AbsentAtHead");
@@ -147,9 +179,18 @@ fn economic_aggregate_overflow_leaves_head_resources_and_occurrence_unchanged() 
     assert_eq!(repaired.data["append_kind"], "Original");
     assert_eq!(repaired.data["new_effect"], true);
     balance(&repaired.data, "stock", "79", "39", "40");
-    assert_eq!(repaired.data["economic_projection"]["recorded_event_count"], "2");
-    assert_eq!(repaired.data["economic_projection"]["gross_debits_cents"], i128::MAX.to_string());
-    assert_eq!(repaired.data["economic_projection"]["gross_credits_cents"], i128::MAX.to_string());
+    assert_eq!(
+        repaired.data["economic_projection"]["recorded_event_count"],
+        "2"
+    );
+    assert_eq!(
+        repaired.data["economic_projection"]["gross_debits_cents"],
+        i128::MAX.to_string()
+    );
+    assert_eq!(
+        repaired.data["economic_projection"]["gross_credits_cents"],
+        i128::MAX.to_string()
+    );
 }
 
 #[test]
@@ -162,22 +203,42 @@ fn lost_acknowledgement_and_alias_preserve_one_committed_economic_projection() {
     let reserve = provision(&root, scenario);
     execute(&root, &reserve).unwrap();
     let mut ticket = transition(
-        &reserve, "economic-ticket", "economic-ticket", Some("reserve-1"), "Fulfilled",
+        &reserve,
+        "economic-ticket",
+        "economic-ticket",
+        Some("reserve-1"),
+        "Fulfilled",
         json!({"Fulfil":{"amounts":amounts("20","15","3")}}),
     );
     ticket.economics = classified_amount(&scope, 2500);
     let unknown = execute_and_deliver(&root, &ticket, |_| {
-        Err(io::Error::new(io::ErrorKind::BrokenPipe, "response channel closed"))
-    }).unwrap_err();
-    assert_eq!((unknown.code(), unknown.exit_code()), ("FQUARRY-REF-310", 9));
+        Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "response channel closed",
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(
+        (unknown.code(), unknown.exit_code()),
+        ("FQUARRY-REF-310", 9)
+    );
     let recovered = status(&root, &ticket.identity.occurrence).unwrap();
-    assert_eq!(recovered.data["economic_projection"]["recorded_event_count"], "1");
-    assert_eq!(recovered.data["economic_projection"]["gross_debits_cents"], "2500");
+    assert_eq!(
+        recovered.data["economic_projection"]["recorded_event_count"],
+        "1"
+    );
+    assert_eq!(
+        recovered.data["economic_projection"]["gross_debits_cents"],
+        "2500"
+    );
     balance(&recovered.data, "stock", "80", "40", "40");
     let retry = execute(&root, &ticket).unwrap();
     assert_eq!(retry.data["append_kind"], "ExactRetry");
     assert_eq!(retry.data["head"], recovered.data["head"]);
-    assert_eq!(retry.data["economic_projection"], recovered.data["economic_projection"]);
+    assert_eq!(
+        retry.data["economic_projection"],
+        recovered.data["economic_projection"]
+    );
     let mut alias = ticket.clone();
     alias.identity.occurrence = OccurrenceId::new("economic-ticket-alias").unwrap();
     let aliased = execute(&root, &alias).unwrap();
@@ -185,7 +246,10 @@ fn lost_acknowledgement_and_alias_preserve_one_committed_economic_projection() {
     assert_eq!(aliased.data["new_effect"], false);
     assert_eq!(aliased.data["receipt"], recovered.data["receipt"]);
     assert_eq!(aliased.data["balances"], recovered.data["balances"]);
-    assert_eq!(aliased.data["economic_projection"], recovered.data["economic_projection"]);
+    assert_eq!(
+        aliased.data["economic_projection"],
+        recovered.data["economic_projection"]
+    );
 }
 
 /// Reconstitute the two recorded publication endpoints from an actual admitted
@@ -226,7 +290,10 @@ fn real_runtime_reserves_fulfils_corrects_releases_and_reopens_exact_balances() 
     balance(&first.data, "stock", "100", "60", "40");
     balance(&first.data, "slots", "80", "45", "35");
     balance(&first.data, "headroom", "12", "8", "4");
-    assert_eq!(first.data["effect_state"]["remaining"], amounts("60", "45", "8"));
+    assert_eq!(
+        first.data["effect_state"]["remaining"],
+        amounts("60", "45", "8")
+    );
     assert_eq!(first.data["effect_state"]["tickets"], json!({}));
 
     let ticket1 = transition(
@@ -241,7 +308,10 @@ fn real_runtime_reserves_fulfils_corrects_releases_and_reopens_exact_balances() 
     balance(&result.data, "stock", "80", "40", "40");
     balance(&result.data, "slots", "65", "30", "35");
     balance(&result.data, "headroom", "9", "5", "4");
-    assert_eq!(result.data["effect_state"]["remaining"], amounts("40", "30", "5"));
+    assert_eq!(
+        result.data["effect_state"]["remaining"],
+        amounts("40", "30", "5")
+    );
 
     let ticket2 = transition(
         &reserve,
@@ -266,10 +336,16 @@ fn real_runtime_reserves_fulfils_corrects_releases_and_reopens_exact_balances() 
     balance(&result.data, "stock", "45", "5", "40");
     balance(&result.data, "slots", "37", "2", "35");
     balance(&result.data, "headroom", "5", "1", "4");
-    assert_eq!(result.data["effect_state"]["remaining"], amounts("5", "2", "1"));
-    assert_eq!(result.data["effect_state"]["tickets"]["ticket-2"], json!({
-        "revision":"ticket-2-r2", "at":"100", "amounts":amounts("35", "28", "4"),
-    }));
+    assert_eq!(
+        result.data["effect_state"]["remaining"],
+        amounts("5", "2", "1")
+    );
+    assert_eq!(
+        result.data["effect_state"]["tickets"]["ticket-2"],
+        json!({
+            "revision":"ticket-2-r2", "at":"100", "amounts":amounts("35", "28", "4"),
+        })
+    );
     let release = transition(
         &reserve,
         "release-1",
@@ -286,10 +362,19 @@ fn real_runtime_reserves_fulfils_corrects_releases_and_reopens_exact_balances() 
     let reopened = status(&root, &release.identity.occurrence).unwrap();
     assert_eq!(reopened.data["balances"], result.data["balances"]);
     assert_eq!(reopened.data["head"], result.data["head"]);
-    assert_eq!(reopened.data["effect_state"]["reservation_transition"], "reserve-1");
+    assert_eq!(
+        reopened.data["effect_state"]["reservation_transition"],
+        "reserve-1"
+    );
     assert_eq!(reopened.data["effect_state"]["reserved_at"], "100");
-    assert_eq!(reopened.data["effect_state"]["remaining"], amounts("0", "0", "0"));
-    assert_eq!(reopened.data["effect_state"]["released"], amounts("5", "2", "1"));
+    assert_eq!(
+        reopened.data["effect_state"]["remaining"],
+        amounts("0", "0", "0")
+    );
+    assert_eq!(
+        reopened.data["effect_state"]["released"],
+        amounts("5", "2", "1")
+    );
     // Querying an old receipt preserves its disposition while reporting this
     // effect's current state at the same selected head as the company balances.
     let original = status(&root, &reserve.identity.occurrence).unwrap();
@@ -340,7 +425,10 @@ fn response_loss_recovers_original_receipt_and_retries_never_debit_twice() {
     assert_eq!(alias_result.data["new_effect"], false);
     assert_eq!(alias_result.data["receipt"], recovered.data["receipt"]);
     assert_eq!(alias_result.data["balances"], recovered.data["balances"]);
-    assert_eq!(alias_result.data["effect_state"], recovered.data["effect_state"]);
+    assert_eq!(
+        alias_result.data["effect_state"],
+        recovered.data["effect_state"]
+    );
     assert_eq!(
         status(&root, &alias.identity.occurrence).unwrap().data["receipt"],
         recovered.data["receipt"]
@@ -466,7 +554,10 @@ fn explicit_recovery_preserves_original_and_alias_receipts_without_another_debit
         assert_eq!(resolved.data["runtime"]["live_cx"], true);
         assert_eq!(resolved.data["receipt"], committed.data["receipt"]);
         assert_eq!(resolved.data["head"], committed.data["head"]);
-        assert_eq!(resolved.data["effect_state"], committed.data["effect_state"]);
+        assert_eq!(
+            resolved.data["effect_state"],
+            committed.data["effect_state"]
+        );
         balance(&resolved.data, "stock", "40", "0", "40");
         balance(&resolved.data, "slots", "35", "0", "35");
         balance(&resolved.data, "headroom", "4", "0", "4");
@@ -491,19 +582,23 @@ fn interrupted_recovery_preserves_both_pending_endpoints_until_original_recovery
         let old = std::fs::read(root.join("cell/HEAD")).unwrap();
         let committed = execute(&root, &request).unwrap();
         pending_publication(&root, &old, &request, select_old);
-        let controls = ["HEAD", "FENCE", "CONTEXT", "RECOVERY"].map(|name| {
-            (name, std::fs::read(root.join("cell").join(name)).unwrap())
-        });
+        let controls = ["HEAD", "FENCE", "CONTEXT", "RECOVERY"]
+            .map(|name| (name, std::fs::read(root.join("cell").join(name)).unwrap()));
         let cancelled = ExecutionControl::default();
         cancelled.cancel();
         for control in [ExecutionControl::new(Duration::ZERO), cancelled] {
-            let error = recover_with_control(&root, &request.identity.occurrence, control)
-                .unwrap_err();
+            let error =
+                recover_with_control(&root, &request.identity.occurrence, control).unwrap_err();
             assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-310", 9));
             for (name, bytes) in &controls {
                 assert_eq!(&std::fs::read(root.join("cell").join(name)).unwrap(), bytes);
             }
-            assert_eq!(status(&root, &request.identity.occurrence).unwrap_err().exit_code(), 9);
+            assert_eq!(
+                status(&root, &request.identity.occurrence)
+                    .unwrap_err()
+                    .exit_code(),
+                9
+            );
         }
         let recovered = recover(&root, &request.identity.occurrence).unwrap();
         assert_eq!(recovered.data["at"], "100");
@@ -659,33 +754,63 @@ fn cell_overview_discovers_original_receipts_and_exact_remaining_authority() {
     assert_eq!(empty.data["pending_effect_count"], "0");
     balance(&empty.data, "stock", "100", "0", "100");
     assert_eq!(empty.data["balances"]["stock"]["authority_used"], "0");
-    assert_eq!(empty.data["balances"]["stock"]["authority_remaining"], "100");
+    assert_eq!(
+        empty.data["balances"]["stock"]["authority_remaining"],
+        "100"
+    );
 
     execute(&root, &request).unwrap();
     let mut alias = request.clone();
     alias.identity.occurrence = OccurrenceId::new("reserve-alias").unwrap();
     execute(&root, &alias).unwrap();
     let reserved = overview(&root).unwrap();
-    assert_eq!(reserved.next_occurrence, Some(request.identity.occurrence.clone()));
+    assert_eq!(
+        reserved.next_occurrence,
+        Some(request.identity.occurrence.clone())
+    );
     assert_eq!(reserved.data["recorded_occurrences"], "2");
     assert_eq!(reserved.data["recorded_effects"], "1");
     assert_eq!(reserved.data["pending_effect_count"], "1");
-    assert_eq!(reserved.data["pending_effects"][0]["occurrence"], "reserve-1");
-    assert_eq!(reserved.data["pending_effects"][0]["remaining"], amounts("60", "45", "8"));
+    assert_eq!(
+        reserved.data["pending_effects"][0]["occurrence"],
+        "reserve-1"
+    );
+    assert_eq!(
+        reserved.data["pending_effects"][0]["remaining"],
+        amounts("60", "45", "8")
+    );
     balance(&reserved.data, "stock", "100", "60", "40");
     assert_eq!(reserved.data["balances"]["stock"]["authority_used"], "60");
-    assert_eq!(reserved.data["balances"]["stock"]["authority_remaining"], "40");
+    assert_eq!(
+        reserved.data["balances"]["stock"]["authority_remaining"],
+        "40"
+    );
 
-    let ticket = transition(&request, "ticket-1", "ticket-1", Some("reserve-1"), "Fulfilled",
-        json!({"Fulfil":{"amounts":amounts("20", "15", "3")}}));
+    let ticket = transition(
+        &request,
+        "ticket-1",
+        "ticket-1",
+        Some("reserve-1"),
+        "Fulfilled",
+        json!({"Fulfil":{"amounts":amounts("20", "15", "3")}}),
+    );
     execute(&root, &ticket).unwrap();
     let partial = overview(&root).unwrap();
     balance(&partial.data, "stock", "80", "40", "40");
     assert_eq!(partial.data["balances"]["stock"]["authority_used"], "60");
-    assert_eq!(partial.data["pending_effects"][0]["remaining"], amounts("40", "30", "5"));
+    assert_eq!(
+        partial.data["pending_effects"][0]["remaining"],
+        amounts("40", "30", "5")
+    );
 
-    let release = transition(&request, "release-1", "release-1", Some("reserve-1"), "Released",
-        json!({"Release":{"amounts":amounts("40", "30", "5")}}));
+    let release = transition(
+        &request,
+        "release-1",
+        "release-1",
+        Some("reserve-1"),
+        "Released",
+        json!({"Release":{"amounts":amounts("40", "30", "5")}}),
+    );
     let released = execute(&root, &release).unwrap();
     let controls = ["HEAD", "FENCE", "CONTEXT"].map(|name| {
         let path = root.join("cell").join(name);
@@ -700,7 +825,10 @@ fn cell_overview_discovers_original_receipts_and_exact_remaining_authority() {
     assert_eq!(completed.data["pending_effects"], json!([]));
     balance(&completed.data, "stock", "80", "0", "80");
     assert_eq!(completed.data["balances"]["stock"]["authority_used"], "20");
-    assert_eq!(completed.data["balances"]["stock"]["authority_remaining"], "80");
+    assert_eq!(
+        completed.data["balances"]["stock"]["authority_remaining"],
+        "80"
+    );
     for (path, bytes) in controls {
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
@@ -721,10 +849,21 @@ fn cell_overview_withholds_unknown_quantities_until_original_recovery() {
         });
         let unknown = overview(&root).unwrap();
         assert!(unknown.recovery_required);
-        assert_eq!(unknown.next_occurrence, Some(request.identity.occurrence.clone()));
+        assert_eq!(
+            unknown.next_occurrence,
+            Some(request.identity.occurrence.clone())
+        );
         assert_eq!(unknown.data["read_state"], "RecoveryRequired");
-        assert_eq!(unknown.data["recovery_identity_binding"], "ControlMarkerRequiresRecoveryValidation");
-        for field in ["committed_head", "balances", "pending_effects", "recorded_occurrences"] {
+        assert_eq!(
+            unknown.data["recovery_identity_binding"],
+            "ControlMarkerRequiresRecoveryValidation"
+        );
+        for field in [
+            "committed_head",
+            "balances",
+            "pending_effects",
+            "recorded_occurrences",
+        ] {
             assert!(unknown.data[field].is_null(), "{field}");
         }
         for (path, bytes) in controls {
@@ -733,8 +872,14 @@ fn cell_overview_withholds_unknown_quantities_until_original_recovery() {
         recover(&root, &request.identity.occurrence).unwrap();
         let resolved = overview(&root).unwrap();
         assert!(!resolved.recovery_required);
-        assert_eq!(resolved.data["recorded_occurrences"], if select_old {"0"} else {"1"});
-        assert_eq!(resolved.data["balances"]["stock"]["free"], if select_old {"100"} else {"40"});
+        assert_eq!(
+            resolved.data["recorded_occurrences"],
+            if select_old { "0" } else { "1" }
+        );
+        assert_eq!(
+            resolved.data["balances"]["stock"]["free"],
+            if select_old { "100" } else { "40" }
+        );
     }
 }
 
@@ -755,20 +900,33 @@ fn cell_overview_holds_remain_readable_and_revocation_precedes_control_disclosur
     let visible = overview(&root).unwrap();
     assert_eq!(visible.data["modeled_obligations"]["hold"], "Held");
     assert_eq!(visible.data["pending_effect_count"], "1");
-    assert_eq!(visible.next_occurrence, Some(request.identity.occurrence.clone()));
+    assert_eq!(
+        visible.next_occurrence,
+        Some(request.identity.occurrence.clone())
+    );
 
     let revoked = directory.path().join("revoked");
     let mut scenario = scenario_example();
     scenario["mandate_revoked"] = json!(true);
     provision(&revoked, scenario);
     let clean_error = overview(&revoked).unwrap_err();
-    std::fs::write(revoked.join("cell/RECOVERY"), b"private-original-occurrence").unwrap();
+    std::fs::write(
+        revoked.join("cell/RECOVERY"),
+        b"private-original-occurrence",
+    )
+    .unwrap();
     std::fs::write(revoked.join("cell/HEAD"), b"corrupt private head").unwrap();
     let hidden_error = overview(&revoked).unwrap_err();
-    assert_eq!((hidden_error.code(), hidden_error.exit_code()), ("FQUARRY-REF-307", 7));
+    assert_eq!(
+        (hidden_error.code(), hidden_error.exit_code()),
+        ("FQUARRY-REF-307", 7)
+    );
     assert_eq!(hidden_error.to_string(), clean_error.to_string());
     assert!(!hidden_error.to_string().contains("private"));
-    assert_eq!(std::fs::read(revoked.join("cell/RECOVERY")).unwrap(), b"private-original-occurrence");
+    assert_eq!(
+        std::fs::read(revoked.join("cell/RECOVERY")).unwrap(),
+        b"private-original-occurrence"
+    );
 }
 
 #[test]

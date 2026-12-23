@@ -379,14 +379,16 @@ pub fn query_claim_with_options(
         .iter()
         .any(|claim| !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..)))
         || query.decision.as_ref().is_some_and(|decision| {
-            !matches!(decision.root.scope.world, fquarry_core::ids::WorldRef::Sim(..))
-                || !matches!(
-                    decision.requirements.scope.world,
-                    fquarry_core::ids::WorldRef::Sim(..)
-                )
-                || decision.sources.iter().any(|claim| {
-                    !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..))
-                })
+            !matches!(
+                decision.root.scope.world,
+                fquarry_core::ids::WorldRef::Sim(..)
+            ) || !matches!(
+                decision.requirements.scope.world,
+                fquarry_core::ids::WorldRef::Sim(..)
+            ) || decision
+                .sources
+                .iter()
+                .any(|claim| !matches!(claim.scope.world, fquarry_core::ids::WorldRef::Sim(..)))
         })
     {
         return Err(QueryError::new(
@@ -395,7 +397,10 @@ pub fn query_claim_with_options(
             "this local claim input route admits synthetic Sim input only",
         ));
     }
-    let decision_source_count = query.decision.as_ref().map_or(0, |input| input.sources.len());
+    let decision_source_count = query
+        .decision
+        .as_ref()
+        .map_or(0, |input| input.sources.len());
     if query.claims.is_empty() || query.claims.len() + decision_source_count > 128 {
         return Err(QueryError::new(
             "FQUARRY-REF-236",
@@ -435,7 +440,12 @@ pub fn query_claim_with_options(
     let mut parents: Vec<_> = claims.iter().map(|claim| claim.id().clone()).collect();
     let mut evidence_view = None;
     let decision_view = if let Some(input) = query.decision {
-        sources.extend(input.sources.iter().map(|claim| claim.evidence.record.clone()));
+        sources.extend(
+            input
+                .sources
+                .iter()
+                .map(|claim| claim.evidence.record.clone()),
+        );
         sources.push(input.requirements.evidence.record.clone());
         let components: Vec<_> = input
             .sources
@@ -446,7 +456,10 @@ pub fn query_claim_with_options(
             .iter()
             .map(|claim| claim.project_at_cut(claim.scope(), &query.cut, &grants))
             .collect::<Result<_, _>>()?;
-        if component_projections.iter().any(|item| item.state == KnowledgeState::Redacted) {
+        if component_projections
+            .iter()
+            .any(|item| item.state == KnowledgeState::Redacted)
+        {
             return Ok(redacted_claim_query());
         }
         parents.extend(components.iter().map(|claim| claim.id().clone()));
@@ -493,7 +506,11 @@ pub fn query_claim_with_options(
             return Ok(redacted_claim_query());
         }
         projection = decision.claim.clone().ok_or_else(|| {
-            QueryError::new("FQUARRY-REF-202", 3, "decision projection has no visible target claim")
+            QueryError::new(
+                "FQUARRY-REF-202",
+                3,
+                "decision projection has no visible target claim",
+            )
         })?;
         if let Some(study_input) = input.evidence_study {
             if study_input.expected_root != input.expected_root {
@@ -799,16 +816,16 @@ pub fn query_ledger(
         .reservation
         .as_ref()
         .filter(|_| route == "ledger replay")
-        .map(|input| -> Result<_, QueryError> {
-            Ok((input.resolve(&context)?, input.authorized))
-        })
+        .map(|input| -> Result<_, QueryError> { Ok((input.resolve(&context)?, input.authorized)) })
         .transpose()?;
     project_ledger(
         route,
         &snapshot,
         expected.as_ref(),
         require_current,
-        reservation.as_ref().map(|(config, authorized)| (config, *authorized)),
+        reservation
+            .as_ref()
+            .map(|(config, authorized)| (config, *authorized)),
         query.export.as_ref(),
     )
 }
@@ -829,7 +846,11 @@ pub fn query_stored_ledger(
     ) || (require_current && historical)
         || (export.is_some() && route != "ledger replay")
     {
-        return Err(QueryError::new("FQUARRY-REF-492", 2, "invalid ledger read request"));
+        return Err(QueryError::new(
+            "FQUARRY-REF-492",
+            2,
+            "invalid ledger read request",
+        ));
     }
     if !root.is_absolute() {
         return Err(QueryError::new(
@@ -846,7 +867,11 @@ pub fn query_stored_ledger(
     let read = intake::read_ledger(
         root,
         selector,
-        if historical { ReadPurpose::Historical } else { ReadPurpose::CurrentDecision },
+        if historical {
+            ReadPurpose::Historical
+        } else {
+            ReadPurpose::CurrentDecision
+        },
     )
     .map_err(|error| QueryError::new(error.code(), error.exit_code(), error.to_string()))?;
     let mut output = project_ledger(
@@ -862,7 +887,11 @@ pub fn query_stored_ledger(
     output.data["resource_configuration_digest"] = json!(read.configuration.digest());
     output.data["current_receipt_authority_checked"] = json!(true);
     output.data["source_authentication"] = json!("StipulatedSynthetic");
-    output.data["read_purpose"] = json!(if historical {"Historical"} else {"CurrentDecision"});
+    output.data["read_purpose"] = json!(if historical {
+        "Historical"
+    } else {
+        "CurrentDecision"
+    });
     output.data["requested_receipt"] = json!(match selector {
         LedgerReadSelector::Receipt(occurrence) => Some(occurrence),
         _ => None,

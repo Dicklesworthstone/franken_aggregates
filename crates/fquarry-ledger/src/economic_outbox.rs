@@ -60,10 +60,15 @@ pub(crate) fn normalize_drafts(
     for draft in drafts {
         if draft.purpose.is_empty()
             || draft.purpose.len() > 256
-            || draft.purpose.chars().any(|c| c.is_control() || c.is_whitespace())
+            || draft
+                .purpose
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
             || !purposes.insert(draft.purpose.as_str())
         {
-            return Err(invalid("economic recognition purposes must be bounded and unique"));
+            return Err(invalid(
+                "economic recognition purposes must be bounded and unique",
+            ));
         }
         if draft.legs.is_empty() || draft.legs.len() > MAX_ECONOMIC_LEGS {
             return Err(exhausted("economic leg count exceeds event budget"));
@@ -90,8 +95,12 @@ fn event_for(
     // §25.3: source transition × legal entity × recognition purpose. The Sim
     // world is a namespace; period, route, occurrence and policy are not new effects.
     let binding = to_jcs_bytes(
-        &(config.context().world(), config.context().cell(),
-          &resource.identity().transition, &draft.purpose),
+        &(
+            config.context().world(),
+            config.context().cell(),
+            &resource.identity().transition,
+            &draft.purpose,
+        ),
         budget,
     )?;
     let mut hash = blake3::Hasher::new();
@@ -123,7 +132,9 @@ fn event_for(
         transfer_title_cutoff: draft.transfer_title_cutoff,
         legs: draft.legs.clone(),
     };
-    event.validate().map_err(|_| invalid("invalid classified economic event"))?;
+    event
+        .validate()
+        .map_err(|_| invalid("invalid classified economic event"))?;
     Ok(event)
 }
 
@@ -135,12 +146,19 @@ pub(crate) fn validate_drafts(
     budget: DecodeBudget,
 ) -> Result<(), CellError> {
     if !drafts.is_empty()
-        && !matches!(command.operation(), ReservationOperation::Fulfil { .. } | ReservationOperation::Correct { .. })
+        && !matches!(
+            command.operation(),
+            ReservationOperation::Fulfil { .. } | ReservationOperation::Correct { .. }
+        )
     {
-        return Err(invalid("economic drafts require a fulfilment or ticket correction"));
+        return Err(invalid(
+            "economic drafts require a fulfilment or ticket correction",
+        ));
     }
     if normalize_drafts(drafts, budget)? != drafts {
-        return Err(invalid("economic drafts are not in canonical recognition order"));
+        return Err(invalid(
+            "economic drafts are not in canonical recognition order",
+        ));
     }
     for draft in drafts {
         event_for(config, resource, command, draft, None, budget)?;
@@ -194,7 +212,9 @@ impl EconomicOutbox {
         let (ticket, correction) = match command.operation() {
             ReservationOperation::Fulfil { .. } => (&resource.identity().transition, false),
             ReservationOperation::Correct { ticket, .. } => (ticket, true),
-            ReservationOperation::Reserve { .. } | ReservationOperation::Release { .. } => return Ok(()),
+            ReservationOperation::Reserve { .. } | ReservationOperation::Release { .. } => {
+                return Ok(());
+            }
         };
         let key = (resource.identity().effect.clone(), ticket.clone());
         let previous = self.current.get(&key);
@@ -202,7 +222,9 @@ impl EconomicOutbox {
             let old_purposes: Vec<_> = previous.into_iter().flat_map(|map| map.keys()).collect();
             let new_purposes: Vec<_> = drafts.iter().map(|draft| &draft.purpose).collect();
             if old_purposes != new_purposes {
-                return Err(invalid("ticket correction must preserve its complete economic purpose roster"));
+                return Err(invalid(
+                    "ticket correction must preserve its complete economic purpose roster",
+                ));
             }
         } else if previous.is_some() {
             return Err(invalid("economic ticket was already recognized"));
@@ -210,7 +232,10 @@ impl EconomicOutbox {
         if drafts.is_empty() {
             return Ok(());
         }
-        let count = self.events.len().checked_add(drafts.len())
+        let count = self
+            .events
+            .len()
+            .checked_add(drafts.len())
             .ok_or_else(|| exhausted("economic outbox event count overflow"))?;
         if count > MAX_OUTBOX_EVENTS {
             return Err(exhausted("economic outbox event budget exhausted"));
@@ -221,24 +246,35 @@ impl EconomicOutbox {
         let mut retained_bytes = self.retained_bytes;
         for draft in drafts {
             let supersedes = if correction {
-                let index = previous.and_then(|map| map.get(&draft.purpose))
+                let index = previous
+                    .and_then(|map| map.get(&draft.purpose))
                     .ok_or_else(|| invalid("economic predecessor is missing"))?;
                 let prior = &self.events[*index];
                 if prior.policy != draft.policy {
-                    return Err(invalid("ticket correction cannot change recognition policy"));
+                    return Err(invalid(
+                        "ticket correction cannot change recognition policy",
+                    ));
                 }
                 if Some(&prior.transition_key) != resource.identity().predecessor.as_ref() {
-                    return Err(invalid("economic correction does not name the current ticket revision"));
+                    return Err(invalid(
+                        "economic correction does not name the current ticket revision",
+                    ));
                 }
                 Some(prior.event_id.clone())
-            } else { None };
+            } else {
+                None
+            };
             let event = event_for(config, resource, command, draft, supersedes, budget)?;
             if self.ids.contains(&event.event_id) {
-                return Err(invalid("economic source transition and purpose were already recognized"));
+                return Err(invalid(
+                    "economic source transition and purpose were already recognized",
+                ));
             }
-            retained_legs = retained_legs.checked_add(event.legs.len())
+            retained_legs = retained_legs
+                .checked_add(event.legs.len())
                 .ok_or_else(|| exhausted("economic outbox leg count overflow"))?;
-            retained_bytes = retained_bytes.checked_add(to_jcs_bytes(&event, budget)?.len())
+            retained_bytes = retained_bytes
+                .checked_add(to_jcs_bytes(&event, budget)?.len())
                 .ok_or_else(|| exhausted("economic outbox byte count overflow"))?;
             if retained_legs > MAX_OUTBOX_LEGS || retained_bytes > MAX_OUTBOX_BYTES {
                 return Err(exhausted("economic outbox retention budget exhausted"));
@@ -247,7 +283,8 @@ impl EconomicOutbox {
             additions.push(event);
         }
         // Every check finishes before this disposable state is changed.
-        self.ids.extend(additions.iter().map(|event| event.event_id.clone()));
+        self.ids
+            .extend(additions.iter().map(|event| event.event_id.clone()));
         self.events.extend(additions);
         self.current.insert(key, current);
         self.retained_legs = retained_legs;

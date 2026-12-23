@@ -53,15 +53,15 @@ fn required_strata() -> Vec<String> {
 }
 
 fn flag_val(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == flag)
-        .map(|w| w[1].clone())
+    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!("usage: bd049_integrated_cli <digest|read-g2-disposition|select-lane|composed-release-replay|check-build-binding>");
+        eprintln!(
+            "usage: bd049_integrated_cli <digest|read-g2-disposition|select-lane|composed-release-replay|check-build-binding>"
+        );
         return ExitCode::from(2);
     };
 
@@ -163,7 +163,10 @@ fn main() -> ExitCode {
                         return ExitCode::from(8);
                     }
                 };
-                let disp_val = val.get("disposition").cloned().unwrap_or(serde_json::Value::Null);
+                let disp_val = val
+                    .get("disposition")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 if disp_val.is_null() {
                     None
                 } else {
@@ -270,8 +273,13 @@ fn main() -> ExitCode {
             let fx = &frozen_eight_held_cases()[0];
             commit_upsert_case(&mut writer, None, "occ:bd049-u0", fx.cases[0].clone()).unwrap();
             let tip1 = cell.read().unwrap().tip().cloned();
-            commit_upsert_case(&mut writer, tip1.as_ref(), "occ:bd049-u1", fx.cases[1].clone())
-                .unwrap();
+            commit_upsert_case(
+                &mut writer,
+                tip1.as_ref(),
+                "occ:bd049-u1",
+                fx.cases[1].clone(),
+            )
+            .unwrap();
 
             let tip2 = cell.read().unwrap().tip().cloned();
             let held = commit_obligation_release(
@@ -297,7 +305,10 @@ fn main() -> ExitCode {
                 fx.unaffected_control_request.clone(),
             )
             .unwrap();
-            assert_eq!(released.append.result.disposition, FrameDisposition::Committed);
+            assert_eq!(
+                released.append.result.disposition,
+                FrameDisposition::Committed
+            );
             assert!(released.outcome.as_ref().unwrap().released);
 
             // Exact idempotent retry leaves state unchanged.

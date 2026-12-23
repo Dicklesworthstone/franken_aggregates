@@ -113,7 +113,9 @@ fn proof_bytes_round_trip_and_only_the_canonical_form_decodes() {
     let spaced = serde_json::to_vec_pretty(&proof).unwrap();
     let refused: Result<_, WireError> = TimeAnchorProof::decode(&spaced);
     assert_eq!(refused.unwrap_err().kind, WireErrorKind::PreimageMismatch);
-    let extra = String::from_utf8(bytes).unwrap().replacen('{', "{\"a\":1,", 1);
+    let extra = String::from_utf8(bytes)
+        .unwrap()
+        .replacen('{', "{\"a\":1,", 1);
     assert!(TimeAnchorProof::decode(extra.as_bytes()).is_err());
 }
 

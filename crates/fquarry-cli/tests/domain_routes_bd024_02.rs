@@ -289,7 +289,10 @@ fn claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial() {
     let (_, lb2, le2) = invoke_with_input(&["claim", "why", "--show-flip"], &payload);
     assert_eq!(lb1, lb2);
     assert_eq!(le1.exit.as_u8(), 0);
-    assert_eq!(le1.data.as_ref().unwrap()["flip_analysis"]["requested"], true);
+    assert_eq!(
+        le1.data.as_ref().unwrap()["flip_analysis"]["requested"],
+        true
+    );
     assert_eq!(
         le1.data.as_ref().unwrap()["flip_analysis"]["status"],
         "Unavailable"
@@ -313,7 +316,8 @@ fn claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial() {
 
     // 3. Hidden vs nonexistent reference yields identical opaque denial (INV-SURF-12).
     let (_, hidden_bytes, _) = invoke(&["claim", "explain", "--ref", "hidden-secret-99", "--json"]);
-    let (_, absent_bytes, _) = invoke(&["claim", "explain", "--ref", "does-not-exist-00", "--json"]);
+    let (_, absent_bytes, _) =
+        invoke(&["claim", "explain", "--ref", "does-not-exist-00", "--json"]);
     assert_eq!(
         hidden_bytes, absent_bytes,
         "hidden and nonexistent refs must produce byte-identical opaque denials"
@@ -330,9 +334,15 @@ fn claim_alternate_spellings_duplicate_ref_show_flip_and_opaque_denial() {
 #[test]
 fn unit_time_and_ledger_routes_preserve_read_cut_evidence_and_refusals() {
     // 1. Unit explain + show-card
-    let (uc, _, uenv) = invoke_with_input(&["unit", "explain", "--show-card"], &catalog::unit_example());
+    let (uc, _, uenv) = invoke_with_input(
+        &["unit", "explain", "--show-card"],
+        &catalog::unit_example(),
+    );
     assert_eq!(uc, 0);
-    assert_eq!(uenv.data.as_ref().unwrap()["conversion_card"]["id"], "example-card");
+    assert_eq!(
+        uenv.data.as_ref().unwrap()["conversion_card"]["id"],
+        "example-card"
+    );
 
     // 2. Time cut incomplete source cut -> FQUARRY-REF-309 (exit 4)
     let head = WireDigest::parse_hex(&"3".repeat(64)).unwrap();
@@ -443,7 +453,11 @@ fn unit_time_and_ledger_routes_preserve_read_cut_evidence_and_refusals() {
     );
 
     // Corrupted frame -> ledger verify exits 8 with FQUARRY-REF-232
-    fs::write(store.join("objects").join(tip.digest().as_str()), b"corrupt").unwrap();
+    fs::write(
+        store.join("objects").join(tip.digest().as_str()),
+        b"corrupt",
+    )
+    .unwrap();
     let (cc, _, cenv) = invoke_with_input(&["ledger", "verify"], &lq);
     assert_eq!(cc, 8);
     assert_eq!(cenv.refusal.as_ref().unwrap().code, "FQUARRY-REF-232");
@@ -481,7 +495,13 @@ fn forecast_lanes_known_answer_parity_and_tabled_remedy_reachability() {
         .collect();
     assert_eq!(
         plain_ids,
-        vec!["RL-AGG-01", "RL-AGG-02", "RL-AGG-03", "RL-AGG-04", "RL-AGG-05"]
+        vec![
+            "RL-AGG-01",
+            "RL-AGG-02",
+            "RL-AGG-03",
+            "RL-AGG-04",
+            "RL-AGG-05"
+        ]
     );
     assert_eq!(plain_ids, power_ids);
 

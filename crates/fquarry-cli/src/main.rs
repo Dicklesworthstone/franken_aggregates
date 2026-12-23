@@ -3,8 +3,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Result<Vec<String>, _> = std::env::args_os().skip(1)
-        .map(|arg| arg.into_string()).collect();
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect();
     let envelope = match args {
         Ok(args) => fquarry_cli::run(&args),
         Err(_) => fquarry_cli::usage("arguments must be valid UTF-8"),

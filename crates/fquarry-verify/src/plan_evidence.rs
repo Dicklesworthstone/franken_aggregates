@@ -269,23 +269,37 @@ pub struct StackLockDocument {
 /// Typed error returned by the strict `franken-stack.lock` decoder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StackLockDecodeError {
-    Syntax { line: usize, detail: String },
+    Syntax {
+        line: usize,
+        detail: String,
+    },
     UnsupportedSchema(String),
     UnknownEvidenceStatusVariant(String),
-    InvalidField { field: &'static str, detail: String },
-    MissingField { record_index: usize, field: &'static str },
+    InvalidField {
+        field: &'static str,
+        detail: String,
+    },
+    MissingField {
+        record_index: usize,
+        field: &'static str,
+    },
 }
 
 impl fmt::Display for StackLockDecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Syntax { line, detail } => write!(f, "lock syntax error at line {line}: {detail}"),
+            Self::Syntax { line, detail } => {
+                write!(f, "lock syntax error at line {line}: {detail}")
+            }
             Self::UnsupportedSchema(s) => write!(f, "unsupported stack lock schema `{s}`"),
             Self::UnknownEvidenceStatusVariant(v) => {
                 write!(f, "unknown §40.5 EvidenceStatus variant `{v}`")
             }
             Self::InvalidField { field, detail } => write!(f, "invalid field `{field}`: {detail}"),
-            Self::MissingField { record_index, field } => {
+            Self::MissingField {
+                record_index,
+                field,
+            } => {
                 write!(f, "record #{record_index} missing required field `{field}`")
             }
         }
@@ -392,10 +406,12 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                 }
                 section = Section::Fallback;
             } else if let Some(rest) = header.strip_prefix("records.pin.evidence_status.") {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "evidence_status table outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "evidence_status table outside [[records]]".into(),
+                    })?;
                 if let Some(variant) = rest.strip_suffix(".doc") {
                     if variant != "ReportedInCompanion" {
                         return Err(StackLockDecodeError::UnknownEvidenceStatusVariant(
@@ -407,7 +423,9 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                     {
                         return Err(StackLockDecodeError::Syntax {
                             line: line_no,
-                            detail: format!("conflicting evidence_status `{variant}` after `{existing}`"),
+                            detail: format!(
+                                "conflicting evidence_status `{variant}` after `{existing}`"
+                            ),
                         });
                     }
                     rec.ev_variant = Some(variant.to_owned());
@@ -484,38 +502,48 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
                 }
             }
             Section::Record => {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "field outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "field outside [[records]]".into(),
+                    })?;
                 insert_unique(&mut rec.top, key, val, line_no)?;
             }
             Section::Pin => {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "pin field outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "pin field outside [[records]]".into(),
+                    })?;
                 insert_unique(&mut rec.pin, key, val, line_no)?;
             }
             Section::EvidenceStatus => {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "evidence_status field outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "evidence_status field outside [[records]]".into(),
+                    })?;
                 insert_unique(&mut rec.ev_fields, key, val, line_no)?;
             }
             Section::EvidenceStatusDoc => {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "doc field outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "doc field outside [[records]]".into(),
+                    })?;
                 insert_unique(&mut rec.ev_doc_fields, key, val, line_no)?;
             }
             Section::Fallback => {
-                let rec = raw_records.last_mut().ok_or_else(|| StackLockDecodeError::Syntax {
-                    line: line_no,
-                    detail: "fallback field outside [[records]]".into(),
-                })?;
+                let rec = raw_records
+                    .last_mut()
+                    .ok_or_else(|| StackLockDecodeError::Syntax {
+                        line: line_no,
+                        detail: "fallback field outside [[records]]".into(),
+                    })?;
                 insert_unique(&mut rec.fallback, key, val, line_no)?;
             }
         }
@@ -531,34 +559,42 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
 
     let mut records = Vec::with_capacity(raw_records.len());
     for (rec_idx, raw) in raw_records.into_iter().enumerate() {
-        let req_str = |map: &BTreeMap<String, String>, field: &'static str| -> Result<String, StackLockDecodeError> {
+        let req_str = |map: &BTreeMap<String, String>,
+                       field: &'static str|
+         -> Result<String, StackLockDecodeError> {
             let v = map.get(field).ok_or(StackLockDecodeError::MissingField {
                 record_index: rec_idx,
                 field,
             })?;
             parse_toml_string(v, rec_idx + 1)
         };
-        let opt_str = |map: &BTreeMap<String, String>, field: &'static str| -> Result<Option<String>, StackLockDecodeError> {
+        let opt_str = |map: &BTreeMap<String, String>,
+                       field: &'static str|
+         -> Result<Option<String>, StackLockDecodeError> {
             match map.get(field) {
                 Some(v) => Ok(Some(parse_toml_string(v, rec_idx + 1)?)),
                 None => Ok(None),
             }
         };
-        let req_digest = |map: &BTreeMap<String, String>, field: &'static str| -> Result<WireDigest, StackLockDecodeError> {
+        let req_digest = |map: &BTreeMap<String, String>,
+                          field: &'static str|
+         -> Result<WireDigest, StackLockDecodeError> {
             let s = req_str(map, field)?;
             WireDigest::parse_hex(&s).map_err(|e| StackLockDecodeError::InvalidField {
                 field,
                 detail: e.to_string(),
             })
         };
-        let opt_digest = |map: &BTreeMap<String, String>, field: &'static str| -> Result<Option<WireDigest>, StackLockDecodeError> {
+        let opt_digest = |map: &BTreeMap<String, String>,
+                          field: &'static str|
+         -> Result<Option<WireDigest>, StackLockDecodeError> {
             match opt_str(map, field)? {
-                Some(s) => WireDigest::parse_hex(&s)
-                    .map(Some)
-                    .map_err(|e| StackLockDecodeError::InvalidField {
+                Some(s) => WireDigest::parse_hex(&s).map(Some).map_err(|e| {
+                    StackLockDecodeError::InvalidField {
                         field,
                         detail: e.to_string(),
-                    }),
+                    }
+                }),
                 None => Ok(None),
             }
         };
@@ -627,10 +663,13 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
         let commit_or_version = req_str(&raw.pin, "commit_or_version")?;
         let archive_bundle = opt_digest(&raw.pin, "archive_bundle")?;
 
-        let ev_variant = raw.ev_variant.as_deref().ok_or(StackLockDecodeError::MissingField {
-            record_index: rec_idx,
-            field: "pin.evidence_status",
-        })?;
+        let ev_variant = raw
+            .ev_variant
+            .as_deref()
+            .ok_or(StackLockDecodeError::MissingField {
+                record_index: rec_idx,
+                field: "pin.evidence_status",
+            })?;
         let evidence_status = match ev_variant {
             "CheckedAtPinnedSource" => {
                 reject_unknown(&raw.ev_fields, &["pin", "archive"], "evidence_status")?;
@@ -650,7 +689,11 @@ pub fn decode_stack_lock_toml(input: &str) -> Result<StackLockDocument, StackLoc
             }
             "ReportedInCompanion" => {
                 reject_unknown(&raw.ev_fields, &[], "evidence_status")?;
-                reject_unknown(&raw.ev_doc_fields, &["path", "digest"], "evidence_status.doc")?;
+                reject_unknown(
+                    &raw.ev_doc_fields,
+                    &["path", "digest"],
+                    "evidence_status.doc",
+                )?;
                 EvidenceStatus::ReportedInCompanion {
                     doc: PathDigest {
                         path: req_str(&raw.ev_doc_fields, "path")?,

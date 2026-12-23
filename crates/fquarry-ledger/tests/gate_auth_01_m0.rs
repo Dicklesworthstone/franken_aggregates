@@ -555,7 +555,10 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
             },
         )
         .unwrap_err();
-        assert_eq!((cancel_err.code(), cancel_err.exit_code()), ("FQUARRY-REF-532", 5));
+        assert_eq!(
+            (cancel_err.code(), cancel_err.exit_code()),
+            ("FQUARRY-REF-532", 5)
+        );
         assert_eq!(free_triple(&cell, &desk_a.config), (100, 80, 12));
         assert!(cell.read().unwrap().entries().is_empty());
     }
@@ -583,10 +586,11 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
 
     // Control 7 (positive): unrelated scoped read-set update still allows A to commit.
     let mut unrelated_snap = desk_a.snapshot.clone();
-    unrelated_snap.current.basis.read_versions.insert(
-        ReadSetKey::new("unrelated-weather-cut").unwrap(),
-        hash('7'),
-    );
+    unrelated_snap
+        .current
+        .basis
+        .read_versions
+        .insert(ReadSetKey::new("unrelated-weather-cut").unwrap(), hash('7'));
     let committed_a = try_commit(&cell, &desk_a, &req_a, &unrelated_snap).unwrap();
     assert_eq!(committed_a.result.disposition, FrameDisposition::Committed);
     assert_eq!(free_triple(&cell, &desk_a.config), (40, 35, 4));
@@ -696,7 +700,9 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
 
     // Duplicate ticket (both exact retry and fresh-occurrence alias) leaves 80 st, never 60.
     assert_eq!(
-        try_commit(&lc_cell, &desk_a, &t1, &desk_a.snapshot).unwrap().kind,
+        try_commit(&lc_cell, &desk_a, &t1, &desk_a.snapshot)
+            .unwrap()
+            .kind,
         AppendKind::ExactRetry
     );
     assert_eq!(
@@ -728,7 +734,10 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
     let over_child = desk_a.attenuated_child("desk-a-over", amounts(101, 80, 12));
     let over_req = over_child.reserve("occ-over", "eff-over", amounts(10, 5, 1));
     let over_err = try_commit(&att_cell, &over_child, &over_req, &over_child.snapshot).unwrap_err();
-    assert_eq!((over_err.code(), over_err.exit_code()), ("FQUARRY-REF-303", 7));
+    assert_eq!(
+        (over_err.code(), over_err.exit_code()),
+        ("FQUARRY-REF-303", 7)
+    );
 
     // Revoked ancestor (`ceo-grant`) blocks a valid narrowed child grant with FQUARRY-REF-303.
     let child_ok = desk_a.attenuated_child("desk-a-sub", amounts(30, 20, 4));
@@ -741,10 +750,17 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
         .unwrap()
         .revoked = true;
     let rev_err = try_commit(&att_cell, &child_ok, &child_req, &revoked_snap).unwrap_err();
-    assert_eq!((rev_err.code(), rev_err.exit_code()), ("FQUARRY-REF-303", 7));
+    assert_eq!(
+        (rev_err.code(), rev_err.exit_code()),
+        ("FQUARRY-REF-303", 7)
+    );
 
     // Wildcard `*` in authority scope is refused at the type boundary itself (IW-11, FQUARRY-REF-303, exit 7).
-    for (asset, support) in [("*", "synthetic-shift"), ("synthetic-quarry", "*"), ("*", "*")] {
+    for (asset, support) in [
+        ("*", "synthetic-shift"),
+        ("synthetic-quarry", "*"),
+        ("*", "*"),
+    ] {
         let wild_err = AuthorityScope::new(
             EntityId::new(asset).unwrap(),
             SupportId::new(support).unwrap(),
@@ -764,7 +780,10 @@ fn gate_auth_01_8_of_8_base_controls_lifecycle_and_iw11_attenuation() {
     )
     .unwrap();
     let scope_err = try_commit(&att_cell, &child_ok, &child_req, &wrong_scope_snap).unwrap_err();
-    assert_eq!((scope_err.code(), scope_err.exit_code()), ("FQUARRY-REF-307", 7));
+    assert_eq!(
+        (scope_err.code(), scope_err.exit_code()),
+        ("FQUARRY-REF-307", 7)
+    );
 
     // Legitimate narrowed child grant commits cleanly on the exact same cell.
     let sub_out = try_commit(&att_cell, &child_ok, &child_req, &child_ok.snapshot).unwrap();
@@ -879,7 +898,11 @@ fn gate_auth_01_1000_seeded_real_cell_fault_restart_and_attenuation_schedules() 
             }
             BarrierSide::BetweenReplacementAndFinalDurability => {
                 let err = fault_res.unwrap_err();
-                assert_eq!(err.exit_code(), 9, "seed {seed}: ambiguous boundary must exit 9");
+                assert_eq!(
+                    err.exit_code(),
+                    9,
+                    "seed {seed}: ambiguous boundary must exit 9"
+                );
                 assert_eq!(err.code(), "FQUARRY-REF-310");
                 assert!(writer.is_suspended());
             }

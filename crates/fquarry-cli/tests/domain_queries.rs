@@ -32,9 +32,11 @@ fn claim_context(at: i128) -> (EvidenceCut, ClaimScope) {
         SimWorldId::new("synthetic-world").unwrap(),
     );
     let cut = EvidenceCut::new(EvidenceCutFields {
-        world: world.clone(), valid_at: PosixNanos(at),
+        world: world.clone(),
+        valid_at: PosixNanos(at),
         known_at: AvailabilityBound::Witnessed {
-            at: PosixNanos(40), witness: WitnessRef::new("synthetic-time-witness").unwrap(),
+            at: PosixNanos(40),
+            witness: WitnessRef::new("synthetic-time-witness").unwrap(),
         },
         recorded_head: WireDigest::parse_hex(&"1".repeat(64)).unwrap(),
         calendar: SiteCalendarId::new("synthetic-calendar").unwrap(),
@@ -42,9 +44,12 @@ fn claim_context(at: i128) -> (EvidenceCut, ClaimScope) {
         completeness: CutCompleteness::Verified {
             witness: WitnessRef::new("synthetic-coverage").unwrap(),
         },
-    }).unwrap();
+    })
+    .unwrap();
     let scope = ClaimScope {
-        world, cut: cut.id().clone(), measurand: MeasurandId::new("custody-mass").unwrap(),
+        world,
+        cut: cut.id().clone(),
+        measurand: MeasurandId::new("custody-mass").unwrap(),
         family: MeasurandFamily::World {
             operator: ObservationOperatorId::new("synthetic-scale").unwrap(),
         },
@@ -52,7 +57,8 @@ fn claim_context(at: i128) -> (EvidenceCut, ClaimScope) {
         support: SupportId::new("synthetic-shift").unwrap(),
         counted_flow: CountedFlowId::new("external-shipped").unwrap(),
         basis: QtyBasis {
-            unit: TonUnit::Short, state: MassState::OvenDry,
+            unit: TonUnit::Short,
+            state: MassState::OvenDry,
             denominator: TonDenominator::ShippedExternal,
         },
     };
@@ -62,16 +68,19 @@ fn claim_context(at: i128) -> (EvidenceCut, ClaimScope) {
 fn source() -> SourceEvidence {
     SourceEvidence {
         record: SourceRecordId::new("synthetic-ticket-source").unwrap(),
-        class: EvidenceClass::Measured, restrictions: BTreeSet::new(),
+        class: EvidenceClass::Measured,
+        restrictions: BTreeSet::new(),
     }
 }
 
 fn numeric(scope: &ClaimScope, activity: &str, amount: i128) -> Value {
     let population = PopulationManifest {
-        scope: scope.clone(), grain: PopulationGrain::CustodyEvent,
+        scope: scope.clone(),
+        grain: PopulationGrain::CustodyEvent,
         members: vec![CountedMember {
             activity: CountedActivityId::new(activity).unwrap(),
-            revision: RevisionId::new(&format!("{activity}-v1")).unwrap(), supersedes: None,
+            revision: RevisionId::new(&format!("{activity}-v1")).unwrap(),
+            supersedes: None,
         }],
     };
     json!({
@@ -102,9 +111,18 @@ fn bytes(value: &Value) -> Vec<u8> {
 #[test]
 fn claim_read_routes_expose_exact_fifty_ton_sum_and_keep_evidence_ceiling() {
     let input = bytes(&sum_query());
-    for route in ["claim show", "claim explain", "claim why", "claim trace", "claim absence"] {
+    for route in [
+        "claim show",
+        "claim explain",
+        "claim why",
+        "claim trace",
+        "claim absence",
+    ] {
         let result = query_claim(route, &input).unwrap();
-        assert_eq!(result.data["projection"]["value"]["amount"], json!({"num": "50", "den": "1"}));
+        assert_eq!(
+            result.data["projection"]["value"]["amount"],
+            json!({"num": "50", "den": "1"})
+        );
         assert_eq!(result.data["projection"]["evidence"], "Derived");
         assert_eq!(result.data["independent_verification"], false);
         assert!(result.synthetic);
@@ -132,7 +150,12 @@ fn claim_overlap_and_population_tampering_refuse_instead_of_double_counting() {
 fn restricted_claim_has_no_identity_amount_source_or_cut_projection() {
     let mut query = sum_query();
     query["claims"][0]["evidence"]["restrictions"] = json!(["synthetic-private"]);
-    for route in ["claim show", "claim explain", "claim trace", "claim absence"] {
+    for route in [
+        "claim show",
+        "claim explain",
+        "claim trace",
+        "claim absence",
+    ] {
         let result = query_claim(route, &bytes(&query)).unwrap();
         assert_eq!(result.data, json!({"state": "Redacted"}));
         assert!(result.as_of.is_none());
@@ -166,7 +189,8 @@ fn sensitive_absence_uses_cut_time_and_expires_to_a1() {
             scope: scope.clone(),
             coverage_record: SourceRecordId::new("synthetic-coverage").unwrap(),
             effort_record: SourceRecordId::new("synthetic-effort").unwrap(),
-            effort: ExactRatio::from_integer(12), effort_unit: UnitId::new("hours").unwrap(),
+            effort: ExactRatio::from_integer(12),
+            effort_unit: UnitId::new("hours").unwrap(),
             sensitivity: ExactRatio::new(4, 5).unwrap(),
             valid: HalfOpenInterval::new(PosixNanos(10), PosixNanos(20)).unwrap(),
         };
@@ -183,7 +207,10 @@ fn sensitive_absence_uses_cut_time_and_expires_to_a1() {
         assert!(result.data["projection"]["value"].is_null());
         assert!(result.data["projection"]["absence"].get(expected).is_some());
         if at == 20 {
-            assert_eq!(result.data["projection"]["absence"]["NoLikelihood"]["effective_class"], "A1");
+            assert_eq!(
+                result.data["projection"]["absence"]["NoLikelihood"]["effective_class"],
+                "A1"
+            );
         }
     }
 }
@@ -192,33 +219,57 @@ fn sensitive_absence_uses_cut_time_and_expires_to_a1() {
 fn query_input_rejects_unknown_fields_duplicate_keys_and_real_data_claims() {
     let mut query = sum_query();
     query["extra"] = json!(true);
-    assert_eq!(query_claim("claim show", &bytes(&query)).unwrap_err().code, "FQUARRY-REF-491");
+    assert_eq!(
+        query_claim("claim show", &bytes(&query)).unwrap_err().code,
+        "FQUARRY-REF-491"
+    );
     let duplicate = br#"{"schema":"fquarry.claim-query.v1","schema":"fquarry.claim-query.v1"}"#;
-    assert_eq!(query_claim("claim show", duplicate).unwrap_err().code, "FQUARRY-REF-491");
+    assert_eq!(
+        query_claim("claim show", duplicate).unwrap_err().code,
+        "FQUARRY-REF-491"
+    );
     let mut query = sum_query();
     query["synthetic"] = json!(false);
-    assert_eq!(query_claim("claim show", &bytes(&query)).unwrap_err().code, "FQUARRY-REF-307");
+    assert_eq!(
+        query_claim("claim show", &bytes(&query)).unwrap_err().code,
+        "FQUARRY-REF-307"
+    );
 }
 
 fn config() -> ReservationConfig {
     ReservationConfig::new(
         JournalContext::new(
-            "synthetic-company", SimRunId::new("synthetic-run").unwrap(),
-            SimWorldId::new("synthetic-world").unwrap(), EvidenceCutId::new("synthetic-cut").unwrap(),
-        ).unwrap(),
+            "synthetic-company",
+            SimRunId::new("synthetic-run").unwrap(),
+            SimWorldId::new("synthetic-world").unwrap(),
+            EvidenceCutId::new("synthetic-cut").unwrap(),
+        )
+        .unwrap(),
         ReservationScope {
             asset: EntityId::new("synthetic-site").unwrap(),
             support: SupportId::new("synthetic-shift").unwrap(),
             interval: HalfOpenInterval::new(PosixNanos(0), PosixNanos(1000)).unwrap(),
         },
-        vec![ResourceSpec::new("stock", UnitId::new("dry-short-ton").unwrap(),
-            "one-dry-short-ton", 100).unwrap()],
-    ).unwrap()
+        vec![
+            ResourceSpec::new(
+                "stock",
+                UnitId::new("dry-short-ton").unwrap(),
+                "one-dry-short-ton",
+                100,
+            )
+            .unwrap(),
+        ],
+    )
+    .unwrap()
 }
 
 fn commit(
-    cell: &Cell, config: &ReservationConfig, occurrence: &str, transition: &str,
-    predecessor: Option<&str>, operation: ReservationOperation,
+    cell: &Cell,
+    config: &ReservationConfig,
+    occurrence: &str,
+    transition: &str,
+    predecessor: Option<&str>,
+    operation: ReservationOperation,
 ) -> CommittedAppend {
     let phase = match &operation {
         ReservationOperation::Reserve { .. } => EffectPhase::Reserved,
@@ -226,29 +277,68 @@ fn commit(
         ReservationOperation::Correct { .. } => EffectPhase::Corrected,
         ReservationOperation::Release { .. } => EffectPhase::Released,
     };
-    let request = config.request(
-        EffectIdentity {
-            occurrence: OccurrenceId::new(occurrence).unwrap(),
-            effect: DomainEffectKey::new("shipment").unwrap(),
-            transition: EffectTransitionKey::new(transition).unwrap(),
-            phase, predecessor: predecessor.map(|id| EffectTransitionKey::new(id).unwrap()),
-        }, PosixNanos(100), operation, DecodeBudget::standard(),
-    ).unwrap();
+    let request = config
+        .request(
+            EffectIdentity {
+                occurrence: OccurrenceId::new(occurrence).unwrap(),
+                effect: DomainEffectKey::new("shipment").unwrap(),
+                transition: EffectTransitionKey::new(transition).unwrap(),
+                phase,
+                predecessor: predecessor.map(|id| EffectTransitionKey::new(id).unwrap()),
+            },
+            PosixNanos(100),
+            operation,
+            DecodeBudget::standard(),
+        )
+        .unwrap();
     let journal = cell.read().unwrap();
-    cell.claim_writer().unwrap().commit(journal.tip(), &request, |history, request| {
-        admit_reservation(config, history, request, ReservationLimits::default(), DecodeBudget::standard())
-    }).unwrap()
+    cell.claim_writer()
+        .unwrap()
+        .commit(journal.tip(), &request, |history, request| {
+            admit_reservation(
+                config,
+                history,
+                request,
+                ReservationLimits::default(),
+                DecodeBudget::standard(),
+            )
+        })
+        .unwrap()
 }
 
 fn populated(root: &Path) -> (ReservationConfig, JournalTip, JournalTip) {
     let config = config();
     let cell = Cell::open(root, config.context().clone(), JournalLimits::default()).unwrap();
-    let reserved = commit(&cell, &config, "reserve", "reserve", None,
-        ReservationOperation::Reserve { amounts: BTreeMap::from([("stock".to_owned(), ExactU128(60))]) });
-    commit(&cell, &config, "fulfil", "ticket", Some("reserve"),
-        ReservationOperation::Fulfil { amounts: BTreeMap::from([("stock".to_owned(), ExactU128(20))]) });
-    let alias = commit(&cell, &config, "fulfil-alias", "ticket", Some("reserve"),
-        ReservationOperation::Fulfil { amounts: BTreeMap::from([("stock".to_owned(), ExactU128(20))]) });
+    let reserved = commit(
+        &cell,
+        &config,
+        "reserve",
+        "reserve",
+        None,
+        ReservationOperation::Reserve {
+            amounts: BTreeMap::from([("stock".to_owned(), ExactU128(60))]),
+        },
+    );
+    commit(
+        &cell,
+        &config,
+        "fulfil",
+        "ticket",
+        Some("reserve"),
+        ReservationOperation::Fulfil {
+            amounts: BTreeMap::from([("stock".to_owned(), ExactU128(20))]),
+        },
+    );
+    let alias = commit(
+        &cell,
+        &config,
+        "fulfil-alias",
+        "ticket",
+        Some("reserve"),
+        ReservationOperation::Fulfil {
+            amounts: BTreeMap::from([("stock".to_owned(), ExactU128(20))]),
+        },
+    );
     (config, reserved.tip, alias.tip)
 }
 
@@ -289,7 +379,12 @@ fn ledger_replay_reconstructs_resources_without_redebiting_aliases_or_mutating_s
     let (config, _, tip) = populated(&root);
     let input = bytes(&ledger_input(&root, &config, &tip));
     let before = snapshot(&root);
-    for route in ["ledger show", "ledger trace", "ledger verify", "ledger replay"] {
+    for route in [
+        "ledger show",
+        "ledger trace",
+        "ledger verify",
+        "ledger replay",
+    ] {
         let result = query_ledger(route, &input, false, false).unwrap();
         assert!(result.data.get("resource_configuration").is_none());
         assert!(result.data.get("resource_configuration_digest").is_none());
@@ -319,20 +414,39 @@ fn historical_ledger_prefix_remains_queryable_but_cannot_authorize_current_decis
     let historical = query_ledger("ledger replay", &old_input, false, true).unwrap();
     assert_eq!(historical.data["read_evidence"]["freshness"], "Historical");
     assert_eq!(historical.data["frames"], "1");
-    assert_eq!(historical.data["reservation_projection"]["balances"]["stock"]["physical"], "100");
-    assert_eq!(historical.data["reservation_projection"]["balances"]["stock"]["reserved"], "60");
-    assert_eq!(query_ledger("ledger show", &old_input, false, false).unwrap_err().code, "FQUARRY-REF-231");
+    assert_eq!(
+        historical.data["reservation_projection"]["balances"]["stock"]["physical"],
+        "100"
+    );
+    assert_eq!(
+        historical.data["reservation_projection"]["balances"]["stock"]["reserved"],
+        "60"
+    );
+    assert_eq!(
+        query_ledger("ledger show", &old_input, false, false)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-231"
+    );
     let active = bytes(&ledger_input(&root, &config, &tip));
     let current = query_ledger("ledger show", &active, true, false).unwrap();
     assert_eq!(current.warnings.len(), 1);
     assert_eq!(current.warnings[0].code, "FQUARRY-REF-238");
     assert_eq!(current.data["current_decision_admission"], "Withheld");
-    assert_eq!(current.data["read_evidence"]["committed_head"]["digest"], json!(tip.digest()));
+    assert_eq!(
+        current.data["read_evidence"]["committed_head"]["digest"],
+        json!(tip.digest())
+    );
     assert_eq!(
         current.as_of.as_ref().unwrap().committed_head.as_deref(),
         Some(tip.digest().as_str()),
     );
-    assert_eq!(query_ledger("ledger show", &active, true, true).unwrap_err().code, "FQUARRY-REF-492");
+    assert_eq!(
+        query_ledger("ledger show", &active, true, true)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-492"
+    );
 }
 
 #[test]
@@ -351,10 +465,18 @@ fn journal_export_preserves_original_and_alias_bytes_at_the_selected_head() {
         serde_json::from_value(output.data["replay_bundle"].clone()).unwrap();
     assert_eq!(bundle.records.len(), 3);
     assert_eq!(bundle.terminal.as_ref().unwrap().head, *tip.digest());
-    assert_eq!(json!(bundle.digest().unwrap()), output.data["replay_bundle_digest"]);
-    assert_eq!(output.data["replay_binding_assurance"],
-        "CallerSuppliedMetadataRequiresIndependentExpectation");
-    assert_eq!(output.data["reservation_projection"]["balances"]["stock"]["physical"], "80");
+    assert_eq!(
+        json!(bundle.digest().unwrap()),
+        output.data["replay_bundle_digest"]
+    );
+    assert_eq!(
+        output.data["replay_binding_assurance"],
+        "CallerSuppliedMetadataRequiresIndependentExpectation"
+    );
+    assert_eq!(
+        output.data["reservation_projection"]["balances"]["stock"]["physical"],
+        "80"
+    );
     let configuration = &output.data["resource_configuration"];
     let exported = to_jcs_bytes(configuration, DecodeBudget::standard()).unwrap();
     assert_eq!(exported, config.configuration_bytes().unwrap());
@@ -365,7 +487,11 @@ fn journal_export_preserves_original_and_alias_bytes_at_the_selected_head() {
     );
     // The portable configuration carries the opening, not the replayed balance.
     assert_eq!(configuration["resources"]["stock"]["opening"], "100");
-    assert!(configuration["resources"]["stock"].get("physical").is_none());
+    assert!(
+        configuration["resources"]["stock"]
+            .get("physical")
+            .is_none()
+    );
     let mut hash = blake3::Hasher::new();
     hash.update(b"fquarry.reservation-config.v1\0");
     hash.update(&exported);
@@ -383,21 +509,48 @@ fn journal_export_preserves_original_and_alias_bytes_at_the_selected_head() {
 
     let mut without_configuration = input.clone();
     without_configuration["reservation"] = Value::Null;
-    let bundle_only =
-        query_ledger("ledger replay", &bytes(&without_configuration), false, false).unwrap();
+    let bundle_only = query_ledger(
+        "ledger replay",
+        &bytes(&without_configuration),
+        false,
+        false,
+    )
+    .unwrap();
     assert!(bundle_only.data.get("replay_bundle").is_some());
     assert!(bundle_only.data.get("resource_configuration").is_none());
-    assert!(bundle_only.data.get("resource_configuration_digest").is_none());
+    assert!(
+        bundle_only
+            .data
+            .get("resource_configuration_digest")
+            .is_none()
+    );
 
     // A historical export is explicitly bounded at the selected old prefix.
     input["expected_tip"] = json!({"digest": old.digest(), "sequence": old.sequence().to_string()});
     let historical = query_ledger("ledger replay", &bytes(&input), false, true).unwrap();
-    assert_eq!(historical.data["replay_bundle"]["records"].as_array().unwrap().len(), 1);
-    assert_eq!(historical.data["replay_bundle"]["terminal"]["head"], json!(old.digest()));
-    assert_eq!(query_ledger("ledger replay", &bytes(&input), false, false).unwrap_err().code,
-        "FQUARRY-REF-231");
-    assert_eq!(query_ledger("ledger show", &bytes(&input), false, true).unwrap_err().code,
-        "FQUARRY-REF-492");
+    assert_eq!(
+        historical.data["replay_bundle"]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        historical.data["replay_bundle"]["terminal"]["head"],
+        json!(old.digest())
+    );
+    assert_eq!(
+        query_ledger("ledger replay", &bytes(&input), false, false)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-231"
+    );
+    assert_eq!(
+        query_ledger("ledger show", &bytes(&input), false, true)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-492"
+    );
     input["export"]["synthetic"] = json!(false);
     assert!(query_ledger("ledger replay", &bytes(&input), false, true).is_err());
     assert_eq!(snapshot(&root), before);
@@ -410,15 +563,30 @@ fn ledger_context_configuration_and_object_tampering_fail_without_repair() {
     let (config, _, tip) = populated(&root);
     let mut changed = ledger_input(&root, &config, &tip);
     changed["run"] = json!("wrong-run");
-    assert_eq!(query_ledger("ledger show", &bytes(&changed), false, false).unwrap_err().code, "FQUARRY-REF-231");
+    assert_eq!(
+        query_ledger("ledger show", &bytes(&changed), false, false)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-231"
+    );
     let mut changed = ledger_input(&root, &config, &tip);
     changed["reservation"]["expected_configuration"] = json!("0".repeat(64));
-    assert_eq!(query_ledger("ledger replay", &bytes(&changed), false, false).unwrap_err().code, "FQUARRY-REF-232");
+    assert_eq!(
+        query_ledger("ledger replay", &bytes(&changed), false, false)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-232"
+    );
 
     fs::write(root.join("objects").join(tip.digest().as_str()), b"corrupt").unwrap();
     let before = snapshot(&root);
     let input = bytes(&ledger_input(&root, &config, &tip));
-    assert_eq!(query_ledger("ledger verify", &input, false, false).unwrap_err().code, "FQUARRY-REF-232");
+    assert_eq!(
+        query_ledger("ledger verify", &input, false, false)
+            .unwrap_err()
+            .code,
+        "FQUARRY-REF-232"
+    );
     assert_eq!(snapshot(&root), before);
 }
 
@@ -462,9 +630,9 @@ fn initialized_genesis_has_no_fabricated_wire_head_and_preserves_its_read_contex
     for require_current in [false, true] {
         let result = query_ledger("ledger show", &bytes(&input), require_current, false).unwrap();
         assert!(result.as_of.is_none());
-        let wire = result.as_of.unwrap_or_else(
-            fquarry_wire::envelope::EvidenceCutView::unavailable,
-        );
+        let wire = result
+            .as_of
+            .unwrap_or_else(fquarry_wire::envelope::EvidenceCutView::unavailable);
         wire.validate().unwrap();
         assert!(result.data["read_evidence"]["committed_head"].is_null());
         assert!(result.data["read_evidence"]["requested_head"].is_null());

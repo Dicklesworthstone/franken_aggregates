@@ -225,8 +225,9 @@ fn reverify_admitted_snapshot(
             findings.push(AuditFinding {
                 source_id: entry.source_id.clone(),
                 refusal_code: RefusalCode::CasIntegrityFailed.code_str().to_string(),
-                detail: "missing terms receipt or terms URL/digest differs from roster and snapshot"
-                    .to_string(),
+                detail:
+                    "missing terms receipt or terms URL/digest differs from roster and snapshot"
+                        .to_string(),
             });
             ok = false;
         }

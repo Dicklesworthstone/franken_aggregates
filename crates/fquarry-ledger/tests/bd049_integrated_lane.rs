@@ -12,12 +12,10 @@ use fquarry_core::authz::arbiter::{
 };
 use fquarry_core::authz::lane::{
     AdmittedLaneRecord, ChildStageReceipt, FallbackIntegrationReceipt,
-    GateAuth02RecordedDisposition, LaneSelectionError, LaneSelectionInput,
-    RecordedStratumVerdict, select_admitted_lane,
+    GateAuth02RecordedDisposition, LaneSelectionError, LaneSelectionInput, RecordedStratumVerdict,
+    select_admitted_lane,
 };
-use fquarry_core::authz::obligation::{
-    FQUARRY_REF_301, FQUARRY_REF_305, frozen_eight_held_cases,
-};
+use fquarry_core::authz::obligation::{FQUARRY_REF_301, FQUARRY_REF_305, frozen_eight_held_cases};
 use fquarry_core::ids::{
     EvidenceCutId, LedgerCutRef, PublicCutRef, SimRunId, SimWorldId, WorldRef,
 };
@@ -79,11 +77,17 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     let inp_pending = base_lane_input();
     let rec_pending = select_admitted_lane(&inp_pending).unwrap();
     assert_eq!(rec_pending.selected_lane, AllocationLane::Disjoint);
-    assert_eq!(rec_pending.fallback_lane, Some(FallbackLane::DisjointPreallocation));
+    assert_eq!(
+        rec_pending.fallback_lane,
+        Some(FallbackLane::DisjointPreallocation)
+    );
     assert!(!rec_pending.pooled_admitted);
     assert!(rec_pending.kill_auth_2_active);
     assert!(!rec_pending.lane_receipt_is_stage_receipt);
-    assert_eq!(rec_pending.lane_receipt_id, "rcpt:bd049-step5-integration:v1");
+    assert_eq!(
+        rec_pending.lane_receipt_id,
+        "rcpt:bd049-step5-integration:v1"
+    );
     assert_eq!(rec_pending.gate_auth_02_receipt_id, None);
     for s in &inp_pending.required_strata {
         assert_eq!(
@@ -97,7 +101,10 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     inp_parent.fallback.disjoint_verified = false;
     let rec_parent = select_admitted_lane(&inp_parent).unwrap();
     assert_eq!(rec_parent.selected_lane, AllocationLane::ParentFifo);
-    assert_eq!(rec_parent.fallback_lane, Some(FallbackLane::ParentOperatedBaseline));
+    assert_eq!(
+        rec_parent.fallback_lane,
+        Some(FallbackLane::ParentOperatedBaseline)
+    );
     assert!(!rec_parent.pooled_admitted);
     assert!(rec_parent.kill_auth_2_active);
 
@@ -137,7 +144,10 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
     assert!(rec_pass.pooled_admitted);
     assert!(!rec_pass.kill_auth_2_active);
     assert!(rec_pass.lane_receipt_is_stage_receipt);
-    assert_eq!(rec_pass.lane_receipt_id, "rcpt:fquarry-verify:gate-auth-02:pass");
+    assert_eq!(
+        rec_pass.lane_receipt_id,
+        "rcpt:fquarry-verify:gate-auth-02:pass"
+    );
     assert_eq!(rec_pass.gate_auth_02_build_digest, Some(digest_hex('c')));
 
     // Canonical strict-JSON round-trip and domain-separated digest stability.
@@ -174,8 +184,12 @@ fn admitted_lane_selection_covers_pass_self_verified_pending_fail_fallbacks_and_
 
     // A successful producer comparison cannot be recorded as a missed denominator.
     let mut mislabeled_miss = inp_rare_fail.clone();
-    mislabeled_miss.gate_auth_02.as_mut().unwrap().missed_denominators[0].disposition =
-        StratumDisposition::PassSelfVerified;
+    mislabeled_miss
+        .gate_auth_02
+        .as_mut()
+        .unwrap()
+        .missed_denominators[0]
+        .disposition = StratumDisposition::PassSelfVerified;
     let err_miss = select_admitted_lane(&mislabeled_miss).unwrap_err();
     assert!(matches!(err_miss, LaneSelectionError::InvalidInput(_)));
     assert_eq!(err_miss.code(), "FQUARRY-REF-491");

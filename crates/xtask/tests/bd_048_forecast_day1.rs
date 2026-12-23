@@ -28,9 +28,9 @@ use xtask::forecast_day1::{
     TapeTrustStatus, TimeProofSource, WitnessSignature, WitnessTrustConfig, audit_roster_coverage,
     canonicalize_strict_json_bytes, decode_commitment_strict, decode_roster_strict,
     encode_jcs_and_digest, evaluate_chronology, load_witness_trust_config,
-    parse_ed25519_verification_key, parse_strict_json, run_cli, seal_day1_tape, seal_day1_tape_under,
-    validate_forecast_lanes_toml, validate_safe_opportunity_id, verify_day1_tape, verify_day1_tape_under,
-    witness_signing_preimage, write_commitment_artifacts,
+    parse_ed25519_verification_key, parse_strict_json, run_cli, seal_day1_tape,
+    seal_day1_tape_under, validate_forecast_lanes_toml, validate_safe_opportunity_id,
+    verify_day1_tape, verify_day1_tape_under, witness_signing_preimage, write_commitment_artifacts,
 };
 
 /// Golden BLAKE3-256 digest and byte length of `registries/forecast_lanes.toml`
@@ -1393,9 +1393,14 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
         &witness,
     );
     // Without the evidence file the tape is refused, although the signature is genuine.
-    let err =
-        seal_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
-            .unwrap_err();
+    let err = seal_day1_tape_under(
+        &TEST_ANCHOR_POLICY,
+        &lanes_path(),
+        &tape_dir,
+        Some(&cfg),
+        false,
+    )
+    .unwrap_err();
     assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
     assert!(err.message.contains("no time evidence"), "{err}");
     fs::write(
@@ -1405,9 +1410,14 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
             .unwrap(),
     )
     .unwrap();
-    let (header, _, seal_digest) =
-        seal_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
-            .unwrap();
+    let (header, _, seal_digest) = seal_day1_tape_under(
+        &TEST_ANCHOR_POLICY,
+        &lanes_path(),
+        &tape_dir,
+        Some(&cfg),
+        false,
+    )
+    .unwrap();
     assert!(!header.synthetic);
     assert_eq!(
         header.trust_status,
@@ -1418,9 +1428,14 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
     assert_eq!(header.disposition_rows, 1);
     assert_eq!(header.open_rows, 0);
 
-    let (verified, verified_digest) =
-        verify_day1_tape_under(&TEST_ANCHOR_POLICY, &lanes_path(), &tape_dir, Some(&cfg), false)
-            .unwrap();
+    let (verified, verified_digest) = verify_day1_tape_under(
+        &TEST_ANCHOR_POLICY,
+        &lanes_path(),
+        &tape_dir,
+        Some(&cfg),
+        false,
+    )
+    .unwrap();
     assert_eq!(verified, header);
     assert_eq!(verified_digest, seal_digest);
 
@@ -1430,8 +1445,14 @@ fn signed_live_witness_verifies_and_live_tape_seals_owner_witness_provisioned() 
         seal_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err(),
         verify_day1_tape(&lanes_path(), &tape_dir, Some(&cfg), false).unwrap_err(),
     ] {
-        assert_eq!(refused.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
-        assert!(refused.message.contains("easier than the policy"), "{refused}");
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(REF_INTAKE_UNWITNESSED_OR_LATE)
+        );
+        assert!(
+            refused.message.contains("easier than the policy"),
+            "{refused}"
+        );
     }
     let cfg_path = dir.path().join("live_witness_cfg.json");
     fs::write(&cfg_path, encode_jcs_and_digest(&cfg).unwrap().0).unwrap();
@@ -1481,8 +1502,13 @@ fn genuine_signature_without_matching_time_evidence_refused() {
     };
     let refuse = |record: &IntakeWitnessRecord, evidence: Option<&[u8]>, reason: &str| {
         let result = check(record, evidence, &TEST_ANCHOR_POLICY);
-        let message = result.as_ref().map_or_else(ToString::to_string, |v| format!("{v:?}"));
-        assert!(message.contains(reason), "expected `{reason}`, got `{message}`");
+        let message = result
+            .as_ref()
+            .map_or_else(ToString::to_string, |v| format!("{v:?}"));
+        assert!(
+            message.contains(reason),
+            "expected `{reason}`, got `{message}`"
+        );
         assert_refused_308(result, reason);
     };
     let bytes = honest.to_bytes().unwrap();

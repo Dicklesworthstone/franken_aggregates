@@ -1039,14 +1039,25 @@ pub(crate) fn is_file_flag(flag: &str) -> bool {
 
 /// Flags whose value is one word of data. A value that looks like a path is still checked as one.
 pub(crate) fn is_scalar_value_flag(flag: &str) -> bool {
-    matches!(flag, "--mode" | "--sleep-ms" | "--bytes"
-        | "--source" | "--dialect" | "--content-sha256" | "--registry-sha256")
+    matches!(
+        flag,
+        "--mode"
+            | "--sleep-ms"
+            | "--bytes"
+            | "--source"
+            | "--dialect"
+            | "--content-sha256"
+            | "--registry-sha256"
+    )
 }
 
 /// Flags whose value is one JSON object and never a path. Its text may hold a `/`, as in the
 /// RFC 6901 pointer `/records` or the header `TONS/YEAR` (BD-019.08).
 pub(crate) fn is_json_value_flag(flag: &str) -> bool {
-    matches!(flag, "--workbook-table-json" | "--json-table-json" | "--pdf-table-json")
+    matches!(
+        flag,
+        "--workbook-table-json" | "--json-table-json" | "--pdf-table-json"
+    )
 }
 
 fn looks_like_filesystem_path(token: &str) -> bool {

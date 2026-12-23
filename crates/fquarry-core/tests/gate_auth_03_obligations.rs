@@ -42,7 +42,11 @@ fn eight_frozen_held_cases_and_six_adversarial_cases_with_paired_controls() {
     assert_eq!(held8.len(), 8);
     for fx in &held8 {
         let aff = evaluate_obligation_pack(&fx.cases, &fx.affected_request, &kill).unwrap();
-        assert!(!aff.released, "held case `{}` MUST hold affected scope", fx.id);
+        assert!(
+            !aff.released,
+            "held case `{}` MUST hold affected scope",
+            fx.id
+        );
         assert_eq!(aff.refusal_code.as_deref(), Some(fx.expected_refusal_code));
         assert_eq!(aff.exit_code, fx.expected_exit_code);
         assert!(!aff.held_cases.is_empty());
@@ -239,11 +243,15 @@ fn duty_clock_0802_0817_0820_interval_propagation_and_exam_before_work() {
     assert_eq!(eval.outside_limit, Some(OutsideLimit::Exact(expected_0817)));
     assert!(eval.outside_limit_passed);
     assert_eq!(eval.response_timely, None);
-    assert!(eval
-        .evidence_gaps
-        .iter()
-        .any(|g| g == "missing_response_evidence"));
-    assert_eq!(eval.immediate_duty_routed_to.as_str(), "role:mine-superintendent");
+    assert!(
+        eval.evidence_gaps
+            .iter()
+            .any(|g| g == "missing_response_evidence")
+    );
+    assert_eq!(
+        eval.immediate_duty_routed_to.as_str(),
+        "role:mine-superintendent"
+    );
     assert!(eval.operator_owns_live_response);
 
     // 2. Knowledge interval [08:00, 08:04] -> outside-limit interval [08:15, 08:19]!
@@ -265,10 +273,12 @@ fn duty_clock_0802_0817_0820_interval_propagation_and_exam_before_work() {
         })
     );
     assert_eq!(iv_eval.response_timely, None);
-    assert!(iv_eval
-        .evidence_gaps
-        .iter()
-        .any(|g| g == "response_within_ambiguous_outside_limit_interval"));
+    assert!(
+        iv_eval
+            .evidence_gaps
+            .iter()
+            .any(|g| g == "response_within_ambiguous_outside_limit_interval")
+    );
 
     // 3. Examination ordering: proved precedence clears; tied needs witnessed order; missing holds.
     let clear_exam = ExaminationRecord {
@@ -287,7 +297,10 @@ fn duty_clock_0802_0817_0820_interval_propagation_and_exam_before_work() {
         witnessed_order: WitnessedExamOrder::TieWitnessedExamFirst,
         ..clear_exam.clone()
     };
-    assert_eq!(evaluate_examination(&tie_witnessed).unwrap(), HoldState::Clear);
+    assert_eq!(
+        evaluate_examination(&tie_witnessed).unwrap(),
+        HoldState::Clear
+    );
 
     let tie_unwitnessed = ExaminationRecord {
         witnessed_order: WitnessedExamOrder::UnorderedMissingWitness,
@@ -403,7 +416,9 @@ fn lifecycle_water_keys_negative_controls_kill_auth_3_and_verb_projections() {
     assert_eq!(e454.code(), FQUARRY_REF_454);
     assert_eq!(e454.exit_code(), 3);
     assert_eq!(
-        enforce_legal_constraint_unpriced(true, 1).unwrap_err().code(),
+        enforce_legal_constraint_unpriced(true, 1)
+            .unwrap_err()
+            .code(),
         FQUARRY_REF_454
     );
 
@@ -654,7 +669,8 @@ fn duty_clock_constant_matches_fifteen_minutes() {
 }
 
 #[test]
-fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and_pending_lifecycle() {
+fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and_pending_lifecycle()
+{
     let kill = KillAuth3State::new(1);
     let fx = &frozen_eight_held_cases()[0];
 
@@ -664,30 +680,36 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     let out_unreg = evaluate_obligation_pack(&fx.cases, &unreg, &kill).unwrap();
     assert!(!out_unreg.released);
     assert_eq!(out_unreg.refusal_code.as_deref(), Some(FQUARRY_REF_305));
-    assert!(out_unreg
-        .held_reasons
-        .iter()
-        .any(|r| r == "unregistered_obligation_scope"));
+    assert!(
+        out_unreg
+            .held_reasons
+            .iter()
+            .any(|r| r == "unregistered_obligation_scope")
+    );
 
     // 2. Omitting footprint against a signed permit polygon MUST hold!
     let mut no_fp = fx.unaffected_control_request.clone();
     no_fp.footprint = None;
     let out_fp = evaluate_obligation_pack(&fx.cases, &no_fp, &kill).unwrap();
     assert!(!out_fp.released);
-    assert!(out_fp
-        .held_reasons
-        .iter()
-        .any(|r| r == "outside_or_missing_permitted_boundary_footprint"));
+    assert!(
+        out_fp
+            .held_reasons
+            .iter()
+            .any(|r| r == "outside_or_missing_permitted_boundary_footprint")
+    );
 
     // 3. Stale evidence_cut mismatch MUST hold!
     let mut stale_cut = fx.unaffected_control_request.clone();
     stale_cut.evidence_cut = EvidenceCutId::new("cut:old-stale-cut").unwrap();
     let out_cut = evaluate_obligation_pack(&fx.cases, &stale_cut, &kill).unwrap();
     assert!(!out_cut.released);
-    assert!(out_cut
-        .held_reasons
-        .iter()
-        .any(|r| r == "stale_evidence_cut_mismatch"));
+    assert!(
+        out_cut
+            .held_reasons
+            .iter()
+            .any(|r| r == "stale_evidence_cut_mismatch")
+    );
 
     // 4. Superseding amendment is NEVER shadowed by a subsequent non-superseding history note!
     let mut sup_case = fx.cases[1].clone();
@@ -722,10 +744,12 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     )
     .unwrap();
     assert!(!out_sup.released);
-    assert!(out_sup
-        .held_reasons
-        .iter()
-        .any(|r| r == "instrument_superseded_by_known_at_amendment"));
+    assert!(
+        out_sup
+            .held_reasons
+            .iter()
+            .any(|r| r == "instrument_superseded_by_known_at_amendment")
+    );
 
     // 5. Pending (unattested) lifecycle MUST hold, and KILL-AUTH-3 frozen pack preserves quantities!
     let mut pend_case = fx.cases[1].clone();
@@ -771,10 +795,12 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     missing_meas.water_measurement = None;
     let out_no_meas = evaluate_obligation_pack(&adv3.cases, &missing_meas, &kill).unwrap();
     assert!(!out_no_meas.released);
-    assert!(out_no_meas
-        .held_reasons
-        .iter()
-        .any(|r| r == "missing_water_monitoring_measurement"));
+    assert!(
+        out_no_meas
+            .held_reasons
+            .iter()
+            .any(|r| r == "missing_water_monitoring_measurement")
+    );
 
     // 8. Phase mismatch (Construction receipt vs Operation request without prior_jurisdiction) MUST hold!
     let mut constr_case = fx.cases[1].clone();
@@ -786,10 +812,12 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     )
     .unwrap();
     assert!(!out_phase.released);
-    assert!(out_phase
-        .held_reasons
-        .iter()
-        .any(|r| r == "jurisdiction_phase_mismatch_requires_review"));
+    assert!(
+        out_phase
+            .held_reasons
+            .iter()
+            .any(|r| r == "jurisdiction_phase_mismatch_requires_review")
+    );
 
     // 9. Verb projections (`obligation list`, `obligation explain`) stay consistent with held reasons.
     let bond_short_fx = &frozen_eight_held_cases()[3];
@@ -798,15 +826,24 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
         .iter()
         .find(|r| r.case_id == bond_short_fx.cases[0].case_id)
         .unwrap();
-    assert!(bond_row.held_scope, "bond shortfall case must show held_scope=true in obligation list");
+    assert!(
+        bond_row.held_scope,
+        "bond shortfall case must show held_scope=true in obligation list"
+    );
     let explained_pend = project_obligation_explain(&pend_case);
-    assert!(explained_pend
-        .evidence_gaps
-        .iter()
-        .any(|g| g == "lifecycle_Pending"));
+    assert!(
+        explained_pend
+            .evidence_gaps
+            .iter()
+            .any(|g| g == "lifecycle_Pending")
+    );
 
     // 10. Blank water method/unit and ActiveHold on measurement fail closed!
-    let adv3_meas = adv3.unaffected_control_request.water_measurement.as_ref().unwrap();
+    let adv3_meas = adv3
+        .unaffected_control_request
+        .water_measurement
+        .as_ref()
+        .unwrap();
     let mut blank_meas = adv3_meas.0.clone();
     blank_meas.method_id = "  ".into();
     assert!(matches!(
@@ -816,29 +853,44 @@ fn fresh_eyes_fail_closed_controls_unregistered_scope_footprint_supersession_and
     let mut active_hold_meas = adv3_meas.0.clone();
     active_hold_meas.enforcement = EnforcementState::ActiveHold;
     assert_eq!(
-        check_water_measurement(&active_hold_meas.key, &adv3_meas.1, &adv3_meas.2, &active_hold_meas),
+        check_water_measurement(
+            &active_hold_meas.key,
+            &adv3_meas.1,
+            &adv3_meas.2,
+            &active_hold_meas
+        ),
         WaterCheckOutcome::ExceededLimitHold
     );
 
     // 11. collect_case_gaps surfaces disputed/UnknownUnqualified/activity-mismatch identically in list & explain.
     let mut disputed_case = fx.cases[1].clone();
     disputed_case.jurisdiction.disputed = true;
-    let disp_list = project_obligation_list(std::slice::from_ref(&disputed_case), PosixNanos(12_000_000_000));
+    let disp_list = project_obligation_list(
+        std::slice::from_ref(&disputed_case),
+        PosixNanos(12_000_000_000),
+    );
     assert!(disp_list[0].held_scope);
-    assert!(project_obligation_explain(&disputed_case)
-        .evidence_gaps
-        .iter()
-        .any(|g| g == "disputed_jurisdiction_boundary"));
+    assert!(
+        project_obligation_explain(&disputed_case)
+            .evidence_gaps
+            .iter()
+            .any(|g| g == "disputed_jurisdiction_boundary")
+    );
 
     let mut bad_act_case = fx.cases[1].clone();
     bad_act_case.jurisdiction.activity = ActivityKind::MarineBargeLoadout;
-    assert!(project_obligation_explain(&bad_act_case)
-        .evidence_gaps
-        .iter()
-        .any(|g| g == "jurisdiction_activity_mismatch"));
+    assert!(
+        project_obligation_explain(&bad_act_case)
+            .evidence_gaps
+            .iter()
+            .any(|g| g == "jurisdiction_activity_mismatch")
+    );
 
     // 12. ObligationCase::validate rejects mismatched case_id vs assessment.case.
     let mut mismatched_id = fx.cases[1].clone();
     mismatched_id.case_id = ObligationCaseRef::new("obl:different-id").unwrap();
-    assert!(matches!(mismatched_id.validate(), Err(PackError::InvalidPack(_))));
+    assert!(matches!(
+        mismatched_id.validate(),
+        Err(PackError::InvalidPack(_))
+    ));
 }

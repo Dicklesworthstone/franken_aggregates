@@ -10,9 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use fquarry_core::ids::{
-    DomainEffectKey, EffectTransitionKey, EntityId, SupportId, UnitId,
-};
+use fquarry_core::ids::{DomainEffectKey, EffectTransitionKey, EntityId, SupportId, UnitId};
 use fquarry_core::refusal::RefusalCode;
 use fquarry_core::time::HalfOpenInterval;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -94,8 +92,12 @@ pub type ResourceAmounts = BTreeMap<String, ExactU128>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum ReservationOperation {
-    Reserve { amounts: ResourceAmounts },
-    Fulfil { amounts: ResourceAmounts },
+    Reserve {
+        amounts: ResourceAmounts,
+    },
+    Fulfil {
+        amounts: ResourceAmounts,
+    },
     /// `ticket` is the original fulfilment transition; amounts replace its whole
     /// current vector. The effect identity's predecessor is its current revision.
     Correct {
@@ -103,7 +105,9 @@ pub enum ReservationOperation {
         amounts: ResourceAmounts,
     },
     /// Discharge only an unfulfilled portion of the promise; never physical stock.
-    Release { amounts: ResourceAmounts },
+    Release {
+        amounts: ResourceAmounts,
+    },
 }
 
 impl ReservationOperation {
@@ -286,7 +290,9 @@ impl ReservationConfig {
             ));
         }
         if command.schema != RESERVATION_REQUEST_SCHEMA {
-            return Err(ReservationError::Invalid("reservation schema is unsupported"));
+            return Err(ReservationError::Invalid(
+                "reservation schema is unsupported",
+            ));
         }
         if command.configuration != self.digest {
             return Err(ReservationError::ContextMismatch(
@@ -294,7 +300,9 @@ impl ReservationConfig {
             ));
         }
         if command.event != request.identity().transition {
-            return Err(ReservationError::Invalid("authoritative event does not match transition"));
+            return Err(ReservationError::Invalid(
+                "authoritative event does not match transition",
+            ));
         }
         self.validate_operation(request.identity(), command.at, &command.operation)?;
         Ok(command)
@@ -320,7 +328,9 @@ impl ReservationConfig {
             }
         }
         if identity.phase != operation.phase() {
-            return Err(ReservationError::Invalid("operation and effect phase differ"));
+            return Err(ReservationError::Invalid(
+                "operation and effect phase differ",
+            ));
         }
         if matches!(operation, ReservationOperation::Reserve { .. })
             != identity.predecessor.is_none()
@@ -330,13 +340,15 @@ impl ReservationConfig {
             ));
         }
         if !self.scope.interval.contains(at) {
-            return Err(ReservationError::ContextMismatch("event is outside resource interval"));
+            return Err(ReservationError::ContextMismatch(
+                "event is outside resource interval",
+            ));
         }
         let amounts = operation.amounts();
-        if amounts.len() != self.resources.len()
-            || !amounts.keys().eq(self.resources.keys())
-        {
-            return Err(ReservationError::Invalid("every physical resource axis must be explicit"));
+        if amounts.len() != self.resources.len() || !amounts.keys().eq(self.resources.keys()) {
+            return Err(ReservationError::Invalid(
+                "every physical resource axis must be explicit",
+            ));
         }
         if let ReservationOperation::Correct { ticket, .. } = operation {
             validate_reference(ticket.as_str())?;
@@ -428,11 +440,20 @@ impl ReservationState {
         Self {
             config: config.clone(),
             limits,
-            balances: config.resources.iter().map(|(id, spec)| {
-                (id.clone(), ResourceBalance {
-                    physical: spec.opening(), reserved: 0, free: spec.opening(),
+            balances: config
+                .resources
+                .iter()
+                .map(|(id, spec)| {
+                    (
+                        id.clone(),
+                        ResourceBalance {
+                            physical: spec.opening(),
+                            reserved: 0,
+                            free: spec.opening(),
+                        },
+                    )
                 })
-            }).collect(),
+                .collect(),
             reservations: BTreeMap::new(),
             ticket_count: 0,
         }
@@ -443,10 +464,18 @@ impl ReservationState {
     }
 
     pub fn outstanding(&self, effect: &DomainEffectKey, resource: &str) -> Option<u128> {
-        self.reservations.get(effect)?.remaining.get(resource).map(|v| v.value())
+        self.reservations
+            .get(effect)?
+            .remaining
+            .get(resource)
+            .map(|v| v.value())
     }
 
-    pub fn ticket(&self, effect: &DomainEffectKey, ticket: &EffectTransitionKey) -> Option<&TicketState> {
+    pub fn ticket(
+        &self,
+        effect: &DomainEffectKey,
+        ticket: &EffectTransitionKey,
+    ) -> Option<&TicketState> {
         self.reservations.get(effect)?.tickets.get(ticket)
     }
 
@@ -491,22 +520,31 @@ impl ReservationState {
         if !matches!(command.operation, ReservationOperation::Correct { .. })
             && amounts.values().all(|amount| amount.value() == 0)
         {
-            return Err(ReservationError::ResourceUnavailable("empty resource transition"));
+            return Err(ReservationError::ResourceUnavailable(
+                "empty resource transition",
+            ));
         }
         let mut balances = self.balances.clone();
         let mut ticket_count = self.ticket_count;
         let mut reservation = if matches!(command.operation, ReservationOperation::Reserve { .. }) {
             if self.reservations.contains_key(&identity.effect) {
-                return Err(ReservationError::ResourceUnavailable("business effect already has a reservation"));
+                return Err(ReservationError::ResourceUnavailable(
+                    "business effect already has a reservation",
+                ));
             }
             if self.reservations.len() >= self.limits.max_effects {
-                return Err(ReservationError::BudgetExceeded("reservation state limit exhausted"));
+                return Err(ReservationError::BudgetExceeded(
+                    "reservation state limit exhausted",
+                ));
             }
             Reservation {
                 transition: identity.transition.clone(),
                 at: command.at,
                 remaining: amounts.clone(),
-                released: amounts.keys().map(|id| (id.clone(), ExactU128(0))).collect(),
+                released: amounts
+                    .keys()
+                    .map(|id| (id.clone(), ExactU128(0)))
+                    .collect(),
                 tickets: BTreeMap::new(),
             }
         } else {
@@ -514,12 +552,16 @@ impl ReservationState {
                 ReservationError::ResourceUnavailable("business effect has no reservation"),
             )?;
             if command.at < prior.at {
-                return Err(ReservationError::ContextMismatch("event predates reservation"));
+                return Err(ReservationError::ContextMismatch(
+                    "event predates reservation",
+                ));
             }
             if !matches!(command.operation, ReservationOperation::Correct { .. })
                 && identity.predecessor.as_ref() != Some(&prior.transition)
             {
-                return Err(ReservationError::Predecessor("operation does not name its reservation"));
+                return Err(ReservationError::Predecessor(
+                    "operation does not name its reservation",
+                ));
             }
             prior.clone()
         };
@@ -527,37 +569,46 @@ impl ReservationState {
         match &command.operation {
             ReservationOperation::Reserve { .. } => {
                 for (id, amount) in amounts {
-                    let balance = balances.get_mut(id).ok_or(
-                        ReservationError::Invalid("resource state axis is missing"),
-                    )?;
+                    let balance = balances
+                        .get_mut(id)
+                        .ok_or(ReservationError::Invalid("resource state axis is missing"))?;
                     balance.free = subtract(balance.free, amount.value())?;
                     balance.reserved = add(balance.reserved, amount.value())?;
                 }
             }
             ReservationOperation::Fulfil { .. } => {
                 if reservation.tickets.contains_key(&identity.transition) {
-                    return Err(ReservationError::ResourceUnavailable("ticket already applied"));
+                    return Err(ReservationError::ResourceUnavailable(
+                        "ticket already applied",
+                    ));
                 }
                 if ticket_count >= self.limits.max_tickets {
-                    return Err(ReservationError::BudgetExceeded("ticket state limit exhausted"));
+                    return Err(ReservationError::BudgetExceeded(
+                        "ticket state limit exhausted",
+                    ));
                 }
                 for (id, amount) in amounts {
-                    let balance = balances.get_mut(id).ok_or(
-                        ReservationError::Invalid("resource state axis is missing"),
-                    )?;
+                    let balance = balances
+                        .get_mut(id)
+                        .ok_or(ReservationError::Invalid("resource state axis is missing"))?;
                     let remaining = subtract(reservation.remaining[id].value(), amount.value())?;
                     balance.physical = subtract(balance.physical, amount.value())?;
                     balance.reserved = subtract(balance.reserved, amount.value())?;
-                    reservation.remaining.insert(id.clone(), ExactU128(remaining));
+                    reservation
+                        .remaining
+                        .insert(id.clone(), ExactU128(remaining));
                 }
-                reservation.tickets.insert(identity.transition.clone(), TicketState {
-                    revision: identity.transition.clone(),
-                    at: command.at,
-                    amounts: amounts.clone(),
-                });
-                ticket_count = ticket_count.checked_add(1).ok_or(
-                    ReservationError::BudgetExceeded("ticket counter overflow"),
-                )?;
+                reservation.tickets.insert(
+                    identity.transition.clone(),
+                    TicketState {
+                        revision: identity.transition.clone(),
+                        at: command.at,
+                        amounts: amounts.clone(),
+                    },
+                );
+                ticket_count = ticket_count
+                    .checked_add(1)
+                    .ok_or(ReservationError::BudgetExceeded("ticket counter overflow"))?;
             }
             ReservationOperation::Correct { ticket, .. } => {
                 if reservation.released.values().any(|v| v.value() != 0) {
@@ -565,44 +616,62 @@ impl ReservationState {
                         "correction after discharge requires an explicit amendment",
                     ));
                 }
-                let prior = reservation.tickets.get(ticket).ok_or(
-                    ReservationError::Predecessor("correction names no original ticket"),
-                )?;
+                let prior =
+                    reservation
+                        .tickets
+                        .get(ticket)
+                        .ok_or(ReservationError::Predecessor(
+                            "correction names no original ticket",
+                        ))?;
                 if identity.predecessor.as_ref() != Some(&prior.revision) {
-                    return Err(ReservationError::Predecessor("correction does not name current ticket revision"));
+                    return Err(ReservationError::Predecessor(
+                        "correction does not name current ticket revision",
+                    ));
                 }
                 if command.at < prior.at {
-                    return Err(ReservationError::ContextMismatch("correction predates current revision"));
+                    return Err(ReservationError::ContextMismatch(
+                        "correction predates current revision",
+                    ));
                 }
                 if &prior.amounts == amounts {
-                    return Err(ReservationError::ResourceUnavailable("correction changes no resources"));
+                    return Err(ReservationError::ResourceUnavailable(
+                        "correction changes no resources",
+                    ));
                 }
                 for (id, amount) in amounts {
                     let old = prior.amounts[id].value();
-                    let balance = balances.get_mut(id).ok_or(
-                        ReservationError::Invalid("resource state axis is missing"),
-                    )?;
-                    let remaining = replace_debit(reservation.remaining[id].value(), old, amount.value())?;
+                    let balance = balances
+                        .get_mut(id)
+                        .ok_or(ReservationError::Invalid("resource state axis is missing"))?;
+                    let remaining =
+                        replace_debit(reservation.remaining[id].value(), old, amount.value())?;
                     balance.physical = replace_debit(balance.physical, old, amount.value())?;
                     balance.reserved = replace_debit(balance.reserved, old, amount.value())?;
-                    reservation.remaining.insert(id.clone(), ExactU128(remaining));
+                    reservation
+                        .remaining
+                        .insert(id.clone(), ExactU128(remaining));
                 }
-                reservation.tickets.insert(ticket.clone(), TicketState {
-                    revision: identity.transition.clone(),
-                    at: command.at,
-                    amounts: amounts.clone(),
-                });
+                reservation.tickets.insert(
+                    ticket.clone(),
+                    TicketState {
+                        revision: identity.transition.clone(),
+                        at: command.at,
+                        amounts: amounts.clone(),
+                    },
+                );
             }
             ReservationOperation::Release { .. } => {
                 for (id, amount) in amounts {
-                    let balance = balances.get_mut(id).ok_or(
-                        ReservationError::Invalid("resource state axis is missing"),
-                    )?;
+                    let balance = balances
+                        .get_mut(id)
+                        .ok_or(ReservationError::Invalid("resource state axis is missing"))?;
                     let remaining = subtract(reservation.remaining[id].value(), amount.value())?;
                     let released = add(reservation.released[id].value(), amount.value())?;
                     balance.reserved = subtract(balance.reserved, amount.value())?;
                     balance.free = add(balance.free, amount.value())?;
-                    reservation.remaining.insert(id.clone(), ExactU128(remaining));
+                    reservation
+                        .remaining
+                        .insert(id.clone(), ExactU128(remaining));
                     reservation.released.insert(id.clone(), ExactU128(released));
                 }
             }
@@ -612,28 +681,37 @@ impl ReservationState {
             if balance.physical > self.config.resources[id].opening()
                 || balance.physical.checked_sub(balance.reserved) != Some(balance.free)
             {
-                return Err(ReservationError::Invalid("resource conservation invariant failed"));
+                return Err(ReservationError::Invalid(
+                    "resource conservation invariant failed",
+                ));
             }
         }
         self.balances = balances;
-        self.reservations.insert(identity.effect.clone(), reservation);
+        self.reservations
+            .insert(identity.effect.clone(), reservation);
         self.ticket_count = ticket_count;
-        Ok(if matches!(command.operation, ReservationOperation::Correct { .. }) {
-            FrameDisposition::Compensated
-        } else {
-            FrameDisposition::Committed
-        })
+        Ok(
+            if matches!(command.operation, ReservationOperation::Correct { .. }) {
+                FrameDisposition::Compensated
+            } else {
+                FrameDisposition::Committed
+            },
+        )
     }
 }
 
 fn subtract(balance: u128, debit: u128) -> Result<u128, ReservationError> {
-    balance.checked_sub(debit).ok_or(ReservationError::ResourceUnavailable(
-        "coupled resource or reservation residual is unavailable",
-    ))
+    balance
+        .checked_sub(debit)
+        .ok_or(ReservationError::ResourceUnavailable(
+            "coupled resource or reservation residual is unavailable",
+        ))
 }
 
 fn add(balance: u128, amount: u128) -> Result<u128, ReservationError> {
-    balance.checked_add(amount).ok_or(ReservationError::Invalid("resource arithmetic overflow"))
+    balance
+        .checked_add(amount)
+        .ok_or(ReservationError::Invalid("resource arithmetic overflow"))
 }
 
 fn replace_debit(balance: u128, old: u128, new: u128) -> Result<u128, ReservationError> {
@@ -646,8 +724,14 @@ fn replace_debit(balance: u128, old: u128, new: u128) -> Result<u128, Reservatio
 
 fn validate_reference(reference: &str) -> Result<(), ReservationError> {
     if reference.len() > MAX_REFERENCE_BYTES {
-        Err(ReservationError::BudgetExceeded("resource reference exceeds byte limit"))
-    } else if reference.is_empty() || reference.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        Err(ReservationError::BudgetExceeded(
+            "resource reference exceeds byte limit",
+        ))
+    } else if reference.is_empty()
+        || reference
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
         Err(ReservationError::Invalid("invalid resource reference"))
     } else {
         Ok(())
@@ -672,7 +756,9 @@ impl ReservationError {
             Self::Invalid(_) => FQUARRY_REF_232,
             Self::BudgetExceeded(_) => FQUARRY_REF_236,
             Self::ResourceUnavailable(_) => FQUARRY_REF_304,
-            Self::Wire(error) if error.kind == WireErrorKind::DecodeBudgetExceeded => FQUARRY_REF_236,
+            Self::Wire(error) if error.kind == WireErrorKind::DecodeBudgetExceeded => {
+                FQUARRY_REF_236
+            }
             Self::Wire(_) => FQUARRY_REF_232,
             Self::Effect(error) => error.code(),
         }

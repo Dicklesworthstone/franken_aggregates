@@ -482,8 +482,16 @@ fn non_cancelling_fractional_cent_splits_prove_exact_summation_before_rounding()
     // 1000 + 1000 + 1000 = 3000 cents, whereas exact cohort summation yields
     // 3001.2 cents -> 3001 cents on single settlement posting!
     let b = quantity_basis();
-    let price = UnitRate::new(ratio(30_012, 1_000), money_basis(price_basis()), b.id().unwrap());
-    let cost = UnitRate::new(ratio(20_000, 1_000), money_basis(price_basis()), b.id().unwrap());
+    let price = UnitRate::new(
+        ratio(30_012, 1_000),
+        money_basis(price_basis()),
+        b.id().unwrap(),
+    );
+    let cost = UnitRate::new(
+        ratio(20_000, 1_000),
+        money_basis(price_basis()),
+        b.id().unwrap(),
+    );
     let whole = SalesCohort::from_lines(&[CountedSale {
         activity: CountedActivityId::new("whole").unwrap(),
         comparable_stratum: Some(SalesStratumId::new("stone").unwrap()),
@@ -503,14 +511,28 @@ fn non_cancelling_fractional_cent_splits_prove_exact_summation_before_rounding()
         .collect();
     let split = SalesCohort::from_lines(&thirds).unwrap();
     assert_eq!(split.totals(), whole.totals());
-    assert_eq!(split.totals().revenue.post().unwrap().money.minor_units(), 3_001);
+    assert_eq!(
+        split.totals().revenue.post().unwrap().money.minor_units(),
+        3_001
+    );
     // Verify premature per-line rounding would indeed have drifted to 3000 cents.
     let per_line_sum: i128 = thirds
         .iter()
-        .map(|s| s.quantity.charge(&s.price).unwrap().post().unwrap().money.minor_units())
+        .map(|s| {
+            s.quantity
+                .charge(&s.price)
+                .unwrap()
+                .post()
+                .unwrap()
+                .money
+                .minor_units()
+        })
         .sum();
     assert_eq!(per_line_sum, 3_000);
-    assert_ne!(per_line_sum, split.totals().revenue.post().unwrap().money.minor_units());
+    assert_ne!(
+        per_line_sum,
+        split.totals().revenue.post().unwrap().money.minor_units()
+    );
 }
 
 proptest! {

@@ -9,8 +9,8 @@ use fquarry_ledger::effect::FrameDisposition;
 use fquarry_runtime::intake::{self, ExecutionControl, RuntimeError, RuntimeOutput};
 use fquarry_runtime::supervise::{self, InterruptionClass, WorkerBudget, WorkerSpec};
 use fquarry_wire::envelope::{
-    AuthenticatedEffectView, DegradeReason, Envelope, EvidenceCutView, ExitCode, MandateView, NextAction,
-    ScopeKind, Status,
+    AuthenticatedEffectView, DegradeReason, Envelope, EvidenceCutView, ExitCode, MandateView,
+    NextAction, ScopeKind, Status,
 };
 use fquarry_wire::{WireDigest, WorldRef};
 use serde_json::{Value, json};
@@ -88,15 +88,23 @@ pub(crate) fn orientation(
     command: &ParsedCommand,
     provenance: &mut Option<(WorldRef, bool)>,
 ) -> Result<Envelope<Value>, QueryError> {
-    let cell = command.options.get("cell")
+    let cell = command
+        .options
+        .get("cell")
         .ok_or_else(|| usage("missing --cell DIR"))?;
     *provenance = Some((WorldRef::Sim, true));
     let overview = intake::overview(Path::new(cell)).map_err(runtime_error)?;
     let mut envelope = if overview.recovery_required {
-        crate::failure(&command.path, QueryError {
-            code: "FQUARRY-REF-238", exit: 4,
-            message: "cell recovery is required before its current resources or head can be read".into(),
-        })
+        crate::failure(
+            &command.path,
+            QueryError {
+                code: "FQUARRY-REF-238",
+                exit: 4,
+                message:
+                    "cell recovery is required before its current resources or head can be read"
+                        .into(),
+            },
+        )
     } else {
         crate::base(&command.path)
     };
@@ -113,7 +121,9 @@ pub(crate) fn orientation(
         envelope.as_of = EvidenceCutView {
             cut_id: overview.data["cut"].as_str().map(str::to_owned),
             committed_head: Some(head.to_owned()),
-            valid_at: None, known_at: None, freshness_lag_ms: None,
+            valid_at: None,
+            known_at: None,
+            freshness_lag_ms: None,
             completeness: "LocalSyntheticJournal".into(),
         };
     }
@@ -136,7 +146,12 @@ pub(crate) fn orientation(
     } else if overview.obligation_hold != HoldState::Clear {
         (
             Some(NextAction {
-                argv: vec!["fquarry".into(), "robot-docs".into(), "refusal".into(), "FQUARRY-REF-305".into()],
+                argv: vec![
+                    "fquarry".into(),
+                    "robot-docs".into(),
+                    "refusal".into(),
+                    "FQUARRY-REF-305".into(),
+                ],
                 requires: ScopeKind::PublicRead,
             }),
             "modeled obligations block new effects; inspect the evidence requirements",
@@ -144,23 +159,39 @@ pub(crate) fn orientation(
     } else {
         (
             Some(NextAction {
-                argv: vec!["fquarry".into(), "robot-docs".into(), "verb".into(), "intake".into()],
+                argv: vec![
+                    "fquarry".into(),
+                    "robot-docs".into(),
+                    "verb".into(),
+                    "intake".into(),
+                ],
                 requires: ScopeKind::PublicRead,
             }),
             "the verified cell has no recorded effect; inspect the intake contract before preparing an intent",
         )
     };
     let action_scope = RemedyScopeContext::for_world(envelope.world);
-    if action.as_ref().is_some_and(|candidate| {
-        validate_next_action(registry, candidate, &action_scope).is_err()
-    }) {
+    if action
+        .as_ref()
+        .is_some_and(|candidate| validate_next_action(registry, candidate, &action_scope).is_err())
+    {
         action = None;
         reason = "the original receipt identity or cell path cannot be represented by the admitted action policy; no substitute action is suggested";
     }
     let mut data = crate::orientation_data(registry);
-    let fields = data.as_object_mut().expect("orientation metadata is an object");
-    for (key, value) in overview.data.as_object().expect("cell overview is an object") {
-        let name = if key == "schema" {"cell_state_schema"} else {key.as_str()};
+    let fields = data
+        .as_object_mut()
+        .expect("orientation metadata is an object");
+    for (key, value) in overview
+        .data
+        .as_object()
+        .expect("cell overview is an object")
+    {
+        let name = if key == "schema" {
+            "cell_state_schema"
+        } else {
+            key.as_str()
+        };
         fields.insert(name.to_owned(), value.clone());
     }
     data["active_mandate"] = json!(envelope.mandate);
@@ -340,17 +371,12 @@ pub(crate) fn execute(
                 return execute_supervised(command, cell, &request, control);
             }
             let result = if command.flags.contains("withhold-ack") {
-                intake::execute_and_deliver_with_control(
-                    Path::new(cell),
-                    &request,
-                    control,
-                    |_| {
-                        Err(std::io::Error::new(
-                            std::io::ErrorKind::BrokenPipe,
-                            "post-publication acknowledgement withheld",
-                        ))
-                    },
-                )
+                intake::execute_and_deliver_with_control(Path::new(cell), &request, control, |_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "post-publication acknowledgement withheld",
+                    ))
+                })
             } else {
                 intake::execute_with_control(Path::new(cell), &request, control)
             };

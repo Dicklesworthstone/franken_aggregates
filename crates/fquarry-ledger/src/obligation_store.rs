@@ -249,11 +249,8 @@ impl ObligationStoreState {
                         continue;
                     }
                     if let Some(cut) = known_at_cut {
-                        case.history.retain(|h| {
-                            h.first_available
-                                .instant()
-                                .is_ok_and(|t| t.0 <= cut.0)
-                        });
+                        case.history
+                            .retain(|h| h.first_available.instant().is_ok_and(|t| t.0 <= cut.0));
                     }
                     state.cases.insert(case.case_id.clone(), *case);
                 }
@@ -432,8 +429,9 @@ pub fn commit_append_history(
             &req,
             |_, _| Ok(()),
             move |journal, _| {
-                let state = ObligationStoreState::replay(journal)
-                    .map_err(|_| CellError::Storage(CasError::Integrity("obligation replay error")))?;
+                let state = ObligationStoreState::replay(journal).map_err(|_| {
+                    CellError::Storage(CasError::Integrity("obligation replay error"))
+                })?;
                 let Some(existing) = state.cases.get(&case_id) else {
                     return Ok(FrameDisposition::Refused);
                 };
@@ -506,8 +504,9 @@ pub fn commit_kill_auth_3_reopen(
             &req,
             |_, _| Ok(()),
             move |journal, _| {
-                let mut state = ObligationStoreState::replay(journal)
-                    .map_err(|_| CellError::Storage(CasError::Integrity("obligation replay error")))?;
+                let mut state = ObligationStoreState::replay(journal).map_err(|_| {
+                    CellError::Storage(CasError::Integrity("obligation replay error"))
+                })?;
                 if state.kill_state.attempt_reopen(family, &proof).is_ok() {
                     Ok(FrameDisposition::Committed)
                 } else {
@@ -545,8 +544,9 @@ pub fn commit_obligation_release(
         &wire_req,
         |journal, _| {
             if journal.effect_index().lookup(&occ_for_retry).is_some() {
-                let state = ObligationStoreState::replay(journal)
-                    .map_err(|_| CellError::Storage(CasError::Integrity("obligation replay error")))?;
+                let state = ObligationStoreState::replay(journal).map_err(|_| {
+                    CellError::Storage(CasError::Integrity("obligation replay error"))
+                })?;
                 if let Some(rcpt) = state
                     .release_receipts
                     .into_iter()

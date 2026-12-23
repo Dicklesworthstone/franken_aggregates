@@ -129,8 +129,14 @@ fn real_cell_runs_all_18_paired_controls_with_exact_independent_replay_and_retry
         assert_eq!(replayed.held_quantities, aff_out.affected_quantities);
         assert_eq!(replayed.released_quantities, ctrl_out.affected_quantities);
         assert_eq!(replayed.release_receipts.len(), 2);
-        assert_eq!(replayed.release_receipts[0].disposition, FrameDisposition::Refused);
-        assert_eq!(replayed.release_receipts[1].disposition, FrameDisposition::Committed);
+        assert_eq!(
+            replayed.release_receipts[0].disposition,
+            FrameDisposition::Refused
+        );
+        assert_eq!(
+            replayed.release_receipts[1].disposition,
+            FrameDisposition::Committed
+        );
     }
 
     assert!(expected_held_m3 > 0);
@@ -144,9 +150,14 @@ fn real_cell_runs_all_18_paired_controls_with_exact_independent_replay_and_retry
     let tip = cell.read().unwrap().tip().cloned();
     let mut priced = fx0.affected_request.clone();
     priced.attempted_pricing_offset_usd_cents = fquarry_wire::exact::ExactU128(999_000);
-    let priced_commit =
-        commit_obligation_release(&mut writer, tip.as_ref(), "occ:priced", "eff:priced", priced)
-            .unwrap();
+    let priced_commit = commit_obligation_release(
+        &mut writer,
+        tip.as_ref(),
+        "occ:priced",
+        "eff:priced",
+        priced,
+    )
+    .unwrap();
     assert_eq!(
         priced_commit.append.result.disposition,
         FrameDisposition::Refused
@@ -206,10 +217,18 @@ fn real_cell_known_at_correction_preserves_prior_view_and_kill_auth_3_freezes_an
     let mut req_late = fx.unaffected_control_request.clone();
     req_late.known_at = PosixNanos(16_000_000_000);
     let tip2 = cell.read().unwrap().tip().cloned();
-    let late_rel =
-        commit_obligation_release(&mut writer, tip2.as_ref(), "occ:rel-late", "eff:rel-late", req_late)
-            .unwrap();
-    assert_eq!(late_rel.append.result.disposition, FrameDisposition::Refused);
+    let late_rel = commit_obligation_release(
+        &mut writer,
+        tip2.as_ref(),
+        "occ:rel-late",
+        "eff:rel-late",
+        req_late,
+    )
+    .unwrap();
+    assert_eq!(
+        late_rel.append.result.disposition,
+        FrameDisposition::Refused
+    );
     assert!(!late_rel.outcome.unwrap().released);
 
     // Durable KILL-AUTH-3 freeze and reopen on real cell.
@@ -224,9 +243,11 @@ fn real_cell_known_at_correction_preserves_prior_view_and_kill_auth_3_freezes_an
     )
     .unwrap();
     let frozen_state = ObligationStoreState::replay(&cell.read().unwrap()).unwrap();
-    assert!(frozen_state
-        .kill_state
-        .is_family_frozen(PackFamily::ExtractionAndSiting));
+    assert!(
+        frozen_state
+            .kill_state
+            .is_family_frozen(PackFamily::ExtractionAndSiting)
+    );
 
     // Incomplete reopen refuses durably (`FrameDisposition::Refused`).
     let tip4 = cell.read().unwrap().tip().cloned();
@@ -263,9 +284,11 @@ fn real_cell_known_at_correction_preserves_prior_view_and_kill_auth_3_freezes_an
     assert_eq!(good_reopen.result.disposition, FrameDisposition::Committed);
 
     let final_state = ObligationStoreState::replay(&cell.read().unwrap()).unwrap();
-    assert!(!final_state
-        .kill_state
-        .is_family_frozen(PackFamily::ExtractionAndSiting));
+    assert!(
+        !final_state
+            .kill_state
+            .is_family_frozen(PackFamily::ExtractionAndSiting)
+    );
     assert_eq!(final_state.kill_state.pack_revision, 2);
 
     // Malformed ObligationCase (case_id != assessment.case) is rejected BEFORE writing to Cell.

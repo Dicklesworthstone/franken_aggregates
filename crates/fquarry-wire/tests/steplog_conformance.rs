@@ -466,7 +466,10 @@ fn checker_cli_exits_0_on_valid_log_and_8_on_each_defect() {
             String::from_utf8_lossy(&build_out.stdout),
             String::from_utf8_lossy(&build_out.stderr),
         );
-        isolated_target.join("debug").join("examples").join(bin_name)
+        isolated_target
+            .join("debug")
+            .join("examples")
+            .join(bin_name)
     };
     assert!(
         cli_bin.is_file(),

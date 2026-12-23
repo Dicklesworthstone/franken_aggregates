@@ -6,14 +6,14 @@
 //! verifies a selected immutable prefix; the local cell adds fenced publication
 //! and recovery. See CONTRACT.md for storage and access admission boundaries.
 
-mod backend;
 pub mod adopted;
 pub mod authorized_reservation;
+mod backend;
 pub mod cas;
 pub mod cell;
 pub mod disclosure;
-pub mod effect;
 pub mod economic_outbox;
+pub mod effect;
 pub mod fault;
 pub mod forecast_registry;
 pub mod frame;

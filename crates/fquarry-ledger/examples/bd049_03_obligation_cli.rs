@@ -82,7 +82,10 @@ fn run_paired_fixture_step(
     let ctrl = evaluate_obligation_pack(&fx.cases, &fx.unaffected_control_request, kill).unwrap();
     assert!(!aff.released, "step {step_name} affected scope MUST hold");
     assert_eq!(aff.refusal_code.as_deref(), Some(fx.expected_refusal_code));
-    assert!(ctrl.released, "step {step_name} paired control MUST release");
+    assert!(
+        ctrl.released,
+        "step {step_name} paired control MUST release"
+    );
 
     let primary = &fx.cases[0];
     let inputs_digest = primary.digest().unwrap();
@@ -379,8 +382,13 @@ fn main() -> ExitCode {
             let fx = &held8[0];
             commit_upsert_case(&mut writer, None, "occ:e2e-u0", fx.cases[0].clone()).unwrap();
             let tip1 = cell.read().unwrap().tip().cloned();
-            commit_upsert_case(&mut writer, tip1.as_ref(), "occ:e2e-u1", fx.cases[1].clone())
-                .unwrap();
+            commit_upsert_case(
+                &mut writer,
+                tip1.as_ref(),
+                "occ:e2e-u1",
+                fx.cases[1].clone(),
+            )
+            .unwrap();
             let tip2 = cell.read().unwrap().tip().cloned();
             let aff = commit_obligation_release(
                 &mut writer,

@@ -25,19 +25,17 @@ use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio;
 use fquarry_ledger::forecast_registry::{
     BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, DISCRETE_CALIBRATION_SCHEMA,
-    DiscreteIntervalDiagnostic, EXPECTED_LANE_IDS, ForecastRegistration,
-    ForecastRegistryError, ForecastTapeStore, LeadClass, MirrorSnapshotOutcome,
-    OpportunityDisposition, OpportunityRoster, PairedDiscreteCalibration,
-    WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
-    audit_roster_coverage, canonical_forecast_lanes_digest, decode_commitment_strict,
-    load_external_witness_trust_config, read_bd048_tape_dir, read_witnessed_entry_dir,
-    register_gate_fcst_03_dot_monitor,
+    DiscreteIntervalDiagnostic, EXPECTED_LANE_IDS, ForecastRegistration, ForecastRegistryError,
+    ForecastTapeStore, LeadClass, MirrorSnapshotOutcome, OpportunityDisposition, OpportunityRoster,
+    PairedDiscreteCalibration, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig, audit_roster_coverage,
+    canonical_forecast_lanes_digest, decode_commitment_strict, load_external_witness_trust_config,
+    read_bd048_tape_dir, read_witnessed_entry_dir, register_gate_fcst_03_dot_monitor,
 };
-use fquarry_wire::{WireDigest, WorldRef};
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
 use fquarry_wire::envelope::{Envelope, NextAction, ScopeKind};
 use fquarry_wire::exact::ExactRatio as WireRatio;
 use fquarry_wire::time_anchor::AnchorPolicy;
+use fquarry_wire::{WireDigest, WorldRef};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -62,13 +60,29 @@ const HANDLER_OPTIONS: [(&str, &[&str]); 6] = [
     ("forecast.due", &["lane", "tape-dir"]),
     (
         "forecast.register",
-        &["baseline", "dist", "entry-dir", "opportunity", "tape-dir", "witness-config"],
+        &[
+            "baseline",
+            "dist",
+            "entry-dir",
+            "opportunity",
+            "tape-dir",
+            "witness-config",
+        ],
     ),
     (
         "forecast.resolve",
-        &["lane", "snapshot", "snapshot-file", "tape-dir", "witness-config"],
+        &[
+            "lane",
+            "snapshot",
+            "snapshot-file",
+            "tape-dir",
+            "witness-config",
+        ],
     ),
-    ("forecast.score", &["author", "lane", "tape-dir", "witness-config"]),
+    (
+        "forecast.score",
+        &["author", "lane", "tape-dir", "witness-config"],
+    ),
     ("forecast.show", &["opportunity", "tape-dir"]),
 ];
 
@@ -145,8 +159,7 @@ fn resolve_external_trust(
     let cli_path = option(command, "witness-config").map(Path::new);
     let env_path = std::env::var(WITNESS_CONFIG_ENV_VAR).ok();
     // CLI live routes NEVER enable synthetic fixture mode automatically.
-    let mut trust =
-        load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)?;
+    let mut trust = load_external_witness_trust_config(cli_path, env_path.as_deref(), false, lane)?;
     trust.anchor_policy = *policy;
     Ok(trust)
 }
@@ -824,8 +837,14 @@ impl IntervalTotals {
                 lane,
             )
         };
-        let width = self.width.checked_add(interval.width_scaled.0).ok_or_else(overflow)?;
-        let score = self.score.checked_add(interval.interval_score_scaled.0).ok_or_else(overflow)?;
+        let width = self
+            .width
+            .checked_add(interval.width_scaled.0)
+            .ok_or_else(overflow)?;
+        let score = self
+            .score
+            .checked_add(interval.interval_score_scaled.0)
+            .ok_or_else(overflow)?;
         self.width = width;
         self.score = score;
         self.covered += usize::from(interval.covered);
@@ -1014,11 +1033,8 @@ impl ScoreTotals {
             .crps
             .map(|totals| totals.render(self.scored_count, &scope.lane, RatioScoreKind::Crps))
             .transpose()?;
-        let calibration = render_interval_calibration(
-            &self.calibration,
-            self.registered_count,
-            &scope.lane,
-        )?;
+        let calibration =
+            render_interval_calibration(&self.calibration, self.registered_count, &scope.lane)?;
         Ok(json!({
             "scope": scope,
             "registered_count": self.registered_count,
@@ -1049,7 +1065,8 @@ fn score_cohorts(
     registrations: &[&ForecastRegistration],
 ) -> Result<Vec<Value>, ForecastRegistryError> {
     let state = store.state();
-    let rows: BTreeMap<_, _> = state.roster
+    let rows: BTreeMap<_, _> = state
+        .roster
         .rows
         .iter()
         .map(|row| (row.opportunity.as_str(), row))
@@ -1165,8 +1182,7 @@ fn handle_score(
         }
         let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);
         let has_trust = option(command, "witness-config").is_some()
-            || std::env::var(WITNESS_CONFIG_ENV_VAR)
-                .is_ok_and(|value| !value.trim().is_empty());
+            || std::env::var(WITNESS_CONFIG_ENV_VAR).is_ok_and(|value| !value.trim().is_empty());
         let verify_witnesses = has_trust || !ForecastTapeStore::exists_at(&store_dir);
         let store = if !verify_witnesses {
             match ForecastTapeStore::open_existing(&store_dir) {
@@ -1587,7 +1603,9 @@ mod score_tests {
     #[test]
     fn scoped_loss_overflow_refuses_without_partial_totals() {
         let mut forecast_overflow = ScoreTotals::default();
-        forecast_overflow.add_loss(u128::MAX, 7, "RL-AGG-04").unwrap();
+        forecast_overflow
+            .add_loss(u128::MAX, 7, "RL-AGG-04")
+            .unwrap();
         let error = forecast_overflow.add_loss(1, 1, "RL-AGG-04").unwrap_err();
         assert_eq!(error.code(), "FQUARRY-REF-222");
         assert_eq!(error.exit_code(), 8);
@@ -1596,7 +1614,9 @@ mod score_tests {
         assert_eq!(forecast_overflow.scored_count, 1);
 
         let mut baseline_overflow = ScoreTotals::default();
-        baseline_overflow.add_loss(7, u128::MAX, "RL-AGG-04").unwrap();
+        baseline_overflow
+            .add_loss(7, u128::MAX, "RL-AGG-04")
+            .unwrap();
         assert!(baseline_overflow.add_loss(1, 1, "RL-AGG-04").is_err());
         assert_eq!(baseline_overflow.forecast, 7);
         assert_eq!(baseline_overflow.baseline, u128::MAX);
@@ -1608,11 +1628,8 @@ mod score_tests {
         // Both inputs are possible squared probability errors. Their sum's
         // denominator exceeds u128 even though each individual loss is in [0,1].
         let probability_denominator = u128::from(u64::MAX) - 1;
-        let tiny_loss = WireRatio::new_canonical(
-            1,
-            probability_denominator * probability_denominator,
-        )
-        .unwrap();
+        let tiny_loss =
+            WireRatio::new_canonical(1, probability_denominator * probability_denominator).unwrap();
         let quarter = WireRatio::new_canonical(1, 4).unwrap();
         let ninth = WireRatio::new_canonical(1, 9).unwrap();
         for kind in [RatioScoreKind::Brier, RatioScoreKind::Crps] {

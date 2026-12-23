@@ -74,7 +74,10 @@ pub fn examples() -> Value {
         kind: EconomicLegKind::Product,
         side,
         account: AccountCode::new(account).expect("static account"),
-        amount: EconomicLegAmount::Exact(ExactMoney::new(basis.clone(), ExactRatio::from_integer(25))),
+        amount: EconomicLegAmount::Exact(ExactMoney::new(
+            basis.clone(),
+            ExactRatio::from_integer(25),
+        )),
         freight_role: None,
         carrier: None,
         freight_leg_class: None,
@@ -113,7 +116,9 @@ impl EconomicScope {
             self.policy.as_str(),
         ] {
             if value.len() > 256 || value.trim() != value || value.chars().any(char::is_control) {
-                return Err(RuntimeError::encoding("invalid or over-budget economic scope"));
+                return Err(RuntimeError::encoding(
+                    "invalid or over-budget economic scope",
+                ));
             }
         }
         Ok(())

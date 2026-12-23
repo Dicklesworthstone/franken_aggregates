@@ -174,7 +174,9 @@ fn fixture() -> Value {
         anchor: JointWorldId::new("anchor").unwrap(),
         probability_law: None,
         evidence: model_evidence.clone(),
-        residual: ResidualTerm::ZeroSensitivity { proof: proof.clone() },
+        residual: ResidualTerm::ZeroSensitivity {
+            proof: proof.clone(),
+        },
     };
     json!({
         "schema": "fquarry.claim-query.v1", "synthetic": true,
@@ -223,12 +225,19 @@ fn command_exposes_exact_joint_reversal_and_coupled_boundary_with_held_inputs() 
 
     // The explicit joint world reveals -20; no Cartesian product is invented.
     let mut spec = root(&payload);
-    spec.worlds.push(world("joint", &[("x", 60), ("y", 60)], None));
+    spec.worlds
+        .push(world("joint", &[("x", 60), ("y", 60)], None));
     replace_root(&mut payload, &spec);
     let envelope = explain(&payload);
     let comparison = boundary(&envelope);
-    assert_eq!(comparison["delta_lower"]["amount"], json!({"num": "-20", "den": "1"}));
-    assert_eq!(comparison["delta_upper"]["amount"], json!({"num": "100", "den": "1"}));
+    assert_eq!(
+        comparison["delta_lower"]["amount"],
+        json!({"num": "-20", "den": "1"})
+    );
+    assert_eq!(
+        comparison["delta_upper"]["amount"],
+        json!({"num": "100", "den": "1"})
+    );
     assert_eq!(comparison["lower_witness"], "joint");
     assert_eq!(comparison["upper_witness"], "anchor");
     assert_eq!(comparison["direction"], "OppositeSigns");
@@ -243,15 +252,24 @@ fn command_exposes_exact_joint_reversal_and_coupled_boundary_with_held_inputs() 
     let held = &data["flip_analysis"]["held_assumptions"][0];
     assert_eq!(held["joint_worlds"].as_array().unwrap().len(), 4);
     assert_eq!(held["source_claims"].as_array().unwrap().len(), 2);
-    assert_eq!(held["uncertainty_root"], payload["decision"]["expected_root"]);
+    assert_eq!(
+        held["uncertainty_root"],
+        payload["decision"]["expected_root"]
+    );
     assert_eq!(data["parents"].as_array().unwrap().len(), 3);
     for component in &spec.components {
-        assert!(data["ancestry"].as_array().unwrap().contains(&json!(component.claim)));
+        assert!(
+            data["ancestry"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component.claim))
+        );
     }
 
     // On the separately declared x+y<=80 worlds, the exact minimum is +20.
     spec.worlds.pop();
-    spec.worlds.push(world("coupled", &[("x", 60), ("y", 20)], None));
+    spec.worlds
+        .push(world("coupled", &[("x", 60), ("y", 20)], None));
     replace_root(&mut payload, &spec);
     let envelope = explain(&payload);
     assert_eq!(
@@ -284,17 +302,41 @@ fn probability_fixture(shared: bool) -> Value {
                 json!([latent("shared")]);
         }
         spec.worlds = vec![
-            world("anchor", &[("shared", 0)], Some(ExactRatio::new(9, 10).unwrap())),
-            world("tail", &[("shared", 1)], Some(ExactRatio::new(1, 10).unwrap())),
+            world(
+                "anchor",
+                &[("shared", 0)],
+                Some(ExactRatio::new(9, 10).unwrap()),
+            ),
+            world(
+                "tail",
+                &[("shared", 1)],
+                Some(ExactRatio::new(1, 10).unwrap()),
+            ),
         ];
     } else {
         spec.components[0].loadings = BTreeMap::from([(latent("x"), loading)]);
         spec.components[1].loadings = BTreeMap::from([(latent("y"), loading)]);
         spec.worlds = vec![
-            world("anchor", &[("x", 0), ("y", 0)], Some(ExactRatio::new(81, 100).unwrap())),
-            world("x-only", &[("x", 1), ("y", 0)], Some(ExactRatio::new(9, 100).unwrap())),
-            world("y-only", &[("x", 0), ("y", 1)], Some(ExactRatio::new(9, 100).unwrap())),
-            world("joint", &[("x", 1), ("y", 1)], Some(ExactRatio::new(1, 100).unwrap())),
+            world(
+                "anchor",
+                &[("x", 0), ("y", 0)],
+                Some(ExactRatio::new(81, 100).unwrap()),
+            ),
+            world(
+                "x-only",
+                &[("x", 1), ("y", 0)],
+                Some(ExactRatio::new(9, 100).unwrap()),
+            ),
+            world(
+                "y-only",
+                &[("x", 0), ("y", 1)],
+                Some(ExactRatio::new(9, 100).unwrap()),
+            ),
+            world(
+                "joint",
+                &[("x", 1), ("y", 1)],
+                Some(ExactRatio::new(1, 100).unwrap()),
+            ),
         ];
     }
     replace_root(&mut payload, &spec);
@@ -305,11 +347,13 @@ fn probability_fixture(shared: bool) -> Value {
 fn shared_latent_probability_is_not_independence_and_unquantified_residual_withholds_it() {
     let shared = explain(&probability_fixture(true));
     assert_eq!(
-        boundary(&shared)["negative_probability"], json!({"num": "1", "den": "10"}),
+        boundary(&shared)["negative_probability"],
+        json!({"num": "1", "den": "10"}),
     );
     let independent = explain(&probability_fixture(false));
     assert_eq!(
-        boundary(&independent)["negative_probability"], json!({"num": "1", "den": "100"}),
+        boundary(&independent)["negative_probability"],
+        json!({"num": "1", "den": "100"}),
     );
 
     let mut payload = probability_fixture(true);
@@ -320,9 +364,17 @@ fn shared_latent_probability_is_not_independence_and_unquantified_residual_withh
     replace_root(&mut payload, &spec);
     let envelope = explain(&payload);
     let comparison = boundary(&envelope);
-    assert_eq!(envelope.data.as_ref().unwrap()["projection"]["state"], "Indeterminate");
+    assert_eq!(
+        envelope.data.as_ref().unwrap()["projection"]["state"],
+        "Indeterminate"
+    );
     assert_eq!(comparison["direction"], "OppositeSigns");
-    for key in ["probability_law", "positive_probability", "negative_probability", "zero_probability"] {
+    for key in [
+        "probability_law",
+        "positive_probability",
+        "negative_probability",
+        "zero_probability",
+    ] {
         assert!(comparison[key].is_null(), "{key}");
     }
 }
@@ -364,7 +416,10 @@ fn model_and_cancelled_source_restrictions_hide_every_detail_before_refusals() {
     requirements["decision"]["requirements"]["evidence"]["restrictions"] = json!(["private-model"]);
     let mut cancelled = fixture();
     let mut spec = root(&cancelled);
-    spec.coefficients.insert(spec.components[0].claim.clone(), ExactRatio::from_integer(0));
+    spec.coefficients.insert(
+        spec.components[0].claim.clone(),
+        ExactRatio::from_integer(0),
+    );
     replace_root(&mut cancelled, &spec);
     cancelled["decision"]["sources"][0]["evidence"]["restrictions"] = json!(["private-input"]);
     // Inconsistent private digests and bases must not leak the failed operand.
@@ -433,13 +488,26 @@ fn decision_root_binds_an_aggregated_target_and_preserves_all_parent_ancestry() 
     );
     let data = envelope.data.as_ref().unwrap();
     assert_eq!(data["projection"]["id"], json!(combined.id()));
-    assert_eq!(data["projection"]["value"]["amount"], json!({"num": "160", "den": "1"}));
+    assert_eq!(
+        data["projection"]["value"]["amount"],
+        json!({"num": "160", "den": "1"})
+    );
     assert_eq!(data["parents"].as_array().unwrap().len(), 4);
     for claim in [a, b] {
-        assert!(data["ancestry"].as_array().unwrap().contains(&json!(claim.id())));
+        assert!(
+            data["ancestry"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(claim.id()))
+        );
     }
     for component in &spec.components {
-        assert!(data["ancestry"].as_array().unwrap().contains(&json!(component.claim)));
+        assert!(
+            data["ancestry"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(component.claim))
+        );
     }
 }
 
@@ -467,7 +535,10 @@ fn documented_evidence_example_computes_ka26_through_the_real_command() {
     let evidence = &data["evidence_value"];
     assert_eq!(evidence["status"], "ConditionalOnDeclaredWorlds");
     assert_eq!(evidence["recommendation_withheld"], true);
-    assert_eq!(evidence["uncertainty_root"], payload["decision"]["expected_root"]);
+    assert_eq!(
+        evidence["uncertainty_root"],
+        payload["decision"]["expected_root"]
+    );
     assert_eq!(
         evidence["held_assumptions"],
         payload["decision"]["evidence_study"]["study"]
@@ -500,9 +571,12 @@ fn documented_evidence_example_computes_ka26_through_the_real_command() {
     }
     assert_eq!(data["input_assurance"], "CallerSuppliedSyntheticInput");
     assert_eq!(data["independent_verification"], false);
-    assert!(data["source_records"].as_array().unwrap().contains(
-        &payload["decision"]["evidence_study"]["evidence"]["record"]
-    ));
+    assert!(
+        data["source_records"]
+            .as_array()
+            .unwrap()
+            .contains(&payload["decision"]["evidence_study"]["evidence"]["record"])
+    );
 }
 
 #[test]
@@ -540,7 +614,12 @@ fn evidence_model_cannot_change_the_decision_cut_world_roster_or_money_basis() {
         (invented_prior, "FQUARRY-REF-202", 3),
     ] {
         let envelope = explain(&payload);
-        assert_eq!(envelope.exit.as_u8(), exit, "{code}: {:?}", envelope.refusal);
+        assert_eq!(
+            envelope.exit.as_u8(),
+            exit,
+            "{code}: {:?}",
+            envelope.refusal
+        );
         assert_eq!(envelope.refusal.unwrap().code, code);
     }
 }
@@ -548,8 +627,7 @@ fn evidence_model_cannot_change_the_decision_cut_world_roster_or_money_basis() {
 #[test]
 fn restricted_evidence_study_hides_diagnostics_and_all_policy_details() {
     let mut hidden = evidence_fixture();
-    hidden["decision"]["evidence_study"]["evidence"]["restrictions"] =
-        json!(["private-study"]);
+    hidden["decision"]["evidence_study"]["evidence"]["restrictions"] = json!(["private-study"]);
     hidden["decision"]["evidence_study"]["expected_root"] = json!("0".repeat(64));
     hidden["decision"]["evidence_study"]["study"]["max_policies"] = json!(0);
     let (first_bytes, envelope) = invoke(&["claim", "explain", "--show-flip"], &hidden);
@@ -576,7 +654,10 @@ fn residual_uncertainty_keeps_evidence_result_indeterminate_and_non_authorizing(
     assert_eq!(data["projection"]["state"], "Indeterminate");
     assert_eq!(data["evidence_value"]["status"], "Indeterminate");
     assert_eq!(data["evidence_value"]["recommendation_withheld"], true);
-    assert_eq!(data["evidence_value"]["selection_admission"], "DescriptiveOnly");
+    assert_eq!(
+        data["evidence_value"]["selection_admission"],
+        "DescriptiveOnly"
+    );
     assert_eq!(
         data["evidence_value"]["evaluation"]["coverage"],
         "ConditionalOnDeclaredWorlds"
@@ -608,5 +689,12 @@ fn evidence_read_aliases_order_and_optional_legacy_input_remain_stable() {
         .remove("evidence_study");
     let (_, legacy) = invoke(&["claim", "explain"], &without_study);
     assert_eq!(legacy.exit.as_u8(), 0);
-    assert!(legacy.data.as_ref().unwrap().get("evidence_value").is_none());
+    assert!(
+        legacy
+            .data
+            .as_ref()
+            .unwrap()
+            .get("evidence_value")
+            .is_none()
+    );
 }

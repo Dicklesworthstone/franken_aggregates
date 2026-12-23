@@ -158,14 +158,21 @@ fn cell_orientation_discovers_resources_and_follows_original_receipts_without_wr
     });
     for route in ["triage", "capabilities", "next", "doctor"] {
         let result = invoke(&[route, "--cell", root, "--json"]);
-        assert_eq!(result.exit.as_u8(), if route == "doctor" {4} else {0}, "{result:?}");
+        assert_eq!(
+            result.exit.as_u8(),
+            if route == "doctor" { 4 } else { 0 },
+            "{result:?}"
+        );
         assert!(result.synthetic);
         assert!(result.effect.is_none());
         assert!(result.mandate.is_some());
         assert_ne!(result.status, Status::CommittedSim);
         let data = result.data.as_ref().unwrap();
         assert_eq!(data["read_state"], "VerifiedAtHead");
-        assert_eq!(data["committed_head"], aliased.data.as_ref().unwrap()["head"]);
+        assert_eq!(
+            data["committed_head"],
+            aliased.data.as_ref().unwrap()["head"]
+        );
         assert_eq!(data["recorded_occurrences"], "2");
         assert_eq!(data["recorded_effects"], "1");
         assert_eq!(data["pending_effect_count"], "1");
@@ -176,14 +183,20 @@ fn cell_orientation_discovers_resources_and_follows_original_receipts_without_wr
         assert_eq!(data["independent_verification"], false);
         balance(&result, "100", "60", "40");
         assert_eq!(result.next_actions.len(), 1);
-        assert_eq!(data["action"], serde_json::to_value(&result.next_actions[0]).unwrap());
+        assert_eq!(
+            data["action"],
+            serde_json::to_value(&result.next_actions[0]).unwrap()
+        );
         let argv = &result.next_actions[0].argv;
         assert!(argv.contains(&"--occurrence=reserve-1".to_owned()));
         if route == "next" {
             let receipt = invoke(&argv.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
             assert_eq!(receipt.exit.as_u8(), 0, "{receipt:?}");
             assert_eq!(receipt.data.as_ref().unwrap()["occurrence"], "reserve-1");
-            assert_eq!(receipt.data.as_ref().unwrap()["head"], data["committed_head"]);
+            assert_eq!(
+                receipt.data.as_ref().unwrap()["head"],
+                data["committed_head"]
+            );
         }
     }
     for (path, bytes) in controls {
@@ -239,7 +252,10 @@ fn cell_orientation_exposes_only_original_recovery_until_the_head_is_known() {
     assert_eq!(unavailable.data.as_ref().unwrap()["available"], false);
     assert!(unavailable.data.as_ref().unwrap()["action"].is_null());
     assert!(unavailable.next_actions.is_empty());
-    assert_eq!(fs::read(cell.join("RECOVERY")).unwrap(), b"unusable recovery control");
+    assert_eq!(
+        fs::read(cell.join("RECOVERY")).unwrap(),
+        b"unusable recovery control"
+    );
 }
 
 #[test]
@@ -249,22 +265,43 @@ fn cell_orientation_retains_held_receipts_but_denies_revoked_scope_without_discl
     let mut scenario = fquarry_runtime::intake::scenario_example();
     scenario["permit_enforcement"] = json!("ActiveHold");
     let held = fixture.directory.path().join("held-control");
-    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(held.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap())
+        .unwrap();
+    fs::copy(
+        held.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
     let result = invoke(&["next", "--cell", fixture.root.to_str().unwrap(), "--json"]);
     assert_eq!(result.exit.as_u8(), 4, "{result:?}");
     let data = result.data.as_ref().unwrap();
     assert_eq!(data["modeled_obligations"]["hold"], "Held");
     assert_eq!(data["pending_effect_count"], "1");
-    assert!(result.next_actions[0].argv.contains(&"--occurrence=reserve-1".to_owned()));
-    let receipt = invoke(&result.next_actions[0].argv.iter().skip(1).map(String::as_str).collect::<Vec<_>>());
+    assert!(
+        result.next_actions[0]
+            .argv
+            .contains(&"--occurrence=reserve-1".to_owned())
+    );
+    let receipt = invoke(
+        &result.next_actions[0]
+            .argv
+            .iter()
+            .skip(1)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(receipt.exit.as_u8(), 0, "{receipt:?}");
     assert_eq!(receipt.data.as_ref().unwrap()["occurrence"], "reserve-1");
 
     scenario["mandate_revoked"] = json!(true);
     let revoked = fixture.directory.path().join("revoked-control");
-    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(revoked.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap())
+        .unwrap();
+    fs::copy(
+        revoked.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
     fs::write(fixture.root.join("cell/RECOVERY"), b"private-occurrence").unwrap();
     fs::write(fixture.root.join("cell/HEAD"), b"private-corrupt-head").unwrap();
     for route in ["triage", "next", "capabilities", "doctor"] {
@@ -312,14 +349,28 @@ fn cell_orientation_withholds_both_action_projections_when_original_tokens_are_n
         });
         for route in ["triage", "next", "capabilities", "doctor"] {
             let result = invoke(&[route, "--cell", fixture.root.to_str().unwrap(), "--json"]);
-            assert_eq!(result.exit.as_u8(), if route == "doctor" {4} else {0}, "{result:?}");
+            assert_eq!(
+                result.exit.as_u8(),
+                if route == "doctor" { 4 } else { 0 },
+                "{result:?}"
+            );
             let data = result.data.as_ref().unwrap();
             assert_eq!(data["available"], false, "{unsafe_component}: {result:?}");
             assert!(data["action"].is_null());
             assert!(result.next_actions.is_empty());
-            assert!(data["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
-            assert_eq!(data["pending_effects"][0]["occurrence"], fixture.request["identity"]["occurrence"]);
-            assert_eq!(data["committed_head"], admitted.data.as_ref().unwrap()["head"]);
+            assert!(
+                data["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+            assert_eq!(
+                data["pending_effects"][0]["occurrence"],
+                fixture.request["identity"]["occurrence"]
+            );
+            assert_eq!(
+                data["committed_head"],
+                admitted.data.as_ref().unwrap()["head"]
+            );
             assert_eq!(data["recorded_occurrences"], "1");
         }
         for (path, bytes) in controls {
@@ -336,7 +387,10 @@ fn stored_ledger_replays_original_receipt_cuts_from_installed_configuration() {
     assert_eq!(empty.exit.as_u8(), 0, "{empty:?}");
     assert!(empty.data.as_ref().unwrap()["head"].is_null());
     assert!(empty.as_of.committed_head.is_none());
-    assert_eq!(empty.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"], "100");
+    assert_eq!(
+        empty.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"],
+        "100"
+    );
 
     let reserved = fixture.submit(&fixture.request);
     assert_eq!(reserved.exit.as_u8(), 0, "{reserved:?}");
@@ -363,7 +417,15 @@ fn stored_ledger_replays_original_receipt_cuts_from_installed_configuration() {
     });
 
     for occurrence in ["reserve-1", "reserve-alias"] {
-        let replay = invoke(&["ledger", "replay", "--cell", root, "--receipt", occurrence, "--json"]);
+        let replay = invoke(&[
+            "ledger",
+            "replay",
+            "--cell",
+            root,
+            "--receipt",
+            occurrence,
+            "--json",
+        ]);
         assert_eq!(replay.exit.as_u8(), 0, "{replay:?}");
         assert!(replay.synthetic);
         assert!(replay.effect.is_none());
@@ -373,27 +435,52 @@ fn stored_ledger_replays_original_receipt_cuts_from_installed_configuration() {
         assert_eq!(data["frames"], "1");
         assert_eq!(data["aliases"], "0");
         assert_eq!(data["requested_receipt"], occurrence);
-        assert_eq!(data["original_receipt"], reserved.data.as_ref().unwrap()["receipt"]);
+        assert_eq!(
+            data["original_receipt"],
+            reserved.data.as_ref().unwrap()["receipt"]
+        );
         assert_eq!(data["read_evidence"]["freshness"], "Historical");
-        assert_eq!(data["input_resolution"], "OwnerProvisionedSyntheticScenario");
+        assert_eq!(
+            data["input_resolution"],
+            "OwnerProvisionedSyntheticScenario"
+        );
         assert_eq!(data["current_receipt_authority_checked"], true);
         assert_eq!(data["independent_verification"], false);
         assert_eq!(data["appended_frames"], "0");
         let stock = &data["reservation_projection"]["balances"]["stock"];
-        assert_eq!((stock["physical"].as_str(), stock["reserved"].as_str(), stock["free"].as_str()),
-            (Some("100"), Some("60"), Some("40")));
+        assert_eq!(
+            (
+                stock["physical"].as_str(),
+                stock["reserved"].as_str(),
+                stock["free"].as_str()
+            ),
+            (Some("100"), Some("60"), Some("40"))
+        );
     }
-    let trace = invoke(&["ledger", "trace", "--cell", root, "--head", alias_head["digest"].as_str().unwrap(), "--json"]);
+    let trace = invoke(&[
+        "ledger",
+        "trace",
+        "--cell",
+        root,
+        "--head",
+        alias_head["digest"].as_str().unwrap(),
+        "--json",
+    ]);
     assert_eq!(trace.exit.as_u8(), 0, "{trace:?}");
     let trace_data = trace.data.as_ref().unwrap();
     assert_eq!(trace_data["head"], *alias_head);
     assert_eq!(trace_data["frames"], "2");
     assert_eq!(trace_data["aliases"], "1");
-    assert_eq!(trace_data["entries"][1]["identity"]["occurrence"], "reserve-alias");
+    assert_eq!(
+        trace_data["entries"][1]["identity"]["occurrence"],
+        "reserve-alias"
+    );
     assert_eq!(trace_data["entries"][1]["applies_effect"], false);
 
     for route in ["show", "verify", "trace", "replay"] {
-        let read = invoke(&["ledger", route, "--cell", root, "--head", "active", "--json"]);
+        let read = invoke(&[
+            "ledger", route, "--cell", root, "--head", "active", "--json",
+        ]);
         assert_eq!(read.exit.as_u8(), 0, "{read:?}");
         let data = read.data.as_ref().unwrap();
         assert_eq!(data["head"], *active);
@@ -402,14 +489,25 @@ fn stored_ledger_replays_original_receipt_cuts_from_installed_configuration() {
         assert!(read.effect.is_none());
         if route == "replay" {
             let stock = &data["reservation_projection"]["balances"]["stock"];
-            assert_eq!((stock["physical"].as_str(), stock["reserved"].as_str(), stock["free"].as_str()),
-                (Some("80"), Some("40"), Some("40")));
+            assert_eq!(
+                (
+                    stock["physical"].as_str(),
+                    stock["reserved"].as_str(),
+                    stock["free"].as_str()
+                ),
+                (Some("80"), Some("40"), Some("40"))
+            );
         }
     }
-    let genesis = invoke(&["ledger", "replay", "--cell", root, "--head", "genesis", "--json"]);
+    let genesis = invoke(&[
+        "ledger", "replay", "--cell", root, "--head", "genesis", "--json",
+    ]);
     assert_eq!(genesis.exit.as_u8(), 0, "{genesis:?}");
     assert_eq!(genesis.data.as_ref().unwrap()["frames"], "0");
-    assert_eq!(genesis.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"], "100");
+    assert_eq!(
+        genesis.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["free"],
+        "100"
+    );
     for (path, bytes) in controls {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
@@ -428,18 +526,38 @@ fn stored_ledger_preserves_scoped_history_when_current_freshness_is_unavailable(
         ("--receipt", "reserve-1", "Stale", "SupersededHead"),
         ("--head", "active", "Unknown", "MissingRoster"),
     ] {
-        let read = invoke(&["ledger", "replay", "--cell", root, selector, value, "--require-current", "--json"]);
+        let read = invoke(&[
+            "ledger",
+            "replay",
+            "--cell",
+            root,
+            selector,
+            value,
+            "--require-current",
+            "--json",
+        ]);
         assert_eq!(read.exit.as_u8(), 4, "{read:?}");
         assert_eq!(read.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
         let data = read.data.as_ref().unwrap();
         assert_eq!(data["read_evidence"]["freshness"], freshness);
         assert_eq!(data["read_evidence"]["degradation"], reason);
         assert_eq!(data["current_decision_admission"], "Withheld");
-        assert_eq!(data["reservation_projection"]["balances"]["stock"]["free"], "40");
+        assert_eq!(
+            data["reservation_projection"]["balances"]["stock"]["free"],
+            "40"
+        );
         assert!(read.as_of.committed_head.is_some());
         assert!(read.effect.is_none());
     }
-    let incompatible = invoke(&["ledger", "show", "--cell", root, "--historical", "--require-current", "--json"]);
+    let incompatible = invoke(&[
+        "ledger",
+        "show",
+        "--cell",
+        root,
+        "--historical",
+        "--require-current",
+        "--json",
+    ]);
     assert_eq!(incompatible.exit.as_u8(), 2);
 }
 
@@ -472,10 +590,21 @@ fn stored_ledger_never_falls_back_from_bad_selectors_or_initializes_a_missing_ce
         assert_eq!(invoke(&argv).exit.as_u8(), 2);
     }
     let missing = fixture.directory.path().join("missing-read-root");
-    let absent = invoke(&["ledger", "show", "--cell", missing.to_str().unwrap(), "--json"]);
+    let absent = invoke(&[
+        "ledger",
+        "show",
+        "--cell",
+        missing.to_str().unwrap(),
+        "--json",
+    ]);
     assert_eq!(absent.exit.as_u8(), 5, "{absent:?}");
     assert!(!missing.exists());
-    assert_eq!(invoke(&["ledger", "show", "--cell", "relative-cell", "--json"]).exit.as_u8(), 2);
+    assert_eq!(
+        invoke(&["ledger", "show", "--cell", "relative-cell", "--json"])
+            .exit
+            .as_u8(),
+        2
+    );
 }
 
 #[test]
@@ -486,29 +615,73 @@ fn stored_ledger_denies_revoked_reads_before_private_recovery_or_head_details() 
     let mut scenario = fquarry_runtime::intake::scenario_example();
     scenario["permit_enforcement"] = json!("ActiveHold");
     let held = fixture.directory.path().join("held-read-control");
-    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(held.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
-    let historical = invoke(&["ledger", "replay", "--cell", root, "--receipt", "reserve-1", "--json"]);
+    fquarry_runtime::intake::provision_synthetic(&held, &serde_json::to_vec(&scenario).unwrap())
+        .unwrap();
+    fs::copy(
+        held.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
+    let historical = invoke(&[
+        "ledger",
+        "replay",
+        "--cell",
+        root,
+        "--receipt",
+        "reserve-1",
+        "--json",
+    ]);
     assert_eq!(historical.exit.as_u8(), 0, "{historical:?}");
-    assert_eq!(historical.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["reserved"], "60");
+    assert_eq!(
+        historical.data.as_ref().unwrap()["reservation_projection"]["balances"]["stock"]["reserved"],
+        "60"
+    );
 
-    fs::write(fixture.root.join("cell/RECOVERY"), b"private-pending-control").unwrap();
-    let unresolved = invoke(&["ledger", "replay", "--cell", root, "--receipt", "reserve-1", "--json"]);
+    fs::write(
+        fixture.root.join("cell/RECOVERY"),
+        b"private-pending-control",
+    )
+    .unwrap();
+    let unresolved = invoke(&[
+        "ledger",
+        "replay",
+        "--cell",
+        root,
+        "--receipt",
+        "reserve-1",
+        "--json",
+    ]);
     assert_eq!(unresolved.exit.as_u8(), 4, "{unresolved:?}");
     assert_eq!(unresolved.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
     assert!(unresolved.data.is_none());
     assert!(unresolved.as_of.committed_head.is_none());
     assert!(unresolved.effect.is_none());
-    assert_eq!(fs::read(fixture.root.join("cell/RECOVERY")).unwrap(), b"private-pending-control");
+    assert_eq!(
+        fs::read(fixture.root.join("cell/RECOVERY")).unwrap(),
+        b"private-pending-control"
+    );
 
     scenario["mandate_revoked"] = json!(true);
     let revoked = fixture.directory.path().join("revoked-read-control");
-    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(revoked.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap())
+        .unwrap();
+    fs::copy(
+        revoked.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
     fs::write(fixture.root.join("cell/HEAD"), b"private-corrupt-head").unwrap();
     for route in ["show", "trace", "verify", "replay"] {
         for receipt in ["reserve-1", "absent-receipt"] {
-            let denied = invoke(&["ledger", route, "--cell", root, "--receipt", receipt, "--json"]);
+            let denied = invoke(&[
+                "ledger",
+                route,
+                "--cell",
+                root,
+                "--receipt",
+                receipt,
+                "--json",
+            ]);
             assert_eq!(denied.exit.as_u8(), 7, "{denied:?}");
             assert_eq!(denied.refusal.as_ref().unwrap().code, "FQUARRY-REF-307");
             assert!(denied.data.is_none());
@@ -526,27 +699,48 @@ fn stored_ledger_rejects_a_replaced_opening_instead_of_reinterpreting_old_receip
     let mut scenario = fquarry_runtime::intake::scenario_example();
     scenario["resources"][0]["opening"] = json!("1000");
     let replacement = fixture.directory.path().join("changed-opening-control");
-    fquarry_runtime::intake::provision_synthetic(&replacement, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(replacement.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fquarry_runtime::intake::provision_synthetic(
+        &replacement,
+        &serde_json::to_vec(&scenario).unwrap(),
+    )
+    .unwrap();
+    fs::copy(
+        replacement.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
     for route in ["show", "verify", "trace", "replay"] {
         let rejected = invoke(&[
-            "ledger", route, "--cell", fixture.root.to_str().unwrap(),
-            "--receipt", "reserve-1", "--json",
+            "ledger",
+            route,
+            "--cell",
+            fixture.root.to_str().unwrap(),
+            "--receipt",
+            "reserve-1",
+            "--json",
         ]);
         assert_eq!(rejected.exit.as_u8(), 6, "{rejected:?}");
         assert_eq!(rejected.refusal.as_ref().unwrap().code, "FQUARRY-REF-231");
         assert!(rejected.data.is_none());
         assert!(rejected.effect.is_none());
     }
-    assert_eq!(fs::read(fixture.root.join("cell/HEAD")).unwrap(), head_before);
+    assert_eq!(
+        fs::read(fixture.root.join("cell/HEAD")).unwrap(),
+        head_before
+    );
 }
 
 fn replay_binding(fixture: &Fixture) -> PathBuf {
     let path = fixture.directory.path().join("replay-binding.json");
-    fs::write(&path, serde_json::to_vec(&json!({
-        "build":"a".repeat(64), "interpretation":"b".repeat(64),
-        "class":"Exact", "target":"synthetic-test-target", "synthetic":true,
-    })).unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "build":"a".repeat(64), "interpretation":"b".repeat(64),
+            "class":"Exact", "target":"synthetic-test-target", "synthetic":true,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     path
 }
 
@@ -579,14 +773,28 @@ fn stored_ledger_exports_original_configuration_and_exact_selected_prefix() {
     let active_head = &delivered.data.as_ref().unwrap()["head"];
     for (selector, value, count, head, physical, reserved) in [
         ("--head", "active", 3, active_head, "80", "40"),
-        ("--head", first_head["digest"].as_str().unwrap(), 1, first_head, "100", "60"),
+        (
+            "--head",
+            first_head["digest"].as_str().unwrap(),
+            1,
+            first_head,
+            "100",
+            "60",
+        ),
         ("--receipt", "reserve-1", 1, first_head, "100", "60"),
         ("--receipt", "export-alias", 1, first_head, "100", "60"),
         ("--head", "genesis", 0, &Value::Null, "100", "0"),
     ] {
         let output = invoke(&[
-            "ledger", "replay", "--cell", root, selector, value,
-            "--export-binding", binding_path, "--json",
+            "ledger",
+            "replay",
+            "--cell",
+            root,
+            selector,
+            value,
+            "--export-binding",
+            binding_path,
+            "--json",
         ]);
         assert_eq!(output.exit.as_u8(), 0, "{output:?}");
         assert!(output.synthetic);
@@ -596,7 +804,10 @@ fn stored_ledger_exports_original_configuration_and_exact_selected_prefix() {
         assert_eq!(data["read_evidence"]["freshness"], "Historical");
         assert_eq!(data["current_receipt_authority_checked"], true);
         assert_eq!(data["independent_verification"], false);
-        assert_eq!(data["replay_binding_assurance"], "CallerSuppliedMetadataRequiresIndependentExpectation");
+        assert_eq!(
+            data["replay_binding_assurance"],
+            "CallerSuppliedMetadataRequiresIndependentExpectation"
+        );
         let bundle = &data["replay_bundle"];
         assert_eq!(bundle["schema"], "fquarry.journal-replay.v1");
         assert_eq!(bundle["binding"]["synthetic"], true);
@@ -608,7 +819,10 @@ fn stored_ledger_exports_original_configuration_and_exact_selected_prefix() {
             assert_eq!(bundle["terminal"]["sequence"], head["sequence"]);
         }
         let bytes = to_jcs_bytes(bundle, DecodeBudget::standard()).unwrap();
-        assert_eq!(data["replay_bundle_digest"], blake3::hash(&bytes).to_hex().as_str());
+        assert_eq!(
+            data["replay_bundle_digest"],
+            blake3::hash(&bytes).to_hex().as_str()
+        );
         let configuration = &data["resource_configuration"];
         // The replay input remains the original 100-st opening even after a
         // 20-st delivery. The selected cut determines the resulting balance.
@@ -618,7 +832,10 @@ fn stored_ledger_exports_original_configuration_and_exact_selected_prefix() {
         let mut hash = blake3::Hasher::new();
         hash.update(b"fquarry.reservation-config.v1\0");
         hash.update(&configuration_bytes);
-        assert_eq!(data["resource_configuration_digest"], hash.finalize().to_hex().as_str());
+        assert_eq!(
+            data["resource_configuration_digest"],
+            hash.finalize().to_hex().as_str()
+        );
         let stock = &data["reservation_projection"]["balances"]["stock"];
         assert_eq!(stock["physical"], physical);
         assert_eq!(stock["reserved"], reserved);
@@ -637,9 +854,31 @@ fn stored_ledger_export_requires_valid_explicit_binding_and_current_read_authori
     let binding = replay_binding(&fixture);
     let binding_path = binding.to_str().unwrap();
     for args in [
-        vec!["ledger", "replay", "--export-binding", binding_path, "--json"],
-        vec!["ledger", "replay", "--input", "must-not-open", "--export-binding", binding_path, "--json"],
-        vec!["ledger", "show", "--cell", root, "--export-binding", binding_path, "--json"],
+        vec![
+            "ledger",
+            "replay",
+            "--export-binding",
+            binding_path,
+            "--json",
+        ],
+        vec![
+            "ledger",
+            "replay",
+            "--input",
+            "must-not-open",
+            "--export-binding",
+            binding_path,
+            "--json",
+        ],
+        vec![
+            "ledger",
+            "show",
+            "--cell",
+            root,
+            "--export-binding",
+            binding_path,
+            "--json",
+        ],
     ] {
         let rejected = invoke(&args);
         assert_eq!(rejected.exit.as_u8(), 2, "{rejected:?}");
@@ -647,35 +886,70 @@ fn stored_ledger_export_requires_valid_explicit_binding_and_current_read_authori
     }
     let original_binding = fs::read(&binding).unwrap();
     fs::write(&binding, b"{\"build\":\"bad-digest\"}").unwrap();
-    let malformed = invoke(&["ledger", "replay", "--cell", root, "--export-binding", binding_path, "--json"]);
+    let malformed = invoke(&[
+        "ledger",
+        "replay",
+        "--cell",
+        root,
+        "--export-binding",
+        binding_path,
+        "--json",
+    ]);
     assert_eq!(malformed.exit.as_u8(), 8, "{malformed:?}");
     assert_eq!(malformed.refusal.as_ref().unwrap().code, "FQUARRY-REF-491");
     assert!(malformed.data.is_none());
     let mut non_synthetic: Value = serde_json::from_slice(&original_binding).unwrap();
     non_synthetic["synthetic"] = json!(false);
     fs::write(&binding, serde_json::to_vec(&non_synthetic).unwrap()).unwrap();
-    let denied_binding = invoke(&["ledger", "replay", "--cell", root, "--export-binding", binding_path, "--json"]);
+    let denied_binding = invoke(&[
+        "ledger",
+        "replay",
+        "--cell",
+        root,
+        "--export-binding",
+        binding_path,
+        "--json",
+    ]);
     assert_eq!(denied_binding.exit.as_u8(), 5, "{denied_binding:?}");
-    assert_eq!(denied_binding.refusal.as_ref().unwrap().code, "FQUARRY-REF-235");
+    assert_eq!(
+        denied_binding.refusal.as_ref().unwrap().code,
+        "FQUARRY-REF-235"
+    );
     assert!(denied_binding.data.is_none());
     fs::write(&binding, original_binding).unwrap();
 
     let mut scenario = fquarry_runtime::intake::scenario_example();
     scenario["mandate_revoked"] = json!(true);
     let revoked = fixture.directory.path().join("revoked-export-control");
-    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap()).unwrap();
-    fs::copy(revoked.join("SCENARIO.json"), fixture.root.join("SCENARIO.json")).unwrap();
+    fquarry_runtime::intake::provision_synthetic(&revoked, &serde_json::to_vec(&scenario).unwrap())
+        .unwrap();
+    fs::copy(
+        revoked.join("SCENARIO.json"),
+        fixture.root.join("SCENARIO.json"),
+    )
+    .unwrap();
     fs::write(fixture.root.join("cell/HEAD"), b"private-export-head").unwrap();
     for receipt in ["reserve-1", "unrecorded"] {
         let denied = invoke(&[
-            "ledger", "replay", "--cell", root, "--receipt", receipt,
-            "--export-binding", binding_path, "--json",
+            "ledger",
+            "replay",
+            "--cell",
+            root,
+            "--receipt",
+            receipt,
+            "--export-binding",
+            binding_path,
+            "--json",
         ]);
         assert_eq!(denied.exit.as_u8(), 7, "{denied:?}");
         assert_eq!(denied.refusal.as_ref().unwrap().code, "FQUARRY-REF-307");
         assert!(denied.data.is_none());
         assert!(denied.as_of.committed_head.is_none());
-        assert!(!serde_json::to_string(&denied).unwrap().contains("private-export-head"));
+        assert!(
+            !serde_json::to_string(&denied)
+                .unwrap()
+                .contains("private-export-head")
+        );
     }
 }
 
@@ -1378,7 +1652,13 @@ fn initialization_reports_when_no_admissible_example_exists_without_an_effect() 
     let docs = invoke(&["robot-docs", "schemas", "--json"]);
     let example = docs.data.unwrap()["synthetic_intake"]["scenario_example"].clone();
     let directory = tempdir().unwrap();
-    for case in ["empty", "no-authority", "held", "revoked", "unknown-coverage"] {
+    for case in [
+        "empty",
+        "no-authority",
+        "held",
+        "revoked",
+        "unknown-coverage",
+    ] {
         let mut scenario = example.clone();
         match case {
             "empty" | "no-authority" => {

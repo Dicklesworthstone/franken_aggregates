@@ -19,11 +19,10 @@ use fquarry_core::ids::EvidenceCutId;
 use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_ledger::forecast_registry::{
     AlarmEventSpec, BRIER_EXACT_RATIO_RULE, ByteManifestDigest, CODEC_VERSION,
-    COMMITMENT_SIGNING_PURPOSE, CRPS_DISCRETE_EXACT_RULE,
-    CalibrationEligibility, CalibrationRecord, CalibrationRegistry, ClaimFamilyId,
-    ClaimFamilyRegistry, ClaimFamilySpec, DIGEST_ALGORITHM, Day1TapeHeader, DiscreteForecast,
-    DiscreteForecastAtom, EProcessSpec, ExternalAvailabilityBound, FORECAST_BUDGET,
-    FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
+    COMMITMENT_SIGNING_PURPOSE, CRPS_DISCRETE_EXACT_RULE, CalibrationEligibility,
+    CalibrationRecord, CalibrationRegistry, ClaimFamilyId, ClaimFamilyRegistry, ClaimFamilySpec,
+    DIGEST_ALGORITHM, Day1TapeHeader, DiscreteForecast, DiscreteForecastAtom, EProcessSpec,
+    ExternalAvailabilityBound, FORECAST_BUDGET, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
     FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastTapeStore,
     FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass, MAX_CRPS_ATOMS,
     MirrorSnapshotOutcome, NullFamilySpec, NullScope, OpportunityDisposition, OpportunityRoster,
@@ -81,7 +80,10 @@ fn attest(sk: &SigningKey, witness: &mut IntakeWitnessRecord) -> (Vec<u8>, Optio
     );
     witness.proof_digest =
         WireDigest::parse_hex(&evidence.proof.digest().unwrap().to_string()).unwrap();
-    (sign_witness(sk, witness), Some(evidence.to_bytes().unwrap()))
+    (
+        sign_witness(sk, witness),
+        Some(evidence.to_bytes().unwrap()),
+    )
 }
 
 fn sign_witness(sk: &SigningKey, witness: &mut IntakeWitnessRecord) -> Vec<u8> {
@@ -345,41 +347,65 @@ fn witnessed_registration_appends_replays_scores_and_preserves_day1_genesis() {
     let mut store =
         ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
     let original_head = store.head().head_digest.clone();
-    let (registration, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    let (registration, was_new) = store
+        .register_witnessed_entry(&pending, &trust, false)
+        .unwrap();
     assert!(was_new);
     assert_eq!(store.head().seq, 1);
     assert_eq!(store.state().registrations.len(), 2);
-    assert_eq!(registration.inputs.as_str(), format!("cut.bd020.registration.{original_head}"));
+    assert_eq!(
+        registration.inputs.as_str(),
+        format!("cut.bd020.registration.{original_head}")
+    );
     assert_eq!(store.state().evidence_cut, cut);
     let admitted_head = store.head().clone();
 
-    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    let (retry, was_new) = store
+        .register_witnessed_entry(&pending, &trust, false)
+        .unwrap();
     assert!(!was_new);
     assert_eq!(retry, registration);
     assert_eq!(store.head(), &admitted_head);
     let reopened = ForecastTapeStore::open_existing(&root).unwrap();
-    assert_eq!(reopened.state().registrations[&registration.opportunity], registration);
+    assert_eq!(
+        reopened.state().registrations[&registration.opportunity],
+        registration
+    );
 
     // The immutable source tape still reimports after registrations have grown; moving the new
     // registration into genesis would rewrite the original Day-1 history and must refuse.
     let reimported =
         ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
     assert_eq!(reimported.head(), &admitted_head);
-    let error =
-        ForecastTapeStore::import_or_verify(&root, &complete, &trust, &cut, false, None).unwrap_err();
+    let error = ForecastTapeStore::import_or_verify(&root, &complete, &trust, &cut, false, None)
+        .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
 
-    let (snapshot, artifact) = make_snapshot_and_artifact(&sk, &trust, SnapshotSpec {
-        opp: "opp.bls.wpu1321.2027-01",
-        ..SnapshotSpec::bls_first_print()
-    });
-    let receipt = store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+    let (snapshot, artifact) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            opp: "opp.bls.wpu1321.2027-01",
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    let receipt = store
+        .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+        .unwrap();
     // Independent known answer: |31,250 - 31,200| = 50; |31,000 - 31,200| = 200.
     assert_eq!(receipt.abs_error_forecast_scaled, Some(50));
     assert_eq!(receipt.abs_error_baseline_scaled, Some(200));
     let resolved_head = store.head().clone();
-    assert_eq!(ForecastTapeStore::open_existing(&root).unwrap().state().receipts[&registration.opportunity], receipt);
-    let (retry, was_new) = store.register_witnessed_entry(&pending, &trust, false).unwrap();
+    assert_eq!(
+        ForecastTapeStore::open_existing(&root)
+            .unwrap()
+            .state()
+            .receipts[&registration.opportunity],
+        receipt
+    );
+    let (retry, was_new) = store
+        .register_witnessed_entry(&pending, &trust, false)
+        .unwrap();
     assert!(!was_new);
     assert_eq!(retry, registration);
     assert_eq!(store.head(), &resolved_head);
@@ -404,29 +430,55 @@ fn witnessed_registration_rejects_late_unwitnessed_and_substituted_bytes_without
         if case == 0 {
             entry.distribution_bytes.push(b' ');
         } else if case == 1 {
-            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            let mut witness: IntakeWitnessRecord =
+                serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
             witness.signature = None;
             entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
         } else if case == 2 {
             let (late, _, _) = build_signed_tape(&sk, &trust, 200, 200, Some(300), Some(90));
             entry = late.entries[0].clone();
         } else {
-            let (mut commitment, _, _) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+            let (mut commitment, _, _) =
+                decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
             commitment.opportunity = "opp.not.in.frozen.roster".into();
             let (raw, digest) = commitment.canonical_bytes_and_digest().unwrap();
             entry.commitment_raw_bytes = raw;
-            let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
+            let mut witness: IntakeWitnessRecord =
+                serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
             witness.commitment_digest = digest;
             (entry.witness_raw_bytes, entry.time_evidence) = attest(&sk, &mut witness);
         }
-        let error = store.register_witnessed_entry(&entry, &trust, false).unwrap_err();
-        assert_eq!((error.code(), error.exit_code()), (if case == 3 { "FQUARRY-REF-222" } else { "FQUARRY-REF-308" }, 8));
+        let error = store
+            .register_witnessed_entry(&entry, &trust, false)
+            .unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            (
+                if case == 3 {
+                    "FQUARRY-REF-222"
+                } else {
+                    "FQUARRY-REF-308"
+                },
+                8
+            )
+        );
         assert_eq!(fs::read(root.join("head.json")).unwrap(), before_head);
-        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
-        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), before_objects);
+        assert_eq!(
+            fs::read(root.join("journal.jsonl")).unwrap(),
+            before_journal
+        );
+        assert_eq!(
+            fs::read_dir(root.join("cas/objects")).unwrap().count(),
+            before_objects
+        );
         assert!(store.state().registrations.is_empty());
     }
-    assert!(store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+    assert!(
+        store
+            .register_witnessed_entry(&complete.entries[0], &trust, false)
+            .unwrap()
+            .1
+    );
 }
 
 /// The import and the later registration both recompute the upper time bound from the proof bytes,
@@ -445,8 +497,11 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
     let honest_bytes = honest.entries[0].time_evidence.clone().unwrap();
     let honest_evidence = TimeEvidence::decode(&honest_bytes).unwrap();
     let commitment = HexBytes::parse(commitment_digest.as_str()).unwrap();
-    let other_day =
-        mined_time_evidence(&sk, HexBytes(*blake3::hash(b"another day").as_bytes()), 100_000_000_000);
+    let other_day = mined_time_evidence(
+        &sk,
+        HexBytes(*blake3::hash(b"another day").as_bytes()),
+        100_000_000_000,
+    );
 
     // A witness that signs exactly the proof it is given, so that only the named fault remains.
     let entry_with = |evidence: &TimeEvidence, stated: PosixNanos| {
@@ -466,8 +521,11 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
     };
     let mut other_proof = honest_evidence.clone();
     other_proof.proof = other_day.proof.clone();
-    let stranger =
-        mined_time_evidence(&SigningKey::from_bytes(&[8u8; 32]), commitment, 100_000_000_000);
+    let stranger = mined_time_evidence(
+        &SigningKey::from_bytes(&[8u8; 32]),
+        commitment,
+        100_000_000_000,
+    );
     let unsigned_proof = RawTapeEntry {
         time_evidence: Some(
             mined_time_evidence(&sk, commitment, 99_000_000_000)
@@ -479,8 +537,16 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
 
     let refusals = [
         (without_evidence, &trust, "absent"),
-        (entry_with(&other_day, at(100)), &trust, "does not hold this commitment"),
-        (entry_with(&other_proof, at(100)), &trust, "the time proof is not for manifest 1"),
+        (
+            entry_with(&other_day, at(100)),
+            &trust,
+            "does not hold this commitment",
+        ),
+        (
+            entry_with(&other_proof, at(100)),
+            &trust,
+            "the time proof is not for manifest 1",
+        ),
         (
             entry_with(&honest_evidence, at(99)),
             &trust,
@@ -491,9 +557,17 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
             &trust,
             "the stated upper bound differs from the recomputed 100000000000",
         ),
-        (unsigned_proof, &trust, "another proof than the one the witness signed"),
+        (
+            unsigned_proof,
+            &trust,
+            "another proof than the one the witness signed",
+        ),
         (entry_with(&stranger, at(100)), &trust, "manifest signature"),
-        (honest.entries[0].clone(), &live_trust, "easier than the policy"),
+        (
+            honest.entries[0].clone(),
+            &live_trust,
+            "easier than the policy",
+        ),
     ];
 
     let dir = tempdir().unwrap();
@@ -512,18 +586,35 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
     for (entry, root_of_trust, reason) in refusals {
         let mut tape = honest.clone();
         tape.entries = vec![entry.clone()];
-        let imported = import_day1_tape_into_cas(&cas, &tape, root_of_trust, &cut, None, false, None)
-            .map(drop);
+        let imported =
+            import_day1_tape_into_cas(&cas, &tape, root_of_trust, &cut, None, false, None)
+                .map(drop);
         let registered = store
             .register_witnessed_entry(&entry, root_of_trust, false)
             .map(drop);
         for error in [imported.unwrap_err(), registered.unwrap_err()] {
-            assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8), "{reason}");
-            assert!(error.message().contains(reason), "{reason}: {}", error.message());
+            assert_eq!(
+                (error.code(), error.exit_code()),
+                ("FQUARRY-REF-308", 8),
+                "{reason}"
+            );
+            assert!(
+                error.message().contains(reason),
+                "{reason}: {}",
+                error.message()
+            );
         }
-        assert_eq!((count("cas/objects"), count("cas/exchanges")), (0, 0), "{reason}");
+        assert_eq!(
+            (count("cas/objects"), count("cas/exchanges")),
+            (0, 0),
+            "{reason}"
+        );
         assert_eq!(count("store/cas/objects"), stored, "{reason}");
-        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), journal, "{reason}");
+        assert_eq!(
+            fs::read(root.join("journal.jsonl")).unwrap(),
+            journal,
+            "{reason}"
+        );
     }
 
     // The unaltered entry passes both ways in, and its proof bytes are stored as they came.
@@ -534,9 +625,13 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
     assert!(appended);
     assert_eq!(registration.witness_upper_bound_ns, at(100));
     let body = digest_of(&honest_bytes);
-    let stored = |path: &str, digest: &WireDigest| fs::read(root.join(path).join(digest.as_str())).unwrap();
+    let stored =
+        |path: &str, digest: &WireDigest| fs::read(root.join(path).join(digest.as_str())).unwrap();
     assert_eq!(stored("cas/objects", &body), honest_bytes);
-    let exchange = stored("cas/exchanges", &registration.cas_time_evidence_ref.unwrap());
+    let exchange = stored(
+        "cas/exchanges",
+        &registration.cas_time_evidence_ref.unwrap(),
+    );
     assert!(String::from_utf8(exchange).unwrap().contains(body.as_str()));
 
     // Each later import proves the recorded bound again from the stored bytes.
@@ -544,7 +639,11 @@ fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
     let error = ForecastTapeStore::import_or_verify(&root, &day1, &live_trust, &cut, false, None)
         .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
-    assert!(error.message().contains("easier than the policy"), "{}", error.message());
+    assert!(
+        error.message().contains("easier than the policy"),
+        "{}",
+        error.message()
+    );
 }
 
 #[test]
@@ -556,22 +655,50 @@ fn witnessed_registration_cannot_rewrite_a_closed_disposition_or_committed_witne
     let mut closed = complete.clone();
     closed.entries.clear();
     let opportunity = "opp.bls.wpu1321.2026-12";
-    closed.explicit_dispositions.insert(opportunity.into(), RowDispositionRecord {
-        opportunity: opportunity.into(),
-        kind: OpportunityDisposition::Declined,
-        evidence_summary: "Synthetic test: author declined before capture".into(),
-        evidence_digest: Some(digest_of(b"synthetic-decline-evidence")),
-        refusal_code: None,
-    });
-    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("closed"), &closed, &trust, &cut, false, None).unwrap();
-    let error = store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap_err();
+    closed.explicit_dispositions.insert(
+        opportunity.into(),
+        RowDispositionRecord {
+            opportunity: opportunity.into(),
+            kind: OpportunityDisposition::Declined,
+            evidence_summary: "Synthetic test: author declined before capture".into(),
+            evidence_digest: Some(digest_of(b"synthetic-decline-evidence")),
+            refusal_code: None,
+        },
+    );
+    let mut store = ForecastTapeStore::import_or_verify(
+        dir.path().join("closed"),
+        &closed,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    let error = store
+        .register_witnessed_entry(&complete.entries[0], &trust, false)
+        .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
     assert_eq!(store.head().seq, 0);
 
-    let mut store = ForecastTapeStore::import_or_verify(dir.path().join("committed"), &complete, &trust, &cut, false, None).unwrap();
-    assert!(!store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+    let mut store = ForecastTapeStore::import_or_verify(
+        dir.path().join("committed"),
+        &complete,
+        &trust,
+        &cut,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(
+        !store
+            .register_witnessed_entry(&complete.entries[0], &trust, false)
+            .unwrap()
+            .1
+    );
     let (different_witness, _, _) = build_signed_tape(&sk, &trust, 101, 200, Some(300), Some(90));
-    let error = store.register_witnessed_entry(&different_witness.entries[0], &trust, false).unwrap_err();
+    let error = store
+        .register_witnessed_entry(&different_witness.entries[0], &trust, false)
+        .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
     assert_eq!(store.head().seq, 0);
 }
@@ -592,11 +719,15 @@ fn concurrent_witnessed_registrations_preserve_both_admissions() {
     std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             barrier.wait();
-            first.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap()
+            first
+                .register_witnessed_entry(&complete.entries[0], &trust, false)
+                .unwrap()
         });
         let b = scope.spawn(|| {
             barrier.wait();
-            second.register_witnessed_entry(&complete.entries[1], &trust, false).unwrap()
+            second
+                .register_witnessed_entry(&complete.entries[1], &trust, false)
+                .unwrap()
         });
         assert!(a.join().unwrap().1);
         assert!(b.join().unwrap().1);
@@ -604,9 +735,22 @@ fn concurrent_witnessed_registrations_preserve_both_admissions() {
     let store = ForecastTapeStore::open_existing(&root).unwrap();
     assert_eq!(store.head().seq, 2);
     assert_eq!(store.state().registrations.len(), 2);
-    assert_ne!(store.state().registrations.values().next().unwrap().inputs,
-        store.state().registrations.values().next_back().unwrap().inputs);
-    assert_eq!(ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap().head(), store.head());
+    assert_ne!(
+        store.state().registrations.values().next().unwrap().inputs,
+        store
+            .state()
+            .registrations
+            .values()
+            .next_back()
+            .unwrap()
+            .inputs
+    );
+    assert_eq!(
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None)
+            .unwrap()
+            .head(),
+        store.head()
+    );
 }
 
 #[test]
@@ -619,13 +763,20 @@ fn appended_registration_replay_refuses_rehashed_input_cut_and_metadata_changes(
     for field in ["author", "inputs", "witness", "unit"] {
         let dir = tempdir().unwrap();
         let root = dir.path().join("store");
-        let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
-        store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+        let mut store =
+            ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+        store
+            .register_witnessed_entry(&complete.entries[0], &trust, false)
+            .unwrap();
         rewrite_forecast_journal(&root, |frames| {
             frames[1]["event"]["registration"][field] = json!("forged-field");
         });
         let error = ForecastTapeStore::open_existing(&root).unwrap_err();
-        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}");
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
+        );
     }
 }
 
@@ -638,20 +789,25 @@ fn live_reimport_reverifies_witnesses_of_later_registrations() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("store");
     let cut = EvidenceCutId::new("cut.registration.trust").unwrap();
-    let mut store = ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
-    store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap();
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    store
+        .register_witnessed_entry(&complete.entries[0], &trust, false)
+        .unwrap();
     let mut wrong_trust = trust.clone();
-    wrong_trust.verification_endpoint_or_key = format!("{WITNESS_KEY_PREFIX_ED25519}{}",
-        hex_encode(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()));
-    let error = ForecastTapeStore::import_or_verify(&root, &day1, &wrong_trust, &cut, false, None).unwrap_err();
+    wrong_trust.verification_endpoint_or_key = format!(
+        "{WITNESS_KEY_PREFIX_ED25519}{}",
+        hex_encode(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes())
+    );
+    let error = ForecastTapeStore::import_or_verify(&root, &day1, &wrong_trust, &cut, false, None)
+        .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
 }
 
 /// Committed stream bytes as a submitter could send them. Our canonical encoder refuses floats,
 /// so malformed fixtures fall back to plain JSON: the reader must refuse them, not the fixture.
 fn submitted_bytes(value: &Value) -> Vec<u8> {
-    to_jcs_bytes(value, FORECAST_BUDGET)
-        .unwrap_or_else(|_| serde_json::to_vec(value).unwrap())
+    to_jcs_bytes(value, FORECAST_BUDGET).unwrap_or_else(|_| serde_json::to_vec(value).unwrap())
 }
 
 fn build_signed_brier_tape(
@@ -1451,11 +1607,17 @@ fn forecast_stale_and_concurrent_handles_preserve_both_resolutions() {
         let receipt_a = &reopened.state().receipts["opp.bls.wpu1321.2026-12"];
         let receipt_b = &reopened.state().receipts["opp.bls.wpu1321.2027-01"];
         assert_eq!(
-            (receipt_a.abs_error_forecast_scaled, receipt_a.abs_error_baseline_scaled),
+            (
+                receipt_a.abs_error_forecast_scaled,
+                receipt_a.abs_error_baseline_scaled
+            ),
             (Some(50), Some(200))
         );
         assert_eq!(
-            (receipt_b.abs_error_forecast_scaled, receipt_b.abs_error_baseline_scaled),
+            (
+                receipt_b.abs_error_forecast_scaled,
+                receipt_b.abs_error_baseline_scaled
+            ),
             (Some(0), Some(250))
         );
     }
@@ -1491,7 +1653,10 @@ fn forecast_concurrent_imports_commit_only_one_genesis() {
     let legacy = ForecastTapeStore::open_existing(&root).unwrap();
     assert_eq!(legacy.head(), reopened.head());
     assert_eq!(fs::read(root.join("head.json")).unwrap(), head_before);
-    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), journal_before);
+    assert_eq!(
+        fs::read(root.join("journal.jsonl")).unwrap(),
+        journal_before
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1527,7 +1692,11 @@ fn forecast_stale_duplicate_and_changed_committed_history_refuse_without_append(
         .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
         .unwrap_err();
     assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
-    assert_eq!(second.head(), first.head(), "refusal retains the refreshed snapshot");
+    assert_eq!(
+        second.head(),
+        first.head(),
+        "refusal retains the refreshed snapshot"
+    );
     assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), committed);
 
     // The stale handle must recheck disk integrity even for an unrelated mutation.
@@ -1544,7 +1713,10 @@ fn forecast_stale_duplicate_and_changed_committed_history_refuse_without_append(
     assert!(ForecastTapeStore::open_existing(&root).is_ok());
     let err = first.register_claim_family(family).unwrap_err();
     assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
-    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), genesis_journal);
+    assert_eq!(
+        fs::read(root.join("journal.jsonl")).unwrap(),
+        genesis_journal
+    );
     assert_eq!(fs::read(root.join("head.json")).unwrap(), genesis_head);
 }
 
@@ -1605,7 +1777,10 @@ fn forecast_stale_handles_preserve_claim_families_and_cumulative_spending() {
     assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
     assert!(second.record_spend(spend(2, "request-two")).unwrap().1);
     let before_retry = fs::read(root.join("journal.jsonl")).unwrap();
-    assert_eq!(first.record_spend(first_spend.clone()).unwrap(), (first_spend, false));
+    assert_eq!(
+        first.record_spend(first_spend.clone()).unwrap(),
+        (first_spend, false)
+    );
     let err = first.register_claim_family(family_a.clone()).unwrap_err();
     assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-221", 6));
     let mut conflicting = spend(1, "request-one");
@@ -1615,9 +1790,22 @@ fn forecast_stale_handles_preserve_claim_families_and_cumulative_spending() {
     assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_retry);
     let reopened = ForecastTapeStore::open_existing(&root).unwrap();
     assert_eq!((reopened.head().seq, reopened.head().frame_count), (4, 5));
-    assert_eq!(reopened.state().claim_families.family(&family_a.id), Some(&family_a));
-    assert_eq!(reopened.state().claim_families.family(&family_b.id), Some(&family_b));
-    assert_eq!(reopened.state().claim_families.spends_for(&family_a.id).len(), 2);
+    assert_eq!(
+        reopened.state().claim_families.family(&family_a.id),
+        Some(&family_a)
+    );
+    assert_eq!(
+        reopened.state().claim_families.family(&family_b.id),
+        Some(&family_b)
+    );
+    assert_eq!(
+        reopened
+            .state()
+            .claim_families
+            .spends_for(&family_a.id)
+            .len(),
+        2
+    );
     assert_eq!(first.head(), reopened.head());
     assert_eq!(second.head(), reopened.head());
 }
@@ -1634,9 +1822,18 @@ fn forecast_import_preserves_invalid_and_partial_initializations() {
     assert!(
         ForecastTapeStore::import_or_verify(&absent, &invalid, &trust, &cut, false, None).is_err()
     );
-    assert!(!absent.exists(), "invalid first import must not create even a lock file");
+    assert!(
+        !absent.exists(),
+        "invalid first import must not create even a lock file"
+    );
 
-    for artifact in ["cas", "journal.jsonl", "head.json", ".head.tmp.abandoned", "LOCK"] {
+    for artifact in [
+        "cas",
+        "journal.jsonl",
+        "head.json",
+        ".head.tmp.abandoned",
+        "LOCK",
+    ] {
         let root = dir.path().join(artifact);
         fs::create_dir(&root).unwrap();
         let retained = root.join(artifact);
@@ -1669,9 +1866,8 @@ fn forecast_import_preserves_invalid_and_partial_initializations() {
         let target = dir.path().join("retained-lock-target");
         fs::write(&target, b"retain target").unwrap();
         std::os::unix::fs::symlink(&target, root.join("LOCK")).unwrap();
-        let err =
-            ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
-                .unwrap_err();
+        let err = ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
+            .unwrap_err();
         assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-222", 8));
         assert_eq!(fs::read(target).unwrap(), b"retain target");
         assert!(!root.join("journal.jsonl").exists());
@@ -1716,7 +1912,10 @@ fn forecast_replay_rechecks_registration_metadata_after_rehash() {
         ("unit", json!("different-unit")),
         ("witness_upper_bound_ns", json!("99")),
         ("cas_time_evidence_ref", Value::Null),
-        ("commitment", json!(digest_of(b"different-commitment").as_str())),
+        (
+            "commitment",
+            json!(digest_of(b"different-commitment").as_str()),
+        ),
     ] {
         let dir = tempdir().unwrap();
         let root = dir.path().join("store");
@@ -1850,7 +2049,10 @@ fn forecast_resolution_withholds_unsupported_frozen_rule_without_append() {
         .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-223", 4));
     assert_eq!(store.head(), &before_head);
-    assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+    assert_eq!(
+        fs::read(root.join("journal.jsonl")).unwrap(),
+        before_journal
+    );
     let reopened = ForecastTapeStore::open_existing(&root).unwrap();
     assert!(reopened.state().receipts.is_empty());
     assert_eq!(
@@ -1876,7 +2078,15 @@ fn brier_exact_scores_registered_binary_events_and_preserves_vintages() {
             (1, 4),
             (-14, 25),
         ),
-        ((9, 10), (1, 2), 1, "revised_print", (1, 100), (1, 4), (6, 25)),
+        (
+            (9, 10),
+            (1, 2),
+            1,
+            "revised_print",
+            (1, 100),
+            (1, 4),
+            (6, 25),
+        ),
         (
             (3, 5),
             (4, 5),
@@ -1930,7 +2140,12 @@ fn brier_exact_scores_registered_binary_events_and_preserves_vintages() {
         assert!(receipt.abs_error_forecast_scaled.is_none());
         assert!(receipt.abs_error_baseline_scaled.is_none());
         assert!(receipt.crps_score.is_none());
-        assert!(serde_json::to_value(&receipt).unwrap().get("crps_score").is_none());
+        assert!(
+            serde_json::to_value(&receipt)
+                .unwrap()
+                .get("crps_score")
+                .is_none()
+        );
         let reopened = ForecastTapeStore::open_existing(&root).unwrap();
         assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
         let verified =
@@ -1960,19 +2175,17 @@ fn brier_probability_import_rejects_malformed_or_out_of_range_values_without_wri
             } else {
                 (invalid.clone(), valid)
             };
-            let tape = build_signed_brier_tape(
-                &sk,
-                &trust,
-                forecast,
-                baseline,
-                "preliminary_first_print",
-            );
+            let tape =
+                build_signed_brier_tape(&sk, &trust, forecast, baseline, "preliminary_first_print");
             let dir = tempdir().unwrap();
             let root = dir.path().join("store");
             let error =
                 ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
                     .unwrap_err();
-            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert!(matches!(
+                error.code(),
+                "FQUARRY-REF-222" | "FQUARRY-REF-491"
+            ));
             assert_eq!(error.exit_code(), 8);
             assert!(
                 !root.exists(),
@@ -2031,7 +2244,10 @@ fn brier_rejects_wrong_vintage_nonbinary_outcomes_and_overflow_before_append() {
             .unwrap_err();
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
         assert_eq!(store.head(), &before_head);
-        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
+        assert_eq!(
+            fs::read(root.join("journal.jsonl")).unwrap(),
+            before_journal
+        );
         assert_eq!(
             fs::read_dir(root.join("cas/objects")).unwrap().count(),
             object_count
@@ -2125,12 +2341,15 @@ fn brier_replay_recomputes_probabilities_outcome_and_losses_after_rehash() {
         ("improvement", json!({"num":"14","den":"25"})),
         ("missing_score", Value::Null),
         ("mixed_mae_score", json!("81")),
-        ("mixed_crps_score", json!({
-            "actual_value_scaled":"0",
-            "forecast_loss_scaled":{"num":"0","den":"1"},
-            "baseline_loss_scaled":{"num":"0","den":"1"},
-            "improvement_scaled":{"num":"0","den":"1"}
-        })),
+        (
+            "mixed_crps_score",
+            json!({
+                "actual_value_scaled":"0",
+                "forecast_loss_scaled":{"num":"0","den":"1"},
+                "baseline_loss_scaled":{"num":"0","den":"1"},
+                "improvement_scaled":{"num":"0","den":"1"}
+            }),
+        ),
     ] {
         let dir = tempdir().unwrap();
         let root = dir.path().join("store");
@@ -2203,24 +2422,33 @@ fn crps_import_refuses_invalid_weights_shapes_and_support_without_writes() {
             } else {
                 (invalid_distribution.clone(), valid.clone())
             };
-            let tape = build_signed_crps_tape(
-                &sk, &trust, forecast, baseline, "preliminary_first_print",
-            );
+            let tape =
+                build_signed_crps_tape(&sk, &trust, forecast, baseline, "preliminary_first_print");
             let dir = tempdir().unwrap();
             let root = dir.path().join("store");
             let error =
                 ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None)
                     .unwrap_err();
-            assert!(matches!(error.code(), "FQUARRY-REF-222" | "FQUARRY-REF-491"));
+            assert!(matches!(
+                error.code(),
+                "FQUARRY-REF-222" | "FQUARRY-REF-491"
+            ));
             assert_eq!(error.exit_code(), 8);
-            assert!(!root.exists(), "invalid distribution must fail before creating the store");
+            assert!(
+                !root.exists(),
+                "invalid distribution must fail before creating the store"
+            );
         }
     }
-    let duplicate_key = br#"{"atoms":[{"value_scaled":"0","value_scaled":"1","weight":{"num":"1","den":"1"}}]}"#;
+    let duplicate_key =
+        br#"{"atoms":[{"value_scaled":"0","value_scaled":"1","weight":{"num":"1","den":"1"}}]}"#;
     assert!(
         decode_committed_discrete_distribution(
-            duplicate_key, StreamRole::Distribution, "RL-AGG-03",
-        ).is_err()
+            duplicate_key,
+            StreamRole::Distribution,
+            "RL-AGG-03",
+        )
+        .is_err()
     );
     // Public typed construction cannot bypass the same weight/count checks.
     for forecast in [
@@ -2231,8 +2459,7 @@ fn crps_import_refuses_invalid_weights_shapes_and_support_without_writes() {
         discrete_forecast(&vec![(0, 1, over_limit as u128); over_limit]),
     ] {
         assert!(
-            score_crps_exact(&forecast, &discrete_forecast(&[(0, 1, 1)]), 0, "RL-AGG-03")
-                .is_err()
+            score_crps_exact(&forecast, &discrete_forecast(&[(0, 1, 1)]), 0, "RL-AGG-03").is_err()
         );
     }
 }
@@ -2262,49 +2489,85 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
                 ..SnapshotSpec::bls_first_print()
             },
         );
-        assert!(store.discrete_calibration(&snapshot.opportunity).unwrap().is_none());
+        assert!(
+            store
+                .discrete_calibration(&snapshot.opportunity)
+                .unwrap()
+                .is_none()
+        );
         let receipt = store
             .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
             .unwrap();
         assert!(receipt.scored);
         assert_eq!(receipt.closure, OpportunityDisposition::Resolved);
         assert_eq!(receipt.edition, edition);
-        assert_eq!(store.state().registrations[&snapshot.opportunity].unit, "index_points");
+        assert_eq!(
+            store.state().registrations[&snapshot.opportunity].unit,
+            "index_points"
+        );
         let score = receipt.crps_score.as_ref().unwrap();
         assert_eq!(score.actual_value_scaled, ExactI128(1));
-        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(1, 2).unwrap());
-        assert_eq!(score.baseline_loss_scaled, ExactRatio::new_canonical(1, 1).unwrap());
-        assert_eq!(score.improvement_scaled, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(
+            score.forecast_loss_scaled,
+            ExactRatio::new_canonical(1, 2).unwrap()
+        );
+        assert_eq!(
+            score.baseline_loss_scaled,
+            ExactRatio::new_canonical(1, 1).unwrap()
+        );
+        assert_eq!(
+            score.improvement_scaled,
+            ExactRatio::new_canonical(1, 2).unwrap()
+        );
         assert!(receipt.brier_score.is_none());
         let wire = serde_json::to_value(&receipt).unwrap();
         assert!(wire.get("brier_score").is_none());
         assert_eq!(wire["crps_score"]["actual_value_scaled"], json!("1"));
         for field in [
-            "forecast_value_scaled", "baseline_value_scaled", "actual_value_scaled",
-            "abs_error_forecast_scaled", "abs_error_baseline_scaled",
+            "forecast_value_scaled",
+            "baseline_value_scaled",
+            "actual_value_scaled",
+            "abs_error_forecast_scaled",
+            "abs_error_baseline_scaled",
         ] {
             assert_eq!(wire[field], Value::Null);
         }
         let reopened = ForecastTapeStore::open_existing(&root).unwrap();
         assert_eq!(reopened.state().receipts[&snapshot.opportunity], receipt);
         let head_before_read = reopened.head().clone();
-        let calibration = reopened.discrete_calibration(&snapshot.opportunity).unwrap().unwrap();
+        let calibration = reopened
+            .discrete_calibration(&snapshot.opportunity)
+            .unwrap()
+            .unwrap();
         assert_eq!(calibration.actual_value_scaled, ExactI128(1));
-        assert_eq!(calibration.forecast.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
-        assert_eq!(calibration.forecast.pit_upper, ExactRatio::new_canonical(1, 2).unwrap());
+        assert_eq!(
+            calibration.forecast.pit_lower,
+            ExactRatio::new_canonical(1, 2).unwrap()
+        );
+        assert_eq!(
+            calibration.forecast.pit_upper,
+            ExactRatio::new_canonical(1, 2).unwrap()
+        );
         for (interval, baseline_score) in calibration.forecast.intervals.iter().zip([4, 10, 40]) {
             assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 2));
             assert!(interval.covered);
             assert_eq!(interval.width_scaled.0, 2);
             assert_eq!(interval.interval_score_scaled.0, 2);
-            let baseline = calibration.baseline.intervals.iter()
-                .find(|other| other.nominal_coverage == interval.nominal_coverage).unwrap();
+            let baseline = calibration
+                .baseline
+                .intervals
+                .iter()
+                .find(|other| other.nominal_coverage == interval.nominal_coverage)
+                .unwrap();
             assert!(!baseline.covered);
             assert_eq!(baseline.width_scaled.0, 0);
             assert_eq!(baseline.interval_score_scaled.0, baseline_score);
         }
         assert_eq!(reopened.head(), &head_before_read);
-        assert_eq!(store.discrete_calibration(&snapshot.opportunity).unwrap(), Some(calibration));
+        assert_eq!(
+            store.discrete_calibration(&snapshot.opportunity).unwrap(),
+            Some(calibration)
+        );
         let verified =
             ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
         assert_eq!(verified.head(), store.head());
@@ -2315,28 +2578,53 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
 fn discrete_calibration_has_exact_quantile_ties_coverage_and_pit_bounds() {
     // Equal mass at 10, 20, 30 and 40, supplied out of order with split mass at 10.
     // Q(.25)=10 and Q(.75)=30 exactly. At y=35 the 50% interval score is 20+4*5=40.
-    let forecast = discrete_forecast(&[
-        (40, 1, 4), (10, 1, 8), (30, 1, 4), (20, 1, 4), (10, 1, 8),
-    ]);
+    let forecast = discrete_forecast(&[(40, 1, 4), (10, 1, 8), (30, 1, 4), (20, 1, 4), (10, 1, 8)]);
     let diagnostic = diagnose_discrete_forecast(&forecast, 35, "RL-AGG-03").unwrap();
-    let expected = [(1, 2, 10, 30, 20, 40, false), (4, 5, 10, 40, 30, 30, true), (19, 20, 10, 40, 30, 30, true)];
-    for (interval, (num, den, lower, upper, width, score, covered)) in diagnostic.intervals.iter().zip(expected) {
-        assert_eq!(interval.nominal_coverage, ExactRatio::new_canonical(num, den).unwrap());
-        assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (lower, upper));
+    let expected = [
+        (1, 2, 10, 30, 20, 40, false),
+        (4, 5, 10, 40, 30, 30, true),
+        (19, 20, 10, 40, 30, 30, true),
+    ];
+    for (interval, (num, den, lower, upper, width, score, covered)) in
+        diagnostic.intervals.iter().zip(expected)
+    {
+        assert_eq!(
+            interval.nominal_coverage,
+            ExactRatio::new_canonical(num, den).unwrap()
+        );
+        assert_eq!(
+            (interval.lower_scaled.0, interval.upper_scaled.0),
+            (lower, upper)
+        );
         assert_eq!(interval.width_scaled.0, width);
         assert_eq!(interval.interval_score_scaled.0, score);
         assert_eq!(interval.covered, covered);
     }
-    assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(3, 4).unwrap());
-    assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+    assert_eq!(
+        diagnostic.pit_lower,
+        ExactRatio::new_canonical(3, 4).unwrap()
+    );
+    assert_eq!(
+        diagnostic.pit_upper,
+        ExactRatio::new_canonical(3, 4).unwrap()
+    );
 
     let at_endpoint = diagnose_discrete_forecast(&forecast, 30, "RL-AGG-03").unwrap();
     assert!(at_endpoint.intervals[0].covered);
     assert_eq!(at_endpoint.intervals[0].interval_score_scaled.0, 20);
-    assert_eq!(at_endpoint.pit_lower, ExactRatio::new_canonical(1, 2).unwrap());
-    assert_eq!(at_endpoint.pit_upper, ExactRatio::new_canonical(3, 4).unwrap());
+    assert_eq!(
+        at_endpoint.pit_lower,
+        ExactRatio::new_canonical(1, 2).unwrap()
+    );
+    assert_eq!(
+        at_endpoint.pit_upper,
+        ExactRatio::new_canonical(3, 4).unwrap()
+    );
     let coalesced = discrete_forecast(&[(10, 1, 4), (20, 1, 4), (30, 1, 4), (40, 1, 4)]);
-    assert_eq!(diagnostic, diagnose_discrete_forecast(&coalesced, 35, "RL-AGG-03").unwrap());
+    assert_eq!(
+        diagnostic,
+        diagnose_discrete_forecast(&coalesced, 35, "RL-AGG-03").unwrap()
+    );
 }
 
 #[test]
@@ -2344,13 +2632,22 @@ fn discrete_calibration_keeps_atom_pit_intervals_and_two_sided_penalties() {
     let forecast = discrete_forecast(&[(0, 1, 1)]);
     for (actual, pit_lower, pit_upper) in [(-1, 0, 0), (0, 0, 1), (1, 1, 1)] {
         let diagnostic = diagnose_discrete_forecast(&forecast, actual, "RL-AGG-03").unwrap();
-        assert_eq!(diagnostic.pit_lower, ExactRatio::new_canonical(pit_lower, 1).unwrap());
-        assert_eq!(diagnostic.pit_upper, ExactRatio::new_canonical(pit_upper, 1).unwrap());
+        assert_eq!(
+            diagnostic.pit_lower,
+            ExactRatio::new_canonical(pit_lower, 1).unwrap()
+        );
+        assert_eq!(
+            diagnostic.pit_upper,
+            ExactRatio::new_canonical(pit_upper, 1).unwrap()
+        );
         for (interval, multiplier) in diagnostic.intervals.iter().zip([4, 10, 40]) {
             assert_eq!((interval.lower_scaled.0, interval.upper_scaled.0), (0, 0));
             assert_eq!(interval.width_scaled.0, 0);
             assert_eq!(interval.covered, actual == 0);
-            assert_eq!(interval.interval_score_scaled.0, if actual == 0 { 0 } else { multiplier });
+            assert_eq!(
+                interval.interval_score_scaled.0,
+                if actual == 0 { 0 } else { multiplier }
+            );
         }
     }
 }
@@ -2369,7 +2666,10 @@ fn discrete_calibration_quantiles_do_not_round_weights_to_floating_point() {
     assert!(!diagnostic.intervals[0].covered);
     assert_eq!(diagnostic.intervals[1].lower_scaled.0, 0);
     assert_eq!(diagnostic.intervals[1].upper_scaled.0, 10);
-    assert_eq!(diagnostic.pit_upper, ExactRatio::reduced(left, den).unwrap());
+    assert_eq!(
+        diagnostic.pit_upper,
+        ExactRatio::reduced(left, den).unwrap()
+    );
 }
 
 #[test]
@@ -2398,7 +2698,12 @@ fn crps_rejects_wrong_vintage_actual_mismatch_and_overflow_before_publication() 
     for (forecast, actual, edition, declared_actual) in [
         (half.clone(), 1, "revised_print", None),
         (half.clone(), 1, "preliminary_first_print", Some(2)),
-        (discrete_forecast(&[(i128::MIN, 1, 1)]), i128::MAX, "preliminary_first_print", None),
+        (
+            discrete_forecast(&[(i128::MIN, 1, 1)]),
+            i128::MAX,
+            "preliminary_first_print",
+            None,
+        ),
         (
             discrete_forecast(&[(0, 1, tiny_den), (1, (tiny_den - 1) as i128, tiny_den)]),
             1,
@@ -2438,9 +2743,18 @@ fn crps_rejects_wrong_vintage_actual_mismatch_and_overflow_before_publication() 
             .unwrap_err();
         assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
         assert_eq!(store.head(), &before_head);
-        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), before_journal);
-        assert_eq!(fs::read_dir(root.join("cas/objects")).unwrap().count(), object_count);
-        assert_eq!(fs::read_dir(root.join("cas/exchanges")).unwrap().count(), exchange_count);
+        assert_eq!(
+            fs::read(root.join("journal.jsonl")).unwrap(),
+            before_journal
+        );
+        assert_eq!(
+            fs::read_dir(root.join("cas/objects")).unwrap().count(),
+            object_count
+        );
+        assert_eq!(
+            fs::read_dir(root.join("cas/exchanges")).unwrap().count(),
+            exchange_count
+        );
         let reopened = ForecastTapeStore::open_existing(&root).unwrap();
         assert!(reopened.state().receipts.is_empty());
         assert_eq!(
@@ -2450,34 +2764,57 @@ fn crps_rejects_wrong_vintage_actual_mismatch_and_overflow_before_publication() 
     }
 
     let tape = build_signed_crps_tape(
-        &sk, &trust, json!(half), json!(discrete_forecast(&[(2, 1, 1)])),
+        &sk,
+        &trust,
+        json!(half),
+        json!(discrete_forecast(&[(2, 1, 1)])),
         "preliminary_first_print",
     );
     let dir = tempdir().unwrap();
     let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
     let error = import_day1_tape_into_cas(
-        &cas, &tape, &trust, &cut,
+        &cas,
+        &tape,
+        &trust,
+        &cut,
         Some(("opp.bls.wpu1321.2026-12", "different_discrete_baseline")),
-        false, None,
-    ).unwrap_err();
+        false,
+        None,
+    )
+    .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-221", 6));
-    assert_eq!(fs::read_dir(dir.path().join("cas/objects")).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(dir.path().join("cas/exchanges")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(dir.path().join("cas/objects"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(
+        fs::read_dir(dir.path().join("cas/exchanges"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]
 fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
     let (sk, trust) = fixture_keypair();
     let tape = build_signed_crps_tape(
-        &sk, &trust,
+        &sk,
+        &trust,
         json!(discrete_forecast(&[(0, 1, 2), (2, 1, 2)])),
         json!(discrete_forecast(&[(2, 1, 1)])),
         "preliminary_first_print",
     );
     let cut = EvidenceCutId::new("cut.crps.replay").unwrap();
     let (snapshot, artifact) = make_snapshot_and_artifact(
-        &sk, &trust,
-        SnapshotSpec { actual_scaled: 1, ..SnapshotSpec::bls_first_print() },
+        &sk,
+        &trust,
+        SnapshotSpec {
+            actual_scaled: 1,
+            ..SnapshotSpec::bls_first_print()
+        },
     );
     let half = ExactRatio::new_canonical(1, 2).unwrap();
     let brier = json!(score_brier_exact(half, half, 1, "RL-AGG-03").unwrap());
@@ -2487,10 +2824,13 @@ fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
         ("baseline_loss_scaled", json!({"num":"2","den":"1"})),
         ("improvement_scaled", json!({"num":"-1","den":"2"})),
         ("missing_score", Value::Null),
-        ("positional_score", json!([
-            "1", {"num":"1","den":"2"}, {"num":"1","den":"1"},
-            {"num":"1","den":"2"}
-        ])),
+        (
+            "positional_score",
+            json!([
+                "1", {"num":"1","den":"2"}, {"num":"1","den":"1"},
+                {"num":"1","den":"2"}
+            ]),
+        ),
         ("mixed_mae_score", json!("1")),
         ("mixed_brier_score", brier),
     ] {
@@ -2498,7 +2838,9 @@ fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
         let root = dir.path().join("store");
         let mut store =
             ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
-        store.resolve_against_snapshot(&snapshot, &artifact, &trust, false).unwrap();
+        store
+            .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
+            .unwrap();
         assert!(ForecastTapeStore::open_existing(&root).is_ok());
         rewrite_forecast_journal(&root, |frames| {
             let receipt = &mut frames[1]["event"]["receipt"];
@@ -2514,7 +2856,9 @@ fn crps_replay_recomputes_losses_and_rejects_mixed_score_fields_after_rehash() {
         });
         let error = ForecastTapeStore::open_existing(&root).unwrap_err();
         assert_eq!(
-            (error.code(), error.exit_code()), ("FQUARRY-REF-222", 8), "{field}"
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{field}"
         );
     }
 }
@@ -2538,7 +2882,10 @@ fn crps_known_answers_and_point_masses_keep_the_frozen_scaled_unit() {
         )
         .unwrap();
         assert_eq!(score.actual_value_scaled, ExactI128(actual));
-        assert_eq!(score.forecast_loss_scaled, ExactRatio::new_canonical(loss.0, loss.1).unwrap());
+        assert_eq!(
+            score.forecast_loss_scaled,
+            ExactRatio::new_canonical(loss.0, loss.1).unwrap()
+        );
         assert_eq!(
             score.baseline_loss_scaled,
             ExactRatio::new_canonical((baseline - actual).abs(), 1).unwrap()
@@ -2564,8 +2911,7 @@ fn crps_known_answers_and_point_masses_keep_the_frozen_scaled_unit() {
 
     let raw = br#"{"atoms":[{"value_scaled":"2","weight":{"num":"1","den":"4"}},{"value_scaled":"0","weight":{"num":"1","den":"2"}},{"value_scaled":"2","weight":{"num":"1","den":"4"}}]}"#;
     let decoded =
-        decode_committed_discrete_distribution(raw, StreamRole::Distribution, "RL-AGG-03")
-            .unwrap();
+        decode_committed_discrete_distribution(raw, StreamRole::Distribution, "RL-AGG-03").unwrap();
     assert_eq!(decoded, discrete_forecast(&[(0, 1, 2), (2, 1, 2)]));
 }
 
@@ -3554,7 +3900,11 @@ fn every_frozen_index_and_tons_row_takes_its_own_claim_and_no_other() {
         let row = rows.iter().find(|row| row.opportunity == *id).unwrap();
         let request = outcome_request(row).unwrap();
         assert_eq!(
-            (&*request.claim, &*request.support, request.period.as_deref()),
+            (
+                &*request.claim,
+                &*request.support,
+                request.period.as_deref()
+            ),
             (*measure, *place, Some(*period))
         );
         for (other, claim) in claims.iter().enumerate() {

@@ -334,7 +334,10 @@ impl Scenario {
                     ("headroom", "cubic-metre", "one-cubic-metre") => 8,
                     _ => 1,
                 };
-                let available = resource.opening.value().min(resource.authority_ceiling.value());
+                let available = resource
+                    .opening
+                    .value()
+                    .min(resource.authority_ceiling.value());
                 (resource.id.clone(), ExactU128(available.min(sample)))
             })
             .collect();

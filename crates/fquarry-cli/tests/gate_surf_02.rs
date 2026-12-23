@@ -75,8 +75,8 @@ fn repo_root() -> PathBuf {
 }
 
 fn load_frozen_roster() -> ExitClassRoster {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/gate_surf_02_roster.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gate_surf_02_roster.json");
     let raw = fs::read_to_string(&path).expect("read gate_surf_02_roster.json");
     let roster: ExitClassRoster =
         serde_json::from_str(&raw).expect("parse gate_surf_02_roster.json");
@@ -116,7 +116,8 @@ fn invoke_cli(args: &[&str]) -> (i32, Vec<u8>, Envelope<Value>) {
     );
     let status_code = output.status.code().expect("process exit code");
     assert_ne!(status_code, 1, "exit code 1 is forbidden (§12.4)");
-    let (envelope, canonical) = decode_rendered_line(&output.stdout).expect("strict FMT-ENV-1 decode");
+    let (envelope, canonical) =
+        decode_rendered_line(&output.stdout).expect("strict FMT-ENV-1 decode");
     assert_eq!(status_code, i32::from(envelope.exit.as_u8()));
     assert_eq!(envelope.flags, NoClaimFlags::FALSE);
     (status_code, canonical, envelope)
@@ -221,8 +222,13 @@ fn build_tampered_ledger_input(dir: &Path) -> Value {
             interval: HalfOpenInterval::new(PosixNanos(0), PosixNanos(1000)).unwrap(),
         },
         vec![
-            ResourceSpec::new("stock", UnitId::new("dry-short-ton").unwrap(), "one-dry-short-ton", 100)
-                .unwrap(),
+            ResourceSpec::new(
+                "stock",
+                UnitId::new("dry-short-ton").unwrap(),
+                "one-dry-short-ton",
+                100,
+            )
+            .unwrap(),
         ],
     )
     .unwrap();
@@ -336,8 +342,9 @@ fn gate_surf_02_nine_of_nine_exit_classes_against_frozen_roster() {
     let tamper_dir = tempdir().unwrap();
 
     for entry in &roster.classes {
-        let checked = verify_roster_membership(&roster, entry.exit, &entry.route, &entry.fixture_id)
-            .expect("frozen roster membership");
+        let checked =
+            verify_roster_membership(&roster, entry.exit, &entry.route, &entry.fixture_id)
+                .expect("frozen roster membership");
         assert_eq!(checked.description, entry.description);
 
         let (exit_code, _canonical, env) = match entry.fixture_id.as_str() {
@@ -370,7 +377,13 @@ fn gate_surf_02_nine_of_nine_exit_classes_against_frozen_roster() {
             }
             "local_input_missing_io" => {
                 let missing = tamper_dir.path().join("definitely-missing.json");
-                invoke_cli(&["unit", "explain", "--input", missing.to_str().unwrap(), "--json"])
+                invoke_cli(&[
+                    "unit",
+                    "explain",
+                    "--input",
+                    missing.to_str().unwrap(),
+                    "--json",
+                ])
             }
             "sim_intake_conflicting_payload" => {
                 let mut changed = sim.request.clone();
@@ -428,7 +441,12 @@ fn gate_surf_02_nine_of_nine_exit_classes_against_frozen_roster() {
             other => panic!("unexpected fixture_id `{other}` in roster"),
         };
 
-        assert_eq!(exit_code, i32::from(entry.exit), "fixture {}", entry.fixture_id);
+        assert_eq!(
+            exit_code,
+            i32::from(entry.exit),
+            "fixture {}",
+            entry.fixture_id
+        );
         assert_eq!(env.exit.as_u8(), entry.exit);
         observed_exits.insert(entry.exit);
 
@@ -543,7 +561,10 @@ fn gate_surf_02_exact_round_trips_14_decoder_negatives_and_strict_json_controls(
     let ratio_wire = br#"{"den":"340282366920938463463374607431768211455","num":"1"}"#;
     let (v3, _): (ExactRatio, _) = from_strict_json(ratio_wire, DecodeBudget::standard()).unwrap();
     assert_eq!(v3, ExactRatio::new_canonical(1, u128::MAX).unwrap());
-    assert_eq!(to_jcs_bytes(&v3, DecodeBudget::standard()).unwrap(), ratio_wire);
+    assert_eq!(
+        to_jcs_bytes(&v3, DecodeBudget::standard()).unwrap(),
+        ratio_wire
+    );
 
     // 14/14 FQUARRY-REF-491 (exit 8) negative decoder controls (§12.6)
     let bad_i128: [&[u8]; 9] = [
@@ -554,7 +575,7 @@ fn gate_surf_02_exact_round_trips_14_decoder_negatives_and_strict_json_controls(
         br#""1e3""#,
         br#"" 1""#,
         b"9007199254740993",
-        br#""170141183460469231731687303715884105728""#,  // i128::MAX + 1
+        br#""170141183460469231731687303715884105728""#, // i128::MAX + 1
         br#""-170141183460469231731687303715884105729""#, // i128::MIN - 1
     ];
     for raw in bad_i128 {
@@ -584,18 +605,19 @@ fn gate_surf_02_exact_round_trips_14_decoder_negatives_and_strict_json_controls(
 
     // Strict JSON negatives through BOTH the wire decoder AND the shipped CLI boundary:
     let strict_negatives: [&[u8]; 6] = [
-        br#"{"a":"1","\u0061":"2"}"#,                // escaped duplicate key
-        br#"{"outer":{"k":"1","k":"2"}}"#,           // nested duplicate key
-        br#"{"s":"\uD800"}"#,                        // unpaired surrogate
-        br#"{"z":-0}"#,                              // numeric negative zero
-        br#"{"schema":"fquarry.unit-query.v99"}"#,   // unknown schema version
-        br#"{"timestamp":9007199254740993}"#,        // numeric timestamp token
+        br#"{"a":"1","\u0061":"2"}"#,              // escaped duplicate key
+        br#"{"outer":{"k":"1","k":"2"}}"#,         // nested duplicate key
+        br#"{"s":"\uD800"}"#,                      // unpaired surrogate
+        br#"{"z":-0}"#,                            // numeric negative zero
+        br#"{"schema":"fquarry.unit-query.v99"}"#, // unknown schema version
+        br#"{"timestamp":9007199254740993}"#,      // numeric timestamp token
     ];
     for raw in strict_negatives {
         let dir = tempdir().unwrap();
         let p = dir.path().join("bad.json");
         fs::write(&p, raw).unwrap();
-        let (code, _, env) = invoke_cli(&["unit", "explain", "--input", p.to_str().unwrap(), "--json"]);
+        let (code, _, env) =
+            invoke_cli(&["unit", "explain", "--input", p.to_str().unwrap(), "--json"]);
         assert_eq!(code, 8, "CLI must reject strict JSON negative with exit 8");
         assert_eq!(env.refusal.as_ref().unwrap().code, FQUARRY_REF_491);
     }
@@ -648,7 +670,10 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     let (redecoded, re_jcs) =
         ParityValuesBody::decode_signed_strict(reordered_transport.as_bytes())
             .expect("reordered transport decodes");
-    assert_eq!(re_jcs, jcs, "permitted reordering & escaping must yield identical JCS");
+    assert_eq!(
+        re_jcs, jcs,
+        "permitted reordering & escaping must yield identical JCS"
+    );
     assert_ne!(
         redecoded.body.unicode_nfc, redecoded.body.unicode_nfd,
         "distinct Unicode scalar sequences must remain distinct"
@@ -673,11 +698,14 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     let (_, altered_preimage, _) = altered_body.canonical_preimage().unwrap();
     assert!(verifier_vk.verify_strict(&altered_preimage, &sig).is_err());
 
-    let altered_schema =
-        SignedJsonPayload::new("fquarry.surf02.altered.v1", PARITY_SIGN_PURPOSE, body.clone())
-            .unwrap()
-            .signing_preimage(DEFAULT_PROTOCOL_DOMAIN_TAG, ENVELOPE_OUTPUT_BUDGET)
-            .unwrap();
+    let altered_schema = SignedJsonPayload::new(
+        "fquarry.surf02.altered.v1",
+        PARITY_SIGN_PURPOSE,
+        body.clone(),
+    )
+    .unwrap()
+    .signing_preimage(DEFAULT_PROTOCOL_DOMAIN_TAG, ENVELOPE_OUTPUT_BUDGET)
+    .unwrap();
     assert!(verifier_vk.verify_strict(&altered_schema, &sig).is_err());
 
     let altered_purpose =
@@ -724,7 +752,11 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     assert_eq!(js_report["preimage_bytes_match"], true);
     assert_eq!(js_report["exact_values_match"], true);
     assert_eq!(js_report["unicode_distinct"], true);
-    assert!(js_report["node_version"].as_str().is_some_and(|v| !v.is_empty()));
+    assert!(
+        js_report["node_version"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+    );
     println!(
         "GATE_SURF_02_PARITY_JSON={}",
         json!({
@@ -752,7 +784,10 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
     );
     let neg_report: Value = serde_json::from_slice(&neg_out.stdout).expect("JS negative report");
     assert_eq!(neg_report["passed"], false);
-    assert_eq!(neg_report["decoded_values"]["unsafe_js_int"], "9007199254740992");
+    assert_eq!(
+        neg_report["decoded_values"]["unsafe_js_int"],
+        "9007199254740992"
+    );
     assert_eq!(neg_report["sig_valid"], false);
 
     // Regression: JS Ed25519 hex parser must reject trailing non-hex garbage with exit 8
@@ -787,10 +822,18 @@ fn gate_surf_02_signed_byte_parity_across_rust_js_and_verifier() {
         let p = dir.path().join(format!("js_strict_neg_{idx}.json"));
         fs::write(&p, bad_json).unwrap();
         let out = Command::new(&node)
-            .args([script.to_str().unwrap(), "--strict-parse", p.to_str().unwrap()])
+            .args([
+                script.to_str().unwrap(),
+                "--strict-parse",
+                p.to_str().unwrap(),
+            ])
             .output()
             .expect("run JS strict-parse negative");
-        assert_eq!(out.status.code(), Some(8), "JS strict-parse must reject {bad_json}");
+        assert_eq!(
+            out.status.code(),
+            Some(8),
+            "JS strict-parse must reject {bad_json}"
+        );
         let rep: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(rep["accepted"], false);
         assert_eq!(rep["code"], FQUARRY_REF_491);

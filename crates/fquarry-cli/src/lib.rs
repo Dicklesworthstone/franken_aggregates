@@ -9,8 +9,8 @@ mod decision_example;
 pub mod envelope;
 pub mod forecast_commands;
 pub mod parser;
-pub mod queries;
 mod quarantine_worker;
+pub mod queries;
 pub mod registry;
 pub mod remedy;
 pub mod rider_status;
@@ -373,35 +373,43 @@ fn execute(
         path if path.starts_with("ledger ") && command.options.contains_key("cell") => {
             use fquarry_runtime::intake::LedgerReadSelector;
             let invalid = |message: &str| QueryError {
-                code: "FQUARRY-REF-492", exit: 2, message: message.into(),
+                code: "FQUARRY-REF-492",
+                exit: 2,
+                message: message.into(),
             };
             if command.options.contains_key("input")
                 || (command.options.contains_key("head") && command.options.contains_key("receipt"))
             {
-                return Err(invalid("a stored ledger read requires one selector and no --input"));
+                return Err(invalid(
+                    "a stored ledger read requires one selector and no --input",
+                ));
             }
             let selector = if let Some(receipt) = command.options.get("receipt") {
-                LedgerReadSelector::Receipt(
-                    fquarry_core::ids::OccurrenceId::new(receipt)
-                        .map_err(|_| invalid("--receipt must be a valid original occurrence or retry alias"))?,
-                )
+                LedgerReadSelector::Receipt(fquarry_core::ids::OccurrenceId::new(receipt).map_err(
+                    |_| invalid("--receipt must be a valid original occurrence or retry alias"),
+                )?)
             } else {
                 match command.options.get("head").map(String::as_str) {
                     None | Some("active") => LedgerReadSelector::Active,
                     Some("genesis") => LedgerReadSelector::Genesis,
                     Some(digest) => LedgerReadSelector::Head(
-                        fquarry_wire::WireDigest::parse_hex(digest)
-                            .map_err(|_| invalid("--head must be active, genesis or a canonical digest"))?,
+                        fquarry_wire::WireDigest::parse_hex(digest).map_err(|_| {
+                            invalid("--head must be active, genesis or a canonical digest")
+                        })?,
                     ),
                 }
             };
             *provenance = Some((WorldRef::Sim, true));
-            let export = command.options.get("export-binding").map(|path| {
-                let bytes = read_local_bytes(path)?;
-                let (binding, _): (fquarry_ledger::witness::ReplayBinding, _) =
-                    fquarry_wire::canonical::from_strict_json(&bytes, queries::QUERY_BUDGET)?;
-                Ok::<_, QueryError>(binding)
-            }).transpose()?;
+            let export = command
+                .options
+                .get("export-binding")
+                .map(|path| {
+                    let bytes = read_local_bytes(path)?;
+                    let (binding, _): (fquarry_ledger::witness::ReplayBinding, _) =
+                        fquarry_wire::canonical::from_strict_json(&bytes, queries::QUERY_BUDGET)?;
+                    Ok::<_, QueryError>(binding)
+                })
+                .transpose()?;
             queries::query_stored_ledger(
                 path,
                 std::path::Path::new(command.options.get("cell").expect("cell option checked")),
@@ -460,8 +468,10 @@ pub fn run_with_anchor_policy(args: &[String], policy: &AnchorPolicy) -> Envelop
         }
     };
     let mut provenance = None;
-    let executed = if matches!(command.path.as_str(), "triage" | "doctor" | "capabilities" | "next")
-        && command.options.contains_key("cell")
+    let executed = if matches!(
+        command.path.as_str(),
+        "triage" | "doctor" | "capabilities" | "next"
+    ) && command.options.contains_key("cell")
         && !command.flags.contains("help")
     {
         match runtime_commands::orientation(&registry, &command, &mut provenance) {

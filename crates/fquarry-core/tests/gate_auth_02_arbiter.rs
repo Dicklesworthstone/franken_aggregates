@@ -128,23 +128,40 @@ fn both_frozen_100_opportunity_traces_pass_overall_and_every_critical_stratum() 
 
     // Trace 1: Pooled beats disjoint 50/50 substantially (2000 vs 1550 st) and passes all 4 strata.
     let e1 = &report.traces[0];
-    assert_eq!(e1.pooled_overall.disposition, StratumDisposition::PassSelfVerified);
-    assert!(e1.pooled_overall.fulfilled_dry_st.value() > e1.disjoint_overall.fulfilled_dry_st.value());
+    assert_eq!(
+        e1.pooled_overall.disposition,
+        StratumDisposition::PassSelfVerified
+    );
+    assert!(
+        e1.pooled_overall.fulfilled_dry_st.value() > e1.disjoint_overall.fulfilled_dry_st.value()
+    );
     assert_eq!(e1.pooled_overall.fulfilled_dry_st.value(), 2_000);
     assert_eq!(e1.pooled_overall.oracle_feasible_dry_st.value(), 2_000);
     assert_eq!(e1.pooled_overall.timely_count.value(), 99);
     assert_eq!(e1.pooled_overall.eligible_count.value(), 100);
     assert_eq!(e1.pooled_overall.late_count.value(), 1);
-    for s in ["firm-contract", "desk-a-routine", "desk-b-routine", "rare-specialty"] {
+    for s in [
+        "firm-contract",
+        "desk-a-routine",
+        "desk-b-routine",
+        "rare-specialty",
+    ] {
         let sm = &e1.pooled_strata[s];
-        assert_eq!(sm.disposition, StratumDisposition::PassSelfVerified, "T1 stratum {s}");
+        assert_eq!(
+            sm.disposition,
+            StratumDisposition::PassSelfVerified,
+            "T1 stratum {s}"
+        );
         assert_eq!(sm.comparison_status, ComparisonStatus::Available);
     }
 
     // Trace 2: Pooled beats BOTH disjoint AND parent-FIFO in contribution (FIFO admits early
     // low-margin crowding requests!), handles held obligations honestly, and passes all 4 strata.
     let e2 = &report.traces[1];
-    assert_eq!(e2.pooled_overall.disposition, StratumDisposition::PassSelfVerified);
+    assert_eq!(
+        e2.pooled_overall.disposition,
+        StratumDisposition::PassSelfVerified
+    );
     assert_eq!(e2.pooled_overall.held_count.value(), 2);
     assert!(
         e2.pooled_overall.contribution_cents.value()
@@ -152,13 +169,21 @@ fn both_frozen_100_opportunity_traces_pass_overall_and_every_critical_stratum() 
         "rank-aware pooled must beat parent FIFO on contribution"
     );
     assert!(
-        e2.pooled_overall.fulfilled_dry_st.value()
-            > e2.disjoint_overall.fulfilled_dry_st.value(),
+        e2.pooled_overall.fulfilled_dry_st.value() > e2.disjoint_overall.fulfilled_dry_st.value(),
         "pooled must beat disjoint 50/50 on asymmetric peak stress"
     );
-    for s in ["firm-contract", "desk-a-routine", "desk-b-routine", "rare-specialty"] {
+    for s in [
+        "firm-contract",
+        "desk-a-routine",
+        "desk-b-routine",
+        "rare-specialty",
+    ] {
         let sm = &e2.pooled_strata[s];
-        assert_eq!(sm.disposition, StratumDisposition::PassSelfVerified, "T2 stratum {s}");
+        assert_eq!(
+            sm.disposition,
+            StratumDisposition::PassSelfVerified,
+            "T2 stratum {s}"
+        );
         assert_eq!(sm.comparison_status, ComparisonStatus::Available);
         assert!(e2.disjoint_strata.contains_key(s));
         assert!(e2.parent_fifo_strata.contains_key(s));
@@ -187,9 +212,11 @@ fn fence_feasibility_with_peer_debits_oracle_tamper_and_trace_validation_control
         .filter(|d| d.batch_id == "s1" && d.disposition == ArbiterDispositionKind::RefusedCapacity)
         .collect();
     assert_eq!(s1_refused.len(), 7);
-    assert!(s1_refused
-        .iter()
-        .all(|d| d.refusal_code.as_deref() == Some("FQUARRY-REF-304")));
+    assert!(
+        s1_refused
+            .iter()
+            .all(|d| d.refusal_code.as_deref() == Some("FQUARRY-REF-304"))
+    );
 
     // Peer debits exceeding batch capacity or naming an unknown batch refuse cleanly.
     let mut over_debits = BTreeMap::new();
@@ -199,7 +226,10 @@ fn fence_feasibility_with_peer_debits_oracle_tamper_and_trace_validation_control
         Err(ArbiterError::InvalidTrace(_))
     ));
     let mut unknown_batch = BTreeMap::new();
-    unknown_batch.insert("no-such-batch".into(), vec![ResourceVector::new(10, 10, 10)]);
+    unknown_batch.insert(
+        "no-such-batch".into(),
+        vec![ResourceVector::new(10, 10, 10)],
+    );
     assert!(matches!(
         allocate_pooled_with_peer_debits(&base, &unknown_batch),
         Err(ArbiterError::InvalidTrace(_))
@@ -223,21 +253,33 @@ fn fence_feasibility_with_peer_debits_oracle_tamper_and_trace_validation_control
     // Trace validation negative controls.
     let mut empty_strata = base.clone();
     empty_strata.required_strata.clear();
-    assert!(matches!(empty_strata.validate(), Err(ArbiterError::InvalidTrace(_))));
+    assert!(matches!(
+        empty_strata.validate(),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
 
     let mut dup_strata = base.clone();
     dup_strata.required_strata.push("desk-a".into());
-    assert!(matches!(dup_strata.validate(), Err(ArbiterError::InvalidTrace(_))));
+    assert!(matches!(
+        dup_strata.validate(),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
 
     let mut blank_desk = base.clone();
     blank_desk.batches[0]
         .disjoint_quotas
         .insert("   ".into(), ResourceVector::ZERO);
-    assert!(matches!(blank_desk.validate(), Err(ArbiterError::InvalidTrace(_))));
+    assert!(matches!(
+        blank_desk.validate(),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
 
     let mut blank_inelig = base.clone();
     blank_inelig.opportunities[0].ineligible_reason = Some("  ".into());
-    assert!(matches!(blank_inelig.validate(), Err(ArbiterError::InvalidTrace(_))));
+    assert!(matches!(
+        blank_inelig.validate(),
+        Err(ArbiterError::InvalidTrace(_))
+    ));
 
     let mut dual_held_inelig = base.clone();
     dual_held_inelig.opportunities[0].held = true;
@@ -256,7 +298,10 @@ fn fence_feasibility_with_peer_debits_oracle_tamper_and_trace_validation_control
         .iter()
         .find(|d| d.id == zero_ton.opportunities[0].id)
         .unwrap();
-    assert_eq!(zt_dec.disposition, ArbiterDispositionKind::DroppedIneligible);
+    assert_eq!(
+        zt_dec.disposition,
+        ArbiterDispositionKind::DroppedIneligible
+    );
     assert_eq!(zt_dec.fulfilled_dry_st.value(), 0);
 }
 
@@ -287,23 +332,47 @@ fn stage_design_registry_matches_frozen_traces_oracles_and_denominators() {
     let e2 = evaluate_trace(&t2, &o2).unwrap();
 
     assert_eq!(row["trace_1_id"].as_str(), Some(t1.trace_id.as_str()));
-    assert_eq!(row["trace_1_digest"].as_str(), Some(t1.digest().unwrap().as_str()));
-    assert_eq!(row["trace_1_oracle_digest"].as_str(), Some(o1.digest().unwrap().as_str()));
+    assert_eq!(
+        row["trace_1_digest"].as_str(),
+        Some(t1.digest().unwrap().as_str())
+    );
+    assert_eq!(
+        row["trace_1_oracle_digest"].as_str(),
+        Some(o1.digest().unwrap().as_str())
+    );
     assert_eq!(row["trace_2_id"].as_str(), Some(t2.trace_id.as_str()));
-    assert_eq!(row["trace_2_digest"].as_str(), Some(t2.digest().unwrap().as_str()));
-    assert_eq!(row["trace_2_oracle_digest"].as_str(), Some(o2.digest().unwrap().as_str()));
-    assert_eq!(row["known_answer_trace_id"].as_str(), Some(ka.trace_id.as_str()));
-    assert_eq!(row["known_answer_digest"].as_str(), Some(ka.digest().unwrap().as_str()));
+    assert_eq!(
+        row["trace_2_digest"].as_str(),
+        Some(t2.digest().unwrap().as_str())
+    );
+    assert_eq!(
+        row["trace_2_oracle_digest"].as_str(),
+        Some(o2.digest().unwrap().as_str())
+    );
+    assert_eq!(
+        row["known_answer_trace_id"].as_str(),
+        Some(ka.trace_id.as_str())
+    );
+    assert_eq!(
+        row["known_answer_digest"].as_str(),
+        Some(ka.digest().unwrap().as_str())
+    );
 
     let fmt_denoms = |ev: &fquarry_core::authz::arbiter::TraceEvaluation| -> String {
-        let mut parts = vec![format!("overall={}", ev.pooled_overall.eligible_count.value())];
+        let mut parts = vec![format!(
+            "overall={}",
+            ev.pooled_overall.eligible_count.value()
+        )];
         for (k, v) in &ev.pooled_strata {
             parts.push(format!("{k}={}", v.eligible_count.value()));
         }
         format!("{}:{}", ev.trace_id, parts.join(","))
     };
     let expected_denoms = format!("{};{}", fmt_denoms(&e1), fmt_denoms(&e2));
-    assert_eq!(row["stratum_denominators"].as_str(), Some(expected_denoms.as_str()));
+    assert_eq!(
+        row["stratum_denominators"].as_str(),
+        Some(expected_denoms.as_str())
+    );
 }
 
 #[test]
@@ -461,7 +530,10 @@ fn adj_x8_2_rare_stratum_negative_control_fails_even_at_95_of_100_and_950_of_100
     assert_eq!(eval.pooled_overall.eligible_count.value(), 100);
     assert_eq!(eval.pooled_overall.fulfilled_dry_st.value(), 975);
     assert_eq!(eval.pooled_overall.oracle_feasible_dry_st.value(), 1_000);
-    assert_eq!(eval.pooled_overall.disposition, StratumDisposition::PassSelfVerified);
+    assert_eq!(
+        eval.pooled_overall.disposition,
+        StratumDisposition::PassSelfVerified
+    );
 
     let rare = &eval.pooled_strata["rare"];
     assert_eq!(rare.timely_count.value(), 0);
@@ -480,7 +552,10 @@ fn adj_x8_2_rare_stratum_negative_control_fails_even_at_95_of_100_and_950_of_100
     assert_eq!(rep_disjoint.missed_denominators.len(), 1);
     assert_eq!(rep_disjoint.missed_denominators[0].scope, "rare");
     assert_eq!(rep_disjoint.missed_denominators[0].timely_count.value(), 0);
-    assert_eq!(rep_disjoint.missed_denominators[0].eligible_count.value(), 5);
+    assert_eq!(
+        rep_disjoint.missed_denominators[0].eligible_count.value(),
+        5
+    );
 
     // Without disjoint fallback verified -> KILL-AUTH-2 reverts to ParentOperatedBaseline.
     let rep_parent = evaluate_gate_auth_02(std::slice::from_ref(&trap_trace), false, 1).unwrap();

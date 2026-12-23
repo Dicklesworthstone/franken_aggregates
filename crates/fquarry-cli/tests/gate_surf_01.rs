@@ -86,7 +86,13 @@ fn gate_surf_01_m0_entry_points_and_doctor_state_invariance() {
     // 3. `capabilities --json`
     let (c_cap, _, cap) = invoke(&["capabilities", "--json"]);
     assert_eq!(c_cap, 0);
-    assert!(cap.data.as_ref().unwrap()["verbs"].as_array().unwrap().len() >= 20);
+    assert!(
+        cap.data.as_ref().unwrap()["verbs"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 20
+    );
 
     // 4. `doctor --json`: reports typed unavailable entries and mutates zero state
     let (c_doc, _, doc) = invoke(&["doctor", "--json"]);
@@ -100,17 +106,29 @@ fn gate_surf_01_m0_entry_points_and_doctor_state_invariance() {
     // 5. `robot-docs` entry points
     let (c_tour, _, tour) = invoke(&["robot-docs", "tour", "--json"]);
     assert_eq!(c_tour, 0);
-    assert!(tour.data.as_ref().unwrap()["steps"].as_array().unwrap().len() >= 3);
+    assert!(
+        tour.data.as_ref().unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 3
+    );
 
     let (c_verb, _, verb_fl) = invoke(&["robot-docs", "verb", "forecast", "lanes", "--json"]);
     assert_eq!(c_verb, 0);
-    assert_eq!(verb_fl.data.as_ref().unwrap()["verb"]["command"], "forecast lanes");
+    assert_eq!(
+        verb_fl.data.as_ref().unwrap()["verb"]["command"],
+        "forecast lanes"
+    );
     assert!(verb_fl.data.as_ref().unwrap()["verb"]["flags"].is_array());
     assert!(verb_fl.data.as_ref().unwrap()["verb"]["effects"].is_array());
 
     let (c_schemas, _, schemas) = invoke(&["robot-docs", "schemas", "--json"]);
     assert_eq!(c_schemas, 0);
-    assert_eq!(schemas.data.as_ref().unwrap()["envelope"], "fquarry.envelope.v1");
+    assert_eq!(
+        schemas.data.as_ref().unwrap()["envelope"],
+        "fquarry.envelope.v1"
+    );
 }
 
 #[test]
@@ -318,12 +336,23 @@ fn gate_surf_01_completions_match_checked_in_artifacts_and_parser() {
 
     // Zero absent future verbs appear in completion output
     for forbidden in ["action simulate", "gym confirm status", "site cockpit"] {
-        assert!(!bash.contains(forbidden), "bash must not contain `{forbidden}`");
-        assert!(!zsh.contains(forbidden), "zsh must not contain `{forbidden}`");
+        assert!(
+            !bash.contains(forbidden),
+            "bash must not contain `{forbidden}`"
+        );
+        assert!(
+            !zsh.contains(forbidden),
+            "zsh must not contain `{forbidden}`"
+        );
     }
 
     // Both Bash and Zsh include intermediate multi-word subcommand prefixes, and Zsh has no dead array
-    for prefix in ["\"data dialect\"", "\"forecast\"", "\"robot-docs\"", "\"ledger\""] {
+    for prefix in [
+        "\"data dialect\"",
+        "\"forecast\"",
+        "\"robot-docs\"",
+        "\"ledger\"",
+    ] {
         assert!(bash.contains(prefix), "bash missing prefix {prefix}");
         assert!(zsh.contains(prefix), "zsh missing prefix {prefix}");
     }
@@ -379,7 +408,14 @@ fn instantiate(remedy: &str, reference: &str) -> Vec<String> {
         |word: &str| word.starts_with('<') || word.chars().all(|c| c.is_ascii_uppercase());
     remedy
         .split(' ')
-        .map(|word| if is_placeholder(word) { reference } else { word }.to_owned())
+        .map(|word| {
+            if is_placeholder(word) {
+                reference
+            } else {
+                word
+            }
+            .to_owned()
+        })
         .collect()
 }
 

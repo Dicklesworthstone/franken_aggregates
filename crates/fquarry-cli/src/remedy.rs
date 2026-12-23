@@ -138,7 +138,10 @@ impl fmt::Display for RemedyRejection {
                 write!(f, "remedy for `{route}` referenced an out-of-scope object")
             }
             Self::UntrustedTextInjection { token } => {
-                write!(f, "remedy token contains untrusted/control syntax: `{token}`")
+                write!(
+                    f,
+                    "remedy token contains untrusted/control syntax: `{token}`"
+                )
             }
             Self::Exit9WrongRoute { observed } => {
                 write!(f, "exit-9 recovery pointed at wrong route `{observed}`")
@@ -450,10 +453,7 @@ pub fn check_ref492_parity(refusals: &BTreeMap<String, RefusalDoc>) -> Result<()
         ));
     }
     if row.docs != "fquarry robot-docs refusal FQUARRY-REF-492" {
-        return Err(format!(
-            "FQUARRY-REF-492 docs mismatch: got `{}`",
-            row.docs
-        ));
+        return Err(format!("FQUARRY-REF-492 docs mismatch: got `{}`", row.docs));
     }
     Ok(())
 }

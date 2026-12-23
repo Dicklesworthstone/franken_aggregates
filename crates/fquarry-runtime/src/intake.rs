@@ -28,15 +28,16 @@ use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::{
     ObligationAuthoritySnapshot, authorized_reservation_status,
     commit_obligation_checked_reservation_with_economic_check,
-    prepare_authorized_reservation_with_economics,
-    replay_authorized_reservations,
+    prepare_authorized_reservation_with_economics, replay_authorized_reservations,
 };
 use fquarry_ledger::cell::{Cell, CellError, RecoverySelection};
 use fquarry_ledger::economic_outbox::EconomicDraft;
 use fquarry_ledger::effect::{
     EffectError, EffectIdentity, EffectRequest, FrameDisposition, StoredDisposition,
 };
-use fquarry_ledger::journal::{AppendKind, JournalError, JournalLimits, JournalTip, VerifiedJournal};
+use fquarry_ledger::journal::{
+    AppendKind, JournalError, JournalLimits, JournalTip, VerifiedJournal,
+};
 use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose, ReadSnapshot};
 use fquarry_ledger::reservation::{
     ReservationConfig, ReservationError, ReservationLimits, ReservationOperation,
@@ -281,7 +282,9 @@ fn bind_request(scenario: &Scenario, request: &IntakeRequest) -> Result<(), Runt
         .into());
     }
     crate::economics::validate_drafts(
-        scenario.economic_scope(), &request.operation, &request.economics,
+        scenario.economic_scope(),
+        &request.operation,
+        &request.economics,
     )?;
     Ok(())
 }
@@ -648,9 +651,15 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         at: scenario.evaluated_at(),
         interval: scenario.config.scope().interval,
     })?;
-    let issues: Vec<_> = obligations.issues().iter().map(|issue| json!({
-        "case":issue.case, "reason":format!("{:?}", issue.reason),
-    })).collect();
+    let issues: Vec<_> = obligations
+        .issues()
+        .iter()
+        .map(|issue| {
+            json!({
+                "case":issue.case, "reason":format!("{:?}", issue.reason),
+            })
+        })
+        .collect();
     let grant = scenario.authority.path[0].fields();
     let terms = grant.terms.fields();
     let mut data = json!({
@@ -678,31 +687,47 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         data["recovery_occurrence"] = json!(next_occurrence);
         data["recovery_identity_binding"] = json!("ControlMarkerRequiresRecoveryValidation");
     } else {
-        let (journal, state) = snapshot.into_inner()
+        let (journal, state) = snapshot
+            .into_inner()
             .ok_or_else(|| RuntimeError::integrity("cell overview snapshot is missing"))?;
-        let usage = state.exposure().get(&UsageAccount::Mandate(grant.id.clone()));
+        let usage = state
+            .exposure()
+            .get(&UsageAccount::Mandate(grant.id.clone()));
         let mut balances = BTreeMap::new();
         for (id, resource) in scenario.config.resources() {
-            let balance = state.resources().balance(id)
+            let balance = state
+                .resources()
+                .balance(id)
                 .ok_or_else(|| RuntimeError::integrity("resource projection is missing"))?;
             let axis = fquarry_core::contract::authority::LimitId::new(id)?;
-            let ceiling = terms.limits.get(&axis)
-                .ok_or_else(|| RuntimeError::integrity("authority ceiling is missing"))?.value();
-            let used = usage.and_then(|usage| usage.get(&axis)).map_or(0, |used| used.value());
-            let remaining = ceiling.checked_sub(used)
+            let ceiling = terms
+                .limits
+                .get(&axis)
+                .ok_or_else(|| RuntimeError::integrity("authority ceiling is missing"))?
+                .value();
+            let used = usage
+                .and_then(|usage| usage.get(&axis))
+                .map_or(0, |used| used.value());
+            let remaining = ceiling
+                .checked_sub(used)
                 .ok_or_else(|| RuntimeError::integrity("authority usage exceeds its ceiling"))?;
-            balances.insert(id, json!({
-                "unit":resource.unit(), "quantum":resource.quantum(),
-                "physical":ExactU128(balance.physical), "reserved":ExactU128(balance.reserved),
-                "free":ExactU128(balance.free), "authority_ceiling":ExactU128(ceiling),
-                "authority_used":ExactU128(used), "authority_remaining":ExactU128(remaining),
-            }));
+            balances.insert(
+                id,
+                json!({
+                    "unit":resource.unit(), "quantum":resource.quantum(),
+                    "physical":ExactU128(balance.physical), "reserved":ExactU128(balance.reserved),
+                    "free":ExactU128(balance.free), "authority_ceiling":ExactU128(ceiling),
+                    "authority_used":ExactU128(used), "authority_remaining":ExactU128(remaining),
+                }),
+            );
         }
         let mut effects = BTreeMap::new();
         for entry in journal.entries() {
             if entry.result().disposition.has_effect() {
                 let identity = entry.request().identity();
-                effects.entry(&identity.effect).or_insert(&identity.occurrence);
+                effects
+                    .entry(&identity.effect)
+                    .or_insert(&identity.occurrence);
             }
         }
         // Bound the orientation reply independently of journal size. All counts
@@ -711,9 +736,15 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         let mut pending = Vec::new();
         let mut pending_count = 0usize;
         for (effect, occurrence) in &effects {
-            let effect_state = state.resources().effect_state(effect)
+            let effect_state = state
+                .resources()
+                .effect_state(effect)
                 .ok_or_else(|| RuntimeError::integrity("effect projection is missing"))?;
-            if effect_state.remaining.values().all(|amount| amount.value() == 0) {
+            if effect_state
+                .remaining
+                .values()
+                .all(|amount| amount.value() == 0)
+            {
                 continue;
             }
             pending_count += 1;
@@ -727,7 +758,9 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
             }
         }
         if next_occurrence.is_none() {
-            next_occurrence = journal.entries().last()
+            next_occurrence = journal
+                .entries()
+                .last()
                 .map(|entry| entry.request().identity().occurrence.clone());
         }
         data["committed_head"] = json!(journal.tip().map(|tip| json!({
@@ -735,7 +768,9 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         })));
         data["balances"] = json!(balances);
         data["economic_projection"] = json!(crate::economics::project(
-            scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
+            scenario.economic_scope(),
+            scenario.config.context().cut(),
+            state.economic_events(),
         )?);
         data["recorded_occurrences"] = json!(ExactU128(journal.entries().len() as u128));
         data["recorded_effects"] = json!(ExactU128(effects.len() as u128));
@@ -744,8 +779,13 @@ pub fn overview(root: &Path) -> Result<CellOverview, RuntimeError> {
         data["pending_effects"] = json!(pending);
     }
     Ok(CellOverview {
-        data, world: scenario.world().clone(), mandate: MANDATE.into(), principal: PRINCIPAL.into(),
-        next_occurrence, recovery_required, obligation_hold: obligations.hold(),
+        data,
+        world: scenario.world().clone(),
+        mandate: MANDATE.into(),
+        principal: PRINCIPAL.into(),
+        next_occurrence,
+        recovery_required,
+        obligation_hold: obligations.hold(),
     })
 }
 
@@ -798,18 +838,14 @@ pub fn read_ledger(
                         .ok_or(CasError::ContextMismatch(
                             "requested head is outside the committed prefix",
                         ))?;
-                    CutSelector::At(Some(JournalTip::new(
-                        record.frame.clone(),
-                        record.sequence,
-                    )))
+                    CutSelector::At(Some(JournalTip::new(record.frame.clone(), record.sequence)))
                 }
                 LedgerReadSelector::Receipt(occurrence) => {
-                    let original = journal
-                        .effect_index()
-                        .lookup(occurrence)
-                        .ok_or(CasError::ContextMismatch(
+                    let original = journal.effect_index().lookup(occurrence).ok_or(
+                        CasError::ContextMismatch(
                             "requested receipt is absent from the committed prefix",
-                        ))?;
+                        ),
+                    )?;
                     receipt = Some(original.clone());
                     CutSelector::At(Some(JournalTip::new(
                         original.frame.clone(),
@@ -835,7 +871,9 @@ pub fn read_ledger(
         INPUT_BUDGET,
     )?;
     let economic_projection = crate::economics::project(
-        scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
+        scenario.economic_scope(),
+        scenario.config.context().cut(),
+        state.economic_events(),
     )?;
     authorize()?;
     Ok(StoredLedgerRead {
@@ -917,7 +955,9 @@ fn output(
         .filter(|_| receipt.is_some())
         .and_then(|identity| state.resources().effect_state(&identity.effect));
     let economic_projection = crate::economics::project(
-        scenario.economic_scope(), scenario.config.context().cut(), state.economic_events(),
+        scenario.economic_scope(),
+        scenario.config.context().cut(),
+        state.economic_events(),
     )?;
     Ok(RuntimeOutput {
         world: scenario.world().clone(),
@@ -973,9 +1013,11 @@ pub fn pending_recovery_occurrence(root: &Path) -> Option<OccurrenceId> {
         return None;
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?
+    std::fs::File::open(path)
+        .ok()?
         .take(INPUT_BUDGET.max_encoded_bytes as u64 + 1)
-        .read_to_end(&mut bytes).ok()?;
+        .read_to_end(&mut bytes)
+        .ok()?;
     let (marker, _): (PendingRecoveryMarker, _) = from_strict_json(&bytes, INPUT_BUDGET).ok()?;
     if marker.schema != "fquarry.cell-recovery.v1" {
         return None;

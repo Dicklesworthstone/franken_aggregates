@@ -16,8 +16,8 @@ use fquarry_core::contract::authority::{
     PrincipalId, PurposeId, ReadSetKey, ReceiptQuery, UsageAccount, WorkloadId, authorize,
     authorize_receipt, validate_recorded,
 };
-use fquarry_core::contract::obligation::{ObligationContext, ResolvedObligations};
 use fquarry_core::contract::economic::EconomicEvent;
+use fquarry_core::contract::obligation::{ObligationContext, ResolvedObligations};
 use fquarry_core::ids::{DomainEffectKey, EntityId};
 use fquarry_core::time::AggClock;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -26,8 +26,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::CasError;
 use crate::cell::{Cell, CellError, CellWriter, CommittedAppend};
+use crate::economic_outbox::{
+    EconomicDraft, EconomicOutbox, authority_payload, normalize_drafts, validate_drafts,
+};
 use crate::effect::{EffectRequest, FrameDisposition, StoredDisposition};
-use crate::economic_outbox::{EconomicDraft, EconomicOutbox, authority_payload, normalize_drafts, validate_drafts};
 use crate::fault::BoundaryFaultHook;
 use crate::journal::VerifiedJournal;
 use crate::reservation::{
@@ -99,7 +101,13 @@ pub fn prepare_authorized_reservation(
     budget: DecodeBudget,
 ) -> Result<EffectRequest, CellError> {
     prepare_authorized_reservation_with_economics(
-        config, resource, charter, path, actor, budget, &[],
+        config,
+        resource,
+        charter,
+        path,
+        actor,
+        budget,
+        &[],
     )
 }
 
@@ -127,7 +135,13 @@ pub fn prepare_authorized_reservation_with_economics(
         actor,
         economics: normalize_drafts(drafts, budget)?,
     };
-    validate_drafts(config, resource, &command.resource, &command.economics, budget)?;
+    validate_drafts(
+        config,
+        resource,
+        &command.resource,
+        &command.economics,
+        budget,
+    )?;
     derive_intent(config, resource, &command, budget)?;
     let bytes = to_jcs_bytes(&command, budget)?;
     Ok(EffectRequest::new(
@@ -159,7 +173,13 @@ fn decode_request(
     config
         .validate_request(&resource, budget)
         .map_err(resource_error)?;
-    validate_drafts(config, &resource, &command.resource, &command.economics, budget)?;
+    validate_drafts(
+        config,
+        &resource,
+        &command.resource,
+        &command.economics,
+        budget,
+    )?;
     let intent = derive_intent(config, &resource, &command, budget)?;
     Ok(DecodedRequest {
         command,
@@ -411,8 +431,11 @@ pub fn replay_authorized_reservations(
         })?;
         state.exposure.extend(projected);
         state.economics.apply_new(
-            config, &decoded.resource, &decoded.command.resource,
-            &decoded.command.economics, budget,
+            config,
+            &decoded.resource,
+            &decoded.command.resource,
+            &decoded.command.economics,
+            budget,
         )?;
         if matches!(
             decoded.command.resource.operation(),
@@ -582,7 +605,12 @@ where
     P: FnOnce() -> Result<(), CellError>,
 {
     commit_obligation_checked_reservation_with_economic_check(
-        writer, config, request, limits, budget, resolve,
+        writer,
+        config,
+        request,
+        limits,
+        budget,
+        resolve,
         (before_publish, |_: &[EconomicEvent]| Ok(())),
     )
 }
@@ -709,15 +737,18 @@ where
             Ok(_) => {
                 if let Some(disposition) = resource_disposition {
                     state.economics.apply_new(
-                        config, &decoded.resource, &decoded.command.resource,
-                        &decoded.command.economics, budget,
+                        config,
+                        &decoded.resource,
+                        &decoded.command.resource,
+                        &decoded.command.economics,
+                        budget,
                     )?;
                     check_economics(state.economic_events())?;
                     Ok(disposition)
                 } else {
                     Ok(FrameDisposition::Refused)
                 }
-            },
+            }
             Err(AuthorityError::SharedResourceUnavailable) => Ok(FrameDisposition::Refused),
             Err(error) => Err(error.into()),
         }

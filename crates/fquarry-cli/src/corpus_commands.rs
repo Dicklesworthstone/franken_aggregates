@@ -357,7 +357,10 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             }
             QuarantineWorkerResult::Refused { refusal } => {
                 let mut remedy = quarantine_remedy(file_path, dialect_id, source_id);
-                for option in ["worker-bin", "timeout-ms"].into_iter().chain(TABLE_OPTIONS) {
+                for option in ["worker-bin", "timeout-ms"]
+                    .into_iter()
+                    .chain(TABLE_OPTIONS)
+                {
                     if let Some(value) = command.options.get(option) {
                         remedy.argv.extend([format!("--{option}"), value.clone()]);
                     }
@@ -379,12 +382,18 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                     remedy,
                 );
                 // Which printed totals a refused PDF table contradicts, and by how much.
-                env.data = refusal.margins.map(|margins| json!({ "pdf_table_margins": margins }));
+                env.data = refusal
+                    .margins
+                    .map(|margins| json!({ "pdf_table_margins": margins }));
                 Ok(env)
             }
         };
     }
-    if ["timeout-ms"].into_iter().chain(TABLE_OPTIONS).any(|name| command.options.contains_key(name)) {
+    if ["timeout-ms"]
+        .into_iter()
+        .chain(TABLE_OPTIONS)
+        .any(|name| command.options.contains_key(name))
+    {
         return Err(QueryError {
             code: "FQUARRY-REF-492", exit: 2,
             message: "--timeout-ms, --workbook-table, --json-table and --pdf-table require --worker-bin FILE for data quarantine".into(),

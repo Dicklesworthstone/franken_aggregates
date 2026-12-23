@@ -1916,10 +1916,7 @@ fn read_time_evidence(witness_path: &Path) -> Result<Option<Vec<u8>>, ForecastEr
     match fs::read(&path) {
         Ok(raw) => Ok(Some(raw)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(ForecastError::io(format!(
-            "read `{}`: {e}",
-            path.display()
-        ))),
+        Err(e) => Err(ForecastError::io(format!("read `{}`: {e}", path.display()))),
     }
 }
 

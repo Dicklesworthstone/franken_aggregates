@@ -267,16 +267,21 @@ fn unphysical_moisture_and_ssd_are_refused_not_clamped() {
             PosixNanos(10),
         )
         .unwrap_err();
-    assert_eq!((neg_err.code(), neg_err.exit_code()), ("FQUARRY-REF-102", 3));
+    assert_eq!(
+        (neg_err.code(), neg_err.exit_code()),
+        ("FQUARRY-REF-102", 3)
+    );
 }
 
 #[test]
 fn moisture_full_denominator_range_and_zero_load_never_spuriously_overflow() {
     // Regression (BD-004 review #6): p = i128::MAX, q = u128::MAX -> q - p = 2^127.
     // Dry-basis fraction p/(q-p) is representable without forming 1 - w in i128!
-    let huge_wet =
-        MoistureFraction::new(ratio(i128::MAX, u128::MAX), Some(MoistureFractionBasis::WetBasis))
-            .unwrap();
+    let huge_wet = MoistureFraction::new(
+        ratio(i128::MAX, u128::MAX),
+        Some(MoistureFractionBasis::WetBasis),
+    )
+    .unwrap();
     let huge_dry = huge_wet.to_basis(MoistureFractionBasis::DryBasis).unwrap();
     assert_eq!(huge_dry.amount(), ratio(i128::MAX, (i128::MAX as u128) + 1));
     assert_eq!(
@@ -293,8 +298,7 @@ fn moisture_full_denominator_range_and_zero_load_never_spuriously_overflow() {
         let method = c.method.clone();
         let w2d = MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, c.clone())
             .unwrap();
-        let d2w =
-            MoistureBasisBridge::new(MassState::OvenDry, MassState::AsWeighedWet, c).unwrap();
+        let d2w = MoistureBasisBridge::new(MassState::OvenDry, MassState::AsWeighedWet, c).unwrap();
         let zero_wet = record(ratio(0, 1), MassState::AsWeighedWet);
         let zero_dry = w2d.convert(&zero_wet, &method, PosixNanos(10)).unwrap();
         assert_eq!(zero_dry.quantity.amount(), ratio(0, 1));
@@ -398,7 +402,10 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
     let s_4mm = SieveSpec::new(iso, 4_000, "4.0 mm").unwrap();
     let s_no8 = SieveSpec::new(astm.clone(), 2_360, "No. 8").unwrap();
     let bad_sieve = SieveSpec::new(astm.clone(), 0, "Zero").unwrap_err();
-    assert_eq!((bad_sieve.code(), bad_sieve.exit_code()), ("FQUARRY-REF-102", 3));
+    assert_eq!(
+        (bad_sieve.code(), bad_sieve.exit_code()),
+        ("FQUARRY-REF-102", 3)
+    );
     for bad_label in ["", " No. 4", "No. 4 ", "No.\n4"] {
         let err = SieveSpec::new(astm.clone(), 4_750, bad_label).unwrap_err();
         assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
@@ -413,8 +420,15 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
     }]);
 
     // Identity needs no crosswalk; registered crosswalk resolves within [100, 200).
-    assert!(reg.lookup(&s_no4, &s_no4, &method, PosixNanos(150)).unwrap().is_none());
-    let found = reg.lookup(&s_no4, &s_4mm, &method, PosixNanos(150)).unwrap().unwrap();
+    assert!(
+        reg.lookup(&s_no4, &s_no4, &method, PosixNanos(150))
+            .unwrap()
+            .is_none()
+    );
+    let found = reg
+        .lookup(&s_no4, &s_4mm, &method, PosixNanos(150))
+        .unwrap()
+        .unwrap();
     assert_eq!(found.card.as_str(), "sieve-cw-1");
 
     // Overlapping/ambiguous crosswalks active at the same instant refuse FQUARRY-REF-103.
@@ -437,14 +451,18 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
     let ambig_err = ambig_reg
         .lookup(&s_no4, &s_4mm, &method, PosixNanos(150))
         .unwrap_err();
-    assert_eq!((ambig_err.code(), ambig_err.exit_code()), ("FQUARRY-REF-103", 3));
+    assert_eq!(
+        (ambig_err.code(), ambig_err.exit_code()),
+        ("FQUARRY-REF-103", 3)
+    );
 
     // Fresh-eyes cross-cancellation regression:
     // 1) dry = 1/2, w = 1 / (2^127 + 2) => wet = (2^126 + 1) / (2^127 + 1) (fits cleanly!)
     let q_even = (1_u128 << 127) + 2;
     let w_even = card(ratio(1, q_even), MoistureFractionBasis::WetBasis);
     let w_even_method = w_even.method.clone();
-    let b_d2w = MoistureBasisBridge::new(MassState::OvenDry, MassState::AsWeighedWet, w_even).unwrap();
+    let b_d2w =
+        MoistureBasisBridge::new(MassState::OvenDry, MassState::AsWeighedWet, w_even).unwrap();
     let half_dry = record(ratio(1, 2), MassState::OvenDry);
     let converted_wet = b_d2w
         .convert(&half_dry, &w_even_method, PosixNanos(15))
@@ -457,7 +475,8 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
     //    dry = (2/3) * (2^128 - 1) / 2^128 = ((2^128 - 1) / 3) / 2^127 (fits cleanly!)
     let d_umax = card(ratio(1, u128::MAX), MoistureFractionBasis::DryBasis);
     let d_umax_method = d_umax.method.clone();
-    let b_w2d = MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, d_umax).unwrap();
+    let b_w2d =
+        MoistureBasisBridge::new(MassState::AsWeighedWet, MassState::OvenDry, d_umax).unwrap();
     let two_thirds_wet = record(ratio(2, 3), MassState::AsWeighedWet);
     let converted_dry = b_w2d
         .convert(&two_thirds_wet, &d_umax_method, PosixNanos(15))
@@ -469,9 +488,12 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
 
     // Unregistered pair, wrong method, and expired instant all refuse FQUARRY-REF-103 (exit 3).
     for err in [
-        reg.lookup(&s_no4, &s_no8, &method, PosixNanos(150)).unwrap_err(),
-        reg.lookup(&s_no4, &s_4mm, &wrong_method, PosixNanos(150)).unwrap_err(),
-        reg.lookup(&s_no4, &s_4mm, &method, PosixNanos(200)).unwrap_err(),
+        reg.lookup(&s_no4, &s_no8, &method, PosixNanos(150))
+            .unwrap_err(),
+        reg.lookup(&s_no4, &s_4mm, &wrong_method, PosixNanos(150))
+            .unwrap_err(),
+        reg.lookup(&s_no4, &s_4mm, &method, PosixNanos(200))
+            .unwrap_err(),
     ] {
         assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-103", 3));
     }
@@ -479,7 +501,10 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
     // ThroughputRate enforces BOTH QtyBasis and RateBasis (Elapsed vs Staffed vs Running).
     let b = basis(MassState::OvenDry);
     let miss_rb = ThroughputRate::new(ratio(500, 1), Some(b), None).unwrap_err();
-    assert_eq!((miss_rb.code(), miss_rb.exit_code()), ("FQUARRY-REF-102", 3));
+    assert_eq!(
+        (miss_rb.code(), miss_rb.exit_code()),
+        ("FQUARRY-REF-102", 3)
+    );
 
     let run_rate = ThroughputRate::with_bases(ratio(500, 1), b, RateBasis::Running);
     let staff_rate = ThroughputRate::with_bases(ratio(400, 1), b, RateBasis::Staffed);
@@ -504,7 +529,10 @@ fn sieve_spec_crosswalk_and_throughput_rate_basis_enforce_g_basis_1() {
         .unwrap();
     assert_eq!(produced.amount(), ratio(4_000, 1));
     assert_eq!(
-        run_rate.convert_unit(TonUnit::Metric).unwrap().tons_per_hour(),
+        run_rate
+            .convert_unit(TonUnit::Metric)
+            .unwrap()
+            .tons_per_hour(),
         ratio(45_359_237, 100_000)
     );
 }
@@ -520,16 +548,16 @@ fn serde_preserves_exact_values_and_rechecks_physical_constraints() {
     let mut corrupted = serde_json::to_value(&pair).unwrap();
     corrupted["water"] = serde_json::json!({"num":"2", "den":"1"});
     let corrupted_bytes = serde_json::to_vec(&corrupted).unwrap();
-    let err = from_strict_json::<MassBasisPair>(&corrupted_bytes, DecodeBudget::standard())
-        .unwrap_err();
+    let err =
+        from_strict_json::<MassBasisPair>(&corrupted_bytes, DecodeBudget::standard()).unwrap_err();
     assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-491", 8));
 
     for bad_frac in [
         br#"{"amount":{"num":"2","den":"1"},"basis":"WetBasis"}"#.as_slice(),
         br#"{"amount":{"num":"1","den":"25"}}"#.as_slice(),
     ] {
-        let err = from_strict_json::<MoistureFraction>(bad_frac, DecodeBudget::standard())
-            .unwrap_err();
+        let err =
+            from_strict_json::<MoistureFraction>(bad_frac, DecodeBudget::standard()).unwrap_err();
         assert_eq!((err.code.as_str(), err.exit_code), ("FQUARRY-REF-491", 8));
     }
 

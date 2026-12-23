@@ -10,24 +10,24 @@ use fquarry_core::contract::authority::{
     MandateFields, MandateId, MandateStatus, Permission, PrincipalId, PurposeId, ReadSetKey,
     UsageAccount, WorkloadId,
 };
+use fquarry_core::contract::economic::{
+    AccountCode, EconomicEvent, EconomicEventLeg, EconomicLegAmount, EconomicLegKind, PolicyRef,
+    PostingMode, PostingSide,
+};
 use fquarry_core::contract::obligation::{
     ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
     ObligationAssessment, ObligationCaseId, ObligationEvidence, ObligationEvidenceFields,
     ObligationKind, ObligationRequirement, ObligationScopeBinding, ResolvedObligations,
 };
-use fquarry_core::contract::economic::{
-    AccountCode, EconomicEvent, EconomicEventLeg, EconomicLegAmount, EconomicLegKind,
-    PolicyRef, PostingMode, PostingSide,
-};
 use fquarry_core::ids::{
     ClaimId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId, OccurrenceId, SimRunId,
     SimWorldId, SupportId, UnitId, WitnessRef,
 };
-use fquarry_core::time::{AggClock, AvailabilityBound, HalfOpenInterval};
 use fquarry_core::money::{
     Currency, ExactMoney, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility,
     MixConvention, MoneyBasis, PriceBasis, PricePerimeter, RebateBasis, TaxBasis,
 };
+use fquarry_core::time::{AggClock, AvailabilityBound, HalfOpenInterval};
 use fquarry_ledger::authorized_reservation::{
     AuthoritySnapshot, AuthorizedReservationState, CONFIGURATION_READ, OBLIGATIONS_READ,
     ObligationAuthoritySnapshot, ReservationActor, authorized_reservation_status,
@@ -36,8 +36,8 @@ use fquarry_ledger::authorized_reservation::{
     commit_obligation_checked_reservation_with_economic_check,
     prepare_authorized_reservation_with_economics, replay_authorized_reservations,
 };
-use fquarry_ledger::economic_outbox::{EconomicDraft, MAX_ECONOMIC_DRAFTS};
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
+use fquarry_ledger::economic_outbox::{EconomicDraft, MAX_ECONOMIC_DRAFTS};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
 use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits, JournalStore};
 use fquarry_ledger::reservation::{
@@ -366,18 +366,33 @@ fn economic_draft(purpose: &str, dollars: i128) -> EconomicDraft {
             rebates: RebateBasis::Net,
             tax: TaxBasis::Exclusive,
         },
-    ).unwrap();
-    let amount = EconomicLegAmount::Exact(ExactMoney::new(basis, ExactRatio::from_integer(dollars)));
+    )
+    .unwrap();
+    let amount =
+        EconomicLegAmount::Exact(ExactMoney::new(basis, ExactRatio::from_integer(dollars)));
     EconomicDraft {
         purpose: purpose.into(),
         policy: PolicyRef::new("synthetic-recognition-v1").unwrap(),
-        legs: [("receivable", PostingSide::Debit), ("revenue", PostingSide::Credit)]
-            .into_iter().map(|(id, side)| EconomicEventLeg {
-                leg_id: id.into(), kind: EconomicLegKind::Product, side,
-                account: AccountCode::new(id).unwrap(), amount: amount.clone(),
-                freight_role: None, carrier: None, freight_leg_class: None, lot: None,
-            }).collect(),
-        custody: None, control_transfer_point: None, transfer_title_cutoff: None,
+        legs: [
+            ("receivable", PostingSide::Debit),
+            ("revenue", PostingSide::Credit),
+        ]
+        .into_iter()
+        .map(|(id, side)| EconomicEventLeg {
+            leg_id: id.into(),
+            kind: EconomicLegKind::Product,
+            side,
+            account: AccountCode::new(id).unwrap(),
+            amount: amount.clone(),
+            freight_role: None,
+            carrier: None,
+            freight_leg_class: None,
+            lot: None,
+        })
+        .collect(),
+        custody: None,
+        control_transfer_point: None,
+        transfer_title_cutoff: None,
     }
 }
 
@@ -386,41 +401,79 @@ fn economic_outbox_follows_partial_tickets_corrections_and_original_occurrences(
     let dir = tempdir().unwrap();
     let fixture = Fixture::standard();
     let cell = fixture.open(dir.path());
-    commit(&cell, &fixture, &fixture.reserve("reserve", "shipment", amounts(60, 45, 8)));
-    let first = fixture.request_with_economics(
-        "ship-first", "shipment", "ticket-first", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(20, 15, 2) },
-        &[economic_draft("product-sale", 200)],
-    ).unwrap();
+    commit(
+        &cell,
+        &fixture,
+        &fixture.reserve("reserve", "shipment", amounts(60, 45, 8)),
+    );
+    let first = fixture
+        .request_with_economics(
+            "ship-first",
+            "shipment",
+            "ticket-first",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(20, 15, 2),
+            },
+            &[economic_draft("product-sale", 200)],
+        )
+        .unwrap();
     let original = commit(&cell, &fixture, &first);
     assert_eq!(commit(&cell, &fixture, &first).kind, AppendKind::ExactRetry);
     let alias_result = commit(&cell, &fixture, &alias(&first, "ship-first-alias"));
     assert_eq!(alias_result.kind, AppendKind::Alias);
     assert_eq!(alias_result.result, original.result);
-    let second = fixture.request_with_economics(
-        "ship-second", "shipment", "ticket-second", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(40, 30, 6) },
-        &[economic_draft("product-sale", 400)],
-    ).unwrap();
+    let second = fixture
+        .request_with_economics(
+            "ship-second",
+            "shipment",
+            "ticket-second",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(40, 30, 6),
+            },
+            &[economic_draft("product-sale", 400)],
+        )
+        .unwrap();
     commit(&cell, &fixture, &second);
     let before = replay(&cell, &fixture);
     assert_eq!(before.economic_events().len(), 2);
-    assert_ne!(before.economic_events()[0].effect_key, before.economic_events()[1].effect_key);
-    assert_eq!(before.economic_events()[0].occurrence.as_str(), "ship-first");
+    assert_ne!(
+        before.economic_events()[0].effect_key,
+        before.economic_events()[1].effect_key
+    );
+    assert_eq!(
+        before.economic_events()[0].occurrence.as_str(),
+        "ship-first"
+    );
     let prior_event = before.economic_events()[1].event_id.clone();
-    let correction = fixture.request_with_economics(
-        "correct-second", "shipment", "revision-second", Some("ticket-second"),
-        ReservationOperation::Correct {
-            ticket: EffectTransitionKey::new("ticket-second").unwrap(),
-            amounts: amounts(35, 30, 6),
-        },
-        &[economic_draft("product-sale", 350)],
-    ).unwrap();
-    assert_eq!(commit(&cell, &fixture, &correction).result.disposition, FrameDisposition::Compensated);
-    assert_eq!(commit(&cell, &fixture, &alias(&correction, "correction-alias")).kind, AppendKind::Alias);
+    let correction = fixture
+        .request_with_economics(
+            "correct-second",
+            "shipment",
+            "revision-second",
+            Some("ticket-second"),
+            ReservationOperation::Correct {
+                ticket: EffectTransitionKey::new("ticket-second").unwrap(),
+                amounts: amounts(35, 30, 6),
+            },
+            &[economic_draft("product-sale", 350)],
+        )
+        .unwrap();
+    assert_eq!(
+        commit(&cell, &fixture, &correction).result.disposition,
+        FrameDisposition::Compensated
+    );
+    assert_eq!(
+        commit(&cell, &fixture, &alias(&correction, "correction-alias")).kind,
+        AppendKind::Alias
+    );
     let reopened = fixture.open(dir.path());
     let after = replay(&reopened, &fixture);
-    assert_eq!(after.resources().balance("stock"), Some(expected(45, 5, 40)));
+    assert_eq!(
+        after.resources().balance("stock"),
+        Some(expected(45, 5, 40))
+    );
     assert_eq!(after.economic_events().len(), 3);
     let corrected = &after.economic_events()[2];
     assert_eq!(corrected.supersedes, Some(prior_event));
@@ -429,7 +482,10 @@ fn economic_outbox_follows_partial_tickets_corrections_and_original_occurrences(
     assert_eq!(corrected.posting_mode, PostingMode::Adjustment);
     assert_eq!(corrected.entity.as_str(), fixture.config.context().cell());
     assert_eq!(&corrected.recorded_cut, fixture.config.context().cut());
-    assert_eq!(corrected.legs[0].amount.post().unwrap().money.minor_units(), 35_000);
+    assert_eq!(
+        corrected.legs[0].amount.post().unwrap().money.minor_units(),
+        35_000
+    );
 }
 
 #[test]
@@ -437,51 +493,106 @@ fn economic_changes_conflict_and_ticket_correction_cannot_drop_or_reclassify_pur
     let dir = tempdir().unwrap();
     let fixture = Fixture::standard();
     let cell = fixture.open(dir.path());
-    commit(&cell, &fixture, &fixture.reserve("reserve", "shipment", amounts(60, 45, 8)));
-    let drafts = [economic_draft("product", 200), economic_draft("carrier", 30)];
-    let fulfil = |occurrence, drafts: &[EconomicDraft]| fixture.request_with_economics(
-        occurrence, "shipment", "ticket", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(20, 15, 2) }, drafts,
-    ).unwrap();
+    commit(
+        &cell,
+        &fixture,
+        &fixture.reserve("reserve", "shipment", amounts(60, 45, 8)),
+    );
+    let drafts = [
+        economic_draft("product", 200),
+        economic_draft("carrier", 30),
+    ];
+    let fulfil = |occurrence, drafts: &[EconomicDraft]| {
+        fixture
+            .request_with_economics(
+                occurrence,
+                "shipment",
+                "ticket",
+                Some("reserve-shipment"),
+                ReservationOperation::Fulfil {
+                    amounts: amounts(20, 15, 2),
+                },
+                drafts,
+            )
+            .unwrap()
+    };
     let request = fulfil("ship", &drafts);
     let mut reordered = drafts.to_vec();
     reordered.reverse();
-    for draft in &mut reordered { draft.legs.reverse(); }
-    assert_eq!(request.fingerprint(), fulfil("ship", &reordered).fingerprint());
+    for draft in &mut reordered {
+        draft.legs.reverse();
+    }
+    assert_eq!(
+        request.fingerprint(),
+        fulfil("ship", &reordered).fingerprint()
+    );
     commit(&cell, &fixture, &request);
     let tip = cell.read().unwrap().tip().cloned();
-    let changed = fulfil("changed", &[economic_draft("product", 201), drafts[1].clone()]);
+    let changed = fulfil(
+        "changed",
+        &[economic_draft("product", 201), drafts[1].clone()],
+    );
     assert_ne!(request.fingerprint(), changed.fingerprint());
-    assert_eq!(commit_with(&cell, &fixture, &changed, fixture.snapshot.clone()).unwrap_err().code(), "FQUARRY-REF-306");
+    assert_eq!(
+        commit_with(&cell, &fixture, &changed, fixture.snapshot.clone())
+            .unwrap_err()
+            .code(),
+        "FQUARRY-REF-306"
+    );
     let mut changed_policy = drafts.to_vec();
     changed_policy[0].policy = PolicyRef::new("different-policy").unwrap();
     for replacements in [Vec::new(), vec![drafts[0].clone()], changed_policy] {
-        let correction = fixture.request_with_economics(
-            "correction", "shipment", "revision", Some("ticket"),
-            ReservationOperation::Correct {
-                ticket: EffectTransitionKey::new("ticket").unwrap(), amounts: amounts(19, 15, 2),
-            }, &replacements,
-        ).unwrap();
-        assert_eq!(commit_with(&cell, &fixture, &correction, fixture.snapshot.clone()).unwrap_err().code(), "FQUARRY-REF-232");
+        let correction = fixture
+            .request_with_economics(
+                "correction",
+                "shipment",
+                "revision",
+                Some("ticket"),
+                ReservationOperation::Correct {
+                    ticket: EffectTransitionKey::new("ticket").unwrap(),
+                    amounts: amounts(19, 15, 2),
+                },
+                &replacements,
+            )
+            .unwrap();
+        assert_eq!(
+            commit_with(&cell, &fixture, &correction, fixture.snapshot.clone())
+                .unwrap_err()
+                .code(),
+            "FQUARRY-REF-232"
+        );
         assert_eq!(cell.read().unwrap().tip(), tip.as_ref());
     }
     let state = replay(&cell, &fixture);
-    assert_eq!(state.resources().balance("stock"), Some(expected(80, 40, 40)));
+    assert_eq!(
+        state.resources().balance("stock"),
+        Some(expected(80, 40, 40))
+    );
     assert_eq!(state.economic_events().len(), 2);
 }
 
 fn commit_with_economic_check<V>(
-    cell: &Cell, fixture: &Fixture, request: &EffectRequest,
-    obligations: &ResolvedObligations, check: V,
+    cell: &Cell,
+    fixture: &Fixture,
+    request: &EffectRequest,
+    obligations: &ResolvedObligations,
+    check: V,
 ) -> Result<CommittedAppend, CellError>
-where V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
+where
+    V: FnOnce(&[EconomicEvent]) -> Result<(), CellError>,
 {
     commit_obligation_checked_reservation_with_economic_check(
-        &mut cell.claim_writer()?, &fixture.config, request,
-        ReservationLimits::default(), DecodeBudget::standard(),
-        |_| Ok(ObligationAuthoritySnapshot {
-            authority: fixture.snapshot.clone(), obligations: Some(obligations.clone()),
-        }),
+        &mut cell.claim_writer()?,
+        &fixture.config,
+        request,
+        ReservationLimits::default(),
+        DecodeBudget::standard(),
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
+                authority: fixture.snapshot.clone(),
+                obligations: Some(obligations.clone()),
+            })
+        },
         (|| Ok(()), check),
     )
 }
@@ -496,70 +607,135 @@ fn economic_projection_is_checked_before_publication_and_skipped_for_retries_and
     let reservation = fixture.reserve("reserve", "shipment", amounts(40, 45, 8));
     commit_checked(&cell, &fixture, &reservation, Some(obligations.clone())).unwrap();
     let tip = cell.read().unwrap().tip().cloned();
-    let shipment = fixture.request_with_economics(
-        "ship", "shipment", "ticket", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(20, 15, 2) },
-        &[economic_draft("product", 200)],
-    ).unwrap();
+    let shipment = fixture
+        .request_with_economics(
+            "ship",
+            "shipment",
+            "ticket",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(20, 15, 2),
+            },
+            &[economic_draft("product", 200)],
+        )
+        .unwrap();
     let rejected = commit_with_economic_check(&cell, &fixture, &shipment, &obligations, |events| {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].occurrence.as_str(), "ship");
         Err(fquarry_ledger::CasError::Integrity("synthetic projection refusal").into())
-    }).unwrap_err();
+    })
+    .unwrap_err();
     assert_eq!(rejected.code(), "FQUARRY-REF-232");
     assert_eq!(cell.read().unwrap().tip(), tip.as_ref());
     assert!(replay(&cell, &fixture).economic_events().is_empty());
-    assert_eq!(replay(&cell, &fixture).resources().balance("stock"), Some(expected(100, 40, 60)));
+    assert_eq!(
+        replay(&cell, &fixture).resources().balance("stock"),
+        Some(expected(100, 40, 60))
+    );
     let success = commit_with_economic_check(&cell, &fixture, &shipment, &obligations, |events| {
         assert_eq!(events.len(), 1);
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     assert_eq!(success.kind, AppendKind::Original);
     let retry = commit_with_economic_check(&cell, &fixture, &shipment, &obligations, |_| {
         panic!("an exact retry must not recompute admission")
-    }).unwrap();
+    })
+    .unwrap();
     assert_eq!(retry.kind, AppendKind::ExactRetry);
     let alias = alias(&shipment, "alias");
-    assert_eq!(commit_with_economic_check(&cell, &fixture, &alias, &obligations, |_| {
-        panic!("an alias must not recompute admission")
-    }).unwrap().kind, AppendKind::Alias);
-    let excess = fixture.request_with_economics(
-        "excess", "shipment", "excess-ticket", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(21, 0, 0) },
-        &[economic_draft("product", 210)],
-    ).unwrap();
-    assert_eq!(commit_with_economic_check(&cell, &fixture, &excess, &obligations, |_| {
-        panic!("a refused resource transition must emit no economic event")
-    }).unwrap().result.disposition, FrameDisposition::Refused);
+    assert_eq!(
+        commit_with_economic_check(&cell, &fixture, &alias, &obligations, |_| {
+            panic!("an alias must not recompute admission")
+        })
+        .unwrap()
+        .kind,
+        AppendKind::Alias
+    );
+    let excess = fixture
+        .request_with_economics(
+            "excess",
+            "shipment",
+            "excess-ticket",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(21, 0, 0),
+            },
+            &[economic_draft("product", 210)],
+        )
+        .unwrap();
+    assert_eq!(
+        commit_with_economic_check(&cell, &fixture, &excess, &obligations, |_| {
+            panic!("a refused resource transition must emit no economic event")
+        })
+        .unwrap()
+        .result
+        .disposition,
+        FrameDisposition::Refused
+    );
     let state = replay(&cell, &fixture);
     assert_eq!(state.economic_events().len(), 1);
-    assert_eq!(state.resources().balance("stock"), Some(expected(80, 20, 60)));
+    assert_eq!(
+        state.resources().balance("stock"),
+        Some(expected(80, 20, 60))
+    );
 }
 
 #[test]
 fn economic_draft_bounds_and_unsupported_transition_types_refuse_before_admission() {
     let fixture = Fixture::standard();
     let draft = economic_draft("product", 200);
-    let reserve = fixture.request_with_economics(
-        "reserve", "shipment", "reserve-shipment", None,
-        ReservationOperation::Reserve { amounts: amounts(40, 45, 8) }, std::slice::from_ref(&draft),
-    ).unwrap_err();
+    let reserve = fixture
+        .request_with_economics(
+            "reserve",
+            "shipment",
+            "reserve-shipment",
+            None,
+            ReservationOperation::Reserve {
+                amounts: amounts(40, 45, 8),
+            },
+            std::slice::from_ref(&draft),
+        )
+        .unwrap_err();
     assert_eq!(reserve.code(), "FQUARRY-REF-232");
-    let release = fixture.request_with_economics(
-        "release", "shipment", "release-shipment", Some("reserve-shipment"),
-        ReservationOperation::Release { amounts: amounts(1, 0, 0) }, std::slice::from_ref(&draft),
-    ).unwrap_err();
+    let release = fixture
+        .request_with_economics(
+            "release",
+            "shipment",
+            "release-shipment",
+            Some("reserve-shipment"),
+            ReservationOperation::Release {
+                amounts: amounts(1, 0, 0),
+            },
+            std::slice::from_ref(&draft),
+        )
+        .unwrap_err();
     assert_eq!(release.code(), "FQUARRY-REF-232");
-    let bounded = fixture.request_with_economics(
-        "ship", "shipment", "ticket", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(20, 15, 2) },
-        &vec![draft.clone(); MAX_ECONOMIC_DRAFTS + 1],
-    ).unwrap_err();
+    let bounded = fixture
+        .request_with_economics(
+            "ship",
+            "shipment",
+            "ticket",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(20, 15, 2),
+            },
+            &vec![draft.clone(); MAX_ECONOMIC_DRAFTS + 1],
+        )
+        .unwrap_err();
     assert_eq!(bounded.code(), "FQUARRY-REF-236");
-    let duplicate = fixture.request_with_economics(
-        "ship", "shipment", "ticket", Some("reserve-shipment"),
-        ReservationOperation::Fulfil { amounts: amounts(20, 15, 2) }, &[draft.clone(), draft],
-    ).unwrap_err();
+    let duplicate = fixture
+        .request_with_economics(
+            "ship",
+            "shipment",
+            "ticket",
+            Some("reserve-shipment"),
+            ReservationOperation::Fulfil {
+                amounts: amounts(20, 15, 2),
+            },
+            &[draft.clone(), draft],
+        )
+        .unwrap_err();
     assert_eq!(duplicate.code(), "FQUARRY-REF-232");
 }
 
@@ -1497,10 +1673,12 @@ fn canceled_preparation_preserves_resources_and_retries_to_one_sixty_ton_debit()
         &reserve,
         ReservationLimits::default(),
         DecodeBudget::standard(),
-        |_| Ok(ObligationAuthoritySnapshot {
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
                 authority: fixture.snapshot.clone(),
                 obligations: Some(obligations.clone()),
-            }),
+            })
+        },
         || Ok(()),
     )
     .unwrap();
@@ -1521,10 +1699,12 @@ fn canceled_preparation_preserves_resources_and_retries_to_one_sixty_ton_debit()
         &fulfil,
         ReservationLimits::default(),
         DecodeBudget::standard(),
-        |_| Ok(ObligationAuthoritySnapshot {
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
                 authority: fixture.snapshot.clone(),
                 obligations: Some(obligations.clone()),
-            }),
+            })
+        },
         || Ok(()),
     )
     .unwrap();
@@ -1535,10 +1715,12 @@ fn canceled_preparation_preserves_resources_and_retries_to_one_sixty_ton_debit()
         &fulfil,
         ReservationLimits::default(),
         DecodeBudget::standard(),
-        |_| Ok(ObligationAuthoritySnapshot {
+        |_| {
+            Ok(ObligationAuthoritySnapshot {
                 authority: fixture.snapshot.clone(),
                 obligations: Some(obligations.clone()),
-            }),
+            })
+        },
         || panic!("a committed debit must survive a later cancellation"),
     )
     .unwrap();
@@ -1575,9 +1757,11 @@ fn canceled_alias_publishes_no_receipt_and_retry_never_reserves_twice() {
         ReservationLimits::default(),
         DecodeBudget::standard(),
         |_| Ok(fixture.snapshot.clone()),
-        || Err(CellError::PrePublicationAborted {
-            reason: "canceled before alias publication",
-        }),
+        || {
+            Err(CellError::PrePublicationAborted {
+                reason: "canceled before alias publication",
+            })
+        },
     )
     .unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-532", 5));

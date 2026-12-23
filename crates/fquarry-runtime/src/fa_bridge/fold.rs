@@ -1218,7 +1218,10 @@ mod tests {
             CloseDisposition::BlockedIncompleteCoverage,
         ] {
             let text = serde_json::to_string(&open).unwrap();
-            assert_eq!(serde_json::from_str::<CloseDisposition>(&text).unwrap(), open);
+            assert_eq!(
+                serde_json::from_str::<CloseDisposition>(&text).unwrap(),
+                open
+            );
         }
         for closed in [
             r#""ClosedVerified""#,
@@ -1226,10 +1229,22 @@ mod tests {
             "{}",
         ] {
             let error = serde_json::from_str::<CloseDisposition>(closed).unwrap_err();
-            assert!(error.to_string().contains("FQUARRY-REF-507"), "{closed}: {error}");
+            assert!(
+                error.to_string().contains("FQUARRY-REF-507"),
+                "{closed}: {error}"
+            );
         }
-        for malformed in [r#""Closed""#, "1", "null", "true", r#"["NotClosedSimFold"]"#] {
-            assert!(serde_json::from_str::<CloseDisposition>(malformed).is_err(), "{malformed}");
+        for malformed in [
+            r#""Closed""#,
+            "1",
+            "null",
+            "true",
+            r#"["NotClosedSimFold"]"#,
+        ] {
+            assert!(
+                serde_json::from_str::<CloseDisposition>(malformed).is_err(),
+                "{malformed}"
+            );
         }
     }
 }
