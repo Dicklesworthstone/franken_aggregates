@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use fquarry_mirror::canary::run_dialect_schema_check;
 use fquarry_mirror::{
     AdmittedSnapshot, ArtifactOriginKind, AvailabilityBound, BanReason, Digest, EndpointStatus,
     ExecutionPrincipal, FMT_DATASRC_1, FetchOptions, HalfOpenInterval, IsolationBoundary,
@@ -15,8 +16,8 @@ use fquarry_mirror::{
     RunReceipt, SharedSecRateLimiter, SnapshotLane, TermsReceipt, capture_terms,
     detect_os_username, enforce_mirror_custody, enforce_no_silent_stand_in,
     evaluate_canary_and_schema, expand_abbreviated_url, fetch_source, is_loopback_url,
-    max_requests_in_any_window, order_sec_sources_bulk_first, run_canary_predicate,
-    run_producer_audit,
+    is_sec_edgar_source, max_requests_in_any_window, order_sec_sources_bulk_first,
+    run_canary_predicate, run_producer_audit,
 };
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -766,6 +767,141 @@ fn test_canary_msha_mine_id_latin1_pipe() {
     // Comma-delimited instead of pipe rejected
     let comma_csv = b"MINE_ID,NAME\n1,Quarry\n";
     assert!(run_canary_predicate("msha.mines", "msha_mine_id_latin1_pipe", comma_csv, 0).is_err());
+}
+
+/// The dialect alone decides which container a body must have. Each row: a dialect of the roster, a body that
+/// belongs to it, and a body that is well formed but belongs to another format.
+#[test]
+fn a_body_must_have_the_container_of_its_dialect() {
+    let xls = make_minimal_biff8_xls(0x0600, true);
+    let xlsx = make_zip(&[
+        ("xl/workbook.xml", b"<workbook/>"),
+        ("xl/worksheets/sheet1.xml", b"<worksheet/>"),
+    ]);
+    let zip = make_zip(&[("CIK0000000001.json", b"{}")]);
+    let pipe = b"MINE_ID|STATE\n0100001|TX\n".as_slice();
+    let pdf = b"%PDF-1.7\n%%EOF\n".as_slice();
+    let json = br#"{"status":"REQUEST_SUCCEEDED"}"#.as_slice();
+    let page = b"<html><body>Area, employment</body></html>".as_slice();
+    let error_page = b"<html><h1>SERVER ERROR</h1></html>".as_slice();
+    let rows: [(&str, &[u8], &[u8]); 9] = [
+        ("va_dmm_xls_biff8_v1", &xls, &xlsx),
+        ("pa_dep_im_xlsx_v1", &xlsx, &zip),
+        ("usgs_mis_xlsx_v1", &xlsx, &xls),
+        ("adot_cleared_pdf_v1", pdf, &zip),
+        ("sec_edgar_bulk_zip_v1", &zip, pipe),
+        ("msha_pipe_zip_v1", pipe, pdf),
+        ("bls_api_json_v1", json, br#"{"status":404}"#),
+        ("bls_qcew_csv_v1", b"area_fips,own_code\n48000,5\n", page),
+        ("eia_diesel_html_v1", page, error_page),
+    ];
+    for (dialect, own, other) in rows {
+        run_dialect_schema_check("test.source", dialect, own)
+            .unwrap_or_else(|e| panic!("{dialect} refused its own format: {}", e.message));
+        let err = run_dialect_schema_check("test.source", dialect, other)
+            .expect_err("another format must be refused");
+        assert_eq!(
+            (err.code(), err.exit_code),
+            ("FQUARRY-REF-255", 5),
+            "{dialect}"
+        );
+        assert!(
+            run_dialect_schema_check("test.source", dialect, b"").is_err(),
+            "{dialect}: empty"
+        );
+    }
+}
+
+#[test]
+fn a_blank_sec_contact_counts_as_none_and_a_timeout_has_a_floor() {
+    let mut config = MirrorConfig::default();
+    for blank in [None, Some(""), Some(" \t ")] {
+        config.sec_user_agent = blank.map(str::to_string);
+        let err = config
+            .require_sec_user_agent()
+            .expect_err("no contact string");
+        assert_eq!((err.code(), err.exit_code), ("FQUARRY-REF-255", 5));
+    }
+    config.sec_user_agent = Some("  loopback-test/0.1 ".to_string());
+    assert_eq!(
+        config.require_sec_user_agent().expect("contact"),
+        "loopback-test/0.1"
+    );
+
+    // 15 s without a setting. A setting below 50 ms would fail every request, so 50 ms is the least.
+    for (set, expected) in [
+        (None, 15_000),
+        (Some(0), 50),
+        (Some(49), 50),
+        (Some(51), 51),
+    ] {
+        config.timeout_ms = set;
+        assert_eq!(config.effective_timeout_ms(), expected, "{set:?}");
+    }
+}
+
+/// The counts and the four names were read off the two roster files with `grep`, not with the loader.
+#[test]
+fn both_rosters_have_the_counted_statuses_and_the_four_sec_sources() {
+    for (file, entries, live, archived, unavailable) in [
+        ("m0_week1_mirror.toml", 104, 67, 1, 36),
+        ("m0_week1_mirror_r2.toml", 111, 75, 1, 35),
+    ] {
+        let path = repo_root().join("registries").join(file);
+        let frozen = MirrorRoster::load_file(&path).expect("load roster");
+        let bytes = fs::read(&path).expect("read roster");
+        let summary = frozen
+            .roster
+            .freeze_summary(frozen.raw_digest, frozen.raw_bytes_len);
+        assert_eq!(
+            (
+                summary.entry_count,
+                summary.live_expected_count,
+                summary.archived_substitute_expected_count,
+                summary.unavailable_expected_count,
+            ),
+            (entries, live, archived, unavailable),
+            "{file}"
+        );
+        assert_eq!(summary.raw_bytes_len, bytes.len() as u64, "{file}");
+        assert_eq!(summary.roster_digest, frozen.raw_digest, "{file}");
+
+        // `sec.edgar.rule_1304` is in the SEC group too, but eCFR publishes it: it takes none of the SEC budget.
+        let mut sec: Vec<&str> = frozen
+            .roster
+            .sources
+            .iter()
+            .filter(|entry| is_sec_edgar_source(entry))
+            .map(|entry| entry.source_id.as_str())
+            .collect();
+        sec.sort_unstable();
+        let expected = [
+            "sec.edgar",
+            "sec.edgar.companyfacts",
+            "sec.edgar.efts",
+            "sec.edgar.submissions",
+        ];
+        assert_eq!(sec, expected, "{file}");
+    }
+}
+
+#[test]
+fn a_digest_is_64_hex_characters() {
+    let good = "0123456789abcdef".repeat(4);
+    assert_eq!(Digest::from_hex(&good).expect("digest").to_string(), good);
+    for bad in [
+        &good[1..],
+        &format!("{good}0"),
+        "",
+        &format!("{}g", &good[1..]),
+    ] {
+        let err = Digest::from_hex(bad).expect_err("not a digest");
+        assert_eq!(
+            (err.code(), err.exit_code),
+            ("FQUARRY-REF-267", 8),
+            "{bad:?}"
+        );
+    }
 }
 
 #[test]
