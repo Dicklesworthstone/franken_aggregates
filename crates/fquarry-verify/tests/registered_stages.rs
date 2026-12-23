@@ -180,10 +180,21 @@ fn every_stage_names_the_batterys_fixtures_roster_and_controls() {
             .into_iter()
             .map(|input| (input.name, json!(input.provenance)))
             .collect();
-        fixtures.insert(
-            "oracle".to_string(),
-            json!(FixtureProvenance::ProtocolControl),
-        );
+        // What the derivation reads besides the fixtures. The rerun needs none of it.
+        let review_scripts: &[&str] = match gate {
+            "GATE-PLANT-01" => &[
+                "r2-source-cut",
+                "b2-refuters",
+                "x5-b2-audit",
+                "b1-whiten-circuit-test",
+            ],
+            "GATE-TWIN-01" => &["b6-twin-refuters", "x6-twin-cross-exam"],
+            _ => &[],
+        };
+        for source in review_scripts.iter().copied().chain(["oracle"]) {
+            let known = fixtures.insert(source.into(), json!(FixtureProvenance::ProtocolControl));
+            assert!(known.is_none(), "{gate}: {source} is a fixture");
+        }
         assert_eq!(file["input_provenance"], Value::Object(fixtures), "{gate}");
 
         let OperatingCharacteristic::Deterministic {

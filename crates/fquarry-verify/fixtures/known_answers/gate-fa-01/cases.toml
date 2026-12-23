@@ -1,0 +1,60 @@
+# GATE-FA-01 (BD-016): the synthetic inputs of KAT-AGG-16, of the off-trunk negative and of KAT-AGG-19's local half.
+#
+# Derivation. No value here was read from a run of `fa`:
+# - the row counts, the required outcomes and the codes: the plan's KAT-AGG-16 table (§39.7).
+# - sizes, worked out in derive_stages.py: a detail has 31 bytes of format name, 16 of book id, 4 + 1 for each of the two
+#   one-letter names, 4 for the date and 4 for the row count, together 65; a row has 32 + 16 + 1 + 4 + 16 + 4 = 73
+#   (`crates/fa-journal/src/external_subledger.rs:132–163@455fd0fd`).
+# - effective_day: 2026-03-15 is 56 * 365 + 14 leap days + 31 + 28 + 14 = 20527 days after 1970-01-01.
+# - the three children, the extra one and the swapped one: KAT-AGG-19 (§39.7), in cents. C5 is a batch that the source
+#   system has and the close does not expect; its amount is in no total.
+# The feed has all rows but the last on the debit side and one credit row for their sum, so 111 rows are 11,000 cents on
+# each side and two summary legs.
+
+fa_commit = "455fd0fd5f3a4b512f54685e96249924362e4385"
+effective_date = "2026-03-15"
+effective_day = 20527
+fiscal_year = "2026"
+period = "FY2026-P03"
+as_of = "2026-03-31"
+debit_account = "6000"
+credit_account = "2000"
+
+[feed]
+name = "a"
+batch_key = "b"
+debit_cents = 100
+accepted_rows = 111
+over_bytes = [112, 128]
+over_rows = 129
+# Spaces before the closing brace of the same JSON.
+padding = 9000
+
+[region]
+value = "DFW"
+cents = 2500
+unregistered = "location"
+
+[close]
+feed = "q"
+source_only = "C5"
+
+[[close.expected]]
+key = "C1"
+cents = 125000
+
+[[close.expected]]
+key = "C2"
+cents = 40000
+
+[[close.expected]]
+key = "C3"
+cents = 7500
+
+[close.extra]
+key = "C4"
+cents = 6000
+
+[close.swap]
+key = "C4"
+cents = 7500

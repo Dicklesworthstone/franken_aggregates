@@ -1,0 +1,1348 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "fault-schedule": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-LEDGER-03",
+    "scope": "bd-058-gate-ledger-03-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "f623df24d8e9f5307a2f730a4d36c20b721d21400b1e7721f112beb2241c9e76",
+        "mutated_controls": "2092c8f47d100b6884a45091e43a546c1c9ac5c2ea7888ca27f6610a46b300ec"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-058.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "f1_body_write_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_write_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_write_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_body_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_body_install_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_install_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_install_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_body_dir_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_dir_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_body_dir_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_frame_write_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_write_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_write_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_frame_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_frame_install_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_install_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_install_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_frame_dir_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_dir_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_frame_dir_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_marker_write_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_write_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_write_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_marker_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_marker_install_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_install_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_install_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_marker_dir_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_dir_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_marker_dir_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_head_temp_write_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_head_temp_write_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_head_temp_write_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f1_head_temp_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_head_temp_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f4_head_temp_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f2_head_rename_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f5_head_rename_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f5_head_rename_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f2_final_dir_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f5_final_dir_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f5_final_dir_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_sync_crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_sync_enospc",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "f3_marker_cleanup_sync_io",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "matrix-complete",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "restore-and-retry",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "replay-two-rules",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "decode-at-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "arithmetic-at-quota",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "transitions-at-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pivots-at-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-case",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-corrupt-head",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-corrupt-frame",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-corrupt-body",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-corrupt-marker",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-backup-signature",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-backup-altered",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-reader-build",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-head-gap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-decode-over-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-reference-cycle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-arithmetic-over-quota",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-overflow",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-transitions-over-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-pivots-over-limit",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "f1_body_write_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_body_write_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_body_write_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_body_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_body_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_body_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_body_install_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_body_install_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_body_install_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_body_dir_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_body_dir_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_body_dir_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_frame_write_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_frame_write_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_frame_write_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_frame_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_frame_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_frame_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_frame_install_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_frame_install_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_frame_install_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_frame_dir_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_frame_dir_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_frame_dir_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_marker_write_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_marker_write_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_marker_write_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_marker_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_marker_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_marker_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_marker_install_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f4_marker_install_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_marker_install_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_marker_dir_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f4_marker_dir_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_marker_dir_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_head_temp_write_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f4_head_temp_write_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_head_temp_write_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f1_head_temp_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f4_head_temp_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f4_head_temp_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "f2_head_rename_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f5_head_rename_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f5_head_rename_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f2_final_dir_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f5_final_dir_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f5_final_dir_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f3_marker_cleanup_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "f3_marker_cleanup_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f3_marker_cleanup_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f3_marker_cleanup_sync_crash",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f3_marker_cleanup_sync_enospc",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "f3_marker_cleanup_sync_io",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "matrix-complete",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "restore-and-retry",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "replay-two-rules",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "decode-at-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "arithmetic-at-quota",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "transitions-at-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pivots-at-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-missing-case",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-corrupt-head",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-corrupt-frame",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-corrupt-body",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-corrupt-marker",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-backup-signature",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-backup-altered",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-reader-build",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-head-gap",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-decode-over-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-reference-cycle",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-arithmetic-over-quota",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-overflow",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-transitions-over-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-pivots-over-limit",
+        "expected_cut": "cut.m0.gate_ledger_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      }
+    ],
+    "terminal_position": "76",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-ledger-03-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_ledger_03.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "f1_body_write_crash",
+        "digest": "4d24aac10b9c0241ad2055d469ef74beca5d50245128b9e1eff902e9fecf0737"
+      },
+      {
+        "name": "f4_body_write_enospc",
+        "digest": "a17d34246213e4203cf504467a1ebc623662214e4d63bcbd206ce929c02a792e"
+      },
+      {
+        "name": "f4_body_write_io",
+        "digest": "00ee25f11d978ae116e7a421923ee2d1406ead0a1916a9bacc77fbd33d33baba"
+      },
+      {
+        "name": "f1_body_sync_crash",
+        "digest": "c5a118147e45a88532fb96f2d863ce79ce19841e756ec7be9297108738883600"
+      },
+      {
+        "name": "f4_body_sync_enospc",
+        "digest": "67c247055aaf5daf091394ff50f07f4f87f708f3f9bdb9420e0b4a7d7be6068f"
+      },
+      {
+        "name": "f4_body_sync_io",
+        "digest": "47f4a7de96f7ec26b8d9bc1462f7792a8603aaba7780133af9f3b1ebf8da78a7"
+      },
+      {
+        "name": "f1_body_install_crash",
+        "digest": "c13a5b711c021ab1ba050aaaea63c999cef2f1e403f2e69691b165263201691b"
+      },
+      {
+        "name": "f4_body_install_enospc",
+        "digest": "be4a6ba419adb2c29b8fd10b2e424e3a40ce88b8daa67ebd8d160f5b75ade383"
+      },
+      {
+        "name": "f4_body_install_io",
+        "digest": "9a65ceeaac479f86ca71a13f6d057bfc17ec00141329ca3648a63860a8be713c"
+      },
+      {
+        "name": "f1_body_dir_sync_crash",
+        "digest": "3c1f80c750e0ec73b24cca1283ddffbe82839c64fbd7328504da0f24d19707ef"
+      },
+      {
+        "name": "f4_body_dir_sync_enospc",
+        "digest": "76be2baa0ec1d0b2b7924120879cc0ed9f8052fb9fe9d1d46955280b87e4c74a"
+      },
+      {
+        "name": "f4_body_dir_sync_io",
+        "digest": "301ea7785c3969f621784b9b48149ae93ffbc67832d995311bca92b11c54c8fa"
+      },
+      {
+        "name": "f1_frame_write_crash",
+        "digest": "0b11ec0cb5e047f69f6969b081a7b779757ecc8fe9770f73f0ccdeaf00e5268b"
+      },
+      {
+        "name": "f4_frame_write_enospc",
+        "digest": "497cf999000abcccafceee26ded42a54f151a36af7eccc0ab69663291ea07df5"
+      },
+      {
+        "name": "f4_frame_write_io",
+        "digest": "45ee548e65b3ff04ed4dccf50db7f9a3a9877032ff1393bfbc0bdf58e3b9d94a"
+      },
+      {
+        "name": "f1_frame_sync_crash",
+        "digest": "1b33cedb613d188a61635067cbeeca8a99df3eb27287a8998615252c1c0d82f2"
+      },
+      {
+        "name": "f4_frame_sync_enospc",
+        "digest": "4501f7080c5430e77224ceb31115cf37b78d77e59034b8e2773bd114307c73fb"
+      },
+      {
+        "name": "f4_frame_sync_io",
+        "digest": "cac13bf3a4c2d370bf71a60ec354247bd6bb49211c163ad7621fa984b2af097a"
+      },
+      {
+        "name": "f1_frame_install_crash",
+        "digest": "359184fcb41391dc55b81a2d43a8dbf8d03bca49ad8db2478d31d7742464a129"
+      },
+      {
+        "name": "f4_frame_install_enospc",
+        "digest": "6c87a5f924cf6862c78588bf103c0fe04b7606b5b974b363da5b8c61009035ce"
+      },
+      {
+        "name": "f4_frame_install_io",
+        "digest": "4948f3bbf183ccdd070956dc2cdd26aeabfe23519110971091b6ff0ef842f6d0"
+      },
+      {
+        "name": "f1_frame_dir_sync_crash",
+        "digest": "977a3305ca74672a75740c2ff61db1e881346ac61848fec53cb7a28249251e87"
+      },
+      {
+        "name": "f4_frame_dir_sync_enospc",
+        "digest": "a5b6ec63e9c399d9a56488229f9cb177d33af005c88f3e751290d64af7836ff7"
+      },
+      {
+        "name": "f4_frame_dir_sync_io",
+        "digest": "6ff7adc436e40a12a6e5c9a8aa0898645f33d18a9309651f2e4a77b7277361d9"
+      },
+      {
+        "name": "f1_marker_write_crash",
+        "digest": "53d04be37c595a0e6f8899e2ae75d418ff0e63cb4549ca79dd5b147c4d22a041"
+      },
+      {
+        "name": "f4_marker_write_enospc",
+        "digest": "819e302c493427bdf45f64087e50d9e573768a8acda91296f0c54bb6db6af85c"
+      },
+      {
+        "name": "f4_marker_write_io",
+        "digest": "72b8be4cfa165794d028a9869b359cdf5995d17ece57eb48489c69b54502bdd9"
+      },
+      {
+        "name": "f1_marker_sync_crash",
+        "digest": "16111151eada8dfed5b8c0af0144dc3cd9647a245683d9eb6b13ec11a0f2e3f1"
+      },
+      {
+        "name": "f4_marker_sync_enospc",
+        "digest": "e8cd65cc87bed558b5c0af6a51263a85603b42ab5ff0a9dce5c4a0c82af69621"
+      },
+      {
+        "name": "f4_marker_sync_io",
+        "digest": "c970a67345f8f1a165632bb9ffea295483c2ed59a00f0710d43366132423ad1c"
+      },
+      {
+        "name": "f1_marker_install_crash",
+        "digest": "f7f73cc50cccc60c2c492851e0345f72f3ceea7dbc8fec7cde648b30c86d1ad4"
+      },
+      {
+        "name": "f4_marker_install_enospc",
+        "digest": "e37867a3fa15e52da7a83bcb5422014fc1c2b0418b27d1e791e3edf2c720add1"
+      },
+      {
+        "name": "f4_marker_install_io",
+        "digest": "31f328202be9fbe853b59fabe82afc257b6223a78dd48733e17eec8a04e9715d"
+      },
+      {
+        "name": "f1_marker_dir_sync_crash",
+        "digest": "6969dbe9decffd014e55dd9551a52b6b2a6921490d139a174fa36447b585e61a"
+      },
+      {
+        "name": "f4_marker_dir_sync_enospc",
+        "digest": "29d83cff1a34a52835e34c36cd84a43a54e0a79876ea3ae2a2d0364784a539b3"
+      },
+      {
+        "name": "f4_marker_dir_sync_io",
+        "digest": "83b6d8468b94c8517044bdeea584979c5da239a793270d2764c659349a93af2d"
+      },
+      {
+        "name": "f1_head_temp_write_crash",
+        "digest": "fdcaa074333a5ef73298e7e4e93c00f8803c133fa35b452e4d1080fc0b3ed1b9"
+      },
+      {
+        "name": "f4_head_temp_write_enospc",
+        "digest": "8bb8318d3b90af28e6c2d6fbcb85b563ac6f6a5445148584b2a65646bf5a2731"
+      },
+      {
+        "name": "f4_head_temp_write_io",
+        "digest": "f3c42b3bd8d4697f0ebcec999ae90f3a088bd7781299dd93fd3b73671a922855"
+      },
+      {
+        "name": "f1_head_temp_sync_crash",
+        "digest": "b88cf823f0e996c4eb1b06a48f335d6516b6b9543ed35539b61882624dd83ec8"
+      },
+      {
+        "name": "f4_head_temp_sync_enospc",
+        "digest": "8e1795ce57a2f61536d21a2de70de55c550c6d83e84c8b78484a10c32cc7f792"
+      },
+      {
+        "name": "f4_head_temp_sync_io",
+        "digest": "5b1cdb25be4f623444e647e4c13f03e9d10487daebf1b01667c16e48513fcf3b"
+      },
+      {
+        "name": "f2_head_rename_crash",
+        "digest": "970a27fb5c4c4b6bd00184d3a989c6fd20d0d47ddbd09b198dabe22a53cd169d"
+      },
+      {
+        "name": "f5_head_rename_enospc",
+        "digest": "87da6dd359448d677f3d4f5e768fa41307313c6b6e42373e10260e4e2b357410"
+      },
+      {
+        "name": "f5_head_rename_io",
+        "digest": "b993cb59e76ac024f0a7970517fa62409547dacefc5255a100dced16fb1b3d28"
+      },
+      {
+        "name": "f2_final_dir_sync_crash",
+        "digest": "4d91433b12c1b84b0206b9db476cee4e90d0577ab044d1c1cd18753f8dc7d9d5"
+      },
+      {
+        "name": "f5_final_dir_sync_enospc",
+        "digest": "a3cc3a261c1d87860e53debdee524073be89fa91df7dedf18b1e98543fb4d79d"
+      },
+      {
+        "name": "f5_final_dir_sync_io",
+        "digest": "b52b3a083f027352087223722dd035d2d88deec765b6ce09be9f9ec7ff68ad5c"
+      },
+      {
+        "name": "f3_marker_cleanup_crash",
+        "digest": "5eb3637a8c757ab836675fd80b9e45b41882c11c3502c5b7e0ec02fd7b7e0314"
+      },
+      {
+        "name": "f3_marker_cleanup_enospc",
+        "digest": "096ea568d52ce89000b610841ae4d43fd5b93c13c144a88470b88545fe574789"
+      },
+      {
+        "name": "f3_marker_cleanup_io",
+        "digest": "0e7bc245e2e4b7b67e31cc04eefc0c6c8508360e1727d4687e21b5cfe6f342a1"
+      },
+      {
+        "name": "f3_marker_cleanup_sync_crash",
+        "digest": "bb18de65b2f49558fcb063f388e761acc5deda4034a9240ff149510d49b2cae4"
+      },
+      {
+        "name": "f3_marker_cleanup_sync_enospc",
+        "digest": "6f2d4d219ff387461da4dddd2df18ce444f3d859db5373bd31a955ad065e10f4"
+      },
+      {
+        "name": "f3_marker_cleanup_sync_io",
+        "digest": "9d8dec0b8653970a93cf50bcf8b403ac1d6ea2442958ca25a46d84d19962b04d"
+      },
+      {
+        "name": "matrix-complete",
+        "digest": "4561dfe06b30ef1cb6ab5ed84ac5a7b257209596c297459a035c232ab28a13a5"
+      },
+      {
+        "name": "restore-and-retry",
+        "digest": "deefa241049ac33e76e2945f76d00fe31ff05d187181afb2b4235088333c4ccd"
+      },
+      {
+        "name": "replay-two-rules",
+        "digest": "ef6cb066239c52cf702161120257cf90daa935e99303cb6e00beb48ca1d4e52b"
+      },
+      {
+        "name": "decode-at-limit",
+        "digest": "ff639745c39010edca37ddc059c50f5fa68518502bd6605ee63ad8c4646f0430"
+      },
+      {
+        "name": "arithmetic-at-quota",
+        "digest": "f42e48bc5091251fdc609d1f4bcd3149be4fcc9a4c9275983e068188a9f32e2c"
+      },
+      {
+        "name": "transitions-at-limit",
+        "digest": "d2f19fd1daf4a09af9ae0942c9261a66beeb5782aee5a978daaccb4c436e1be4"
+      },
+      {
+        "name": "pivots-at-limit",
+        "digest": "95c8b8fd0d8b66a39904e9bae6269b16f9268fb4a0ea264b7916ff904b9baabf"
+      },
+      {
+        "name": "neg-missing-case",
+        "digest": "daa8f733c857d224f9a9cb77b37bd26f1917be276ea1e4c2816dbd96971c9e30"
+      },
+      {
+        "name": "neg-corrupt-head",
+        "digest": "a8f86dd54ddf366e8ae670198600b1dfbb3ff70c021f1645f7683d799c03dda4"
+      },
+      {
+        "name": "neg-corrupt-frame",
+        "digest": "3854915c0352447f9992c81ef839aaa3d1171873dff0da91a8fe6cbf6a8c3d8a"
+      },
+      {
+        "name": "neg-corrupt-body",
+        "digest": "3fad475513a718fc739fcf4c35bb1e80ae053e9c25640431d526139cdad18d2e"
+      },
+      {
+        "name": "neg-corrupt-marker",
+        "digest": "1bcadd6c5ef9531051ed9c58fc115dfbafaf8b4dcd70568f8156e686b47cfa44"
+      },
+      {
+        "name": "neg-backup-signature",
+        "digest": "fe3a9712a4123d4b07bacd039a9db8d4949673fc3d8c5e50a3810dfa525c32cd"
+      },
+      {
+        "name": "neg-backup-altered",
+        "digest": "ea3e89ae897075d92fd6c598bdf9ef6d008ca466f8195c316a5e6d39c537f5cc"
+      },
+      {
+        "name": "neg-reader-build",
+        "digest": "59f89177ea5342c4229784d34e174b76823a2b89f8bf254c000f534cc2e6cbee"
+      },
+      {
+        "name": "neg-head-gap",
+        "digest": "6c9edb60f9c86c299ab14903196181634e79b6b83d9abfa761151b39ff8486f3"
+      },
+      {
+        "name": "neg-decode-over-limit",
+        "digest": "289407b4787f1292bc60064d0c00b9efd14159f50ce55e0a28935a1bd3aa1503"
+      },
+      {
+        "name": "neg-reference-cycle",
+        "digest": "86333e6365b0febe08828f6451363f99ed7bf41582b999e6a96b1cd14834e16e"
+      },
+      {
+        "name": "neg-arithmetic-over-quota",
+        "digest": "0e925cb015bff9b20fab6f59994832746f740165a0ac10eefe55d4364e11d0ba"
+      },
+      {
+        "name": "neg-overflow",
+        "digest": "4a54dd7e759ff8f37ffca6c1bcf146b11aa245114da33e4b2c34e48635012760"
+      },
+      {
+        "name": "neg-transitions-over-limit",
+        "digest": "51efe76ff24e4fc27a64b146be8bd48b18a96742fdced71d280a9b51d825314c"
+      },
+      {
+        "name": "neg-pivots-over-limit",
+        "digest": "5cb96b2311ae7d3eace5415be127b4953cb83fb507d2539ae8f2b7a5981e179c"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

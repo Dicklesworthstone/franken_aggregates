@@ -1,0 +1,318 @@
+# GATE-FCST-01 M0 (BD-020): a witnessed tape of three forecasts, its chronology controls (§11.4, §11.7) and the archive
+# without a first print (§38.9). The original Day-1 tape is not here: its forecasts have no time proof yet, and until
+# they have one this stage says nothing about them.
+#
+# Derivation. No value here was read from a run of the ledger:
+# - commitments: derive_stages.py encodes the roster, the commitments and the manifest itself (RFC 8785, BLAKE3 and
+#   SHA-256) and has to arrive at `proof.subject`, which block 981244 of Bitcoin carries. One changed byte in [roster],
+#   [commitment], [tapes] or [[forecasts]] therefore needs a new stamp.
+# - `proof.upper_bound`: the median time of the eleven headers after that block (ADR-FCST-02).
+# - scores: the forecast of 312.50 index points misses the first print of 312.00 by .50, and the baseline of 310.00
+#   misses it by 2.00. The revision to 312.60 would have made the forecast look five times as good.
+# - refusals: §11.7 gives late intake and time proofs of something else 308, and omission, early publication, a wrong
+#   revision and a future ancestor 222. A publication that nobody witnessed is an unverified edition, so 222 as well.
+#
+# Keys and tape are made for this test. The roster says `synthetic = false` because only then does the importer ask for
+# a time proof. That makes it a protocol control and no evidence that anybody captured a real forecast.
+#
+# Each control is `p1-resolved` or `every-due-row-closed` with one change. `because` is the reason that the refusal has
+# to give, since several of them share a code.
+
+[trust]
+id = "trust.bd020.independent.v1"
+principal = "bd020-independent-witness"
+
+[proof]
+subject = "8aff42b9762ffd9c50e789b11c9603b7b8a3675f2bca6ee40e3ea52f82f8a1bc"
+upper_bound = "1797985736000000000" # 2026-12-23T00:28:56Z
+
+[roster]
+schema = "fquarry.forecast_roster.v1"
+roster_id = "roster.bd020.day1.v1"
+roster_principal = "independent-roster-fixer"
+lanes_file_digest = "59b249eedb483ccad820b331c23adf5f39929309ab7a21a29c4edbb822651d6a" # registries/forecast_lanes.toml
+synthetic = false
+
+[[roster.rows]]
+opportunity = "opp.bls.wpu1321.2026-12"
+lane = "RL-AGG-03"
+publisher = "BLS"
+series = "WPU1321"
+period = "2026-12"
+support = "US"
+publisher_unit = "index_points"
+outcome_vintage = "preliminary_first_print"
+coverage = "full"
+missingness_policy = "withheld_never_imputed"
+lead_class = "RegisteredNowcast"
+resolver = "resolver.bls.wpu1321.v1"
+due = true
+
+[roster.rows.scoring_baseline]
+baseline_id = "seasonal_persistence_v1"
+scoring_rule = "mae_exact_scaled"
+description = "12-month seasonal persistence"
+
+[[roster.rows]]
+opportunity = "opp.dot.tx.item247.2026-12"
+lane = "RL-AGG-04"
+publisher = "TxDOT"
+series = "ITEM-247"
+period = "2026-12"
+support = "TX"
+publisher_unit = "USD/short_ton"
+outcome_vintage = "first_bid_tab"
+coverage = "full"
+missingness_policy = "withheld_never_imputed"
+lead_class = "StrictForesight"
+resolver = "resolver.dot.v1"
+due = true
+
+[roster.rows.scoring_baseline]
+baseline_id = "dot_seasonal_baseline_v1"
+scoring_rule = "mae_exact_scaled"
+description = "DOT seasonal persistence"
+
+[[roster.rows]]
+opportunity = "opp.bls.n8.archive.2026-12"
+lane = "RL-AGG-03"
+publisher = "BLS"
+series = "WPU1321-N8"
+period = "2026-12"
+support = "US"
+publisher_unit = "index_points"
+outcome_vintage = "preliminary_first_print"
+coverage = "full"
+missingness_policy = "withheld_never_imputed"
+lead_class = "RegisteredNowcast"
+resolver = "resolver.bls.wpu1321.v1"
+due = true
+
+[roster.rows.scoring_baseline]
+baseline_id = "seasonal_persistence_v1"
+scoring_rule = "mae_exact_scaled"
+description = "12-month seasonal persistence"
+
+# What every commitment says. The rest of it repeats its roster row.
+[commitment]
+schema = "fquarry.forecast_commitment.v1"
+author = "bd020-forecaster"
+segment = "seg.bd020.q4"
+model = "83405ed7f4f7e1718590789ddc2fa1f07917654c049090d90558c0728967efc2" # BLAKE3 of `model-bd020-v1`
+inputs = '{"as_of":"2026-11-30"}'
+known_from = "1796083200000000000" # 2026-12-01
+valid_at = "1798761600000000000" # 2027-01-01
+
+# One per roster row, in the order of the rows, in hundredths of the publisher's unit.
+[[forecasts]]
+distribution = '{"median_scaled":"31250"}'
+baseline = '{"median_scaled":"31000"}'
+
+[[forecasts]]
+distribution = '{"median_scaled":"2450"}'
+baseline = '{"median_scaled":"2600"}'
+
+[[forecasts]]
+distribution = '{"median_scaled":"31250"}'
+baseline = '{"median_scaled":"31000"}'
+
+# The dates of the four stamped tapes, in the order of the stamp.
+[[tapes]]
+name = "main"
+intake_deadline = "1798675200000000000" # 2026-12-31
+earliest_disclosure = "1799933400000000000" # 2027-01-14T13:30Z
+known_until = "1797811200000000000" # 2026-12-21
+
+[[tapes]]
+name = "deadline-passed"
+intake_deadline = "1797897600000000000" # 2026-12-22, before the proof
+earliest_disclosure = "1799933400000000000"
+known_until = "1797811200000000000"
+
+[[tapes]]
+name = "already-disclosed"
+intake_deadline = "1798675200000000000"
+earliest_disclosure = "1797897600000000000" # 2026-12-22, before the proof
+known_until = "1797811200000000000"
+
+[[tapes]]
+name = "later-inputs"
+intake_deadline = "1798675200000000000"
+earliest_disclosure = "1799933400000000000"
+known_until = "1798588800000000000" # 2026-12-30, after the proof
+
+# What the archive holds. The witness signs each release as it stands here.
+[releases.first]
+opportunity = "opp.bls.wpu1321.2026-12"
+cell = "WPU1321:2026-12"
+edition = "preliminary_first_print"
+first_print_available = true
+disclosed = "1799933400000000000"
+value = "31200"
+
+[releases.revised]
+opportunity = "opp.bls.wpu1321.2026-12"
+cell = "WPU1321:2026-12"
+edition = "revised_4m"
+first_print_available = true
+disclosed = "1799933400000000000"
+value = "31260"
+
+# The release slipped out before the witness had the forecast.
+[releases.leaked]
+opportunity = "opp.bls.wpu1321.2026-12"
+cell = "WPU1321:2026-12"
+edition = "preliminary_first_print"
+first_print_available = true
+disclosed = "1797897600000000000"
+value = "31200"
+
+[releases.bid-tab]
+opportunity = "opp.dot.tx.item247.2026-12"
+cell = "ITEM-247:2026-12"
+edition = "first_bid_tab"
+first_print_available = true
+disclosed = "1799933400000000000"
+value = "2400"
+
+[releases.archive]
+opportunity = "opp.bls.n8.archive.2026-12"
+cell = "WPU1321-N8:2026-12"
+edition = "preliminary_first_print"
+first_print_available = true
+disclosed = "1799933400000000000"
+value = "31200"
+
+[releases.archive-gap]
+opportunity = "opp.bls.n8.archive.2026-12"
+cell = "WPU1321-N8:2026-12"
+edition = "preliminary_first_print"
+first_print_available = false
+disclosed = "1799933400000000000"
+value = "31200"
+
+# A case imports a tape (`main` unless it names another), resolves its rows against `releases` in that order and, with
+# `audit`, asks whether every due row is closed. `change` is what the reporter does after the witness has signed:
+#   no-trust-file              the importer is not told whom to trust
+#   other-inputs               the first forecast names other inputs, and its commitment fits them
+#   other-forecast             one digit of the first forecast differs from the committed one
+#   witness-of-the-next-row    the first forecast comes with the record and the time proof of the second
+#   last-row-omitted           the third forecast is not on the tape
+#   no-time-proof              the first forecast comes with the signed record only
+#   proof-of-another-day       the first forecast is in a second manifest, and the proof is that of the first
+#   earlier-time               the signed record states a second less than the proof shows
+#   other-release-witnessed    the last release comes with the witness record of `archive`
+#   release-unwitnessed        the last release comes without a witness record
+#   first-print-denied         the last release says that the first print is missing, which the witness did not sign
+
+[[cases]]
+name = "p1-resolved"
+releases = ["first"]
+outcome = "Resolved: misses 31200 by 50, the baseline by 200"
+
+[[cases]]
+name = "every-due-row-closed"
+releases = ["first", "bid-tab", "archive-gap"]
+audit = true
+outcome = "3 of 3 due rows closed: Resolved, Resolved, Unresolved"
+
+[[cases]]
+name = "n1-late-intake"
+tape = "deadline-passed"
+refused = { step = "import", code = 308, because = "late intake (N1)" }
+
+[[cases]]
+name = "n2-proof-of-other-inputs"
+change = "other-inputs"
+refused = { step = "import", code = 308, because = "does not match recomputed commitment" }
+
+[[cases]]
+name = "n3-proof-of-another-opportunity"
+change = "witness-of-the-next-row"
+refused = { step = "import", code = 308, because = "does not match recomputed commitment" }
+
+[[cases]]
+name = "n4-omitted-before-capture"
+change = "last-row-omitted"
+releases = ["first", "bid-tab"]
+audit = true
+refused = { step = "audit", code = 222, because = "pre-capture omission (N4)" }
+
+[[cases]]
+name = "n5-published-early"
+releases = ["leaked"]
+refused = { step = "resolve", code = 222, because = "early publication (N5)" }
+
+[[cases]]
+name = "n6-wrong-revision"
+releases = ["revised"]
+refused = { step = "resolve", code = 222, because = "wrong revision (N6)" }
+
+[[cases]]
+name = "n7-future-ancestor"
+tape = "later-inputs"
+refused = { step = "import", code = 222, because = "future ancestor (N7)" }
+
+# Outside the 7/7 (§11.7).
+[[cases]]
+name = "n8-first-print-missing"
+releases = ["archive-gap"]
+outcome = "Unresolved: score withheld"
+
+[[cases]]
+name = "neg-published-before-intake"
+tape = "already-disclosed"
+refused = { step = "import", code = 222, because = "early publication (N5)" }
+
+[[cases]]
+name = "neg-no-trust-file"
+change = "no-trust-file"
+refused = { step = "import", code = 308, because = "independent witness trust root not configured" }
+
+[[cases]]
+name = "neg-forecast-changed"
+change = "other-forecast"
+refused = { step = "import", code = 308, because = "pinned Distribution stream BLAKE3 digest mismatch" }
+
+[[cases]]
+name = "neg-no-time-proof"
+change = "no-time-proof"
+refused = { step = "import", code = 308, because = "absent; the signature alone does not show when" }
+
+[[cases]]
+name = "neg-proof-of-another-day"
+change = "proof-of-another-day"
+refused = { step = "import", code = 308, because = "the time proof is not for manifest 2" }
+
+[[cases]]
+name = "neg-earlier-time-stated"
+change = "earlier-time"
+refused = { step = "import", code = 308, because = "the stated upper bound differs" }
+
+[[cases]]
+name = "neg-release-of-another-row"
+releases = ["first"]
+change = "other-release-witnessed"
+refused = { step = "resolve", code = 222, because = "publication witness covers opportunity" }
+
+[[cases]]
+name = "neg-release-unwitnessed"
+releases = ["first"]
+change = "release-unwitnessed"
+refused = { step = "resolve", code = 222, because = "missing independent publication_witness" }
+
+[[cases]]
+name = "neg-first-print-denied"
+releases = ["first"]
+change = "first-print-denied"
+refused = { step = "resolve", code = 222, because = "publication witness says first_print_available" }
+
+[[cases]]
+name = "neg-resolved-twice"
+releases = ["first", "first"]
+refused = { step = "resolve", code = 222, because = "already closed as `Resolved`" }
+
+[[cases]]
+name = "neg-gap-filled-later"
+releases = ["archive-gap", "archive"]
+refused = { step = "resolve", code = 222, because = "already closed as `Unresolved`" }

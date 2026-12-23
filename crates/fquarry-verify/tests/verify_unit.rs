@@ -1481,6 +1481,40 @@ fn source_tree_digest_matches_bd001_producer_known_answer() {
     );
 }
 
+/// The verifier skips what rch adds to a clean build tree, as the producer does (`what_rch_adds_to_a_clean_build_is_not_source`
+/// in `crates/xtask/tests/source_tree_kat.rs`). Any other file still counts.
+#[test]
+fn what_rch_adds_to_a_clean_build_is_not_source() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_source_tree_kat_fixture(tmp.path());
+    for (rel, bytes) in [
+        (".rch-clean-overlay-base.tar", &b"the commit's archive"[..]),
+        (".rch-tmp/rustc.tmp", b"scratch"),
+        (".rch-go/cache/x", b"cache"),
+    ] {
+        let path = tmp.path().join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, bytes).expect("write");
+    }
+    let mut manifest = sample_clean_build_manifest();
+    manifest.source_tree = WireDigest::parse_hex(SOURCE_TREE_KAT).expect("kat hex");
+    assert_eq!(
+        manifest
+            .verify_directory_tree(tmp.path())
+            .expect("rch's own files are skipped"),
+        manifest.source_tree
+    );
+
+    fs::write(tmp.path().join(".rch-other"), b"not rch's").expect("write");
+    let err = manifest
+        .verify_directory_tree(tmp.path())
+        .expect_err("another file must be refused");
+    assert!(
+        err.contains("differs from CleanBuildManifest.source_tree"),
+        "{err}"
+    );
+}
+
 /// Symlinks inside a clean source tree are refused, never followed or hashed.
 #[cfg(unix)]
 #[test]

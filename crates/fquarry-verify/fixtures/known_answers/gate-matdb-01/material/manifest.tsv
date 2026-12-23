@@ -1,0 +1,8 @@
+frankensim.matdb-manifest.v3
+pack_id	aggdb-m0-synthetic-material
+redistribution	permitted	Synthetic rows written for this repository; its LICENSE file permits their redistribution
+citation	Synthetic aggregate catalogue rows of GATE-MATDB-01; not a measurement of any product
+license	LicenseRef-franken-aggregates-LICENSE
+source	rows	properties.tsv	material-tsv-v1
+property	soundness_loss	magnesium_sulfate_soundness_loss	dimensional
+axis	solution_temperature	T	absolute-temperature

@@ -1,0 +1,734 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "qual-01-c117-fines": "protocol_control",
+    "qual-02-sand-equivalent": "protocol_control",
+    "qual-03-clay-mass": "protocol_control",
+    "qual-04-response-indices": "protocol_control",
+    "qual-05-d4791-shape": "protocol_control",
+    "qual-06-specific-gravity": "protocol_control",
+    "qual-07-durability-false-friends": "protocol_control",
+    "qual-13-no-claim-flags": "protocol_control",
+    "documents": "pinned_empirical",
+    "second-reading": "protocol_control",
+    "source-registry": "protocol_control",
+    "crsqc.adoption.json": "pinned_empirical",
+    "crsqc.rows": "pinned_empirical",
+    "brsqc.adoption.json": "pinned_empirical",
+    "brsqc.rows": "pinned_empirical",
+    "brsqc_lightweight.adoption.json": "pinned_empirical",
+    "brsqc_lightweight.rows": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-QUAL-01",
+    "scope": "bd-021.07-gate-qual-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "84809e6cca9475024e678b3f7e61485cd95ec6e26f8f87f5aff3756a33941ed1",
+        "mutated_controls": "d424ed58ade397f7664427817ed962d79ef504c6c580de6cdcec5503cc5f2967"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-021.07.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "ka-agg-15",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-05-shape",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-06-gravity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-08-pit-report",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-08-riprap-in-time",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-09-two-programs",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-10-flags",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-12-lists",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "qual-13-no-claim",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-c136-mix",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-sand-equivalent",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-pi-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-mbv-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-organic-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-non-plastic-zero",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-shape-count",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-shape-ratio",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-gravity-dry-weights",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-gravity-mislabelled",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-la-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-soundness-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-micro-deval-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-asr-average",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swap-c131-to-c535",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swap-c535-to-c131",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swap-na2so4-to-mgso4",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swap-mgso4-to-na2so4",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swap-c1260-to-c1293",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-hma-wearing",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-riprap-expired",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-without-tables",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-program",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-table",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-column",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-edition",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-flag",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-adot-qualified",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-kytc-qualified",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-raw-export",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "ka-agg-15",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-05-shape",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-06-gravity",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-08-pit-report",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-08-riprap-in-time",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-09-two-programs",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-10-flags",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-12-lists",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "qual-13-no-claim",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-c136-mix",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-sand-equivalent",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-pi-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-mbv-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-organic-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-non-plastic-zero",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-shape-count",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-shape-ratio",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-gravity-dry-weights",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-gravity-mislabelled",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-la-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-soundness-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-micro-deval-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-asr-average",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swap-c131-to-c535",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swap-c535-to-c131",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swap-na2so4-to-mgso4",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swap-mgso4-to-na2so4",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swap-c1260-to-c1293",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-hma-wearing",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "neg-riprap-expired",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-without-tables",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-no-program",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-no-table",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-no-column",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-no-edition",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-no-flag",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-adot-qualified",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-kytc-qualified",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-raw-export",
+        "expected_cut": "cut.m0.gate_qual_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      }
+    ],
+    "terminal_position": "39",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-qual-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_qual_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "ka-agg-15",
+        "digest": "40c8ce4c5d39e4d87f7ea85f5fb8a32cd846306dce372cb7d467d16c6a84b85a"
+      },
+      {
+        "name": "qual-05-shape",
+        "digest": "7a2e8e7511f7171332b445e293c3b065308cfcab0c9c647e673f04ba18c8ff24"
+      },
+      {
+        "name": "qual-06-gravity",
+        "digest": "8a7ffbe2d1ec324ca85a3eba376393c6f9a5fcf50e480f7fabcf4004225e0557"
+      },
+      {
+        "name": "qual-08-pit-report",
+        "digest": "45a4fd1a08bec0fb0bbfe5795a654bbdd3237679f2be2a846c8177311b7ec17a"
+      },
+      {
+        "name": "qual-08-riprap-in-time",
+        "digest": "7b883c63e2ae9d31a94098c5162c01ebdbf431dd4af29c56d1a95d5bf3e3c3c8"
+      },
+      {
+        "name": "qual-09-two-programs",
+        "digest": "8d80797544de426fb101fc8b7d81d32fa5112537981adf1c829b76006959897c"
+      },
+      {
+        "name": "qual-10-flags",
+        "digest": "4f342f1456bf5d0f2ebb351bd0f5cb3efbef9edda441f22530a4da2c7ed9652d"
+      },
+      {
+        "name": "qual-12-lists",
+        "digest": "2cc7a490aa7cb3db9ca09efbcb99589a0f2917ee094e52c1da35f15c233962cf"
+      },
+      {
+        "name": "qual-13-no-claim",
+        "digest": "e3b4d3b9bea360857227c691c43d331e263877277e50dc171b69807864a8334e"
+      },
+      {
+        "name": "neg-c136-mix",
+        "digest": "479065430c52d4acb8c0fefd92833b2c5276383a4ac8ae1dfd745be6da8ccd6d"
+      },
+      {
+        "name": "neg-sand-equivalent",
+        "digest": "3469d3c112a281ecab13b0f741370b2e3ef5ef6226db2cc95d4a8b9715bef39b"
+      },
+      {
+        "name": "neg-pi-average",
+        "digest": "51ad10c405b01fe643ce6dc3837b4e54b927e44826a7c11335b3ea4184a768d8"
+      },
+      {
+        "name": "neg-mbv-average",
+        "digest": "7fcbeea0f55c4d5031ad466b1905ac3909c0b31f1c00a9941dda309a54ef31c3"
+      },
+      {
+        "name": "neg-organic-average",
+        "digest": "919348e6f7c2e05f60c2ab905a5e27bc3f1eaba93d615200f663df727596d31a"
+      },
+      {
+        "name": "neg-non-plastic-zero",
+        "digest": "e40c615c755fde14cfd31cd1eb8e12b5f0bb4d98a86dc4997b8b3aff22c54d7b"
+      },
+      {
+        "name": "neg-shape-count",
+        "digest": "7cbeade87863971a65c5a2b0a72b255372ea50a8f38a8f3d6e9f39b12dcd0b54"
+      },
+      {
+        "name": "neg-shape-ratio",
+        "digest": "1bb5d410b066abd2a8f618bba258db9accdc4bf07b234463a4961db23e8e90c2"
+      },
+      {
+        "name": "neg-gravity-dry-weights",
+        "digest": "69966644424aecbe33c723444c89ac6c699490635f31751d18ba574cb0f0785d"
+      },
+      {
+        "name": "neg-gravity-mislabelled",
+        "digest": "dd964628b8eda04c407694922966dbc349a36828d15b6192f2dd3c0904fe3f27"
+      },
+      {
+        "name": "neg-la-average",
+        "digest": "e9eeeff28a8f2992ea24f9a36dd7e84b419a74e5e2a2814460141a27f3290b97"
+      },
+      {
+        "name": "neg-soundness-average",
+        "digest": "490c573eb0619668cbf228366f86de10aef172c727740449c4ecd6c2a6cce4d1"
+      },
+      {
+        "name": "neg-micro-deval-average",
+        "digest": "dad34b11c4089b9d0a7e3d8d4b38f6fc8eb6d6e96c1cd3390756388a484a8a0a"
+      },
+      {
+        "name": "neg-asr-average",
+        "digest": "08e05b4deb6195fd7c0789a85c79372449f34ae2027848f00675ad09e0740e70"
+      },
+      {
+        "name": "neg-swap-c131-to-c535",
+        "digest": "fb50add4ec6551eb989db47991cb7469c252e025904988833c58bac3d0f4f94d"
+      },
+      {
+        "name": "neg-swap-c535-to-c131",
+        "digest": "4b2e514cabfa30312cb8c40a4c9b1630cde64ac76b8a92609540c0d7b6009221"
+      },
+      {
+        "name": "neg-swap-na2so4-to-mgso4",
+        "digest": "4dec35c013d616b2db7639a4ba768077017d88ee368660148f2b08e8e583db2d"
+      },
+      {
+        "name": "neg-swap-mgso4-to-na2so4",
+        "digest": "27893fc7b2bd41c85f96f9c7bb921e72ebe96b321cd2b7a31baa7022bc9bd50b"
+      },
+      {
+        "name": "neg-swap-c1260-to-c1293",
+        "digest": "eda80e0fc0e78c643e7830bb0c19c47a4c00aabe4d93ce05bbdee7a5c03edc43"
+      },
+      {
+        "name": "neg-hma-wearing",
+        "digest": "9087bc25d0ee2486e370e2d6b25947d48ba7430492cedf2edef8ff1032e5545e"
+      },
+      {
+        "name": "neg-riprap-expired",
+        "digest": "c239bfe53559f19fea5140dec13b3f23938b439b773873bd5807de5d446ebc14"
+      },
+      {
+        "name": "neg-without-tables",
+        "digest": "78f0869f3b4882895d5a06216302c102b8d6d1775906726cd08addf1fc580f81"
+      },
+      {
+        "name": "neg-no-program",
+        "digest": "9e1974ed8a3c6fd20f72d2c94a9f8d0c764f98a57b89cb86e072bc824503cf95"
+      },
+      {
+        "name": "neg-no-table",
+        "digest": "b8f246c4d21abfe00282bf0008d6297dda1b3ab5f01797cff252994cfcd948db"
+      },
+      {
+        "name": "neg-no-column",
+        "digest": "5856d79e404cbf71aeb9fb0633bc90b184ef8545689a01c815d72add5e7ab981"
+      },
+      {
+        "name": "neg-no-edition",
+        "digest": "6aedc55ea5c6cb75f1ca921157c003a20dc4e70e379c07b5b37a1df3eb22a7db"
+      },
+      {
+        "name": "neg-no-flag",
+        "digest": "214d9fb0eb080ed99eef2ad838740fad4dbe66c1c0c00e19c2e7f1b3c27deee0"
+      },
+      {
+        "name": "neg-adot-qualified",
+        "digest": "6d5d4681c3fb913e52286197bc81014eb8ab0b5a3beb0a8deda99bffcef0dbf2"
+      },
+      {
+        "name": "neg-kytc-qualified",
+        "digest": "7ae32698d0edf630751fcab9794b5e406eb22cdf7eb1e76fbfb733e62fe922df"
+      },
+      {
+        "name": "neg-raw-export",
+        "digest": "bdf7450d8c8a388495cd271716cba3ee9cf6b637105e927cba71262ca67a5550"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

@@ -1,0 +1,412 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-AUTH-04",
+    "scope": "bd-009-gate-auth-04-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "96ab819a7a9c20bb3b17aaae2d69908ef15911b20371291e97f9dd5d4467547d",
+        "mutated_controls": "9ba69d1036dc3c904f7d73f68091663b79dc5f105abe406612641245b87e59e0"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-009.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "provisioned-roots",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "complete-panel",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "complete-retried-and-refused",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-truncated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-terminal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-stale-terminal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-divergent-terminal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-altered-payload",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-late",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-backdated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-wrong-author",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-wrong-vintage",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-suppressed-opportunity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-pre-capture-omission",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-published-before-cutoff",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-loss-left-off-scorecard",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-first-print",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-reporter-roster",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ledger-01-replay",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-other-world",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-stronger-class",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "provisioned-roots",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "complete-panel",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "complete-retried-and-refused",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-truncated",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-missing-terminal",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-stale-terminal",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-divergent-terminal",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-altered-payload",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-late",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-backdated",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-wrong-author",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-wrong-vintage",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-suppressed-opportunity",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-pre-capture-omission",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-published-before-cutoff",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-loss-left-off-scorecard",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-no-first-print",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "neg-reporter-roster",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "ledger-01-replay",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-other-world",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-stronger-class",
+        "expected_cut": "cut.m0.gate_auth_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "21",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-auth-04-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_auth_04.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "provisioned-roots",
+        "digest": "34faf77562c9f6b19fec34d3aa654deabc1d323e64ed4b750c986f1b120df93d"
+      },
+      {
+        "name": "complete-panel",
+        "digest": "e5e17b00aebdb52807e6055217ffc378c6e1bd391a7b7c1b258f6c4ce5ed7dbd"
+      },
+      {
+        "name": "complete-retried-and-refused",
+        "digest": "fe68d9ae5fd461b487447345d3a6424a467a8fc302961de01c0a9c7fcc0426d6"
+      },
+      {
+        "name": "neg-truncated",
+        "digest": "6b841747f44364aa17c3832d78ae7216fe29c5e2d6278979e833c18a939fc133"
+      },
+      {
+        "name": "neg-missing-terminal",
+        "digest": "104410ae589d57d3e18d3e2f9e6b7ab25ef5e54e979117442a381e3e087cdfcd"
+      },
+      {
+        "name": "neg-stale-terminal",
+        "digest": "b2b2ff5238331b730c6d660509e4bc21f65ff7d9f6841862f9f8c7761ba3f0da"
+      },
+      {
+        "name": "neg-divergent-terminal",
+        "digest": "0e3d1db83e05b803e1dd0025289c773b5f8781672b853cd1390e1ad43e99551d"
+      },
+      {
+        "name": "neg-altered-payload",
+        "digest": "b610bba4336de74adbd52c75495821e424d5dde8f642bf3f33e3529330009cf3"
+      },
+      {
+        "name": "neg-late",
+        "digest": "0ea38849b3d10d521823dfeb448e6d8bcf5e92106b925a2054c7c8c201b453fd"
+      },
+      {
+        "name": "neg-backdated",
+        "digest": "cdd0c421bfff7c28c2a27192dbe89b8c6600c98abf46432c8d3b90028c98017a"
+      },
+      {
+        "name": "neg-wrong-author",
+        "digest": "9aaeab0a012c1cc6a9be51657e7393b127698525788f62061ff679d6c7960cf8"
+      },
+      {
+        "name": "neg-wrong-vintage",
+        "digest": "eb6d47c915e1559d8100c2de2dcd132ef1fc60873d3890f4a6468dcd41a4088f"
+      },
+      {
+        "name": "neg-suppressed-opportunity",
+        "digest": "8c2a50662729269da63b5bd3a2ed2c0f5fe305e732dc3b5fc680b5dc1b34eb35"
+      },
+      {
+        "name": "neg-pre-capture-omission",
+        "digest": "25b141ef15c628d9391bca368d16bc4069d5bb751c502d8304ce938e5a4ec6b1"
+      },
+      {
+        "name": "neg-published-before-cutoff",
+        "digest": "81b9c92876797efbe5df54009df36814da75421ea3037943df6da659afa1deed"
+      },
+      {
+        "name": "neg-loss-left-off-scorecard",
+        "digest": "febcf6a8f9c0e8129408a6d677e30fc8a5d31ffab950a498a6ab35fb9d0cae78"
+      },
+      {
+        "name": "neg-no-first-print",
+        "digest": "71c1aa35aa30e42a4883d185a01abf3e48247be5958834f7f21a2f8a521ce9cb"
+      },
+      {
+        "name": "neg-reporter-roster",
+        "digest": "dbca336f796e1db305a8ca7e409c0e0dfa26a6dfde7db5a57b53424014084fa9"
+      },
+      {
+        "name": "ledger-01-replay",
+        "digest": "c0e324933337b5de48f93338c1c6909ff6ea7ff02ac1d2f26fb4ecf93e162ef0"
+      },
+      {
+        "name": "neg-other-world",
+        "digest": "cbc8c7bfe1b9045cf4ce3bb2b3fdd8ce48c7c4a66de60f6f6d13369e122d1ecf"
+      },
+      {
+        "name": "neg-stronger-class",
+        "digest": "7679782a1eb9018ea51378f35b4f90f5a51b75691756eaeecbf2fac2efe36546"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

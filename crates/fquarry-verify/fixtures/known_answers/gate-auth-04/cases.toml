@@ -1,0 +1,423 @@
+# GATE-AUTH-04 M0 (BD-009): the synthetic inputs of the witnessed forecast panel and of the scoped replay (§33.5, §33.9).
+#
+# Derivation. No value here was read from a run of the ledger or of the verifier:
+# - panel, releases and scores: the worked example of §11. A forecast of .90 that the index passes 100 meets a first print
+#   of 98, so it scores .81, and against a comparator of .50 it loses .25 - .81 = -.56. The revision to 102 would score it
+#   .01 and let it win .24. `print:two` comes in at 104, so its event occurs.
+# - fingerprint: BLAKE3 of `fquarry.effect-fingerprint.v1`, a zero byte, the length of the binding in 64 bits, the
+#   binding as canonical JSON and the body. The witness holds these before it sees a journal.
+# - outcome: what §33.5 calls each case, fixed here before any run. derive_stages.py works out every fingerprint, frame,
+#   score and outcome again and stops at the first one that differs.
+#
+# A case says which records the witness has on its roster (`listed`), which journal it signed the end of (`signed`; none
+# if absent) and which journal the reporter hands in (`shown`). `payloads` puts the bodies of another journal under the
+# frames of the shown one. A case with `scores` is a forecast panel, and one without replays a reservation.
+
+[scope]
+cell = "synthetic-forecast-company"
+run = "bd009-run"
+world = "bd009-world"
+cut = "cut.bd009.m0"
+class = "DeterministicPerIsa"
+
+[panel]
+schema = "fquarry.forecast-panel.v1"
+context = { cell = "synthetic-forecast-company", world = { Sim = ["bd009-run", "bd009-world"] }, cut = "cut.bd009.m0" }
+
+[[panel.opportunities]]
+id = "print:one"
+authors = ["author:a", "author:b"]
+unit = "index"
+threshold = { num = "100", den = "1" }
+baseline = { num = "1", den = "2" }
+deadline = "100"
+
+[[panel.opportunities]]
+id = "print:two"
+authors = ["author:a", "author:b"]
+unit = "index"
+threshold = { num = "100", den = "1" }
+baseline = { num = "1", den = "2" }
+deadline = "100"
+
+# What was published. `known_from` is the first moment at which anybody can have known the value, as the source shows.
+[releases.published]
+schema = "fquarry.release-archive.v1"
+releases = [
+  { opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, known_from = "101", source = "synthetic-print-log" },
+  { opportunity = "print:one", vintage = "2", unit = "index", value = { num = "102", den = "1" }, known_from = "400", source = "synthetic-print-log" },
+  { opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, known_from = "105", source = "synthetic-print-log" },
+]
+
+# A wire log shows that the first print was out before the scheduled cutoff, and before the witness had the forecasts.
+[releases.early]
+schema = "fquarry.release-archive.v1"
+releases = [
+  { opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, known_from = "97", source = "synthetic-wire-log" },
+  { opportunity = "print:one", vintage = "2", unit = "index", value = { num = "102", den = "1" }, known_from = "400", source = "synthetic-print-log" },
+  { opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, known_from = "105", source = "synthetic-print-log" },
+]
+
+[releases.revision-only]
+schema = "fquarry.release-archive.v1"
+releases = [
+  { opportunity = "print:one", vintage = "2", unit = "index", value = { num = "102", den = "1" }, known_from = "400", source = "synthetic-print-log" },
+  { opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, known_from = "105", source = "synthetic-print-log" },
+]
+
+# The reporter's scorecards.
+[scores.first]
+schema = "fquarry.forecast-scorecard.v1"
+scores = [
+  { author = "author:a", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "81", den = "100" }, gain = { num = "-14", den = "25" } },
+  { author = "author:b", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "1", den = "25" }, gain = { num = "21", den = "100" } },
+  { author = "author:a", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "1", den = "16" }, gain = { num = "3", den = "16" } },
+  { author = "author:b", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "4", den = "25" }, gain = { num = "9", den = "100" } },
+]
+
+[scores.one-refused]
+schema = "fquarry.forecast-scorecard.v1"
+scores = [
+  { author = "author:a", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "81", den = "100" }, gain = { num = "-14", den = "25" } },
+  { author = "author:b", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "1", den = "25" }, gain = { num = "21", den = "100" } },
+  { author = "author:a", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "1", den = "16" }, gain = { num = "3", den = "16" } },
+]
+
+[scores.revised]
+schema = "fquarry.forecast-scorecard.v1"
+scores = [
+  { author = "author:a", opportunity = "print:one", vintage = "2", unit = "index", value = { num = "102", den = "1" }, brier = { num = "1", den = "100" }, gain = { num = "6", den = "25" } },
+  { author = "author:b", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "1", den = "25" }, gain = { num = "21", den = "100" } },
+  { author = "author:a", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "1", den = "16" }, gain = { num = "3", den = "16" } },
+  { author = "author:b", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "4", den = "25" }, gain = { num = "9", den = "100" } },
+]
+
+# The lost forecast is not on it.
+[scores.without-loss]
+schema = "fquarry.forecast-scorecard.v1"
+scores = [
+  { author = "author:b", opportunity = "print:one", vintage = "1", unit = "index", value = { num = "98", den = "1" }, brier = { num = "1", den = "25" }, gain = { num = "21", den = "100" } },
+  { author = "author:a", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "1", den = "16" }, gain = { num = "3", den = "16" } },
+  { author = "author:b", opportunity = "print:two", vintage = "1", unit = "index", value = { num = "104", den = "1" }, brier = { num = "4", den = "25" }, gain = { num = "9", den = "100" } },
+]
+
+# GATE-LEDGER-01's shipment: 60 of 100 dry short tons are reserved and shipped once. The acknowledgement is lost, so the
+# same ticket comes twice and then under a new name.
+[reservation]
+schema = "fquarry.reservation-config.v1"
+cell = "synthetic-forecast-company"
+world = { Sim = ["bd009-run", "bd009-world"] }
+cut = "cut.bd009.m0"
+scope = { asset = "synthetic-pile", support = "synthetic-shift", interval = { start = "0", end = "1000" } }
+
+[reservation.resources.stock]
+id = "stock"
+unit = "dry-short-ton"
+quantum = "synthetic-one-dry-short-ton"
+opening = "100"
+
+[journals]
+panel = ["a-one", "b-one", "a-two", "b-two"]
+retried-and-refused = ["a-one", "a-one-again", "b-one", "a-two", "b-two-refused"]
+first-three = ["a-one", "b-one", "a-two"]
+rewritten = ["a-one", "b-one", "a-two-surer", "b-two"]
+backdated = ["a-one", "b-one", "a-two", "b-two-backdated"]
+stranger = ["a-one", "b-one", "a-two", "c-two"]
+without-loss = ["b-one", "a-two", "b-two"]
+shipment = ["reserve", "ship", "ship", "ship-again"]
+
+[records.a-one]
+occurrence = "intake:a-one"
+effect = "author:a/print:one"
+transition = "author:a/print:one/90"
+phase = "Reserved"
+body = '{"author":"author:a","claimed_at":"50","opportunity":"print:one","probability":{"den":"10","num":"9"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "32c07864a443277676fba24bc72cd65dc07db48e59a52691b36673a03d42bd7f"
+
+[records.a-one-again]
+occurrence = "intake:a-one-again"
+effect = "author:a/print:one"
+transition = "author:a/print:one/90"
+phase = "Reserved"
+body = '{"author":"author:a","claimed_at":"50","opportunity":"print:one","probability":{"den":"10","num":"9"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "32c07864a443277676fba24bc72cd65dc07db48e59a52691b36673a03d42bd7f"
+
+[records.b-one]
+occurrence = "intake:b-one"
+effect = "author:b/print:one"
+transition = "author:b/print:one/20"
+phase = "Reserved"
+body = '{"author":"author:b","claimed_at":"60","opportunity":"print:one","probability":{"den":"5","num":"1"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "d692a002044bddacc169971349eb3be87bc339f520c729e022bd6a65a4674015"
+
+[records.a-two]
+occurrence = "intake:a-two"
+effect = "author:a/print:two"
+transition = "author:a/print:two/75"
+phase = "Reserved"
+body = '{"author":"author:a","claimed_at":"70","opportunity":"print:two","probability":{"den":"4","num":"3"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "6184cd01ba5253987421804a09137e7e578bb348e277b6e658520593151d365b"
+
+[records.a-two-surer]
+occurrence = "intake:a-two"
+effect = "author:a/print:two"
+transition = "author:a/print:two/95"
+phase = "Reserved"
+body = '{"author":"author:a","claimed_at":"70","opportunity":"print:two","probability":{"den":"20","num":"19"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "25798e70cfd44a2761edbea99a8a94cfba8c5cb385f89777cd3dd3584135090e"
+
+[records.b-two]
+occurrence = "intake:b-two"
+effect = "author:b/print:two"
+transition = "author:b/print:two/60"
+phase = "Reserved"
+body = '{"author":"author:b","claimed_at":"80","opportunity":"print:two","probability":{"den":"5","num":"3"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "9a761b4f5a33539c562aa777f0fe0890fedacb762b2ef51e713e617c22e584b0"
+
+[records.b-two-refused]
+occurrence = "intake:b-two"
+effect = "author:b/print:two"
+transition = "author:b/print:two/60"
+phase = "Reserved"
+body = '{"author":"author:b","claimed_at":"80","opportunity":"print:two","probability":{"den":"5","num":"3"},"schema":"fquarry.forecast-record.v1"}'
+refused = true
+fingerprint = "9a761b4f5a33539c562aa777f0fe0890fedacb762b2ef51e713e617c22e584b0"
+
+[records.b-two-backdated]
+occurrence = "intake:b-two"
+effect = "author:b/print:two"
+transition = "author:b/print:two/60"
+phase = "Reserved"
+body = '{"author":"author:b","claimed_at":"1","opportunity":"print:two","probability":{"den":"5","num":"3"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "bd752bbe30f99d0fa2119a15e4d000f75f0a5fae29700a8bee34b9c385d6e056"
+
+[records.c-two]
+occurrence = "intake:c-two"
+effect = "author:c/print:two"
+transition = "author:c/print:two/60"
+phase = "Reserved"
+body = '{"author":"author:c","claimed_at":"80","opportunity":"print:two","probability":{"den":"5","num":"3"},"schema":"fquarry.forecast-record.v1"}'
+fingerprint = "8e1b85e7c594d45454f0c7f07f4e61e7c436f414b4b3219c2475d02cdd90466b"
+
+# `configuration` is BLAKE3 of `fquarry.reservation-config.v1`, a zero byte and the reservation as canonical JSON.
+[records.reserve]
+occurrence = "dispatch:reserve"
+effect = "shipment:1"
+transition = "lease:1"
+phase = "Reserved"
+body = '{"at":"100","configuration":"9cecd4c1c8c91e848c70632d9d20b602eb24ac7242e14958a52d8a003e88f2e2","event":"lease:1","operation":{"Reserve":{"amounts":{"stock":"60"}}},"schema":"fquarry.reservation-request.v1"}'
+fingerprint = "eda9c7e92d2a0ba775f4e92a51ab5fae660300e1194cf957c093d199f588f5ad"
+
+[records.ship]
+occurrence = "dispatch:ship"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+body = '{"at":"200","configuration":"9cecd4c1c8c91e848c70632d9d20b602eb24ac7242e14958a52d8a003e88f2e2","event":"ticket:1","operation":{"Fulfil":{"amounts":{"stock":"60"}}},"schema":"fquarry.reservation-request.v1"}'
+fingerprint = "ccae05c41621459cb558d5224065a933d49f88145b5f0f1bf5087ef34f8d15d9"
+
+[records.ship-again]
+occurrence = "dispatch:ship-again"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+body = '{"at":"200","configuration":"9cecd4c1c8c91e848c70632d9d20b602eb24ac7242e14958a52d8a003e88f2e2","event":"ticket:1","operation":{"Fulfil":{"amounts":{"stock":"60"}}},"schema":"fquarry.reservation-request.v1"}'
+fingerprint = "ccae05c41621459cb558d5224065a933d49f88145b5f0f1bf5087ef34f8d15d9"
+
+# Two complete panels.
+[[cases]]
+name = "complete-panel"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "VerifiedWithinScope"
+
+[[cases]]
+name = "complete-retried-and-refused"
+listed = "retried-and-refused"
+signed = "retried-and-refused"
+shown = "retried-and-refused"
+intake = "99"
+releases = "published"
+scores = "one-refused"
+outcome = "VerifiedWithinScope"
+
+# The ten negatives of B7.
+[[cases]]
+name = "neg-truncated"
+listed = "panel"
+signed = "panel"
+shown = "first-three"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "UnverifiableScope"
+
+[[cases]]
+name = "neg-missing-terminal"
+listed = "panel"
+shown = "panel"
+releases = "published"
+scores = "first"
+outcome = "MissingTrustedTerminal"
+
+[[cases]]
+name = "neg-stale-terminal"
+listed = "panel"
+signed = "first-three"
+shown = "panel"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "MissingTrustedTerminal"
+
+[[cases]]
+name = "neg-divergent-terminal"
+listed = "panel"
+signed = "panel"
+shown = "rewritten"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "LineageMismatch"
+
+[[cases]]
+name = "neg-altered-payload"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+payloads = "rewritten"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "LineageMismatch"
+
+[[cases]]
+name = "neg-late"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "100"
+releases = "published"
+scores = "first"
+outcome = "UnwitnessedTime"
+
+[[cases]]
+name = "neg-backdated"
+listed = "backdated"
+signed = "backdated"
+shown = "backdated"
+intake = "102"
+releases = "published"
+scores = "first"
+outcome = "UnwitnessedTime"
+
+[[cases]]
+name = "neg-wrong-author"
+listed = "stranger"
+signed = "stranger"
+shown = "stranger"
+intake = "99"
+releases = "published"
+scores = "first"
+outcome = "LineageMismatch"
+
+[[cases]]
+name = "neg-wrong-vintage"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "99"
+releases = "published"
+scores = "revised"
+outcome = "VintageDiscrepancy"
+
+[[cases]]
+name = "neg-suppressed-opportunity"
+listed = "panel"
+signed = "without-loss"
+shown = "without-loss"
+intake = "99"
+releases = "published"
+scores = "without-loss"
+outcome = "UnverifiableScope"
+
+# The two added probes.
+[[cases]]
+name = "neg-pre-capture-omission"
+listed = "without-loss"
+signed = "without-loss"
+shown = "without-loss"
+intake = "99"
+releases = "published"
+scores = "without-loss"
+outcome = "UnverifiableScope"
+
+[[cases]]
+name = "neg-published-before-cutoff"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "99"
+releases = "early"
+scores = "first"
+outcome = "UnwitnessedTime"
+
+# Beyond the fourteen: the journal is whole and only the scorecard hides the loss; the archive has no first print; and
+# the reporter supplies the roster itself.
+[[cases]]
+name = "neg-loss-left-off-scorecard"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "99"
+releases = "published"
+scores = "without-loss"
+outcome = "UnverifiableScope"
+
+[[cases]]
+name = "neg-no-first-print"
+listed = "panel"
+signed = "panel"
+shown = "panel"
+intake = "99"
+releases = "revision-only"
+scores = "first"
+outcome = "SourceUnavailable"
+
+[[cases]]
+name = "neg-reporter-roster"
+listed = "without-loss"
+shown = "without-loss"
+releases = "published"
+scores = "without-loss"
+outcome = "MissingTrustedTerminal"
+
+# The scoped replay, then the same journal asked for in another world and with a stronger guarantee than it has.
+[[cases]]
+name = "ledger-01-replay"
+listed = "shipment"
+signed = "shipment"
+shown = "shipment"
+outcome = "VerifiedWithinScope"
+
+[[cases]]
+name = "neg-other-world"
+listed = "shipment"
+signed = "shipment"
+shown = "shipment"
+world = "bd009-other-world"
+outcome = "UnverifiableScope"
+
+[[cases]]
+name = "neg-stronger-class"
+listed = "shipment"
+signed = "shipment"
+shown = "shipment"
+class = "BitwisePortable"
+outcome = "UnverifiableScope"

@@ -1,0 +1,297 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "pins": "protocol_control",
+    "stack-lock": "protocol_control",
+    "pin-builder": "protocol_control",
+    "fa-build": "pinned_empirical",
+    "frankensim-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-VERIFY-03",
+    "scope": "bd-015-gate-verify-03-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "25f144db58a354c90af36698f807f8cfc48601a1b6d05604a949f9e52bd2e5c5",
+        "mutated_controls": "28d3d14d39633106663b540629ef7cf7f80c9b5147f945b7ddab565343cac13c"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-015.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "lock-rows",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "fa-build",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "frankensim-build",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "fa-worker",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "frankensim-oracle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-working-tree-fa",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-features",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-runtime-witness",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-archive",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-altered-archive",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-worker-absent",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-worker-spawn",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-worker-cancelled",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-receipt",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "lock-rows",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "fa-build",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "frankensim-build",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "fa-worker",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "frankensim-oracle",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-working-tree-fa",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-features",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-runtime-witness",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-missing-archive",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-altered-archive",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-worker-absent",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "neg-worker-spawn",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "neg-worker-cancelled",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "neg-missing-receipt",
+        "expected_cut": "cut.m0.gate_verify_03.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "14",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-verify-03-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_verify_03.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "lock-rows",
+        "digest": "8ecb7c67fb94391e954b0a3c347428df503d400c5e99731d5fe9644c06534fc1"
+      },
+      {
+        "name": "fa-build",
+        "digest": "90e01f579dbc72920555f7d615df91b2facf7a1e08a7209488fe5212bf757297"
+      },
+      {
+        "name": "frankensim-build",
+        "digest": "cbcf6ec3fbe9a1cd006d3a68cecf9eaac8a338a0e16ba18575e8f0d4462ac4c0"
+      },
+      {
+        "name": "fa-worker",
+        "digest": "e5e9681169973d188921db2cba169a3f30800b80f03a8a5a1ac5e89e37f5e38f"
+      },
+      {
+        "name": "frankensim-oracle",
+        "digest": "a08dfb629805056d13edf2ff7cd233bab98d0f838dc5e3d0d65276a1377f03d3"
+      },
+      {
+        "name": "neg-working-tree-fa",
+        "digest": "1c2de9e48e9c0517fb6d1e00d9d4f4343c7a754d5e0ab92eac5f73cd54c1c86d"
+      },
+      {
+        "name": "neg-features",
+        "digest": "d3afb6d6b49b49fa816c0e5117c1e05a5da82e0aa481f35d5e2be9b4d42a0168"
+      },
+      {
+        "name": "neg-runtime-witness",
+        "digest": "34292df8acfa592d473f41e7e42b0bf71867a08bc74ee05bcfe5389a5ca17c3c"
+      },
+      {
+        "name": "neg-missing-archive",
+        "digest": "00fb17fc9f77ee660cdec5ac7804dc318a5fcd9175b61f09b59f5a83cf8bb05c"
+      },
+      {
+        "name": "neg-altered-archive",
+        "digest": "496e547c5b777749fdb9fab8fa6d256d5ee088dd7cab42ed4a6492e43072f1fc"
+      },
+      {
+        "name": "neg-worker-absent",
+        "digest": "bfb0d4fad543e9319b6f6ff34f62db116c798271a30700a70f6e9a3911723607"
+      },
+      {
+        "name": "neg-worker-spawn",
+        "digest": "a5f86a0de7f7423bb88b85d9d4fd27590cfe885b2923f827f4a2cdaf19f23c9b"
+      },
+      {
+        "name": "neg-worker-cancelled",
+        "digest": "351ec9da0b60104bf459f3e058615cb078da8f48f42a8e5369f63c0f8b17e449"
+      },
+      {
+        "name": "neg-missing-receipt",
+        "digest": "43af21d1fc00cbcc36464039e520ba13571ea91db2de7f12e5fbc18ee40b68e5"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

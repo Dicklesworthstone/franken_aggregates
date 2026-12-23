@@ -1,0 +1,4 @@
+frankensim.constitutive-source.v1
+model	limestone-crushing	bond-crushing-work-index	1	1	zero	bounded
+parameter	limestone-crushing	work_index	13.75	kW*h/Mg
+validity	limestone-crushing	feed_size	0.05	0.1	m

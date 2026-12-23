@@ -1,0 +1,889 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "source-rights": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-DATA-01",
+    "scope": "bd-019.02-gate-data-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "e7269fb23b39bb4bcf2bf42e1799efcaca0ce6589c23fdd1e565e5968bb8b4bd",
+        "mutated_controls": "1121328939d7bbd5772a838472b56d2e87b899652fb02a29dca05ba534d708ff"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-019.02.verify-bundle.v2",
+      "steps": [
+        {
+          "step": "federal-records-as-they-are",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-openstreetmap-quarries",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-paid-series",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "places-with-every-notice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-places-without-a-notice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-places-without-the-apache-notice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-place-record-without-its-licence",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-notice-for-another-recipient",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-source-without-a-grant",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-grant-that-ends-at-the-access",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "quotation-of-128-bytes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-quotation-of-129-bytes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-raw-map-sheet-52",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-raw-toarc-statistics",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-raw-state-complaint",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "three-operations",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-two-operations",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-two-of-the-three-are-known",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-later-total-with-one-more",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-three-totals-that-overlap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "racing-releases",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "withheld-cells-that-stay-hidden",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-withheld-cell-that-can-be-worked-out",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-withheld-cell-pinned-down-by-two-releases",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-three-way-table",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "three-clients-of-whom-two-report",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-two-clients",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-one-client-reports",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-stripped-but-only-for-the-operator",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-suppressed-with-three-operations",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "joined-in-either-order",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-narrowed-without-a-revision",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "narrowed-by-a-revision",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-row-with-its-own-floor",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-row-that-switches-differencing-off",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "own-invoice-of-a-buyer-who-also-competes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-rival-quote",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-rival-quote-under-another-name",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-average-that-contains-a-rival-quote",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-deal-room-that-nobody-opened",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "valuation-in-the-deal-room",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-pricing-from-the-deal-room",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-training-on-the-deal-room",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-publishing-the-deal-room",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-deal-that-was-withdrawn",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-in-its-own-compartment",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-twin-for-another-tenant",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-twin-for-the-public",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-twin-for-a-public-generator",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "federal-records-as-they-are",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-openstreetmap-quarries",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-paid-series",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "places-with-every-notice",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-places-without-a-notice",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-places-without-the-apache-notice",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-place-record-without-its-licence",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-notice-for-another-recipient",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-source-without-a-grant",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-grant-that-ends-at-the-access",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "quotation-of-128-bytes",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-quotation-of-129-bytes",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-raw-map-sheet-52",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-raw-toarc-statistics",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-raw-state-complaint",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "three-operations",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-two-operations",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-two-of-the-three-are-known",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-later-total-with-one-more",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-three-totals-that-overlap",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "racing-releases",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "withheld-cells-that-stay-hidden",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-withheld-cell-that-can-be-worked-out",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-withheld-cell-pinned-down-by-two-releases",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-three-way-table",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "three-clients-of-whom-two-report",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-two-clients",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-one-client-reports",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-stripped-but-only-for-the-operator",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-suppressed-with-three-operations",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "joined-in-either-order",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-narrowed-without-a-revision",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "narrowed-by-a-revision",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-row-with-its-own-floor",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-row-that-switches-differencing-off",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "own-invoice-of-a-buyer-who-also-competes",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-rival-quote",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-rival-quote-under-another-name",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-average-that-contains-a-rival-quote",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-deal-room-that-nobody-opened",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "valuation-in-the-deal-room",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-pricing-from-the-deal-room",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-training-on-the-deal-room",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-publishing-the-deal-room",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-deal-that-was-withdrawn",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "twin-in-its-own-compartment",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-twin-for-another-tenant",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-twin-for-the-public",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-twin-for-a-public-generator",
+        "expected_cut": "cut.m0.gate_data_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      }
+    ],
+    "terminal_position": "49",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-data-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_data_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "federal-records-as-they-are",
+        "digest": "49778058d36b8545bf4bbf0aa41498624c86d38ff7a9110a0e8b4d32609ea415"
+      },
+      {
+        "name": "neg-openstreetmap-quarries",
+        "digest": "30040feda522a0e21fbb5f19d20059f772743522bcea8eddb0fb730eb56554b2"
+      },
+      {
+        "name": "neg-paid-series",
+        "digest": "208e414ba795576305214ef73300b28808345cb1cac019224749f1decfa3edb8"
+      },
+      {
+        "name": "places-with-every-notice",
+        "digest": "cbabb8f90ae831d6e3225c588265fc689344c801f55868e35bd7a3229c49d3b3"
+      },
+      {
+        "name": "neg-places-without-a-notice",
+        "digest": "75f2d644a27a84399621e675ab32008305a4e9249a8a967f3a4dcd37194730d0"
+      },
+      {
+        "name": "neg-places-without-the-apache-notice",
+        "digest": "7bcbc5b90bce30263b7b10948a76b7019fc4e01626b5d7b2ef2d116de4596265"
+      },
+      {
+        "name": "neg-place-record-without-its-licence",
+        "digest": "5d5fe0e222a47192beeab69ed95791704af95d960eb21b0ee3faac9d2e7ddf01"
+      },
+      {
+        "name": "neg-notice-for-another-recipient",
+        "digest": "f50c71069f154419a12ec43a3bc8813a7914fa21567c0a7d13810e9864708511"
+      },
+      {
+        "name": "neg-source-without-a-grant",
+        "digest": "7fc00e9be023085e5d5002f292768e157809e17f324618e2d862ed9da28e38c7"
+      },
+      {
+        "name": "neg-grant-that-ends-at-the-access",
+        "digest": "2fcb781be54cb68f2fdccf29975f5a3e967a8b28c9df9f3d6c383d522f07c329"
+      },
+      {
+        "name": "quotation-of-128-bytes",
+        "digest": "919d91c18381f4d018cdff217b08cc3951a8f246bc6baf3f773058560948e19c"
+      },
+      {
+        "name": "neg-quotation-of-129-bytes",
+        "digest": "80d5c1d6b6b6b44098057bf1e9bb609ca7f2804092fc280434429a7b66d1f56d"
+      },
+      {
+        "name": "neg-raw-map-sheet-52",
+        "digest": "f7e801087da9620ef416d3c98efa8de899eada6bd3372f096a7cb03be13d41e5"
+      },
+      {
+        "name": "neg-raw-toarc-statistics",
+        "digest": "421967087b42a7c3d620a6c60d5c27686a107690e026352e4c98a4812f22a806"
+      },
+      {
+        "name": "neg-raw-state-complaint",
+        "digest": "0cf73e9d37e66730ccbdd8c2c245c448b95be03a447c7fea1f7fb557beed18ae"
+      },
+      {
+        "name": "three-operations",
+        "digest": "44d7213a662e945dafe5ce41e95830a077e3b1088abc514e904c07059f3b51eb"
+      },
+      {
+        "name": "neg-two-operations",
+        "digest": "923a7aad06514ef0080be4c3ebadd5ab5cad37a51dd63e050e735716604ef568"
+      },
+      {
+        "name": "neg-two-of-the-three-are-known",
+        "digest": "7e147bfc27aacea12d8f36f489cc5ac9365fb0335b4cd490945054a107d3341e"
+      },
+      {
+        "name": "neg-later-total-with-one-more",
+        "digest": "a1e8a5292524a574714cf958bd6df22f205da9ff85f9f591e9b026ebf1fbb6e8"
+      },
+      {
+        "name": "neg-three-totals-that-overlap",
+        "digest": "51d42c97e6571f66a471b9c75d2d70f745dbe052fd284b95d74af1de3e8723cf"
+      },
+      {
+        "name": "racing-releases",
+        "digest": "c70f8d03c4425c7aad01c7708d46ee8711fc55ea2d131c6de47c773172fd693e"
+      },
+      {
+        "name": "withheld-cells-that-stay-hidden",
+        "digest": "dcfad437e5d5adadb319e2dd17a5adb8f16ec26adc98946854dca24f98e921bb"
+      },
+      {
+        "name": "neg-withheld-cell-that-can-be-worked-out",
+        "digest": "5c55844540974d87f71edd8be9f798ee4b2980eb810287f0dd0bc23e57b04cba"
+      },
+      {
+        "name": "neg-withheld-cell-pinned-down-by-two-releases",
+        "digest": "a8a0abc3495976bb7c0b00d34a05e561c851696d637a530656de942284b2cb76"
+      },
+      {
+        "name": "neg-three-way-table",
+        "digest": "3ae26a4b4264cc01f5d22796b95bd04b1a1942c888a9b2f2a4a560982cbdafee"
+      },
+      {
+        "name": "three-clients-of-whom-two-report",
+        "digest": "2d3ad1ef6fa2f715746450dfe3dd02ee082cabf9586d25a462d8cb173c80de79"
+      },
+      {
+        "name": "neg-two-clients",
+        "digest": "f9f34adafcc2b32699a14377bbff6f2d48bb9610dcad601d4ad2c12a5bafe094"
+      },
+      {
+        "name": "neg-one-client-reports",
+        "digest": "f0a8a99c8aa9ac5c25fbc1570f5947f3d80dc6116f873c12871b96cb0059852f"
+      },
+      {
+        "name": "neg-stripped-but-only-for-the-operator",
+        "digest": "d082979a18a804fd6b55a7fd44f99ed56f518e2c9c4d4dd4a8726cf74d6cded7"
+      },
+      {
+        "name": "neg-suppressed-with-three-operations",
+        "digest": "a88167f06226333e5a9bb6c9b24fca8147547b17808056cc6b5c8f84c1f85193"
+      },
+      {
+        "name": "joined-in-either-order",
+        "digest": "9006e6386c041084dee6f9d4c900678780952a1f81e73375a65c6abe19df09f2"
+      },
+      {
+        "name": "neg-narrowed-without-a-revision",
+        "digest": "f8647641c60817625ec7b223c2b182e45567fad3d8d54e00a8c2f8c77d58337b"
+      },
+      {
+        "name": "narrowed-by-a-revision",
+        "digest": "a2dd0bec2821d83ff2d3b3f62a657fb282608b9a4da372dde995e3f192fc609d"
+      },
+      {
+        "name": "neg-row-with-its-own-floor",
+        "digest": "2e2c77a3e72a662b923fc5f667712555da6abf0256d98c8b831e73f78834375a"
+      },
+      {
+        "name": "neg-row-that-switches-differencing-off",
+        "digest": "1307e554c4f59fed79c01a7c3e5de4903c11887943dba26dc9220ae27562abc6"
+      },
+      {
+        "name": "own-invoice-of-a-buyer-who-also-competes",
+        "digest": "fddc0ae0e0f3854ca8e74b33f5b27d481ce25bd212d6d896275747b9ad2c3a2d"
+      },
+      {
+        "name": "neg-rival-quote",
+        "digest": "176fb2a929999c556be0042aa044847800e188d99889a07abf98d45a969ea158"
+      },
+      {
+        "name": "neg-rival-quote-under-another-name",
+        "digest": "08e5c320cc6360d2f948da21dd151d12380bf6b29f6db3c05d3bbc2048637df5"
+      },
+      {
+        "name": "neg-average-that-contains-a-rival-quote",
+        "digest": "5d7ed6f4e380184fa0237946307346ff3710f093c5707d3e7d7c1bb80f0fe854"
+      },
+      {
+        "name": "neg-deal-room-that-nobody-opened",
+        "digest": "3f181e81ae94571373c64e6ced59d4c1ca56d115d1e2d8ef5a41b15be8b75b5e"
+      },
+      {
+        "name": "valuation-in-the-deal-room",
+        "digest": "8bd204233d4fb479c05fd8778500ba6c112c1dfec9bd4a421d776197c1083d64"
+      },
+      {
+        "name": "neg-pricing-from-the-deal-room",
+        "digest": "c5bc6082f90d750a577ab86b362471517014bf7cd18f04b6dfa900ed87a5cbb9"
+      },
+      {
+        "name": "neg-training-on-the-deal-room",
+        "digest": "43a77bfa75ff1762f51dde7adc984d0cf53446eb40a04c3d9185e5763571a9eb"
+      },
+      {
+        "name": "neg-publishing-the-deal-room",
+        "digest": "a794cc19217033f275e3ac14e59b9e8d7cb4983ff39e394efa2f1322064db326"
+      },
+      {
+        "name": "neg-deal-that-was-withdrawn",
+        "digest": "bded5228956d520630e198e69ece3ea0adf0baded29903b25e4d78241170ec30"
+      },
+      {
+        "name": "twin-in-its-own-compartment",
+        "digest": "f3f89516b9bd601be72c9965127cdb8ef4bc30a93cd2fe69267e3abc0b8e49d5"
+      },
+      {
+        "name": "neg-twin-for-another-tenant",
+        "digest": "0c8a2a4ba6124fb675d60f16b3022ece79002caecc916d5d0c2d06a715e0492c"
+      },
+      {
+        "name": "neg-twin-for-the-public",
+        "digest": "bb4967945c28af5b3ea4f9c3fa198202503ac9c52bf331c5c5b2ba1581d7ca06"
+      },
+      {
+        "name": "neg-twin-for-a-public-generator",
+        "digest": "488bbaabb20d12c4f055952d6f9f00f3d8764026c29b23f17856caa52fe1fffe"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

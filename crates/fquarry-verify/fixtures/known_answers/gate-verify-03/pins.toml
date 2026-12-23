@@ -1,0 +1,32 @@
+# GATE-VERIFY-03 (BD-015): the registered builds of the two pinned sibling programs.
+#
+# Derivation. Nothing here was read from a program or from a record of tests/e2e/lib/build_pin.sh:
+# - commit: the plan's pins (§35.4, Appendix F.1; franken-stack.lock).
+# - toolchain: `channel` of rust-toolchain.toml in the tree of that commit.
+# - compiler: `rustc +<toolchain> -V` without its first word. rustc writes the same words into the `.comment` section
+#   of an ELF program that it links.
+# - target_triple: the verification runner's (Appendix F.1).
+# - feature_union: BLAKE3 of the JCS list of `package/feature` over the normal and build dependencies of the program's
+#   package, sorted. Taken from `cargo metadata --format-version 1` on aarch64-apple-darwin, in a `git archive` of the
+#   commit, 2026-12-23: fa-cli has 276 packages and 527 features, FrankenSim's xtask 12 packages and one feature,
+#   `fs-matdb/fixture-packs`. Cargo's resolution does not depend on the host, so the Linux build has the same union.
+# - working_tree_fa: SHA-256 of franken_accounting's `target/debug/fa`, a build of its working tree from 2026-12-11.
+#   Its bytes come from no known commit (ADJ-E1-38).
+
+working_tree_fa = "a3a9b4ad139b7b2740f6115fdf4fd3a1d5de906043b716e1c065e9e30f824b28"
+
+[[builds]]
+component = "fa"
+commit = "455fd0fd5f3a4b512f54685e96249924362e4385"
+toolchain = "nightly-2026-08-31"
+compiler = "1.100.0-nightly (908501772 2026-08-30)"
+target_triple = "x86_64-unknown-linux-gnu"
+feature_union = "9c00513cb226922720f03fe3829e25f8c7cb1d2a8cafa45ed56eef7043d45186"
+
+[[builds]]
+component = "frankensim"
+commit = "1db0c116997d5a8fcbd06483c1ecb48b9de44578"
+toolchain = "nightly-2026-07-06"
+compiler = "1.99.0-nightly (3659db0d3 2026-07-05)"
+target_triple = "x86_64-unknown-linux-gnu"
+feature_union = "bffa0fdaad1a8c08f60bb63480fe58d351079546677317ab552b87e4806a8d43"

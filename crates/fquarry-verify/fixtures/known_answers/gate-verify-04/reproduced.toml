@@ -1,0 +1,87 @@
+# What GATE-VERIFY-04 reproduces at M0 (§41.2, §45.3), copied by hand from the plan. The pins of franken-stack.lock come
+# from that file, and the answers of each battery from its own stage.json.
+
+# The closures that M0 builds, in the order of the bundle (§36.4).
+closures = ["main", "ingest", "oracle"]
+
+# "an altered untracked generated source (compile input)": `xtask gen-refusals` writes this one.
+altered_input = "crates/fquarry-core/src/refusal/generated.rs"
+
+# "a HEAD substituted for a pin": a later commit of the same repository, which its `main` holds.
+[substitution]
+pin = "franken_accounting@455fd0fd"
+by = "franken_accounting@f32c64a6"
+
+# Commits that the plan cites and franken-stack.lock does not pin.
+[[cited]] # §40.1: manifest-capable, not admitted, for KAT-AGG-19's native half
+repository = "https://github.com/Dicklesworthstone/franken_accounting.git"
+commit = "f32c64a610fc1a3ab19f950d4f98057927ee29f9"
+
+[[cited]] # the planning record, cited as `path:line@a597fdf`
+repository = "https://github.com/Dicklesworthstone/franken_aggregates.git"
+commit = "a597fdfda24642172b0f9502b94f45d4208211f1"
+
+# "all 15 BD-021 M0 batteries", then BD-016's.
+[[batteries]]
+bead = "BD-021.01"
+gate = "gate-acct-01"
+
+[[batteries]]
+bead = "BD-021.02"
+gate = "gate-cap-01"
+
+[[batteries]]
+bead = "BD-021.03"
+gate = "gate-dep-01"
+
+[[batteries]]
+bead = "BD-021.04"
+gate = "gate-blast-01"
+
+[[batteries]]
+bead = "BD-021.05"
+gate = "gate-plant-01"
+
+[[batteries]]
+bead = "BD-021.06"
+gate = "gate-tally-01"
+
+[[batteries]]
+bead = "BD-021.07"
+gate = "gate-qual-01"
+
+[[batteries]]
+bead = "BD-021.08"
+gate = "gate-matdb-01"
+
+[[batteries]]
+bead = "BD-021.09"
+gate = "gate-haul-01"
+
+[[batteries]]
+bead = "BD-021.10"
+gate = "gate-disp-01"
+
+[[batteries]]
+bead = "BD-021.11"
+gate = "gate-mkt-02"
+
+[[batteries]]
+bead = "BD-021.12"
+gate = "gate-logi-01"
+
+[[batteries]]
+bead = "BD-021.13"
+gate = "gate-logi-02"
+
+[[batteries]]
+bead = "BD-021.14"
+gate = "gate-twin-01"
+
+[[batteries]]
+bead = "BD-021.15"
+gate = "int-num-001"
+
+[[batteries]]
+bead = "BD-016"
+gate = "gate-fa-01"

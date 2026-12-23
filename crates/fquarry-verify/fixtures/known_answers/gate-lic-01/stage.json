@@ -1,0 +1,974 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "evidence": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-LIC-01",
+    "scope": "bd-019.01-gate-lic-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "a90510780991f0e46ac294bfbaa99abf58717d9609692a6f4baa6d5eb733e16a",
+        "mutated_controls": "feafa05984b25d243ec47a0b34a2bcb02d1e6bd61be0e2babc958c34903c9c10"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-019.01.verify-bundle.v2",
+      "steps": [
+        {
+          "step": "licence-asupersync",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken-decision",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken-evidence",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken-kernel",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken_accounting_worker",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken_mining_lift",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken_networkx_lift",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-franken_networkx_oracle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-frankenscipy_oracle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-frankensim_data",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-frankensim_lift",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-frankensim_oracle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "licence-frankensqlite_ingest",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "registered",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "locked-suite-packages",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "stack-lock",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-stack-lock-without-a-target",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-workflow",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-resolved-dependency-manifest",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-license-single-byte",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-actor",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-beneficiary",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-access-path",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-network",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-artifact-allowlist",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-validity-expired",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-validity-not-yet-valid",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-revocation-epoch",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-licensor-permission",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-short-commit-franken_networkx",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-short-commit-franken_mining",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-short-commit-frankensim",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-short-commit-franken_accounting",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "local-evaluation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "restricted-party",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "subprocess-wrap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "http-wrap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "empty-distribution-targets",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "fa-withdrawal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-test-key",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.fa_subprocess_fixtures",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.frankensim_lifts",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.ingest_closure",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.local_deterministic_eval",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.main_build",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-m0.oracle_closure",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-artifacts-in-another-order",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-first-second",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-last-second",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-review-signature",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutate-untrusted-review-key",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-another-key-under-the-owners-name",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-row-widened-after-signing",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-permission-added-after-signing",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "licence-asupersync",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken-decision",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken-evidence",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken-kernel",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken_accounting_worker",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken_mining_lift",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken_networkx_lift",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-franken_networkx_oracle",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-frankenscipy_oracle",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-frankensim_data",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-frankensim_lift",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-frankensim_oracle",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "licence-frankensqlite_ingest",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "registered",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "locked-suite-packages",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "stack-lock",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-stack-lock-without-a-target",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-workflow",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-resolved-dependency-manifest",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-license-single-byte",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-actor",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-beneficiary",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-access-path",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-network",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-artifact-allowlist",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-validity-expired",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-validity-not-yet-valid",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-revocation-epoch",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-licensor-permission",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-short-commit-franken_networkx",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-short-commit-franken_mining",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-short-commit-frankensim",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-short-commit-franken_accounting",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "local-evaluation",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "restricted-party",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "subprocess-wrap",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "http-wrap",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "empty-distribution-targets",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "fa-withdrawal",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-test-key",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "admit-m0.fa_subprocess_fixtures",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-m0.frankensim_lifts",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-m0.ingest_closure",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-m0.local_deterministic_eval",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-m0.main_build",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-m0.oracle_closure",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-artifacts-in-another-order",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-first-second",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-last-second",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutate-review-signature",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "mutate-untrusted-review-key",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-another-key-under-the-owners-name",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-row-widened-after-signing",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "neg-permission-added-after-signing",
+        "expected_cut": "cut.m0.gate_lic_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 7
+      }
+    ],
+    "terminal_position": "54",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-lic-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_lic_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "licence-asupersync",
+        "digest": "41791b38c98907804d5f09f172ab89aafe86fd4322a2c433ad079af00ba9d151"
+      },
+      {
+        "name": "licence-franken-decision",
+        "digest": "0289e1fdeab0cd324e6b8a9a4b89432e59eb3d237b78a2fa0f48369690c4045e"
+      },
+      {
+        "name": "licence-franken-evidence",
+        "digest": "ca44fb9bccbb5acf6708df6da05365d694ebd736d352f06718779000d7b8262c"
+      },
+      {
+        "name": "licence-franken-kernel",
+        "digest": "88165b6b00deae9b7e0c1f963742cad870601f021215fac5f8df59c60f4804e4"
+      },
+      {
+        "name": "licence-franken_accounting_worker",
+        "digest": "5049d1f31bda2c80e683680bd7097d2485b9dec8c8a0b9a547135177056c29f4"
+      },
+      {
+        "name": "licence-franken_mining_lift",
+        "digest": "7248e1169f261dcc7202ba8b15bb626255ffa42da8539c2ff610d8794379c780"
+      },
+      {
+        "name": "licence-franken_networkx_lift",
+        "digest": "f05d6273f27fa4cb1ff7d855bbfd2b70b2c2550a3595341f2f1020a15dc22f89"
+      },
+      {
+        "name": "licence-franken_networkx_oracle",
+        "digest": "69c081040edf66bd939ec56ba01bc85afd51ba8974e4615a76eb35dea967a78b"
+      },
+      {
+        "name": "licence-frankenscipy_oracle",
+        "digest": "2e0873654e5439020899c9e08e906d174658ba884d4001ee5eb2ef986b307e9d"
+      },
+      {
+        "name": "licence-frankensim_data",
+        "digest": "7b37bcd6e74605025655b87901e65764b7a32c714ad151e7da2f8ebd425067c6"
+      },
+      {
+        "name": "licence-frankensim_lift",
+        "digest": "e6e83acd448756a0e56723393377bda38404c7417a30e8d71612451c4bde81c1"
+      },
+      {
+        "name": "licence-frankensim_oracle",
+        "digest": "c69dd3f707dc190aac42e51ac026f46f4e126c54d88c7b1bfa78082f74825c9f"
+      },
+      {
+        "name": "licence-frankensqlite_ingest",
+        "digest": "7e1f9e094c3b0da209de3743f6dd3ae1d35d88e68be7b5746b0f4328307e8175"
+      },
+      {
+        "name": "registered",
+        "digest": "6b95a9890a8bfc576cb2c75d918bba4336b4681aebe2291f0dbd5956af22ea87"
+      },
+      {
+        "name": "locked-suite-packages",
+        "digest": "5a5899ac000d08c4cd000567cfe4516428a23c1f623da948dee32ba69ee1781a"
+      },
+      {
+        "name": "stack-lock",
+        "digest": "815bc796e70ddc24b1195c1455b0e8140913087eb8a3daeaf67ad7e52541c0da"
+      },
+      {
+        "name": "neg-stack-lock-without-a-target",
+        "digest": "df836146a0a1312c772d0302dd23c0f2212bc0384901212673fcca89f01f9e5e"
+      },
+      {
+        "name": "mutate-workflow",
+        "digest": "b6401b7916f9baa0bbfeaf11c186c25846c622d7697ec3f5b15c7ddddb227ec8"
+      },
+      {
+        "name": "mutate-resolved-dependency-manifest",
+        "digest": "d65e7722013b4f2839dd199429fdf87af4ab6e1b116f28896ed487893d1f2bc7"
+      },
+      {
+        "name": "mutate-license-single-byte",
+        "digest": "7ee982d692064e67e5ca92c20cdcaf28abb168bc0ee049e6d1e234e5aac83ca5"
+      },
+      {
+        "name": "mutate-actor",
+        "digest": "94061f0b70836e0e8c4b4faaa88adf1ba371705101768723194f4a9a49b1e2b1"
+      },
+      {
+        "name": "mutate-beneficiary",
+        "digest": "2f1a9b099afe8e12aef4b940060d1e8683819b7e3ea6f9cccfa763c7c0a19c00"
+      },
+      {
+        "name": "mutate-access-path",
+        "digest": "de9e9c44c20bb9bde563f80e03bf592d2c8ebdcf1ae814d7a3bf6f1bce4c8fbf"
+      },
+      {
+        "name": "mutate-network",
+        "digest": "2c50c66450bdc328e2c7d6fc5d2c01e98b8e0e0856b2bcea4aa7325389b7d18d"
+      },
+      {
+        "name": "mutate-artifact-allowlist",
+        "digest": "395e141de98a0ffb4e50e512d780de3f6648c4b643d09372440dec44d648481e"
+      },
+      {
+        "name": "mutate-validity-expired",
+        "digest": "46217dc811999f98e0248168db475457c80bdc592e5177b32718ddedbfac91d0"
+      },
+      {
+        "name": "mutate-validity-not-yet-valid",
+        "digest": "3fed58eb87d1e793c32b28d55ad0278dcc64f22d49167ba711e7e4786f415121"
+      },
+      {
+        "name": "mutate-revocation-epoch",
+        "digest": "e74d85fd0f7a5e23831e35bd9120eeaaec0045ba6644767733e446f21e1e0ad1"
+      },
+      {
+        "name": "mutate-licensor-permission",
+        "digest": "402cabfe77147d0530f1b3c97e1eaa56366d28bfa49232774c42f7d9b0dd72ad"
+      },
+      {
+        "name": "neg-short-commit-franken_networkx",
+        "digest": "f8c76c6665561528216e39a992e1e4e5f908f19b43c16c05435bdb30a5d2f0b0"
+      },
+      {
+        "name": "neg-short-commit-franken_mining",
+        "digest": "1fe786b562e95ba9ee2978e6db2b4f8585bae944307bb2d7c99f38d9b15d01d9"
+      },
+      {
+        "name": "neg-short-commit-frankensim",
+        "digest": "b3549a7ea9ee6a861deb4fbc9c5f496a02f93a4c48ed01de159242b0814402d8"
+      },
+      {
+        "name": "neg-short-commit-franken_accounting",
+        "digest": "d8cc75d8108b7c12d592261d4c7e66ae9f5822c3b0ab918511bd9f872b13bcb9"
+      },
+      {
+        "name": "local-evaluation",
+        "digest": "a9f659888306df107367f122cd3be1b1e499a2bd1334dfa036aa259aabead97e"
+      },
+      {
+        "name": "restricted-party",
+        "digest": "4521c25e964f74aa1eb33fa69cadb811732f420179c894bc7de2a8de6896c169"
+      },
+      {
+        "name": "subprocess-wrap",
+        "digest": "8381c2b007ce0f6ae7377132dcd3378c25e113e32af89b35d1a049ba347b7ab8"
+      },
+      {
+        "name": "http-wrap",
+        "digest": "3076f58ff07ecbe82fd3a686e37cdda5161963d38667c696f8275afc3f9fa0e9"
+      },
+      {
+        "name": "empty-distribution-targets",
+        "digest": "6f7b82c072e13be89660f8683c1edc9458b6f7229027438a078f0dd92c173315"
+      },
+      {
+        "name": "fa-withdrawal",
+        "digest": "c1ac3a20b38843a73a8decba5f4ba0838767333bb0b4c875c37ffb97e6a8d43a"
+      },
+      {
+        "name": "neg-test-key",
+        "digest": "58e091f78160f0e01e6a8bc851ac8cdab2c8a832ba415835651e9f7157099d3e"
+      },
+      {
+        "name": "admit-m0.fa_subprocess_fixtures",
+        "digest": "949e051da0fc0bfc0304a15cd6cc3e275f9a17669677cfe5bfa8c608d3257509"
+      },
+      {
+        "name": "admit-m0.frankensim_lifts",
+        "digest": "80285ab9d72345c4e43d18f6d5df5b8ea3445a3fcbb52a1ab23327601c0da09d"
+      },
+      {
+        "name": "admit-m0.ingest_closure",
+        "digest": "2512365c61221555efee29603f785d197e18356d4d80ac6199742a30e4c1dbaa"
+      },
+      {
+        "name": "admit-m0.local_deterministic_eval",
+        "digest": "2beb56bfa66950bbbdd56f906712132ae6e4087a370eabca432e72edae8cb2bd"
+      },
+      {
+        "name": "admit-m0.main_build",
+        "digest": "e8a2ec09cb5260ddf431cd54e714234df6af7a52b1b401cb27f6058890252760"
+      },
+      {
+        "name": "admit-m0.oracle_closure",
+        "digest": "dedaf7aa60f54123d1a598277e685f1597c9b247a17fc3ed026a8239c5fbe99c"
+      },
+      {
+        "name": "admit-artifacts-in-another-order",
+        "digest": "c7c64ff1dad7bedfc1eace60c860c7691ca9a074f38edc4a16f9e805edbf513d"
+      },
+      {
+        "name": "admit-first-second",
+        "digest": "abd24f8d33067d1d8cc946172844f9b58b204d8a3b1ce90d528ef99a56d79cc9"
+      },
+      {
+        "name": "admit-last-second",
+        "digest": "fc774caf23d8ee492556dd0dd426376475da9028253c23d53ce143d470676e80"
+      },
+      {
+        "name": "mutate-review-signature",
+        "digest": "eb4c8007dd17e5b8e026c95c8de1bef019dcfac12f166f5e19bd18b74bbd9e69"
+      },
+      {
+        "name": "mutate-untrusted-review-key",
+        "digest": "52923194e2af83b477a1fbb30cfd41766d55a849413a14a2502bf34119bdfbd4"
+      },
+      {
+        "name": "neg-another-key-under-the-owners-name",
+        "digest": "e10a46579ec1fa7a05c4cc327344a922169388a5e95eecf94511e3f4a05c88ed"
+      },
+      {
+        "name": "neg-row-widened-after-signing",
+        "digest": "3cfa2ceb2543d3ac3d55af02266f56fb836e974e893be203546f763b8179d6a7"
+      },
+      {
+        "name": "neg-permission-added-after-signing",
+        "digest": "a9e7eb2a0da64919531bbd6388595cbaee7c56a5aacf72c276dd29ff4185fb79"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

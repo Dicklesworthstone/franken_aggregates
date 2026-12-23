@@ -1,0 +1,87 @@
+# GATE-LEDGER-03 M0 (BD-058): the synthetic inputs of the fault matrix, the restore, the versioned replay and the replay
+# budgets (§13.4, §13.7). The fault schedule itself is crates/fquarry-ledger/tests/fixtures/bd058_fault_schedule.json.
+#
+# Derivation. No value here was read from a run of the ledger:
+# - boundaries: root-last publication (§13.4) stores the body, then the frame that names it, then the recovery marker
+#   that names both heads, and replaces the head last. A new file is written, synced, linked and its directory synced;
+#   the head is written, synced and renamed over the old one, and that directory sync is the final barrier. After the
+#   acknowledgement the marker is removed and its directory synced. A fault happens in place of the named operation.
+# - failures: the loss classes that M0 witnesses. No case here shows a kernel crash, a power cut or a lost disk (BD-059).
+# - fingerprint: BLAKE3 of `fquarry.effect-fingerprint.v1`, a zero byte, the length of the binding in 64 bits, the
+#   binding as canonical JSON and the body. derive_stages.py works each one out again. The witness holds these before it
+#   sees a journal (BD-009).
+# - ticket and rules: one 3-st event under 1 st and under 1/2 st per reporting quantum (§13.7).
+# - budget: the limits of §13.7's controls: 64 decoded bytes, 8 checked operations, 4 transitions at one time. The pivot
+#   limit is the ledger's registered one, 4096, which the program checks and counts out.
+
+boundaries = [
+  "BodyWrite", "BodySync", "BodyInstall", "BodyDirSync",
+  "FrameWrite", "FrameSync", "FrameInstall", "FrameDirSync",
+  "RecoveryMarkerWrite", "RecoveryMarkerSync", "RecoveryMarkerInstall", "RecoveryMarkerDirSync",
+  "HeadTempWrite", "HeadTempSync", "HeadAtomicRename", "FinalDirSync",
+  "RecoveryMarkerCleanup", "RecoveryMarkerCleanupSync",
+]
+failures = ["ProcessCrash", "NoSpace", "IoError"]
+
+[scope]
+cell = "synthetic-ledger-company"
+run = "bd058-run"
+world = "bd058-world"
+cut = "cut.bd058.m0"
+
+[[increments]]
+occurrence = "inc-occ-1"
+effect = "counter-inc-1"
+transition = "inc-1"
+phase = "Settled"
+body = '{"delta":1,"step":1}'
+fingerprint = "52c2195e5caed4ea902fc03438b929900304cc202d3a24701cef771fca63bae1"
+
+[[increments]]
+occurrence = "inc-occ-2"
+effect = "counter-inc-2"
+transition = "inc-2"
+phase = "Settled"
+body = '{"delta":1,"step":2}'
+fingerprint = "2f5ee2d30a62a7d107e1c413cfd4ed6f3d52758b8cb5c7ff4ec42bad367cd272"
+
+[ticket]
+source_id = "ticket.scale.0001"
+short_tons = 3
+valid_at = "1796000000000000000"
+observed_at = "1796000000000000050"
+recorded_at = "1796000000000000100"
+
+[ticket.event]
+occurrence = "scale-ticket-0001"
+effect = "scale-mass-0001"
+transition = "weigh-0001"
+phase = "Settled"
+body = '{"st":3}'
+fingerprint = "029fc6bab694423342df10e09a094016388b20f934b65a38a928accc2d72f31b"
+
+[[rules]]
+quantum = "1/1"
+decoder = "fquarry-ledger-reader-0.1.0"
+upcasts = ["identity_v1"]
+rules = "reporting_quantum_1_st_v1"
+
+[[rules]]
+quantum = "1/2"
+decoder = "fquarry-ledger-reader-0.1.0"
+upcasts = ["identity_v1", "quantum_split_half_st_v2"]
+rules = "reporting_quantum_0_5_st_v2"
+
+[budget]
+encoded_bytes = 1024
+decoded_bytes = 64
+nesting = 16
+references_per_node = 8
+total_references = 128
+checked_arithmetic_steps = 8
+pivots_or_iterations = 4096
+same_timestamp_transitions = 4
+
+[cycle]
+A = ["B"]
+B = ["A"]

@@ -1,0 +1,370 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "material_records": "protocol_control",
+    "constitutive_records": "protocol_control",
+    "expected_packs": "protocol_control",
+    "source-material-manifest": "protocol_control",
+    "source-material-properties": "protocol_control",
+    "source-constitutive-manifest": "protocol_control",
+    "source-constitutive-constitutive": "protocol_control",
+    "licence": "protocol_control",
+    "pins": "protocol_control",
+    "frankensim-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-MATDB-01",
+    "scope": "bd-021.08-gate-matdb-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "d372417cf787ccf3d118badadd7763690f58c56b36f31dcf7b6e838ba5c475af",
+        "mutated_controls": "c6db8e4622afe86b0ffb8980e4e68fc89a7a121ea087fcf21753ac0bb6ae1836"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-021.08.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "material-pack",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "constitutive-pack",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "readback",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "two-programs",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "source-bundle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-profile-version",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-profile-mixed",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-wrong-program",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-selector",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-numeric-cote",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-validated-promotion",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-swapped-claims",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-duplicate-key",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-ambiguous-key",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-dangling-claim",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-redistribution",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-digest-prefix",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-altered-pack",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "material-pack",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "constitutive-pack",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "readback",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "two-programs",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "source-bundle",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-profile-version",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-profile-mixed",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-wrong-program",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-missing-selector",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-numeric-cote",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-validated-promotion",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-swapped-claims",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-duplicate-key",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-ambiguous-key",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-dangling-claim",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-redistribution",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "neg-digest-prefix",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-altered-pack",
+        "expected_cut": "cut.m0.gate_matdb_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "18",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-matdb-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_matdb_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "material-pack",
+        "digest": "fcf4c9d6f2c309311a5070c5a381918cca7e5f7b4bd4c17032a56bd8f7556dc3"
+      },
+      {
+        "name": "constitutive-pack",
+        "digest": "ef4158f2b054efec9acb9b117f62dc5ee7b606341009f17c6db0f20ccee3fc19"
+      },
+      {
+        "name": "readback",
+        "digest": "40c27885614e67db60f0eddae2f394a1d1f7c00c758c209857eb697dcc695e63"
+      },
+      {
+        "name": "two-programs",
+        "digest": "c4e96e320f27019659ca5305d67d6e22d4d51c38e33d19ee67288daf6f9cb073"
+      },
+      {
+        "name": "source-bundle",
+        "digest": "ef65e7c7f5bc4ca5d6c7deb2e8e6c0c481c587b15b33cc8361e4a68b25bece18"
+      },
+      {
+        "name": "neg-profile-version",
+        "digest": "8ac7f218a3a7b10d76acc1fd6ab81ea9ca805d01ae31a590ebdd66652526fc64"
+      },
+      {
+        "name": "neg-profile-mixed",
+        "digest": "a5877c39e707ac5a9756e0b1e2beb76b2d3f9c73bcf42b52c67ee1b05f02f0cc"
+      },
+      {
+        "name": "neg-wrong-program",
+        "digest": "8c09d5aa8e6c3ef358a573a5a0994978f035bd23304f4864da8f6eb28ae92e0e"
+      },
+      {
+        "name": "neg-missing-selector",
+        "digest": "7fa6dee8bd7712b758ea29177b19ed0ebb2fd6208f3096d3e410258973be135b"
+      },
+      {
+        "name": "neg-numeric-cote",
+        "digest": "beac50f4ba300b90022a37642b67d863609933b68e11ad444e13febe81b51ccd"
+      },
+      {
+        "name": "neg-validated-promotion",
+        "digest": "d9ff5e92bd079304722b7b15728c1eeaf6e64ccad8900e45af1f07e2edc26c2d"
+      },
+      {
+        "name": "neg-swapped-claims",
+        "digest": "a0e46cbdb6272a5c69fdf0acdd23a3dee6654a19d1197bb56ba2713725d73a74"
+      },
+      {
+        "name": "neg-duplicate-key",
+        "digest": "0bd48e477872ab2e91030cd775b3f892fb9f9f4613381da2d56beea0ccb469f8"
+      },
+      {
+        "name": "neg-ambiguous-key",
+        "digest": "6488760fc1b41cfadcb062622014d124796a43c1d9a77edad7c706ba34f02901"
+      },
+      {
+        "name": "neg-dangling-claim",
+        "digest": "368d660958ff7e3beef00e5ff7075265b4f13cd22b6058072633ca49ae920f9b"
+      },
+      {
+        "name": "neg-redistribution",
+        "digest": "bbae39f2feb0816fceb1f3cdd84d7281d4377fee77954f3c501c447414cebfe8"
+      },
+      {
+        "name": "neg-digest-prefix",
+        "digest": "55ed18f73d4b0b2d7d219bf51b3e421c0697edd3d47248d3e8aa25cffc987b38"
+      },
+      {
+        "name": "neg-altered-pack",
+        "digest": "4d393dca0a9d3786ef1a2ad14a20ed36182d11e538d1268e9a04cfca86a15872"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

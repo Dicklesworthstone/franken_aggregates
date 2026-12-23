@@ -1,0 +1,328 @@
+# GATE-SURF-01 M0 (BD-024.02 and BD-024.03): the commands that the shipped `fquarry` runs, step by step (§34.7, §34.8).
+#
+# Derivation. No answer is written here, and none was read from a run of the product. derive_stages.py works them out:
+# - the documentation, the remedies, the lanes and the completions from registries/*.toml, with its own reader;
+# - the read routes by hand arithmetic on the inputs below and on those of gate-surf-02/cases.toml, whose scenario and
+#   reservation also make the cell;
+# - the decision from KA-AGG-26 (§27.8), whose finite policies it enumerates;
+# - the two identities in `claim`: BLAKE3 of `fquarry.evidence-cut.v1` or `fquarry.counted-population.v1`, a zero byte
+#   and the canonical JSON of the cut's fields or of the population.
+#
+# A run gives [its command, exit, code of the refusal or of the first warning, the command that a refusal suggests, what
+# `show` points at].
+# - `words`: the command. `@` is the file with the input and `%` the folder of the cell.
+# - `input`: one of the inputs, or a place in the answer to the first run of the step. `change` replaces texts in it that
+#   must occur exactly once.
+# - `each`: the run is repeated for each row of a list, whose text takes the place of `{}`: the paths of `verbs`, the
+#   codes of `refusals`, their M0 `remedies`, the flags in the `completions`, the steps of the `tour`. With `once` the
+#   different results are told and not whose they are.
+# - `same`: the answer must be the previous one, byte for byte, and only that is told.
+# A step with `cell` starts from an initialized cell with one reservation, which no run may change; `damaged` overwrites
+# the frame at its head first. A step with `refused` ends as its first run does, and every other step with 0.
+# `library` asks the library what the program has no option for: other roles, a disabled route, planted registry rows.
+
+[inputs]
+# 24 dry short tons on one ticket, measured.
+claim = '''{"schema":"fquarry.claim-query.v1","synthetic":true,
+"cut":{"id":"285d452333baa6600946f3704fe9c345a203fcd64b35f8f1534430fc93caf743","fields":{
+"world":{"Sim":["surf-run","surf-world"]},"valid_at":"15","known_at":{"Witnessed":{"at":"40","witness":"synthetic-time"}},
+"recorded_head":"1111111111111111111111111111111111111111111111111111111111111111","calendar":"surf-calendar",
+"source_cut":"2222222222222222222222222222222222222222222222222222222222222222",
+"completeness":{"Verified":{"witness":"synthetic-coverage"}}}},"recipe":null,"claims":[{"scope":{
+"world":{"Sim":["surf-run","surf-world"]},"cut":"285d452333baa6600946f3704fe9c345a203fcd64b35f8f1534430fc93caf743",
+"measurand":"custody-mass","family":{"World":{"operator":"synthetic-scale"}},"method_edition":"synthetic-method",
+"support":"surf-shift","counted_flow":"external-shipped",
+"basis":{"unit":"Short","state":"OvenDry","denominator":"ShippedExternal"}},
+"evidence":{"record":"synthetic-ticket","class":"Measured","restrictions":[]},
+"value":{"kind":"Numeric","quantity":{"amount":{"num":"24","den":"1"},
+"basis":{"unit":"Short","state":"OvenDry","denominator":"ShippedExternal"}},
+"expected_population":"138e2503fe9caa398d3b967821751416e5f03f497d63d0b011be65bb126d90c4","population":{"scope":{
+"world":{"Sim":["surf-run","surf-world"]},"cut":"285d452333baa6600946f3704fe9c345a203fcd64b35f8f1534430fc93caf743",
+"measurand":"custody-mass","family":{"World":{"operator":"synthetic-scale"}},"method_edition":"synthetic-method",
+"support":"surf-shift","counted_flow":"external-shipped",
+"basis":{"unit":"Short","state":"OvenDry","denominator":"ShippedExternal"}},"grain":"CustodyEvent",
+"members":[{"activity":"ticket-1","revision":"v1","supersedes":null}]},"state":"Known"}}]}'''
+
+# BD-024.02, the read routes.
+
+[[steps]]
+name = "claim-forms"
+runs = [
+  { words = "claim explain --ref quote-7 --json" },
+  { words = "claim explain --id quote-7 --json", same = true },
+  { words = "claim explain quote-7 --json", same = true },
+  { words = "claim why quote-7 --json", same = true },
+  { words = "claim explain --input @ --json", input = "claim", show = [
+    "/data/projection/state", "/data/projection/evidence", "/data/projection/value/amount", "/data/projection/value/basis",
+    "/data/evidence_cut/id", "/data/scope/support", "/data/independent_verification", "/as_of"] },
+  { words = "claim why --input @ --json", input = "claim", same = true },
+  { words = "claim show --input @ --json", input = "claim", show = ["/data/projection/value/amount", "/as_of"] },
+  { words = "claim trace --input @ --json", input = "claim", show = ["/data/source_records", "/as_of"] },
+  { words = "claim absence --input @ --json", input = "claim", show = ["/data/projection/state", "/as_of"] },
+]
+
+[[steps]]
+name = "claim-dup-ref"
+refused = true
+runs = [
+  { words = "claim explain --ref quote-7 quote-7" },
+  { words = "claim explain --ref quote-7 --id quote-7" },
+  { words = "claim why quote-7 --ref quote-8" },
+]
+
+# A restricted record shows its state and nothing else, whatever it holds; a hidden name says no more than an unknown one.
+[[steps]]
+name = "claim-hidden"
+runs = [
+  { words = "claim explain --ref tenant-secret-7" },
+  { words = "claim explain --ref no-such-claim", same = true },
+  { words = "claim explain --input @", input = "claim", show = ["/data", "/as_of"], change = [
+    ['"restrictions":[]', '"restrictions":["tenant-private-scope"]']] },
+  { words = "claim explain --input @", input = "claim", same = true, change = [
+    ['"restrictions":[]', '"restrictions":["tenant-private-scope"]'], ['"num":"24"', '"num":"99"']] },
+]
+
+[[steps]]
+name = "unit-explain"
+runs = [
+  { words = "unit explain --show-card --input @ --json", input = "moist", show = [
+    "/data/converted/quantity", "/data/mass_pair/wet/quantity", "/data/mass_pair/dry/quantity", "/data/mass_pair/water",
+    "/data/conversion_card/fraction", "/as_of"] },
+  { words = "unit explain --claim quote-7 --show-card" },
+]
+
+[[steps]]
+name = "time-cut"
+runs = [
+  { words = "time cut --input @ --json", input = "time", show = ["/data/cut/id", "/data/eligibility", "/data/coverage_status", "/as_of"] },
+  { words = "time cut --input @ --json", input = "time", show = ["/data/coverage_status"], change = [
+    ['{"Verified":{"witness":"synthetic-coverage"}}', '"Unknown"']] },
+]
+
+[[steps]]
+name = "ledger-show"
+cell = true
+runs = [
+  { words = "ledger show --cell % --json", show = [
+    "/data/head/sequence", "/data/frames", "/data/original_effects", "/data/aliases", "/data/integrity",
+    "/data/read_evidence/world", "/data/read_evidence/cut", "/data/read_evidence/freshness", "/data/read_evidence/objective",
+    "/as_of/freshness_lag_ms", "/as_of/completeness"] },
+  { words = "ledger trace --cell % --receipt reserve-1 --json", show = [
+    "/data/entries/0/identity/occurrence", "/data/entries/0/applies_effect", "/data/entries/1"] },
+  { words = "ledger verify --cell % --json", show = ["/data/integrity"] },
+  { words = "ledger replay --cell % --explain --json", show = ["/data/reservation_projection/balances", "/data/appended_frames"] },
+  { words = "ledger show --cell % --receipt nobody" },
+]
+
+[[steps]]
+name = "ledger-verify-corrupt"
+refused = true
+cell = true
+damaged = true
+runs = [
+  { words = "ledger verify --cell % --json" },
+  { words = "ledger show --cell % --json" },
+]
+
+# The same head answers a historical read and not one for a decision that needs a current head.
+[[steps]]
+name = "ledger-stale"
+refused = true
+cell = true
+runs = [
+  { words = "ledger show --cell % --require-current --json", show = ["/data/frames", "/data/read_evidence/freshness"] },
+  { words = "ledger show --cell % --historical --json", show = ["/data/frames", "/data/read_evidence/freshness"] },
+  { words = "ledger show --cell % --require-current --historical" },
+]
+
+[[steps]]
+name = "forecast-lanes"
+runs = [{ words = "forecast lanes --json", show = ["/world", "/synthetic", "/data"] }]
+
+[[steps]]
+name = "forecast-lanes-power"
+runs = [{ words = "forecast lanes --show-power --json", show = ["/world", "/synthetic", "/data"] }]
+
+# Every next action of the tables in §8.6, §9.6, §11.6 and §13.6 that opens at M0, in the plan's own words. `--help` keeps
+# a command from acting: the parser still refuses what it does not know, and the answer names the route.
+[[steps]]
+name = "remedy-reachability"
+runs = [
+  { words = "claim explain --ref ID --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "claim absence --id ID --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "claim explain --ref ID --show-flip --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "claim trace --id ID --known-at T --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "unit explain --claim ID --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "unit explain --claim ID --show-card --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "forecast lanes --show-power --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "ledger show --head HEAD --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "ledger verify --head HEAD --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "ledger replay --receipt ID --explain --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "doctor --json --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+  { words = "action status --occurrence ID --help", show = ["/data/verb/id", "/data/verb/handler_available"] },
+]
+
+# BD-024.03, the entry points and the controls of the stage.
+
+[[steps]]
+name = "triage"
+runs = [
+  { words = "triage --json", show = [
+    "/verb", "/data/registry", "/data/milestone", "/data/gate_status", "/data/committed_head",
+    "/data/observation_freshness", "/as_of"] },
+  { words = "", same = true },
+]
+
+[[steps]]
+name = "next"
+runs = [{ words = "next --json", show = ["/data/available", "/next_actions/0/argv", "/next_actions/1"] }]
+
+[[steps]]
+name = "capabilities"
+runs = [{ words = "capabilities --json", show = ["/data/registry", "/data/missing_registry_rows", "/data/verbs"] }]
+
+# With and without a cell; the cell and every file in it stay as they are.
+[[steps]]
+name = "doctor"
+cell = true
+runs = [
+  { words = "doctor --json", show = [
+    "/data/gate_status", "/data/source_authentication", "/data/committed_head", "/data/observation_freshness"] },
+  { words = "doctor --cell % --json", show = [
+    "/data/gate_status", "/data/source_authentication", "/data/observation_freshness"] },
+]
+
+[[steps]]
+name = "robot-docs-tour"
+runs = [{ words = "{} --help", each = "tour", once = true, show = ["/data/verb/handler_available"] }]
+
+[[steps]]
+name = "robot-docs-verb"
+runs = [
+  { words = "robot-docs verb {}", each = "verbs", show = ["/data/verb", "/data/registry"] },
+  { words = "robot-docs verb no such command" },
+]
+
+[[steps]]
+name = "robot-docs-refusal"
+runs = [
+  { words = "robot-docs refusal {}", each = "refusals", show = ["/data/refusal"] },
+  { words = "robot-docs refusal FQUARRY-REF-999" },
+]
+
+# What the documentation gives as an example is accepted as it stands.
+[[steps]]
+name = "robot-docs-schemas"
+runs = [
+  { words = "robot-docs schemas --json", show = ["/data/envelope"] },
+  { words = "unit explain --input @", input = "/data/unit_example" },
+  { words = "claim explain --input @", input = "/data/claim_decision/evidence_example" },
+]
+
+[[steps]]
+name = "forecast-lanes-parity"
+runs = [
+  { words = "forecast lanes", show = [
+    "/data/lanes/0/id", "/data/lanes/1/id", "/data/lanes/2/id", "/data/lanes/3/id", "/data/lanes/4/id", "/data/lanes/5"] },
+  { words = "forecast lanes --show-power", show = [
+    "/data/lanes/0/id", "/data/lanes/1/id", "/data/lanes/2/id", "/data/lanes/3/id", "/data/lanes/4/id", "/data/lanes/5"] },
+  { words = "robot-docs verb forecast lanes", show = ["/data/verb/id", "/data/verb/flags"] },
+]
+
+[[steps]]
+name = "simulate-absent"
+refused = true
+runs = [
+  { words = "action simulate --json" },
+  { words = "robot-docs verb action simulate", show = [
+    "/data/status", "/data/available", "/data/unlock_milestone", "/data/active_milestone", "/data/verb",
+    "/next_actions/0/argv"] },
+]
+
+[[steps]]
+name = "gym-status-absent"
+refused = true
+runs = [
+  { words = "gym confirm status --request surf-1 --json" },
+  { words = "site cockpit" },
+]
+
+# The remedy of FQUARRY-REF-202 on an admitted record: the decision of KA-AGG-26.
+[[steps]]
+name = "ref202-remedy"
+runs = [
+  { words = "robot-docs schemas" },
+  { words = "claim explain --show-flip --input @", input = "/data/claim_decision/evidence_example", show = [
+    "/data/flip_analysis/status", "/data/evidence_value/recommendation_withheld",
+    "/data/evidence_value/evaluation/no_study/worst_regret/amount",
+    "/data/evidence_value/evaluation/with_study/outcome_actions",
+    "/data/evidence_value/evaluation/with_study/state_regrets/H/amount",
+    "/data/evidence_value/evaluation/with_study/state_regrets/L/amount",
+    "/data/evidence_value/evaluation/with_study/worst_regret_before_cost/amount",
+    "/data/evidence_value/evaluation/with_study/worst_regret_after_cost/amount",
+    "/data/evidence_value/evaluation/net_regret_reduction/amount",
+    "/data/evidence_value/evaluation/confers_side_effect_authority"] },
+]
+
+[[steps]]
+name = "ref202-hidden"
+runs = [
+  { words = "claim explain --ref tenant-secret-7 --show-flip" },
+  { words = "claim explain --ref no-such-claim --show-flip", same = true },
+  { words = "claim explain --show-flip --input @", input = "claim", show = ["/data", "/as_of"], change = [
+    ['"restrictions":[]', '"restrictions":["tenant-private-scope"]']] },
+]
+
+# For which codes someone may still see the M0 remedy. `action status` gets the cell that its caller knows.
+[[steps]]
+name = "reduced-privilege"
+grant = "PublicRead"
+library = [{ ask = "permitted", world = "Reality", public_read_only = true }]
+
+# The second question also hides the reference `ID`.
+[[steps]]
+name = "disabled-route"
+library = [
+  { ask = "permitted", world = "Sim", disabled_routes = ["doctor", "robot-docs verb"] },
+  { ask = "permitted", world = "Sim", disabled_routes = ["doctor", "robot-docs verb"], hidden = ["ID"] },
+]
+
+[[steps]]
+name = "remedy-join"
+runs = [{ words = "{} --help", each = "remedies", show = ["/data/verb/id", "/data/verb/handler_available"] }]
+
+# Registry rows that must not get through: a remedy with an unknown flag, one with a command above the milestone, and an
+# alias of a command that does not exist. The rows as they stand do.
+[[steps]]
+name = "planted-remedy"
+library = [
+  { ask = "failing" },
+  { ask = "failing", plant = { FQUARRY-REF-102 = { remedy = "fquarry unit explain --nonexistent-flag ID" } } },
+  { ask = "failing", plant = { FQUARRY-REF-235 = { remedy = "fquarry action simulate" } } },
+  { ask = "registry" },
+  { ask = "registry", append_to_verbs = '''
+[[aliases]]
+alias = "claim because"
+target_verb = "claim.because"
+active = true
+''' },
+]
+
+# A usage error says what the registry's row for it says, and a registry with another exit in that row is refused.
+[[steps]]
+name = "ref492-parity"
+runs = [
+  { words = "robot-docs refusal FQUARRY-REF-492", show = ["/data/refusal/exit", "/data/refusal/remedy"] },
+  { words = "doctor --no-such-flag" },
+  { words = "no-such-command" },
+]
+library = [{ ask = "usage-row" }, { ask = "usage-row", plant = { FQUARRY-REF-492 = { exit = 4 } } }]
+
+# Both files offer the commands and flags of the registry, for the registry that this program holds, and it takes each.
+[[steps]]
+name = "completion"
+completions = ["crates/fquarry-cli/completions/fquarry.bash", "crates/fquarry-cli/completions/fquarry.zsh"]
+runs = [
+  { words = "capabilities", show = ["/data/registry"] },
+  { words = "{} --help", each = "completions", show = ["/data/verb/id"] },
+]

@@ -1,0 +1,9 @@
+frankensim.matdb-source.v1
+observation	row-1	synthetic coarse aggregate, producer 0050317, material 018	magnesium sulfate soundness, 5 cycles	program BRSQC, row 1; rated by project-specific testing
+observation	row-2	synthetic coarse aggregate, producer 0050317, material 018	magnesium sulfate soundness, 5 cycles	program CRSQC, row 2
+scalar	soundness-brsqc	row-1	soundness_loss	31	%	constant
+uncertainty	soundness-brsqc	unstated	-	-	-	-
+validity	soundness-brsqc	solution_temperature	293.15	295.15	K
+scalar	soundness-crsqc	row-2	soundness_loss	12	%	constant
+uncertainty	soundness-crsqc	unstated	-	-	-	-
+validity	soundness-crsqc	solution_temperature	293.15	295.15	K

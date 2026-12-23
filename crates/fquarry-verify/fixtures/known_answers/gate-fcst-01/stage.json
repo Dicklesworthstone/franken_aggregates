@@ -1,0 +1,431 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "time-proof": "protocol_control",
+    "forecast-lanes": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-FCST-01",
+    "scope": "bd-020-gate-fcst-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "e7e44113a686ce8bc3a58305d6a33ac1e37de64a1148d828137d416b369ebc95",
+        "mutated_controls": "cf5cc19408044f4785cfc82d0cde5d0efb2b7aea5adce7c186a5e173d2c82ced"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-020.verify-bundle.v2",
+      "steps": [
+        {
+          "step": "provisioned-tape",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "p1-resolved",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "every-due-row-closed",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n1-late-intake",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n2-proof-of-other-inputs",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n3-proof-of-another-opportunity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n4-omitted-before-capture",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n5-published-early",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n6-wrong-revision",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n7-future-ancestor",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "n8-first-print-missing",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-published-before-intake",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-trust-file",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-forecast-changed",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-time-proof",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-proof-of-another-day",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-earlier-time-stated",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-release-of-another-row",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-release-unwitnessed",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-first-print-denied",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-resolved-twice",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-gap-filled-later",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "provisioned-tape",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "p1-resolved",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "every-due-row-closed",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "n1-late-intake",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n2-proof-of-other-inputs",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n3-proof-of-another-opportunity",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n4-omitted-before-capture",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n5-published-early",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n6-wrong-revision",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n7-future-ancestor",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "n8-first-print-missing",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-published-before-intake",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-no-trust-file",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-forecast-changed",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-no-time-proof",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-proof-of-another-day",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-earlier-time-stated",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-release-of-another-row",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-release-unwitnessed",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-first-print-denied",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-resolved-twice",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-gap-filled-later",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "22",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-fcst-01-m0-v2"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_fcst_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "provisioned-tape",
+        "digest": "85bb3429073585d9c13fe13535378a4128e9d3e1a770ab79950bf98280e9c999"
+      },
+      {
+        "name": "p1-resolved",
+        "digest": "062096219cb69cd1a0473fa5f4e983a76030cba5bc16aff9ad0096f974c763bf"
+      },
+      {
+        "name": "every-due-row-closed",
+        "digest": "11b7b5d58be6d959356b3bc75bae5c545be9670bef4f35ae4f0a0c0bfa3c1bb7"
+      },
+      {
+        "name": "n1-late-intake",
+        "digest": "30591ac04525acb8c1742023821f8c917b74fa306b90fc2888c5579eb297c4f0"
+      },
+      {
+        "name": "n2-proof-of-other-inputs",
+        "digest": "e3c9571ed2a5dc79596fe92fb45319c2102d723658cc93c5fb61f261c53ee2ef"
+      },
+      {
+        "name": "n3-proof-of-another-opportunity",
+        "digest": "2785b90c7288084b179022b79b49626386f0a15d1f7d3fed35aecd7055859b5f"
+      },
+      {
+        "name": "n4-omitted-before-capture",
+        "digest": "a335ea196c9099afda6071b4178b2895324bfb000385e75d4f63e4d46113d5c4"
+      },
+      {
+        "name": "n5-published-early",
+        "digest": "77183ac79962c09f97cb3f921887fdb4f2488a4fea41689d08187e7c6383be83"
+      },
+      {
+        "name": "n6-wrong-revision",
+        "digest": "d901a279004d13da735283acced753c21adf83687e25a7793d97a87de5216795"
+      },
+      {
+        "name": "n7-future-ancestor",
+        "digest": "c0c15338de9da7b508699f4f82f6cab81abd81a93c259356752bfc181e79185d"
+      },
+      {
+        "name": "n8-first-print-missing",
+        "digest": "590108eb883e99f0f1bbb3582f224b59b6c4cb70b8d96366ea819e8b7d58e413"
+      },
+      {
+        "name": "neg-published-before-intake",
+        "digest": "7ca3c596d1bd2185416ce7c42c3bcc3ab569d00eaeee5f3c85349592d03ae8b0"
+      },
+      {
+        "name": "neg-no-trust-file",
+        "digest": "f7ba3a3f3aa67b243da94ea02ac1376419a357929c222eb999f75fe88e975e36"
+      },
+      {
+        "name": "neg-forecast-changed",
+        "digest": "05d74f30c7973a5a9046ba9153b144b5fd217c9f3c1ac4d63c60aa079d4ed616"
+      },
+      {
+        "name": "neg-no-time-proof",
+        "digest": "f13984e8c5a88e5e21103d5ee1466c960b20a386728ba0caf964ed63ed9a2664"
+      },
+      {
+        "name": "neg-proof-of-another-day",
+        "digest": "9985f6f0b8582884ac9527a542f58147dc94e6f3cd161a89954e6207114bc872"
+      },
+      {
+        "name": "neg-earlier-time-stated",
+        "digest": "f52ca6e48b7685ce29d7d98121dc2b80db9aee3354d00bab4e3d90a7bd5ded68"
+      },
+      {
+        "name": "neg-release-of-another-row",
+        "digest": "e0c4344839383d72511417b586cc7aa035c429bceb09c17ea279ad5770db48e8"
+      },
+      {
+        "name": "neg-release-unwitnessed",
+        "digest": "e68931c92b4b625d79b8a1163f4ada69adea5c4012529b28f55dd529a64219ba"
+      },
+      {
+        "name": "neg-first-print-denied",
+        "digest": "43b021e0686a1665854f9c22f5ff8ab43208d547290332e4978382a7284af773"
+      },
+      {
+        "name": "neg-resolved-twice",
+        "digest": "b59995180719773001ae84423687bfef82f953107fd182c72ffc5a2b0e395d4d"
+      },
+      {
+        "name": "neg-gap-filled-later",
+        "digest": "04748784eb73fb294c8de040641cdd199d5354da83e37b66780d0e0d61a29e60"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

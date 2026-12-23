@@ -1,0 +1,420 @@
+# GATE-DATA-01 M0, licences and confidentiality (BD-019.02, §38.4, §38.6, §38.7, §21): which export requests are cleared,
+# and which are refused for which reason. All numbers, tenants, firms and deals are made up. The sources, their tiers and
+# their terms are the rows of registries/sources.toml.
+#
+# Derivation. derive_stages.py works out every outcome from the inputs and the rules it states, and no value here was read
+# from a run of the guards:
+# - `refused` is written down by hand and has to be the one rule that the case breaks. Each control breaks exactly one.
+# - An operation can be worked out if its unit vector lies in the row space of what is printed and known: exact fractions.
+# - A withheld cell can be anything that some filling of the table with whole numbers from 0 up gives it. All fillings are
+#   counted, so the range is exact. Totals and sums are added up from `values`, which holds the withheld numbers too.
+# - The digests of predicate sets and notices come from the formats of §38.4: RFC 8785, BLAKE3 and FMT-NOTICE-1.
+#
+# The request of a case is [document] with the case's own `document` on top. `because` is the reason that the refusal
+# has to give, since several reasons share a code.
+
+accessed = "1795996800000000000" # 2026-11-30T00:00Z, which the commands assume if a request names no time
+races = 10
+
+[document]
+schema = "fquarry.export-check.v1"
+corpus_id = "msha.mines"
+source_ids = ["msha.mines"]
+synthetic = true
+export_mode = "derived_claims_only"
+artifact_class = "derived_claims_projection"
+purpose = "public_analysis"
+release_purpose = "public_export"
+recipient = "public"
+
+# The grant that a request holds for each of its sources. It covers a moment from the start up to, but not at, the end.
+[grant]
+cut_id = "cut.m0.gate_data_01.v1"
+valid_start_ns = "1767225600000000000" # 2026-01-01T00:00Z
+valid_end_ns = "1893456000000000000"   # 2030-01-01T00:00Z
+terms_sha256 = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+
+# Overture Places joins records under three licences (E770). The registry row carries CDLA-Permissive-2.0, and an export
+# has to name these two as well.
+[[record_notices]]
+source_id = "overture.places"
+record_licence_id = "Apache-2.0"
+attribution_text = "Overture Places upstream records licensed under Apache-2.0 (Meta/Microsoft/Foursquare)."
+terms_url = "https://docs.overturemaps.org/attribution/"
+
+[[record_notices]]
+source_id = "overture.places"
+record_licence_id = "CC0-1.0"
+attribution_text = "Overture Places upstream records dedicated under CC0-1.0."
+terms_url = "https://docs.overturemaps.org/attribution/"
+
+# Tons of five pits in one county, in thousands. Nobody may learn one of them from a release.
+[operations]
+pit-a = 35
+pit-b = 25
+pit-c = 30
+pit-d = 41
+pit-e = 57
+
+# The first two are what a registry tag stands for.
+[predicates.california]
+kind = { kind = "CaPrc2207g", lead_agency_grouping = "ca-smara-lead-agency-3plus" }
+support = "ca.dmr_mines"
+applicability = "artifact"
+authority = "registries/sources.toml"
+release_context = "catalog"
+
+[predicates.ontario]
+kind = { kind = "ToarcMunicipal", grouping = "toarc-lower-tier-3clients-2reporting" }
+support = "on.toarc"
+applicability = "artifact"
+authority = "registries/sources.toml"
+release_context = "catalog"
+
+[predicates.suppressed]
+kind = { kind = "AgencySuppression", code = "W" }
+support = "usgs.mis_conagg"
+applicability = "artifact"
+authority = "usgs-withheld"
+release_context = "public"
+
+[predicates.personal]
+kind = { kind = "PiiStripRequired" }
+support = "msha.mines"
+applicability = "artifact"
+authority = "inv-data-2"
+release_context = "public"
+
+[predicates.operator]
+kind = { kind = "TenantOperatorOnly", tenant_id = "tenant-a", compartment = "TenantOperatorOnly" }
+support = "tenant-a.tickets"
+applicability = "artifact"
+authority = "grant-tenant-a"
+release_context = "tenant"
+
+[predicates.calibration]
+kind = { kind = "TenantOperatorOnly", tenant_id = "tenant-a", compartment = "TwinCalibration:site-1" }
+support = "tenant-a.site-1"
+applicability = "artifact"
+authority = "grant-tenant-a"
+release_context = "tenant"
+
+[predicates.deal]
+kind = { kind = "DealCleanRoom", clean_room = "deal-room-1" }
+support = "deal-1.package"
+applicability = "artifact"
+authority = "nda-deal-1"
+release_context = "clean-room"
+
+# Tables as their agency would know them. `withheld` lists cells as [row, column], and "all" is every cell. A table
+# prints the totals of its lines unless it says otherwise, and the sums over the cells of `sums`.
+[tables.four-by-four] # BD-019.09: two or more withheld cells in every line, and still one of them can be worked out
+table_id = "production"
+values = [[31, 42, 57, 5], [63, 24, 8, 9], [1, 2, 71, 35], [3, 4, 46, 88]]
+withheld = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [2, 2], [2, 3], [3, 2], [3, 3]]
+
+[tables.sales]
+table_id = "sales"
+values = [[86, 6, 22, 18], [4, 4, 8, 12]]
+withheld = "all"
+
+[tables.sales-of-the-first-half]
+table_id = "sales"
+values = [[86, 6, 22, 18], [4, 4, 8, 12]]
+withheld = "all"
+line_totals = false
+sums = [[[0, 0], [0, 1]]]
+
+[tables.three-way] # two mines by two products by two years; the columns are (product, year)
+table_id = "cube"
+values = [[11, 12, 13, 14], [21, 22, 23, 24]]
+withheld = "all"
+sums = [
+  [[0, 0], [0, 1]], [[0, 2], [0, 3]], [[1, 0], [1, 1]], [[1, 2], [1, 3]],
+  [[0, 0], [0, 2]], [[0, 1], [0, 3]], [[1, 0], [1, 2]], [[1, 1], [1, 3]],
+]
+
+# G-DATA-LIC: tiers, notices and grants.
+
+[[cases]]
+name = "federal-records-as-they-are"
+document = { source_ids = ["msha.mines", "doj_ftc.doc_1999_2492"], export_mode = "raw_or_expressive" }
+
+[[cases]]
+name = "neg-openstreetmap-quarries"
+document = { corpus_id = "osm-banned-t4", source_ids = ["msha.mines", "osm.landuse_quarry"] }
+refused = { code = 251, because = "t4_banned_ShareAlikeDatabaseTaint" }
+
+[[cases]]
+name = "neg-paid-series"
+document = { corpus_id = "dodge-banned-t4", source_ids = ["usgs.mis_conagg", "dodge.paid_series"] }
+refused = { code = 251, because = "t4_banned_PaidProprietarySeries" }
+
+[[cases]]
+name = "places-with-every-notice"
+document = { corpus_id = "overture-places-t2", source_ids = ["overture.places"] }
+
+[[cases]]
+name = "neg-places-without-a-notice"
+document = { corpus_id = "overture-places-t2", source_ids = ["overture.places"] }
+notice = { bundle = false }
+refused = { code = 253, because = "missing_fmt_notice_1" }
+
+[[cases]]
+name = "neg-places-without-the-apache-notice"
+document = { corpus_id = "overture-places-t2", source_ids = ["overture.places"] }
+notice = { without = "Apache-2.0" }
+refused = { code = 253, because = "missing_required_notice" }
+
+[[cases]]
+name = "neg-place-record-without-its-licence"
+document = { corpus_id = "overture-places-t2", source_ids = ["overture.places"], required_record_licences = [["overture.places", "CC-BY-4.0"]] }
+refused = { code = 253, because = "missing_per_record_licence" }
+
+[[cases]]
+name = "neg-notice-for-another-recipient"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"], recipient = "another-recipient" }
+notice = { recipient = "public" }
+refused = { code = 253, because = "notice_recipient_changed" }
+
+[[cases]]
+name = "neg-source-without-a-grant"
+document = { source_ids = ["msha.mines", "bls.ppi"] }
+granted = ["msha.mines"]
+refused = { code = 253, because = "uncovered_source_grant" }
+
+[[cases]]
+name = "neg-grant-that-ends-at-the-access"
+grant = { valid_end_ns = "1795996800000000000" }
+refused = { code = 253, because = "uncovered_source_grant" }
+
+[[cases]]
+name = "quotation-of-128-bytes"
+document = { corpus_id = "cgs-ms52-t3", source_ids = ["ca.cgs"], verbatim_bytes = 128 }
+
+[[cases]]
+name = "neg-quotation-of-129-bytes"
+document = { corpus_id = "cgs-ms52-t3", source_ids = ["ca.cgs"], verbatim_bytes = 129 }
+refused = { code = 264, because = "t3_verbatim_cap_exceeded" }
+
+[[cases]]
+name = "neg-raw-map-sheet-52"
+document = { corpus_id = "cgs-ms52-t3", source_ids = ["ca.cgs"], export_mode = "raw_or_expressive" }
+refused = { code = 264, because = "t3_raw_export_forbidden" }
+
+[[cases]]
+name = "neg-raw-toarc-statistics"
+document = { corpus_id = "toarc-t3", source_ids = ["on.toarc"], export_mode = "raw_or_expressive" }
+predicates = ["ontario"]
+refused = { code = 264, because = "t3_raw_export_forbidden" }
+
+[[cases]] # E791: a state's complaint in a display group of federal documents (§E.2)
+name = "neg-raw-state-complaint"
+document = { corpus_id = "nj-ag-e791-t3", source_ids = ["doj_ftc.doc_1999_2492", "doj_ftc.doc_nj_asphalt"], export_mode = "raw_or_expressive" }
+refused = { code = 264, because = "t3_raw_export_forbidden" }
+
+# G-DATA-CONF: California's three-operation floor and what subtraction gives away (PRC §2207(g)).
+
+[[cases]]
+name = "three-operations"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+totals = [["pit-a", "pit-b", "pit-c"]]
+
+[[cases]]
+name = "neg-two-operations"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+totals = [["pit-a", "pit-b"]]
+refused = { code = 252, because = "ca_prc_2207g_below_min_operations" }
+
+[[cases]] # 90 less the known 35 and 25 leaves 30
+name = "neg-two-of-the-three-are-known"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+totals = [["pit-a", "pit-b", "pit-c"]]
+known = ["pit-a", "pit-b"]
+refused = { code = 252, because = "ca_prc_2207g_differencing_recovery" }
+
+[[cases]]
+name = "neg-later-total-with-one-more"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+earlier_totals = [["pit-a", "pit-b", "pit-c"]]
+totals = [["pit-a", "pit-b", "pit-c", "pit-d"]]
+refused = { code = 252, because = "ca_prc_2207g_linear_differencing_recovery" }
+
+[[cases]] # no two of them nest: the first and second less the third is twice pit-a
+name = "neg-three-totals-that-overlap"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+totals = [["pit-a", "pit-b", "pit-c"], ["pit-a", "pit-d", "pit-e"], ["pit-b", "pit-c", "pit-d", "pit-e"]]
+refused = { code = 252, because = "ca_prc_2207g_linear_differencing_recovery" }
+
+[[cases]]
+name = "racing-releases"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california"]
+race = [["pit-a", "pit-b", "pit-c"], ["pit-a", "pit-b", "pit-c", "pit-d"]]
+
+# G-DATA-CONF: how closely a withheld cell can be worked out (BD-019.09).
+
+[[cases]]
+name = "withheld-cells-that-stay-hidden"
+tables = ["sales"]
+
+[[cases]]
+name = "neg-withheld-cell-that-can-be-worked-out"
+tables = ["four-by-four"]
+refused = { code = 252, because = "withheld_cell_exposed" }
+
+[[cases]]
+name = "neg-withheld-cell-pinned-down-by-two-releases"
+earlier_tables = ["sales-of-the-first-half"]
+tables = ["sales"]
+refused = { code = 252, because = "withheld_cell_exposed" }
+
+[[cases]]
+name = "neg-three-way-table"
+tables = ["three-way"]
+refused = { code = 252, because = "withheld_cells_not_auditable" }
+
+# G-DATA-CONF: TOARC's own rule, three clients of whom two report (E848).
+
+[[cases]]
+name = "three-clients-of-whom-two-report"
+document = { corpus_id = "toarc-t3", source_ids = ["on.toarc"], toarc_cells = [{ municipality = "Synthetic Township", client_count = 3, reporting_tonnage_count = 2 }] }
+predicates = ["ontario"]
+
+[[cases]]
+name = "neg-two-clients"
+document = { corpus_id = "toarc-t3", source_ids = ["on.toarc"], toarc_cells = [{ municipality = "Synthetic Township", client_count = 2, reporting_tonnage_count = 2 }] }
+predicates = ["ontario"]
+refused = { code = 252, because = "toarc_municipal_threshold_breach" }
+
+[[cases]]
+name = "neg-one-client-reports"
+document = { corpus_id = "toarc-t3", source_ids = ["on.toarc"], toarc_cells = [{ municipality = "Synthetic Township", client_count = 3, reporting_tonnage_count = 1 }] }
+predicates = ["ontario"]
+refused = { code = 252, because = "toarc_municipal_threshold_breach" }
+
+# G-DATA-CONF: satisfying one predicate never discharges another (ADJ-E1-17, its five controls).
+
+[[cases]]
+name = "neg-stripped-but-only-for-the-operator"
+document = { pii_stripped_clean = true }
+predicates = ["personal", "operator"]
+refused = { code = 252, because = "tenant_operator_only_blocked" }
+
+[[cases]]
+name = "neg-suppressed-with-three-operations"
+document = { corpus_id = "ca-dmr-t2", source_ids = ["ca.dmr_mines"] }
+predicates = ["california", "suppressed"]
+totals = [["pit-a", "pit-b", "pit-c"]]
+refused = { code = 252, because = "agency_suppression_active" }
+
+[[cases]]
+name = "joined-in-either-order"
+join = [["california", "personal"], ["operator", "california"]]
+
+[[cases]]
+name = "neg-narrowed-without-a-revision"
+narrow = { from = ["california", "personal"], to = ["california"] }
+refused = { code = 252, because = "predicate_narrowing_without_revision" }
+
+[[cases]]
+name = "narrowed-by-a-revision"
+narrow = { from = ["california", "personal"], to = ["california"], revision = "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c" }
+
+[[cases]]
+name = "neg-row-with-its-own-floor"
+row = { source_id = "ca.dmr_mines", says = "min_operations = 2" }
+refused = { code = 252, because = "strict_sources_toml_decode_failed" }
+
+[[cases]]
+name = "neg-row-that-switches-differencing-off"
+row = { source_id = "ca.dmr_mines", says = "differencing = false" }
+refused = { code = 252, because = "strict_sources_toml_decode_failed" }
+
+# The competition wall looks at where a number comes from, never at what it is called (§21, INV-P8).
+
+[[cases]]
+name = "own-invoice-of-a-buyer-who-also-competes"
+document = { provenance_tags = [{ kind = "own_authorized_transaction_fact", counterparty_also_competes = true, instrument_id = "invoice-1" }] }
+
+[[cases]]
+name = "neg-rival-quote"
+document = { artifact_class = "rival_quote", provenance_tags = [{ kind = "non_public_competitor_signal", origin_ref = "quote-1" }] }
+refused = { code = 701, because = "non_public_competitor_provenance" }
+
+[[cases]]
+name = "neg-rival-quote-under-another-name"
+document = { artifact_class = "regional_price_index", provenance_tags = [{ kind = "non_public_competitor_signal", origin_ref = "quote-1" }] }
+refused = { code = 701, because = "non_public_competitor_provenance" }
+
+[[cases]]
+name = "neg-average-that-contains-a-rival-quote"
+document = { provenance_tags = [{ kind = "derived_from", upstream_tags = [{ kind = "public_agency_record" }, { kind = "derived_from", upstream_tags = [{ kind = "non_public_competitor_signal", origin_ref = "quote-1" }] }] }] }
+refused = { code = 701, because = "non_public_competitor_provenance" }
+
+# The deal room (§26.4). OPEN-CAP-4 keeps it closed, so only a made-up admission opens it here.
+
+[[cases]]
+name = "neg-deal-room-that-nobody-opened"
+document = { release_purpose = "clean_room_reviewer_valuation", recipient = "reviewer-1" }
+predicates = ["deal"]
+refused = { code = 462, because = "deal_clean_room_disabled_open_cap_4" }
+
+[[cases]]
+name = "valuation-in-the-deal-room"
+document = { release_purpose = "clean_room_reviewer_valuation", recipient = "reviewer-1", clean_room_admission = { clean_room_id = "deal-room-1", open_cap_4_enabled = true, active_not_withdrawn = true, admitted_reviewer_principals = ["reviewer-1"] } }
+predicates = ["deal"]
+
+[[cases]]
+name = "neg-pricing-from-the-deal-room"
+document = { release_purpose = "commercial_pricing", recipient = "reviewer-1", clean_room_admission = { clean_room_id = "deal-room-1", open_cap_4_enabled = true, active_not_withdrawn = true, admitted_reviewer_principals = ["reviewer-1"] } }
+predicates = ["deal"]
+refused = { code = 462, because = "deal_clean_room_scope_escape" }
+
+[[cases]]
+name = "neg-training-on-the-deal-room"
+document = { release_purpose = "model_training", recipient = "reviewer-1", clean_room_admission = { clean_room_id = "deal-room-1", open_cap_4_enabled = true, active_not_withdrawn = true, admitted_reviewer_principals = ["reviewer-1"] } }
+predicates = ["deal"]
+refused = { code = 462, because = "deal_clean_room_scope_escape" }
+
+[[cases]]
+name = "neg-publishing-the-deal-room"
+document = { release_purpose = "public_export", recipient = "reviewer-1", clean_room_admission = { clean_room_id = "deal-room-1", open_cap_4_enabled = true, active_not_withdrawn = true, admitted_reviewer_principals = ["reviewer-1"] } }
+predicates = ["deal"]
+refused = { code = 462, because = "deal_clean_room_scope_escape" }
+
+[[cases]]
+name = "neg-deal-that-was-withdrawn"
+document = { release_purpose = "clean_room_reviewer_valuation", recipient = "reviewer-1", clean_room_admission = { clean_room_id = "deal-room-1", open_cap_4_enabled = true, active_not_withdrawn = false, admitted_reviewer_principals = ["reviewer-1"] } }
+predicates = ["deal"]
+refused = { code = 462, because = "deal_clean_room_disabled_or_withdrawn" }
+
+# A fitted twin stays in its tenant's compartment (ADJ-E1-22, ANTI-7).
+
+[[cases]]
+name = "twin-in-its-own-compartment"
+document = { release_purpose = "twin_calibration_run", recipient = "operator-a", recipient_tenant = "tenant-a", recipient_compartment = "TwinCalibration:site-1" }
+predicates = ["calibration"]
+
+[[cases]]
+name = "neg-twin-for-another-tenant"
+document = { release_purpose = "twin_calibration_run", recipient = "operator-b", recipient_tenant = "tenant-b", recipient_compartment = "TwinCalibration:site-1" }
+predicates = ["calibration"]
+refused = { code = 460, because = "twin_calibration_compartment_escape" }
+
+[[cases]]
+name = "neg-twin-for-the-public"
+document = { release_purpose = "public_export", recipient = "public", recipient_tenant = "tenant-a", recipient_compartment = "TwinCalibration:site-1" }
+predicates = ["calibration"]
+refused = { code = 460, because = "twin_calibration_compartment_escape" }
+
+[[cases]]
+name = "neg-twin-for-a-public-generator"
+document = { release_purpose = "public_generator", recipient = "operator-a", recipient_tenant = "tenant-a", recipient_compartment = "TwinCalibration:site-1" }
+predicates = ["calibration"]
+refused = { code = 460, because = "twin_calibration_compartment_escape" }

@@ -1,0 +1,335 @@
+# GATE-LIC-01 M0 (BD-019.01): the suite's licence, and who may use the suite for what (§38.4, §38.5, App. F.1).
+#
+# This file says what each M0 workflow is, in words of its own. The cases hold it against the rows that the owner signs
+# in `registries/rider_dispositions.toml`, so a row that somebody widens no longer fits. The admissions need the owner's
+# signature: until the owner has run `xtask check-rider sign`, this gate cannot pass (INV-LIC-1).
+
+# 2026-11-30T00:00:00Z. The time is part of the case, so the verifier gets the same answers later.
+at = 1795996800
+valid = { from = 1795910400, until = 1827446400 }
+epoch = "m0-epoch-0001"
+
+# `LICENSE` in the root of every Franken-suite repository (E591, App. F.1).
+[licence]
+sha256 = "32a82e0a5754e72e51fae44b65a936c831c07376f21c90f5fb9e76897fcc3509"
+blake3 = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
+bytes = 3939
+class = "mit_with_openai_anthropic_rider"
+
+# The pinned commits (App. F.1). `says` is `package.license` or `workspace.package.license` of the root Cargo.toml, read
+# at that commit on 2026-12-23. For franken_mining and frankenscipy it is wrong: "MIT" over a LICENSE with the rider
+# (E261, E579). `tests/e2e/bd-019.01.sh prepare` fetches LICENSE and Cargo.toml with the Git objects that prove them.
+[commits]
+asupersync = { id = "d6364ac476b51b5dea9abeb10d7897d96ac8fba3", tag = "v0.7.0", says = "LicenseRef-MIT-OpenAI-Anthropic-Rider" }
+franken_accounting = { id = "455fd0fd5f3a4b512f54685e96249924362e4385" }
+franken_mining = { id = "f3134cb295a874e7118b36f50a57fecc2605e91e", says = "MIT" }
+franken_networkx = { id = "16d42659c99c5dca6112ca64de8dd6a3c0365a6f" }
+"franken_networkx v0.4.1" = { id = "9b566128fc0feedc18b610b77cf5029d84f974fd", tag = "v0.4.1" }
+frankenscipy = { id = "3056a0dbf7649af593e1787547837eae1bd00edd", tag = "v0.5.1", says = "MIT" }
+frankensim = { id = "1db0c116997d5a8fcbd06483c1ecb48b9de44578" }
+frankensqlite = { id = "545c4ebfd84a3105f634f6ddeac1df51d03381a0", tag = "v0.5.1" }
+
+# What the closures use of them: key = [commit, component, closure, posture, locator].
+[targets]
+asupersync = ["asupersync", "asupersync", "main", "Consume", "crates.io#asupersync"]
+franken-kernel = ["asupersync", "franken-kernel", "main", "Consume", "crates.io#franken-kernel"]
+franken-evidence = ["asupersync", "franken-evidence", "main", "Consume", "crates.io#franken-evidence"]
+franken-decision = ["asupersync", "franken-decision", "main", "Consume", "crates.io#franken-decision"]
+franken_mining_lift = ["franken_mining", "franken_mining", "main", "Lift", "github"]
+franken_networkx_lift = ["franken_networkx", "franken_networkx", "main", "Lift", "github"]
+frankensim_lift = ["frankensim", "frankensim", "main", "Lift", "github"]
+frankensqlite_ingest = ["frankensqlite", "frankensqlite", "ingest", "Consume", "crates.io#fsqlite"]
+frankenscipy_oracle = ["frankenscipy", "frankenscipy", "oracle", "Oracle", "github"]
+franken_networkx_oracle = ["franken_networkx v0.4.1", "franken_networkx", "oracle", "Oracle", "github"]
+frankensim_data = ["frankensim", "frankensim", "oracle", "Data", "github"]
+frankensim_oracle = ["frankensim", "frankensim", "oracle", "Oracle", "github"]
+franken_accounting_worker = ["franken_accounting", "franken_accounting", "main", "Worker", "local-unpushed://franken_accounting"]
+
+# Every suite package that the lock file of a closure resolves, with the component whose licence covers it. Its version
+# is the tag of that component's commit: no published `franken-*` 0.7.0 or `fsci-*` 0.5.1 crate contains a LICENSE, so
+# another version is not covered until its commit is read. A package is of the suite if its name starts with one of
+# `suite`. The ingest closure links none yet.
+[locked]
+suite = ["asupersync", "fastmcp", "fnx-", "franken", "fsci-", "fsqlite", "ftui"]
+
+[locked.main]
+asupersync = "asupersync"
+franken-decision = "franken-decision"
+franken-evidence = "franken-evidence"
+franken-kernel = "franken-kernel"
+
+[locked.ingest]
+
+[locked.oracle]
+fsci-fft = "frankenscipy"
+fsci-integrate = "frankenscipy"
+fsci-interpolate = "frankenscipy"
+fsci-linalg = "frankenscipy"
+fsci-opt = "frankenscipy"
+fsci-runtime = "frankenscipy"
+fsci-sparse = "frankenscipy"
+fsci-spatial = "frankenscipy"
+fsci-special = "frankenscipy"
+fsci-stats = "frankenscipy"
+
+# The M0 workflows. The only people in them are the owner and accounts that the owner runs, and no model or harness of
+# a Restricted Party takes part.
+[workflows."m0.main_build"]
+closure = "main"
+targets = [
+  "asupersync", "franken-kernel", "franken-evidence", "franken-decision",
+  "franken_mining_lift", "franken_networkx_lift", "frankensim_lift",
+]
+actors = ["owner:local-build"]
+beneficiaries = ["owner:internal-research"]
+access = { kind = "local_owner_build_and_test" }
+network = "none"
+artifacts = [
+  "fquarry.bin", "fquarry-core.rlib", "fquarry-runtime.rlib", "fquarry-sealer.bin", "fquarry-verify.bin", "xtask.bin",
+]
+
+[workflows."m0.ingest_closure"]
+closure = "ingest"
+targets = ["frankensqlite_ingest"]
+actors = ["owner:non-agent-mirror-svc"]
+beneficiaries = ["owner:internal-research"]
+access = { kind = "local_owner_build_and_test" }
+network = "public_mirror_only"
+artifacts = ["fquarry-ingest.bin", "fquarry-mirror.bin", "exchange/FMT-CORPUS-1"]
+
+[workflows."m0.oracle_closure"]
+closure = "oracle"
+targets = ["frankenscipy_oracle", "franken_networkx_oracle", "frankensim_data", "frankensim_oracle"]
+actors = ["owner:verification-runner"]
+beneficiaries = ["owner:internal-verification"]
+access = { kind = "local_owner_deterministic" }
+network = "none"
+artifacts = ["oracle/FMT-GEO-1.transferred", "oracle/int-num-001.receipt", "oracle/kat-reference.receipt"]
+
+[workflows."m0.frankensim_lifts"]
+closure = "main"
+targets = ["frankensim_lift"]
+actors = ["owner:local-build"]
+beneficiaries = ["owner:internal-research"]
+access = { kind = "local_owner_build_and_test" }
+network = "none"
+artifacts = ["fquarry-materials/fs_ivl.rs", "fquarry-materials/fs_math_eft.rs", "fquarry-materials/fs_rand_philox.rs"]
+
+[workflows."m0.fa_subprocess_fixtures"]
+closure = "main"
+targets = ["franken_accounting_worker"]
+actors = ["owner:local-deterministic-runner"]
+beneficiaries = ["owner:internal-verification"]
+access = { kind = "local_owner_subprocess_fixture", binary = "fa" }
+network = "none"
+artifacts = ["bd-016/kat-agg-01..18.receipts", "exchange/FMT-FAINTENT-1"]
+receipts = ["bd-016:kat-agg-01", "bd-016:kat-agg-04", "bd-016:kat-agg-18"]
+
+[workflows."m0.local_deterministic_eval"]
+closure = "main"
+targets = ["asupersync", "franken_mining_lift", "franken_networkx_lift", "frankensim_lift"]
+actors = ["owner:local-eval-operator"]
+beneficiaries = ["owner:internal-research"]
+access = { kind = "local_owner_scripted" }
+network = "none"
+artifacts = ["gym/local-deterministic-baseline.scores", "gym/local-scripted-baseline.scores"]
+
+# In each case, `workflow` (without one, m0.main_build) differs from what it is above in `change`:
+#   workflow, actors, beneficiaries, access, harness, network, artifacts, at, epoch   the value it has instead
+#   without          a target that is not there
+#   commit           this prefix instead of the pin that begins with it
+#   licence_byte     the place of one byte of the first target's LICENSE that is another one
+#   no_distribution_targets   the workflow says that it distributes nothing (App. F.1: this clears nobody)
+# `row_too`: somebody changed the registry's row in the same way. `permission`: the row claims the licensor's permission.
+# `signed` is who signed the row:
+#   owner            the owner, as the registry has it. This is the default.
+#   digit            the owner, and one digit of the signature is another one
+#   other            another key under its own name
+#   other-as-owner   another key under the name of the owner's key
+#   test             a test key, and the gate runs in test mode. It shows that a good signature clears none of these.
+#   test-as-owner    a test key, and the gate runs as it does for real
+# `refused` is the first rule that it breaks. Every refusal is FQUARRY-REF-269.
+
+[[cases]]
+name = "mutate-workflow"
+change = { workflow = "m0.release_build" }
+refused = "workflow_mismatch"
+
+[[cases]]
+name = "mutate-resolved-dependency-manifest"
+change = { without = "franken-kernel" }
+refused = "dependency_manifest_mismatch"
+
+[[cases]]
+name = "mutate-license-single-byte"
+change = { licence_byte = 0 }
+refused = "dependency_manifest_mismatch"
+
+[[cases]]
+name = "mutate-actor"
+change = { actors = ["owner:local-build", "owner:second-build"] }
+refused = "actors_mismatch"
+
+[[cases]]
+name = "mutate-beneficiary"
+change = { beneficiaries = ["owner:internal-research", "owner:external-client"] }
+refused = "beneficiaries_mismatch"
+
+[[cases]]
+name = "mutate-access-path"
+change = { access = { kind = "local_owner_scripted" } }
+refused = "access_plan_mismatch"
+
+[[cases]]
+name = "mutate-network"
+change = { network = "public_mirror_only" }
+refused = "access_plan_mismatch"
+
+[[cases]]
+name = "mutate-artifact-allowlist"
+change = { artifacts = [
+  "fquarry.bin", "fquarry-core.rlib", "fquarry-mcp.bin", "fquarry-runtime.rlib", "fquarry-sealer.bin",
+  "fquarry-verify.bin", "xtask.bin",
+] }
+refused = "artifact_allowlist_mismatch"
+
+[[cases]]
+name = "mutate-validity-expired"
+change = { at = 1827446400 }
+refused = "outside_validity_window"
+
+[[cases]]
+name = "mutate-validity-not-yet-valid"
+change = { at = 1795910399 }
+refused = "outside_validity_window"
+
+[[cases]]
+name = "mutate-revocation-epoch"
+change = { epoch = "m0-epoch-0002" }
+refused = "revocation_epoch_mismatch"
+
+[[cases]]
+name = "mutate-licensor-permission"
+permission = true
+signed = "test"
+refused = "unverified_licensor_permission"
+
+# A commit prefix is no durable identity (App. F.1).
+[[cases]]
+name = "neg-short-commit-franken_networkx"
+change = { commit = "16d42659c" }
+refused = "short_commit_prefix_refused"
+
+[[cases]]
+name = "neg-short-commit-franken_mining"
+change = { commit = "f3134cb2" }
+refused = "short_commit_prefix_refused"
+
+[[cases]]
+name = "neg-short-commit-frankensim"
+change = { commit = "1db0c11699" }
+refused = "short_commit_prefix_refused"
+
+[[cases]]
+name = "neg-short-commit-franken_accounting"
+workflow = "m0.fa_subprocess_fixtures"
+change = { commit = "455fd0fd" }
+refused = "short_commit_prefix_refused"
+
+# The owner's scripted evaluation, and the four ways in which App. F.1 says that a Restricted Party stays one.
+[[cases]]
+name = "local-evaluation"
+workflow = "m0.local_deterministic_eval"
+signed = "test"
+
+[[cases]]
+name = "restricted-party"
+workflow = "m0.local_deterministic_eval"
+change = { access = { kind = "restricted_party_hosted_model", provider = "openai", model_ref = "hosted-model" } }
+row_too = true
+signed = "test"
+refused = "restricted_party_without_permission"
+
+[[cases]]
+name = "subprocess-wrap"
+workflow = "m0.local_deterministic_eval"
+row_too = true
+signed = "test"
+refused = "restricted_party_without_permission"
+[cases.change.access]
+kind = "subprocess_wrap"
+inner = { kind = "restricted_party_hosted_model", provider = "anthropic", model_ref = "hosted-model" }
+
+[[cases]]
+name = "http-wrap"
+workflow = "m0.local_deterministic_eval"
+row_too = true
+signed = "test"
+refused = "restricted_party_without_permission"
+[cases.change]
+harness = true
+[cases.change.access]
+kind = "http_api_wrap"
+endpoint = "http://127.0.0.1:18080/evaluate"
+inner = { kind = "external_evaluation_harness", operator = "external-harness" }
+
+[[cases]]
+name = "empty-distribution-targets"
+workflow = "m0.local_deterministic_eval"
+change = { actors = ["for:anthropic:eval-runner"], no_distribution_targets = true }
+row_too = true
+signed = "test"
+refused = "restricted_party_without_permission"
+
+# BD-016 ran the FA fixtures before this gate closed. Its receipts stay only while this workflow is admitted (App. F.1).
+[[cases]]
+name = "fa-withdrawal"
+workflow = "m0.fa_subprocess_fixtures"
+change = { epoch = "m0-epoch-0002" }
+refused = "revocation_epoch_mismatch"
+
+[[cases]]
+name = "neg-test-key"
+signed = "test-as-owner"
+refused = "test_trust_root_refused_in_production_mode"
+
+# The rest needs the owner's signature on the row. `admit-<workflow>`, for each workflow as it is, comes before these.
+[[with_owner]]
+name = "admit-artifacts-in-another-order"
+change = { artifacts = [
+  "xtask.bin", "fquarry-verify.bin", "fquarry-sealer.bin", "fquarry-runtime.rlib", "fquarry-core.rlib", "fquarry.bin",
+] }
+
+[[with_owner]]
+name = "admit-first-second"
+change = { at = 1795910400 }
+
+[[with_owner]]
+name = "admit-last-second"
+change = { at = 1827446399 }
+
+[[with_owner]]
+name = "mutate-review-signature"
+signed = "digit"
+refused = "invalid_review_signature"
+
+[[with_owner]]
+name = "mutate-untrusted-review-key"
+signed = "other"
+refused = "untrusted_review_key"
+
+[[with_owner]]
+name = "neg-another-key-under-the-owners-name"
+signed = "other-as-owner"
+refused = "invalid_review_signature"
+
+[[with_owner]]
+name = "neg-row-widened-after-signing"
+change = { actors = ["owner:local-build", "owner:second-build"] }
+row_too = true
+refused = "invalid_review_signature"
+
+[[with_owner]]
+name = "neg-permission-added-after-signing"
+permission = true
+refused = "invalid_review_signature"

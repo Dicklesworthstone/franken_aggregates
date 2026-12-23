@@ -1,0 +1,228 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "exit-roster": "protocol_control",
+    "js-consumer": "protocol_control",
+    "fquarry-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-SURF-02",
+    "scope": "bd-024.01-gate-surf-02-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "80baa95590673380753803a3085d7a86dc31c310d72899659faf559be6f2ce24",
+        "mutated_controls": "c4b6e2b10d8e3914395c9693165f375caa4f4cc903db4b99d8d68604535fd1f6"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-024.01.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "exit-classes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "flag-mutations",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "malformed",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "round-trips",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "decoder-negatives",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "strict-json",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "parity-rust",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "exit9-recovery",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wrong-route",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "substituted-identity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "exit-classes",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "flag-mutations",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "malformed",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "round-trips",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "decoder-negatives",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "strict-json",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "parity-rust",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "exit9-recovery",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "wrong-route",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "substituted-identity",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "10",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-surf-02-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_surf_02.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "exit-classes",
+        "digest": "7bd7267c6fde2e3813fb704573ebc6df45822e40ae8d0218c034237cd6ab1c3d"
+      },
+      {
+        "name": "flag-mutations",
+        "digest": "e8a3f5eecf0f286f4fc62200765caf4118aa197d6927c0189a08c1b2d52375ad"
+      },
+      {
+        "name": "malformed",
+        "digest": "0a9aaa69206fbca5061eaaa99d75248037237e19270fc6f5c621b8e573fbd045"
+      },
+      {
+        "name": "round-trips",
+        "digest": "3ad5114ca274425723a40ed856cda947ed6abb208a4578c56505c71721a0adb4"
+      },
+      {
+        "name": "decoder-negatives",
+        "digest": "d7f13a54a1c396e9315805cac5708bf5d900f6e5206eb1bf9f75e2d92fe8c283"
+      },
+      {
+        "name": "strict-json",
+        "digest": "a2b020700655a1f3ba786197c7c09f096bb2c5bd6b733bcd486036f1f48d56f4"
+      },
+      {
+        "name": "parity-rust",
+        "digest": "1d56574d1d9d29cfa72c2fffdcd96d9e4aa9adf0dca21c1396dda00a6c67c193"
+      },
+      {
+        "name": "exit9-recovery",
+        "digest": "d0499dd10222a09dfbd9e1230545e512ffbf06b6c15a8ae42b049a139b6067c9"
+      },
+      {
+        "name": "wrong-route",
+        "digest": "1f11bd9c9f0d5b996c7a65ac1781473c899c1c3cf0360f7ade60a9d56ff6a11e"
+      },
+      {
+        "name": "substituted-identity",
+        "digest": "88c6cb6a11c28533a36ba1cd5caa1e7c11c14d9eca8e1bf8b1776b11bdc72668"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

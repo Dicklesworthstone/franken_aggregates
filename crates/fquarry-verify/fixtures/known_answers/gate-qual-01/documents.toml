@@ -1,0 +1,126 @@
+# The captured documents behind QUAL-08 to QUAL-12 (BD-021.07, §18.8) and what each case needs from them. All of them are
+# T3IsolatedOrFactsOnly: this file holds digests, counts and single facts, and no row of a catalogue. The bytes stay in
+# the mirror, under these digests.
+#
+# read_sources.py reads the documents a second time and compares every fact here with them. `cells_sha256` covers every
+# rating of a catalogue as that second reading has it, one line `table|producer|materials|ratings` for each row.
+
+synthetic = false
+
+# TxDOT, Concrete Rated Source Quality Catalog, Tables 1 to 17. X1 counted 204 rows with a pattern that takes producer
+# codes of seven digits only; the table prints one of six.
+[crsqc]
+source_id = "txdot.crsqc"
+issuer = "TxDOT"
+program = "CRSQC"
+edition = "2026-06-30"
+content_sha256 = "79906cfa38dd08e720fa33b24f136d94cf06de83aa0c4c27982ac69b539fb58f"
+first_table = 1
+rows = 205
+cells_sha256 = "cc7bfba956c6be2206d9c4f0d499be4380d5ef0bfcff0786aff52155451dde57"
+
+# TxDOT, Bituminous Rated Source Quality Catalog, Tables 1 to 9: hot-mix asphalt and surface treatment.
+[brsqc]
+source_id = "txdot.brsqc"
+issuer = "TxDOT"
+program = "BRSQC"
+edition = "2026-06-30"
+content_sha256 = "67a9735a30b9f03ac273d2e431181e307629abb119e46d1d1d3709016191d1ba"
+first_table = 1
+rows = 122
+cells_sha256 = "67c607c2236791cf39a7234c992c1f2c54abf31a859a64648010ac3b5f92638c"
+
+# Table 11 of the same document rates lightweight aggregate and has other columns.
+[brsqc_lightweight]
+source_id = "txdot.brsqc"
+issuer = "TxDOT"
+program = "BRSQC"
+edition = "2026-06-30"
+content_sha256 = "67a9735a30b9f03ac273d2e431181e307629abb119e46d1d1d3709016191d1ba"
+first_table = 11
+rows = 2
+cells_sha256 = "e315c2272284eed2adf4d6385e44a3dd268e8560c1f78c6c9f6856dd490f625a"
+
+# Both programs rate the same (producer, material) key, and the numbers differ (X1 §1, ADJ-X1-2).
+[comparison]
+keys = 65
+los_angeles = 57
+micro_deval = 50
+acid_insoluble = 54
+any = 64
+equal = "1504610/018"
+equal_ratings = ["26", "22", "3"]
+
+# The count that mixes Table 11 into Tables 1 to 9 and reads an absorption as an acid-insoluble residue (B1's probe).
+[without_tables]
+keys = 65
+los_angeles = 57
+micro_deval = 50
+acid_insoluble = 55
+any = 64
+
+# An asterisk asks for a project test of one rating, not of the whole source.
+[flags]
+key = "0050317/018"
+hot_mix_soundness = "31*"
+surface_treatment_soundness = "36*"
+concrete_soundness = "12"
+
+# WSDOT, Aggregate Source Approval Report of pit PS-B-344, printed on 2026-12-22 (E889).
+[pit_report]
+source_id = "wa.wsdot.asa_sample"
+content_sha256 = "eb52707e71969f36f9fcdd054795c9e70983fe3f4843fc9671a26b01d489e409"
+sand_equivalent_reported = false
+
+[pit_report.mineral_aggregate]
+tested_on = "2024-05-13"
+expires_on = "2029-05-13"
+degradation = "81"
+los_angeles = "12"
+approved = ["HMA Wearing Course"]
+
+[pit_report.riprap]
+tested_on = "2025-08-20"
+expires_on = "2026-08-20"
+degradation = "76"
+los_angeles = "14"
+
+# Two test methods with different ages. No criterion applies here.
+[pit_report.reactivity]
+days_14 = "0.52"
+one_year = "0.034"
+
+# WSDOT, Standard Specifications M 41-10, 9-03.8(1): aggregates for hot mix asphalt.
+[specification]
+source_id = "wa.wsdot.standard_specifications"
+content_sha256 = "d9a85a75c4d54a309d304e56005668c98ec72123fe02f822459588fc1a84e726"
+wearing = [
+  { property = "los_angeles", limit = { at_most = "30" } },
+  { property = "degradation", limit = { at_least = "30" } },
+  { property = "sand_equivalent", limit = { at_least = "45" } },
+]
+other = [
+  { property = "los_angeles", limit = { at_most = "30" } },
+  { property = "degradation", limit = { at_least = "20" } },
+  { property = "sand_equivalent", limit = { at_least = "45" } },
+]
+
+# Made-up shipments of the riprap: on its last day, and one day later.
+[shipments]
+in_time = "2026-08-20"
+late = "2026-08-21"
+
+# Two lists that name sources and approve none (E899, E925).
+
+# ADOT's server answers 403, also to the request for its terms, so the mirror may not take the list and has only this
+# receipt of the attempt. What kind of list it is comes from E899.
+[lists.adot]
+source_id = "west.az_nv_ut.az_cleared_ms"
+kind = "EnvironmentalClearance"
+unavailable = { reason = "TermsUnverified", receipt_sha256 = "b393bd9dc639b2bdc4396bee9457dae07a6b815b99c20d56e47393469f587fc0" }
+
+# KYTC, Aggregate Source Book: its introduction says that a source in it need not be on the list of approved materials.
+[lists.kytc]
+source_id = "ky.kytc"
+kind = "Directory"
+content_sha256 = "dcfa4784eee4eb6893dbf13f43d2e9858f2ee86c4cf590069a1f57b8167b36ef"

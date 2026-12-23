@@ -1,0 +1,6 @@
+frankensim.matdb-manifest.v1
+pack_id	aggdb-m0-synthetic-constitutive
+redistribution	permitted	Synthetic law written for this repository; its LICENSE file permits its redistribution
+citation	Synthetic Bond crushing work index of GATE-MATDB-01; not a measurement of any rock
+license	LicenseRef-franken-aggregates-LICENSE
+source	laws	constitutive.tsv	constitutive-v1

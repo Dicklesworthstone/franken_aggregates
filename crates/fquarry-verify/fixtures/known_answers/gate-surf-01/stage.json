@@ -1,0 +1,574 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "cell-inputs": "protocol_control",
+    "verbs": "protocol_control",
+    "scope": "protocol_control",
+    "refusals": "protocol_control",
+    "forecast_lanes": "protocol_control",
+    "completions-bash": "protocol_control",
+    "completions-zsh": "protocol_control",
+    "fquarry-build": "pinned_empirical",
+    "remedy-rules-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-SURF-01",
+    "scope": "bd-024-gate-surf-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "29ecea1796c85b2c150b4df7abefe82383d3554ba1cd67169c6d3e79402b9e78",
+        "mutated_controls": "eedfc2d56884862f887eb7a92c7c8b7d77dccbddb63ece5e91b7ac0fa6f81138"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-024.02-03.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "claim-forms",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim-dup-ref",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim-hidden",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unit-explain",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "time-cut",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ledger-show",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ledger-verify-corrupt",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ledger-stale",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "forecast-lanes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "forecast-lanes-power",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "remedy-reachability",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "triage",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "next",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "capabilities",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doctor",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "robot-docs-tour",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "robot-docs-verb",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "robot-docs-refusal",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "robot-docs-schemas",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "forecast-lanes-parity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "simulate-absent",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "gym-status-absent",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ref202-remedy",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ref202-hidden",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "reduced-privilege",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "disabled-route",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "remedy-join",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "planted-remedy",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ref492-parity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "completion",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "claim-forms",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "claim-dup-ref",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 2
+      },
+      {
+        "step": "claim-hidden",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "unit-explain",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "time-cut",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ledger-show",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ledger-verify-corrupt",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "ledger-stale",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "forecast-lanes",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "forecast-lanes-power",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "remedy-reachability",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "triage",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "next",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "capabilities",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doctor",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "robot-docs-tour",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "robot-docs-verb",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "robot-docs-refusal",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "robot-docs-schemas",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "forecast-lanes-parity",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "simulate-absent",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 2
+      },
+      {
+        "step": "gym-status-absent",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 2
+      },
+      {
+        "step": "ref202-remedy",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ref202-hidden",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "reduced-privilege",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "disabled-route",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "remedy-join",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "planted-remedy",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ref492-parity",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "completion",
+        "expected_cut": "cut.m0.gate_surf_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "30",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-surf-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_surf_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "claim-forms",
+        "digest": "631e2ca2df924ad279f255489110ce706e45fd04cc7b3c03b1c919ff8d5d742a"
+      },
+      {
+        "name": "claim-dup-ref",
+        "digest": "ff4b315a034ac78b0e53b374a8b0dc770fd697058c422cd2595046fee1f84587"
+      },
+      {
+        "name": "claim-hidden",
+        "digest": "938416bf529cda78b320e2be1818c0bd7748cc3ded505dcc095367ebf73c754e"
+      },
+      {
+        "name": "unit-explain",
+        "digest": "9bf3b4f621777151d0e0e2fb785dab9734094c621449263c27c7bf94642fc29a"
+      },
+      {
+        "name": "time-cut",
+        "digest": "bd9a2453bc426dfc392e1409aab600afb6098e0896f496415141b4a21fd64faa"
+      },
+      {
+        "name": "ledger-show",
+        "digest": "fe38ec1ab571a59549d115bf4feca1795608fb966c6714884a942f2e403ecd88"
+      },
+      {
+        "name": "ledger-verify-corrupt",
+        "digest": "cdd2dd9c574ec6bc7cfcc9d338093ed497355442fdbdf337ba369901126ce178"
+      },
+      {
+        "name": "ledger-stale",
+        "digest": "10e9ae45851c0ffebb178363a0aae48765cee5d5d3f92d92d6e994609d4268a5"
+      },
+      {
+        "name": "forecast-lanes",
+        "digest": "36614137e31474a04271f99f3aa8bb549647f195ad1d3974053eca7ec80e3870"
+      },
+      {
+        "name": "forecast-lanes-power",
+        "digest": "e75e4cb47284a7be448d341d7eaac67925599554984fb7fd5c5ca54274489d3f"
+      },
+      {
+        "name": "remedy-reachability",
+        "digest": "f2338511ad577ed7fbc63368c45a3ea267c2854176de2030cad386fcc6962295"
+      },
+      {
+        "name": "triage",
+        "digest": "1ab1088292c48596919a5ead052708b540acbb9ae5d2ee7648776e9f87d5cee8"
+      },
+      {
+        "name": "next",
+        "digest": "3175d5fb4bf58ce98a8de1e93816863bba7627c3e613bba79cdf8fa457dac9b2"
+      },
+      {
+        "name": "capabilities",
+        "digest": "4c7e86198bf71c514b9edcc5ba1bb0eec803da7974e261d1ae918a60c3bed83b"
+      },
+      {
+        "name": "doctor",
+        "digest": "e021a65b564091bba90ccd2af9559b10aeca68ec35f449bd36c744c259d38093"
+      },
+      {
+        "name": "robot-docs-tour",
+        "digest": "d575e25b0c00586af2604ad3520edcf86c130e873a424ca89986098889b8cf37"
+      },
+      {
+        "name": "robot-docs-verb",
+        "digest": "b1cec68217cfd8e3fb47c6caff73844d110e25e35d6322bcad4c3af2941cf760"
+      },
+      {
+        "name": "robot-docs-refusal",
+        "digest": "f4feb23f54f649f1eb36e51519c098d5784b11c2b97a707bee07845c5ed3c49a"
+      },
+      {
+        "name": "robot-docs-schemas",
+        "digest": "b068e393696d04b1808e083a9a2bc07b3cc06595965a948ca89b4169ae3515e2"
+      },
+      {
+        "name": "forecast-lanes-parity",
+        "digest": "42869b2bf1a02b9196ceb79ce7425aae2226de41a23909a1e25168f88a86f084"
+      },
+      {
+        "name": "simulate-absent",
+        "digest": "31d1ec720924e5ff4047ed82ebf4f2ecc9460ab44d4efb5351e887bab8a1c29c"
+      },
+      {
+        "name": "gym-status-absent",
+        "digest": "f68a3c8ef9650a96480d7d232fad12a50019cc764f0917b4f7481bf8c469f847"
+      },
+      {
+        "name": "ref202-remedy",
+        "digest": "4f271822cc752a4908dd4bc4f2e6b1095bf0f88a16c8075b000a0d75d8113b20"
+      },
+      {
+        "name": "ref202-hidden",
+        "digest": "165a6be152d0c94db7d8f18a623fc0aa1a238d7e86035e19dfc9fe0467b3ef3a"
+      },
+      {
+        "name": "reduced-privilege",
+        "digest": "2fa71dca1684b6e6bd49860463bf1d3d29ceaa4b695da3fe696cb085f4c4eb88"
+      },
+      {
+        "name": "disabled-route",
+        "digest": "0f3d1bdb6bdee3391e9fd96e4cbc1a14966165f0b5f3f51a682ebec15d09b7ca"
+      },
+      {
+        "name": "remedy-join",
+        "digest": "c03861a323ec2c075bdba9280719a4a5869afd3cbd4938e44b4cfd832aa89ddf"
+      },
+      {
+        "name": "planted-remedy",
+        "digest": "7b88a7e8c60e96920410d222ddf09e6e328adf6c5f12afe3d5ae0dc8f4ebdc3e"
+      },
+      {
+        "name": "ref492-parity",
+        "digest": "3350b8b99ca873ba814d84c34dd69269e6c56ce968bcb250cb2c4d688dc7e185"
+      },
+      {
+        "name": "completion",
+        "digest": "902cdf448a24230c8311b57b66757b6fde980cbb7892265a23b4daada426e6b9"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

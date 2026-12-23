@@ -1,0 +1,190 @@
+# GATE-SURF-02 M0 (BD-024.01): the commands that the shipped `fquarry` runs, their inputs and what they come to (§12.6).
+#
+# Derivation. No value here was read from a run of the product:
+# - the exit classes and their codes are §12.6, §12.5 and Appendix I.3; `gate_surf_02_roster.json` froze the same nine,
+#   and derive_stages.py compares the two.
+# - the numbers are the ones of §12.6. derive_stages.py reads every input with a strict reader of its own: it must accept
+#   the inputs below as they stand and find the one defect of each changed text.
+# - `scenario_digest` in the reservation: BLAKE3 of `fquarry.synthetic-scenario.v1`, a zero byte and the scenario as
+#   canonical JSON. derive_stages.py works it out again.
+# - the parity payload: derive_stages.py builds it from powers of two and hashes its canonical bytes. Node's Ed25519 made
+#   the signature over those bytes, with the test key of 32 bytes 0x42.
+#
+# A changed input is one of these inputs with one text replaced, which must occur exactly once. The input as it stands is
+# accepted, so what refuses the changed one is the change. In `options` and `next`, `@` is the file with the input of the
+# run and `%` the folder of its cell.
+
+[inputs]
+# 25 short tons, to be told in short tons: the quantity goes through the exact arithmetic and comes back.
+plain = '''{"schema":"fquarry.unit-query.v1","synthetic":true,"world":{"Sim":["surf-run","surf-world"]},"at":"15",
+"source":{"counted_flow":"external-shipped","cut":"surf-cut","quantity":{"amount":{"num":"25","den":"1"},
+"basis":{"denominator":"ShippedExternal","state":"AsWeighedWet","unit":"Short"}},"support":"surf-scale"},
+"target_unit":"Short"}'''
+# The same tons as oven-dry metric tons, over a moisture card of the same scale.
+moist = '''{"schema":"fquarry.unit-query.v1","synthetic":true,"world":{"Sim":["surf-run","surf-world"]},"at":"15",
+"source":{"counted_flow":"external-shipped","cut":"surf-cut","quantity":{"amount":{"num":"25","den":"1"},
+"basis":{"denominator":"ShippedExternal","state":"AsWeighedWet","unit":"Short"}},"support":"surf-scale"},
+"target_unit":"Metric","moisture":{"method":"moisture-method-v1","bridge":{"from":"AsWeighedWet","to":"OvenDry",
+"card":{"id":"surf-card","counted_flow":"external-shipped","cut":"surf-cut","method":"moisture-method-v1",
+"moisture_claim":"surf-moisture","valid":{"start":"10","end":"20"},
+"fraction":{"amount":{"num":"1","den":"25"},"basis":"WetBasis"},"support":"surf-scale"}}}}'''
+time = '''{"schema":"fquarry.time-query.v1","synthetic":true,"cut":{"world":{"Sim":["surf-run","surf-world"]},
+"valid_at":"15","known_at":{"Witnessed":{"at":"16","witness":"synthetic-time"}},
+"recorded_head":"1111111111111111111111111111111111111111111111111111111111111111","calendar":"surf-calendar",
+"source_cut":"2222222222222222222222222222222222222222222222222222222222222222",
+"completeness":{"Verified":{"witness":"synthetic-coverage"}}},"stamp":{"valid":{"start":"10","end":"20"},
+"observed_at":"11","first_available":{"Witnessed":{"at":"12","witness":"synthetic-availability"}},
+"recorded_at":{"sequence":"0","frame":"1111111111111111111111111111111111111111111111111111111111111111"}},
+"membership":[{"sequence":"0","frame":"1111111111111111111111111111111111111111111111111111111111111111"}]}'''
+scenario = '''{"schema":"fquarry.synthetic-scenario.v1","synthetic":true,"world":{"Sim":["surf-run","surf-world"]},
+"company":"surf-company","evidence_cut":"surf-cut","evaluated_at":"100","mandate_revoked":false,
+"permit_coverage":"Authorized","permit_enforcement":"NoActiveHold",
+"scope":{"asset":"surf-quarry","support":"surf-shift","interval":{"start":"0","end":"1000"}},
+"resources":[{"id":"stock","unit":"dry-short-ton","quantum":"one-dry-short-ton","opening":"100",
+"authority_ceiling":"100"}]}'''
+reservation = '''{"schema":"fquarry.intake.v1","synthetic":true,"world":{"Sim":["surf-run","surf-world"]},"at":"100",
+"scenario_digest":"531714ba7fa755640f9aa829f1f5bfb3147b690e2940ca8b70a0c55a0e9bc79e",
+"identity":{"occurrence":"reserve-1","effect":"shipment-1","transition":"reserve-1","phase":"Reserved",
+"predecessor":null},"operation":{"Reserve":{"amounts":{"stock":"60"}}}}'''
+
+# What a cell needs first.
+[before]
+initialize = { route = "intake", options = ["--cell", "%", "--initialize", "@"], input = "scenario" }
+reserve = { route = "intake", options = ["--cell", "%", "--input", "@"], input = "reservation" }
+
+# One example for each exit code of §12.4, fixed before any run. `says` is the code of the refusal or of the warning, and
+# the effect where there is neither. `next` is the first command that the answer suggests.
+[[classes]]
+exit = 0
+after = ["initialize"]
+run = { route = "intake", options = ["--cell", "%", "--input", "@"], input = "reservation" }
+says = "CommittedSim"
+
+[[classes]]
+exit = 2
+run = { route = "no-such-noun no-such-verb" }
+says = "FQUARRY-REF-492"
+next = ["robot-docs", "tour"]
+
+[[classes]]
+exit = 3
+run = { route = "unit explain", options = ["--input", "@"], input = "moist" }
+change = { from = '"WetBasis"},"support":"surf-scale"', to = '"WetBasis"},"support":"another-scale"' }
+says = "FQUARRY-REF-102"
+
+[[classes]]
+exit = 4
+run = { route = "time cut", options = ["--input", "@"], input = "time" }
+change = { from = '{"Verified":{"witness":"synthetic-coverage"}}', to = '"Unknown"' }
+says = "FQUARRY-REF-309"
+
+[[classes]]
+exit = 5
+run = { route = "unit explain", options = ["--input", "%/no-such-file.json"] }
+says = "FQUARRY-REF-235"
+
+# Another payload under an occurrence that is already recorded.
+[[classes]]
+exit = 6
+after = ["initialize", "reserve"]
+run = { route = "intake", options = ["--cell", "%", "--input", "@"], input = "reservation" }
+change = { from = '"stock":"60"', to = '"stock":"61"' }
+says = "FQUARRY-REF-306"
+next = ["action", "status", "--cell", "%", "--occurrence=reserve-1", "--json"]
+
+[[classes]]
+exit = 7
+run = { route = "unit explain", options = ["--input", "@"], input = "plain" }
+change = { from = '"synthetic":true,"world":{"Sim":["surf-run","surf-world"]}', to = '"synthetic":false,"world":{"Reality":"public-cut"}' }
+says = "FQUARRY-REF-307"
+
+# The journal frame at the head of the cell is overwritten.
+[[classes]]
+exit = 8
+after = ["initialize", "reserve"]
+run = { route = "ledger verify", options = ["--cell", "%"] }
+damaged = true
+says = "FQUARRY-REF-232"
+
+# The reservation is recorded and its acknowledgement is lost. The recovery cases below start here too.
+[[classes]]
+exit = 9
+after = ["initialize"]
+run = { route = "intake", options = ["--cell", "%", "--input", "@", "--withhold-ack"], input = "reservation" }
+says = "FQUARRY-REF-310"
+next = ["action", "status", "--cell", "%", "--occurrence=reserve-1", "--json"]
+
+# The envelope that `plain` gets, changed. Each no-claim flag is also set to true, one at a time.
+[envelopes]
+flags = 6
+malformed = [
+  { from = '"exit":0', to = '"exit":1', because = "exit code 1" },
+  { from = '"flags":{', to = '"flags":{"execution_authorized":false,', because = "duplicate" },
+  { from = '"exit":0', to = '"exit":2', because = "mismatch" },
+]
+
+# `plain` with one number of §12.6. `at` points to the number in the answer.
+[numbers]
+exact = [
+  { from = '"num":"25"', to = '"num":"9007199254740993"', at = "/converted/quantity/amount/num" },
+  { from = '"at":"15"', to = '"at":"-170141183460469231731687303715884105728"', at = "/at" },
+  { from = '{"num":"25","den":"1"}', to = '{"num":"1","den":"340282366920938463463374607431768211455"}', at = "/converted/quantity/amount" },
+]
+refused = [
+  { from = '"num":"25"', to = '"num":"+1"' },
+  { from = '"num":"25"', to = '"num":"01"' },
+  { from = '"num":"25"', to = '"num":"-0"' },
+  { from = '"num":"25"', to = '"num":"1.5"' },
+  { from = '"num":"25"', to = '"num":"1e3"' },
+  { from = '"num":"25"', to = '"num":" 1"' },
+  { from = '"num":"25"', to = '"num":9007199254740993' },
+  { from = '"num":"25"', to = '"num":"170141183460469231731687303715884105728"' },
+  { from = '"num":"25"', to = '"num":"-170141183460469231731687303715884105729"' },
+  { from = '"den":"1"', to = '"den":"-1"' },
+  { from = '"den":"1"', to = '"den":"340282366920938463463374607431768211456"' },
+  { from = '"den":"1"', to = '"den":"0"' },
+  { from = '{"num":"25","den":"1"}', to = '{"num":"2","den":"4"}' },
+  { from = '{"num":"25","den":"1"}', to = '{"num":"0","den":"2"}' },
+]
+
+# `plain` with one defect of the JSON or of the schema. `because` is a word that the refusal has to say.
+[json]
+refused = [
+  { from = '"at":"15"', to = '"at":"15","\u0061t":"15"', because = "duplicate" },
+  { from = '"support":"surf-scale"', to = '"support":"surf-scale","support":"surf-scale"', because = "duplicate" },
+  { from = '"cut":"surf-cut"', to = '"cut":"\ud800"', because = "surrogate" },
+  { from = '"at":"15"', to = '"at":-0', because = "negative zero" },
+  { from = '"synthetic":true', to = '"synthetic":true,"extra":null', because = "unknown field" },
+  { from = 'unit-query.v1', to = 'unit-query.v99', because = "schema" },
+  { from = '"at":"15"', to = '"at":15', because = "timestamp" },
+]
+
+# What a client may do about the lost acknowledgement. Only the owning route on the original occurrence settles it.
+[recovery]
+settled = "Recorded"
+wrong_route = ["ledger", "verify", "--cell", "%", "--json"]
+substituted_identity = ["action", "status", "--cell", "%", "--occurrence=reserve-2", "--json"]
+
+# 2^53-1, 2^53+1, both signed limits, the unsigned limit and a timestamp of 2^53+1 ns, in one signed payload. The keys
+# are out of order and one letter is escaped, as a sender may do.
+[parity]
+transport = '''{ "purpose": "gate-surf-02-signed-byte-parity",
+ "body": { "unicode_nfd": "cafe\u0301", "unicode_nfc": "caf\u00e9",
+ "unit_ratio_u128_max": { "num": "1", "den": "340282366920938463463374607431768211455" },
+ "synthetic_timestamp_ns": "9007199254740993", "u128_max": "340282366920938463463374607431768211455",
+ "i128_max": "170141183460469231731687303715884105727", "i128_min": "-170141183460469231731687303715884105728",
+ "unsafe_js_int": "9007199254740993", "m\u0061x_safe_int": "9007199254740991",
+ "schema": "fquarry.surf02.parity-body.v1" },
+ "schema": "fquarry.surf02.parity-body.v1", "codec": "rfc8785-jcs-v1" }'''
+domain = "fquarry.wire.signed-json.v1"
+public_key = "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+signature = """
+e0f4cf057ad6172714c26fab1d7fcf4f769c092da7410427b13af7ce2c7ca26b\
+31f5dff0dcaac335ac34fe72d783a520d326a64aad1122b6ef83ee0920a2ab0e"""
+# The same payload with one thing changed: the signature does not hold for it, and no reader takes another schema or
+# purpose for this one.
+altered = [
+  { from = '"unsafe_js_int": "9007199254740993"', to = '"unsafe_js_int": "9007199254740992"' },
+  { from = '"schema": "fquarry.surf02.parity-body.v1", "codec"', to = '"schema": "fquarry.surf02.altered.v1", "codec"' },
+  { from = 'gate-surf-02-signed-byte-parity', to = 'another-purpose' },
+]
