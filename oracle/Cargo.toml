@@ -19,12 +19,14 @@ publish = false
 [workspace.dependencies]
 blake3 = "=1.8.8"
 fquarry-wire = { path = "../crates/fquarry-wire" }
-fsci-interpolate = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-interpolate" }
-fsci-linalg = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-linalg" }
-fsci-opt = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-opt" }
-fsci-runtime = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-runtime" }
-fsci-special = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-special" }
-fsci-stats = { version = "=0.5.1", path = "../../frankenscipy/crates/fsci-stats" }
+# From the registry, whose checksums are in `Cargo.lock`. A path to the neighbouring checkout would follow that
+# working tree instead of the pin.
+fsci-interpolate = "=0.5.1"
+fsci-linalg = "=0.5.1"
+fsci-opt = "=0.5.1"
+fsci-runtime = "=0.5.1"
+fsci-special = "=0.5.1"
+fsci-stats = "=0.5.1"
 highs = "=2.4.0"
 rayon = "1"
 serde = { version = "1.0", features = ["derive"] }

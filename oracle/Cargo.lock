@@ -355,6 +355,8 @@ dependencies = [
 [[package]]
 name = "fsci-fft"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f85640359480f7e90f635524e3b5f8b5310fcdb68410f47c19a281cc10304b43"
 dependencies = [
  "fsci-runtime",
 ]
@@ -362,6 +364,8 @@ dependencies = [
 [[package]]
 name = "fsci-integrate"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60c788d3965331859068dd02b889cbe72550d73765e96234513ac37d5ffafced"
 dependencies = [
  "fsci-opt",
  "fsci-runtime",
@@ -372,6 +376,8 @@ dependencies = [
 [[package]]
 name = "fsci-interpolate"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38e740f38e401e035dcd986fd5e82dfdc9dd30a83088332a4a1d40735d0d25e2"
 dependencies = [
  "fsci-fft",
  "fsci-linalg",
@@ -382,6 +388,8 @@ dependencies = [
 [[package]]
 name = "fsci-linalg"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cedbf2daa23288cd33a53ff38f2bc93c63f86a4bc3910d5f06d60fb4dddca6ac"
 dependencies = [
  "fsci-fft",
  "fsci-runtime",
@@ -394,6 +402,8 @@ dependencies = [
 [[package]]
 name = "fsci-opt"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45832c16c5ff4f8683d148eb173c6e50ca61a47ffdf8e883638308eb03b5a38f"
 dependencies = [
  "fsci-runtime",
  "fsci-sparse",
@@ -405,6 +415,8 @@ dependencies = [
 [[package]]
 name = "fsci-runtime"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7adc1d6d5e7f37e7dabf9846b45a6ed92b3aa6ab361dacda8c7a11a413e63203"
 dependencies = [
  "blake3",
  "serde",
@@ -414,6 +426,8 @@ dependencies = [
 [[package]]
 name = "fsci-sparse"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca141079013dca0436d17ea724fdf24add32ac3c9b89f32847e4e3161bce3602"
 dependencies = [
  "fsci-linalg",
  "fsci-runtime",
@@ -426,6 +440,8 @@ dependencies = [
 [[package]]
 name = "fsci-spatial"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "989c73cf24c291091ac02d596fd8453881304b4c7652e04aabecd462cfad9606"
 dependencies = [
  "fsci-linalg",
  "fsci-runtime",
@@ -435,6 +451,8 @@ dependencies = [
 [[package]]
 name = "fsci-special"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38ba21019471bcee9dfae1bc2193b5a719678b74f9b03f1d7727ae9d6442bb9a"
 dependencies = [
  "fsci-integrate",
  "fsci-linalg",
@@ -444,6 +462,8 @@ dependencies = [
 [[package]]
 name = "fsci-stats"
 version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75be0048e2ac1b9054e2d99d10a3838e5d09a6e5686b87d733b261f50b757943"
 dependencies = [
  "fsci-fft",
  "fsci-integrate",
