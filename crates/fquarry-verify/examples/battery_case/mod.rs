@@ -60,11 +60,6 @@ pub fn run(
             println!("{summary}");
             ExitCode::SUCCESS
         }
-        // A registered refusal has an answer, which belongs on stdout like any other.
-        Err((code, answer)) if answer.starts_with('{') => {
-            println!("{answer}");
-            ExitCode::from(code)
-        }
         Err((code, message)) => fail(code, &message),
     }
 }

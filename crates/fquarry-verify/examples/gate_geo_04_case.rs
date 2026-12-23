@@ -18,6 +18,8 @@ fn run_step(fixtures: &Path, step_id: &str, cut: &str) -> Result<Option<StepOutp
     };
     let canonical = answer.canonical().map_err(failed)?;
     if answer.exit_code != 0 {
+        // `battery_case` prints a refused answer on stderr only, and the step log copies its fields from stdout.
+        println!("{canonical}");
         return Err((answer.exit_code, canonical));
     }
     let summary = serde_json::from_str(&canonical).map_err(|e| failed(e.to_string()))?;
