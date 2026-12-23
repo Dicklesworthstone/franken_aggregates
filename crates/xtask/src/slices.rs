@@ -39,7 +39,7 @@ use fquarry_core::units::{
 use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
-use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits};
+use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits, VerifiedJournal};
 use fquarry_ledger::reservation::{
     ReservationConfig, ReservationLimits, ReservationOperation, ReservationScope, ResourceAmounts,
     ResourceSpec,
@@ -458,14 +458,81 @@ fn persist_fa_intent_in_cas(
     Ok((ex_ref.digest().clone(), decoded))
 }
 
-/// Run `INT-SLICE-002` through real `fquarry-core::units`, real `fquarry-ledger::cell::Cell` +
-/// `admit_reservation` / `replay_reservations` (with exact retry & conflict verification),
-/// real `fquarry-core::money::UnitRate`, and real `CasStore` persistence of `FaIntentEnvelope`.
+/// A weight in hundredths of a short ton, if it is a whole number of them.
+fn hundredths(weight: Qty) -> Option<u64> {
+    let hundredths = weight
+        .amount()
+        .checked_mul(ExactRatio::from_integer(100))
+        .ok()?;
+    if weight.basis().unit != TonUnit::Short || hundredths.den() != 1 {
+        return None;
+    }
+    u64::try_from(hundredths.num()).ok()
+}
+
+/// What the slate weighs as loaded, in hundredths of a short ton.
+fn slate_centi_st(slate: &MassBasisPair) -> Result<u64, SliceError> {
+    hundredths(slate.wet().quantity).ok_or_else(|| {
+        SliceRefusal::new(
+            "FQUARRY-REF-102",
+            3,
+            "fixture-slate-mass",
+            Vec::new(),
+            "the slate has no wet weight in whole hundredths of a short ton",
+        )
+    })
+}
+
+/// Slate to lot: the cell of a lot that held `on_hand_centi_st` and took in the whole slate.
+fn lot_with_slate(
+    slate: &MassBasisPair,
+    on_hand_centi_st: u64,
+) -> Result<ReservationConfig, SliceError> {
+    Ok(build_slice_reservation_config(
+        "cell-m0-slice-002",
+        "sim:m0:slice-002",
+        "cut:m0:slice-002",
+        u128::from(on_hand_centi_st) + u128::from(slate_centi_st(slate)?),
+    ))
+}
+
+/// Lot to reservation: one load carries the whole slate and crosses the scale once.
+fn slate_load(slate: &MassBasisPair) -> Result<ResourceAmounts, SliceError> {
+    Ok(res_amounts(u128::from(slate_centi_st(slate)?), 1))
+}
+
+/// Run `INT-SLICE-002` on its fixture: a slate of 25.00 st at 4 % water goes into a lot that holds 75.00 st.
 pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> {
+    let (slice, links) = run_parcel_to_cash(2_500, 400, 7_500)?;
+    // By hand: 25 * 0.04 = 1 st of water, 75 st stay in the lot, and 25 * $18.00 = $450.00.
+    let masses = [&slice.wet_st, &slice.dry_st, &slice.water_st];
+    let wrong = if masses != ["25/1", "24/1", "1/1"] {
+        ("FQUARRY-REF-102", 3, "fixture-slate-mass")
+    } else if slice.remaining_physical_centi_st != 7_500 {
+        ("FQUARRY-REF-232", 8, "reservation-and-ticket")
+    } else if slice.invoice_minor_units.value() != 45_000 {
+        ("FQUARRY-REF-102", 3, "invoice-event")
+    } else {
+        return Ok((slice, links));
+    };
+    let (code, exit_code, link) = wrong;
+    let completed = links.into_iter().take_while(|done| done != link).collect();
+    let detail = "the fixture's own answer differs";
+    Err(SliceRefusal::new(code, exit_code, link, completed, detail))
+}
+
+/// One parcel through every link of `INT-SLICE-002`: its slate goes into a lot that held `on_hand_centi_st`, one
+/// load takes the same mass out again, and that load is ticketed, invoiced at $18.00 for each short ton as
+/// weighed, and written to the outbox. Each link takes its mass from the one before it.
+pub fn run_parcel_to_cash(
+    wet_centi_st: u64,
+    water_bps_wet: u64,
+    on_hand_centi_st: u64,
+) -> Result<(Slice002Result, Vec<String>), SliceError> {
     let mut links = Vec::with_capacity(5);
 
-    // Link 1: fixture-slate-mass — exact 25 st @ 4% water -> 24 dry st + 1 st water.
-    let pair = conserve_parcel_mass(2_500, 400).map_err(|e| {
+    // Link 1: fixture-slate-mass. Dry mass and water add up to the parcel as weighed.
+    let pair = conserve_parcel_mass(wet_centi_st, water_bps_wet).map_err(|e| {
         SliceRefusal::new(
             "FQUARRY-REF-102",
             3,
@@ -478,21 +545,21 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
     let dry = pair.dry().quantity.amount();
     let water = pair.water_amount();
     let conserved = dry.checked_add(water).expect("add") == wet
-        && dry == ExactRatio::from_integer(24)
-        && water == ExactRatio::from_integer(1)
-        && wet == ExactRatio::from_integer(25);
+        && ExactRatio::new(i128::from(wet_centi_st), 100).is_ok_and(|weighed| weighed == wet);
     if !conserved {
         return Err(SliceRefusal::new(
             "FQUARRY-REF-102",
             3,
             "fixture-slate-mass",
             links,
-            "mass conservation failed on 25 st @ 4% water",
+            "dry mass and water do not add up to the parcel as weighed",
         ));
     }
+    let config = lot_with_slate(&pair, on_hand_centi_st)?;
+    let load = slate_load(&pair)?;
     links.push("fixture-slate-mass".to_owned());
 
-    // Link 2: custody-lot-cell — open real on-disk fenced Cell + ReservationConfig (100.00 st lot).
+    // Link 2: custody-lot-cell. A fenced cell on disk opens with what the lot held and the slate.
     let tmp = tempdir().map_err(|e| {
         SliceRefusal::new(
             "FQUARRY-REF-235",
@@ -502,12 +569,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             format!("tempdir failed: {e}"),
         )
     })?;
-    let config = build_slice_reservation_config(
-        "cell-m0-slice-002",
-        "sim:m0:slice-002",
-        "cut:m0:slice-002",
-        10_000,
-    );
     let cell_dir = tmp.path().join("cell");
     let cell = Cell::open(
         &cell_dir,
@@ -533,7 +594,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
         "tr:reserve-0001",
         None,
         ReservationOperation::Reserve {
-            amounts: res_amounts(2_500, 1),
+            amounts: load.clone(),
         },
     );
     let res_commit = commit_res(&cell, &config, &reserve_req).map_err(|e| {
@@ -561,9 +622,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
         "eff:m0:slice-002:ticket-0001",
         "tr:ticket-0001",
         Some("tr:reserve-0001"),
-        ReservationOperation::Fulfil {
-            amounts: res_amounts(2_500, 1),
-        },
+        ReservationOperation::Fulfil { amounts: load },
     );
     let fulfil_commit = commit_res(&cell, &config, &fulfil_req).map_err(|e| {
         SliceRefusal::new(
@@ -608,12 +667,12 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
         "tr:ticket-0001",
         Some("tr:reserve-0001"),
         ReservationOperation::Fulfil {
-            amounts: res_amounts(2_600, 1),
+            amounts: res_amounts(u128::from(wet_centi_st) + 100, 1),
         },
     );
     let conflict_refused = commit_res(&cell, &config, &conflict_req).is_err();
 
-    // Reopen Cell from disk and verify replayed balances equal 100.00 - 25.00 = 75.00 st!
+    // Read the cell from disk again: the lot holds what it held before the slate came, and nothing is reserved.
     drop(cell);
     let reopened = Cell::open(
         &cell_dir,
@@ -662,7 +721,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
     let retry_added_second_effect = exact_retry.kind != AppendKind::ExactRetry
         || exact_retry.result != fulfil_commit.result
         || verified_journal.entries().len() != 2
-        || stock_bal.physical != 7_500
+        || stock_bal.physical != u128::from(on_hand_centi_st)
         || stock_bal.reserved != 0;
     if retry_added_second_effect || !conflict_refused {
         return Err(SliceRefusal::new(
@@ -675,7 +734,7 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
     }
     links.push("reservation-and-ticket".to_owned());
 
-    // Link 4: invoice-event — dry-basis price on wet qty MUST fail REF-102; wet price -> $450.00.
+    // Link 4: invoice-event. A price for dry tons on the wet load has to refuse with REF-102.
     let dry_basis = pair.dry().quantity.basis();
     if price_quantity_on_basis(&pair.wet().quantity, 1_800, dry_basis).is_ok() {
         return Err(SliceRefusal::new(
@@ -696,15 +755,6 @@ pub fn run_int_slice_002() -> Result<(Slice002Result, Vec<String>), SliceError> 
             e.to_string(),
         )
     })?;
-    if invoice.minor_units() != 45_000 {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-102",
-            3,
-            "invoice-event",
-            links,
-            format!("expected 45000 minor units, got {}", invoice.minor_units()),
-        ));
-    }
     links.push("invoice-event".to_owned());
 
     // Link 5: fa-outbox-intent — compute every field dynamically from committed state & persist in CasStore!
@@ -1117,24 +1167,52 @@ fn ticket_sum(scope: &ClaimScope) -> SumRecipe {
 
 /// A weight of the tickets in hundredths of a short ton.
 fn centi_st(weight: Option<Qty>) -> Result<u64, SliceError> {
-    weight
-        .and_then(|weight| {
-            weight
-                .amount()
-                .checked_mul(ExactRatio::from_integer(100))
-                .ok()
-        })
-        .filter(|hundredths| hundredths.den() == 1)
-        .and_then(|hundredths| u64::try_from(hundredths.num()).ok())
-        .ok_or_else(|| {
-            SliceRefusal::new(
-                "FQUARRY-REF-101",
-                3,
-                "population-reconciliation",
-                Vec::new(),
-                "the tickets have no weight in whole hundredths of a short ton",
-            )
-        })
+    weight.and_then(hundredths).ok_or_else(|| {
+        SliceRefusal::new(
+            "FQUARRY-REF-101",
+            3,
+            "population-reconciliation",
+            Vec::new(),
+            "the tickets have no weight in whole hundredths of a short ton",
+        )
+    })
+}
+
+/// Correction to revision link: each ticket of the ledger, and each correction as a revision that supersedes the
+/// one before it. A refused attempt weighed nothing.
+fn ticket_revisions(
+    config: &ReservationConfig,
+    journal: &VerifiedJournal,
+) -> Result<Vec<TicketRevisionEntry>, SliceError> {
+    let unreadable = |why: String| {
+        let link = "population-reconciliation";
+        SliceRefusal::new("FQUARRY-REF-232", 8, link, Vec::new(), why)
+    };
+    let mut revisions = Vec::new();
+    for entry in journal.entries().iter().filter(|e| e.applies_effect()) {
+        let identity = entry.request().identity();
+        let revision = &identity.transition;
+        let command = config
+            .validate_request(entry.request(), DecodeBudget::standard())
+            .map_err(|e| unreadable(e.to_string()))?;
+        let (ticket, supersedes, amounts) = match command.operation() {
+            ReservationOperation::Fulfil { amounts } => (revision, None, amounts),
+            ReservationOperation::Correct { ticket, amounts } => {
+                (ticket, identity.predecessor.as_ref(), amounts)
+            }
+            ReservationOperation::Reserve { .. } | ReservationOperation::Release { .. } => continue,
+        };
+        revisions.push(TicketRevisionEntry {
+            ticket_activity_id: ticket.as_str().to_owned(),
+            revision_id: revision.as_str().to_owned(),
+            supersedes: supersedes.map(|earlier| earlier.as_str().to_owned()),
+            wet_centi_st: amounts
+                .get("wet_centi_st")
+                .and_then(|weight| u64::try_from(weight.value()).ok())
+                .ok_or_else(|| unreadable(format!("ticket {} has no weight", revision.as_str())))?,
+        });
+    }
+    Ok(revisions)
 }
 
 /// Run `INT-SLICE-003` through real `fquarry-ledger::cell::Cell` (`Reserve` -> `Fulfil` x2 ->
@@ -1306,28 +1384,26 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
     let custody_journal_tip_digest = verified_journal.tip().expect("tip").digest().clone();
     links.push("ticket-correction-cell".to_owned());
 
-    // Link 2: population-reconciliation — real `aggregate_quantities` + honest negative controls!
-    let initial = vec![
-        TicketRevisionEntry {
-            ticket_activity_id: "tkt:gate-01:001".into(),
-            revision_id: "rev:1".into(),
-            supersedes: None,
-            wet_centi_st: 2_500,
-        },
-        TicketRevisionEntry {
-            ticket_activity_id: "tkt:gate-01:002".into(),
-            revision_id: "rev:1".into(),
-            supersedes: None,
-            wet_centi_st: 2_500,
-        },
-    ];
-    let mut later = initial.clone();
-    later.push(TicketRevisionEntry {
-        ticket_activity_id: "tkt:gate-01:002".into(),
-        revision_id: "rev:2".into(),
-        supersedes: Some("rev:1".into()),
-        wet_centi_st: 2_300,
-    });
+    // Link 2: population-reconciliation. The tickets come from the ledger, first as they were issued and then with
+    // the correction, and `aggregate_quantities` counts them.
+    let later = ticket_revisions(&config, &verified_journal).map_err(|mut e| {
+        e.completed_links = links.clone();
+        e
+    })?;
+    let initial: Vec<TicketRevisionEntry> = later
+        .iter()
+        .filter(|ticket| ticket.supersedes.is_none())
+        .cloned()
+        .collect();
+    let [first, second] = initial.as_slice() else {
+        return Err(SliceRefusal::new(
+            "FQUARRY-REF-232",
+            8,
+            "population-reconciliation",
+            links,
+            format!("the ledger has {} tickets, not two", initial.len()),
+        ));
+    };
 
     let init_pop = reconcile_ticket_population(&initial, false).map_err(|mut e| {
         e.completed_links = links.clone();
@@ -1379,7 +1455,7 @@ pub fn run_int_slice_003() -> Result<(Slice003Result, Vec<String>), SliceError> 
         Err(ref e) if e.refusal_code == "FQUARRY-REF-101" && e.exit_code == 3
     );
     // If nobody can say whether the two tickets are one load, their weight has bounds and no total.
-    let pair = ["tkt:gate-01:001", "tkt:gate-01:002"];
+    let pair = [first, second].map(|ticket| ticket.ticket_activity_id.as_str());
     let aliased_tickets = bound_ticket_population(&initial, &[pair]).map_err(|mut e| {
         e.completed_links = links.clone();
         e
@@ -2678,5 +2754,140 @@ pub fn run_all_m0_slices(
         build_digest,
         all_passed,
         slices,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fquarry_ledger::effect::FrameDisposition::{Committed, Compensated, Refused};
+
+    struct Lot {
+        config: ReservationConfig,
+        cell: Cell,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Lot {
+        fn open(config: ReservationConfig) -> Self {
+            let folder = tempdir().unwrap();
+            let (context, limits) = (config.context().clone(), JournalLimits::default());
+            let cell = Cell::open(folder.path().join("cell"), context, limits).unwrap();
+            Self {
+                config,
+                cell,
+                _folder: folder,
+            }
+        }
+
+        fn commit(
+            &self,
+            event: &str,
+            after: Option<&str>,
+            operation: ReservationOperation,
+        ) -> FrameDisposition {
+            let occurrence = format!("occ:{event}");
+            let effect = "eff:test:shipment";
+            let request =
+                build_res_request(&self.config, &occurrence, effect, event, after, operation);
+            let committed = commit_res(&self.cell, &self.config, &request).unwrap();
+            committed.result.disposition
+        }
+
+        /// What the lot holds, and how much of it is reserved.
+        fn balance(&self) -> (u128, u128) {
+            let state = replay_reservations(
+                &self.config,
+                &self.cell.read().unwrap(),
+                ReservationLimits::default(),
+                DecodeBudget::standard(),
+            );
+            let weight = state.unwrap().balance("wet_centi_st").unwrap();
+            (weight.physical, weight.reserved)
+        }
+    }
+
+    #[test]
+    fn a_lot_takes_in_the_slate_and_one_load_takes_the_same_mass_out() {
+        // 10.00 st on hand and a slate of 31.07 st make 41.07 st.
+        let slate = conserve_parcel_mass(3_107, 750).unwrap();
+        let lot = Lot::open(lot_with_slate(&slate, 1_000).unwrap());
+        let load = slate_load(&slate).unwrap();
+        assert_eq!(load, res_amounts(3_107, 1));
+        assert_eq!(lot.balance(), (4_107, 0));
+
+        let reserve = ReservationOperation::Reserve {
+            amounts: load.clone(),
+        };
+        let reserved = lot.commit("tr:reserve", None, reserve);
+        assert_eq!(reserved, Committed);
+        assert_eq!(lot.balance(), (4_107, 3_107));
+
+        let ticket = ReservationOperation::Fulfil { amounts: load };
+        let fulfilled = lot.commit("tr:ticket", Some("tr:reserve"), ticket);
+        assert_eq!(fulfilled, Committed);
+        assert_eq!(lot.balance(), (1_000, 0));
+    }
+
+    #[test]
+    fn a_load_heavier_than_the_lot_is_refused_and_changes_nothing() {
+        let slate = conserve_parcel_mass(2_500, 400).unwrap();
+        let heavier = conserve_parcel_mass(2_501, 400).unwrap();
+        let lot = Lot::open(lot_with_slate(&slate, 0).unwrap());
+        for (event, load, disposition, balance) in [
+            ("tr:heavier", &heavier, Refused, (2_500, 0)),
+            ("tr:whole", &slate, Committed, (2_500, 2_500)),
+        ] {
+            let amounts = slate_load(load).unwrap();
+            let reserve = ReservationOperation::Reserve { amounts };
+            assert_eq!(lot.commit(event, None, reserve), disposition, "{event}");
+            assert_eq!(lot.balance(), balance, "{event}");
+        }
+    }
+
+    #[test]
+    fn each_correction_in_the_ledger_becomes_a_revision_linked_to_the_one_before() {
+        let slate = conserve_parcel_mass(5_000, 400).unwrap();
+        let lot = Lot::open(lot_with_slate(&slate, 5_000).unwrap());
+        let ticket = |weight| ReservationOperation::Fulfil {
+            amounts: res_amounts(weight, 1),
+        };
+        let correct = |weight| ReservationOperation::Correct {
+            ticket: EffectTransitionKey::new("tr:a").unwrap(),
+            amounts: res_amounts(weight, 1),
+        };
+        let reserve = ReservationOperation::Reserve {
+            amounts: res_amounts(5_000, 2),
+        };
+        for (event, after, operation, disposition) in [
+            ("tr:reserve", None, reserve, Committed),
+            ("tr:a", Some("tr:reserve"), ticket(2_500), Committed),
+            // 25.00 st are left of the reservation, so this one weighed nothing.
+            ("tr:heavy", Some("tr:reserve"), ticket(2_600), Refused),
+            ("tr:b", Some("tr:reserve"), ticket(2_400), Committed),
+            ("tr:a-2", Some("tr:a"), correct(2_300), Compensated),
+            ("tr:a-3", Some("tr:a-2"), correct(2_350), Compensated),
+        ] {
+            assert_eq!(lot.commit(event, after, operation), disposition, "{event}");
+        }
+
+        let revisions = ticket_revisions(&lot.config, &lot.cell.read().unwrap()).unwrap();
+        let expected = [
+            ("tr:a", "tr:a", None, 2_500),
+            ("tr:b", "tr:b", None, 2_400),
+            ("tr:a", "tr:a-2", Some("tr:a"), 2_300),
+            ("tr:a", "tr:a-3", Some("tr:a-2"), 2_350),
+        ];
+        let expected = expected.map(|(ticket, revision, earlier, weight)| TicketRevisionEntry {
+            ticket_activity_id: ticket.into(),
+            revision_id: revision.into(),
+            supersedes: earlier.map(str::to_owned),
+            wet_centi_st: weight,
+        });
+        assert_eq!(revisions, expected);
+        // 23.50 + 24.00 = 47.50 st went out, so 52.50 of 100 st are left and 2.50 of the 50 st stay reserved.
+        let shipped = reconcile_ticket_population(&revisions, false).unwrap();
+        assert_eq!(shipped, 4_750);
+        assert_eq!(lot.balance(), (5_250, 250));
     }
 }

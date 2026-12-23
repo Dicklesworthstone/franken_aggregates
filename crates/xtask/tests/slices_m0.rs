@@ -21,8 +21,9 @@ use xtask::slices::{
     CapturedRecord, M0_SLICE_IDS, SliceRosterSpec, TicketRevisionEntry, bound_ticket_population,
     compute_real_build_digest, conserve_parcel_mass, m0_slice_roster, price_quantity_on_basis,
     reconcile_ticket_population, run_all_m0_slices, run_int_slice_001, run_int_slice_002,
-    run_int_slice_003, run_int_slice_004, run_int_slice_005, run_slice_negative_control,
-    validate_slice_link_order, verify_paired_arms, write_invented_record,
+    run_int_slice_003, run_int_slice_004, run_int_slice_005, run_parcel_to_cash,
+    run_slice_negative_control, validate_slice_link_order, verify_paired_arms,
+    write_invented_record,
 };
 
 fn repo_root() -> PathBuf {
@@ -244,6 +245,52 @@ fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
     assert!(summary.all_passed);
     let ids: Vec<&str> = summary.slices.iter().map(|s| s.slice_id.as_str()).collect();
     assert_eq!(ids, M0_SLICE_IDS);
+}
+
+#[test]
+fn another_slate_changes_every_later_link_of_slice_002() {
+    // 30 st at 5 % water hold 30 * 0.05 = 1.5 st of it. The 10 st from before stay, and 30 * $18.00 = $540.00.
+    let (slice, links) = run_parcel_to_cash(3_000, 500, 1_000).expect("another parcel");
+    assert_eq!(
+        [&slice.wet_st, &slice.dry_st, &slice.water_st],
+        ["30/1", "57/2", "3/2"]
+    );
+    assert_eq!(slice.remaining_physical_centi_st, 1_000);
+    assert_eq!(slice.invoice_minor_units.value(), 54_000);
+    let body: serde_json::Value =
+        serde_json::from_str(&slice.fa_outbox_intent.intent_body).expect("intent body");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "amount_minor_units": "54000",
+            "book_status": "NotBookedInFA",
+            "currency": "USD",
+            "effect_key": "eff:m0:slice-002:ticket-0001",
+            "journal_tip": slice.journal_tip_digest.as_str(),
+            "remaining_physical_centi_st": "1000",
+            "synthetic": true,
+        })
+    );
+    assert_eq!(
+        links,
+        m0_slice_roster("INT-SLICE-002").unwrap().expected_links
+    );
+
+    let (fixture, _) = run_int_slice_002().expect("the fixture");
+    assert_ne!(slice.journal_tip_digest, fixture.journal_tip_digest);
+    assert_ne!(
+        slice.fa_outbox_intent.gross_fold,
+        fixture.fa_outbox_intent.gross_fold
+    );
+
+    // A parcel of nothing but water has no dry solids to conserve.
+    let refused = run_parcel_to_cash(2_500, 10_000, 0).unwrap_err();
+    assert_eq!(
+        (refused.refusal_code.as_str(), refused.exit_code),
+        ("FQUARRY-REF-102", 3)
+    );
+    assert_eq!(refused.failing_link, "fixture-slate-mass");
+    assert!(refused.completed_links.is_empty());
 }
 
 #[test]

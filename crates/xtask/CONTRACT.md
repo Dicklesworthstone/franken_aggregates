@@ -286,6 +286,10 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
   capture, and the other four slices keep their own verdicts.
 - `slices::write_invented_record` writes an invented report on two states, labelled `SyntheticFixture`, for the
   negative controls. Slices 002 to 005 run on worlds built into the program and are always `synthetic: true`.
+- In INT-SLICE-002 each link takes its mass from the one before it: the slate goes into a lot that holds 75.00 st,
+  and one load takes the same mass out again. `slices::run_parcel_to_cash` runs the links on another parcel.
+- INT-SLICE-003 reads its tickets and the correction back from the ledger, each correction as a revision that
+  supersedes the one before it.
 - In INT-SLICE-003 two tickets that may be one load get no total: `fquarry-core` gives the bounds of their sum, one
   ticket to both, with exit 4 and a `DegradeReason`. A ticket counted twice is refused with FQUARRY-REF-101 (exit 3).
 - For the verifier each slice is a gate of its own. `tests/e2e/bd-054.sh` runs the five, and the verifier reruns the
