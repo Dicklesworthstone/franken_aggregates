@@ -278,7 +278,7 @@ append_log_record \
 
 if [[ "${STEP1_RC}" -ne 0 ]]; then
     echo "BD-017 step 1 (build) failed with exit ${STEP1_RC}" >&2
-    exit "${STEP1_RC}"
+    exit 5
 fi
 
 if [[ -z "${CLI_BIN}" ]]; then
@@ -342,6 +342,8 @@ PY
 STEP2_RC=$?
 set -e
 T1="$(now_ms)"
+# A program that wrote nothing leaves an empty file, so the step is recorded as failed and the script ends with 8.
+touch "${STEP2_OUT}" "${VALID_LOG}"
 STEP2_OUT_DIGEST="$(b3_file_hex "${STEP2_OUT}")"
 VALID_LOG_DIGEST="$(b3_file_hex "${VALID_LOG}")"
 

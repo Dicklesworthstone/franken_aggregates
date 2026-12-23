@@ -28,7 +28,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "${REPO_ROOT}" || exit 1
+cd "${REPO_ROOT}" || exit 5
 
 FIXTURE_REL="crates/fquarry-wire/tests/fixtures/bd003_fixtures.json"
 FIXTURE_ABS="${REPO_ROOT}/${FIXTURE_REL}"
@@ -156,7 +156,7 @@ append_log_record \
 
 if [[ "${STEP1_RC}" -ne 0 ]]; then
     echo "BD-003 step 1 (build) failed with exit ${STEP1_RC}" >&2
-    exit "${STEP1_RC}"
+    exit 5
 fi
 
 # Helper to run CLI steps 2..=9 cleanly and log every §40.3 + BD-003 field.
@@ -243,7 +243,7 @@ PY
 
     if [[ "${rc}" -ne 0 ]]; then
         echo "BD-003 step ${step_idx} (${step_name}) failed with exit ${rc}" >&2
-        exit "${rc}"
+        exit 8
     fi
     if [[ "${observed_refusal}" != "${expected_refusal}" ]]; then
         echo "BD-003 step ${step_idx} (${step_name}): refusal '${observed_refusal}', not '${expected_refusal}'" >&2

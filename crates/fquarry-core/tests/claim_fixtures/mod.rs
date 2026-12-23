@@ -414,8 +414,8 @@ pub fn full_card() -> DecisionCard {
         )
         .unwrap(),
         authority: DecisionAuthorityGroup {
-            review_or_receipt_refs: vec!["rcpt:1".into()],
-            proposed_plan_ref: Some("plan:1".into()),
+            review_or_receipt_refs: vec![ReviewReceiptRef::new("rcpt:1").unwrap()],
+            proposed_plan_ref: Some(PlanOfRecordRef::new("plan:1").unwrap()),
             permitted_scope: "read-only".into(),
             no_claim_flags: NoClaimFlags::FALSE,
             confers_side_effect_authority: false,

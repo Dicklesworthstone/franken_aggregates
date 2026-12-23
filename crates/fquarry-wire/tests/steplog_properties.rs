@@ -169,7 +169,7 @@ proptest! {
 
     #[test]
     fn prop_delete_duplicate_truncate_and_alter_byte_always_detected_at_or_before_affected_seq(
-        specs in prop::collection::vec(arb_step_spec(), 1..=30),
+        specs in prop::collection::vec(arb_step_spec(), 1..=64),
         idx_raw in 0usize..64usize,
     ) {
         let n = specs.len();
@@ -232,7 +232,7 @@ proptest! {
 
     #[test]
     fn prop_swap_and_foreign_run_insert_always_detected_at_or_before_affected_seq(
-        specs in prop::collection::vec(arb_step_spec(), 2..=30),
+        specs in prop::collection::vec(arb_step_spec(), 2..=64),
         a_raw in 0usize..64usize,
         b_raw in 0usize..64usize,
     ) {
@@ -280,5 +280,36 @@ proptest! {
             .expect_err("foreign run record substitution must fail");
         prop_assert_eq!(err_rep.kind, LogDefectKind::BrokenLink);
         prop_assert_eq!(err_rep.first_failing_seq.0, j as u128);
+    }
+}
+
+proptest! {
+    /// Any byte of any record, changed to any other ASCII byte. No later record links to the last one, so a
+    /// change there can leave a sound chain: it shows in the tail digest, which a reader compares with the
+    /// recorded one (`xtask e2e-log check --expect-tail`).
+    #[test]
+    fn prop_any_changed_byte_is_a_defect_or_moves_the_tail_digest(
+        specs in prop::collection::vec(arb_step_spec(), 1..=64),
+        record in any::<prop::sample::Index>(),
+        position in any::<prop::sample::Index>(),
+        byte in 0u8..128,
+    ) {
+        let (roster, lines) = build_valid_log("run-byte", "st", &specs);
+        let last = lines.len() - 1;
+        let i = record.index(lines.len());
+        let mut bytes = lines[i].clone().into_bytes();
+        let position = position.index(bytes.len());
+        prop_assume!(bytes[position] != byte);
+        bytes[position] = byte;
+        let mut changed = lines.clone();
+        changed[i] = String::from_utf8(bytes).unwrap();
+        match check_log(&changed, &roster, budget()) {
+            Err(defect) => prop_assert!(defect.first_failing_seq.0 <= (i + 1).min(last) as u128),
+            Ok(summary) => {
+                prop_assert_eq!(i, last, "a changed record before the last one passed");
+                let original = check_log(&lines, &roster, budget()).unwrap();
+                prop_assert_ne!(summary.tail_digest, original.tail_digest);
+            }
+        }
     }
 }

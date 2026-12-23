@@ -728,4 +728,45 @@ proptest! {
         prop_assert_eq!(f.spec.digest().unwrap(), expected_hash);
         prop_assert_eq!(f.project(60), before);
     }
+
+    /// A reader needs every grant of `x` and of the model, whether `x` counts, has weight zero or is
+    /// cancelled by `y`, which then moves with the same latent and the opposite sign.
+    #[test]
+    fn an_input_that_cancels_out_keeps_its_restrictions(
+        weight in -1i128..=2,
+        cancelled in any::<bool>(),
+        of_x in prop::collection::btree_set("[a-d]", 1..4),
+        of_model in prop::collection::btree_set("[c-f]", 0..3),
+    ) {
+        let named = |names: &BTreeSet<String>| -> BTreeSet<RestrictionId> {
+            names.iter().map(|name| RestrictionId::new(name).unwrap()).collect()
+        };
+        let mut evidence = source_evidence("source-x");
+        evidence.restrictions = named(&of_x);
+        let mut f = Fixture::with_x_evidence(evidence);
+        f.spec.coefficients.insert(f.x.id().clone(), integer(weight));
+        f.spec.evidence.restrictions = named(&of_model);
+        f.requirements.evidence = f.spec.evidence.clone();
+        if cancelled {
+            f.spec.coefficients.insert(f.y.id().clone(), integer(-weight));
+            f.spec.components[1].loadings = BTreeMap::from([(latent("x"), qty(1))]);
+            f.requirements.material_bindings.insert(f.y.id().clone(), BTreeSet::from([latent("x")]));
+            f.spec.worlds = vec![world("anchor", &[("x", 0)], None), world("upper", &[("x", 60)], None)];
+        }
+        let decision = f.decision().unwrap();
+        let view = |granted: &BTreeSet<RestrictionId>| {
+            decision.project_at_cut(&scope(), &cut(), granted, qty(60)).unwrap()
+        };
+        let needed = named(&of_x.union(&of_model).cloned().collect());
+        let comparison = view(&needed).comparison.unwrap();
+        if cancelled {
+            prop_assert_eq!(comparison.delta_lower.amount(), integer(100));
+            prop_assert_eq!(comparison.delta_upper.amount(), integer(100));
+        }
+        for held_back in &needed {
+            let mut granted = needed.clone();
+            granted.remove(held_back);
+            prop_assert_eq!(view(&granted).state, KnowledgeState::Redacted);
+        }
+    }
 }

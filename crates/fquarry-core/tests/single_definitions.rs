@@ -2,8 +2,8 @@
 //!
 //! The scan covers every `.rs` file under `src/` of every crate in the repository (the main
 //! workspace plus the `ingest/` and `oracle/` closures). A definition is `struct`, `enum`,
-//! `type` or `trait` NAME, or NAME listed inside an `opaque_ids!` invocation (how `ids.rs`
-//! declares its newtypes).
+//! `type` or `trait` NAME, or NAME listed inside an `opaque_ids!` or `economic_ref_ids!`
+//! invocation (how `ids.rs` and `contract/economic.rs` declare their newtypes).
 //!
 //! `KNOWN_MIRRORS` lists the only other definitions that exist today, all outside the crates
 //! that can depend on `fquarry-core`: `fquarry-wire` sits below core and carries the wire
@@ -220,7 +220,37 @@ const SHARED: &[(&str, &str)] = &[
         "EvidenceValueCriterion",
         "crates/fquarry-core/src/contract/decision_card.rs",
     ),
+    ("SupportSpec", "crates/fquarry-core/src/contract/support.rs"),
+    ("SupportRole", "crates/fquarry-core/src/contract/support.rs"),
+    (
+        "SpatialSupport",
+        "crates/fquarry-core/src/contract/support.rs",
+    ),
+    ("TimeSupport", "crates/fquarry-core/src/contract/support.rs"),
+    ("GeoArtifactId", "crates/fquarry-core/src/ids.rs"),
+    ("ClusterId", "crates/fquarry-core/src/ids.rs"),
+    ("BasisRef", "crates/fquarry-core/src/contract/authority.rs"),
+    (
+        "CustodyTransferEventRef",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
+    (
+        "SourceEventRef",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
+    ("PolicyRef", "crates/fquarry-core/src/contract/economic.rs"),
+    (
+        "CarrierRelationship",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
+    (
+        "FreightRole",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
 ];
+
+/// The macros that declare reference newtypes from a list of names.
+const ID_MACROS: [&str; 2] = ["opaque_ids", "economic_ref_ids"];
 
 const KNOWN_MIRRORS: &[(&str, &str)] = &[
     ("Pounds", "crates/fquarry-verify/src/known_answers/haul.rs"),
@@ -347,8 +377,12 @@ fn count_definitions(src: &str, name: &str) -> usize {
         }
     }
     // `opaque_ids! { A, B, ... }` / `opaque_ids!(...)` invocations (not the macro_rules body).
-    for at in word_positions(src, "opaque_ids") {
-        let rest = &src[at + "opaque_ids".len()..];
+    let calls = ID_MACROS.iter().flat_map(|name| {
+        let ends = word_positions(src, name).into_iter();
+        ends.map(|at| at + name.len())
+    });
+    for end in calls {
+        let rest = &src[end..];
         let Some(rest) = rest.trim_start().strip_prefix('!') else {
             continue;
         };
@@ -473,6 +507,7 @@ fn planted_duplicates_are_caught_in_every_definition_form() {
         "pub type WorldRef = u8;",
         "opaque_ids! { WorldRef }",
         "opaque_ids!(Other, WorldRef,);",
+        "economic_ref_ids! { Other, WorldRef }",
     ] {
         let doctored = format!("{ids}\n{planted}\n");
         assert_eq!(count_definitions(&doctored, "WorldRef"), 2, "{planted}");

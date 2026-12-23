@@ -115,6 +115,38 @@ Check the chain on the host, and one run against the published log on any machin
 The evidence lies in `state/issued/<sha256 of the run manifest>/`. `existed_by_ns` is the only time it proves. The start and end
 inside a run manifest come from the host's clock.
 
+## First print of a forecast's outcome (BD-048)
+
+`fquarry forecast resolve` closes no row without a signed statement that its number is the first one the publisher
+printed. `first-print` makes that statement from two captures and refuses when they do not show it. Nobody types a
+number in.
+
+It works for a file that keeps its address and grows by one month, now the BLS index WPU1321. Two mirror runs in a
+row are needed: the last one whose file lacks the month, and the next one, whose file has it. Both, and the forecast
+before them, must stand in the public log with their time proofs.
+
+1. As `fqmirror`, adopt the source's receipt of each of the two runs into one store that `fqauditor` can read:
+
+       fquarry-ingest adopt --mirror-dir /var/lib/fquarry-mirror/mirror --store <store> --source bls.ppi \
+         --receipt <receipt in the run manifest> --json-table-json '<the table of the source>'
+
+2. As `fqauditor`, with the witness key:
+
+       xtask time-witness first-print --roster registries/day1_tape/roster.json --opportunity rl-agg-03.wpu1321.2026-12 \
+         --commitment <commitment.json> --commitment-evidence <opportunity>.time.json \
+         --earlier-run <run manifest n> --earlier-evidence mirror-run-<n>.time.json \
+         --run <run manifest n+1> --evidence mirror-run-<n+1>.time.json \
+         --store <store> --log /var/lib/fquarry-witness/state/log.jsonl \
+         --key /var/lib/fquarry-witness/key/witness.key --witness-config /etc/fquarry-witness/trust.json --out-dir <folder>
+
+   It writes `<opportunity>.snapshot.json` and, under its digest, the claim that `forecast resolve` reads beside it.
+
+It cannot see a number that the publisher replaced between the two captures. If the last run without the month is not
+the neighbour of the first run with it, the command refuses.
+
+The tons of the USGS surveys have a new address each quarter, so an older file cannot show when the new one appeared.
+Those rows need other evidence, which does not exist yet.
+
 ## Mirror: a corrected roster and the BLS contact string (BD-018.04)
 
 BLS refuses a client that names no contact. The key `bls_user_agent` in `config.toml` gives it one. The order matters, because

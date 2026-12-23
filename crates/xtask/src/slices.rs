@@ -17,8 +17,8 @@ use fquarry_core::contract::{
     DecisionEvidenceCostGroup, DecisionEvidenceGroup, DecisionIdentityAndScope,
     DecisionReversalsGroup, DerivationRecipeId, EvidenceClass, EvidenceValueCriterion,
     MeasurandFamily, MeasurandId, ObservationOperatorId, PopulationGrain, PopulationManifest,
-    QuantityClaim, SourceEvidence, SourceRecordId, SumRecipe, ValueState, aggregate_quantities,
-    aggregate_with_aliases,
+    QuantityClaim, ReviewReceiptRef, SourceEvidence, SourceRecordId, SumRecipe, ValueState,
+    aggregate_quantities, aggregate_with_aliases,
 };
 use fquarry_core::ids::{
     CardId, ClaimId, CountedFlowId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId,
@@ -1669,7 +1669,9 @@ pub fn run_int_slice_004() -> Result<(Slice004Result, Vec<String>), SliceError> 
             residual_regret: with_test_regret,
         },
         authority: DecisionAuthorityGroup {
-            review_or_receipt_refs: vec!["rcpt:ka-agg-26:static-m0".into()],
+            review_or_receipt_refs: vec![
+                ReviewReceiptRef::new("rcpt:ka-agg-26:static-m0").expect("static reference"),
+            ],
             proposed_plan_ref: None,
             permitted_scope: "read-only decision advisory; human executes all treatments".into(),
             no_claim_flags: NoClaimFlags::FALSE,

@@ -666,6 +666,36 @@ fn tons_are_read_by_the_name_of_the_state_and_the_nation_from_the_printed_total(
     assert_eq!(refusal(TableClaim::sum(&[texas, nation])), REFUSED);
 }
 
+/// Delaware's figure is withheld, and the nation's 15,331 less the two others gives it away. No claim says it and no
+/// refusal does.
+#[test]
+fn a_withheld_figure_is_in_no_claim_and_no_refusal() {
+    let everything = |delaware: &str, verdict| {
+        let rows = [delaware, "Ohio|4091|4091|4091", "Texas|6133|6133|6133"];
+        let mut table = stone_sold(&rows, verdict);
+        let read = table.record.summary.pdf_table.as_mut().unwrap();
+        for line in &mut read.margins.lines {
+            line.printed_total = Some("15331".into());
+        }
+        let mut found = String::new();
+        for place in ["US", "DE", "OH", "TX"] {
+            for period in [SUMMER, "2025-Q2", "2025"] {
+                found += &match table.one(SOLD, place, period) {
+                    Ok(claim) => format!("{claim:?}{}", serde_json::to_string(&claim).unwrap()),
+                    Err(error) => format!("{error:?}{error}"),
+                };
+            }
+        }
+        found
+    };
+    let withheld = everything("Delaware|W|W|W", PdfVerdict::SuppressedInMargin);
+    assert!(withheld.contains("15331000") && withheld.contains("6133000"));
+    assert!(!withheld.contains("5107"));
+    // The control: where the page prints the figure, the same search finds it.
+    let printed = everything("Delaware|5107|5107|5107", PdfVerdict::Match);
+    assert!(printed.contains("5107000"));
+}
+
 #[test]
 fn tons_come_from_a_table_with_the_right_title_unit_and_total() {
     let rows = ["Ohio|20|75|21", "Texas|50|185|54"];

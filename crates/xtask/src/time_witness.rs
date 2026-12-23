@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
+use crate::first_print::{self, FirstPrint, Proven};
 use crate::forecast_day1::{
     COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
     ObservationTime, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
@@ -665,7 +666,7 @@ fn read_headers(path: &Path) -> Result<Vec<BlockHeader>> {
 // ---------------------------------------------------------------------------
 
 const USAGE: &str = "xtask time-witness \
-    <keygen|submit|submit-runs|cut|heights|complete|check-log|verify|verify-run>";
+    <keygen|submit|submit-runs|cut|heights|complete|check-log|verify|verify-run|first-print>";
 
 /// Entry point for `xtask time-witness <subcommand> ...`.
 ///
@@ -678,6 +679,9 @@ const USAGE: &str = "xtask time-witness \
 /// - `check-log --log <path> --witness-config <path>`
 /// - `verify --log <path> --sequence <n> --proof <path> --witness-config <path>`
 /// - `verify-run --run <path> --evidence <path> --log <path> --witness-config <path>`
+/// - `first-print --roster <path> --opportunity <id> --commitment <path> --commitment-evidence <path>
+///   --earlier-run <path> --earlier-evidence <path> --run <path> --evidence <path> --store <dir>
+///   --log <path> --key <path> --witness-config <path> --out-dir <existing dir>`
 pub fn run_cli(args: &[String]) -> i32 {
     match run_cli_inner(args) {
         Ok(code) => code,
@@ -827,6 +831,36 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
             )?;
             Ok(print_ok(&json!({ "status": "ok", "verified": verdict })))
         }
+        "first-print" => {
+            let (key, _) = signer()?;
+            let (roster, trust) = first_print::read_roster_and_trust(
+                &read_file(&path("--roster")?, MAX_LOG_FILE)?,
+                &path("--witness-config")?,
+            )?;
+            let proven = |document: &str, evidence: &str| -> Result<Proven> {
+                Ok(Proven {
+                    bytes: read_file(&path(document)?, MAX_RUN_FILE)?,
+                    evidence: read_file(&path(evidence)?, MAX_EVIDENCE_FILE)?,
+                })
+            };
+            let out_dir = path("--out-dir")?;
+            let input = FirstPrint {
+                roster: &roster,
+                opportunity: &flag("--opportunity")?,
+                commitment: proven("--commitment", "--commitment-evidence")?,
+                earlier: proven("--earlier-run", "--earlier-evidence")?,
+                later: proven("--run", "--evidence")?,
+                store: &path("--store")?,
+                log: &read_log_file(&path("--log")?, &key.verifying_key())?,
+            };
+            let signed = first_print::witness_first_print(&input, &key, &trust)?;
+            let snapshot = signed.write(&out_dir)?;
+            Ok(print_ok(&json!({
+                "status": "ok",
+                "snapshot": snapshot,
+                "artifact_digest": signed.snapshot.artifact_digest,
+            })))
+        }
         _ => Err(ForecastError::cli_usage(USAGE)),
     }
 }
@@ -946,19 +980,16 @@ pub struct RunVerdict {
     pub log_manifest: u64,
 }
 
-/// Check, offline, that the log holds this run manifest, and by when it existed.
-pub fn verify_run(
-    run: &[u8],
+/// Check time evidence offline, and that the log holds its manifest and names its proof.
+pub(crate) fn logged_evidence(
     evidence: &[u8],
+    kind: CommitmentKind,
+    commitment: &HexBytes<32>,
     log: &CommitmentLog,
     policy: &AnchorPolicy,
-) -> Result<RunVerdict> {
-    let header = RunHeader::read(run)?;
+) -> Result<(TimeEvidence, AnchorVerdict)> {
     let evidence = TimeEvidence::decode(evidence).map_err(refused)?;
-    let commitment = HexBytes(Sha256::digest(run).into());
-    let verdict = evidence
-        .verify(CommitmentKind::MirrorRun, &commitment, policy)
-        .map_err(refused)?;
+    let verdict = evidence.verify(kind, commitment, policy).map_err(refused)?;
     let sequence = evidence.manifest.sequence;
     let logged = log.manifest(sequence).map(|(manifest, _)| manifest);
     if logged != Some(&evidence.manifest) {
@@ -969,11 +1000,30 @@ pub fn verify_run(
             "the log names another proof for {sequence}"
         )));
     }
+    Ok((evidence, verdict))
+}
+
+/// Check, offline, that the log holds this run manifest, and by when it existed.
+pub fn verify_run(
+    run: &[u8],
+    evidence: &[u8],
+    log: &CommitmentLog,
+    policy: &AnchorPolicy,
+) -> Result<RunVerdict> {
+    let header = RunHeader::read(run)?;
+    let commitment = HexBytes(Sha256::digest(run).into());
+    let (evidence, verdict) = logged_evidence(
+        evidence,
+        CommitmentKind::MirrorRun,
+        &commitment,
+        log,
+        policy,
+    )?;
     Ok(RunVerdict {
         run: header.sequence,
         span: header.span.kind,
         existed_by_ns: ObservationTime(verdict.upper_time_bound.0),
-        log_manifest: sequence,
+        log_manifest: evidence.manifest.sequence,
     })
 }
 

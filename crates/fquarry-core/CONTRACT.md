@@ -393,6 +393,8 @@ second definition of any listed name outside the verifier's independent referenc
 
 `contract::card_lint` lists every `DecisionCard` field with what it may hold, and no kind can hold a permission
 (INV-DEC-1). An unlisted field, an object in place of a reference, or a no-claim flag that is not false fails.
+A card names existing reviews, receipts and the plan it proposes only by reference (`ReviewReceiptRef`,
+`PlanOfRecordRef`).
 `DecisionEvidenceCostGroup::new` needs a criterion. It accepts an expected value of sample information only
 under `BayesExpected` with a prior interval, and a regret reduction only under the two prior-free criteria.
 `DecisionCard::validate` applies the same rule to decoded cards.

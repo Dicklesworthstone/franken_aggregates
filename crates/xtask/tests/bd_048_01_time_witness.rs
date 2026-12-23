@@ -10,16 +10,31 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, SigningKey};
+use fquarry_core::data_contract::table_claim::TableClaim;
+use fquarry_ledger::forecast_registry as registry;
+use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::to_jcs_bytes;
 use fquarry_wire::commitment_log::{CommitmentKind, CommitmentLog, TimeEvidence};
+use fquarry_wire::corpus::quarantine_worker::{
+    QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRequest, QuarantineWorkerSummary,
+};
+use fquarry_wire::corpus::table_rows::{
+    ACCEPTED_ROWS_SCHEMA, ADOPTION_BUDGET, ADOPTION_SCHEMA, AbsenceReason, AcceptedColumn,
+    AcceptedRow, AcceptedRowsHeader, AcceptedRowsWriter, AdoptionRecord, CellValue, Untrusted,
+};
+use fquarry_wire::corpus::{ArtifactOriginWire, QuarantineReportWire, sha256_wire_digest};
+use fquarry_wire::exact::PosixNanos;
 use fquarry_wire::hex::{HexBytes, decode_hex, encode_hex};
 use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorStep, BlockHeader, TimeAnchorProof};
 use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
 use proptest::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
+use xtask::first_print::{FirstPrint, Proven, SignedFirstPrint, witness_first_print};
 use xtask::forecast_day1::{
-    ChronologyVerdict, IntakeWitnessRecord, WitnessTrustConfig, decode_commitment_strict,
-    decode_roster_strict, verify_intake_witness, witness_signing_preimage,
+    ChronologyVerdict, ForecastError, IntakeWitnessRecord, WitnessTrustConfig,
+    decode_commitment_strict, decode_roster_strict, verify_intake_witness,
+    witness_signing_preimage,
 };
 use xtask::time_witness::{
     CutReport, OtsFile, REGISTRATION_LEAD_NS, RunKind, SUBMISSION_SCHEMA, ServiceState, Submission,
@@ -247,6 +262,40 @@ impl Service {
         let log = self.log();
         let (manifest, _) = log.manifest(sequence).unwrap();
         manifest.entries.contains(&submission.entry())
+    }
+
+    fn hand_in(&self, kind: CommitmentKind, label: &str, digest: HexBytes<32>) {
+        let submission = Submission {
+            schema: SUBMISSION_SCHEMA.to_string(),
+            kind,
+            author: "author-a".to_string(),
+            label: label.to_string(),
+            commitment_digest: digest,
+            salt: HexBytes(sha256(label.as_bytes())),
+        };
+        let path = self.drop_dir().join(format!("{label}.json"));
+        fs::write(path, serde_json::to_vec(&submission).unwrap()).unwrap();
+    }
+
+    /// Prove a manifest with a chain whose blocks have the time `seconds`.
+    fn stamp(&self, report: &CutReport, seconds: u32) {
+        let ots = self
+            .state
+            .manifest_path(report.sequence)
+            .with_extension("json.ots");
+        fs::write(ots, ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5)).unwrap();
+        let headers = mine_on(sha256(&report.subject.0), seconds);
+        let done = self
+            .state
+            .complete(
+                report.sequence,
+                &headers,
+                &self.key,
+                &self.trust,
+                &TEST_ANCHOR_POLICY,
+            )
+            .unwrap();
+        assert_eq!(done.refused, []);
     }
 }
 
@@ -746,4 +795,488 @@ proptest! {
     fn arbitrary_trees_never_panic(tree in prop::collection::vec(any::<u8>(), 0..400)) {
         let _ = OtsFile::read(&ots_with(&[1; 32], &tree));
     }
+}
+
+// ---------------------------------------------------------------------------
+// First prints (BD-048)
+// ---------------------------------------------------------------------------
+
+const DECEMBER: &str = "rl-agg-03.wpu1321.2026-12";
+const SERIES: &str = "https://example.org/timeseries/WPU1321";
+const TO_NOVEMBER: &[&str] = &[
+    "WPU1321|2026|M11|true|563.250|P",
+    "WPU1321|2026|M10||563.105|P",
+];
+const TO_DECEMBER: &[&str] = &[
+    "WPU1321|2026|M12|true|564.125|P",
+    "WPU1321|2026|M11||563.250|P",
+];
+
+/// A forecast, and two runs of the mirror that captured the price index. Every capture is invented. Each test
+/// changes one thing in it.
+struct Story {
+    opportunity: &'static str,
+    committed: &'static str,
+    /// The frozen roster says that its rows are real.
+    synthetic_roster: bool,
+    /// The days on which the forecast, the earlier and the later run entered the public log.
+    logged: [u32; 3],
+    runs: [u64; 2],
+    /// The later manifest names the earlier one as the run before it.
+    linked: bool,
+    /// `None`: the earlier capture was not adopted, as after a failed fetch.
+    earlier_status: Option<&'static str>,
+    later_address: &'static str,
+    earlier: &'static [&'static str],
+    later: &'static [&'static str],
+}
+
+impl Default for Story {
+    fn default() -> Self {
+        Self {
+            opportunity: DECEMBER,
+            committed: DECEMBER,
+            synthetic_roster: true,
+            logged: [1, 2, 3],
+            runs: [7, 8],
+            linked: true,
+            earlier_status: Some("Live"),
+            later_address: SERIES,
+            earlier: TO_NOVEMBER,
+            later: TO_DECEMBER,
+        }
+    }
+}
+
+/// Stores index numbers as `fquarry-ingest adopt` does, and gives the receipt. `W` is a withheld number.
+fn adopt_prices(
+    store: &Path,
+    name: &str,
+    (status, address): (&str, &str),
+    captured: i128,
+    rows: &[&str],
+) -> WireDigest {
+    let (source_id, dialect_id) = ("bls.ppi", "bls_api_json_v1");
+    let count = rows.len() as u64;
+    let mut report = QuarantineReportWire {
+        source_id: source_id.into(),
+        dialect_id: dialect_id.into(),
+        rows_in: count,
+        rows_accepted: count,
+        rows_quarantined: 0,
+        rows_excluded: 0,
+        rows_dropped: 0,
+        structural_subtotals_tagged: 0,
+        duplicate_candidates_flagged: 0,
+        pii_tokens_detected: 0,
+        quarantine_sha256: sha256_wire_digest(b"set below"),
+    };
+    report.quarantine_sha256 = report.compute_report_sha256().unwrap();
+    let content_sha256 = sha256_wire_digest(rows.concat().as_bytes());
+    let header = AcceptedRowsHeader {
+        schema: ACCEPTED_ROWS_SCHEMA.into(),
+        source_id: source_id.into(),
+        dialect_id: dialect_id.into(),
+        content_sha256: content_sha256.clone(),
+        report_sha256: report.quarantine_sha256.clone(),
+        columns: "SERIES_ID|YEAR|PERIOD|LATEST|VALUE|FOOTNOTE_CODE"
+            .split('|')
+            .map(|name| AcceptedColumn {
+                name: name.into(),
+                unit_native: None,
+            })
+            .collect(),
+        rows: count,
+    };
+    let mut writer = AcceptedRowsWriter::new(Vec::new(), header).unwrap();
+    for (row_number, row) in (1..).zip(rows) {
+        let cell = |text: &str| match text {
+            "" => CellValue::Empty,
+            "W" => CellValue::Absent {
+                raw_token: "W".into(),
+                reason: AbsenceReason::AgencySuppressed,
+            },
+            text => CellValue::Text {
+                value: Untrusted::new(text.into()),
+            },
+        };
+        writer
+            .push(&AcceptedRow {
+                row_number,
+                is_duplicate_candidate: false,
+                cells: row.split('|').map(cell).collect(),
+            })
+            .unwrap();
+    }
+    let rows = writer.finish().unwrap();
+    let receipt = sha256_wire_digest(name.as_bytes());
+    let record = AdoptionRecord {
+        schema: ADOPTION_SCHEMA.into(),
+        receipt_sha256: receipt.clone(),
+        retrieved_url: address.into(),
+        retrieved_at: PosixNanos(captured * 1_000_000_000),
+        endpoint_status: status.into(),
+        origin: ArtifactOriginWire::SyntheticFixture,
+        vintage_tag: "invented".into(),
+        terms_sha256: sha256_wire_digest(b"invented terms"),
+        rows_sha256: sha256_wire_digest(&rows),
+        request: QuarantineWorkerRequest {
+            schema: QUARANTINE_WORKER_SCHEMA.into(),
+            source_id: source_id.into(),
+            dialect_id: dialect_id.into(),
+            content_sha256,
+            dialect_registry_sha256: sha256_wire_digest(b"invented registry"),
+            check_pii: true,
+            workbook: None,
+            json_table: None,
+            pdf_table: None,
+        },
+        summary: QuarantineWorkerSummary {
+            report,
+            suppressed_cells_count: 0,
+            accepted_tons_sum: "0".into(),
+            parsed_ole2_biff8: false,
+            zip_member: None,
+            workbook: None,
+            biff8_workbook: None,
+            json_table: None,
+            pdf_table: None,
+            unescaped_quoting: None,
+        },
+    };
+    let adoptions = store.join("adoptions").join(source_id);
+    fs::create_dir_all(&adoptions).unwrap();
+    fs::create_dir_all(store.join("rows")).unwrap();
+    fs::write(store.join("rows").join(record.rows_sha256.as_str()), rows).unwrap();
+    let record = to_jcs_bytes(&record, ADOPTION_BUDGET).unwrap();
+    fs::write(adoptions.join(format!("{receipt}.json")), record).unwrap();
+    receipt
+}
+
+/// A run manifest with the fields that the witness reads, as `fquarry-mirror` names them.
+fn linked_run(sequence: u64, previous: [u8; 32], receipt: &WireDigest) -> Vec<u8> {
+    let run = json!({
+        "schema": "fquarry.mirror_run.v1",
+        "sequence": sequence,
+        "previous": encode_hex(&previous),
+        "span": { "kind": "Run" },
+        "receipts": [
+            { "source_id": "bls.ppi", "receipt": receipt },
+            { "source_id": "bls.qcew", "receipt": sha256_wire_digest(b"another file") },
+        ],
+    });
+    run.to_string().into_bytes()
+}
+
+/// What a story leaves behind: the service with its public log, and the files that the command reads.
+struct Told {
+    service: Service,
+    store: PathBuf,
+    roster: registry::OpportunityRoster,
+    commitment: Proven,
+    earlier: Proven,
+    later: Proven,
+}
+
+impl Story {
+    fn sign(&self) -> Result<SignedFirstPrint, ForecastError> {
+        let told = self.tell();
+        let input = FirstPrint {
+            roster: &told.roster,
+            opportunity: self.opportunity,
+            commitment: told.commitment,
+            earlier: told.earlier,
+            later: told.later,
+            store: &told.store,
+            log: &told.service.log(),
+        };
+        witness_first_print(&input, &told.service.key, &ledger_trust(&told.service))
+    }
+
+    fn tell(&self) -> Told {
+        let service = Service::new();
+        let store = service.dir.path().join("store");
+        // Two mornings in January 2027.
+        let later = adopt_prices(
+            &store,
+            "the later receipt",
+            ("Live", self.later_address),
+            1_799_971_200,
+            self.later,
+        );
+        let earlier = match self.earlier_status {
+            Some(status) => adopt_prices(
+                &store,
+                "the earlier receipt",
+                (status, SERIES),
+                1_799_884_800,
+                self.earlier,
+            ),
+            None => sha256_wire_digest(b"a receipt without a file"),
+        };
+        let earlier = linked_run(self.runs[0], [7; 32], &earlier);
+        let before = if self.linked {
+            sha256(&earlier)
+        } else {
+            [8; 32]
+        };
+        let later = linked_run(self.runs[1], before, &later);
+
+        let mut roster: registry::OpportunityRoster =
+            serde_json::from_str(include_str!("../../../registries/day1_tape/roster.json"))
+                .unwrap();
+        roster.synthetic = self.synthetic_roster;
+        let (_, roster_digest) = roster.canonical_bytes_and_digest(None).unwrap();
+        let frozen = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../registries/day1_tape/commitments")
+            .join(self.committed)
+            .join("commitment.json");
+        let (mut commitment, _, _) =
+            registry::decode_commitment_strict(&fs::read(frozen).unwrap()).unwrap();
+        commitment.roster_digest = roster_digest;
+        let (commitment, digest) = commitment.canonical_bytes_and_digest().unwrap();
+
+        let run_label = |sequence: u64| format!("mirror-run-{sequence:06}");
+        let documents = [
+            (
+                CommitmentKind::Forecast,
+                self.committed.to_string(),
+                HexBytes::parse(digest.as_str()).unwrap(),
+                commitment,
+            ),
+            (
+                CommitmentKind::MirrorRun,
+                run_label(self.runs[0]),
+                HexBytes(sha256(&earlier)),
+                earlier,
+            ),
+            (
+                CommitmentKind::MirrorRun,
+                run_label(self.runs[1]),
+                HexBytes(sha256(&later)),
+                later,
+            ),
+        ];
+        for day in 1..=3 {
+            let today: Vec<_> = documents
+                .iter()
+                .zip(self.logged)
+                .filter(|(_, logged)| *logged == day)
+                .collect();
+            for ((kind, label, digest, _), _) in &today {
+                service.hand_in(*kind, label, *digest);
+            }
+            if !today.is_empty() {
+                let report = service.cut(&format!("2027-01-0{day}")).unwrap();
+                service.stamp(&report, BOUND_SECONDS + day * 86_400);
+            }
+        }
+        let [commitment, earlier, later] = documents.map(|(_, label, digest, bytes)| {
+            let issued = service.dir.path().join("state/issued");
+            let evidence = issued
+                .join(digest.to_string())
+                .join(format!("{label}.time.json"));
+            Proven {
+                bytes,
+                evidence: fs::read(evidence).unwrap(),
+            }
+        });
+        Told {
+            service,
+            store,
+            roster,
+            commitment,
+            earlier,
+            later,
+        }
+    }
+}
+
+/// The service's trust root as the ledger reads it, with the policy for chains mined in a test.
+fn ledger_trust(service: &Service) -> registry::WitnessTrustConfig {
+    registry::WitnessTrustConfig {
+        trust_root_id: service.trust.trust_root_id.clone(),
+        witness_principal: service.trust.witness_principal.clone(),
+        verification_endpoint_or_key: service.trust.verification_endpoint_or_key.clone(),
+        synthetic_fixture_only: false,
+        anchor_policy: TEST_ANCHOR_POLICY,
+    }
+}
+
+#[test]
+fn a_month_that_appears_between_two_runs_is_signed_as_its_first_print() {
+    let signed = Story::default().sign().unwrap();
+    let snapshot = &signed.snapshot;
+    assert_eq!(snapshot.actual_value_scaled, Some(564_125));
+    assert_eq!(snapshot.edition, "bls.wpu1321.2026-12.first_print");
+    assert_eq!(snapshot.cell, "bls.ppi.wpu1321:US:2026-12");
+    assert!(snapshot.first_print_available);
+
+    // The ledger accepts the signature, but not for another snapshot or from another witness.
+    let witness = snapshot.publication_witness.as_ref().unwrap();
+    let trust = ledger_trust(&Service::new());
+    let accepted = |trust: &registry::WitnessTrustConfig,
+                    snapshot: &registry::MirrorSnapshotOutcome| {
+        let checked = witness.verify_against_trust_root(trust, snapshot, false, "RL-AGG-03");
+        checked.is_ok()
+    };
+    assert!(accepted(&trust, snapshot));
+    let mut other_file = snapshot.clone();
+    other_file.artifact_digest = sha256_wire_digest(b"another claim");
+    assert!(!accepted(&trust, &other_file));
+    let mut other_key = trust;
+    let key = SigningKey::from_bytes(&[0x32; 32]).verifying_key();
+    other_key.verification_endpoint_or_key = format!("ed25519:{}", encode_hex(key.as_bytes()));
+    assert!(!accepted(&other_key, snapshot));
+
+    // `forecast resolve` looks for the claim beside the snapshot, under its digest.
+    let dir = TempDir::new().unwrap();
+    let path = signed.write(dir.path()).unwrap();
+    let written: registry::MirrorSnapshotOutcome =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(&written, snapshot);
+    let claim = fs::read(dir.path().join(format!("{}.json", written.artifact_digest))).unwrap();
+    assert_eq!(
+        blake3::hash(&claim).to_hex().as_str(),
+        written.artifact_digest.as_str()
+    );
+    let claim: TableClaim = serde_json::from_slice(&claim).unwrap();
+    assert_eq!(claim.period.as_deref(), Some("2026-12"));
+    assert!(claim.source.synthetic);
+    assert!(signed.write(dir.path()).is_err(), "nothing is overwritten");
+
+    // Anybody with the same files gets the same bytes.
+    assert_eq!(Story::default().sign().unwrap(), signed);
+}
+
+#[test]
+fn every_other_story_about_the_first_print_is_refused() {
+    const OUT_ALREADY: &[&str] = &[
+        "WPU1321|2026|M12|true|564.000|P",
+        "WPU1321|2026|M11||563.250|P",
+    ];
+    const WITHHELD: &[&str] = &["WPU1321|2026|M12|true|W|", "WPU1321|2026|M11||563.250|P"];
+    const OTHER_SERIES: &[&str] = &["WPU1322|2026|M11|true|300.000|P"];
+    const TO_JANUARY: &[&str] = &[
+        "WPU1321|2027|M01|true|565.000|P",
+        "WPU1321|2026|M12||564.125|P",
+    ];
+    let refused = |change: fn(&mut Story), code: &str, exit: i32, words: &str| {
+        let mut story = Story::default();
+        change(&mut story);
+        let error = story.sign().unwrap_err();
+        let found = (error.code.as_deref(), error.exit_code);
+        assert_eq!(found, (Some(code), exit), "{words}: {error}");
+        assert!(error.message.contains(words), "{words}: {error}");
+    };
+    let other_order =
+        |change: fn(&mut Story), words: &str| refused(change, "FQUARRY-REF-222", 8, words);
+
+    // A run is missing between the two, by its number or by its link.
+    other_order(|story| story.runs = [6, 8], "do not follow each other");
+    other_order(|story| story.linked = false, "do not follow each other");
+    // The forecast is not older than the run that did not see the month.
+    let late = "before the run without the month";
+    other_order(|story| story.logged = [1, 1, 2], late);
+    other_order(|story| story.logged = [2, 1, 3], late);
+    other_order(|story| story.logged = [3, 1, 2], late);
+    other_order(
+        |story| story.committed = "rl-agg-03.wpu1321.2027-01",
+        "another row or roster",
+    );
+    // The earlier run saw nothing, or not the publisher's own file.
+    refused(
+        |story| story.earlier_status = None,
+        "FQUARRY-REF-267",
+        8,
+        "does not hold this receipt",
+    );
+    other_order(
+        |story| story.earlier_status = Some("ArchivedSubstitute"),
+        "from its publisher",
+    );
+    other_order(
+        |story| story.later_address = "https://example.org/timeseries/WPU1321?again",
+        "different addresses",
+    );
+    // The month was out before, or the earlier file says nothing about it.
+    other_order(|story| story.earlier = OUT_ALREADY, "already has the month");
+    refused(
+        |story| story.earlier = WITHHELD,
+        "FQUARRY-REF-201",
+        3,
+        "no admissible numeric",
+    );
+    other_order(|story| story.earlier = OTHER_SERIES, "says nothing");
+    // The later file lacks the month, or is too late to show its first print.
+    refused(
+        |story| story.later = TO_NOVEMBER,
+        "FQUARRY-REF-101",
+        3,
+        "nonempty population",
+    );
+    other_order(|story| story.later = TO_JANUARY, "first print");
+    // Invented captures never close a real row, and a quarterly report needs other evidence.
+    other_order(|story| story.synthetic_roster = false, "invented capture");
+    other_order(
+        |story| {
+            story.opportunity = "rl-agg-02.stone.tx.2026q4";
+            story.committed = story.opportunity;
+        },
+        "one month",
+    );
+    other_order(|story| story.opportunity = "no.such.row", "no such row");
+}
+
+#[test]
+fn the_first_print_command_needs_every_file_and_a_real_time_proof() {
+    let told = Story::default().tell();
+    let root = told.service.dir.path();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = root.join(name);
+        fs::write(&path, bytes).unwrap();
+        path.display().to_string()
+    };
+    let key = file("witness.key", encode_hex(&[0x31; 32]).as_bytes());
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o400)).unwrap();
+    let roster = serde_json::to_vec(&told.roster).unwrap();
+    let trust = serde_json::to_vec(&told.service.trust).unwrap();
+    let out = root.join("out");
+    fs::create_dir(&out).unwrap();
+    let flags = [
+        ("--roster", file("roster.json", &roster)),
+        ("--opportunity", DECEMBER.to_string()),
+        ("--commitment", file("forecast", &told.commitment.bytes)),
+        (
+            "--commitment-evidence",
+            file("forecast.time", &told.commitment.evidence),
+        ),
+        ("--earlier-run", file("earlier", &told.earlier.bytes)),
+        (
+            "--earlier-evidence",
+            file("earlier.time", &told.earlier.evidence),
+        ),
+        ("--run", file("later", &told.later.bytes)),
+        ("--evidence", file("later.time", &told.later.evidence)),
+        ("--store", told.store.display().to_string()),
+        ("--log", told.service.state.log_path().display().to_string()),
+        ("--key", key),
+        ("--witness-config", file("trust.json", &trust)),
+        ("--out-dir", out.display().to_string()),
+    ];
+    let run = |left_out: Option<&str>| {
+        let mut args = vec!["first-print".to_string()];
+        for (name, value) in &flags {
+            if Some(*name) != left_out {
+                args.extend([name.to_string(), value.clone()]);
+            }
+        }
+        run_cli(&args)
+    };
+    for (name, _) in &flags {
+        assert_eq!(run(Some(name)), 2, "without {name}");
+    }
+    // The library signs this story under the policy for test chains. The command knows only the live policy.
+    assert_eq!(run(None), 8);
+    assert!(names(&out).is_empty());
 }

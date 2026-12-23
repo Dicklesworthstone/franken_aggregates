@@ -740,6 +740,25 @@ fn validated_records_round_trip_and_malformed_wire_records_cannot_bypass_guards(
     let bytes = to_jcs_bytes(&fixture.intent, budget).unwrap();
     let decoded: ActionIntent = from_strict_json(&bytes, budget).unwrap().0;
     assert_eq!(decoded, fixture.intent);
+    let full = fixture.intent.fields().basis.clone();
+    let early = BasisRef {
+        plan: None,
+        receipt: None,
+        ..full.clone()
+    };
+    let (ones, twos) = ("1".repeat(64), "2".repeat(64));
+    for (basis, plan, receipt) in [
+        (full, r#""plan-1""#.to_owned(), format!(r#""{twos}""#)),
+        (early, "null".to_owned(), "null".to_owned()),
+    ] {
+        let expected = format!(
+            r#"{{"evidence_cut":"cut-1","hold_epoch":"3","plan":{plan},"read_versions":{{"stock:quarry-1":"{ones}"}},"receipt":{receipt},"rule_epoch":"4"}}"#
+        );
+        let bytes = to_jcs_bytes(&basis, budget).unwrap();
+        assert_eq!(String::from_utf8(bytes.clone()).unwrap(), expected);
+        let decoded: BasisRef = from_strict_json(&bytes, budget).unwrap().0;
+        assert_eq!(decoded, basis);
+    }
     for mutation in 0..5 {
         let mut value = serde_json::to_value(&fixture.intent).unwrap();
         match mutation {

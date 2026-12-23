@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ed25519_dalek::SigningKey;
-use fquarry_core::contract::{DecisionCardError, EvidenceValueCriterion};
+use fquarry_core::contract::{DecisionCard, DecisionCardError, EvidenceValueCriterion};
 use fquarry_core::data_contract::rights::UnitBasisSpec;
 use fquarry_core::money::{ExactRatio, Money};
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::corpus::sha256_wire_digest;
 use fquarry_wire::exact::{ExactI128, ExactU128};
+use fquarry_wire::fa_intent::decode_fa_intent_strict;
 use proptest::prelude::*;
 use tempfile::tempdir;
 use xtask::canonical::{Digest, canonical_json_digest};
@@ -409,13 +411,35 @@ fn slice_roster_loader_rejects_missing_reordered_or_duplicate_links_and_single_t
     assert!(validate_slice_link_order(&roster, &["a".into(), "c".into(), "b".into()]).is_err());
     assert!(validate_slice_link_order(&roster, &["a".into(), "b".into(), "b".into()]).is_err());
 
-    // AC #10: confirm `slices.rs` defines NO local `FaIntentEnvelope` or `DecisionCard` type!
-    let slices_src =
-        fs::read_to_string(repo_root().join("crates/xtask/src/slices.rs")).expect("read slices.rs");
-    assert!(!slices_src.contains("struct FaIntentEnvelope"));
-    assert!(!slices_src.contains("struct DecisionCard"));
-    assert!(!slices_src.contains("struct PostSlotKey"));
-    assert!(!slices_src.contains("enum EvidenceValueCriterion"));
+    // The bead's code defines no intent or card type of its own: what the slices make is BD-003's and BD-006's.
+    for file in [
+        "crates/xtask/src/slices.rs",
+        "crates/xtask/examples/int_slices_case.rs",
+    ] {
+        let source = fs::read_to_string(repo_root().join(file)).expect(file);
+        for owned in [
+            "struct FaIntentEnvelope",
+            "struct DecisionCard",
+            "struct PostSlotKey",
+            "enum EvidenceValueCriterion",
+        ] {
+            assert!(!source.contains(owned), "{file} has its own `{owned}`");
+        }
+    }
+    let budget = DecodeBudget::standard();
+    let (parcel, _) = run_int_slice_002().expect("slice 002");
+    let intent = parcel.fa_outbox_intent;
+    let bytes = intent.to_canonical_jcs_bytes(budget).expect("intent bytes");
+    assert_eq!(
+        decode_fa_intent_strict(&bytes, budget).expect("an FaIntentEnvelope"),
+        (intent, bytes)
+    );
+    let (decision, _) = run_int_slice_004().expect("slice 004");
+    let bytes = to_jcs_bytes(&decision.card, budget).expect("card bytes");
+    let (card, canonical): (DecisionCard, _) =
+        from_strict_json(&bytes, budget).expect("a DecisionCard");
+    card.validate().expect("a valid card");
+    assert_eq!((card, canonical), (decision.card, bytes));
 }
 
 proptest! {
@@ -434,32 +458,25 @@ proptest! {
     }
 
     /// Property (b): counted population equals the sum of the latest revision of each distinct
-    /// ticket and never double counts (1–20 tickets with random linked revisions). While two of the
-    /// tickets may be one load, that sum is the upper bound, and the lower one lacks the heavier.
+    /// ticket and never double counts (1–20 tickets, each with a chain of 0–3 linked corrections). While two of
+    /// the tickets may be one load, that sum is the upper bound, and the lower one lacks the heavier.
     #[test]
     fn prop_counted_population_equals_latest_revisions_never_double_counts(
-        tickets in prop::collection::vec((100u64..=6_000u64, prop::option::of(100u64..=6_000u64)), 1..=20),
+        tickets in prop::collection::vec(prop::collection::vec(100u64..=6_000u64, 1..=4), 1..=20),
         alias in prop::option::of(any::<(prop::sample::Index, prop::sample::Index)>()),
     ) {
         let mut entries = Vec::new();
         let mut latest = Vec::new();
-        for (idx, (orig_mass, maybe_rev)) in tickets.iter().enumerate() {
-            let act = format!("tkt:prop:{idx}");
-            entries.push(TicketRevisionEntry {
-                ticket_activity_id: act.clone(),
-                revision_id: "rev:1".into(),
-                supersedes: None,
-                wet_centi_st: *orig_mass,
-            });
-            if let Some(rev_mass) = maybe_rev {
+        for (idx, weights) in tickets.iter().enumerate() {
+            for (revision, weight) in weights.iter().enumerate() {
                 entries.push(TicketRevisionEntry {
-                    ticket_activity_id: act,
-                    revision_id: "rev:2".into(),
-                    supersedes: Some("rev:1".into()),
-                    wet_centi_st: *rev_mass,
+                    ticket_activity_id: format!("tkt:prop:{idx}"),
+                    revision_id: format!("rev:{revision}"),
+                    supersedes: revision.checked_sub(1).map(|earlier| format!("rev:{earlier}")),
+                    wet_centi_st: *weight,
                 });
             }
-            latest.push(maybe_rev.unwrap_or(*orig_mass));
+            latest.push(weights[weights.len() - 1]);
         }
         let expected_sum: u64 = latest.iter().sum();
         let reconciled = reconcile_ticket_population(&entries, false).expect("reconcile");

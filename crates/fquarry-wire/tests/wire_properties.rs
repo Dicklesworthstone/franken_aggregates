@@ -124,6 +124,17 @@ enum ArbJson {
 }
 
 impl ArbJson {
+    /// Levels of arrays and objects, as `DecodeBudget::max_nesting` counts them.
+    fn depth(&self) -> usize {
+        match self {
+            ArbJson::Leaf(_) => 0,
+            ArbJson::Array(items) => 1 + items.iter().map(ArbJson::depth).max().unwrap_or(0),
+            ArbJson::Object(entries) => {
+                1 + entries.iter().map(|(_, v)| v.depth()).max().unwrap_or(0)
+            }
+        }
+    }
+
     fn render(&self, reverse_keys: bool, alt_escapes: bool, extra_ws: bool) -> String {
         match self {
             ArbJson::Leaf(s) => s.clone(),
@@ -183,6 +194,12 @@ fn arb_nested_json_object(max_depth: u32) -> impl Strategy<Value = ArbJson> {
         ]
     });
     prop::collection::vec((arb_unique_key(), value), 1..=6).prop_map(ArbJson::Object)
+}
+
+/// `json` inside `levels` further objects.
+fn nested(json: &str, levels: usize) -> String {
+    let (open, close) = ("{\"level\":".repeat(levels), "}".repeat(levels));
+    format!("{open}{json}{close}")
 }
 
 fn arb_world() -> impl Strategy<Value = WorldRef> {
@@ -263,23 +280,25 @@ proptest! {
         obj in arb_nested_json_object(5),
         reverse_order in any::<bool>(),
         use_alt_escapes in any::<bool>(),
+        levels in any::<prop::sample::Index>(),
     ) {
-        let base_json = obj.render(false, false, false);
-        let variant_json = obj.render(reverse_order, use_alt_escapes, true);
-        let nested_budget = DecodeBudget::new(65_536, 65_536, 8, 512);
+        // Every total depth up to the configured nesting bound, the bound included.
+        let levels = levels.index(budget().max_nesting - obj.depth() + 1);
+        let base_json = nested(&obj.render(false, false, false), levels);
+        let variant_json = nested(&obj.render(reverse_order, use_alt_escapes, true), levels);
 
-        let jcs_base = canonicalize_jcs(base_json.as_bytes(), nested_budget).unwrap();
-        let jcs_variant = canonicalize_jcs(variant_json.as_bytes(), nested_budget).unwrap();
+        let jcs_base = canonicalize_jcs(base_json.as_bytes(), budget()).unwrap();
+        let jcs_variant = canonicalize_jcs(variant_json.as_bytes(), budget()).unwrap();
         prop_assert_eq!(&jcs_base, &jcs_variant);
 
         // Idempotence of JCS encoding
-        let jcs_again = canonicalize_jcs(&jcs_base, nested_budget).unwrap();
+        let jcs_again = canonicalize_jcs(&jcs_base, budget()).unwrap();
         prop_assert_eq!(jcs_base, jcs_again);
     }
 
     #[test]
     fn prop_duplicate_key_at_any_depth_or_escaped_fails_491(
-        depth in 0usize..=6usize,
+        levels in 0..budget().max_nesting,
         key in arb_unique_key(),
         escaped_dup in any::<bool>(),
     ) {
@@ -288,10 +307,7 @@ proptest! {
         } else {
             key.clone()
         };
-        let mut payload = format!("{{\"{key}\":1,\"{second_key}\":2}}");
-        for level in 0..depth {
-            payload = format!("{{\"lvl_{level}\":{payload}}}");
-        }
+        let payload = nested(&format!("{{\"{key}\":1,\"{second_key}\":2}}"), levels);
         let err = parse_strict_json(payload.as_bytes(), budget()).unwrap_err();
         prop_assert_eq!(err.code, FQUARRY_REF_491);
         prop_assert_eq!(err.exit_code, 8);

@@ -367,6 +367,9 @@ def numbers(value):
 
 
 assert "15331" in numbers(output("withheld")) and "5107" not in numbers(output("withheld"))
+records = [json.loads(line) for line in (out / "steps.jsonl").read_text().splitlines()]
+assert "withheld" in numbers(records) and "5107" not in numbers(records)
+assert "5107" not in numbers((out / "withheld.err").read_text().split())
 for step, reason in (("no-heading", "pdf_heading_not_found_once"), ("wrong-digest", "pdf_extractor_digest_mismatch")):
     refused = output(step)
     assert refused["refusal"]["reason"] == reason and refused.get("data") is None, (step, refused)

@@ -8,6 +8,7 @@ use std::fmt::Debug;
 
 use fquarry_core::contract::uncertainty::*;
 use fquarry_core::contract::*;
+use fquarry_core::ids::{EvidenceCutId, SupportId};
 use fquarry_core::money::ExactRatio;
 use fquarry_core::time::HalfOpenInterval;
 use fquarry_core::units::Qty;
@@ -116,7 +117,100 @@ fn every_identity_reference_round_trips_and_refuses_malformed_text() {
         NumericalEnclosureMethodRef,
         FailureGuaranteeRef,
         PriorIntervalRef,
+        PlanOfRecordRef,
+        ReviewReceiptRef,
+        CustodyTransferEventRef,
+        SourceEventRef,
+        PolicyRef,
+        CarrierRelationship,
+        GeoArtifactId,
+        ClusterId,
     );
+}
+
+#[test]
+fn a_freight_role_is_principal_or_agent_and_nothing_else() {
+    for (role, encoded) in [
+        (FreightRole::Principal, "Principal"),
+        (FreightRole::Agent, "Agent"),
+    ] {
+        assert_eq!(serde_json::to_value(role).unwrap(), json!(encoded));
+        round_trip(&role);
+    }
+    for other in ["Broker", "principal", ""] {
+        assert!(serde_json::from_value::<FreightRole>(json!(other)).is_err());
+    }
+}
+
+#[test]
+fn a_support_has_one_canonical_form_and_its_optional_parts_are_left_out() {
+    let mut support = SupportSpec {
+        spatial: SpatialSupport {
+            support_id: SupportId::new("dfw-9-county").unwrap(),
+            label: "DFW nine counties".into(),
+            crs_horizontal: "EPSG:4269".into(),
+            crs_vertical: Some("EPSG:5703".into()),
+        },
+        role: SupportRole::Destination,
+        time: TimeSupport {
+            valid: HalfOpenInterval::new(PosixNanos(10), PosixNanos(20)).unwrap(),
+            clock_label: "America/Chicago".into(),
+        },
+        geography: Some(GeoArtifactId::new("geo:1").unwrap()),
+        basis: EvidenceCutId::new("cut:1").unwrap(),
+        cluster: Some(ClusterId::new("cluster:7").unwrap()),
+    };
+    support.validate().unwrap();
+    round_trip(&support);
+    let full = r#"{"basis":"cut:1","cluster":"cluster:7","geography":"geo:1","role":"Destination","spatial":{"crs_horizontal":"EPSG:4269","crs_vertical":"EPSG:5703","label":"DFW nine counties","support_id":"dfw-9-county"},"time":{"clock_label":"America/Chicago","valid":{"end":"20","start":"10"}}}"#;
+    let bytes = |s: &SupportSpec| {
+        String::from_utf8(to_jcs_bytes(s, DecodeBudget::standard()).unwrap()).unwrap()
+    };
+    assert_eq!(bytes(&support), full);
+
+    support.spatial.crs_vertical = None;
+    support.geography = None;
+    support.cluster = None;
+    round_trip(&support);
+    let sparse = r#"{"basis":"cut:1","role":"Destination","spatial":{"crs_horizontal":"EPSG:4269","label":"DFW nine counties","support_id":"dfw-9-county"},"time":{"clock_label":"America/Chicago","valid":{"end":"20","start":"10"}}}"#;
+    assert_eq!(bytes(&support), sparse);
+
+    for (role, encoded) in [
+        (SupportRole::Origin, "Origin"),
+        (SupportRole::Destination, "Destination"),
+        (SupportRole::Custody, "Custody"),
+        (SupportRole::Qualification, "Qualification"),
+        (SupportRole::ObservationFrame, "ObservationFrame"),
+    ] {
+        assert_eq!(serde_json::to_value(role).unwrap(), json!(encoded));
+        round_trip(&role);
+    }
+
+    // The decoder takes the listed fields only, and needs each one that is not optional.
+    let value: Value = serde_json::from_str(sparse).unwrap();
+    for field in ["basis", "role", "spatial", "time"] {
+        let mut partial = value.clone();
+        partial.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<SupportSpec>(partial).is_err(),
+            "{field} was optional"
+        );
+    }
+    let mut extra = value;
+    extra["owner"] = json!("site:a");
+    assert!(serde_json::from_value::<SupportSpec>(extra).is_err());
+
+    // Blank text names no place, datum or clock.
+    let blank: [fn(&mut SupportSpec); 3] = [
+        |s| s.spatial.label = " ".into(),
+        |s| s.spatial.crs_horizontal.clear(),
+        |s| s.time.clock_label.clear(),
+    ];
+    for edit in blank {
+        let mut unnamed = support.clone();
+        edit(&mut unnamed);
+        assert!(unnamed.validate().is_err());
+    }
 }
 
 #[test]

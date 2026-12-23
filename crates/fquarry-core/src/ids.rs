@@ -307,4 +307,28 @@ mod tests {
         assert_ne!(reserve, fulfil);
         assert_eq!(effect.as_str(), "ticket-42");
     }
+
+    #[test]
+    fn revisions_effect_keys_and_occurrences_have_one_canonical_form() {
+        fn round_trip<T>(id: &T, expected: &str)
+        where
+            T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+        {
+            let encoded = to_jcs_bytes(id, DecodeBudget::standard()).unwrap();
+            assert_eq!(encoded, expected.as_bytes());
+            let (decoded, canonical): (T, _) =
+                from_strict_json(&encoded, DecodeBudget::standard()).unwrap();
+            assert_eq!((&decoded, canonical), (id, encoded));
+        }
+        round_trip(&RevisionId::new("revision-3").unwrap(), r#""revision-3""#);
+        round_trip(
+            &DomainEffectKey::new("ticket-42").unwrap(),
+            r#""ticket-42""#,
+        );
+        round_trip(
+            &EffectTransitionKey::new("ticket-42:fulfil:1").unwrap(),
+            r#""ticket-42:fulfil:1""#,
+        );
+        round_trip(&OccurrenceId::new("attempt-1").unwrap(), r#""attempt-1""#);
+    }
 }

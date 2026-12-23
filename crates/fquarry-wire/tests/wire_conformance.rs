@@ -850,13 +850,21 @@ fn check_wire_prod_dependencies(cargo_toml: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn l14_lint_passes_on_fquarry_wire_and_catches_every_planted_flag_literal() {
-    // Live check on crates/fquarry-wire allowing ONLY `src/noclaim.rs`
-    check_l14_flag_literals(&crate_root(), &["src/noclaim.rs"])
-        .expect("no no-claim flag string literals may appear outside src/noclaim.rs (L14)");
+fn l14_lint_passes_on_every_crate_and_catches_every_planted_flag_literal() {
+    // Live check on every crate of the three closures; only the generated module may name a flag.
+    let repo = repo_root();
+    for (crates, allowed) in [
+        ("crates", &["fquarry-wire/src/noclaim.rs"][..]),
+        ("ingest/crates", &[]),
+        ("oracle/crates", &[]),
+    ] {
+        let root = repo.join(crates);
+        assert!(root.is_dir(), "{crates} is missing, so nothing was checked");
+        check_l14_flag_literals(&root, allowed)
+            .expect("no no-claim flag string literals may appear outside noclaim.rs (L14)");
+    }
 
     // Negative control: plant each of the six flag names inside a tempdir outside repo_root()
-    let repo = repo_root();
     let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let temp_base = if target_tmp.starts_with(&repo) {
         std::env::temp_dir()

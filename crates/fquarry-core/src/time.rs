@@ -568,8 +568,11 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<HalfOpenInterval>(raw).is_err());
         }
-        let raw = serde_json::to_string(&range).unwrap();
-        assert_eq!(serde_json::from_str::<TimeWindow>(&raw).unwrap(), range);
+        let bytes = to_jcs_bytes(&range, DecodeBudget::standard()).unwrap();
+        assert_eq!(bytes, br#"{"end":"20","start":"10"}"#);
+        let (decoded, canonical): (TimeWindow, _) =
+            fquarry_wire::canonical::from_strict_json(&bytes, DecodeBudget::standard()).unwrap();
+        assert_eq!((decoded, canonical), (range, bytes));
     }
     #[test]
     fn late_recovery_needs_both_a_later_knowledge_cut_and_recorded_membership() {
@@ -1050,14 +1053,37 @@ mod tests {
         );
     }
     proptest! {
+        /// One instant, read off the clocks of two display zones, selects the same cut and the same records.
         #[test]
-        fn display_zone_shift_preserves_the_utc_selection(offset in -43_200i32..50_400, seconds in -1_000_000i64..1_000_000) {
+        fn display_zone_shift_preserves_the_utc_selection(
+            here in -43_200i32..50_400,
+            there in -43_200i32..50_400,
+            seconds in -1_000_000i64..1_000_000,
+            start in -12i128..4,
+        ) {
             let utc = i128::from(seconds) * NANOS_PER_SECOND;
-            let local = PosixNanos(utc + i128::from(offset) * NANOS_PER_SECOND);
-            let mut data = fallback_calendar().fields().clone();
-            data.offsets = vec![OffsetPeriod { utc: interval(-10_000_000_000_000_000, 10_000_000_000_000_000), offset_seconds: offset }];
-            let calendar = SiteCalendar::new(data).unwrap();
-            prop_assert_eq!(calendar.map_local(local, None).unwrap().utc, PosixNanos(utc));
+            let selected = |offset_seconds: i32| {
+                let mut data = fallback_calendar().fields().clone();
+                data.offsets = vec![OffsetPeriod {
+                    utc: interval(-10_000_000_000_000_000, 10_000_000_000_000_000),
+                    offset_seconds,
+                }];
+                let local = PosixNanos(utc + i128::from(offset_seconds) * NANOS_PER_SECOND);
+                let mapped = SiteCalendar::new(data).unwrap().map_local(local, None).unwrap();
+                let mut cut = fields();
+                cut.valid_at = mapped.utc;
+                EvidenceCut::new(cut).unwrap()
+            };
+            let cuts = [selected(here), selected(there)];
+            prop_assert_eq!(cuts[0].fields().valid_at, PosixNanos(utc));
+            prop_assert_eq!(&cuts[0], &cuts[1]);
+            // Valid for ten nanoseconds from `start`, relative to the instant.
+            let mut record = stamp();
+            record.valid = interval(utc + start, utc + start + 10);
+            for cut in &cuts {
+                let eligibility = cut.eligibility(&record, &membership()).unwrap();
+                prop_assert_eq!(eligibility == Eligibility::Included, (-9..=0).contains(&start));
+            }
         }
     }
 }

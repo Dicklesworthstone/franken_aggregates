@@ -11,6 +11,7 @@ pub mod canonical;
 pub mod controls;
 pub mod e2e_log;
 pub mod external_case;
+pub mod first_print;
 pub mod forecast_day1;
 pub mod gen_refusals;
 pub mod rider;

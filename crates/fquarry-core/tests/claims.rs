@@ -14,6 +14,18 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::exact::PosixNanos;
 use proptest::prelude::*;
 
+/// The §8.4 evidence classes in the plan's order.
+const STRONGEST_FIRST: [EvidenceClass; 8] = [
+    EvidenceClass::Measured,
+    EvidenceClass::Derived,
+    EvidenceClass::ModelledCalibrated,
+    EvidenceClass::ModelledUncalibrated,
+    EvidenceClass::Transferred,
+    EvidenceClass::Elicited,
+    EvidenceClass::Assumed,
+    EvidenceClass::Assertion,
+];
+
 fn scope() -> ClaimScope {
     let world = WorldRef::Sim(
         SimRunId::new("run-1").unwrap(),
@@ -293,18 +305,8 @@ fn incompatible_scope_axes_and_basis_never_combine() {
 #[test]
 fn evidence_never_promotes_and_all_ancestry_and_restrictions_survive() {
     let s = scope();
-    let classes = [
-        EvidenceClass::Measured,
-        EvidenceClass::Derived,
-        EvidenceClass::ModelledCalibrated,
-        EvidenceClass::ModelledUncalibrated,
-        EvidenceClass::Transferred,
-        EvidenceClass::Elicited,
-        EvidenceClass::Assumed,
-        EvidenceClass::Assertion,
-    ];
-    for (i, class_a) in classes.iter().enumerate() {
-        for (j, class_b) in classes.iter().enumerate() {
+    for (i, class_a) in STRONGEST_FIRST.iter().enumerate() {
+        for (j, class_b) in STRONGEST_FIRST.iter().enumerate() {
             let a = numeric(&s, 1, vec![member("A", "v1")], evidence("A", *class_a));
             let b = numeric(&s, 2, vec![member("B", "v1")], evidence("B", *class_b));
             let sum = aggregate_quantities(&recipe(&s), &[&a, &b]).unwrap();
@@ -909,5 +911,105 @@ proptest! {
         prop_assert_eq!(amount(&left), values.iter().sum::<i128>());
         prop_assert_eq!(left.id(), right.id());
         prop_assert_eq!(&left, &right);
+    }
+
+    /// INV-CLAIM-1 over random graphs of at most 32 claims, in which one claim can feed several sums.
+    /// The narrow palettes have one right answer, so a sum that always says `Assertion` fails too.
+    #[test]
+    fn no_sum_is_stronger_than_the_weakest_leaf_or_recipe_behind_it(
+        palette in prop_oneof![Just(0usize..8), Just(0usize..2), (0usize..8).prop_map(|rank| rank..rank + 1)],
+        leaves in prop::collection::vec(any::<prop::sample::Index>(), 1..=16),
+        sums in prop::collection::vec(
+            (any::<prop::sample::Index>(), prop::collection::vec(any::<prop::sample::Index>(), 1..6)), 1..=16),
+    ) {
+        let s = scope();
+        let rank_of = |pick: &prop::sample::Index| palette.start + pick.index(palette.len());
+        // Each node: the claim, the leaves under it, and the weakest rank among those leaves and their recipes.
+        let mut nodes: Vec<(QuantityClaim, BTreeSet<usize>, usize)> = leaves.iter().enumerate().map(|(i, pick)| {
+            let name = format!("leaf-{i}");
+            let source = evidence(&name, STRONGEST_FIRST[rank_of(pick)]);
+            (numeric(&s, 1, vec![member(&name, "v1")], source), BTreeSet::from([i]), rank_of(pick))
+        }).collect();
+        for (ceiling, picks) in &sums {
+            let mut under = BTreeSet::new();
+            let mut weakest = rank_of(ceiling);
+            let mut inputs = Vec::new();
+            for pick in picks {
+                let (claim, leaves_under, rank) = pick.get(&nodes);
+                if under.is_disjoint(leaves_under) {
+                    under.extend(leaves_under);
+                    weakest = weakest.max(*rank);
+                    inputs.push(claim);
+                }
+            }
+            let with_ceiling = SumRecipe { evidence_ceiling: STRONGEST_FIRST[rank_of(ceiling)], ..recipe(&s) };
+            let sum = aggregate_quantities(&with_ceiling, &inputs).unwrap();
+            let rank = STRONGEST_FIRST.iter().position(|class| *class == sum.evidence_class()).unwrap();
+            prop_assert!(rank >= weakest, "{:?} from {:?}", sum.evidence_class(), STRONGEST_FIRST[weakest]);
+            if palette.len() < STRONGEST_FIRST.len() {
+                prop_assert_eq!(rank, weakest.max(1), "a sum is at best Derived");
+            }
+            prop_assert_eq!(amount(&sum), under.len() as i128);
+            nodes.push((sum, under, weakest));
+        }
+    }
+
+    /// Every further input, one of zero tons included, adds its restrictions and removes none.
+    #[test]
+    fn a_sum_keeps_the_restrictions_of_every_input(
+        inputs in prop::collection::vec((0i128..3, prop::collection::btree_set("[a-f]", 0..3)), 1..12),
+    ) {
+        let s = scope();
+        let mut claims = Vec::new();
+        let mut needed = BTreeSet::new();
+        for (i, (value, names)) in inputs.iter().enumerate() {
+            let name = format!("activity-{i}");
+            let mut source = evidence(&name, EvidenceClass::Measured);
+            source.restrictions = names.iter().map(|name| RestrictionId::new(name).unwrap()).collect();
+            needed.extend(source.restrictions.iter().cloned());
+            claims.push(numeric(&s, *value, vec![member(&name, "v1")], source));
+            let sum = aggregate_quantities(&recipe(&s), &claims.iter().collect::<Vec<_>>()).unwrap();
+            prop_assert_eq!(sum.restrictions(), &needed);
+        }
+    }
+
+    #[test]
+    fn an_expired_search_is_a1_now_and_still_a2_at_its_own_time(
+        start in 0i128..1_000,
+        length in 1i128..1_000,
+        within in any::<prop::sample::Index>(),
+        since_expiry in 0i128..1_000,
+        effort in 1i128..10_000,
+        (found, of) in (1i128..=100).prop_flat_map(|of| (1..=of, Just(of as u128))),
+    ) {
+        let end = start + length;
+        let valid = HalfOpenInterval::new(PosixNanos(start), PosixNanos(end)).unwrap();
+        let effort = ExactRatio::from_integer(effort);
+        let sensitivity = ExactRatio::new(found, of).unwrap();
+        let nondetection = |at: i128| {
+            let query_cut = cut(&scope().world, at);
+            let s = ClaimScope { cut: query_cut.id().clone(), ..scope() };
+            let record = SearchRecord { effort, sensitivity, valid, ..search(&s) };
+            let digest = record.digest().unwrap();
+            let found_nothing = record.resolve(&digest).unwrap();
+            let absence = AbsenceRecord::sensitive_nondetection(s.clone(), found_nothing).unwrap();
+            let source = evidence("nondetection", EvidenceClass::Measured);
+            let missing = MissingValue::absence(absence);
+            (QuantityClaim::without_value(s.clone(), missing, source).unwrap(), s, query_cut)
+        };
+        let (current, now, now_cut) = nondetection(end + since_expiry);
+        let (historical, then, then_cut) = nondetection(start + within.index(length as usize) as i128);
+        let view = current.project_at_cut(&now, &now_cut, &BTreeSet::new()).unwrap();
+        prop_assert_eq!((view.value, view.state), (None, KnowledgeState::NotObservable));
+        prop_assert_eq!(view.absence, Some(AbsenceTreatment::NoLikelihood { effective_class: AbsenceClass::A1 }));
+        let view = historical.project_at_cut(&then, &then_cut, &BTreeSet::new()).unwrap();
+        prop_assert_eq!((view.value, view.state), (None, KnowledgeState::Unknown));
+        let effort_unit = UnitId::new("observation-hours").unwrap();
+        prop_assert_eq!(
+            view.absence,
+            Some(AbsenceTreatment::ConditionalNegative { effort, effort_unit, sensitivity, valid })
+        );
+        let mixed = historical.project_at_cut(&now, &now_cut, &BTreeSet::new()).unwrap_err();
+        prop_assert_eq!((mixed.code(), mixed.exit_code()), (FQUARRY_REF_101, 3));
     }
 }

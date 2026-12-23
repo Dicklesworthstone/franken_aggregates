@@ -21,6 +21,7 @@ Unregistered subcommands are refused with exit code 2 (`FQUARRY-REF-492`).
 | `check-stack-use` | BD-001.02 (WP-01) | BD-001, BD-066, BD-057, BD-067, verification runner | GATE-STACK-USE-01 | Retire only if superseded by an admitted verifier-native stack-lock checker with parity receipts. |
 | `e2e-log` | WP-02/BD-017 | BD-017, non-bootstrap `tests/e2e/bd-*.sh`, BD-013, BD-068 | `GATE-VERIFY-01` | Retire only if superseded by a first-class `fquarry` subcommand emitting byte-identical §40.3 hash-linked step logs. |
 | `forecast-day1` | BD-048 (WP-09) | BD-048, BD-020, BD-068 | GATE-FCST-01 | Retire once `fquarry-ledger::forecast_registry` (BD-008/BD-020) supersedes the standalone Day-1 tape writer with a byte-identical parity receipt. |
+| `time-witness` | BD-048.01 (WP-09) | BD-048, BD-020, the witness service on the mirror host | GATE-FCST-01 | Retire once another service signs commitments and first prints with proofs that `fquarry forecast` accepts. |
 | `check-rider` | BD-019.01 (WP-08) | BD-019.01, BD-019, BD-013, BD-068, verification runner | GATE-LIC-01 | Retire only if superseded by an admitted verifier-native rider checker with parity receipts. |
 | `gen-refusals` | BD-007 (WP-02) | BD-007, BD-009, BD-010, BD-019, BD-024, BD-067 | GATE-CORE-01 | Retire only if superseded by a verified registry compiler producing byte-identical `fquarry-core::refusal::generated` tables with parity receipts. |
 | `registry-check` | BD-007 (WP-02) | BD-007, BD-024, BD-067, verification runner | GATE-CORE-01 | Retire only if superseded by an admitted verifier-native registry validator enforcing all App. H.1 / App. I controls with parity receipts. |
@@ -293,3 +294,38 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
   lint: the example `plan_lint_case`. Each control changes one passage and must give that one defect. The case
   reports the change, and `tests/e2e/bd-014.sh` puts it before `tools/oc/plan_lint.py` as well. The two lints agree on
   what the plan's stages and FACTs name; neither shows that a named design or anchor supports its claim.
+
+---
+
+## Contract Section: `xtask time-witness first-print` (BD-048)
+
+Status: a producer's own step. `fquarry forecast resolve` checks its output again before it closes a row.
+
+- It signs that one forecast row's outcome is the first figure that the publisher printed. The inputs are the
+  frozen roster, the row's commitment, the manifests of two mirror runs, the time evidence of all three, the public
+  log and the store that `fquarry-ingest adopt` wrote.
+- It signs only if all of these hold:
+  - the log shows the forecast before the earlier run;
+  - the later run names the earlier one as its predecessor, and both are daily runs, not backfills;
+  - both runs got the file live and from the same address;
+  - the earlier file answers for a month of the year before, but has no row for the month in question;
+  - the later file answers for that month.
+- The figure comes from the stored rows through `fquarry-core::data_contract::table_claim`. No flag takes a number.
+- It writes the signed snapshot and, under its BLAKE3 digest, the claim that the ledger reads beside it. It replaces
+  no file.
+- Refusals:
+  - FQUARRY-REF-222 (exit 8) if the two runs do not show the first print;
+  - FQUARRY-REF-308 (exit 8) if time evidence is weak or the log does not hold it;
+  - FQUARRY-REF-101 (exit 3) if the later file has no row for the month;
+  - FQUARRY-REF-201 (exit 3) if a figure is withheld;
+  - FQUARRY-REF-267 (exit 8) if the store lacks a capture or holds a changed one.
+- A missing flag is a usage error (exit 2), and an unreadable file is exit 5.
+
+### What `xtask time-witness first-print` Does Not Claim
+
+- It cannot see a figure that the publisher replaced between the two captures.
+- It does not use the times inside the run manifests, because they come from the mirror host's own clock.
+- It takes the store as `adopt` wrote it, so whoever signs must trust that account.
+- It covers rows about one month in a file that keeps its address: now the BLS index WPU1321. The USGS tons get a
+  new address each quarter, so an older file cannot show when the new one appeared. Those rows have no first-print
+  evidence yet, and the command refuses them.

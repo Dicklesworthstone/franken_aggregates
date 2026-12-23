@@ -23,6 +23,10 @@ pub const DECISION_CARD_SCHEMA_V1: &str = "fquarry.decision_card.v1";
 opaque_ids! {
     /// Admitted prior interval behind an expected value of sample information (§27.4).
     PriorIntervalRef,
+    /// Plan of record that a card proposes (§27.4). The plan itself lives with its owner.
+    PlanOfRecordRef,
+    /// Existing review or receipt that a card points to (§27.4). It is never its body.
+    ReviewReceiptRef,
 }
 
 /// Verbatim §27.4 `EvidenceValueCriterion`.
@@ -188,8 +192,8 @@ impl DecisionEvidenceCostGroup {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionAuthorityGroup {
-    pub review_or_receipt_refs: Vec<String>,
-    pub proposed_plan_ref: Option<String>,
+    pub review_or_receipt_refs: Vec<ReviewReceiptRef>,
+    pub proposed_plan_ref: Option<PlanOfRecordRef>,
     pub permitted_scope: String,
     pub no_claim_flags: NoClaimFlags,
     /// Always `false`: a `DecisionCard` confers zero side-effect authority (`ADJ-P-4`).
@@ -608,7 +612,7 @@ mod tests {
                 residual_regret: usd(110),
             },
             authority: DecisionAuthorityGroup {
-                review_or_receipt_refs: vec!["rcpt:test".into()],
+                review_or_receipt_refs: vec![ReviewReceiptRef::new("rcpt:test").unwrap()],
                 proposed_plan_ref: None,
                 permitted_scope: "read-only advisory".into(),
                 no_claim_flags: NoClaimFlags::FALSE,

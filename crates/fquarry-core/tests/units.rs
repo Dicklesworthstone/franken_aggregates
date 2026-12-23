@@ -26,6 +26,29 @@ fn basis(state: MassState) -> QtyBasis {
     }
 }
 
+fn every_basis() -> Vec<QtyBasis> {
+    let mut all = Vec::new();
+    for unit in [TonUnit::Short, TonUnit::Metric] {
+        for state in [MassState::AsWeighedWet, MassState::OvenDry, MassState::Ssd] {
+            for denominator in [
+                TonDenominator::Extracted,
+                TonDenominator::RawFeed,
+                TonDenominator::SaleableProduced,
+                TonDenominator::ShippedExternal,
+                TonDenominator::ShippedInternal,
+                TonDenominator::Consumed,
+            ] {
+                all.push(QtyBasis {
+                    unit,
+                    state,
+                    denominator,
+                });
+            }
+        }
+    }
+    all
+}
+
 fn record(amount: ExactRatio, state: MassState) -> QuantityRecord {
     QuantityRecord {
         quantity: Qty::with_basis(amount, basis(state)),
@@ -290,10 +313,16 @@ fn mass_pair_refuses_different_context_and_manufactured_water() {
     let wet = record(ratio(25, 1), MassState::AsWeighedWet);
     let dry = record(ratio(24, 1), MassState::OvenDry);
     let moisture = ClaimId::new("synthetic-moisture-claim-1").unwrap();
-    let mut wrong = dry.clone();
-    wrong.cut = EvidenceCutId::new("synthetic-other-cut").unwrap();
-    let err = MassBasisPair::new(wet.clone(), wrong, moisture.clone()).unwrap_err();
-    assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+    let mut other_support = dry.clone();
+    other_support.support = SupportId::new("synthetic-other-lot").unwrap();
+    let mut other_cut = dry.clone();
+    other_cut.cut = EvidenceCutId::new("synthetic-other-cut").unwrap();
+    let mut other_flow = dry.clone();
+    other_flow.counted_flow = CountedFlowId::new("synthetic-other-ticket").unwrap();
+    for wrong in [other_support, other_cut, other_flow] {
+        let err = MassBasisPair::new(wet.clone(), wrong, moisture.clone()).unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), ("FQUARRY-REF-102", 3));
+    }
 
     let err = MassBasisPair::new(
         wet.clone(),
@@ -533,10 +562,11 @@ fn pounds_and_basis_variants_round_trip() {
         Pounds::from_tons(ratio(24, 1), TonUnit::Short).unwrap(),
         pounds
     );
-    assert_eq!(
-        serde_json::from_str::<Pounds>(&serde_json::to_string(&pounds).unwrap()).unwrap(),
-        pounds
-    );
+    let bytes = to_jcs_bytes(&pounds, DecodeBudget::standard()).unwrap();
+    assert_eq!(bytes, br#"{"den":"1","num":"48000"}"#);
+    let (decoded, canonical): (Pounds, _) =
+        from_strict_json(&bytes, DecodeBudget::standard()).unwrap();
+    assert_eq!((decoded, canonical), (pounds, bytes));
     for denominator in [
         TonDenominator::Extracted,
         TonDenominator::RawFeed,
@@ -597,8 +627,8 @@ proptest! {
 
     #[test]
     fn moisture_round_trip_and_independent_water_dry_equations_hold(
-        wet_num in 0_i128..=1_000_000_000,
-        wet_den in 1_u128..=1_000,
+        wet_num in 0_i128..=1_000_000_000_000,
+        wet_den in 1_u128..=1_000_000,
         denominator in 1_u128..=10_000,
         numerator_seed in 0_u128..=10_000,
     ) {
@@ -674,21 +704,53 @@ proptest! {
         prop_assert_eq!(metric_sum, expected_short.convert_unit(TonUnit::Metric).unwrap());
     }
 
+    /// One basis against all 36. Only equal bases combine as they stand. The exact ton factor then carries the unit
+    /// over, and a moisture card carries wet to dry and back. Nothing carries SSD or the counted flow.
     #[test]
     fn prop_any_basis_axis_mismatch_refuses_102(
         a in 1_i128..=1_000_000,
         b in 1_i128..=1_000_000,
-        axis in 0_u8..3_u8,
+        left in 0_usize..36,
+        percent_water in 0_i128..100,
     ) {
-        let base = basis(MassState::OvenDry);
-        let other_basis = match axis {
-            0 => QtyBasis { unit: TonUnit::Metric, ..base },
-            1 => QtyBasis { state: MassState::AsWeighedWet, ..base },
-            _ => QtyBasis { denominator: TonDenominator::RawFeed, ..base },
-        };
-        let q1 = Qty::with_basis(ratio(a, 1), base);
-        let q2 = Qty::with_basis(ratio(b, 1), other_basis);
-        prop_assert_eq!(q1.checked_add(q2).unwrap_err().code(), "FQUARRY-REF-102");
-        prop_assert_eq!(q1.checked_sub(q2).unwrap_err().code(), "FQUARRY-REF-102");
+        let bases = every_basis();
+        prop_assert_eq!(bases.len(), 36);
+        let left = bases[left];
+        let q1 = Qty::with_basis(ratio(a, 1), left);
+        for right in bases {
+            let q2 = Qty::with_basis(ratio(b, 1), right);
+            if left == right {
+                prop_assert_eq!(q1.checked_add(q2).unwrap().amount(), ratio(a + b, 1));
+                prop_assert_eq!(q1.checked_sub(q2).unwrap().amount(), ratio(a - b, 1));
+                continue;
+            }
+            for refusal in [q1.checked_add(q2).unwrap_err(), q1.checked_sub(q2).unwrap_err()] {
+                prop_assert_eq!((refusal.code(), refusal.exit_code()), ("FQUARRY-REF-102", 3));
+            }
+
+            let same_flow = left.denominator == right.denominator;
+            let same_unit = q2.convert_unit(left.unit).unwrap();
+            prop_assert_eq!(
+                q1.checked_add(same_unit).is_ok(),
+                same_flow && left.state == right.state
+            );
+            if left.state == right.state {
+                continue;
+            }
+            let card = card(ratio(percent_water, 100), MoistureFractionBasis::WetBasis);
+            let method = card.method.clone();
+            let bridge = MoistureBasisBridge::new(right.state, left.state, card);
+            if left.state == MassState::Ssd || right.state == MassState::Ssd {
+                let refusal = bridge.unwrap_err();
+                prop_assert_eq!((refusal.code(), refusal.exit_code()), ("FQUARRY-REF-103", 3));
+                continue;
+            }
+            let source = QuantityRecord {
+                quantity: same_unit,
+                ..record(ratio(0, 1), right.state)
+            };
+            let converted = bridge.unwrap().convert(&source, &method, PosixNanos(10)).unwrap();
+            prop_assert_eq!(q1.checked_add(converted.quantity).is_ok(), same_flow);
+        }
     }
 }
