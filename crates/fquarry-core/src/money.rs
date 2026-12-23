@@ -600,11 +600,7 @@ impl RoundingPolicy {
         self.round_scaled(value, 1)
     }
 
-    fn round_scaled(
-        self,
-        amount: ExactRatio,
-        scale: u128,
-    ) -> Result<i128, MoneyError> {
+    fn round_scaled(self, amount: ExactRatio, scale: u128) -> Result<i128, MoneyError> {
         let scaled_mag = U256::mul_u128(amount.num().unsigned_abs(), scale);
         let den = amount.den();
         let (whole256, remainder) = scaled_mag.div_rem_u128(den);

@@ -16,11 +16,17 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::{ExactI128, ExactU128, PosixNanos};
 use fquarry_wire::noclaim::NoClaimFlags;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 // Preserve 100% compatibility with BD-049.01's contract::obligation surface and
 // re-export the single canonical §25.4 EconomicEventRef without redefining it.
+use crate::contract::authority::HoldState;
 pub use crate::contract::economic::EconomicEventRef;
+// §14.4 identity types have one home in `contract`; callers may keep naming them through here.
+pub use crate::contract::identity::{
+    EffectiveInterval, LegalEntityId, ObligationCaseRef, OperationEpisodeId, PrincipalRoleRef,
+    SiteId, SiteRevisionId, VerifierReceiptId,
+};
 pub use crate::contract::obligation::{
     ApplicabilityState, CoverageState, EnforcementState, InstrumentRevisionRef, InstrumentState,
     ObligationAssessment as ContractObligationAssessment, ObligationCaseId, ObligationContext,
@@ -28,12 +34,10 @@ pub use crate::contract::obligation::{
     ObligationIssue, ObligationKind, ObligationReason, ObligationRequirement,
     ObligationScopeBinding, ResolvedObligations,
 };
-use crate::contract::authority::HoldState;
 use crate::ids::{
-    ClaimId, EntityId, EvidenceCutId, IdError, IdErrorKind, OccurrenceId, VerificationReceiptId,
-    WitnessRef, WorldRef,
+    ClaimId, EntityId, EvidenceCutId, OccurrenceId, WitnessRef, WorldRef, opaque_ids,
 };
-use crate::time::{AvailabilityBound, HalfOpenInterval};
+use crate::time::AvailabilityBound;
 
 pub const FQUARRY_REF_301: &str = "FQUARRY-REF-301";
 pub const FQUARRY_REF_305: &str = "FQUARRY-REF-305";
@@ -44,72 +48,11 @@ pub const MINUTE_NS: i128 = 60_000_000_000;
 pub const MSHA_IMMEDIATE_DUTY_OFFSET_NS: i128 = 15 * MINUTE_NS;
 
 /// Plan §9 / §14.4 type aliases reusing upstream core definitions verbatim.
-pub type EffectiveInterval = HalfOpenInterval;
 pub type ObservationTime = PosixNanos;
 pub type ClaimRef = ClaimId;
 pub type EvidenceCutRef = EvidenceCutId;
-pub type VerifierReceiptId = VerificationReceiptId;
 
-fn validate_ref_id(value: &str, id_type: &'static str) -> Result<(), IdError> {
-    let kind = if value.is_empty() {
-        Some(IdErrorKind::Empty)
-    } else if value.chars().any(char::is_control) {
-        Some(IdErrorKind::ControlCharacter)
-    } else if value.chars().any(char::is_whitespace) {
-        Some(IdErrorKind::Whitespace)
-    } else {
-        None
-    };
-    match kind {
-        Some(kind) => Err(IdError { id_type, kind }),
-        None => Ok(()),
-    }
-}
-
-macro_rules! obligation_ref_ids {
-    ($($(#[$meta:meta])* $name:ident),+ $(,)?) => {
-        $(
-            $(#[$meta])*
-            #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-            #[serde(transparent)]
-            pub struct $name(String);
-
-            impl $name {
-                pub fn new(value: &str) -> Result<Self, IdError> {
-                    validate_ref_id(value, stringify!($name))?;
-                    Ok(Self(value.to_owned()))
-                }
-
-                pub fn as_str(&self) -> &str {
-                    &self.0
-                }
-            }
-
-            impl fmt::Display for $name {
-                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str(self.as_str())
-                }
-            }
-
-            impl<'de> Deserialize<'de> for $name {
-                fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                    let s = String::deserialize(deserializer)?;
-                    Self::new(&s).map_err(serde::de::Error::custom)
-                }
-            }
-        )+
-    };
-}
-
-obligation_ref_ids! {
-    /// Site identity (§28 / §14.4).
-    SiteId,
-    /// Legal entity identity (§28 / §14.4).
-    LegalEntityId,
-    /// Site revision identity (§28 / §14.4).
-    SiteRevisionId,
-    /// Operation episode identity (§28 / §14.4).
-    OperationEpisodeId,
+opaque_ids! {
     /// Issuing regulatory authority identifier (§23.4).
     IssuerId,
     /// Mechanical or mobile plant asset identifier (§23.4).
@@ -130,10 +73,6 @@ obligation_ref_ids! {
     ContractorQualificationRef,
     /// Duty-clock evidence record reference (§23.4).
     DutyClockEvidenceRef,
-    /// Accountable human role reference (§14.4 / §23.4).
-    PrincipalRoleRef,
-    /// Obligation case reference (§14.4 / §23.4).
-    ObligationCaseRef,
     /// Jurisdiction assessment record reference (§23.4).
     JurisdictionAssessmentRef,
     /// Maintenance work-order reference for `30 CFR §56.14105` repair holds (§19.8 / §23.4).
@@ -815,10 +754,9 @@ pub fn evaluate_duty_clock(case: &DutyClockCase) -> Result<DutyClockEvaluation, 
             None
         }
         Some(DutyClockKnowledge::Exact(t)) => {
-            let lim = t
-                .0
-                .checked_add(offset)
-                .ok_or(PackError::Overflow("outside limit overflow"))?;
+            let lim =
+                t.0.checked_add(offset)
+                    .ok_or(PackError::Overflow("outside limit overflow"))?;
             Some(OutsideLimit::Exact(PosixNanos(lim)))
         }
         Some(DutyClockKnowledge::Interval { earliest, latest }) => {
@@ -1586,7 +1524,10 @@ pub struct EvidenceRequestDraft {
     pub no_claim_flags: NoClaimFlags,
 }
 
-fn collect_case_gaps(case: &ObligationCase, as_of_known_at: Option<ObservationTime>) -> Vec<String> {
+fn collect_case_gaps(
+    case: &ObligationCase,
+    as_of_known_at: Option<ObservationTime>,
+) -> Vec<String> {
     let mut gaps = Vec::new();
     if case.assessment.evidence.is_empty() {
         gaps.push("missing_supporting_evidence".into());
@@ -2403,7 +2344,8 @@ pub fn ka_agg_29_four_controls() -> Vec<PairedObligationFixture> {
         },
         PairedObligationFixture {
             id: "ka-agg-29b-portable-move".into(),
-            label: "KA-AGG-29(b) portable crusher move requires fresh JurisdictionAssessment".into(),
+            label: "KA-AGG-29(b) portable crusher move requires fresh JurisdictionAssessment"
+                .into(),
             cases: vec![ka_b],
             affected_request: ka_b_aff,
             unaffected_control_request: ka_b_ctrl,
@@ -2421,7 +2363,9 @@ pub fn ka_agg_29_four_controls() -> Vec<PairedObligationFixture> {
         },
         PairedObligationFixture {
             id: "ka-agg-29d-worker-vs-asset".into(),
-            label: "KA-AGG-29(d) available equipment with missing Part 46/48 eligibility stays held".into(),
+            label:
+                "KA-AGG-29(d) available equipment with missing Part 46/48 eligibility stays held"
+                    .into(),
             cases: vec![ka_d_unelig, ka_d_elig],
             affected_request: ka_d_aff,
             unaffected_control_request: ka_d_ctrl,

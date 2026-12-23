@@ -604,7 +604,9 @@ impl MoistureFraction {
         let p_abs = self.amount.num().unsigned_abs();
         let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => wet.checked_mul_coprime_u128_sum(0, q - p_abs, 0, q)?,
+            MoistureFractionBasis::WetBasis => {
+                wet.checked_mul_coprime_u128_sum(0, q - p_abs, 0, q)?
+            }
             MoistureFractionBasis::DryBasis => {
                 let (den_lo, carry) = q.overflowing_add(p_abs);
                 wet.checked_mul_coprime_u128_sum(0, q, u128::from(carry), den_lo)?
@@ -616,7 +618,9 @@ impl MoistureFraction {
         let p_abs = self.amount.num().unsigned_abs();
         let q = self.amount.den();
         Ok(match self.basis {
-            MoistureFractionBasis::WetBasis => dry.checked_mul_coprime_u128_sum(0, q, 0, q - p_abs)?,
+            MoistureFractionBasis::WetBasis => {
+                dry.checked_mul_coprime_u128_sum(0, q, 0, q - p_abs)?
+            }
             MoistureFractionBasis::DryBasis => {
                 let (num_lo, carry) = q.overflowing_add(p_abs);
                 dry.checked_mul_coprime_u128_sum(u128::from(carry), num_lo, 0, q)?

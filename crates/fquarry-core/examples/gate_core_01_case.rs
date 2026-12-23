@@ -437,6 +437,8 @@ fn dst_cut(section: &Value, fold: DstFold) -> Outcome {
                 offset_seconds: -18_000,
             },
         ],
+        shifts: vec![],
+        holidays: vec![],
     })
     .map_err(|e| e.to_string())?;
     let local = PosixNanos(ns(section, "dst_local_ns")?);

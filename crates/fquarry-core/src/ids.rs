@@ -4,9 +4,8 @@
 //! lookup occurs here. Possessing an ID is neither evidence nor authorization.
 
 use std::fmt;
-use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 /// The identifier failed syntax validation before becoming a domain reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +35,7 @@ impl fmt::Display for IdError {
 
 impl std::error::Error for IdError {}
 
-fn validate_id(value: &str, id_type: &'static str) -> Result<(), IdError> {
+pub(crate) fn validate_id(value: &str, id_type: &'static str) -> Result<(), IdError> {
     let kind = if value.is_empty() {
         Some(IdErrorKind::Empty)
     } else if value.chars().any(char::is_control) {
@@ -52,17 +51,21 @@ fn validate_id(value: &str, id_type: &'static str) -> Result<(), IdError> {
     }
 }
 
+/// Declare identity-only newtypes over exact text. Every identity-only name in this crate comes from
+/// here, so all of them refuse empty, whitespace and control characters on construction and decode.
 macro_rules! opaque_ids {
     ($($(#[$meta:meta])* $name:ident),+ $(,)?) => {
         $(
             $(#[$meta])*
-            #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+            #[derive(
+                Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::serde::Serialize,
+            )]
             #[serde(transparent)]
             pub struct $name(String);
 
             impl $name {
-                pub fn new(value: &str) -> Result<Self, IdError> {
-                    validate_id(value, stringify!($name))?;
+                pub fn new(value: &str) -> Result<Self, $crate::ids::IdError> {
+                    $crate::ids::validate_id(value, stringify!($name))?;
                     Ok(Self(value.to_owned()))
                 }
 
@@ -71,8 +74,8 @@ macro_rules! opaque_ids {
                 }
             }
 
-            impl fmt::Display for $name {
-                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            impl ::std::fmt::Display for $name {
+                fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                     f.write_str(self.as_str())
                 }
             }
@@ -83,23 +86,26 @@ macro_rules! opaque_ids {
                 }
             }
 
-            impl FromStr for $name {
-                type Err = IdError;
+            impl ::std::str::FromStr for $name {
+                type Err = $crate::ids::IdError;
 
                 fn from_str(value: &str) -> Result<Self, Self::Err> {
                     Self::new(value)
                 }
             }
 
-            impl<'de> Deserialize<'de> for $name {
-                fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                    let value = String::deserialize(deserializer)?;
-                    Self::new(&value).map_err(serde::de::Error::custom)
+            impl<'de> ::serde::Deserialize<'de> for $name {
+                fn deserialize<D: ::serde::Deserializer<'de>>(
+                    deserializer: D,
+                ) -> Result<Self, D::Error> {
+                    let value = <String as ::serde::Deserialize>::deserialize(deserializer)?;
+                    Self::new(&value).map_err(::serde::de::Error::custom)
                 }
             }
         )+
     };
 }
+pub(crate) use opaque_ids;
 
 opaque_ids! {
     /// A comparable sales stratum resolved by the caller across both populations.

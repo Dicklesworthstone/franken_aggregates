@@ -14,11 +14,16 @@ use fquarry_wire::exact::PosixNanos;
 use fquarry_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{CardId, ClaimId, EvidenceCutId, WitnessRef, WorldRef};
+use crate::ids::{CardId, ClaimId, EvidenceCutId, WitnessRef, WorldRef, opaque_ids};
 use crate::money::{ExactRatio, Money};
 
 /// Canonical schema version for `DecisionCard` (§27.4).
 pub const DECISION_CARD_SCHEMA_V1: &str = "fquarry.decision_card.v1";
+
+opaque_ids! {
+    /// Admitted prior interval behind an expected value of sample information (§27.4).
+    PriorIntervalRef,
+}
 
 /// Verbatim §27.4 `EvidenceValueCriterion`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -121,8 +126,62 @@ pub struct DecisionEvidenceCostGroup {
     pub target_state: String,
     pub accuracy: ExactRatio,
     pub criterion: EvidenceValueCriterion,
+    /// Present exactly when `value_of_evidence` is an expected value under a prior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_interval: Option<PriorIntervalRef>,
     pub value_of_evidence: Money,
     pub residual_regret: Money,
+}
+
+/// What a stated evidence value is. One kind never stands in for the other (§27.4, G-DEC-1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatedEvidenceValue {
+    /// Expected value of sample information: an average over states, so it needs a prior.
+    Evsi {
+        value: Money,
+        prior: Option<PriorIntervalRef>,
+    },
+    /// Reduction of worst-state regret: needs no prior and names none.
+    RegretReduction { value: Money },
+}
+
+impl DecisionEvidenceCostGroup {
+    /// Build an evidence-cost entry whose value fits its criterion.
+    pub fn new(
+        cost: Option<Money>,
+        lag_description: String,
+        target_state: String,
+        accuracy: ExactRatio,
+        criterion: Option<EvidenceValueCriterion>,
+        stated: StatedEvidenceValue,
+        residual_regret: Money,
+    ) -> Result<Self, DecisionCardError> {
+        let criterion = criterion.ok_or(DecisionCardError::MissingCriterion)?;
+        let bayes = criterion == EvidenceValueCriterion::BayesExpected;
+        let (prior_interval, value_of_evidence) = match stated {
+            StatedEvidenceValue::Evsi { value, prior } if bayes => {
+                let prior = prior.ok_or(DecisionCardError::MissingPriorInterval)?;
+                (Some(prior), value)
+            }
+            StatedEvidenceValue::RegretReduction { value } if !bayes => (None, value),
+            StatedEvidenceValue::Evsi { .. } => {
+                return Err(DecisionCardError::EvsiOutsideBayes(criterion));
+            }
+            StatedEvidenceValue::RegretReduction { .. } => {
+                return Err(DecisionCardError::RegretReductionUnderBayes);
+            }
+        };
+        Ok(Self {
+            cost,
+            lag_description,
+            target_state,
+            accuracy,
+            criterion,
+            prior_interval,
+            value_of_evidence,
+            residual_regret,
+        })
+    }
 }
 
 /// Group 7: Authority (§27.4, `ADJ-P-4`).
@@ -147,6 +206,10 @@ pub enum DecisionCardError {
     MissingEvidenceCost,
     SideEffectAuthorityForbidden,
     InvalidAccuracyRange,
+    MissingCriterion,
+    MissingPriorInterval,
+    EvsiOutsideBayes(EvidenceValueCriterion),
+    RegretReductionUnderBayes,
     IncompatibleMoneyBasis,
     NegativeRegretOrCost(&'static str),
     EmptyField(&'static str),
@@ -198,6 +261,21 @@ impl fmt::Display for DecisionCardError {
             Self::InvalidAccuracyRange => {
                 write!(f, "DecisionCard evidence accuracy must lie in (0, 1]")
             }
+            Self::MissingCriterion => {
+                write!(f, "a DecisionCard evidence value needs its criterion")
+            }
+            Self::MissingPriorInterval => write!(
+                f,
+                "an expected value of sample information needs an admitted prior interval"
+            ),
+            Self::EvsiOutsideBayes(criterion) => write!(
+                f,
+                "{criterion:?} uses no prior and cannot state an expected value of information"
+            ),
+            Self::RegretReductionUnderBayes => write!(
+                f,
+                "BayesExpected states an expected value of information, not a regret reduction"
+            ),
             Self::IncompatibleMoneyBasis => {
                 write!(
                     f,
@@ -384,6 +462,16 @@ impl DecisionCard {
             });
         }
 
+        // An expected value names its prior, and a prior-free criterion names none (G-DEC-1).
+        let criterion = self.evidence_cost.criterion;
+        let bayes = criterion == EvidenceValueCriterion::BayesExpected;
+        if bayes && self.evidence_cost.prior_interval.is_none() {
+            return Err(DecisionCardError::MissingPriorInterval);
+        }
+        if !bayes && self.evidence_cost.prior_interval.is_some() {
+            return Err(DecisionCardError::EvsiOutsideBayes(criterion));
+        }
+
         // Note: `NoClaimFlags` is zero-sized and unconditionally false by type construction (`ADR-SURF-02`).
         // Enforce exact regret-reduction arithmetic for both regret criteria (MinimaxExpectedRegret & WorstRealization).
         if matches!(
@@ -515,6 +603,7 @@ mod tests {
                 target_state: "L".into(),
                 accuracy: ExactRatio::new(95, 100).unwrap(),
                 criterion: EvidenceValueCriterion::MinimaxExpectedRegret,
+                prior_interval: None,
                 value_of_evidence: usd(90),
                 residual_regret: usd(110),
             },

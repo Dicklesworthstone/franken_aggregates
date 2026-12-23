@@ -71,7 +71,9 @@ impl fmt::Display for ArbiterError {
 impl std::error::Error for ArbiterError {}
 
 /// Coupled three-axis physical resource vector (`dry_st`, `slot_minutes`, `headroom_m3`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceVector {
     pub dry_st: ExactU128,
@@ -95,9 +97,7 @@ impl ResourceVector {
     }
 
     pub const fn is_zero(self) -> bool {
-        self.dry_st.value() == 0
-            && self.slot_minutes.value() == 0
-            && self.headroom_m3.value() == 0
+        self.dry_st.value() == 0 && self.slot_minutes.value() == 0 && self.headroom_m3.value() == 0
     }
 
     pub const fn fits_within(self, cap: Self) -> bool {
@@ -210,9 +210,7 @@ impl ArbiterOpportunity {
     }
 
     pub const fn is_eligible(&self) -> bool {
-        !self.held
-            && self.ineligible_reason.is_none()
-            && self.demand.dry_st.value() > 0
+        !self.held && self.ineligible_reason.is_none() && self.demand.dry_st.value() > 0
     }
 
     pub const fn is_timely(&self) -> bool {
@@ -225,8 +223,7 @@ impl ArbiterOpportunity {
             .0
             .checked_sub(self.arrival_ns.0)
             .ok_or(ArbiterError::InvalidTrace("disposition precedes arrival"))?;
-        u128::try_from(diff)
-            .map_err(|_| ArbiterError::InvalidTrace("disposition precedes arrival"))
+        u128::try_from(diff).map_err(|_| ArbiterError::InvalidTrace("disposition precedes arrival"))
     }
 }
 
@@ -322,9 +319,7 @@ impl FrozenTrace {
         }
         let mut seen_ids = BTreeSet::new();
         for op in &self.opportunities {
-            if op.id.trim().is_empty()
-                || op.desk.trim().is_empty()
-                || op.stratum.trim().is_empty()
+            if op.id.trim().is_empty() || op.desk.trim().is_empty() || op.stratum.trim().is_empty()
             {
                 return Err(ArbiterError::InvalidTrace(
                     "opportunity id, desk, and stratum must be non-empty",
@@ -367,8 +362,11 @@ impl FrozenTrace {
     /// Canonical domain-separated BLAKE3-256 digest of the frozen trace.
     pub fn digest(&self) -> Result<WireDigest, ArbiterError> {
         self.validate()?;
-        let canonical = to_jcs_bytes(self, DecodeBudget::new(4 * 1024 * 1024, 4 * 1024 * 1024, 32, 8192))
-            .map_err(|e| ArbiterError::Wire(e.to_string()))?;
+        let canonical = to_jcs_bytes(
+            self,
+            DecodeBudget::new(4 * 1024 * 1024, 4 * 1024 * 1024, 32, 8192),
+        )
+        .map_err(|e| ArbiterError::Wire(e.to_string()))?;
         let mut hasher = blake3::Hasher::new();
         hasher.update(TRACE_DOMAIN_TAG);
         hasher.update(&canonical);
@@ -419,8 +417,11 @@ pub struct ExactOracleSolution {
 
 impl ExactOracleSolution {
     pub fn digest(&self) -> Result<WireDigest, ArbiterError> {
-        let canonical = to_jcs_bytes(self, DecodeBudget::new(2 * 1024 * 1024, 2 * 1024 * 1024, 32, 4096))
-            .map_err(|e| ArbiterError::Wire(e.to_string()))?;
+        let canonical = to_jcs_bytes(
+            self,
+            DecodeBudget::new(2 * 1024 * 1024, 2 * 1024 * 1024, 32, 4096),
+        )
+        .map_err(|e| ArbiterError::Wire(e.to_string()))?;
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"fquarry.gate-auth-02.oracle.v1\0");
         hasher.update(&canonical);
@@ -539,9 +540,10 @@ fn allocate_with_lane(
         let mut remaining_pool = if let Some(peer_map) = peer_debits_by_batch
             && let Some(debits) = peer_map.get(batch_id)
         {
-            pool.residual_after_peer_debits(debits)?.ok_or(
-                ArbiterError::InvalidTrace("peer debits exceed batch pooled_capacity"),
-            )?
+            pool.residual_after_peer_debits(debits)?
+                .ok_or(ArbiterError::InvalidTrace(
+                    "peer debits exceed batch pooled_capacity",
+                ))?
         } else {
             pool.pooled_capacity
         };
@@ -1073,21 +1075,21 @@ fn verify_oracle_against_trace(
             .ok_or(ArbiterError::Overflow("oracle verify total_dry overflow"))?;
         recomputed_contrib = recomputed_contrib
             .checked_add(c)
-            .ok_or(ArbiterError::Overflow("oracle verify total_contrib overflow"))?;
+            .ok_or(ArbiterError::Overflow(
+                "oracle verify total_contrib overflow",
+            ))?;
         let sd = recomputed_stratum_dry
             .entry(op.stratum.clone())
             .or_insert(ExactU128(0));
-        sd.0 = sd
-            .0
-            .checked_add(d)
-            .ok_or(ArbiterError::Overflow("oracle verify stratum dry overflow"))?;
+        sd.0 =
+            sd.0.checked_add(d)
+                .ok_or(ArbiterError::Overflow("oracle verify stratum dry overflow"))?;
         let sc = recomputed_stratum_contrib
             .entry(op.stratum.clone())
             .or_insert(ExactU128(0));
-        sc.0 = sc
-            .0
-            .checked_add(c)
-            .ok_or(ArbiterError::Overflow("oracle verify stratum contrib overflow"))?;
+        sc.0 = sc.0.checked_add(c).ok_or(ArbiterError::Overflow(
+            "oracle verify stratum contrib overflow",
+        ))?;
     }
 
     if oracle.total_feasible_dry_st.value() != recomputed_dry
@@ -1159,11 +1161,8 @@ pub fn evaluate_trace(
             .copied()
             .map_or(0, ExactU128::value);
 
-        let p_dec: Vec<&OpportunityDecision> = pooled
-            .decisions
-            .iter()
-            .filter(|d| d.stratum == s)
-            .collect();
+        let p_dec: Vec<&OpportunityDecision> =
+            pooled.decisions.iter().filter(|d| d.stratum == s).collect();
         let d_dec: Vec<&OpportunityDecision> = disjoint
             .decisions
             .iter()

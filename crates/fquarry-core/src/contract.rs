@@ -8,22 +8,32 @@
 //! support calculations never establish coverage outside the declared worlds.
 
 pub mod authority;
+pub mod bounds;
+pub mod card_lint;
 pub mod decision_card;
 pub mod economic;
+pub mod evaluation;
 pub mod evidence_value;
+pub mod identity;
 pub mod obligation;
+pub mod population;
 pub mod support;
 pub mod uncertainty;
 
 pub use crate::ids::{ClusterId, GeoArtifactId, WorldRef};
+pub use bounds::*;
+pub use card_lint::*;
 pub use decision_card::*;
-pub use evidence_value::*;
 pub use economic::{
-    AccountCode, CarrierRelationship, ControlTransferPoint, CustodyTransferEventRef,
-    EconomicEvent, EconomicEventError, EconomicEventLeg, EconomicEventRef, EconomicLegAmount,
-    EconomicLegKind, FreightLegClass, FreightRole, LotRef, PolicyRef, PostingMode, PostingSide,
-    SourceEventRef, TransferTitleCutoff,
+    AccountCode, CarrierRelationship, ControlTransferPoint, CustodyTransferEventRef, EconomicEvent,
+    EconomicEventError, EconomicEventLeg, EconomicEventRef, EconomicLegAmount, EconomicLegKind,
+    FreightLegClass, FreightRole, LotRef, PolicyRef, PostingMode, PostingSide, SourceEventRef,
+    TransferTitleCutoff,
 };
+pub use evaluation::*;
+pub use evidence_value::*;
+pub use identity::*;
+pub use population::*;
 pub use support::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,8 +199,8 @@ pub struct CountedMember {
 
 /// Resolve these bytes against the digest selected by the evidence reader at the
 /// claim cut. A self-computed digest alone does not establish real-world identity.
-/// This manifest is only for resolved activity. An unresolved alias must stay
-/// outside this constructor; the caller must not invent distinct activity IDs.
+/// Two names that may be one activity stay two members here, and the open question goes to
+/// `aggregate_with_aliases` as an `ActivityAlias`, which bounds the total.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PopulationManifest {

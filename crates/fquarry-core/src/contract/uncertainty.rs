@@ -573,6 +573,61 @@ impl DecisionClaim {
     }
 }
 
+/// One decision claim as a report states it, with everything its admission depends on.
+#[derive(Clone, Copy, Debug)]
+pub struct AuditedDecision<'a> {
+    pub claim: &'a QuantityClaim,
+    /// Uncertainty roots the report links to the claim.
+    pub roots: &'a [ResolvedUncertainty],
+    /// Claims that materially influence this one under its derivation.
+    pub inputs: &'a [&'a QuantityClaim],
+    /// Evidence class the report states.
+    pub reported: EvidenceClass,
+}
+
+/// Claim audit over a set of decision claims (§8.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ClaimAudit {
+    pub all_decision_claims: usize,
+    pub single_valid_root: usize,
+    pub unsupported_upgrades: usize,
+}
+
+impl ClaimAudit {
+    /// Count the claims that admit exactly one valid root, and those whose stated class is stronger
+    /// than their inputs support. An empty set has no ratio and refuses (FQUARRY-REF-101, exit 3).
+    pub fn of(decisions: &[AuditedDecision<'_>]) -> Result<Self, ClaimError> {
+        if decisions.is_empty() {
+            return Err(ClaimError::EmptyPopulation);
+        }
+        let mut audit = Self {
+            all_decision_claims: decisions.len(),
+            single_valid_root: 0,
+            unsupported_upgrades: 0,
+        };
+        for decision in decisions {
+            let mut supported = decision.claim.evidence_class();
+            if let Ok(admitted) = DecisionClaim::admit(decision.claim, decision.roots) {
+                audit.single_valid_root += 1;
+                supported = admitted.root.evidence;
+            }
+            for input in decision.inputs {
+                supported = supported.combine_material(input.evidence_class());
+            }
+            // §8.4 lists the classes from `Measured` to `Assertion`, and the enum keeps that order.
+            if (decision.reported as u8) < (supported as u8) {
+                audit.unsupported_upgrades += 1;
+            }
+        }
+        Ok(audit)
+    }
+
+    /// Every claim has one valid root and none states more evidence than it has.
+    pub const fn passes(&self) -> bool {
+        self.single_valid_root == self.all_decision_claims && self.unsupported_upgrades == 0
+    }
+}
+
 fn numeric(claim: &QuantityClaim) -> Result<ExactRatio, UncertaintyError> {
     match &claim.content.representation {
         Representation::Numeric { quantity, .. } => Ok(quantity.amount()),

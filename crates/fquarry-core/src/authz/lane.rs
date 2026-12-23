@@ -23,9 +23,7 @@ use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Serialize};
 
-use crate::authz::arbiter::{
-    AllocationLane, FallbackLane, MissedDenominator, StratumDisposition,
-};
+use crate::authz::arbiter::{AllocationLane, FallbackLane, MissedDenominator, StratumDisposition};
 use crate::ids::EvidenceCutId;
 
 pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
@@ -245,8 +243,7 @@ impl AdmittedLaneRecord {
 pub fn select_admitted_lane(
     input: &LaneSelectionInput,
 ) -> Result<AdmittedLaneRecord, LaneSelectionError> {
-    if input.required_strata.is_empty()
-        || input.required_strata.iter().any(|s| s.trim().is_empty())
+    if input.required_strata.is_empty() || input.required_strata.iter().any(|s| s.trim().is_empty())
     {
         return Err(LaneSelectionError::InvalidInput(
             "required_strata must be non-empty with non-blank entries",

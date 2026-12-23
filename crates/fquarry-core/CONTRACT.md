@@ -88,9 +88,15 @@ projection and witness references are supplied inputs; authenticated journal mem
 `SiteCalendar` checks a contiguous pinned sequence of UTC-offset periods. Mapping a local civil coordinate
 requires a calendar witness and explicit fold for an ambiguous local time. Gaps, missing coverage and
 unwitnessed mappings refuse with 205. Outputs retain calendar, timezone revision, offset and resolved fold.
+A calendar can also pin a site's dated shifts and holidays as named UTC periods. They must lie inside the
+mapping and must not overlap; two crews that work at once need two calendars. `status_at` answers on shift,
+holiday or off shift. It refuses with 205 without a witness, without pinned shifts or outside coverage, because
+unknown hours are not closed hours. A night shift across the autumn clock change counts its nine real hours.
+
 This module does not fetch a timezone database, infer holidays/shifts, read a host clock or authenticate
-calendar evidence. The two DST occurrences, late recovery and superseded approval have executable controls;
-time-zone display shifts preserve UTC selection.
+calendar evidence. A time that an agent writes on its own record never makes it available. The two DST
+occurrences, late recovery and superseded approval have executable controls; time-zone display shifts preserve
+UTC selection.
 
 ## Identity and deterministic kernel controls
 
@@ -144,12 +150,21 @@ The claim controls independently specify 25 + 25 = 50 st, a linked replacement g
 and refusal of the original-plus-replacement 73-st double count. They cover all twelve world/family pairs,
 every scope/basis axis, all evidence-class pairs, missing states, confidentiality through nested sums,
 observed zero, A2 expiry, A3 censorship, digest mutation, and input-order invariance.
-The synthetic `claim_rollup` example and `tests/e2e/bd-006.sh` execute the 50/48/revision-refusal workflow,
-opaque suppression and cut-bound A2 expiry through the production API.
+`tests/e2e/bd-006.sh` runs the synthetic `claim_rollup` example through the production API and compares it
+with expected values that the script computes itself: the 50/48/73 cases, an open alias, the twelve
+world/family pairs, ten absence outcomes, and the uncertainty, bound, coverage, audit and card controls below.
+
+A counted population is named by its members digest (`CountedPopulationRef`). `aggregate_with_aliases` makes
+the same checks as `aggregate_quantities` and then looks at aliases, two activity names that the evidence
+could neither merge nor tell apart. An alias inside the population bounds the total: at least one input of
+each aliased group is real, and at most all of them are. The projection then has no `value`, only bounds and
+the part no alias touches, with one `DegradeReason` per alias and exit 4. An input that sums several
+activities guarantees nothing for an aliased one, so its lower bound is zero. A withheld projection looks the
+same with or without an open alias. A proven double count still refuses with 101.
 
 The caller authenticates sources, expected digests, recipe admission and grants and selects temporally
 eligible records. Cut-bound projection does not replace `EvidenceCut::eligibility`. This slice has no global
-revision resolver, reconciled allocation, unresolved-alias degraded result, category claims, general
+revision resolver, allocation arithmetic behind a `ReconciledAllocation` mapping, category claims, general
 cancellation proofs, claim storage or registered CLI. Finite joint uncertainty and decision admission are
 described below. BD-006 and GATE-CLAIM-01 remain open; these operations do not supply independent
 verification or operational authority.
@@ -350,8 +365,37 @@ Existing claim, cut and exact-arithmetic errors keep their codes.
 shared-input cancellation to 3 versus the independent-input range [1,5]. It also exercises missing and
 duplicate roots, scope/basis and latent mutations, residual/probability withholding, restricted cancelled
 ancestry, exact anchor binding, cut completeness, unknown knowledge time, arithmetic overflow and
-transport-order invariance. These are synthetic producer controls; full BD-006, continuous-domain
-KA-AGG-36 qualification and independent GATE-CLAIM-01 remain open.
+transport-order invariance. These are synthetic producer controls; continuous-domain KA-AGG-36
+qualification and the independent GATE-CLAIM-01 receipt remain open.
+
+`ClaimAudit::of` counts, over a nonempty set of decision claims, those that admit exactly one valid root and
+those that state a stronger evidence class than their root and inputs support. An empty set refuses with 101.
+
+## Bounds, coverage, evaluation designs and shared identities
+
+`contract::bounds` holds the §8.4 bound types. `BoundReceipt::derive` computes the five statuses from an outer
+interval, a margin and what the receipt's references resolved to; `check` derives them again and refuses a
+receipt that states others with 234 (exit 8). Decoding a receipt does not admit it. An interval counts only
+with a feasible witness for the set, every registered variant covered and a verified proof. Sign and size also
+need paired feasibility throughout, and a reversal needs feasible witnesses of both signs. A witness outside a
+verified interval, listed twice, or offered against proof that nothing is feasible refuses. `Display` prints
+the same words as the machine encoding.
+
+`set_coverage` returns exact coverage only when every constraint is exact and a physical-scope proof exists.
+One estimated constraint makes the result conditional until an unexpired joint construction reaches its
+contract's level. `joint_coverage` computes the union bound exactly; under witnessed independence it multiplies
+in 62-bit fixed point with outward rounding. The caller vouches for the failure rates and for independence.
+
+`contract::evaluation` pairs each `EvaluationDesign` with the one kind of evidence it admits: `DeclaredEvaluation`
+refuses any other kind with 461 (exit 3), also when decoding. `contract::identity` holds identity-only
+references. `authz::obligation` re-exports those it used to define. `tests/single_definitions.rs` fails on a
+second definition of any listed name outside the verifier's independent reference copies.
+
+`contract::card_lint` lists every `DecisionCard` field with what it may hold, and no kind can hold a permission
+(INV-DEC-1). An unlisted field, an object in place of a reference, or a no-claim flag that is not false fails.
+`DecisionEvidenceCostGroup::new` needs a criterion. It accepts an expected value of sample information only
+under `BayesExpected` with a prior interval, and a regret reduction only under the two prior-free criteria.
+`DecisionCard::validate` applies the same rule to decoded cards.
 
 ## Finite evidence value and observable policies
 
