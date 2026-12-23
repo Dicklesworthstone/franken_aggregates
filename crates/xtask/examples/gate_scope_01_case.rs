@@ -1,18 +1,14 @@
 #![forbid(unsafe_code)]
 //! GATE-SCOPE-01 on one source tree (BD-067), for `tests/e2e/lib/battery.sh` and for the verifier's rerun.
 //!
-//! `--fixtures <tree> --cut <cut> --runner-kind <kind> --runner-host <host> [--output <file>] case|control <case>` runs
-//! one case, prints its report, saves its answer and ends with the exit code of the check:
+//! `xtask::external_case` describes the options. The cases:
 //! - `tree-check`: the exact M0 scope of that tree;
-//! - `p1`, `n1` to `n12`: a frozen control of plan §36.7;
+//! - `p1`, `n1` to `n12`: a frozen control of plan §36.7. It finds `Accepted`, or the violation that it plants;
 //! - `d1`: the milestone collector gets one receipt for each M0 exit stage, except that GATE-TALLY-01's slot holds
 //!   GATE-PLANT-01's receipt again. The receipts are stand-ins, signed with a key that no trust root holds.
-//!
-//! With `--mode gate-scope-01-m0-v1` instead of a case, it runs all of them and prints the digest of each answer.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -24,60 +20,24 @@ use fquarry_verify::gates::collect::{
 use fquarry_verify::gates::stage_design::parse_section_45_3_rows;
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_wire::hex::encode_hex;
-use serde_json::{Value, json};
-use xtask::canonical::to_canonical_json_bytes;
+use serde_json::json;
 use xtask::controls::{ControlExecution, FROZEN_CONTROL_IDS, run_frozen_control};
+use xtask::external_case::{self, Cases, Finding, Options};
 use xtask::scope::{Milestone, ScopeCheckOptions, run_scope_check};
 
-const MODE: &str = "gate-scope-01-m0-v1";
-const USAGE: &str = "usage: --fixtures <tree> --cut <cut> --runner-kind <kind> --runner-host <host> \
-                     (--mode gate-scope-01-m0-v1 | [--output <file>] case|control <case>)";
-
-struct Finding {
-    exit_code: i32,
-    refusal_code: Option<String>,
-    /// What the check found: `Accepted`, or the violation or omission that the control plants.
-    found: String,
-    /// Whether everything else about the case holds as well.
-    holds: bool,
-    report: Value,
-}
-
 struct Scope {
-    tree: PathBuf,
-    cut: String,
-    runner_kind: String,
-    runner_host: String,
+    options: Options,
     p1: OnceCell<ControlExecution>,
 }
 
 impl Scope {
-    fn run(&self, case: &str) -> Result<Finding, String> {
-        match case {
-            "tree-check" => self.tree_check(),
-            "d1" => self.receipt_in_two_slots(),
-            _ => self.frozen_control(&case.to_uppercase()),
-        }
-    }
-
-    fn answer(&self, case: &str, finding: &Finding) -> Result<Vec<u8>, String> {
-        to_canonical_json_bytes(&json!({
-            "case": case,
-            "cut": self.cut,
-            "exit_code": finding.exit_code,
-            "found": finding.found,
-            "holds": finding.holds,
-            "refusal_code": finding.refusal_code,
-        }))
-    }
-
     fn tree_check(&self) -> Result<Finding, String> {
-        let mut options =
-            ScopeCheckOptions::bootstrap(self.tree.clone(), std::env::vars().collect());
+        let tree = &self.options.tree;
+        let mut options = ScopeCheckOptions::bootstrap(tree.clone(), std::env::vars().collect());
         options.exact_milestone = Some(Milestone::M0);
-        options.stage_registry_path = Some(self.tree.join("registries/m0_stage_keys.toml"));
-        options.runner_kind_raw = self.runner_kind.clone();
-        options.runner_host = self.runner_host.clone();
+        options.stage_registry_path = Some(tree.join("registries/m0_stage_keys.toml"));
+        options.runner_kind_raw = self.options.runner_kind.clone();
+        options.runner_host = self.options.runner_host.clone();
         let report = run_scope_check(&options);
         let found: Vec<String> = report
             .violations
@@ -98,7 +58,7 @@ impl Scope {
     }
 
     fn frozen_control(&self, id: &str) -> Result<Finding, String> {
-        let controls = self.tree.join("crates/xtask/tests/scope_controls");
+        let controls = self.options.tree.join("crates/xtask/tests/scope_controls");
         if self.p1.get().is_none() {
             let _ = self.p1.set(run_frozen_control(&controls, "P1", None)?);
         }
@@ -130,6 +90,7 @@ impl Scope {
 
     fn receipt_in_two_slots(&self) -> Result<Finding, String> {
         let path = self
+            .options
             .tree
             .join("COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md");
         let plan =
@@ -161,7 +122,7 @@ impl Scope {
         let roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots)?;
 
         let key = SigningKey::from_bytes(&[67; 32]);
-        let cut = blake3_wire_digest(self.cut.as_bytes());
+        let cut = blake3_wire_digest(self.options.cut.as_bytes());
         let mut receipts = Vec::new();
         for slot in roster
             .input_slots
@@ -220,89 +181,32 @@ impl Scope {
             report: json!({ "receipts": receipts.len(), "collects_without_the_duplicate": complete, "failure": failure }),
         })
     }
+}
 
-    /// Every case's answer digest, as the verifier compares them.
-    fn rerun(&self) -> Result<Vec<u8>, String> {
+impl Cases for Scope {
+    const MODE: &'static str = "gate-scope-01-m0-v1";
+
+    fn names(&self) -> Vec<String> {
         let frozen = FROZEN_CONTROL_IDS.iter().map(|id| id.to_lowercase());
-        let cases = ["tree-check".to_owned()]
+        ["tree-check".to_owned()]
             .into_iter()
             .chain(frozen)
-            .chain(["d1".to_owned()]);
-        let outputs = cases
-            .map(|case| {
-                let answer = self.answer(&case, &self.run(&case)?)?;
-                Ok(json!({ "name": case, "digest": blake3_wire_digest(&answer) }))
-            })
-            .collect::<Result<Vec<Value>, String>>()?;
-        to_canonical_json_bytes(&outputs)
+            .chain(["d1".to_owned()])
+            .collect()
+    }
+
+    fn run(&self, case: &str) -> Result<Finding, String> {
+        match case {
+            "tree-check" => self.tree_check(),
+            "d1" => self.receipt_in_two_slots(),
+            _ => self.frozen_control(&case.to_uppercase()),
+        }
     }
 }
 
 fn main() -> ExitCode {
-    let fail = |code: u8, message: &str| {
-        eprintln!("{message}");
-        ExitCode::from(code)
-    };
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (options, case) = match args.as_slice() {
-        [options @ .., kind, case] if kind == "case" || kind == "control" => (options, Some(case)),
-        options => (options, None),
-    };
-    let (pairs, []) = options.as_chunks::<2>() else {
-        return fail(2, USAGE);
-    };
-    let mut given: BTreeMap<&str, &str> = pairs
-        .iter()
-        .map(|[k, v]| (k.as_str(), v.as_str()))
-        .collect();
-    let mut take = |flag| given.remove(flag).map(str::to_owned);
-    let (output, mode) = (take("--output"), take("--mode"));
-    let (Some(tree), Some(cut), Some(runner_kind), Some(runner_host)) = (
-        take("--fixtures"),
-        take("--cut"),
-        take("--runner-kind"),
-        take("--runner-host"),
-    ) else {
-        return fail(2, USAGE);
-    };
-    let scope = Scope {
-        tree: tree.into(),
-        cut,
-        runner_kind,
-        runner_host,
+    external_case::run(&[], |options| Scope {
+        options,
         p1: OnceCell::new(),
-    };
-    if !given.is_empty() {
-        return fail(2, USAGE);
-    }
-
-    let Some(case) = case else {
-        if mode.as_deref() != Some(MODE) || output.is_some() {
-            return fail(2, USAGE);
-        }
-        return match scope.rerun() {
-            Ok(outputs) => {
-                println!("{}", String::from_utf8_lossy(&outputs));
-                ExitCode::SUCCESS
-            }
-            Err(message) => fail(8, &message),
-        };
-    };
-    let (finding, answer) = match scope
-        .run(case)
-        .and_then(|f| scope.answer(case, &f).map(|a| (f, a)))
-    {
-        Ok(result) => result,
-        Err(message) => return fail(5, &message),
-    };
-    if let Some(path) = output
-        && let Err(e) = std::fs::write(&path, &answer)
-    {
-        return fail(5, &format!("cannot write `{path}`: {e}"));
-    }
-    println!(
-        "{}",
-        json!({ "case": case, "found": finding.found, "report": finding.report })
-    );
-    ExitCode::from(u8::try_from(finding.exit_code).unwrap_or(5))
+    })
 }

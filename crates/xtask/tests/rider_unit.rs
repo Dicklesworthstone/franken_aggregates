@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -35,10 +36,11 @@ use tempfile::TempDir;
 use xtask::rider::{
     DEFAULT_M0_EVAL_UTC, EphemeralTestSigner, compute_license_sha256, cross_check_stack_lock,
     evaluate_workflow_by_name, load_rider_registry_file, load_trusted_review_identity,
-    naive_spdx_only_classification, parse_rider_registry_toml, resolve_and_verify_registry,
-    resolve_and_verify_registry_with_sources, resolve_target_from_source_dir, run_all_f1_controls,
-    run_cli, verify_disposition_signature, verify_disposition_signature_for_mode,
-    verify_gate_lic_01_bundle, write_gate_lic_01_bundle, write_gate_lic_01_bundle_with_trust,
+    naive_spdx_only_classification, owner_review_identity, parse_rider_registry_toml,
+    resolve_and_verify_registry, resolve_and_verify_registry_with_sources,
+    resolve_target_from_source_dir, run_all_f1_controls, run_cli, sign_registry,
+    verify_disposition_signature, verify_disposition_signature_for_mode, verify_gate_lic_01_bundle,
+    write_gate_lic_01_bundle, write_gate_lic_01_bundle_with_trust,
 };
 use xtask::stack_use::parse_and_validate_stack_lock;
 
@@ -216,16 +218,30 @@ fn test_rider_disposition_encode_decode_and_strict_toml_registry() {
     assert_eq!(reg.targets.len(), 13);
     assert_eq!(reg.dispositions.len(), 6);
 
-    // Real registry must NEVER fabricate owner signatures or licensor permissions.
+    // No licensor permission is made up. A row is pending without a signature, or its signature verifies under the
+    // committed identity of the owner.
+    let trust = fs::read(root.join("registries/rider_trust.json")).expect("read trust file");
+    let owner = owner_review_identity(&trust).expect("decode trust file");
     for row in &reg.dispositions {
         assert!(row.licensor_permission.is_none());
-        assert_eq!(
-            row.review_signature.status,
-            SignatureStatus::PendingOwnerReview
-        );
-        assert!(row.review_signature.signature_hex.is_empty());
-
         let disp = row.to_disposition();
+        match row.review_signature.status {
+            SignatureStatus::PendingOwnerReview => {
+                assert!(row.review_signature.signature_hex.is_empty());
+            }
+            SignatureStatus::Signed => {
+                let check = verify_disposition_signature_for_mode(
+                    &disp,
+                    owner.as_ref(),
+                    GateEvaluationMode::ProductionOwnerOnly,
+                );
+                assert!(
+                    matches!(check, ReviewSignatureCheck::Verified { .. }),
+                    "{check:?}"
+                );
+            }
+        }
+
         let json_bytes = disp.to_canonical_json_bytes().expect("encode JCS");
         let decoded = RiderDisposition::from_strict_json_bytes(&json_bytes).expect("decode JCS");
         assert_eq!(decoded, disp);
@@ -892,24 +908,13 @@ fn test_planted_negatives_test_trust_root_refused_in_production_and_cli_trust_ro
     // Planted negatives (3c & 3d): build a temp copy of `registries/rider_dispositions.toml`
     // where `m0.main_build` carries a REAL valid Owner-domain Ed25519 signature so deleting the
     // `is_test_trust_root` check would flip exit 7 to exit 0 (never false-passing on unsigned TOML!).
-    let main_entry = reg.find_workflow("m0.main_build").expect("m0.main_build");
-    let (owner_ok_trust, owner_signed_main) = sign_with_owner_fixture_key(
-        0x77,
+    let (signed_reg_toml, owner_ok_trust) = sign_registry(
+        &fs::read_to_string(&reg_path).expect("read registry toml"),
+        &["m0.main_build".to_string()],
+        &SigningKey::from_bytes(&[0x77; 32]),
         "owner-temp-planted-negative-key",
-        &main_entry.to_disposition(),
-    );
-    let raw_reg_toml = fs::read_to_string(&reg_path).expect("read registry toml");
-    let signed_reg_toml = raw_reg_toml
-        .replacen(
-            "status = \"pending_owner_review\"\nkey_id = \"owner-review-identity-pending\"\nalgorithm = \"ed25519\"\nsignature_hex = \"\"",
-            &format!(
-                "status = \"signed\"\nkey_id = \"{}\"\nalgorithm = \"ed25519\"\nsignature_hex = \"{}\"",
-                owner_signed_main.review_signature.key_id,
-                owner_signed_main.review_signature.signature_hex
-            ),
-            1,
-        );
-    assert_ne!(signed_reg_toml, raw_reg_toml);
+    )
+    .expect("sign the temp registry");
     let signed_reg_path = tmp.path().join("signed_m0_main_registry.toml");
     fs::write(&signed_reg_path, &signed_reg_toml).expect("write signed temp registry");
 
@@ -1388,14 +1393,11 @@ fn test_rider_status_fmt_env_1_envelope_roundtrip_and_workflow_filter() {
         payload.open_lic_1.as_ref().map(|o| o.open_id.as_str()),
         Some(OPEN_LIC_1_ID)
     );
-    // With no owner trust root configured, every real workflow stays unsigned / Pending.
-    assert!(payload.workflows.iter().all(|w| !w.admitted));
-    assert!(
-        payload
-            .workflows
-            .iter()
-            .all(|w| w.signature_status == SignatureStatus::PendingOwnerReview)
-    );
+    // Without a checked signature no workflow is admitted, and each row shows its registered status.
+    for (shown, row) in payload.workflows.iter().zip(&reg.dispositions) {
+        assert!(!shown.admitted);
+        assert_eq!(shown.signature_status, row.review_signature.status);
+    }
 
     let env_one = build_rider_status_envelope(
         &reg,
@@ -1859,6 +1861,84 @@ fn test_permission_receipt_ref_forged_rejected_by_open_lic_1_default() {
 }
 
 #[test]
+fn the_owner_signs_with_one_key_and_only_the_signature_lines_change() {
+    let dir = TempDir::new().expect("tempdir");
+    let file = |name: &str| dir.path().join(name).display().to_string();
+    let read = |name: &str| fs::read_to_string(file(name)).expect(name);
+    let committed = fs::read_to_string(repo_root().join("registries/rider_dispositions.toml"))
+        .expect("read registry toml");
+    fs::write(file("registry.toml"), &committed).expect("write registry");
+    fs::write(file("trust.json"), "null\n").expect("write trust file");
+    for (name, byte) in [("owner.key", "11"), ("other.key", "22")] {
+        fs::write(file(name), byte.repeat(32)).expect("write key");
+        fs::set_permissions(file(name), fs::Permissions::from_mode(0o400)).expect("protect key");
+    }
+    let sign = |more: &[&str]| {
+        let mut args = vec!["sign".to_string()];
+        args.extend(["--registry".to_string(), file("registry.toml")]);
+        args.extend(["--trust-root".to_string(), file("trust.json")]);
+        args.extend(more.iter().map(|arg| arg.to_string()));
+        run_cli(&args)
+    };
+    let (owner, other) = (file("owner.key"), file("other.key"));
+    let (owner, other) = (owner.as_str(), other.as_str());
+
+    // Nothing is written without a key, without its name, with the name of a test key or for an unknown workflow.
+    let cases: [(&[&str], i32); 4] = [
+        (&[], 0),
+        (&["--key", owner], 2),
+        (&["--key", owner, "--key-id", "ephemeral-test-only:x"], 7),
+        (
+            &["--key", owner, "--key-id", "k", "--workflow", "m0.none"],
+            7,
+        ),
+    ];
+    for (more, expected) in cases {
+        assert_eq!(sign(more), expected, "{more:?}");
+        assert_eq!(read("registry.toml"), committed);
+        assert_eq!(read("trust.json"), "null\n");
+    }
+
+    // One row: only lines of its signature change, and the trust file names the key.
+    let one = ["--key", owner, "--key-id", "owner-key-1"];
+    assert_eq!(
+        sign(&[&one[..], &["--workflow", "m0.oracle_closure"]].concat()),
+        0
+    );
+    let signed = read("registry.toml");
+    assert_eq!(signed.lines().count(), committed.lines().count());
+    for (after, before) in signed.lines().zip(committed.lines()) {
+        let name = after.split(' ').next().expect("a name");
+        assert!(after == before || ["status", "key_id", "signature_hex"].contains(&name));
+    }
+    let trust = load_trusted_review_identity(&dir.path().join("trust.json")).expect("trust file");
+    let admits = |workflow: &str| {
+        let registry = parse_rider_registry_toml(&read("registry.toml")).expect("registry");
+        evaluate_workflow_by_name(
+            &registry,
+            workflow,
+            DEFAULT_M0_EVAL_UTC,
+            Some(&trust),
+            false,
+        )
+        .map(|receipt| receipt.trust_class)
+    };
+    assert_eq!(admits("m0.oracle_closure"), Ok(TrustRootClass::Owner));
+    assert!(admits("m0.main_build").is_err());
+
+    // Another key cannot take over the trust file, not even under the same name.
+    assert_eq!(sign(&["--key", other, "--key-id", "owner-key-1"]), 7);
+    assert_eq!(read("registry.toml"), signed);
+
+    // Every row: the owner's workflows are admitted.
+    assert_eq!(sign(&one), 0);
+    let registry = parse_rider_registry_toml(&read("registry.toml")).expect("registry");
+    for row in &registry.dispositions {
+        assert_eq!(admits(row.workflow.as_str()), Ok(TrustRootClass::Owner));
+    }
+}
+
+#[test]
 fn test_bundle_trust_class_verify_bundle_and_cmd_control_error_separation() {
     let root = repo_root();
     let reg_path = root.join("registries/rider_dispositions.toml");
@@ -1930,25 +2010,13 @@ fn test_bundle_trust_class_verify_bundle_and_cmd_control_error_separation() {
     );
 
     // 4. Fully owner-signed temp registry -> bundle reports Owner / PassSelfVerified.
-    let reg = load_rider_registry_file(&reg_path).expect("load registry");
-    let mut signed_toml = fs::read_to_string(&reg_path).expect("read registry toml");
-    let mut owner_trust_opt = None;
-    for row in &reg.dispositions {
-        let (owner_t, signed_disp) =
-            sign_with_owner_fixture_key(0x99, "owner-bundle-fixture-key", &row.to_disposition());
-        owner_trust_opt = Some(owner_t);
-        let replaced = signed_toml.replacen(
-            "status = \"pending_owner_review\"\nkey_id = \"owner-review-identity-pending\"\nalgorithm = \"ed25519\"\nsignature_hex = \"\"",
-            &format!(
-                "status = \"signed\"\nkey_id = \"{}\"\nalgorithm = \"ed25519\"\nsignature_hex = \"{}\"",
-                signed_disp.review_signature.key_id,
-                signed_disp.review_signature.signature_hex
-            ),
-            1,
-        );
-        assert_ne!(replaced, signed_toml);
-        signed_toml = replaced;
-    }
+    let (signed_toml, owner_trust) = sign_registry(
+        &fs::read_to_string(&reg_path).expect("read registry toml"),
+        &[],
+        &SigningKey::from_bytes(&[0x99; 32]),
+        "owner-bundle-fixture-key",
+    )
+    .expect("sign the temp registry");
     let signed_reg_path = tmp.path().join("all_owner_signed_registry.toml");
     fs::write(&signed_reg_path, &signed_toml).expect("write all-signed registry");
     let owner_bundle_path = tmp.path().join("owner_bundle.json");
@@ -1957,7 +2025,7 @@ fn test_bundle_trust_class_verify_bundle_and_cmd_control_error_separation() {
         &lock_path,
         &step_log,
         &owner_bundle_path,
-        owner_trust_opt.as_ref(),
+        Some(&owner_trust),
     )
     .expect("write owner-signed bundle");
     assert_eq!(owner_bundle.trust_class, TrustRootClass::Owner);

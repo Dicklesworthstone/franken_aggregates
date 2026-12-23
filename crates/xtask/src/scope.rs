@@ -1168,6 +1168,8 @@ pub struct VerbEntry {
 #[serde(deny_unknown_fields)]
 pub struct VerbOptionEntry {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub value_name: String,
     #[serde(default)]
     pub required: bool,

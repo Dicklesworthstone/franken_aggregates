@@ -1,0 +1,756 @@
+#![forbid(unsafe_code)]
+//! GATE-VERIFY-04 (BD-057): the clean-host reproduction from the `PlanEvidenceBundle`, for `tests/e2e/lib/battery.sh`
+//! and for the verifier's rerun.
+//!
+//! `xtask::external_case` describes the common options. `--archives` is the folder that `tests/e2e/bd-057.sh prepare`
+//! filled: `packs/` with one commit in each pack, `crates/`, and `inputs.json` with what the preparer says of them, of
+//! the build and of the mirror's receipts. The bundle is assembled from the exported commit and `inputs.json`. Each case
+//! then measures on this host what it checks: git computes the commit of a pack from its bytes, and a crate counts only
+//! with the checksum of the lock files and the source that `franken-stack.lock` pins. `--pins` and `--rows` are the
+//! folders that BD-016, BD-021.08 and BD-021.07 need; their case programs lie beside this one.
+//!
+//! Every case refuses a host with a network, a Git repository or a credential. The cases:
+//! - `assemble-bundle`: the bundle is complete, and its report holds it;
+//! - `resolve-…`: one for each pin;
+//! - `rebuild-clean-manifest`: the tree is the one that the build manifest was measured on;
+//! - `rerun-bd-…`: a battery answers what its stage file registers;
+//! - `check-premise-tags`: INV-VERIFY-8;
+//! - `neg-…`: the three mutated controls of §41.2.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{ErrorKind, Read as _};
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
+
+use fquarry_verify::gates::bundle::{CleanBuildManifest, VERIFY_BUDGET};
+use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_verify::plan_evidence::assemble::{
+    AssemblyInputs, MeasuredBuild, assemble_plan_evidence_bundle,
+};
+use fquarry_verify::plan_evidence::{
+    BatteryProgram, CleanHostContext, ClosureId, EvidenceStatus, FA_MANIFEST_REFERENCE_COMMIT,
+    FA_PIN_FULL_COMMIT, HostObservation, M0_REPRODUCED_BATTERIES, MeasuredArchive,
+    PinResolutionSource, PlanEvidenceBundle, PlanEvidenceError, PremiseLabel, ReproduciblePin,
+    reproduce_battery, require_m0_answers, resolve_pin, validate_premises_and_sources,
+};
+use fquarry_wire::WireDigest;
+use fquarry_wire::hex::encode_hex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use tempfile::TempDir;
+use xtask::external_case::{self, Cases, Finding, Options};
+
+mod packs;
+use packs::{git, tool, unpack};
+
+/// The closures of M0 and their lock files. One build manifest covers the whole tree.
+const LOCKS: [(ClosureId, &str, &str); 3] = [
+    (ClosureId::Main, "main", "Cargo.lock"),
+    (ClosureId::Ingest, "ingest", "ingest/Cargo.lock"),
+    (ClosureId::Oracle, "oracle", "oracle/Cargo.lock"),
+];
+/// The compile input that `neg-altered-compile-input` changes.
+const GENERATED: &str = "crates/fquarry-core/src/refusal/generated.rs";
+
+/// `inputs.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prepared {
+    archives: BTreeMap<String, MeasuredArchive>,
+    target_triple: String,
+    manifest: CleanBuildManifest,
+    receipts: BTreeMap<String, WireDigest>,
+}
+
+/// Why a case has no positive answer: the reproduction refuses, or this program cannot work here.
+enum Stop {
+    Refused(PlanEvidenceError),
+    Broken(String),
+}
+
+impl From<PlanEvidenceError> for Stop {
+    fn from(refused: PlanEvidenceError) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+impl From<String> for Stop {
+    fn from(broken: String) -> Self {
+        Self::Broken(broken)
+    }
+}
+
+/// What a case gave, before the host goes into its report.
+struct Outcome {
+    refusal: Option<&'static str>,
+    found: String,
+    holds: bool,
+    resolution: Option<PinResolutionSource>,
+    report: Value,
+}
+
+impl Outcome {
+    fn new(found: String, holds: bool, report: Value) -> Self {
+        Self {
+            refusal: None,
+            found,
+            holds,
+            resolution: None,
+            report,
+        }
+    }
+
+    fn refused(refusal: &PlanEvidenceError, found: String, holds: bool) -> Self {
+        Self {
+            refusal: Some(refusal.refusal_code()),
+            ..Self::new(found, holds, json!({ "why": refusal.to_string() }))
+        }
+    }
+}
+
+fn at(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
+    move |e| format!("{}: {e}", path.display())
+}
+
+/// The id of the only commit in `pack`, computed by git from the bytes, with every object of its tree present.
+fn commit_of_pack(pack: &Path) -> Result<String, String> {
+    let folder = TempDir::new().map_err(|e| e.to_string())?;
+    let commit = unpack(pack, folder.path(), &["--fsck-objects"])?;
+    let whole = ["rev-list", "--objects", "--no-walk", "--quiet", &commit];
+    git(folder.path(), &whole, Stdio::null())?;
+    Ok(commit)
+}
+
+/// What a `.crate` file says of itself.
+struct Crate {
+    name: String,
+    version: String,
+    sha256: String,
+    /// The commit that `cargo publish` recorded.
+    commit: Option<String>,
+}
+
+fn read_crate(path: &Path) -> Result<Crate, String> {
+    let home = path.parent().unwrap_or(path);
+    let tar = |mode: &str, member: Option<&str>| {
+        let mut words = vec![OsStr::new(mode), path.as_os_str()];
+        words.extend(member.map(OsStr::new));
+        tool("tar", home, &words, Stdio::null())
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
+    };
+    let members = tar("-tzf", None)?;
+    let folders: BTreeSet<&str> = members
+        .lines()
+        .filter_map(|m| m.split('/').next())
+        .collect();
+    let Some(folder) = folders.first().filter(|_| folders.len() == 1) else {
+        return Err(format!("{}: {} top folders", path.display(), folders.len()));
+    };
+    let manifest: toml::Table = tar("-xzOf", Some(&format!("{folder}/Cargo.toml")))?
+        .parse()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let field = |name: &str| {
+        let value = manifest.get("package")?.get(name)?.as_str()?;
+        Some(value.to_owned())
+    };
+    let recorded = format!("{folder}/.cargo_vcs_info.json");
+    let commit = if members.lines().any(|member| member == recorded) {
+        let info: Value = serde_json::from_str(&tar("-xzOf", Some(&recorded))?)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        info["git"]["sha1"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    let (Some(name), Some(version)) = (field("name"), field("version")) else {
+        return Err(format!("{}: no name and version", path.display()));
+    };
+    let bytes = fs::read(path).map_err(at(path))?;
+    Ok(Crate {
+        name,
+        version,
+        sha256: encode_hex(&Sha256::digest(&bytes)),
+        commit,
+    })
+}
+
+/// The network, repositories and credentials that this process can reach.
+fn observe(host_id: &str) -> Result<HostObservation, String> {
+    let path = Path::new("/proc/self/net/dev");
+    let devices = fs::read_to_string(path).map_err(at(path))?;
+    let mut host = HostObservation {
+        host_id: host_id.to_owned(),
+        network_interfaces: devices
+            .lines()
+            .skip(2)
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, _)| name.trim().to_owned())
+            .filter(|name| name != "lo")
+            .collect(),
+        ..HostObservation::default()
+    };
+    // The search below reads every folder. A host with a network is refused without it.
+    if !host.network_interfaces.is_empty() {
+        return Ok(host);
+    }
+    let secret = |name: &str| {
+        let name = name.to_ascii_uppercase();
+        let words = ["TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "API_KEY"];
+        words.iter().any(|word| name.contains(word))
+            || ["SSH_AUTH_SOCK", "SSH_ASKPASS", "GIT_ASKPASS"].contains(&name.as_str())
+    };
+    host.credentials = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| secret(name))
+        .map(|name| format!("environment variable {name}"))
+        .collect();
+    let mut folders = vec![PathBuf::from("/")];
+    while let Some(folder) = folders.pop() {
+        // What this user cannot open is out of its reach.
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut names = BTreeSet::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !(folder == Path::new("/") && ["proc", "sys", "dev"].contains(&name.as_str()))
+            {
+                folders.push(entry.path());
+            }
+            if is_credential(&folder, &name) {
+                host.credentials.push(entry.path().display().to_string());
+            }
+            names.insert(name);
+        }
+        if names.contains(".git")
+            || ["HEAD", "objects", "refs"]
+                .iter()
+                .all(|n| names.contains(*n))
+        {
+            host.repositories.push(folder.display().to_string());
+        }
+    }
+    host.repositories.sort();
+    host.credentials.sort();
+    Ok(host)
+}
+
+/// Whether the file is where git, ssh, gh or cargo keep a login.
+fn is_credential(folder: &Path, name: &str) -> bool {
+    match folder.file_name().and_then(OsStr::to_str) {
+        Some(".ssh") if name.starts_with("id_") && !name.ends_with(".pub") => true,
+        Some(".cargo") => ["credentials", "credentials.toml"].contains(&name),
+        Some("gh") => name == "hosts.yml",
+        Some("git") if folder.ends_with(".config/git") => name == "credentials",
+        _ => [".git-credentials", ".netrc"].contains(&name),
+    }
+}
+
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            let mut bytes = Vec::new();
+            fs::File::open(entry.path())?.read_to_end(&mut bytes)?;
+            fs::write(target, bytes)?; // writable, whatever the mode of the export
+        }
+    }
+    Ok(())
+}
+
+struct Reproduction {
+    tree: PathBuf,
+    runner_kind: String,
+    runner_host: String,
+    archives: PathBuf,
+    pins: String,
+    rows: String,
+    host: OnceCell<HostObservation>,
+    bundle: OnceCell<PlanEvidenceBundle>,
+}
+
+impl Reproduction {
+    fn host(&self) -> Result<&HostObservation, String> {
+        if let Some(host) = self.host.get() {
+            return Ok(host);
+        }
+        let host = observe(&self.runner_host)?;
+        Ok(self.host.get_or_init(|| host))
+    }
+
+    fn bundle(&self) -> Result<&PlanEvidenceBundle, Stop> {
+        if let Some(bundle) = self.bundle.get() {
+            return Ok(bundle);
+        }
+        let path = self.archives.join("inputs.json");
+        let prepared: Prepared = serde_json::from_slice(&fs::read(&path).map_err(at(&path))?)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let inputs = AssemblyInputs {
+            archives: prepared.archives,
+            builds: LOCKS
+                .iter()
+                .map(|(closure, _, lock)| MeasuredBuild {
+                    closure: *closure,
+                    target_triple: prepared.target_triple.clone(),
+                    cargo_lock: (*lock).into(),
+                    manifest: prepared.manifest.clone(),
+                })
+                .collect(),
+            receipts: prepared.receipts,
+        };
+        let bundle = assemble_plan_evidence_bundle(&self.tree, &inputs)?;
+        Ok(self.bundle.get_or_init(|| bundle))
+    }
+
+    fn pin(&self, commit: &str) -> Result<&ReproduciblePin, Stop> {
+        let pins = &self.bundle()?.pins;
+        let pin = pins.iter().find(|pin| pin.commit_or_version == commit);
+        Ok(pin.ok_or_else(|| PlanEvidenceError::UnresolvedPin(commit.into()))?)
+    }
+
+    /// Measure the archive of `pin` in `folder`. No archive there is no measurement.
+    fn measure(
+        &self,
+        folder: &Path,
+        pin: &ReproduciblePin,
+    ) -> Result<BTreeMap<String, MeasuredArchive>, Stop> {
+        let Some(archive) = &pin.archive_bundle else {
+            return Ok(BTreeMap::new());
+        };
+        let path = folder.join(&archive.path);
+        let bytes = match fs::read(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            read => read.map_err(at(&path))?,
+        };
+        let identity = if archive.path.ends_with(".crate") {
+            self.identity_of_crate(&path, pin)?
+        } else {
+            commit_of_pack(&path)?
+        };
+        let measured = MeasuredArchive {
+            digest: blake3_wire_digest(&bytes),
+            identity,
+        };
+        Ok(BTreeMap::from([(archive.path.clone(), measured)]))
+    }
+
+    /// `name =X.Y.Z`, and what the archive is instead if a lock file or the pin names other bytes or another source.
+    fn identity_of_crate(&self, path: &Path, pin: &ReproduciblePin) -> Result<String, Stop> {
+        let found = read_crate(path)?;
+        let mut locked = BTreeSet::new();
+        for (_, _, lock) in LOCKS {
+            let path = self.tree.join(lock);
+            let lock: toml::Table = fs::read_to_string(&path)
+                .map_err(at(&path))?
+                .parse()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let packages = lock.get("package").and_then(toml::Value::as_array);
+            locked.extend(packages.into_iter().flatten().filter_map(|package| {
+                let is = |key: &str, value: &str| {
+                    package.get(key).and_then(toml::Value::as_str) == Some(value)
+                };
+                (is("name", &found.name) && is("version", &found.version))
+                    .then(|| package.get("checksum")?.as_str().map(str::to_owned))
+                    .flatten()
+            }));
+        }
+        let EvidenceStatus::CheckedAtPinnedSource { pin: source, .. } = &pin.evidence_status else {
+            return Err(PlanEvidenceError::UnresolvedPin(pin.pin_id.clone()).into());
+        };
+        let pinned = *source == found.sha256 || Some(source) == found.commit.as_ref();
+        let other = locked.iter().any(|checksum| *checksum != found.sha256);
+        let identity = format!("{} ={}", found.name, found.version);
+        if pinned && !other {
+            return Ok(identity);
+        }
+        Ok(format!("{identity} with SHA-256 {}", found.sha256))
+    }
+
+    fn context(
+        &self,
+        archives: BTreeMap<String, MeasuredArchive>,
+    ) -> Result<CleanHostContext, String> {
+        Ok(CleanHostContext {
+            host: self.host()?.clone(),
+            remotes: BTreeMap::new(), // a clean host has no network
+            archives,
+            programs: BTreeMap::new(),
+            tree: self.tree.clone(),
+        })
+    }
+
+    fn resolve(&self, folder: &Path, pin: &ReproduciblePin) -> Result<PinResolutionSource, Stop> {
+        let archives = self.measure(folder, pin)?;
+        Ok(resolve_pin(pin, &self.context(archives)?)?)
+    }
+
+    fn assemble(&self) -> Result<Outcome, Stop> {
+        let bundle = self.bundle()?;
+        bundle.verify_bundle_integrity()?;
+        require_m0_answers(bundle)?;
+        let files = bundle.verify_files(&self.tree)?;
+        let again = PlanEvidenceBundle::decode_strict(
+            &bundle.to_canonical_jcs_bytes(VERIFY_BUDGET)?,
+            VERIFY_BUDGET,
+        )?;
+        let complete = !bundle.research_scripts.is_empty()
+            && !bundle.registries.is_empty()
+            && !bundle.sources.is_empty()
+            && bundle.pins.iter().all(|pin| pin.archive_bundle.is_some());
+        let found = format!(
+            "{} pins, {} builds, {} batteries",
+            bundle.pins.len(),
+            bundle.builds.len(),
+            bundle.known_answers.len()
+        );
+        let report = json!({ "files_verified": files, "bundle": bundle });
+        Ok(Outcome::new(found, complete && again == *bundle, report))
+    }
+
+    fn resolve_case(&self, step: &str) -> Result<Outcome, Stop> {
+        let bundle = self.bundle()?;
+        let Some(pin) = bundle.pins.iter().find(|pin| step_of(pin) == step) else {
+            return Err(Stop::Broken(format!("unknown case `{step}`")));
+        };
+        let source = self.resolve(&self.archives, pin)?;
+        let archived = matches!(source, PinResolutionSource::BundledArchive { .. });
+        let report = json!({ "pin": pin });
+        Ok(Outcome {
+            resolution: Some(source),
+            ..Outcome::new(pin.identity().unwrap_or_default(), archived, report)
+        })
+    }
+
+    fn rebuild_manifest(&self) -> Result<Outcome, Stop> {
+        let builds = &self.bundle()?.builds;
+        for build in builds {
+            build.verify_tree(&self.tree)?;
+        }
+        let expected = LOCKS.map(|(closure, _, lock)| (closure, lock));
+        let locks = builds
+            .iter()
+            .map(|build| (build.closure, build.cargo_lock.path.as_str()));
+        let found = LOCKS.map(|(_, name, _)| name).join(", ");
+        let report = json!({ "manifest_digest": builds.first().map(|b| &b.manifest_digest) });
+        Ok(Outcome::new(found, locks.eq(expected), report))
+    }
+
+    /// The case program of a battery that this verifier does not hold itself.
+    fn programs(&self, battery: &str) -> Result<BTreeMap<String, BatteryProgram>, String> {
+        let (name, flag, folder) = match battery {
+            "BD-016" => ("fa_pin_case", "--pins", &self.pins),
+            "BD-021.07" => ("qual_case", "--rows", &self.rows),
+            "BD-021.08" => ("matdb_case", "--pins", &self.pins),
+            _ => return Ok(BTreeMap::new()),
+        };
+        let path = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(name);
+        let program = BatteryProgram {
+            binary_digest: blake3_wire_digest(&fs::read(&path).map_err(at(&path))?),
+            executable_path: path.display().to_string(),
+            host_args: [
+                "--fixtures",
+                &self.tree.display().to_string(),
+                "--runner-kind",
+                &self.runner_kind,
+                "--runner-host",
+                &self.runner_host,
+                flag,
+                folder,
+            ]
+            .map(String::from)
+            .to_vec(),
+        };
+        Ok(BTreeMap::from([(battery.to_owned(), program)]))
+    }
+
+    fn rerun(&self, battery: &str) -> Result<Outcome, Stop> {
+        let run = reproduce_battery(self.bundle()?, battery, &self.programs(battery)?)?;
+        let found = run.outputs_digest.to_string();
+        Ok(Outcome::new(found, true, json!({ "run": run })))
+    }
+
+    fn premises(&self) -> Result<Outcome, Stop> {
+        let bundle = self.bundle()?;
+        let missing = validate_premises_and_sources(&bundle.premises, &bundle.sources)?;
+        let facts = bundle
+            .premises
+            .iter()
+            .filter(|entry| entry.premise.label == PremiseLabel::Fact)
+            .count();
+        let report = json!({
+            "facts": facts,
+            "premises": bundle.premises.len(),
+            "sources": bundle.sources.len(),
+            "sources_without_receipt": missing,
+        });
+        let found = "each FACT has evidence, and each missing source is an unresolved premise";
+        Ok(Outcome::new(found.into(), facts > 0, report))
+    }
+
+    /// Another commit of the same repository in place of the pin: its archive, and then the word `HEAD`.
+    fn substituted_head(&self) -> Result<Outcome, Stop> {
+        let other = self.pin(FA_MANIFEST_REFERENCE_COMMIT)?;
+        let mut pin = self.pin(FA_PIN_FULL_COMMIT)?.clone();
+        pin.evidence_status = EvidenceStatus::CheckedAtPinnedSource {
+            pin: FA_PIN_FULL_COMMIT.into(),
+            archive: None,
+        };
+        pin.archive_bundle.clone_from(&other.archive_bundle);
+        let mut head = pin.clone();
+        head.commit_or_version = "HEAD".into();
+        let named = matches!(
+            self.resolve(&self.archives, &head),
+            Err(Stop::Refused(PlanEvidenceError::SubstitutedHead { observed, .. })) if observed == "HEAD"
+        );
+        match self.resolve(&self.archives, &pin) {
+            Err(Stop::Refused(
+                ref refused @ PlanEvidenceError::SubstitutedHead {
+                    ref observed,
+                    ref expected,
+                    ..
+                },
+            )) => {
+                let found = format!("{observed} stands in for {expected}");
+                Ok(Outcome::refused(refused, found, named))
+            }
+            Err(stop) => Err(stop),
+            Ok(source) => Ok(Outcome::new("resolved".into(), false, json!(source))),
+        }
+    }
+
+    fn missing_archive(&self) -> Result<Outcome, Stop> {
+        let empty = TempDir::new().map_err(|e| e.to_string())?;
+        let pin = self.pin(FA_PIN_FULL_COMMIT)?;
+        match self.resolve(empty.path(), pin) {
+            Err(Stop::Refused(
+                ref refused @ PlanEvidenceError::MissingArchive {
+                    ref archive_path, ..
+                },
+            )) => {
+                let named = pin.archive_bundle.as_ref().map(|archive| &archive.path);
+                let holds = named == Some(archive_path);
+                Ok(Outcome::refused(refused, pin.pin_id.clone(), holds))
+            }
+            Err(stop) => Err(stop),
+            Ok(source) => Ok(Outcome::new("resolved".into(), false, json!(source))),
+        }
+    }
+
+    /// A copy of the tree passes, fails with one more byte in a generated source, and fails with one more file.
+    fn altered_input(&self) -> Result<Outcome, Stop> {
+        let bundle = self.bundle()?;
+        let build = bundle
+            .builds
+            .first()
+            .ok_or_else(|| PlanEvidenceError::Incomplete("builds".into()))?;
+        let folder = TempDir::new().map_err(|e| e.to_string())?;
+        let copy = folder.path().join("tree");
+        copy_folder(&self.tree, &copy).map_err(at(&copy))?;
+        build.verify_tree(&copy)?;
+
+        let generated = copy.join(GENERATED);
+        let original = fs::read(&generated).map_err(at(&generated))?;
+        let untracked = generated.with_file_name("untracked.rs");
+        fs::write(&untracked, "pub const N: u8 = 1;\n").map_err(at(&untracked))?;
+        let also = matches!(
+            build.verify_tree(&copy),
+            Err(PlanEvidenceError::BuildTreeMismatch { .. })
+        );
+        fs::write(&generated, [original.as_slice(), b"\n"].concat()).map_err(at(&generated))?;
+        match build.verify_tree(&copy) {
+            Err(ref refused @ PlanEvidenceError::FileDigestMismatch { ref path, .. }) => {
+                Ok(Outcome::refused(refused, path.clone(), also))
+            }
+            Err(refused) => Err(refused.into()),
+            Ok(()) => Ok(Outcome::new("accepted".into(), false, Value::Null)),
+        }
+    }
+
+    fn outcome(&self, case: &str) -> Result<Outcome, Stop> {
+        self.host()?.require_clean()?;
+        match case {
+            "assemble-bundle" => self.assemble(),
+            "rebuild-clean-manifest" => self.rebuild_manifest(),
+            "check-premise-tags" => self.premises(),
+            "neg-substituted-head" => self.substituted_head(),
+            "neg-missing-archive" => self.missing_archive(),
+            "neg-altered-compile-input" => self.altered_input(),
+            _ => match case.strip_prefix("rerun-") {
+                Some(battery) => self.rerun(&battery.to_uppercase()),
+                None => self.resolve_case(case),
+            },
+        }
+    }
+}
+
+/// `resolve-asupersync-0.7.0` or `resolve-frankensim-1db0c116`.
+fn step_of(pin: &ReproduciblePin) -> String {
+    format!("resolve-{}", pin.pin_id.replace('@', "-"))
+}
+
+impl Cases for Reproduction {
+    const MODE: &'static str = "gate-verify-04-m0-v1";
+
+    fn names(&self) -> Vec<String> {
+        // Without a bundle no pin has a name, and the first case says why there is none.
+        let pins = self.bundle().map_or(Vec::new(), |bundle| {
+            bundle.pins.iter().map(step_of).collect()
+        });
+        let batteries = M0_REPRODUCED_BATTERIES
+            .iter()
+            .map(|(battery, _)| format!("rerun-{}", battery.to_lowercase()));
+        ["assemble-bundle".to_owned()]
+            .into_iter()
+            .chain(pins)
+            .chain(["rebuild-clean-manifest".to_owned()])
+            .chain(batteries)
+            .chain(
+                [
+                    "check-premise-tags",
+                    "neg-substituted-head",
+                    "neg-missing-archive",
+                    "neg-altered-compile-input",
+                ]
+                .map(String::from),
+            )
+            .collect()
+    }
+
+    fn run(&self, case: &str) -> Result<Finding, String> {
+        let outcome = match self.outcome(case) {
+            Ok(outcome) => outcome,
+            Err(Stop::Refused(refused)) => Outcome::refused(&refused, refused.to_string(), false),
+            Err(Stop::Broken(why)) => return Err(why),
+        };
+        Ok(Finding {
+            exit_code: if outcome.refusal.is_some() { 8 } else { 0 },
+            refusal_code: outcome.refusal.map(String::from),
+            found: outcome.found,
+            holds: outcome.holds,
+            report: json!({
+                "host": self.host()?,
+                "resolution": outcome.resolution,
+                "details": outcome.report,
+            }),
+        })
+    }
+}
+
+fn main() -> ExitCode {
+    external_case::run(
+        &["--archives", "--pins", "--rows"],
+        |mut options: Options| {
+            let mut own = options.own.drain(..);
+            let mut next = || own.next().expect("one value for each flag");
+            Reproduction {
+                archives: next().into(),
+                pins: next(),
+                rows: next(),
+                tree: options.tree,
+                runner_kind: options.runner_kind,
+                runner_host: options.runner_host,
+                host: OnceCell::new(),
+                bundle: OnceCell::new(),
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logins_are_found_where_the_tools_keep_them() {
+        let found = |path: &str| {
+            let path = Path::new(path);
+            is_credential(
+                path.parent().unwrap(),
+                path.file_name().unwrap().to_str().unwrap(),
+            )
+        };
+        for path in [
+            "/root/.ssh/id_ed25519",
+            "/home/a/.cargo/credentials.toml",
+            "/home/a/.config/gh/hosts.yml",
+            "/home/a/.config/git/credentials",
+            "/home/a/.netrc",
+            "/home/a/.git-credentials",
+        ] {
+            assert!(found(path), "{path}");
+        }
+        for path in [
+            "/root/.ssh/id_ed25519.pub",
+            "/root/.ssh/known_hosts",
+            "/usr/share/git/credentials",
+            "/home/a/.cargo/config.toml",
+        ] {
+            assert!(!found(path), "{path}");
+        }
+    }
+
+    /// Git names the commit of a pack from its bytes, and a pack that lost a file of the commit is refused.
+    #[test]
+    fn a_pack_proves_its_commit_only_when_complete() {
+        let folder = TempDir::new().unwrap();
+        let home = folder.path();
+        let work = home.join("work");
+        let run = |args: &[&str], stdin: Stdio| {
+            let mut words = vec![OsStr::new("-C"), work.as_os_str()];
+            words.extend(args.iter().map(OsStr::new));
+            let text = String::from_utf8(tool("git", home, &words, stdin).unwrap()).unwrap();
+            text.trim().to_owned()
+        };
+        fs::create_dir(&work).unwrap();
+        run(&["init", "-q"], Stdio::null());
+        fs::write(work.join("a.txt"), "a\n").unwrap();
+        run(&["add", "a.txt"], Stdio::null());
+        let author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        run(
+            &[&author[..], &["commit", "-q", "-m", "one"]].concat(),
+            Stdio::null(),
+        );
+        let commit = run(&["rev-parse", "HEAD"], Stdio::null());
+        let tree = run(&["rev-parse", "HEAD^{tree}"], Stdio::null());
+        let blob = run(&["rev-parse", "HEAD:a.txt"], Stdio::null());
+        let pack = |objects: &[&str]| {
+            let list = home.join(format!("{}.list", objects.len()));
+            fs::write(&list, format!("{}\n", objects.join("\n"))).unwrap();
+            let words = [
+                OsStr::new("-C"),
+                work.as_os_str(),
+                OsStr::new("pack-objects"),
+                OsStr::new("--stdout"),
+                OsStr::new("-q"),
+            ];
+            let bytes = tool("git", home, &words, fs::File::open(&list).unwrap().into()).unwrap();
+            let path = list.with_extension("pack");
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let whole = pack(&[&commit, &tree, &blob]);
+        assert_eq!(commit_of_pack(&whole), Ok(commit.clone()));
+        assert!(commit_of_pack(&pack(&[&commit, &tree])).is_err());
+        assert!(
+            commit_of_pack(&pack(&[&tree]))
+                .unwrap_err()
+                .contains("0 commits")
+        );
+
+        let mut altered = fs::read(&whole).unwrap();
+        let middle = altered.len() / 2;
+        altered[middle] ^= 1;
+        fs::write(&whole, altered).unwrap();
+        assert!(commit_of_pack(&whole).is_err());
+    }
+}

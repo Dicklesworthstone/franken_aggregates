@@ -4,30 +4,35 @@
   "steps": [
     {
       "required_detail_fields": [
-        "code_under_test",
-        "expected_exit",
-        "inputs_digest",
-        "observed_exit"
+        "inputs_digest"
+      ],
+      "step": "regen-first",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "inputs_digest"
+      ],
+      "step": "regen-second",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "inputs_digest"
       ],
       "step": "regen-parity",
       "world": "Reality"
     },
     {
       "required_detail_fields": [
-        "code_under_test",
-        "expected_exit",
-        "inputs_digest",
-        "observed_exit"
+        "inputs_digest"
       ],
       "step": "registry-check",
       "world": "Reality"
     },
     {
       "required_detail_fields": [
-        "code_under_test",
-        "expected_exit",
-        "inputs_digest",
-        "observed_exit"
+        "inputs_digest"
       ],
       "step": "app-i3-golden",
       "world": "Reality"
@@ -1524,20 +1529,14 @@
     },
     {
       "required_detail_fields": [
-        "code_under_test",
-        "expected_exit",
-        "inputs_digest",
-        "observed_exit"
+        "inputs_digest"
       ],
       "step": "registry-loader",
       "world": "Reality"
     },
     {
       "required_detail_fields": [
-        "code_under_test",
-        "expected_exit",
-        "inputs_digest",
-        "observed_exit"
+        "inputs_digest"
       ],
       "step": "constant-binding",
       "world": "Reality"

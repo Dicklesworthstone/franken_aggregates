@@ -19,9 +19,10 @@
 //! - `crates/xtask/src/main.rs`: dispatch `"check-rider" => xtask::rider::run_cli(&args[1..])`.
 //!
 //! Honesty & owner-gated guarantees:
-//! - No key, signature, or reviewer identity is committed or fabricated.
-//! - With no owner-provisioned trust root (`--trust-root <json>`), dispositions report
-//!   `unsigned / pending_owner_review` and `G-LIC-RIDER` stays fail-closed (`FQUARRY-REF-269`, exit 7).
+//! - No key is committed. Only the owner runs `check-rider sign`, which writes the signatures and the public
+//!   identity in `registries/rider_trust.json`; no agent signs a real disposition.
+//! - While that file (or `--trust-root <json>`) holds `null`, dispositions report `unsigned / pending_owner_review`
+//!   and `G-LIC-RIDER` stays fail-closed (`FQUARRY-REF-269`, exit 7).
 //! - F.1 single-field mutation controls generate a fresh ephemeral in-memory key strictly for that
 //!   invocation (`is_test_trust_root = true`), never written to disk and never committed as a trust root.
 //! - Producer runs emit `PassSelfVerified` only; independent `Pass` belongs solely to `fquarry-verify`.
@@ -32,14 +33,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey};
 use fquarry_core::data_contract::rider::{
     AccessPath, AccessPlanSpec, Digest, EPHEMERAL_TEST_KEY_ID_PREFIX, EpochRef, FQUARRY_REF_269,
     FQUARRY_REF_269_EXIT, FQUARRY_REF_269_REMEDY, FaFixtureReceiptOutcome, FullCommitPin,
     GateEvaluationMode, LicenceClassification, OPEN_LIC_1_ID, OpenLic1PermissionStatus,
     PRODUCER_VERDICT_OWNER_SELF_VERIFIED, PRODUCER_VERDICT_TEST_ONLY, PrincipalId,
-    ResolvedLicenseTarget, ReviewSignatureCheck, RiderAdmissionReceipt, RiderDisposition,
-    RiderDispositionRegistry, RiderRefusal, RiderRefusalReason, RiderStatusQuery,
+    RegistryDispositionEntry, ResolvedLicenseTarget, ReviewSignatureCheck, RiderAdmissionReceipt,
+    RiderDisposition, RiderDispositionRegistry, RiderRefusal, RiderRefusalReason, RiderStatusQuery,
     SignatureReceiptRef, SignatureStatus, SingleFieldMutationKind, TargetIdentityKind,
     TargetResolutionInput, TrustRootClass, TrustedReviewIdentity, apply_single_field_mutation,
     build_rider_status_envelope, classify_license_bytes, evaluate_g_lic_rider,
@@ -48,8 +49,10 @@ use fquarry_core::data_contract::rider::{
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::steplog::blake3_digest;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest as Sha2Digest, Sha256};
 
+use crate::sign_collection::load_signing_key;
 use crate::stack_use::{Posture, StackLockFile, parse_and_validate_stack_lock};
 
 const EXIT_OK: i32 = 0;
@@ -70,94 +73,9 @@ pub fn compute_license_sha256(bytes: &[u8]) -> Digest {
     Digest::parse_hex(&hex).expect("SHA-256 produces 64 lowercase hex chars")
 }
 
-/// Verify a `RiderDisposition.review_signature` against an optional owner-provisioned (or
-/// test-generated) `TrustedReviewIdentity` under `mode` using audited
-/// `ed25519_dalek::VerifyingKey::verify_strict`.
-///
-/// - In `GateEvaluationMode::ProductionOwnerOnly`, any `EphemeralTestOnly` trust root returns
-///   `ReviewSignatureCheck::TestTrustRootRejected`.
-/// - Verification binds the exact trust-class domain tag (`RIDER_SIGNING_DOMAIN_TAG` for `Owner`,
-///   `RIDER_EPHEMERAL_TEST_SIGNING_DOMAIN_TAG` for `EphemeralTestOnly`) so an ephemeral test
-///   signature can never verify under an `Owner` trust root even if `is_test_trust_root` is
-///   flipped to `false`.
-pub fn verify_disposition_signature_for_mode(
-    disposition: &RiderDisposition,
-    trusted_identity: Option<&TrustedReviewIdentity>,
-    mode: GateEvaluationMode,
-) -> ReviewSignatureCheck {
-    if disposition.review_signature.status != SignatureStatus::Signed {
-        return ReviewSignatureCheck::UnsignedOrPending;
-    }
-    let Some(trust) = trusted_identity else {
-        return ReviewSignatureCheck::UnsignedOrPending;
-    };
-    let trust_class = trust.trust_class();
-    if mode == GateEvaluationMode::ProductionOwnerOnly
-        && trust_class == TrustRootClass::EphemeralTestOnly
-    {
-        return ReviewSignatureCheck::TestTrustRootRejected {
-            key_id: trust.key_id.clone(),
-        };
-    }
-    if disposition.review_signature.key_id != trust.key_id {
-        return ReviewSignatureCheck::UntrustedKey {
-            key_id: disposition.review_signature.key_id.clone(),
-        };
-    }
-    if trust.algorithm != "ed25519" || disposition.review_signature.algorithm != "ed25519" {
-        return ReviewSignatureCheck::InvalidSignature {
-            detail: format!(
-                "unsupported signature algorithm `{}` (expected `ed25519`)",
-                disposition.review_signature.algorithm
-            ),
-        };
-    }
-
-    let preimage = match disposition.canonical_signing_preimage_for_trust_class(trust_class) {
-        Ok(p) => p,
-        Err(e) => {
-            return ReviewSignatureCheck::InvalidSignature {
-                detail: format!("failed building signing preimage: {}", e.message),
-            };
-        }
-    };
-    let pk_bytes = match decode_fixed_hex::<32>(&trust.public_key_hex) {
-        Ok(b) => b,
-        Err(e) => {
-            return ReviewSignatureCheck::InvalidSignature {
-                detail: format!("invalid trusted Ed25519 public key: {e}"),
-            };
-        }
-    };
-    let verifying_key = match VerifyingKey::from_bytes(&pk_bytes) {
-        Ok(vk) => vk,
-        Err(e) => {
-            return ReviewSignatureCheck::InvalidSignature {
-                detail: format!("malformed Ed25519 public key: {e}"),
-            };
-        }
-    };
-    let sig_bytes = match decode_fixed_hex::<64>(&disposition.review_signature.signature_hex) {
-        Ok(b) => b,
-        Err(e) => {
-            return ReviewSignatureCheck::InvalidSignature {
-                detail: format!("invalid Ed25519 signature hex: {e}"),
-            };
-        }
-    };
-    let sig = Signature::from_bytes(&sig_bytes);
-    match verifying_key.verify_strict(&preimage, &sig) {
-        Ok(()) => ReviewSignatureCheck::Verified {
-            key_id: trust.key_id.clone(),
-            signature_hex: disposition.review_signature.signature_hex.clone(),
-            preimage_blake3: blake3_digest(&preimage),
-            trust_class,
-        },
-        Err(e) => ReviewSignatureCheck::InvalidSignature {
-            detail: format!("Ed25519 strict signature verification failed: {e}"),
-        },
-    }
-}
+pub use fquarry_ledger::rider_review::{
+    owner_review_identity, verify_disposition_signature_for_mode,
+};
 
 /// Verify a `RiderDisposition.review_signature` against an optional `TrustedReviewIdentity`,
 /// returning `ReviewSignatureCheck::Verified { trust_class, .. }` stamped with the identity's
@@ -174,34 +92,17 @@ pub fn verify_disposition_signature(
     )
 }
 
-/// Load an owner-provisioned `TrustedReviewIdentity` from a strict JSON file on disk
-/// (`from_strict_json` rejects duplicate keys, unknown fields, and malformed JSON).
-///
-/// Refuses any loaded trust root marked `is_test_trust_root = true` or carrying the reserved
-/// `ephemeral-test-only:` key-ID prefix with `FQUARRY-REF-269` (exit 7,
-/// `TestTrustRootRefusedInProductionMode`).
+/// Load the owner's `TrustedReviewIdentity` from a file. A file that names none, or a test key, is refused with
+/// `FQUARRY-REF-269` (exit 7).
 pub fn load_trusted_review_identity(path: &Path) -> Result<TrustedReviewIdentity, RiderRefusal> {
-    let raw = fs::read_to_string(path).map_err(|e| {
+    let pending = |why: String| {
         RiderRefusal::new(
             RiderRefusalReason::PendingOwnerReviewSignature,
-            format!(
-                "failed reading trusted review identity `{}`: {e}",
-                path.display()
-            ),
+            format!("trusted review identity `{}`: {why}", path.display()),
         )
-    })?;
-    let (identity, _): (TrustedReviewIdentity, Vec<u8>) =
-        from_strict_json(raw.as_bytes(), DecodeBudget::standard()).map_err(|e| {
-            RiderRefusal::new(
-                RiderRefusalReason::SchemaOrDecodeError,
-                format!(
-                    "strict trusted review identity JSON decode failed for `{}`: {e}",
-                    path.display()
-                ),
-            )
-        })?;
-    identity.require_owner_trust_root()?;
-    Ok(identity)
+    };
+    let raw = fs::read(path).map_err(|e| pending(e.to_string()))?;
+    owner_review_identity(&raw)?.ok_or_else(|| pending("the file names no identity".to_string()))
 }
 
 /// Ephemeral in-memory Ed25519 keypair generated strictly at runtime for test and F.1 mutation
@@ -262,6 +163,100 @@ impl EphemeralTestSigner {
         };
         Ok(signed)
     }
+}
+
+/// Sign the rows of the rider registry `text` that `workflows` names, or every row if it names none, with the owner's
+/// review key. Returns the text with the signatures and the identity that verifies them; nothing but the
+/// `review_signature` values may differ. No agent signs a real row: the owner runs this with a key that no agent reads.
+pub fn sign_registry(
+    text: &str,
+    workflows: &[String],
+    key: &SigningKey,
+    key_id: &str,
+) -> Result<(String, TrustedReviewIdentity), RiderRefusal> {
+    let identity = TrustedReviewIdentity {
+        key_id: key_id.to_string(),
+        algorithm: "ed25519".to_string(),
+        public_key_hex: encode_lower_hex(key.verifying_key().as_bytes()),
+        is_test_trust_root: false,
+    };
+    identity.require_owner_trust_root()?;
+    let mut registry = parse_rider_registry_toml(text)?;
+    let mut signatures = BTreeMap::new();
+    for row in chosen_rows(&registry, workflows)? {
+        let signature = key.sign(&row.to_disposition().canonical_signing_preimage()?);
+        signatures.insert(
+            row.workflow.0.clone(),
+            encode_lower_hex(&signature.to_bytes()),
+        );
+    }
+    let signed = with_signatures(text, key_id, &signatures);
+    for row in &mut registry.dispositions {
+        if let Some(signature_hex) = signatures.get(&row.workflow.0) {
+            row.review_signature = SignatureReceiptRef {
+                status: SignatureStatus::Signed,
+                key_id: key_id.to_string(),
+                algorithm: identity.algorithm.clone(),
+                signature_hex: signature_hex.clone(),
+            };
+        }
+    }
+    if parse_rider_registry_toml(&signed)? != registry {
+        return Err(RiderRefusal::new(
+            RiderRefusalReason::SchemaOrDecodeError,
+            "the signatures could not be put into the registry: a `[dispositions.review_signature]` table does not \
+             have one line each for `status`, `key_id`, `algorithm` and `signature_hex`",
+        ));
+    }
+    Ok((signed, identity))
+}
+
+/// The rows that `workflows` names, or every row if it names none.
+fn chosen_rows<'a>(
+    registry: &'a RiderDispositionRegistry,
+    workflows: &[String],
+) -> Result<Vec<&'a RegistryDispositionEntry>, RiderRefusal> {
+    if workflows.is_empty() {
+        return Ok(registry.dispositions.iter().collect());
+    }
+    let row = |workflow: &String| {
+        registry.find_workflow(workflow).ok_or_else(|| {
+            RiderRefusal::new(
+                RiderRefusalReason::WorkflowMismatch,
+                format!("workflow `{workflow}` not found in rider dispositions registry"),
+            )
+        })
+    };
+    workflows.iter().map(row).collect()
+}
+
+/// `text` with the `review_signature` values of each workflow in `signatures`. Every other line stays as it is, so the
+/// registry keeps its comments.
+fn with_signatures(text: &str, key_id: &str, signatures: &BTreeMap<String, String>) -> String {
+    let mut signed = String::with_capacity(text.len() + 160 * signatures.len());
+    let (mut table, mut signature) = ("", None);
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim();
+        if bare.starts_with('[') {
+            table = bare;
+        }
+        let (name, value) = bare.split_once('=').unwrap_or((bare, ""));
+        let name = name.trim();
+        if table == "[[dispositions]]" && name == "workflow" {
+            signature = signatures.get(value.trim().trim_matches('"'));
+        }
+        let value = match (table, name, signature) {
+            ("[dispositions.review_signature]", "status", Some(_)) => "signed",
+            ("[dispositions.review_signature]", "key_id", Some(_)) => key_id,
+            ("[dispositions.review_signature]", "signature_hex", Some(hex)) => hex.as_str(),
+            _ => {
+                signed.push_str(line);
+                continue;
+            }
+        };
+        signed.push_str(&format!("{name} = \"{value}\"\n"));
+    }
+    signed
 }
 
 /// Strictly decode `registries/rider_dispositions.toml` (`FMT-RIDER-1`, `deny_unknown_fields`)
@@ -1661,7 +1656,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         emit_cli_error(
             EXIT_USAGE,
             "FQUARRY-REF-492",
-            "missing subcommand for `check-rider` (expected resolve|rider-status|admit|control|controls-all|bundle|verify-bundle|blake3)",
+            "missing subcommand for `check-rider` (expected resolve|sign|rider-status|admit|control|controls-all|bundle|verify-bundle|blake3)",
             "fquarry robot-docs tour",
         );
         return EXIT_USAGE;
@@ -1672,6 +1667,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             println!(
                 "Usage:\n\
                  \x20 xtask check-rider resolve       --registry <toml> --license-file <path> [--stack-lock <path>] [--target-sources-dir <dir>] [--out <json>]\n\
+                 \x20 xtask check-rider sign          [--registry <toml>] [--workflow <id>]... [--key <seed file> --key-id <id>] [--trust-root <json>]\n\
                  \x20 xtask check-rider rider-status  --registry <toml> [--trust-root <json>] [--show-open OPEN-LIC-1] [--workflow <id>] [--utc <i64>] [--out <json>]\n\
                  \x20 xtask check-rider admit         --registry <toml> --workflow <id> [--trust-root <json> | --ephemeral-test-key] [--utc <i64>] [--out <json>]\n\
                  \x20 xtask check-rider control       --registry <toml> --license-file <path> --name <id> [--out <json>]\n\
@@ -1683,6 +1679,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             EXIT_OK
         }
         "resolve" => cmd_resolve(&args[1..]),
+        "sign" => cmd_sign(&args[1..]),
         "rider-status" => cmd_rider_status(&args[1..]),
         "admit" => cmd_admit(&args[1..]),
         "control" => cmd_control(&args[1..]),
@@ -1887,6 +1884,121 @@ fn cmd_rider_status(args: &[String]) -> i32 {
         Ok(envelope) => emit_success_json(&envelope, out_path.as_deref()),
         Err(refusal) => emit_rider_refusal(&refusal),
     }
+}
+
+/// Why `check-rider sign` signed nothing.
+enum SignStop {
+    Refused(RiderRefusal),
+    Failed(i32, &'static str, String),
+}
+
+impl From<RiderRefusal> for SignStop {
+    fn from(refusal: RiderRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+fn cmd_sign(args: &[String]) -> i32 {
+    match sign_from_args(args) {
+        Ok(report) => emit_success_json(&report, None),
+        Err(SignStop::Refused(refusal)) => emit_rider_refusal(&refusal),
+        Err(SignStop::Failed(exit_code, code, message)) => {
+            let remedy = format!("fquarry robot-docs refusal {code}");
+            emit_cli_error(exit_code, code, &message, &remedy);
+            exit_code
+        }
+    }
+}
+
+/// Without a key, report what each row permits. With one, sign the rows in the registry and keep the public key as the
+/// trust root.
+fn sign_from_args(args: &[String]) -> Result<Value, SignStop> {
+    let usage = |message: String| SignStop::Failed(EXIT_USAGE, "FQUARRY-REF-492", message);
+    let io = |path: &Path, message: String| {
+        SignStop::Failed(
+            EXIT_IO,
+            "FQUARRY-REF-235",
+            format!("{}: {message}", path.display()),
+        )
+    };
+    let mut registry_path = PathBuf::from("registries/rider_dispositions.toml");
+    let mut trust_root = PathBuf::from("registries/rider_trust.json");
+    let (mut workflows, mut key, mut key_id) = (Vec::new(), None, None);
+    let (pairs, rest) = args.as_chunks::<2>();
+    if let [flag, ..] = rest {
+        return Err(usage(format!("flag `{flag}` requires a value")));
+    }
+    for [flag, value] in pairs {
+        match flag.as_str() {
+            "--registry" => registry_path = PathBuf::from(value),
+            "--workflow" => workflows.push(value.clone()),
+            "--key" => key = Some(PathBuf::from(value)),
+            "--key-id" => key_id = Some(value.clone()),
+            "--trust-root" => trust_root = PathBuf::from(value),
+            other => {
+                return Err(usage(format!(
+                    "unknown flag `{other}` for `check-rider sign`"
+                )));
+            }
+        }
+    }
+
+    let text = fs::read_to_string(&registry_path).map_err(|e| io(&registry_path, e.to_string()))?;
+    let (key, key_id) = match (key, key_id) {
+        (None, None) => {
+            let rows = permitted_by(&text, &workflows)?;
+            return Ok(json!({ "status": "nothing_signed", "rows": rows }));
+        }
+        (Some(key), Some(key_id)) => (key, key_id),
+        _ => {
+            return Err(usage(
+                "`check-rider sign` needs --key and --key-id together; without them it shows the rows"
+                    .to_string(),
+            ));
+        }
+    };
+
+    let key = load_signing_key(&key)
+        .map_err(|e| SignStop::Failed(e.exit_code(), e.refusal_code(), e.message().to_string()))?;
+    let (signed, identity) = sign_registry(&text, &workflows, &key, &key_id)?;
+    let known = fs::read(&trust_root).map_err(|e| io(&trust_root, e.to_string()))?;
+    match owner_review_identity(&known)? {
+        Some(known) if known == identity => {}
+        // The rows that the other key signed would lose their trust root.
+        Some(_) => {
+            return Err(SignStop::Refused(RiderRefusal::new(
+                RiderRefusalReason::UntrustedReviewKey,
+                format!("`{}` names another review key", trust_root.display()),
+            )));
+        }
+        None => {
+            let bytes = to_jcs_bytes(&identity, DecodeBudget::standard())
+                .map_err(|e| io(&trust_root, e.to_string()))?;
+            fs::write(&trust_root, bytes).map_err(|e| io(&trust_root, e.to_string()))?;
+        }
+    }
+    fs::write(&registry_path, &signed).map_err(|e| io(&registry_path, e.to_string()))?;
+    let rows = permitted_by(&signed, &workflows)?;
+    Ok(json!({ "status": "signed", "review_identity": identity, "rows": rows }))
+}
+
+/// What a signature on each chosen row of the registry `text` permits, for the owner to read.
+fn permitted_by(text: &str, workflows: &[String]) -> Result<Vec<Value>, RiderRefusal> {
+    let registry = parse_rider_registry_toml(text)?;
+    let rows = chosen_rows(&registry, workflows)?.into_iter().map(|row| {
+        json!({
+            "workflow": row.workflow,
+            "targets": row.target_keys,
+            "actors": row.actors,
+            "beneficiaries": row.beneficiaries,
+            "access_plan": row.access_plan_spec,
+            "artifacts": row.artifact_allowlist_spec.artifacts,
+            "validity": row.validity,
+            "licensor_permission": row.licensor_permission,
+            "review_signature": row.review_signature,
+        })
+    });
+    Ok(rows.collect())
 }
 
 fn cmd_admit(args: &[String]) -> i32 {
@@ -2495,32 +2607,4 @@ fn encode_lower_hex(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
-}
-
-fn decode_fixed_hex<const N: usize>(hex: &str) -> Result<[u8; N], String> {
-    if hex.len() != N * 2 {
-        return Err(format!(
-            "expected {} hex characters, got {}",
-            N * 2,
-            hex.len()
-        ));
-    }
-    let bytes = hex.as_bytes();
-    let (pairs, _) = bytes.as_chunks::<2>();
-    let mut out = [0u8; N];
-    for (idx, &[hi_b, lo_b]) in pairs.iter().enumerate() {
-        let hi = hex_nibble(hi_b)?;
-        let lo = hex_nibble(lo_b)?;
-        out[idx] = (hi << 4) | lo;
-    }
-    Ok(out)
-}
-
-fn hex_nibble(b: u8) -> Result<u8, String> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        other => Err(format!("invalid hex byte 0x{other:02x}")),
-    }
 }

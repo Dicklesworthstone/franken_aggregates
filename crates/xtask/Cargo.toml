@@ -19,5 +19,11 @@ tempfile.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+fquarry-runtime = { path = "../fquarry-runtime" }
 fquarry-verify = { path = "../fquarry-verify" }
 proptest.workspace = true
+
+# Cargo leaves out the unit tests of an example unless its table asks for them.
+[[example]]
+name = "plan_evidence_case"
+test = true

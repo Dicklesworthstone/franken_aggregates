@@ -144,6 +144,8 @@ impl Bench {
         let bench = Self {
             dir: tempfile::tempdir().expect("temp folder"),
         };
+        fs::set_permissions(bench.dir.path(), fs::Permissions::from_mode(0o700))
+            .expect("chmod: the umask may let the group write");
         write_json(&bench.path("stage.json"), &stage_file());
         fs::create_dir(bench.path("tree")).expect("tree");
         fs::write(bench.path("tree/main.rs"), "fn main() {}\n").expect("source");
@@ -508,6 +510,36 @@ fn a_draft_needs_an_observed_complete_and_unchanged_run() {
     );
 
     assert!(!bench.path("none.json").exists());
+}
+
+#[test]
+fn a_draft_names_the_pinned_programs_with_their_own_commits() {
+    let bench = Bench::new();
+    bench.run("log");
+    let draft = |out| {
+        let mut args = bench.draft_args("log", out);
+        args.extend(["--pins", "pins"]);
+        args
+    };
+    fs::create_dir(bench.path("pins")).expect("pins");
+    bench.refused(8, "has no build record", &draft("none.json"));
+
+    // SHA-256 of `abc` from FIPS 180-2, B.1; its BLAKE3 from the `b3sum` command line.
+    let pin = "455fd0fd5f3a4b512f54685e96249924362e4385";
+    let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let blake3 = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+    let record = json!({ "component": "fa", "commit": pin, "program_sha256": sha256 });
+    write_json(&bench.path("pins/fa.build.json"), &record);
+    fs::write(bench.path("pins/fa"), "abc").expect("program");
+    bench.ok(&draft("pinned.json"));
+    let components = &bench.read("pinned.json")["pins"]["components"];
+    assert_eq!(
+        components[1],
+        json!({ "name": "fa", "commit": pin, "binary_digest": blake3 })
+    );
+
+    fs::write(bench.path("pins/fa"), "abd").expect("another program");
+    bench.refused(8, "is not the program that", &draft("none.json"));
 }
 
 #[test]

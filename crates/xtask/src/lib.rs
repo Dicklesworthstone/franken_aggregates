@@ -10,6 +10,7 @@ pub mod allowlist;
 pub mod canonical;
 pub mod controls;
 pub mod e2e_log;
+pub mod external_case;
 pub mod forecast_day1;
 pub mod gen_refusals;
 pub mod rider;

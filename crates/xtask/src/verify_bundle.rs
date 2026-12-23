@@ -11,7 +11,8 @@
 //! that `e2e-log run` wrote, build provenance from the `CleanBuildManifest` of `check-allowlist --manifest-out`, and
 //! the commit counts only if an export of it has the manifest's source-tree digest.
 //!
-//! No-claims. The producer still says that the programs in `--bin-dir` were built from that tree. `seal` signs what it gets,
+//! No-claims. The producer still says that the programs in `--bin-dir` were built from that tree, and those in `--pins`
+//! from the commits in their build records. `seal` signs what it gets,
 //! as a dishonest producer would, so an altered run is the verifier's to refuse. The witness's time comes from its host clock.
 
 use std::collections::BTreeMap;
@@ -24,6 +25,7 @@ use fquarry_wire::hex::encode_hex;
 use fquarry_wire::steplog::{LogSummary, StepRecord, StepRoster, check_jsonl_str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::canonical::{
     Digest, SignedJsonPayload, XTASK_CANONICAL_BUDGET, canonical_json_digest, from_strict_json,
@@ -330,6 +332,44 @@ pub struct ProducerClaims {
     pub storage: String,
     /// A registered oracle and the logged input that holds its derivation.
     pub oracle: Option<(String, String)>,
+    /// The folder of the pinned programs of other repositories that the cases start.
+    pub pins: Option<PathBuf>,
+}
+
+/// Each `<component>` in `pins` with the commit in its `<component>.build.json`, as `tests/e2e/lib/build_pin.sh` writes
+/// both. A program that is not the recorded one is refused.
+fn pinned_components(pins: &Path) -> Result<Vec<Value>> {
+    let folder = |e: std::io::Error| Refusal::io("read", pins, e);
+    let mut components = BTreeMap::new();
+    for entry in fs::read_dir(pins).map_err(folder)? {
+        let path = entry.map_err(folder)?.path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        let Some(name) = name.and_then(|name| name.strip_suffix(".build.json")) else {
+            continue;
+        };
+        let (record, _): (Value, _) = from_strict_json(&read(&path)?, XTASK_CANONICAL_BUDGET)
+            .map_err(|e| Refusal::invalid(format!("{}: {e}", path.display())))?;
+        let program = read(&pins.join(name))?;
+        if record["component"] != name
+            || record["program_sha256"] != encode_hex(&Sha256::digest(&program))
+        {
+            return Err(Refusal::invalid(format!(
+                "`{name}` is not the program that {} records",
+                path.display()
+            )));
+        }
+        let component = json!({
+            "name": name, "commit": record["commit"], "binary_digest": Digest::of_bytes(&program),
+        });
+        components.insert(name.to_owned(), component);
+    }
+    if components.is_empty() {
+        return Err(Refusal::invalid(format!(
+            "`{}` has no build record",
+            pins.display()
+        )));
+    }
+    Ok(components.into_values().collect())
 }
 
 /// Build the unsigned content of a bundle from an observed run.
@@ -408,12 +448,15 @@ pub fn draft(
 
     let mut runner = manifest.runner.clone();
     runner.clean_input_manifest = Some(digest(manifest)?);
-    let components: Vec<Value> = programs
+    let mut components: Vec<Value> = programs
         .iter()
         .map(|(name, value)| {
             json!({ "name": name, "commit": claims.commit, "binary_digest": value })
         })
         .collect();
+    if let Some(pins) = &claims.pins {
+        components.extend(pinned_components(pins)?);
+    }
     let registered = stage.register(&manifest.runner)?;
     Ok(json!({
         "content_schema": CONTENT_SCHEMA,
@@ -712,6 +755,7 @@ fn run_cli_inner(args: &[String]) -> Result<Value> {
             "--producer",
             "--storage",
             "--oracle",
+            "--pins",
             "--out",
         ],
         "witness" => &[
@@ -778,6 +822,11 @@ fn run_cli_inner(args: &[String]) -> Result<Value> {
             } else {
                 None
             };
+            let pins = if flags.0.contains_key("--pins") {
+                Some(PathBuf::from(flags.one("--pins")?))
+            } else {
+                None
+            };
             flags.publish(&draft(
                 &stage()?,
                 &decode_manifest(&flags.read("--manifest")?)?,
@@ -789,6 +838,7 @@ fn run_cli_inner(args: &[String]) -> Result<Value> {
                     principal: flags.one("--producer")?.to_string(),
                     storage: flags.one("--storage")?.to_string(),
                     oracle,
+                    pins,
                 },
             )?)
         }
