@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use fquarry_wire::WireErrorKind;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::commitment_log::{
     CommitmentKind, CommitmentLog, CommitmentManifest, LogRecord, MAX_MANIFEST_ENTRIES,
@@ -27,6 +28,7 @@ use fquarry_wire::time_anchor::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 
 use crate::forecast_day1::{
     COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
@@ -44,6 +46,8 @@ pub const REGISTRATION_LEAD_NS: i128 = 48 * 3_600 * 1_000_000_000;
 
 const MAX_SMALL_FILE: u64 = 1 << 16;
 const MAX_LOG_FILE: u64 = 1 << 28;
+const MAX_RUN_FILE: u64 = 1 << 24;
+const MAX_EVIDENCE_FILE: u64 = 1 << 21;
 const SUBMISSION_BUDGET: DecodeBudget = DecodeBudget::new(4_096, 4_096, 2, 8);
 
 type Result<T, E = ForecastError> = std::result::Result<T, E>;
@@ -191,7 +195,8 @@ impl ServiceState {
         waiting.truncate(MAX_MANIFEST_ENTRIES);
 
         let entries = waiting.iter().map(|(_, entry)| *entry).collect();
-        let manifest = CommitmentManifest::after(log.manifests().last(), entries).map_err(refused)?;
+        let manifest =
+            CommitmentManifest::after(log.manifests().last(), entries).map_err(refused)?;
         let signature = key.sign(&manifest.signing_preimage().map_err(refused)?);
         let manifest_path = self.manifest_path(manifest.sequence);
         write_replacing(&manifest_path, &manifest.to_bytes().map_err(refused)?)?;
@@ -227,7 +232,8 @@ impl ServiceState {
     }
 
     /// Turn the finished `.ots` file of one manifest plus 13 downloaded headers into a proof, log it,
-    /// and issue a signed witness record with its evidence for every forecast in that manifest.
+    /// and issue the time evidence of every entry in that manifest. A forecast also gets a signed witness
+    /// record, because only a forecast has an intake deadline to meet.
     pub fn complete(
         &self,
         sequence: u64,
@@ -252,6 +258,7 @@ impl ServiceState {
         }
 
         let mut result = Err(refuse("the time stamp is not anchored in a block yet"));
+        let mut fits = false;
         for path in ots.bitcoin {
             let proof = TimeAnchorProof {
                 schema: TIME_ANCHOR_SCHEMA.to_string(),
@@ -259,11 +266,20 @@ impl ServiceState {
                 steps: path.steps,
                 headers: headers.to_vec(),
             };
-            result = verify_time_anchor(&proof, policy)
-                .map(|verdict| (proof, verdict))
-                .map_err(refused);
-            if result.is_ok() {
-                break;
+            match verify_time_anchor(&proof, policy) {
+                Ok(verdict) => {
+                    result = Ok((proof, verdict));
+                    break;
+                }
+                // Each calendar's path leads to its own block. One that leads to another block says nothing about
+                // these headers, so it must not hide what is wrong with them.
+                Err(error) => {
+                    let other_block = error.kind == WireErrorKind::AnchorRootMismatch;
+                    if !(fits && other_block) {
+                        result = Err(refused(error));
+                    }
+                    fits |= !other_block;
+                }
             }
         }
         let (proof, verdict) = result?;
@@ -294,8 +310,7 @@ impl ServiceState {
         };
         for name in names {
             let submission = match read_submission(&dir.join(&name), &trust.witness_principal) {
-                Ok(submission) if submission.kind == CommitmentKind::Forecast => submission,
-                Ok(_) => continue,
+                Ok(submission) => submission,
                 Err(reason) => {
                     turned_down.push((name, reason.message));
                     continue;
@@ -310,22 +325,24 @@ impl ServiceState {
             };
             // The author may have had the file open since before the cut and may have changed it.
             let commitment = &submission.commitment_digest;
-            if let Err(e) = evidence.verify(CommitmentKind::Forecast, commitment, policy) {
+            if let Err(e) = evidence.verify(submission.kind, commitment, policy) {
                 turned_down.push((name, e.message));
                 continue;
             }
-            let record = witness_record(&submission, &verdict, proof_digest, sequence, key, trust)?;
             let out = self
                 .root
                 .join("issued")
                 .join(submission.commitment_digest.to_string());
             fs::create_dir_all(&out).map_err(|e| io_error("create", &out, &e))?;
+            let evidence_path = out.join(format!("{}.time.json", submission.label));
+            write_replacing(&evidence_path, &evidence.to_bytes().map_err(refused)?)?;
+            if submission.kind != CommitmentKind::Forecast {
+                issued.push(evidence_path);
+                continue;
+            }
+            let record = witness_record(&submission, &verdict, proof_digest, sequence, key, trust)?;
             let record_path = out.join(format!("{}.json", submission.label));
             write_replacing(&record_path, &encode_jcs_and_digest(&record)?.0)?;
-            write_replacing(
-                &record_path.with_extension("time.json"),
-                &evidence.to_bytes().map_err(refused)?,
-            )?;
             issued.push(record_path);
         }
         Ok(CompletionReport {
@@ -418,7 +435,9 @@ impl OtsFile {
             anchors: Vec::new(),
         };
         if reader.take(OTS_MAGIC.len())? != OTS_MAGIC || reader.byte()? != 0x08 {
-            return Err(refuse("not a version 1 time stamp of a SHA-256 file digest"));
+            return Err(refuse(
+                "not a version 1 time stamp of a SHA-256 file digest",
+            ));
         }
         let subject = HexBytes(reader.array()?);
         reader.node()?;
@@ -552,7 +571,10 @@ fn io_error(what: &str, path: &Path, error: &io::Error) -> ForecastError {
 fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path).map_err(|e| io_error("stat", path, &e))?;
     if !meta.is_file() {
-        return Err(refuse(format!("`{}` is not a regular file", path.display())));
+        return Err(refuse(format!(
+            "`{}` is not a regular file",
+            path.display()
+        )));
     }
     let mut raw = Vec::new();
     File::open(path)
@@ -602,7 +624,7 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
     rename(&unfinished, path)
 }
 
-fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -621,7 +643,7 @@ fn key_refused(e: KeyLoadError) -> ForecastError {
     }
 }
 
-fn random_32() -> Result<[u8; 32]> {
+pub(crate) fn random_32() -> Result<[u8; 32]> {
     let mut out = [0u8; 32];
     let source = Path::new("/dev/urandom");
     File::open(source)
@@ -642,17 +664,20 @@ fn read_headers(path: &Path) -> Result<Vec<BlockHeader>> {
 // Command line
 // ---------------------------------------------------------------------------
 
-const USAGE: &str = "xtask time-witness <keygen|submit|cut|heights|complete|check-log|verify>";
+const USAGE: &str = "xtask time-witness \
+    <keygen|submit|submit-runs|cut|heights|complete|check-log|verify|verify-run>";
 
 /// Entry point for `xtask time-witness <subcommand> ...`.
 ///
 /// - `keygen --key <new file> --trust-root-id <id> --principal <name> --trust-config-out <new file>`
 /// - `submit --commitment <path> --roster <path> --drop-dir <dir> --opening-out <new file>`
+/// - `submit-runs --runs-dir <dir> --openings-dir <dir> --author <name> --drop-dir <dir>`
 /// - `cut --state-dir <dir> --drop-dir <dir> --day <YYYY-MM-DD> --key <path> --witness-config <path>`
 /// - `heights --ots <path>`
 /// - `complete --state-dir <dir> --sequence <n> --headers <path> --key <path> --witness-config <path>`
 /// - `check-log --log <path> --witness-config <path>`
 /// - `verify --log <path> --sequence <n> --proof <path> --witness-config <path>`
+/// - `verify-run --run <path> --evidence <path> --log <path> --witness-config <path>`
 pub fn run_cli(args: &[String]) -> i32 {
     match run_cli_inner(args) {
         Ok(code) => code,
@@ -716,6 +741,15 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
             &path("--drop-dir")?,
             &path("--opening-out")?,
         ),
+        "submit-runs" => {
+            let submitted = submit_runs(
+                &path("--runs-dir")?,
+                &path("--openings-dir")?,
+                &flag("--author")?,
+                &path("--drop-dir")?,
+            )?;
+            Ok(print_ok(&json!({ "status": "ok", "submitted": submitted })))
+        }
         "cut" => {
             let (key, trust) = signer()?;
             let state = ServiceState::open(&path("--state-dir")?)?;
@@ -770,7 +804,9 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 return Err(refuse(format!("the proof is not for manifest {sequence}")));
             }
             if log.proof_digest(sequence) != Some(&proof.digest().map_err(refused)?) {
-                return Err(refuse(format!("the log names another proof for {sequence}")));
+                return Err(refuse(format!(
+                    "the log names another proof for {sequence}"
+                )));
             }
             let verdict = verify_time_anchor(&proof, &ANCHOR_POLICY).map_err(refused)?;
             Ok(print_ok(&json!({
@@ -781,8 +817,164 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 "anchor_block": verdict.anchor_block,
             })))
         }
+        "verify-run" => {
+            let key = parse_ed25519_verification_key(&trust()?.verification_endpoint_or_key)?;
+            let verdict = verify_run(
+                &read_file(&path("--run")?, MAX_RUN_FILE)?,
+                &read_file(&path("--evidence")?, MAX_EVIDENCE_FILE)?,
+                &read_log_file(&path("--log")?, &key)?,
+                &ANCHOR_POLICY,
+            )?;
+            Ok(print_ok(&json!({ "status": "ok", "verified": verdict })))
+        }
         _ => Err(ForecastError::cli_usage(USAGE)),
     }
+}
+
+/// Hand one submission to the service.
+fn drop_submission(drop_dir: &Path, submission: &Submission, bytes: &[u8]) -> Result<HexBytes<32>> {
+    let entry = submission.entry();
+    let unfinished = drop_dir.join(format!(".{entry}.new"));
+    write_new(&unfinished, bytes, 0o640)?;
+    // The service reads the file through the drop folder's group, whatever the author's umask is.
+    fs::set_permissions(&unfinished, Permissions::from_mode(0o640))
+        .map_err(|e| io_error("set the mode of", &unfinished, &e))?;
+    rename(&unfinished, &drop_dir.join(format!("{entry}.json")))?;
+    Ok(entry)
+}
+
+// ---------------------------------------------------------------------------
+// Mirror runs (BD-018.03)
+// ---------------------------------------------------------------------------
+
+/// `Backfill` marks receipts of runs before the first run manifest: they existed by the proven time, and
+/// nothing shows since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunKind {
+    Run,
+    Backfill,
+}
+
+/// The fields of a mirror run manifest that the witness names. `fquarry-mirror` owns the format and
+/// checks everything else in it (`verify-runs`).
+#[derive(Deserialize)]
+struct RunHeader {
+    schema: String,
+    sequence: u64,
+    span: RunSpanHeader,
+}
+
+#[derive(Deserialize)]
+struct RunSpanHeader {
+    kind: RunKind,
+}
+
+impl RunHeader {
+    fn read(raw: &[u8]) -> Result<Self> {
+        let header: Self = serde_json::from_slice(raw)
+            .map_err(|e| refuse(format!("not a mirror run manifest: {e}")))?;
+        if header.schema != "fquarry.mirror_run.v1" {
+            return Err(refuse("unknown mirror run schema"));
+        }
+        Ok(header)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SubmittedRun {
+    pub run: u64,
+    pub span: RunKind,
+    pub entry: HexBytes<32>,
+}
+
+/// Author side: drop every run manifest of the mirror that has no opening yet.
+///
+/// The opening is written after the drop, so a crash between the two submits the same run again under
+/// another salt. Both entries are then valid. The other order could lose a run for good.
+pub fn submit_runs(
+    runs_dir: &Path,
+    openings_dir: &Path,
+    author: &str,
+    drop_dir: &Path,
+) -> Result<Vec<SubmittedRun>> {
+    let mut submitted = Vec::new();
+    for name in file_names(runs_dir)? {
+        let opening = openings_dir.join(&name);
+        if opening.exists() {
+            continue;
+        }
+        let raw = read_file(&runs_dir.join(&name), MAX_RUN_FILE)?;
+        let header = RunHeader::read(&raw)?;
+        let digest = HexBytes(Sha256::digest(&raw).into());
+        if name != format!("{:06}_{digest}.json", header.sequence) {
+            return Err(refuse(format!(
+                "`{name}` does not hold what its name says; run `fquarry-mirror verify-runs`"
+            )));
+        }
+        let label = match header.span.kind {
+            RunKind::Run => "mirror-run",
+            RunKind::Backfill => "mirror-backfill",
+        };
+        let submission = Submission {
+            schema: SUBMISSION_SCHEMA.to_string(),
+            kind: CommitmentKind::MirrorRun,
+            author: author.to_string(),
+            label: format!("{label}-{:06}", header.sequence),
+            commitment_digest: digest,
+            salt: HexBytes(random_32()?),
+        };
+        let bytes = to_jcs_bytes(&submission, SUBMISSION_BUDGET).map_err(refused)?;
+        let entry = drop_submission(drop_dir, &submission, &bytes)?;
+        write_replacing(&opening, &bytes)?;
+        submitted.push(SubmittedRun {
+            run: header.sequence,
+            span: header.span.kind,
+            entry,
+        });
+    }
+    Ok(submitted)
+}
+
+/// What the public log proves about one mirror run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunVerdict {
+    pub run: u64,
+    pub span: RunKind,
+    /// The run manifest, and so every receipt digest in it, existed by this time. No other time is
+    /// proven: the start and end inside a `Run` come from the mirror host's clock.
+    pub existed_by_ns: ObservationTime,
+    pub log_manifest: u64,
+}
+
+/// Check, offline, that the log holds this run manifest, and by when it existed.
+pub fn verify_run(
+    run: &[u8],
+    evidence: &[u8],
+    log: &CommitmentLog,
+    policy: &AnchorPolicy,
+) -> Result<RunVerdict> {
+    let header = RunHeader::read(run)?;
+    let evidence = TimeEvidence::decode(evidence).map_err(refused)?;
+    let commitment = HexBytes(Sha256::digest(run).into());
+    let verdict = evidence
+        .verify(CommitmentKind::MirrorRun, &commitment, policy)
+        .map_err(refused)?;
+    let sequence = evidence.manifest.sequence;
+    let logged = log.manifest(sequence).map(|(manifest, _)| manifest);
+    if logged != Some(&evidence.manifest) {
+        return Err(refuse(format!("the log holds another manifest {sequence}")));
+    }
+    if log.proof_digest(sequence) != Some(&evidence.proof.digest().map_err(refused)?) {
+        return Err(refuse(format!(
+            "the log names another proof for {sequence}"
+        )));
+    }
+    Ok(RunVerdict {
+        run: header.sequence,
+        span: header.span.kind,
+        existed_by_ns: ObservationTime(verdict.upper_time_bound.0),
+        log_manifest: sequence,
+    })
 }
 
 /// Author side: salt one forecast commitment, keep the opening, and drop a copy for the service.
@@ -803,14 +995,7 @@ fn submit(commitment: &Path, roster: &Path, drop_dir: &Path, opening: &Path) -> 
     };
     let bytes = to_jcs_bytes(&submission, SUBMISSION_BUDGET).map_err(refused)?;
     write_new(opening, &bytes, 0o600)?;
-    let entry = submission.entry();
-    let dropped = drop_dir.join(format!("{entry}.json"));
-    let unfinished = drop_dir.join(format!(".{entry}.new"));
-    write_new(&unfinished, &bytes, 0o640)?;
-    // The service reads the file through the drop folder's group, whatever the author's umask is.
-    fs::set_permissions(&unfinished, Permissions::from_mode(0o640))
-        .map_err(|e| io_error("set the mode of", &unfinished, &e))?;
-    rename(&unfinished, &dropped)?;
+    let entry = drop_submission(drop_dir, &submission, &bytes)?;
 
     // The local clock only decides whether to warn. It never enters a record.
     let now = SystemTime::now()

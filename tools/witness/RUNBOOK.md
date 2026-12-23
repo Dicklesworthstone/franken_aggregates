@@ -90,6 +90,31 @@ As root, from a folder with this directory's files and a Linux `xtask` built thr
       xtask time-witness check-log --log registries/commitment_log.jsonl --witness-config registries/witness_trust.json
       xtask time-witness verify --log registries/commitment_log.jsonl --sequence <n> --proof <n>.json --witness-config registries/witness_trust.json
 
+## Mirror runs (BD-018.03)
+
+Each complete capture of `fquarry-mirror` publishes a small manifest that names all its receipts and the manifest before it.
+`submit-runs` hands new manifests to this service, so they become `MirrorRun` entries of the next daily manifest. Only a salted
+digest leaves the mirror's folder. Names of sources stay there.
+
+Install once, as root, with a mirror binary and an `xtask` that know these commands:
+
+    install -d -o fqmirror -g fqmirror -m 0700 /var/lib/fquarry-mirror/openings
+    runuser -u fqmirror -- <new fquarry-mirror> backfill-runs --mirror-dir /var/lib/fquarry-mirror/mirror --config /etc/fquarry-mirror/config.toml
+    install -D -m 0644 fquarry-mirror-runs.conf /etc/systemd/system/fquarry-mirror-week1.service.d/runs.conf
+    systemctl daemon-reload
+
+`backfill-runs` comes before the first capture with the new binary, because it can only write manifest 1. It lists every receipt of
+the earlier captures and is marked `Backfill`: they existed by the day it is anchored, and nothing shows since when.
+
+Check the chain on the host, and one run against the published log on any machine:
+
+    fquarry-mirror verify-runs --mirror-dir /var/lib/fquarry-mirror/mirror
+    xtask time-witness verify-run --run <run manifest> --evidence <label>.time.json \
+      --log registries/commitment_log.jsonl --witness-config registries/witness_trust.json
+
+The evidence lies in `state/issued/<sha256 of the run manifest>/`. `existed_by_ns` is the only time it proves. The start and end
+inside a run manifest come from the host's clock.
+
 ## When something fails
 
 | Sign | Meaning | Do |
@@ -97,5 +122,6 @@ As root, from a folder with this directory's files and a Linux `xtask` built thr
 | `not stamped, will try again` | fewer than two servers answered | nothing; the next run tries again |
 | `waiting (no block yet)` | the servers have not anchored the hash | nothing; it takes hours |
 | `waiting (12 later blocks)` | the anchor block is too young | nothing; about two hours |
+| `verify-runs: exit 8`, or a capture that ends with exit 8 after its last source | the run chain is damaged | keep `mirror/runs/` as it is and compare it with the anchored digests; never renumber it |
 | `check-log: exit 8` | the log is damaged | stop the timer and compare the log with the published copy; never edit it |
 | the key is lost or was read by someone | new signatures prove nothing | stop the timer, make a new trust root, and say so publicly; finished time proofs stay valid |

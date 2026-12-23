@@ -11,9 +11,10 @@
 
 use fquarry_mirror::{
     ArtifactOriginKind, AvailabilityBound, Digest, FetchOptions, HalfOpenInterval, MirrorCas,
-    MirrorConfig, MirrorError, MirrorRoster, ProducerAuditVerdict, RefusalCode, SnapshotLane,
-    capture_terms, detect_current_principal, enforce_no_silent_stand_in, fetch_source,
-    max_requests_in_any_window, run_producer_audit, sec_budgeted_probe_get,
+    MirrorConfig, MirrorError, MirrorRoster, MirrorRunManifest, ProducerAuditVerdict, RefusalCode,
+    RunReceipt, SnapshotLane, capture_terms, detect_current_principal, enforce_no_silent_stand_in,
+    fetch_source, max_requests_in_any_window, run_producer_audit, sec_budgeted_probe_get,
+    types::now_utc_secs,
 };
 use serde::Serialize;
 use std::env;
@@ -43,6 +44,8 @@ fn main() -> ExitCode {
         "roster-freeze" => cmd_roster_freeze(&args[1..]),
         "fetch" => cmd_fetch(&args[1..]),
         "fetch-roster" => cmd_fetch_roster(&args[1..]),
+        "verify-runs" => cmd_runs(&args[1..], false),
+        "backfill-runs" => cmd_runs(&args[1..], true),
         "verify-cas" => cmd_verify_cas(&args[1..]),
         "snapshot-read" => cmd_snapshot_read(&args[1..]),
         "check-standin" => cmd_check_standin(&args[1..]),
@@ -77,6 +80,8 @@ fn print_help() {
                              [--vintage-tag <edition>]\n\
                              [--witness-id <id> --witness-earliest <i64> --witness-latest <i64>]\n\
                              [--reference-utc <i64>]\n\
+           verify-runs       --mirror-dir <dir>\n\
+           backfill-runs     --mirror-dir <dir> [--config <toml>]\n\
            verify-cas        --mirror-dir <dir> --cas-uri <uri> --expected-sha256 <hex>\n\
            snapshot-read     --mirror-dir <dir> --lane <RL> --source <id> --vintage-tag <edition>\n\
                              --revision <u64> --snapshot-digest <hex>\n\
@@ -223,7 +228,13 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
             "fetch-roster requires --manifest and --frozen-digest",
         ));
     };
-    let frozen = MirrorRoster::load_file(&manifest)?;
+    let roster_raw = fs::read(&manifest).map_err(|e| {
+        MirrorError::new(
+            RefusalCode::EndpointOrCanaryUnavailable,
+            format!("failed to read roster '{}': {e}", manifest.display()),
+        )
+    })?;
+    let frozen = MirrorRoster::from_toml_bytes(&roster_raw)?;
     if frozen.raw_digest != expected_digest {
         return Err(MirrorError::new(
             RefusalCode::CasIntegrityFailed,
@@ -243,7 +254,9 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
         .filter(|s| !fquarry_mirror::is_sec_edgar_source(s));
     let cas = MirrorCas::new(mirror_dir);
     let mut attempts = Vec::with_capacity(sources.len());
+    let mut receipts = Vec::with_capacity(sources.len());
     let mut admitted = 0;
+    let started_utc = now_utc_secs();
     for entry in non_sec_sources.chain(sec_sources) {
         let result = fetch_source(entry, &cas, &principal, &config, &FetchOptions::default())?;
         if let Some(error) = &result.refusal
@@ -254,15 +267,30 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
         if result.receipt.admitted_snapshot().is_some() {
             admitted += 1;
         }
+        let receipt = result.receipt.receipt_digest()?;
         attempts.push(serde_json::json!({
             "source_id": entry.source_id,
-            "receipt_id": result.receipt.receipt_digest()?,
+            "receipt_id": receipt,
             "endpoint_status": result.receipt.endpoint_status(),
             "refusal": result.refusal,
         }));
+        receipts.push(RunReceipt {
+            source_id: entry.source_id.clone(),
+            receipt,
+        });
     }
+    // Every receipt is stored by now. A run that stops before this line leaves no manifest.
+    let (run, run_digest) = cas.append_run(
+        &roster_raw,
+        started_utc,
+        now_utc_secs(),
+        receipts,
+        &principal,
+        &config,
+    )?;
     let unavailable = attempts.len() - admitted;
     emit_json(&serde_json::json!({
+        "run": run_summary(&run_digest, &run),
         "roster_digest": frozen.raw_digest,
         "roster_entries": sources.len(),
         "attempted": attempts.len(),
@@ -275,6 +303,61 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
     } else {
         RefusalCode::EndpointOrCanaryUnavailable.exit_code()
     })
+}
+
+/// How a run manifest is shown. `span.kind` says `Backfill` wherever a backfilled one appears.
+fn run_summary(digest: &Digest, run: &MirrorRunManifest) -> serde_json::Value {
+    serde_json::json!({
+        "sequence": run.sequence,
+        "digest": digest,
+        "span": run.span,
+        "receipts": run.receipts.len(),
+    })
+}
+
+/// `verify-runs` checks the chain of run manifests; `backfill-runs` writes its first link.
+fn cmd_runs(args: &[String], backfill: bool) -> Result<i32, MirrorError> {
+    let mut mirror_dir = PathBuf::from("mirror");
+    let mut config_path = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--mirror-dir" => mirror_dir = PathBuf::from(next_flag_val(args, &mut i, flag)?),
+            "--config" if backfill => {
+                config_path = Some(PathBuf::from(next_flag_val(args, &mut i, flag)?))
+            }
+            _ => {
+                return Err(MirrorError::new(
+                    RefusalCode::UsageError,
+                    format!("unknown flag '{flag}'"),
+                ));
+            }
+        }
+        i += 1;
+    }
+    let cas = MirrorCas::new(mirror_dir);
+    if backfill {
+        let config = load_config(config_path.as_ref())?;
+        let principal = detect_current_principal(config.loopback_test_mode)?;
+        let (run, digest) = cas.backfill_runs(&principal, &config)?;
+        emit_json(&serde_json::json!({ "run": run_summary(&digest, &run) }))?;
+    } else {
+        let report = cas.verify_runs()?;
+        let runs: Vec<_> = report
+            .manifests
+            .iter()
+            .map(|(digest, run)| run_summary(digest, run))
+            .collect();
+        emit_json(&serde_json::json!({
+            "ok": true,
+            "manifests": runs.len(),
+            "receipts": report.receipts,
+            "blobs": report.blobs,
+            "runs": runs,
+        }))?;
+    }
+    Ok(0)
 }
 
 fn cmd_fetch(args: &[String]) -> Result<i32, MirrorError> {

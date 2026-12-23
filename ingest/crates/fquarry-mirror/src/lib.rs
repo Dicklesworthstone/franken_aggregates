@@ -16,7 +16,7 @@ pub mod types;
 
 pub use audit::{AuditFinding, ProducerAuditReport, ProducerAuditVerdict, run_producer_audit};
 pub use canary::{CanaryEvaluation, evaluate_canary_and_schema, run_canary_predicate};
-pub use cas::MirrorCas;
+pub use cas::{MirrorCas, RunChainReport};
 pub use custody::{
     ExecutionPrincipal, MirrorConfig, detect_current_principal, detect_os_username,
     enforce_mirror_custody, enforce_no_silent_stand_in, is_loopback_url,
@@ -33,6 +33,6 @@ pub use sec_budget::{
 pub use types::{
     AdmittedSnapshot, ArtifactOriginKind, AvailabilityBound, BanReason, Digest, EndpointStatus,
     HalfOpenInterval, IsolationBoundary, LaneSnapshotRecord, LicenceTier, MAX_FETCH_BYTES,
-    MirrorError, MirrorFailure, MirrorOutcome, MirrorReceipt, RefusalCode, SnapshotLane,
-    TermsReceipt,
+    MIRROR_RUN_SCHEMA, MirrorError, MirrorFailure, MirrorOutcome, MirrorReceipt, MirrorRunManifest,
+    MirrorRunSpan, RefusalCode, RunReceipt, SnapshotLane, TermsReceipt,
 };

@@ -405,6 +405,83 @@ pub struct TermsReceipt {
     pub cas_uri: String,
 }
 
+/// Schema of [`MirrorRunManifest`].
+pub const MIRROR_RUN_SCHEMA: &str = "fquarry.mirror_run.v1";
+
+/// What a run manifest covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum MirrorRunSpan {
+    /// One complete pass over the roster. The times come from the host clock and are not evidence of
+    /// when the run happened; only a time proof of the manifest digest is.
+    Run {
+        roster_digest: Digest,
+        started_utc: i64,
+        ended_utc: i64,
+    },
+    /// The receipts that earlier runs had already stored. They existed by the day this manifest is
+    /// anchored; nothing here says since when.
+    Backfill,
+}
+
+/// One receipt of a run, by its [`MirrorReceipt::receipt_digest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunReceipt {
+    pub source_id: String,
+    pub receipt: Digest,
+}
+
+/// The receipts of one mirror run, chained to the run before it (BD-018.03).
+///
+/// The chain shows that no manifest in the middle changed or went missing. It cannot show when a run
+/// happened or that the newest manifests were removed: the public commitment log covers both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorRunManifest {
+    pub schema: String,
+    /// 1 for the first manifest, then one more each time.
+    pub sequence: u64,
+    /// SHA-256 of the bytes of the manifest before this one.
+    pub previous: Option<Digest>,
+    pub span: MirrorRunSpan,
+    /// `Run`: one per roster entry, in roster order. `Backfill`: by attempt time, then source.
+    pub receipts: Vec<RunReceipt>,
+}
+
+impl MirrorRunManifest {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MirrorError> {
+        serde_json::to_vec(self).map_err(|e| Self::invalid(format!("encoding: {e}")))
+    }
+
+    /// Read the exact bytes that [`Self::to_bytes`] writes. Any other spelling is refused, because the
+    /// digest that gets anchored covers bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Self, MirrorError> {
+        let manifest: Self =
+            serde_json::from_slice(bytes).map_err(|e| Self::invalid(format!("decoding: {e}")))?;
+        if manifest.schema != MIRROR_RUN_SCHEMA {
+            return Err(Self::invalid("unknown schema"));
+        }
+        if manifest.sequence == 0 || (manifest.sequence == 1) != manifest.previous.is_none() {
+            return Err(Self::invalid("only manifest 1 has no predecessor"));
+        }
+        if manifest.span == MirrorRunSpan::Backfill && manifest.sequence != 1 {
+            return Err(Self::invalid("only manifest 1 can be a backfill"));
+        }
+        if manifest.to_bytes()? != bytes {
+            return Err(Self::invalid("not in its canonical spelling"));
+        }
+        Ok(manifest)
+    }
+
+    fn invalid(message: impl fmt::Display) -> MirrorError {
+        MirrorError::new(
+            RefusalCode::CasIntegrityFailed,
+            format!("mirror run manifest: {message}"),
+        )
+    }
+}
+
 /// Artifact lane classification for the no-stand-in guard (`G-DATA-SYNTH`, `FQUARRY-REF-259`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArtifactOriginKind {

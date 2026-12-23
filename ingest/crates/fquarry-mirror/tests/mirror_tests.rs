@@ -9,9 +9,10 @@
 use fquarry_mirror::{
     AdmittedSnapshot, ArtifactOriginKind, AvailabilityBound, BanReason, Digest, EndpointStatus,
     ExecutionPrincipal, FMT_DATASRC_1, FetchOptions, HalfOpenInterval, IsolationBoundary,
-    LaneSnapshotRecord, LicenceTier, MirrorCas, MirrorConfig, MirrorFailure, MirrorOutcome,
-    MirrorReceipt, MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, ProducerAuditVerdict, RefusalCode,
-    ResolutionMode, RosterEntry, SharedSecRateLimiter, SnapshotLane, TermsReceipt, capture_terms,
+    LaneSnapshotRecord, LicenceTier, MirrorCas, MirrorConfig, MirrorError, MirrorFailure,
+    MirrorOutcome, MirrorReceipt, MirrorRoster, MirrorRunManifest, MirrorRunSpan,
+    NON_WEEK1_MVC0_EXCLUDED_IDS, ProducerAuditVerdict, RefusalCode, ResolutionMode, RosterEntry,
+    RunReceipt, SharedSecRateLimiter, SnapshotLane, TermsReceipt, capture_terms,
     detect_os_username, enforce_mirror_custody, enforce_no_silent_stand_in,
     evaluate_canary_and_schema, expand_abbreviated_url, fetch_source, is_loopback_url,
     max_requests_in_any_window, order_sec_sources_bulk_first, run_canary_predicate,
@@ -2576,7 +2577,35 @@ fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
     assert_eq!(report["attempted"], 3);
     assert_eq!(report["admitted"], 2);
     assert_eq!(report["unavailable"], 1);
-    let cas = MirrorCas::new(mirror);
+    // Fetched with SEC sources last, listed in roster order.
+    let cas = MirrorCas::new(&mirror);
+    let runs = cas.verify_runs().unwrap().manifests;
+    let [(run_digest, manifest)] = runs.as_slice() else {
+        panic!("one run, one manifest: {runs:?}");
+    };
+    assert_eq!(report["run"]["digest"], run_digest.to_hex());
+    assert_eq!(report["run"]["span"]["kind"], "Run");
+    let ids: Vec<&str> = manifest
+        .receipts
+        .iter()
+        .map(|row| row.source_id.as_str())
+        .collect();
+    assert_eq!(ids, ["sec.filing", "other.missing", "sec.companyfacts"]);
+    let verify = || {
+        Command::new(env!("CARGO_BIN_EXE_fquarry-mirror"))
+            .args(["verify-runs", "--mirror-dir"])
+            .arg(&mirror)
+            .output()
+            .unwrap()
+    };
+    let output = verify();
+    assert_eq!(output.status.code(), Some(0));
+    let checked: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (&checked["manifests"], &checked["receipts"]),
+        (&1.into(), &3.into())
+    );
+    assert_eq!(checked["runs"][0], report["run"]);
     for (row, id) in report["attempts"].as_array().unwrap().iter().zip([
         "other.missing",
         "sec.companyfacts",
@@ -2598,6 +2627,339 @@ fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
         paths,
         ["/terms", "/missing", "/terms", "/bulk", "/terms", "/filing"]
     );
+    fs::write(mirror.join("runs/000003_x.json"), "").unwrap();
+    assert_eq!(verify().status.code(), Some(8));
+}
+
+/// A mirror store that writes complete runs over a small roster without a network.
+struct RunStore {
+    cas: MirrorCas,
+    principal: ExecutionPrincipal,
+    config: MirrorConfig,
+    roster: Vec<u8>,
+    ids: Vec<String>,
+    _tmp: TempDir,
+}
+
+impl RunStore {
+    fn new(entries: usize) -> Self {
+        let tmp = TempDir::new().unwrap();
+        let (principal, config) = mirror_principal();
+        let ids: Vec<String> = (0..entries).map(|i| format!("run.source.{i}")).collect();
+        let roster = MirrorRoster {
+            schema_version: FMT_DATASRC_1.into(),
+            roster_id: "run-chain".into(),
+            milestone: "M0".into(),
+            frozen_at_utc: "2026-11-29T00:00:00Z".into(),
+            catalog_verified_date: "2026-11-28".into(),
+            sources: ids
+                .iter()
+                .map(|id| base_entry(id, "https://example.gov/d", "https://example.gov/t"))
+                .collect(),
+        };
+        Self {
+            cas: MirrorCas::new(tmp.path().join("mirror")),
+            principal,
+            config,
+            roster: roster.to_toml_string().unwrap().into_bytes(),
+            ids,
+            _tmp: tmp,
+        }
+    }
+
+    fn put(&self, bytes: &[u8]) -> (Digest, String) {
+        self.cas
+            .put_bytes_verified(bytes, &self.principal, &self.config)
+            .unwrap()
+    }
+
+    /// Store one receipt per source, the first with captured bytes. They come back last source first,
+    /// so that a manifest in roster order is not an accident of the fetch order.
+    fn store_receipts(&self, attempted_utc: i64) -> Vec<RunReceipt> {
+        let (content, cas_uri) = self.put(format!("body {attempted_utc}").as_bytes());
+        let (terms, _) = self.put(b"terms");
+        let mut rows = Vec::new();
+        for (i, source_id) in self.ids.iter().enumerate().rev() {
+            let outcome = if i == 0 {
+                MirrorOutcome::Live(AdmittedSnapshot {
+                    retrieved_url: "https://example.gov/d".into(),
+                    retrieved_utc: attempted_utc,
+                    raw_bytes: 1,
+                    content_sha256: content.0,
+                    terms_sha256: terms.0,
+                    cas_uri: cas_uri.clone(),
+                    canary_receipt: Digest::sha256(b"canary"),
+                    schema_receipt: Digest::sha256(b"schema"),
+                })
+            } else {
+                MirrorOutcome::Unavailable {
+                    reason: MirrorFailure::NotFound,
+                }
+            };
+            let receipt = MirrorReceipt {
+                source_id: source_id.clone(),
+                requested_url: "https://example.gov/d".into(),
+                attempted_utc,
+                http_status: Some(if i == 0 { 200 } else { 404 }),
+                outcome,
+            };
+            self.cas
+                .save_mirror_receipt(&receipt, &self.principal, &self.config)
+                .unwrap();
+            rows.push(RunReceipt {
+                source_id: source_id.clone(),
+                receipt: receipt.receipt_digest().unwrap(),
+            });
+        }
+        rows
+    }
+
+    fn append(
+        &self,
+        at: i64,
+        rows: Vec<RunReceipt>,
+    ) -> Result<(MirrorRunManifest, Digest), MirrorError> {
+        self.cas.append_run(
+            &self.roster,
+            at,
+            at + 9,
+            rows,
+            &self.principal,
+            &self.config,
+        )
+    }
+
+    fn run(&self, at: i64) -> (MirrorRunManifest, Digest) {
+        self.append(at, self.store_receipts(at)).unwrap()
+    }
+
+    fn run_files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = fs::read_dir(self.cas.runs_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn blob(&self, digest: &Digest) -> PathBuf {
+        let uri = MirrorCas::uri_for_digest(digest);
+        self.cas.path_for_uri(&uri).unwrap().0
+    }
+
+    /// The message of the integrity refusal that the chain must give now.
+    fn refusal(&self) -> String {
+        let err = self.cas.verify_runs().unwrap_err();
+        assert_eq!((err.code(), err.exit_code), ("FQUARRY-REF-267", 8));
+        err.message
+    }
+}
+
+/// Overwrite a read-only store file, as someone with write access to the folder could.
+fn overwrite(path: &PathBuf, bytes: &[u8]) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn run_manifests_list_the_roster_in_order_and_name_the_run_before() {
+    let store = RunStore::new(3);
+    assert_eq!(store.cas.verify_runs().unwrap().manifests, []);
+    let (first, first_digest) = store.run(100);
+    let (second, second_digest) = store.run(200);
+
+    for (manifest, sequence, previous, started_utc) in [
+        (&first, 1, None, 100),
+        (&second, 2, Some(first_digest), 200),
+    ] {
+        assert_eq!(manifest.sequence, sequence);
+        assert_eq!(manifest.previous, previous);
+        assert_eq!(
+            manifest.span,
+            MirrorRunSpan::Run {
+                roster_digest: Digest::sha256(&store.roster),
+                started_utc,
+                ended_utc: started_utc + 9,
+            }
+        );
+        let ids: Vec<&String> = manifest.receipts.iter().map(|row| &row.source_id).collect();
+        assert_eq!(ids, store.ids.iter().collect::<Vec<_>>());
+    }
+    let report = store.cas.verify_runs().unwrap();
+    assert_eq!(
+        report.manifests,
+        [(first_digest, first), (second_digest, second)]
+    );
+    // Six receipts; two bodies and the terms they share.
+    assert_eq!((report.receipts, report.blobs), (6, 3));
+}
+
+#[test]
+fn a_run_needs_exactly_one_receipt_per_roster_entry() {
+    let store = RunStore::new(3);
+    let rows = store.store_receipts(100);
+    let missing = rows[1..].to_vec();
+    let mut twice = rows.clone();
+    twice.push(rows[0].clone());
+    let mut foreign = rows.clone();
+    foreign[0].source_id = "run.source.other".into();
+    for bad in [missing, twice, foreign] {
+        assert_eq!(
+            store.append(100, bad).unwrap_err().code(),
+            "FQUARRY-REF-267"
+        );
+    }
+    assert_eq!(store.cas.verify_runs().unwrap().manifests, []);
+    store.append(100, rows).unwrap();
+}
+
+#[test]
+fn run_manifests_have_one_spelling() {
+    let store = RunStore::new(2);
+    store.run(100);
+    let (manifest, digest) = store.run(200);
+    let bytes = manifest.to_bytes().unwrap();
+    assert_eq!(Digest::sha256(&bytes), digest);
+    assert_eq!(MirrorRunManifest::decode(&bytes).unwrap(), manifest);
+
+    let text = String::from_utf8(bytes).unwrap();
+    let previous = format!("\"{}\"", manifest.previous.unwrap());
+    let span = serde_json::to_string(&manifest.span).unwrap();
+    for (from, to, reason) in [
+        ("mirror_run.v1", "mirror_run.v2", "unknown schema"),
+        ("\"sequence\":2", "\"sequence\":0", "no predecessor"),
+        ("\"sequence\":2", "\"sequence\":1", "no predecessor"),
+        (&previous, "null", "no predecessor"),
+        (&span, r#"{"kind":"Backfill"}"#, "can be a backfill"),
+        ("{\"schema\"", "{\"extra\":1,\"schema\"", "unknown field"),
+        ("\"sequence\":2", "\"sequence\": 2", "canonical spelling"),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        let err = MirrorRunManifest::decode(text.replace(from, to).as_bytes()).unwrap_err();
+        assert_eq!(err.code(), "FQUARRY-REF-267");
+        assert!(err.message.contains(reason), "{from}: {}", err.message);
+    }
+
+    // Serde ignores extra keys beside a tag without fields; the spelling check does not.
+    let backfill = MirrorRunManifest {
+        sequence: 1,
+        previous: None,
+        span: MirrorRunSpan::Backfill,
+        ..manifest
+    };
+    let text = String::from_utf8(backfill.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        MirrorRunManifest::decode(text.as_bytes()).unwrap(),
+        backfill
+    );
+    let dated = text.replace(
+        r#"{"kind":"Backfill"}"#,
+        r#"{"kind":"Backfill","started_utc":100}"#,
+    );
+    assert_ne!(dated, text);
+    assert!(MirrorRunManifest::decode(dated.as_bytes()).is_err());
+}
+
+#[test]
+fn a_run_that_stops_after_its_receipts_leaves_no_manifest() {
+    let store = RunStore::new(3);
+    let (_, first) = store.run(100);
+    let before = store.run_files();
+    // The process dies between the last receipt and the manifest.
+    store.store_receipts(200);
+    assert_eq!(store.run_files(), before);
+    assert_eq!(store.cas.verify_runs().unwrap().manifests.len(), 1);
+
+    let (next, _) = store.run(300);
+    assert_eq!((next.sequence, next.previous), (2, Some(first)));
+    assert_eq!(store.cas.verify_runs().unwrap().manifests.len(), 2);
+}
+
+#[test]
+fn a_changed_run_chain_is_refused() {
+    let runs = |count: i64| {
+        let store = RunStore::new(2);
+        for i in 1..=count {
+            store.run(i * 100);
+        }
+        let files = store.run_files();
+        (store, files)
+    };
+
+    let (store, files) = runs(3);
+    fs::remove_file(&files[1]).unwrap();
+    assert!(store.refusal().contains("run manifest 2 is missing"));
+    // The gap also stops the next run, so it cannot be papered over.
+    let rows = store.store_receipts(400);
+    assert_eq!(
+        store.append(400, rows).unwrap_err().code(),
+        "FQUARRY-REF-267"
+    );
+
+    let (store, files) = runs(3);
+    let digest_part = |path: &PathBuf| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.split_once('_').unwrap().1.to_owned()
+    };
+    let (second, third) = (digest_part(&files[1]), digest_part(&files[2]));
+    let runs_dir = store.cas.runs_dir();
+    let parked = store.cas.root().join("parked");
+    fs::rename(&files[1], &parked).unwrap();
+    fs::rename(&files[2], runs_dir.join(format!("000002_{third}"))).unwrap();
+    fs::rename(&parked, runs_dir.join(format!("000003_{second}"))).unwrap();
+    assert!(
+        store
+            .refusal()
+            .contains("run manifest 2 holds something else")
+    );
+
+    let (store, _) = runs(2);
+    let manifests = store.cas.verify_runs().unwrap().manifests;
+    let receipt = store.blob(&manifests[0].1.receipts[1].receipt);
+    let text = fs::read_to_string(&receipt).unwrap();
+    overwrite(&receipt, text.replace("404", "403").as_bytes());
+    assert!(store.refusal().contains("tamper"));
+
+    let (store, files) = runs(2);
+    let (_, mut second) = store.cas.verify_runs().unwrap().manifests.remove(1);
+    second.previous = Some(Digest::sha256(b"another manifest"));
+    let (digest, _) = store.put(&second.to_bytes().unwrap());
+    fs::remove_file(&files[1]).unwrap();
+    let forged = store.cas.runs_dir().join(format!("000002_{digest}.json"));
+    fs::hard_link(store.blob(&digest), forged).unwrap();
+    assert!(store.refusal().contains("names another predecessor"));
+
+    let (store, _) = runs(1);
+    fs::write(store.cas.runs_dir().join("notes.txt"), "x").unwrap();
+    assert!(store.refusal().contains("not a run manifest"));
+}
+
+#[test]
+fn earlier_receipts_are_backfilled_once_and_marked() {
+    let store = RunStore::new(2);
+    let backfill = || store.cas.backfill_runs(&store.principal, &store.config);
+    assert_eq!(backfill().unwrap_err().exit_code, 2);
+    let mut rows = store.store_receipts(100);
+    rows.extend(store.store_receipts(200));
+
+    let (manifest, digest) = backfill().unwrap();
+    assert_eq!((manifest.sequence, manifest.previous), (1, None));
+    assert_eq!(manifest.span, MirrorRunSpan::Backfill);
+    let text = String::from_utf8(manifest.to_bytes().unwrap()).unwrap();
+    assert!(text.contains(r#""span":{"kind":"Backfill"}"#));
+    // By attempt time, then source.
+    rows.swap(0, 1);
+    rows.swap(2, 3);
+    assert_eq!(manifest.receipts, rows);
+
+    let (next, _) = store.run(300);
+    assert_eq!((next.sequence, next.previous), (2, Some(digest)));
+    assert_eq!(store.cas.verify_runs().unwrap().receipts, 6);
+    assert_eq!(backfill().unwrap_err().exit_code, 2);
 }
 
 #[test]
@@ -3278,6 +3640,33 @@ proptest! {
         let err = cas.read_verified(&cas_uri, &digest).unwrap_err();
         prop_assert_eq!(err.code(), "FQUARRY-REF-267");
         prop_assert_eq!(err.exit_code, 8);
+    }
+
+    /// BD-018.03: after 1 to 30 runs, one changed byte in any stored receipt or manifest is found.
+    #[test]
+    fn a_changed_byte_in_a_run_chain_is_found(
+        count in 1i64..=30,
+        pick in any::<prop::sample::Index>(),
+        at in any::<prop::sample::Index>(),
+        xor_mask in 1u8..=255,
+    ) {
+        let store = RunStore::new(2);
+        let mut stored = Vec::new();
+        for i in 1..=count {
+            let (manifest, digest) = store.run(i * 100);
+            stored.push(digest);
+            stored.extend(manifest.receipts.iter().map(|row| row.receipt));
+        }
+        let manifests = store.cas.verify_runs().unwrap().manifests;
+        prop_assert_eq!(manifests.len() as i64, count);
+
+        let path = store.blob(pick.get(&stored));
+        let mut bytes = fs::read(&path).unwrap();
+        let i = at.index(bytes.len());
+        bytes[i] ^= xor_mask;
+        overwrite(&path, &bytes);
+        let err = store.cas.verify_runs().unwrap_err();
+        prop_assert_eq!((err.code(), err.exit_code), ("FQUARRY-REF-267", 8));
     }
 
     /// Property (d): adding, removing, or editing any roster entry after freeze changes the

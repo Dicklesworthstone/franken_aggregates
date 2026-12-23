@@ -53,6 +53,13 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
 - `fetch` emits `lane_snapshot_digest` for a captured lane. The operator can replay that exact capture with
   `fquarry-mirror snapshot-read --mirror-dir <dir> --lane <RL> --source <id> --vintage-tag <edition>
   --revision <N> --snapshot-digest <digest>`. No latest-vintage or live-URL fallback exists.
+- One `MirrorRunManifest` (`fquarry.mirror_run.v1`) per complete `fetch-roster` run, as a blob and as the
+  link `mirror/runs/<NNNNNN>_<sha256>.json`. It holds the run number, the SHA-256 of the manifest before it,
+  the roster digest and one receipt digest per roster entry, in roster order. A run with unavailable
+  sources is complete (exit 5) and lists their receipts too. A run that stops early writes no manifest.
+  The roster bytes are stored as a blob, so the order can be checked later.
+- `backfill-runs` writes manifest 1 of an existing store with the span `Backfill`: all receipts that runs
+  had stored before. It works only while the store has no run manifest.
 - `ProducerAuditReport` JSON reporting attempt coverage and usable-vintage coverage separately
   under `ProducerAuditVerdict::PassSelfVerified` or `Fail`.
 
@@ -91,7 +98,12 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
    The writer uses the terms receipt captured by that fetch, even if a concurrent refresh changes the
    latest terms view. A full-history read refuses missing, duplicate or legacy unbound revisions.
    Legacy bytes remain intact; no read manufactures a missing frozen archive or substitutes a newer capture.
-6. **Zero invented URLs (App. E.1, §38.8):** Pattern-built or unreceipted freeze-time URLs
+6. **Run chain (BD-018.03):** `verify-runs` rereads every run manifest, its number and predecessor, the
+   roster order, every receipt it lists and the bytes each receipt admitted. A missing middle manifest, a
+   changed receipt or blob, swapped manifests, a wrong predecessor or a foreign file in `mirror/runs/`
+   refuses (`FQUARRY-REF-267`, exit 8), and the next run then refuses to extend the chain. Manifests have
+   one spelling, because their digest is what the witness service anchors.
+7. **Zero invented URLs (App. E.1, §38.8):** Pattern-built or unreceipted freeze-time URLs
    are refused by the strict roster loader; `sc.scdot_qpl2`, `ia.dot_t203`, and `atri.costs`
    are absent from `registries/m0_week1_mirror.toml`.
 
@@ -109,6 +121,11 @@ Exit 1 is never emitted.
 
 ## What This Crate Does Not Claim
 
+- **No time from the run chain alone:** The start and end in a run manifest come from the host clock and
+  order nothing. `xtask time-witness submit-runs` hands each manifest digest to the witness service, and
+  `verify-run` then gives one time claim: the manifest existed by the anchored bound. For a `Backfill` that
+  is the only time known. The chain also cannot show that its newest manifests were removed; the public
+  commitment log can.
 - **No independent gate verdict:** The Week-2 producer audit emits `PassSelfVerified` or
   `Fail` only (`ADJ-R1-3`). Only `fquarry-verify` (BD-013 / BD-018) issues `GATE-DATA-02` `Pass`.
 - **No live capture in agent loopback tests:** Loopback fixture tests prove retry, timeout,

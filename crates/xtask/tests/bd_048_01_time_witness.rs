@@ -1,4 +1,5 @@
-//! BD-048.01: the witness service's offline half (`xtask time-witness`).
+//! BD-048.01: the witness service's offline half (`xtask time-witness`), and its use for mirror runs
+//! (BD-018.03).
 //!
 //! The `.ots` bytes in the shared fixture were written by the official `opentimestamps` library.
 
@@ -21,8 +22,8 @@ use xtask::forecast_day1::{
     decode_roster_strict, verify_intake_witness, witness_signing_preimage,
 };
 use xtask::time_witness::{
-    CutReport, OtsFile, REGISTRATION_LEAD_NS, SUBMISSION_SCHEMA, ServiceState, Submission,
-    may_end_retrospective, run_cli,
+    CutReport, OtsFile, REGISTRATION_LEAD_NS, RunKind, SUBMISSION_SCHEMA, ServiceState, Submission,
+    may_end_retrospective, run_cli, submit_runs, verify_run,
 };
 
 const PRINCIPAL: &str = "test-witness";
@@ -37,6 +38,125 @@ fn fixture() -> Value {
 
 fn fixture_ots() -> Vec<u8> {
     decode_hex(fixture()["ots_file"].as_str().unwrap()).unwrap()
+}
+
+/// Write a run manifest as `fquarry-mirror` publishes it. The fields the witness does not read are left out.
+fn publish_run(runs: &Path, sequence: u64, kind: &str) -> (String, Vec<u8>) {
+    let raw = format!(
+        r#"{{"schema":"fquarry.mirror_run.v1","sequence":{sequence},"span":{{"kind":"{kind}"}}}}"#
+    )
+    .into_bytes();
+    let name = format!("{sequence:06}_{}.json", encode_hex(&sha256(&raw)));
+    fs::write(runs.join(&name), &raw).unwrap();
+    (name, raw)
+}
+
+#[test]
+fn mirror_runs_are_submitted_once_and_proven_from_the_log() {
+    let service = Service::new();
+    let [runs, openings] = ["runs", "openings"].map(|name| {
+        let dir = service.dir.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        dir
+    });
+    let submit = || submit_runs(&runs, &openings, "test-mirror", &service.drop_dir());
+    let (_, backfill) = publish_run(&runs, 1, "Backfill");
+    let (_, run) = publish_run(&runs, 2, "Run");
+    let submitted = submit().unwrap();
+    let kinds: Vec<_> = submitted.iter().map(|row| (row.run, row.span)).collect();
+    assert_eq!(kinds, [(1, RunKind::Backfill), (2, RunKind::Run)]);
+    assert_eq!(submit().unwrap(), [], "a second pass submits nothing");
+    let forecast = service.submit("forecast", "author-a");
+
+    let report = service.cut("2026-12-22").unwrap();
+    assert_eq!((report.entry_count, report.refused.len()), (3, 0));
+    let ots_path = service.state.manifest_path(1).with_extension("json.ots");
+    let ots = ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5);
+    fs::write(ots_path, ots).unwrap();
+    let headers = mine_on(sha256(&report.subject.0), BOUND_SECONDS);
+    let done = service
+        .state
+        .complete(
+            1,
+            &headers,
+            &service.key,
+            &service.trust,
+            &TEST_ANCHOR_POLICY,
+        )
+        .unwrap();
+    assert_eq!((done.issued.len(), done.refused.len()), (3, 0));
+
+    let evidence = |raw: &[u8], label: &str| {
+        let dir = service.dir.path().join("state/issued");
+        let dir = dir.join(encode_hex(&sha256(raw)));
+        // Only a forecast gets an intake record; it would say nothing about a mirror run.
+        assert_eq!(names(&dir), [format!("{label}.time.json")]);
+        fs::read(dir.join(format!("{label}.time.json"))).unwrap()
+    };
+    let log = service.log();
+    let run_evidence = evidence(&run, "mirror-run-000002");
+    for (raw, evidence, sequence, span) in [
+        (
+            &backfill,
+            &evidence(&backfill, "mirror-backfill-000001"),
+            1,
+            RunKind::Backfill,
+        ),
+        (&run, &run_evidence, 2, RunKind::Run),
+    ] {
+        let verdict = verify_run(raw, evidence, &log, &TEST_ANCHOR_POLICY).unwrap();
+        assert_eq!((verdict.run, verdict.span), (sequence, span));
+        assert_eq!(verdict.log_manifest, 1);
+        assert_eq!(
+            verdict.existed_by_ns.0,
+            i128::from(BOUND_SECONDS) * 1_000_000_000
+        );
+    }
+
+    // The evidence is for one run manifest, one kind of commitment and one log.
+    let refused = |raw: &[u8], evidence: &[u8], log: &CommitmentLog, reason: &str| {
+        let err = verify_run(raw, evidence, log, &TEST_ANCHOR_POLICY).unwrap_err();
+        assert_eq!(err.exit_code, 8);
+        assert!(err.message.contains(reason), "{err}");
+    };
+    let dated = String::from_utf8(run.clone()).unwrap();
+    let dated = dated.replace("\"sequence\":2", "\"sequence\":3");
+    refused(dated.as_bytes(), &run_evidence, &log, "does not hold");
+    let forecast_evidence = service
+        .dir
+        .path()
+        .join("state/issued")
+        .join(forecast.commitment_digest.to_string())
+        .join("opp-forecast.time.json");
+    let forecast_evidence = fs::read(forecast_evidence).unwrap();
+    refused(&run, &forecast_evidence, &log, "does not hold");
+    let other = Service::new();
+    other.submit("other", "author-a");
+    other.cut("2026-12-22").unwrap();
+    refused(&run, &run_evidence, &other.log(), "another manifest");
+}
+
+#[test]
+fn a_run_manifest_that_does_not_match_its_name_is_not_submitted() {
+    let service = Service::new();
+    let runs = service.dir.path().join("runs");
+    fs::create_dir(&runs).unwrap();
+    let (name, raw) = publish_run(&runs, 1, "Run");
+    let submit = || {
+        submit_runs(
+            &runs,
+            service.dir.path(),
+            "test-mirror",
+            &service.drop_dir(),
+        )
+    };
+
+    fs::write(runs.join(&name), [raw.as_slice(), b"\n"].concat()).unwrap();
+    assert!(submit().unwrap_err().message.contains("verify-runs"));
+    fs::write(runs.join(&name), &raw).unwrap();
+    fs::rename(runs.join(&name), runs.join(name.replacen('1', "2", 1))).unwrap();
+    assert!(submit().unwrap_err().message.contains("verify-runs"));
+    assert_eq!(names(&service.drop_dir()), Vec::<String>::new());
 }
 
 /// Two synthetic forecasts whose manifests were really stamped on 2026-12-22, with the finished stamps and
@@ -252,7 +372,11 @@ fn the_witness_cannot_be_the_author_and_bad_files_are_kept_apart() {
     let report = service.cut("2026-12-22").unwrap();
     assert_eq!(report.entry_count, 1);
     assert!(service.holds(1, &good) && !service.holds(1, &own));
-    let refused: Vec<&str> = report.refused.iter().map(|(name, _)| name.as_str()).collect();
+    let refused: Vec<&str> = report
+        .refused
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
     assert_eq!(refused, ["junk.json", "link.json", "own.json"]);
     assert!(report.refused[2].1.contains("cannot witness its own"));
 
@@ -286,12 +410,7 @@ fn a_damaged_log_stops_the_service() {
     fs::write(service.state.log_path(), raw.replacen(":1,", ":2,", 1)).unwrap();
     let err = service
         .state
-        .cut(
-            &service.drop_dir(),
-            "2026-12-23",
-            &service.key,
-            PRINCIPAL,
-        )
+        .cut(&service.drop_dir(), "2026-12-23", &service.key, PRINCIPAL)
         .unwrap_err();
     assert_eq!(err.exit_code, 8);
 }
@@ -327,11 +446,7 @@ fn completion_issues_a_signed_record_whose_evidence_verifies() {
     assert!(err.message.contains("not anchored"), "{err}");
     assert!(service.log().proof_digest(1).is_none());
 
-    fs::write(
-        &ots_path,
-        ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5),
-    )
-    .unwrap();
+    fs::write(&ots_path, ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5)).unwrap();
     let done = complete().unwrap();
     assert_eq!(done.issued.len(), 1);
     assert_eq!(service.log().proof_digest(1), Some(&done.proof_digest));
@@ -389,16 +504,35 @@ fn real_time_stamps_admit_one_forecast_and_find_the_other_late() {
             .lines()
             .map(|line| BlockHeader(HexBytes::parse(line).unwrap()))
             .collect();
-        let done = service
-            .state
-            .complete(
+        let complete = |headers: &[BlockHeader]| {
+            service.state.complete(
                 sequence,
-                &headers,
+                headers,
                 &service.key,
                 &service.trust,
                 &ANCHOR_POLICY,
             )
-            .unwrap();
+        };
+        // The stamp also holds paths to other blocks. They must not hide what is wrong with these headers.
+        assert!(
+            OtsFile::read(&stamped(part, "manifest.ots"))
+                .unwrap()
+                .bitcoin
+                .len()
+                > 1
+        );
+        let mut broken = headers.clone();
+        broken[6] = broken[5].clone();
+        let err = complete(&broken).unwrap_err();
+        assert!(
+            err.message.contains("does not name the header before it"),
+            "{err}"
+        );
+        broken.reverse();
+        let err = complete(&broken).unwrap_err();
+        assert!(err.message.contains("Merkle root"), "{err}");
+
+        let done = complete(&headers).unwrap();
         let bound = done.upper_time_bound_ns.0;
         assert_eq!(bound.to_string(), expected["upper_time_bound_ns"]);
 
@@ -461,10 +595,10 @@ fn an_entry_changed_after_the_cut_gets_no_signed_record() {
     let honest = service.submit("honest", "author-a");
     let swapped = service.submit("swapped", "author-a");
     let report = service.cut("2026-12-22").unwrap();
-    let filed = service.dir.path().join(format!(
-        "state/entries/000001/{}.json",
-        swapped.entry()
-    ));
+    let filed = service
+        .dir
+        .path()
+        .join(format!("state/entries/000001/{}.json", swapped.entry()));
     let mut better = swapped.clone();
     better.commitment_digest = HexBytes(sha256(b"written after the outcome"));
     fs::write(&filed, serde_json::to_vec(&better).unwrap()).unwrap();

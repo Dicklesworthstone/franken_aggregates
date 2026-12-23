@@ -3,13 +3,15 @@
 
 use crate::canary::evaluate_canary_and_schema;
 use crate::custody::{ExecutionPrincipal, MirrorConfig, enforce_mirror_custody};
-use crate::roster::RosterEntry;
+use crate::roster::{MirrorRoster, RosterEntry};
 use crate::types::{
-    AvailabilityBound, Digest, EndpointStatus, LaneSnapshotRecord, MirrorError, MirrorFailure,
-    MirrorOutcome, MirrorReceipt, RefusalCode, SnapshotLane, TermsReceipt,
+    AvailabilityBound, Digest, EndpointStatus, LaneSnapshotRecord, MIRROR_RUN_SCHEMA, MirrorError,
+    MirrorFailure, MirrorOutcome, MirrorReceipt, MirrorRunManifest, MirrorRunSpan, RefusalCode,
+    RunReceipt, SnapshotLane, TermsReceipt,
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const LANE_ARCHIVE_SCHEMA: &str = "fquarry.mirror_lane_archive.v1";
+/// A receipt is a few hundred bytes. Larger blobs are payloads or terms and are not parsed.
+const MAX_RECEIPT_BYTES: u64 = 1 << 16;
+
+/// What [`MirrorCas::verify_runs`] checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunChainReport {
+    /// Digest and content of every manifest, oldest first.
+    pub manifests: Vec<(Digest, MirrorRunManifest)>,
+    /// Receipts read back, over all manifests.
+    pub receipts: usize,
+    /// Distinct payload and terms blobs read back.
+    pub blobs: usize,
+}
 
 /// Bind the source contract and terms that held at capture, even after either changes.
 /// The archive digest also covers the lane, vintage and all supplied time bounds.
@@ -74,6 +89,11 @@ impl MirrorCas {
         self.root.join("lanes")
     }
 
+    /// Published run manifests, `<sequence>_<digest>.json`, each a link to its blob.
+    pub fn runs_dir(&self) -> PathBuf {
+        self.root.join("runs")
+    }
+
     /// Directory for durable shared state (e.g. SEC token bucket lock + state).
     pub fn state_dir(&self) -> PathBuf {
         self.root.join("state")
@@ -111,6 +131,7 @@ impl MirrorCas {
             self.terms_dir(),
             self.receipts_dir(),
             self.lanes_dir(),
+            self.runs_dir(),
             self.state_dir(),
         ] {
             fs::create_dir_all(&dir).map_err(|e| {
@@ -381,6 +402,224 @@ impl MirrorCas {
             ));
         }
         Ok(Some(receipt))
+    }
+
+    /// Publish the manifest of one complete run. `receipts` may come in fetch order; the manifest
+    /// lists exactly one per roster entry, in roster order.
+    ///
+    /// Call this after the last receipt is stored: a run that stops earlier leaves its receipts in the
+    /// store and no manifest.
+    pub fn append_run(
+        &self,
+        roster_raw: &[u8],
+        started_utc: i64,
+        ended_utc: i64,
+        receipts: Vec<RunReceipt>,
+        principal: &ExecutionPrincipal,
+        config: &MirrorConfig,
+    ) -> Result<(MirrorRunManifest, Digest), MirrorError> {
+        let frozen = MirrorRoster::from_toml_bytes(roster_raw)?;
+        let sources = &frozen.roster.sources;
+        let given = receipts.len();
+        let mut by_source: BTreeMap<String, Digest> = receipts
+            .into_iter()
+            .map(|row| (row.source_id, row.receipt))
+            .collect();
+        let ordered: Vec<RunReceipt> = sources
+            .iter()
+            .filter_map(|entry| by_source.remove_entry(&entry.source_id))
+            .map(|(source_id, receipt)| RunReceipt { source_id, receipt })
+            .collect();
+        if given != sources.len() || ordered.len() != sources.len() {
+            return Err(integrity(format!(
+                "a run needs one receipt for each of {} roster entries; {given} came, {} match",
+                sources.len(),
+                ordered.len()
+            )));
+        }
+        // The roster is stored too, so the order can still be checked when the roster file is gone.
+        self.put_bytes_verified(roster_raw, principal, config)?;
+        let span = MirrorRunSpan::Run {
+            roster_digest: frozen.raw_digest,
+            started_utc,
+            ended_utc,
+        };
+        self.publish_run(span, ordered, principal, config)
+    }
+
+    /// Publish every receipt that earlier runs stored as manifest 1, marked `Backfill`.
+    pub fn backfill_runs(
+        &self,
+        principal: &ExecutionPrincipal,
+        config: &MirrorConfig,
+    ) -> Result<(MirrorRunManifest, Digest), MirrorError> {
+        self.ensure_dirs(principal, config)?;
+        let mut found = Vec::new();
+        for shard in read_dir_sorted(&self.blobs_dir())? {
+            for path in read_dir_sorted(&shard)? {
+                let name = path.file_name().and_then(|name| name.to_str());
+                let Some(digest) = name.and_then(|name| Digest::from_hex(name).ok()) else {
+                    continue;
+                };
+                let size = fs::metadata(&path)
+                    .map_err(|e| integrity(format!("inspect '{}': {e}", path.display())))?
+                    .len();
+                if size > MAX_RECEIPT_BYTES {
+                    continue;
+                }
+                let bytes = self.read_verified(&Self::uri_for_digest(&digest), &digest)?;
+                if let Ok(receipt) = serde_json::from_slice::<MirrorReceipt>(&bytes)
+                    && receipt.receipt_digest()? == digest
+                {
+                    found.push((receipt.attempted_utc, receipt.source_id, digest));
+                }
+            }
+        }
+        if found.is_empty() {
+            return Err(MirrorError::new(
+                RefusalCode::UsageError,
+                "the store holds no receipts to backfill",
+            ));
+        }
+        found.sort();
+        let receipts = found
+            .into_iter()
+            .map(|(_, source_id, receipt)| RunReceipt { source_id, receipt })
+            .collect();
+        self.publish_run(MirrorRunSpan::Backfill, receipts, principal, config)
+    }
+
+    fn publish_run(
+        &self,
+        span: MirrorRunSpan,
+        receipts: Vec<RunReceipt>,
+        principal: &ExecutionPrincipal,
+        config: &MirrorConfig,
+    ) -> Result<(MirrorRunManifest, Digest), MirrorError> {
+        self.ensure_dirs(principal, config)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.state_dir().join("runs.lock"))
+            .map_err(|e| integrity(format!("open the run lock: {e}")))?;
+        lock.lock_exclusive()
+            .map_err(|e| integrity(format!("take the run lock: {e}")))?;
+        let published = self.list_runs()?;
+        if span == MirrorRunSpan::Backfill && !published.is_empty() {
+            return Err(MirrorError::new(
+                RefusalCode::UsageError,
+                "a backfill can only be the first run manifest",
+            ));
+        }
+        if let Some((sequence, digest, path)) = published.last() {
+            self.read_run(*sequence, digest, path)?;
+        }
+        let manifest = MirrorRunManifest {
+            schema: MIRROR_RUN_SCHEMA.to_string(),
+            sequence: published.len() as u64 + 1,
+            previous: published.last().map(|(_, digest, _)| *digest),
+            span,
+            receipts,
+        };
+        let (digest, uri) = self.put_bytes_verified(&manifest.to_bytes()?, principal, config)?;
+        let (blob, _) = self.path_for_uri(&uri)?;
+        let name = format!("{:06}_{digest}.json", manifest.sequence);
+        fs::hard_link(blob, self.runs_dir().join(name))
+            .map_err(|e| integrity(format!("publish run manifest: {e}")))?;
+        fs::File::open(self.runs_dir())
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| integrity(format!("sync the run folder: {e}")))?;
+        Ok((manifest, digest))
+    }
+
+    /// The published manifests by number. A gap, a repeat or a foreign file refuses.
+    fn list_runs(&self) -> Result<Vec<(u64, Digest, PathBuf)>, MirrorError> {
+        if !self.runs_dir().exists() {
+            return Ok(Vec::new());
+        }
+        let mut runs = Vec::new();
+        for path in read_dir_sorted(&self.runs_dir())? {
+            let name = path.file_name().and_then(|name| name.to_str());
+            let (sequence, digest) = name
+                .and_then(|name| name.strip_suffix(".json")?.split_once('_'))
+                .and_then(|(number, hex)| {
+                    Some((number.parse::<u64>().ok()?, Digest::from_hex(hex).ok()?))
+                })
+                .ok_or_else(|| integrity(format!("not a run manifest: '{}'", path.display())))?;
+            let expected = runs.len() as u64 + 1;
+            if sequence != expected {
+                return Err(integrity(format!(
+                    "run manifest {expected} is missing or repeated; found {sequence}"
+                )));
+            }
+            runs.push((sequence, digest, path));
+        }
+        Ok(runs)
+    }
+
+    fn read_run(
+        &self,
+        sequence: u64,
+        digest: &Digest,
+        path: &Path,
+    ) -> Result<MirrorRunManifest, MirrorError> {
+        let bytes = self.read_verified(&Self::uri_for_digest(digest), digest)?;
+        let published = fs::read(path)
+            .map_err(|e| integrity(format!("read run manifest '{}': {e}", path.display())))?;
+        let manifest = MirrorRunManifest::decode(&bytes)?;
+        if published != bytes || manifest.sequence != sequence {
+            return Err(integrity(format!(
+                "the file of run manifest {sequence} holds something else"
+            )));
+        }
+        Ok(manifest)
+    }
+
+    /// Check the whole chain: every manifest, its link, the roster order, each receipt, and the bytes
+    /// each receipt admitted. Missing or changed bytes anywhere refuse with `FQUARRY-REF-267`.
+    pub fn verify_runs(&self) -> Result<RunChainReport, MirrorError> {
+        let mut manifests: Vec<(Digest, MirrorRunManifest)> = Vec::new();
+        let mut receipts = 0;
+        let mut blobs = BTreeSet::new();
+        for (sequence, digest, path) in self.list_runs()? {
+            let manifest = self.read_run(sequence, &digest, &path)?;
+            if manifest.previous != manifests.last().map(|(digest, _)| *digest) {
+                return Err(integrity(format!(
+                    "run manifest {sequence} names another predecessor"
+                )));
+            }
+            if let MirrorRunSpan::Run { roster_digest, .. } = &manifest.span {
+                let raw =
+                    self.read_verified(&Self::uri_for_digest(roster_digest), roster_digest)?;
+                let roster = MirrorRoster::from_toml_bytes(&raw)?.roster;
+                let expected = roster.sources.iter().map(|entry| &entry.source_id);
+                if !expected.eq(manifest.receipts.iter().map(|row| &row.source_id)) {
+                    return Err(integrity(format!(
+                        "run manifest {sequence} does not follow its roster"
+                    )));
+                }
+            }
+            for row in &manifest.receipts {
+                let receipt = self.load_mirror_receipt_by_digest(&row.source_id, &row.receipt)?;
+                receipts += 1;
+                let Some(snapshot) = receipt.admitted_snapshot() else {
+                    continue;
+                };
+                for content in [snapshot.content_sha256, snapshot.terms_sha256].map(Digest) {
+                    if blobs.insert(content) {
+                        self.read_verified(&Self::uri_for_digest(&content), &content)?;
+                    }
+                }
+            }
+            manifests.push((digest, manifest));
+        }
+        Ok(RunChainReport {
+            manifests,
+            receipts,
+            blobs: blobs.len(),
+        })
     }
 
     /// Append an immutable capture with the source and terms used by that fetch.
@@ -684,6 +923,17 @@ fn sanitize_source_id(source_id: &str) -> String {
             }
         })
         .collect()
+}
+
+fn read_dir_sorted(dir: &Path) -> Result<Vec<PathBuf>, MirrorError> {
+    let failed = |e| integrity(format!("scan '{}': {e}", dir.display()));
+    let mut paths = fs::read_dir(dir)
+        .map_err(failed)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(failed)?;
+    paths.sort();
+    Ok(paths)
 }
 
 fn atomic_write_json(path: &Path, bytes: &[u8]) -> Result<(), MirrorError> {

@@ -1,0 +1,89 @@
+{
+  "roster_id": "bd-018.03.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "run"
+      ],
+      "step": "run-1",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "run"
+      ],
+      "step": "run-2",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "run"
+      ],
+      "step": "run-3",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "manifests",
+        "receipts",
+        "runs"
+      ],
+      "step": "verify-chain",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "message"
+      ],
+      "step": "deleted-day",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "message"
+      ],
+      "step": "edited-receipt",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "message"
+      ],
+      "step": "swapped-days",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "manifests",
+        "runs"
+      ],
+      "step": "interrupted-run",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "execution_mode",
+        "submitted"
+      ],
+      "step": "submit-runs",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "cut",
+        "execution_mode"
+      ],
+      "step": "witness-cut",
+      "world": "Reality"
+    }
+  ]
+}
