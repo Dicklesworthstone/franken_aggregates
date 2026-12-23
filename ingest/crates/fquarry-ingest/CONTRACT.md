@@ -22,6 +22,14 @@ successful report. Existing source policy, suppression and structural classifier
 in this crate. `QuarantinedRow.row_number` remains the one-based logical data-record
 ordinal; codec errors also identify physical source positions without source contents.
 
+The dialect row's `quote_rule` picks the codec's quoting rule (BD-019.04). It is `rfc4180` unless the
+row says otherwise, and only `msha_pipe_zip_v1` says `publisher_unescaped`. An unknown value refuses
+the registry (FQUARRY-REF-260, exit 3). Under `publisher_unescaped` a record of the wrong width
+refuses the file instead of being quarantined, because it has more than one reading. The outcome
+then also carries `unescaped_quoting`: how many cells hold an inner quote, and the SHA-256 of the
+file rebuilt from its decoded cells. Main refuses a worker reply whose digest differs from the
+original member's, so a cell that lost a byte cannot pass.
+
 Malformed-width PII redaction and residual scans cover the complete logical record,
 including embedded newlines. The shared synthetic fixture and standalone integration
 tests compare all report fields and canonical digests with the main CLI, including the
@@ -84,6 +92,7 @@ or trust cached formula results. Selected formulas, error/boolean/date/cached-st
 intersecting merges or conditional formats, unsupported numeric date/percentage/currency/
 custom formats, duplicate coordinates, malformed XML, DTDs and external relationships
 refuse FQUARRY-REF-261 (exit 8). Known plain numeric formats do not change native units.
+A custom format is plain only if its code groups digits and sets decimals, such as `#,##0.0??`.
 
 Decimal and exponent integer values are expanded exactly without binary floating point.
 Nonintegral or out-of-i128 values remain lexical text, so the existing worker total refuses
@@ -117,6 +126,39 @@ row conservation, exact totals, suppression, privacy, styles, formula refusal an
 Source-specific layout admission and CAS-pinned PA/VA/USGS known-answer qualification remain
 separate unfinished work. These tests never substitute for real source
 captures or independent GATE-DATA-01/03 verification.
+
+### Repeated tables with subtotals (BD-019.05)
+
+DESIGN: the PA DEP workbook prints one table per county on one sheet, each with its own header and
+subtotal. `WorkbookSelection.repeated_tables` reads such a sheet. The caller names the outer row range,
+the key column that every data row fills, the whole-number column that the subtotals add up, the columns
+that may go on below a data row, an optional output column for the table's title, whether every table
+must have a subtotal, and an optional row with the grand total. Nothing is inferred from a word:
+`Total Recycling Corp` is an operator.
+
+Each row in the range is exactly one of these. A row that is none of them refuses the workbook with
+FQUARRY-REF-261 (exit 8), and so does a merged cell or conditional format that touches rows 2 to 5.
+
+1. Blank: no value, or only spaces.
+2. Header: every selected column repeats its declared text exactly. It opens a table. The first one must
+   be at `header_row`.
+3. Data: the key is filled, the total is a whole number, and there is no formula.
+4. Continued: text only in columns that may go on, below a data row of the same table. The text is added
+   to that row after a line break. The PA file lists further minerals of a permit this way.
+5. Subtotal: the total column holds a formula. It closes the table.
+6. Title: text only and no key, outside a table. With `title_column`, exactly one title row between two
+   tables must hold a single value, and that value is added to each data row of the next table.
+
+Only data rows enter the row-conservation report. `workbook.repeated_tables` accounts for the others and
+gives each table's header row, row count and exact sum, with the subtotal's row, printed value and
+difference from the sum. A difference is reported. It drops, changes and repairs no row. The printed value
+is the one the publisher's program saved. If the formula is one `SUM` over the total column, its first and
+last row are reported as evidence; no formula is evaluated. Titles and other source text do not enter the
+report. If no subtotal is required, a total typed as a plain number cannot be told from a data row.
+
+The selection for the captured PA workbook is `tests/fixtures/pa_dep_im_2025_tables.json`. The ignored test
+`captured_pa_workbook_adds_up_and_only_potter_county_differs` reads that file on the mirror host, where it
+must stay. All other tests build invented workbooks.
 
 ## Explicit native CFB/BIFF8 tables
 
@@ -235,6 +277,56 @@ row, column and null-cell counts. The tests use synthetic native JSON to check
 exact values, row conservation, pointer semantics, response scope, suppression,
 nulls, malformed records, privacy and budgets. They establish no live-source,
 licence, pagination or independent milestone admission.
+
+## Tables on the pages of a PDF (BD-019.06)
+
+DESIGN: `QuarantineOptions.pdf_table` describes one table, on one page or on consecutive pages of one layout,
+for the `pdf_extracted_table` container only. Nothing about the layout is guessed. The caller gives the pages,
+how the line above the table begins, how the lowest line of the column headings begins, how the first line below
+the table begins, the left and right edge of every column, what a column may hold, and the column in which
+every row has exactly one word. Lengths are in hundredths of a point.
+
+**The extractor.** `[pdf_extractor]` in `registries/dialects.toml` pins one external program, `pdftotext` from
+Poppler, and the library that decides where words are, each by path and SHA-256. The program is never linked. It
+is started for one document with `-tsv`, gets the bytes through a pipe and no environment, and prints at most
+8 MiB. Both files are hashed before it starts. A different file refuses with FQUARRY-REF-232 (exit 8), and a
+missing one with FQUARRY-REF-235 (exit 5). A nonzero exit or any message on its error stream refuses the
+document. `-tsv` is used and not `-layout`, because it gives the place of every word; `-layout` turns places into
+spaces, which a second reader would have to guess back.
+
+**Rows and cells.** A word belongs to the column that it lies in completely, and to the row whose middle it
+shares within `row_tolerance`. A word between the headings and the end of the table that fits no column or no row
+refuses the table, and so does an empty cell. So no row or figure is lost unseen. A column is `integer`,
+`decimal`, `code`, `letter` or `label`, and a cell of any other form refuses. A column can be `not_extracted`, for
+names that wrap over several lines; its words are counted and left out of the output. `label` and `code` columns
+must be registered as text in the dialect, so a code keeps its leading zeros. `no_figure` lists printed marks
+that say there is no figure. They become `Absent(NotObservable)`. The dialect's suppression tokens stay agency
+suppression, and one mark cannot be both. With `flag`, a mark after a figure stays with it and the cell is text.
+
+**Printed totals.** `totals` says which columns add up to which in every row, whether the last row holds column
+totals, and how the page rounds. `src/margins.rs` adds up each such line and compares it with the printed total.
+
+- DERIVATION. A printed figure is off by at most half its unit, so a line's allowance is half the sum of the
+  units of its figures, the total included. For `k` addends of one unit `u` that is `(k + 1) * u / 2`. Exact
+  figures have no allowance. An error up to the allowance can go unseen, and the report gives the allowance.
+- With row and column totals, a wrong figure breaks one row and one column, which locates it (`suspect`).
+  `evidence` is then `crossed`: any error in one, two or three figures is seen if it is larger than the
+  allowance. Four errors at the corners of a rectangle can cancel, and are not seen.
+- `partial`: some figure is in fewer than two such lines. `no_margin_evidence`: nothing was added up.
+- A line with a withheld cell is `suppressed_in_margin` and is not added up, because its total less its other
+  cells is the withheld figure. In a table with a withheld cell no line gives a difference.
+- A line that does not add up refuses the table with FQUARRY-REF-261 (exit 8, `pdf_totals_mismatch`). The
+  refusal carries the report. No figure is changed to make a total fit.
+
+The total row is excluded from the accepted rows as a structural subtotal. `QuarantineOutcome.pdf_table` holds
+digests, the extractor's identity, rows per page, counts per column and the margin report. Of the table's
+figures, it holds only printed totals.
+
+The selections for the captured documents are in `tests/fixtures/`: Oklahoma production by mineral (2025), USGS
+Mineral Industry Surveys Table 2 (2026 Q2), and the TxDOT bituminous and concrete quality catalogs (2026). The three
+ignored tests `captured_*` in `tests/pdf_quarantine.rs` read the documents on the mirror host, where they must
+stay. All other tests use a script in the extractor's place that prints invented words, so they show nothing
+about Poppler. `tests/e2e/bd-019.06.sh` runs the pinned program on PDFs with invented figures.
 
 ## Supervised quarantine worker
 

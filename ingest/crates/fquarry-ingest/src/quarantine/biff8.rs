@@ -29,6 +29,9 @@ pub(super) fn decode_table(
     selection
         .validate()
         .map_err(|_| refusal("invalid_workbook_table_selection"))?;
+    if selection.repeated_tables.is_some() {
+        return Err(refusal("repeated_tables_require_xlsx"));
+    }
     if selection.last_data_row > 65_536
         || selection
             .columns

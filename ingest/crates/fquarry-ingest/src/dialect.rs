@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::corpus::delimited::QuoteRule;
+use fquarry_wire::corpus::pdf_table::PdfExtractorPin;
 use fquarry_wire::corpus::{CORPUS_WIRE_BUDGET, FMT_DIALECT_1};
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +28,8 @@ pub struct DialectRegistryFile {
     pub schema_version: String,
     pub registry_id: String,
     pub milestone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_extractor: Option<PdfExtractorPin>,
     pub dialects: Vec<DialectRow>,
 }
 
@@ -50,6 +54,8 @@ pub struct DialectRow {
     pub suppression_tokens: Vec<String>,
     #[serde(default)]
     pub untrusted_text_columns: Vec<String>,
+    #[serde(default)]
+    pub quote_rule: QuoteRule,
     pub notes: String,
 }
 
@@ -214,7 +220,7 @@ impl DialectRegistryFile {
 pub mod partner {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::DialectRow;
+    use super::{DialectRow, QuoteRule};
     use crate::{FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
 
     /// Static schema map entry for one of the seven §6.5 synthetic operator export families.
@@ -266,6 +272,7 @@ pub mod partner {
                     .iter()
                     .map(|s| (*s).to_owned())
                     .collect(),
+                quote_rule: QuoteRule::Rfc4180,
                 notes: self.notes.to_owned(),
             }
         }

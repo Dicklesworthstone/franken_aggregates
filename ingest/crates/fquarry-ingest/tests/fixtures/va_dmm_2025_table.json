@@ -1,0 +1,17 @@
+{
+  "sheet": "2025",
+  "header_row": 4,
+  "first_data_row": 5,
+  "last_data_row": 426,
+  "columns": [
+    {"column": "A", "expected_header": "COMPANY NAME                  ", "output_header": "COMPANY"},
+    {"column": "B", "expected_header": "PERMIT ", "output_header": "PERMIT_NO"},
+    {"column": "C", "expected_header": "MINE NAME           ", "output_header": "MINE_NAME"},
+    {"column": "D", "expected_header": "COUNTY", "output_header": "COUNTY"},
+    {"column": "E", "expected_header": "TYPE", "output_header": "COMMODITY"},
+    {"column": "F", "expected_header": "EMPLOYEES", "output_header": "EMPLOYEES"},
+    {"column": "G", "expected_header": "Total Hours", "output_header": "HOURS"},
+    {"column": "H", "expected_header": "# ACCIDS", "output_header": "ACCIDENTS"},
+    {"column": "I", "expected_header": " TONNAGE", "output_header": "SOURCE_TONS"}
+  ]
+}

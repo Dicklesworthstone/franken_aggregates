@@ -1,0 +1,20 @@
+{
+  "sheet": "2025 Industrial Minerals Mines",
+  "header_row": 6,
+  "first_data_row": 7,
+  "last_data_row": 1314,
+  "columns": [
+    {"column": "A", "expected_header": "Company", "output_header": "OPERATOR_NAME"},
+    {"column": "B", "expected_header": "Permit", "output_header": "PERMIT_ID"},
+    {"column": "C", "expected_header": "Site Name", "output_header": "MINE_NAME"},
+    {"column": "D", "expected_header": "Acres", "output_header": "ACRES"},
+    {"column": "E", "expected_header": "Production", "output_header": "PRODUCTION_TONS"},
+    {"column": "F", "expected_header": "Mineral", "output_header": "MINERAL"},
+    {"column": "G", "expected_header": "Used", "output_header": "EXPLOSIVES_USED"},
+    {"column": "H", "expected_header": "Employees", "output_header": "EMPLOYEES"},
+    {"column": "I", "expected_header": "Worked", "output_header": "HOURS"},
+    {"column": "J", "expected_header": "Fatal", "output_header": "FATAL_ACCIDENTS"},
+    {"column": "K", "expected_header": "Non-Fatal", "output_header": "NON_FATAL_ACCIDENTS"}
+  ],
+  "repeated_tables": {"first_row": 4, "key_column": "PERMIT_ID", "total_column": "PRODUCTION_TONS", "continued_columns": ["MINERAL"], "title_column": "COUNTY", "subtotal_required": true, "grand_total_row": 1318}
+}

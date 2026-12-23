@@ -1,0 +1,23 @@
+{
+  "first_page": 18,
+  "last_page": 18,
+  "heading": "Table 11. Rated Values for Lightweight Surface Treatment Aggregate",
+  "header_end": "Code Code",
+  "ends": ["*These ratings"],
+  "columns": [
+    {"left": 0, "right": 19200, "content": "not_extracted"},
+    {"left": 19200, "right": 26200, "content": "code", "output_header": "PRODUCER_CODE"},
+    {"left": 26200, "right": 32500, "content": "code", "output_header": "MATERIAL_CODE"},
+    {"left": 32500, "right": 38000, "content": "integer", "output_header": "RSPSHM"},
+    {"left": 38000, "right": 43800, "content": "integer", "output_header": "RSPS_3"},
+    {"left": 43800, "right": 49500, "content": "integer", "output_header": "RSPS_4"},
+    {"left": 49500, "right": 55000, "content": "integer", "output_header": "RSFTHM"},
+    {"left": 55000, "right": 60500, "content": "integer", "output_header": "RSFT3"},
+    {"left": 60500, "right": 66000, "content": "integer", "output_header": "RSFT4"},
+    {"left": 66000, "right": 71500, "content": "decimal", "output_header": "ABSORPTION"},
+    {"left": 71500, "right": 77200, "content": "decimal", "output_header": "UNIT_WEIGHT"}
+  ],
+  "row_column": "PRODUCER_CODE",
+  "row_tolerance": 400,
+  "flag": "*"
+}

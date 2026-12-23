@@ -3,9 +3,12 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use fquarry_wire::corpus::quarantine_worker::{WorkbookProvenance, WorkbookSelection};
 use roxmltree::{Document, Node, ParsingOptions};
+
+mod repeated_tables;
 
 use super::zip_container::BoundedZipArchive;
 use crate::dialect::DialectRow;
@@ -134,7 +137,17 @@ pub(super) fn decode_table(
     };
     let sheet_bytes = read_part(&mut archive, &sheet_rel.target, &mut expanded)?;
     let sheet = parse_xml(&sheet_bytes)?;
-    let table = selected_table(&sheet, selection, &shared, &formats, &pii)?;
+    if !sheet.root_element().has_tag_name((SHEET_NS, "worksheet")) {
+        return Err(refusal("invalid_xlsx_worksheet"));
+    }
+    let reader = CellReader::new(selection, &shared, &formats, &pii);
+    let (table, repeated_tables) = match &selection.repeated_tables {
+        None => (selected_table(sheet.root_element(), reader)?, None),
+        Some(repeated) => {
+            let (table, report) = repeated_tables::read(sheet.root_element(), reader, repeated)?;
+            (table, Some(report))
+        }
+    };
     Ok(DecodedTable {
         text: table.text,
         numeric_raw_for_scan: table.numeric_raw_for_scan,
@@ -145,6 +158,7 @@ pub(super) fn decode_table(
             shared_strings_sha256: shared_digest,
             expanded_xml_bytes: expanded as u64,
             archive_entries: archive.len() as u64,
+            repeated_tables,
         },
     })
 }
@@ -474,17 +488,21 @@ fn decode_xstring(text: &str) -> Result<String, IngestError> {
     Ok(result)
 }
 
+/// A number format that only groups digits and sets decimals, such as `#,##0.0??`. A comma that is
+/// not between two digit places divides by a thousand, so it is not plain.
+fn plain_format_code(code: &str) -> bool {
+    let (whole, decimals) = code.split_once('.').unwrap_or((code, "0"));
+    whole
+        .split(',')
+        .all(|group| !group.is_empty() && group.bytes().all(|b| matches!(b, b'#' | b'0')))
+        && !decimals.is_empty()
+        && decimals.bytes().all(|b| matches!(b, b'#' | b'0' | b'?'))
+}
+
 /// Retain numeric values only under known plain numeric formats. Date, time,
-/// percentage, currency, custom and inherited nonnumeric styles are not inferred.
+/// percentage, currency, other custom and inherited nonnumeric styles are not inferred.
 fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
-    fn plain_format(node: Node<'_, '_>) -> Result<bool, IngestError> {
-        let id = node
-            .attribute("numFmtId")
-            .unwrap_or("0")
-            .parse::<u32>()
-            .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
-        Ok(matches!(id, 0..=4 | 11..=13 | 37..=40 | 48 | 49))
-    }
+    let mut plain_custom = BTreeSet::new();
     let root = doc.root_element();
     if !root.has_tag_name((SHEET_NS, "styleSheet")) {
         return Err(refusal("invalid_xlsx_styles"));
@@ -498,8 +516,19 @@ fn numeric_styles(doc: &Document<'_>) -> Result<Vec<bool>, IngestError> {
             if !node.has_tag_name((SHEET_NS, "numFmt")) || id < 164 || !ids.insert(id) {
                 return Err(refusal("invalid_xlsx_numeric_style"));
             }
+            if node.attribute("formatCode").is_some_and(plain_format_code) {
+                plain_custom.insert(id);
+            }
         }
     }
+    let plain_format = |node: Node<'_, '_>| -> Result<bool, IngestError> {
+        let id = node
+            .attribute("numFmtId")
+            .unwrap_or("0")
+            .parse::<u32>()
+            .map_err(|_| refusal("invalid_xlsx_numeric_style"))?;
+        Ok(matches!(id, 0..=4 | 11..=13 | 37..=40 | 48 | 49) || plain_custom.contains(&id))
+    };
     let mut bases = Vec::new();
     if let Some(container) = unique_child(root, "cellStyleXfs")? {
         for node in container.children().filter(|node| node.is_element()) {
@@ -540,29 +569,112 @@ struct TableValues {
     normalized_pii_values: Vec<String>,
 }
 
-fn selected_table(
-    doc: &Document<'_>,
-    selection: &WorkbookSelection,
-    shared: &[String],
-    formats: &[bool],
-    pii: &BTreeSet<String>,
-) -> Result<TableValues, IngestError> {
-    let root = doc.root_element();
-    if !root.has_tag_name((SHEET_NS, "worksheet")) {
-        return Err(refusal("invalid_xlsx_worksheet"));
+/// Reads cells of the selected columns, within one byte budget, and keeps the numeric spellings that
+/// the personal-data scan needs.
+struct CellReader<'a> {
+    selection: &'a WorkbookSelection,
+    /// Position in `selection.columns` by worksheet column.
+    columns: BTreeMap<u32, usize>,
+    shared: &'a [String],
+    formats: &'a [bool],
+    pii: &'a BTreeSet<String>,
+    bytes: usize,
+    numeric_raw_for_scan: Vec<String>,
+    normalized_pii_values: Vec<String>,
+}
+
+impl<'a> CellReader<'a> {
+    fn new(
+        selection: &'a WorkbookSelection,
+        shared: &'a [String],
+        formats: &'a [bool],
+        pii: &'a BTreeSet<String>,
+    ) -> Self {
+        let columns = selection.columns.iter().enumerate();
+        Self {
+            selection,
+            columns: columns
+                .map(|(index, column)| (column.column_index().expect("validated column"), index))
+                .collect(),
+            shared,
+            formats,
+            pii,
+            bytes: 0,
+            numeric_raw_for_scan: Vec::new(),
+            normalized_pii_values: Vec::new(),
+        }
     }
-    let columns: BTreeMap<u32, usize> = selection
-        .columns
-        .iter()
-        .enumerate()
-        .map(|(index, column)| (column.column_index().expect("validated column"), index))
-        .collect();
+
+    fn read(
+        &mut self,
+        cell: Node<'_, '_>,
+        index: usize,
+        is_header: bool,
+    ) -> Result<String, IngestError> {
+        let mut value = cell_value(cell, self.shared, self.formats)?;
+        if !is_header
+            && !self.pii.is_empty()
+            && cell.attribute("t").unwrap_or("n") == "n"
+            && let Some(raw_node) = unique_child(cell, "v")?
+        {
+            let raw = literal_text(raw_node)?;
+            if raw.as_str() != value.as_ref() {
+                let output = &self.selection.columns[index].output_header;
+                if self.pii.contains(&output.to_ascii_uppercase()) {
+                    self.normalized_pii_values.push(value.to_string());
+                    value = Cow::Owned(raw);
+                } else {
+                    self.numeric_raw_for_scan.push(raw.to_ascii_lowercase());
+                }
+            }
+        }
+        // Shared strings are borrowed until this budget succeeds. Repeated
+        // references cannot amplify a small XML part into unbounded clones.
+        reserve_table_value(&mut self.bytes, &value, MAX_TABLE_BYTES)?;
+        Ok(value.into_owned())
+    }
+
+    fn into_table(self, text: String) -> TableValues {
+        TableValues {
+            text,
+            numeric_raw_for_scan: self.numeric_raw_for_scan,
+            normalized_pii_values: self.normalized_pii_values,
+        }
+    }
+}
+
+/// First and last column and row of a reference such as `B4` or `A1:K1`.
+struct CellRange {
+    columns: RangeInclusive<u32>,
+    rows: RangeInclusive<u32>,
+}
+
+impl CellRange {
+    fn parse(text: &str) -> Result<Self, IngestError> {
+        let (first, last) = text.split_once(':').unwrap_or((text, text));
+        let (first_col, first_row) = coordinate(first)?;
+        let (last_col, last_row) = coordinate(last)?;
+        if first_col > last_col || first_row > last_row {
+            return Err(refusal("invalid_xlsx_cell_range"));
+        }
+        Ok(Self {
+            columns: first_col..=last_col,
+            rows: first_row..=last_row,
+        })
+    }
+}
+
+/// Refuse merged cells and conditional formats that touch a cell the caller uses.
+fn refuse_merged_or_conditional(
+    root: Node<'_, '_>,
+    is_used: impl Fn(&CellRange) -> bool,
+) -> Result<(), IngestError> {
     if let Some(merges) = unique_child(root, "mergeCells")? {
         for node in merges.children().filter(|node| node.is_element()) {
             if !node.has_tag_name((SHEET_NS, "mergeCell")) {
                 return Err(refusal("invalid_xlsx_merge"));
             }
-            if intersects_selection(required_attribute(node, "ref")?, selection, &columns)? {
+            if is_used(&CellRange::parse(required_attribute(node, "ref")?)?) {
                 return Err(refusal("xlsx_selected_cells_merged"));
             }
         }
@@ -573,17 +685,22 @@ fn selected_table(
         .filter(|node| node.has_tag_name((SHEET_NS, "conditionalFormatting")))
     {
         for range in required_attribute(node, "sqref")?.split_ascii_whitespace() {
-            if intersects_selection(range, selection, &columns)? {
+            if is_used(&CellRange::parse(range)?) {
                 return Err(refusal("xlsx_selected_conditional_format"));
             }
         }
     }
+    Ok(())
+}
+
+/// Visit every worksheet row with its cells and their columns, in order.
+fn for_each_row<'a, 'input>(
+    root: Node<'a, 'input>,
+    mut visit: impl FnMut(u32, &[(u32, Node<'a, 'input>)]) -> Result<(), IngestError>,
+) -> Result<(), IngestError> {
     let data =
         unique_child(root, "sheetData")?.ok_or_else(|| refusal("missing_xlsx_sheet_data"))?;
-    let mut rows = BTreeMap::<u32, Vec<String>>::new();
-    let mut selected_bytes = 0usize;
-    let mut numeric_raw_for_scan = Vec::new();
-    let mut normalized_pii_values = Vec::new();
+    let mut cells = Vec::new();
     let mut previous_row = 0;
     for row in data.children().filter(|node| node.is_element()) {
         if !row.has_tag_name((SHEET_NS, "row")) {
@@ -594,9 +711,7 @@ fn selected_table(
             return Err(refusal("duplicate_or_unordered_xlsx_row"));
         }
         previous_row = row_number;
-        let selected = row_number == selection.header_row
-            || (selection.first_data_row..=selection.last_data_row).contains(&row_number);
-        let mut values = selected.then(|| vec![String::new(); selection.columns.len()]);
+        cells.clear();
         let mut previous_column = 0;
         for cell in row.children().filter(|node| node.is_element()) {
             if !cell.has_tag_name((SHEET_NS, "c")) {
@@ -607,39 +722,53 @@ fn selected_table(
                 return Err(refusal("duplicate_or_inconsistent_xlsx_cell"));
             }
             previous_column = column;
-            if let Some(values) = &mut values {
-                if let Some(&index) = columns.get(&column) {
-                    let mut value = cell_text(cell, shared, formats)?;
-                    if row_number != selection.header_row
-                        && !pii.is_empty()
-                        && cell.attribute("t").unwrap_or("n") == "n"
-                        && let Some(raw_node) = unique_child(cell, "v")?
-                    {
-                        let raw = literal_text(raw_node)?;
-                        if raw.as_str() != value.as_ref() {
-                            if pii.contains(
-                                &selection.columns[index].output_header.to_ascii_uppercase(),
-                            ) {
-                                normalized_pii_values.push(value.to_string());
-                                value = Cow::Owned(raw);
-                            } else {
-                                numeric_raw_for_scan.push(raw.to_ascii_lowercase());
-                            }
-                        }
-                    }
-                    // Shared strings are borrowed until this budget succeeds. Repeated
-                    // references cannot amplify a small XML part into unbounded clones.
-                    reserve_table_value(&mut selected_bytes, &value, MAX_TABLE_BYTES)?;
-                    values[index] = value.into_owned();
-                } else if cell.children().any(|child| child.is_element()) {
-                    return Err(refusal("unmapped_populated_xlsx_column"));
+            cells.push((column, cell));
+        }
+        visit(row_number, &cells)?;
+    }
+    Ok(())
+}
+
+fn has_formula(cell: Node<'_, '_>) -> bool {
+    cell.children()
+        .any(|node| node.has_tag_name((SHEET_NS, "f")))
+}
+
+fn selected_table(
+    root: Node<'_, '_>,
+    mut reader: CellReader<'_>,
+) -> Result<TableValues, IngestError> {
+    let selection = reader.selection;
+    let is_selected = |row: u32| {
+        row == selection.header_row
+            || (selection.first_data_row..=selection.last_data_row).contains(&row)
+    };
+    refuse_merged_or_conditional(root, |range| {
+        let rows = &range.rows;
+        (rows.contains(&selection.header_row)
+            || (*rows.start() <= selection.last_data_row
+                && *rows.end() >= selection.first_data_row))
+            && reader.columns.range(range.columns.clone()).next().is_some()
+    })?;
+    let mut rows = BTreeMap::<u32, Vec<String>>::new();
+    for_each_row(root, |row, cells| {
+        if !is_selected(row) {
+            return Ok(());
+        }
+        let mut values = vec![String::new(); selection.columns.len()];
+        for &(column, cell) in cells {
+            if let Some(&index) = reader.columns.get(&column) {
+                if has_formula(cell) {
+                    return Err(refusal("xlsx_formula_cell"));
                 }
+                values[index] = reader.read(cell, index, row == selection.header_row)?;
+            } else if cell.children().any(|child| child.is_element()) {
+                return Err(refusal("unmapped_populated_xlsx_column"));
             }
         }
-        if let Some(values) = values {
-            rows.insert(row_number, values);
-        }
-    }
+        rows.insert(row, values);
+        Ok(())
+    })?;
     let header = rows
         .remove(&selection.header_row)
         .ok_or_else(|| refusal("xlsx_header_row_missing"))?;
@@ -665,11 +794,7 @@ fn selected_table(
         let values = rows.get(&row).unwrap_or(&empty);
         append_csv_row(&mut result, values.iter().map(String::as_str))?;
     }
-    Ok(TableValues {
-        text: result,
-        numeric_raw_for_scan,
-        normalized_pii_values,
-    })
+    Ok(reader.into_table(result))
 }
 
 fn reserve_table_value(used: &mut usize, value: &str, limit: usize) -> Result<(), IngestError> {
@@ -709,35 +834,18 @@ fn coordinate(text: &str) -> Result<(u32, u32), IngestError> {
     Ok((column, row_number(&text[letters..])?))
 }
 
-fn intersects_selection(
-    range: &str,
-    selection: &WorkbookSelection,
-    columns: &BTreeMap<u32, usize>,
-) -> Result<bool, IngestError> {
-    let (first, last) = range.split_once(':').unwrap_or((range, range));
-    let (first_col, first_row) = coordinate(first)?;
-    let (last_col, last_row) = coordinate(last)?;
-    if first_col > last_col || first_row > last_row {
-        return Err(refusal("invalid_xlsx_cell_range"));
-    }
-    let row_overlap = (first_row..=last_row).contains(&selection.header_row)
-        || (first_row <= selection.last_data_row && last_row >= selection.first_data_row);
-    Ok(row_overlap && columns.range(first_col..=last_col).next().is_some())
-}
-
-fn cell_text<'a>(
+/// The stored value of a cell. For a formula cell that is the value the publisher's spreadsheet
+/// program saved; callers decide where a formula is allowed.
+fn cell_value<'a>(
     cell: Node<'_, '_>,
     shared: &'a [String],
     formats: &[bool],
 ) -> Result<Cow<'a, str>, IngestError> {
-    if cell
-        .children()
-        .any(|node| node.has_tag_name((SHEET_NS, "f")))
-    {
-        return Err(refusal("xlsx_formula_cell"));
-    }
     for child in cell.children().filter(|node| node.is_element()) {
-        if !child.has_tag_name((SHEET_NS, "v")) && !child.has_tag_name((SHEET_NS, "is")) {
+        if !["v", "is", "f"]
+            .iter()
+            .any(|name| child.has_tag_name((SHEET_NS, *name)))
+        {
             return Err(refusal("unsupported_xlsx_cell_element"));
         }
     }
@@ -922,6 +1030,28 @@ mod tests {
         }
         for invalid in ["NaN", "INF", "1.2.3", "--1", "1e", "1e2e3", ".", "e4"] {
             assert!(exact_numeric(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn only_digit_grouping_and_decimals_make_a_custom_format_plain() {
+        for code in ["0", "#,##0", "#,##0.0", "#,##0.0??", "0.00"] {
+            assert!(plain_format_code(code), "{code}");
+        }
+        for code in [
+            "",
+            "#,##0,",
+            ",0",
+            "0.",
+            "0%",
+            "0.0,",
+            "$#,##0",
+            "0;(0)",
+            "yyyy",
+            "0.0E+0",
+            "_(* #,##0_)",
+        ] {
+            assert!(!plain_format_code(code), "{code}");
         }
     }
 

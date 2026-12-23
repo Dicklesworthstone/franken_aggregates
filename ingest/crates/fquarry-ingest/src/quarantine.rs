@@ -5,13 +5,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fquarry_wire::WireDigest;
-use fquarry_wire::corpus::delimited::{DelimitedBudget, DelimitedError, DelimitedRecords};
+use fquarry_wire::corpus::delimited::{
+    DelimitedBudget, DelimitedError, DelimitedRecord, DelimitedRecords, QuoteRule,
+};
+use fquarry_wire::corpus::pdf_table::{PdfExtractorPin, PdfTableProvenance, PdfTableSelection};
 use fquarry_wire::corpus::quarantine_worker::{
-    Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, WorkbookProvenance,
-    WorkbookSelection,
+    Biff8WorkbookProvenance, JsonTableProvenance, JsonTableSelection, UnescapedQuotingWitness,
+    WorkbookProvenance, WorkbookSelection,
 };
 use fquarry_wire::corpus::{QuarantineReportWire, contains_direct_contact_pii, sha256_wire_digest};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use crate::dialect::DialectRow;
 use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, IngestError};
@@ -19,6 +23,7 @@ use crate::{FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_261, FQUARRY_REF_265, 
 mod biff8;
 mod json;
 mod ole2;
+mod pdf;
 mod xlsx;
 mod zip_container;
 
@@ -122,6 +127,65 @@ pub struct QuarantineOutcome {
     /// Original JSON identity and counts for the explicitly selected response table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_table: Option<JsonTableProvenance>,
+    /// Which extractor read the selected PDF table, what it left behind, and its printed totals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_table: Option<PdfTableProvenance>,
+    /// Set when the dialect's `quote_rule` is `publisher_unescaped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unescaped_quoting: Option<UnescapedQuotingWitness>,
+}
+
+/// Rebuilds a `publisher_unescaped` file from its decoded cells, in the file's own encoding.
+struct Rejoined<'a> {
+    text: &'a str,
+    delimiter: char,
+    latin1: bool,
+    at: usize,
+    cells_with_inner_quotes: u64,
+    hasher: Sha256,
+}
+
+impl<'a> Rejoined<'a> {
+    fn new(dialect: &DialectRow, text: &'a str) -> Option<Self> {
+        if dialect.quote_rule != QuoteRule::PublisherUnescaped {
+            return None;
+        }
+        Some(Self {
+            text,
+            delimiter: dialect.delimiter.chars().next()?,
+            latin1: dialect.encoding == "latin-1",
+            at: 0,
+            cells_with_inner_quotes: 0,
+            hasher: Sha256::new(),
+        })
+    }
+
+    fn write(&mut self, text: &str) {
+        if self.latin1 {
+            // Latin-1 decoding made every byte one char below 256.
+            let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
+            self.hasher.update(bytes);
+        } else {
+            self.hasher.update(text);
+        }
+    }
+
+    fn add(&mut self, record: &DelimitedRecord<'_>) {
+        let quoted = record.fields.iter().filter(|cell| cell.contains('"'));
+        self.cells_with_inner_quotes += quoted.count() as u64;
+        self.write(&self.text[self.at..record.byte_start]);
+        self.write(&record.rejoined(self.delimiter));
+        self.at = record.byte_end;
+    }
+
+    fn finish(mut self) -> UnescapedQuotingWitness {
+        self.write(&self.text[self.at..]);
+        let digest = hex::encode(self.hasher.finalize());
+        UnescapedQuotingWitness {
+            cells_with_inner_quotes: self.cells_with_inner_quotes,
+            rejoined_sha256: WireDigest::parse_hex(&digest).expect("SHA-256 is 64 hex digits"),
+        }
+    }
 }
 
 /// Options controlling quarantine parsing and planted-control checks.
@@ -131,6 +195,10 @@ pub struct QuarantineOptions {
     pub workbook: Option<WorkbookSelection>,
     /// Exact JSON pointer, row shape and exhaustive native field mapping.
     pub json_table: Option<JsonTableSelection>,
+    /// Required for a PDF: the pages, the lines around the table, its columns and printed totals.
+    pub pdf_table: Option<PdfTableSelection>,
+    /// The program that reads PDFs, from the dialect registry.
+    pub pdf_extractor: Option<PdfExtractorPin>,
     /// Expected header columns from a companion definition file (MSHA E725 allows divergence
     /// when `dialect.header_divergence_allowed == true`).
     pub definition_headers: Option<Vec<String>>,
@@ -154,18 +222,22 @@ pub fn quarantine_bytes(
         workbook,
         biff8_workbook,
         json_table,
+        pdf_table,
         numeric_raw_for_scan,
         normalized_pii_values,
         null_cells,
-    } = decode_container_and_charset(
-        dialect,
-        raw,
-        opts.workbook.as_ref(),
-        opts.json_table.as_ref(),
-    )?;
+        units,
+    } = decode_container_and_charset(dialect, raw, opts)?;
 
-    let mut records = DelimitedRecords::new(&text, &dialect.delimiter, DelimitedBudget::default())
-        .map_err(|e| delimited_refusal(source_id, dialect, e))?;
+    let mut records = DelimitedRecords::with_rule(
+        &text,
+        &dialect.delimiter,
+        dialect.quote_rule,
+        &dialect.line_ending,
+        DelimitedBudget::default(),
+    )
+    .map_err(|e| delimited_refusal(source_id, dialect, e))?;
+    let mut rejoined = Rejoined::new(dialect, &text);
 
     let Some(header) = records
         .next()
@@ -186,8 +258,13 @@ pub fn quarantine_bytes(
             workbook,
             biff8_workbook,
             json_table,
+            pdf_table,
+            unescaped_quoting: rejoined.map(Rejoined::finish),
         });
     };
+    if let Some(rejoined) = &mut rejoined {
+        rejoined.add(&header);
+    }
 
     let raw_headers: Vec<String> = header
         .fields
@@ -289,6 +366,9 @@ pub fn quarantine_bytes(
 
     for (idx, record) in records.enumerate() {
         let record = record.map_err(|e| delimited_refusal(source_id, dialect, e))?;
+        if let Some(rejoined) = &mut rejoined {
+            rejoined.add(&record);
+        }
         rows_in += 1;
         let row_num = (idx as u64) + 1;
         let line = record.raw;
@@ -377,14 +457,19 @@ pub fn quarantine_bytes(
         for (col, val) in &raw_row_map {
             let cell = if null_cells.contains(&(row_num, header_indices[col.as_str()])) {
                 CellValue::Absent {
-                    raw_token: "null".into(),
+                    // A PDF cell keeps the mark that is printed in it.
+                    raw_token: if pdf_table.is_some() {
+                        val.clone()
+                    } else {
+                        "null".into()
+                    },
                     reason: AbsenceReason::NotObservable,
                 }
             } else {
                 parse_typed_cell(
                     col,
                     val,
-                    &dialect.unit_native,
+                    units.get(col).unwrap_or(&dialect.unit_native),
                     &supp_tokens,
                     &untrusted_cols,
                     &mut suppressed_cells_count,
@@ -519,6 +604,8 @@ pub fn quarantine_bytes(
         workbook,
         biff8_workbook,
         json_table,
+        pdf_table,
+        unescaped_quoting: rejoined.map(Rejoined::finish),
     })
 }
 
@@ -552,50 +639,78 @@ struct DecodedContainer {
     workbook: Option<WorkbookProvenance>,
     biff8_workbook: Option<Biff8WorkbookProvenance>,
     json_table: Option<JsonTableProvenance>,
+    pdf_table: Option<PdfTableProvenance>,
     numeric_raw_for_scan: Vec<String>,
     normalized_pii_values: Vec<String>,
+    /// Data row, from 1, and column of every cell that has no value.
     null_cells: BTreeSet<(u64, usize)>,
+    /// Units of single columns that differ from the dialect's, by header.
+    units: BTreeMap<String, String>,
+}
+
+impl DecodedContainer {
+    fn of_text(text: String) -> Self {
+        Self {
+            text,
+            parsed_ole2_biff8: false,
+            zip_member: None,
+            workbook: None,
+            biff8_workbook: None,
+            json_table: None,
+            pdf_table: None,
+            numeric_raw_for_scan: Vec::new(),
+            normalized_pii_values: Vec::new(),
+            null_cells: BTreeSet::new(),
+            units: BTreeMap::new(),
+        }
+    }
 }
 
 fn decode_container_and_charset(
     dialect: &DialectRow,
     raw: &[u8],
-    workbook: Option<&WorkbookSelection>,
-    json_table: Option<&JsonTableSelection>,
+    opts: &QuarantineOptions,
 ) -> Result<DecodedContainer, IngestError> {
-    if let Some(selection) = json_table {
-        if workbook.is_some() {
-            return Err(json::refusal("conflicting_native_table_selections"));
-        }
+    let selections = [
+        opts.workbook.is_some(),
+        opts.json_table.is_some(),
+        opts.pdf_table.is_some(),
+    ];
+    if selections.into_iter().filter(|given| *given).count() > 1 {
+        return Err(json::refusal("conflicting_native_table_selections"));
+    }
+    if let Some(selection) = &opts.pdf_table {
+        let decoded = pdf::decode_table(raw, selection, dialect, opts.pdf_extractor.as_ref())?;
+        return Ok(DecodedContainer {
+            pdf_table: Some(decoded.provenance),
+            null_cells: decoded.no_figure_cells,
+            units: decoded.units,
+            ..DecodedContainer::of_text(decoded.text)
+        });
+    }
+    if pdf::looks_like_pdf(raw) {
+        return Err(pdf::refusal("missing_pdf_table_selection"));
+    }
+    if let Some(selection) = &opts.json_table {
         let decoded = json::decode_table(raw, selection, dialect)?;
         return Ok(DecodedContainer {
-            text: decoded.text,
-            parsed_ole2_biff8: false,
-            zip_member: None,
-            workbook: None,
-            biff8_workbook: None,
             json_table: Some(decoded.provenance),
             numeric_raw_for_scan: decoded.numeric_raw_for_scan,
             normalized_pii_values: decoded.normalized_pii_values,
             null_cells: decoded.null_cells,
+            ..DecodedContainer::of_text(decoded.text)
         });
     }
     if json::looks_like_json(raw) || dialect.container == "json" {
         return Err(json::refusal("missing_json_table_selection"));
     }
-    if let Some(selection) = workbook {
+    if let Some(selection) = &opts.workbook {
         if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
             let decoded = biff8::decode_table(raw, selection, dialect)?;
             return Ok(DecodedContainer {
-                text: decoded.text,
                 parsed_ole2_biff8: true,
-                zip_member: None,
-                workbook: None,
                 biff8_workbook: Some(decoded.provenance),
-                json_table: None,
-                null_cells: BTreeSet::new(),
-                numeric_raw_for_scan: Vec::new(),
-                normalized_pii_values: Vec::new(),
+                ..DecodedContainer::of_text(decoded.text)
             });
         }
         if dialect.container != "xlsx_or_csv" || !zip_container::looks_like_zip(raw) {
@@ -610,15 +725,10 @@ fn decode_container_and_charset(
         }
         let decoded = xlsx::decode_table(raw, selection, dialect)?;
         return Ok(DecodedContainer {
-            text: decoded.text,
-            parsed_ole2_biff8: false,
-            zip_member: None,
             workbook: Some(decoded.provenance),
-            biff8_workbook: None,
-            json_table: None,
-            null_cells: BTreeSet::new(),
             numeric_raw_for_scan: decoded.numeric_raw_for_scan,
             normalized_pii_values: decoded.normalized_pii_values,
+            ..DecodedContainer::of_text(decoded.text)
         });
     }
     if zip_container::looks_like_zip(raw) {
@@ -643,45 +753,21 @@ fn decode_container_and_charset(
             ));
         }
         let member = zip_container::extract_tabular_member(raw)?;
+        let text = decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?;
         return Ok(DecodedContainer {
-            text: decode_bytes_with_encoding(&dialect.encoding, &member.bytes)?,
-            parsed_ole2_biff8: false,
             zip_member: Some(member.provenance),
-            workbook: None,
-            biff8_workbook: None,
-            json_table: None,
-            null_cells: BTreeSet::new(),
-            numeric_raw_for_scan: Vec::new(),
-            normalized_pii_values: Vec::new(),
+            ..DecodedContainer::of_text(text)
         });
     }
     // Legacy synthetic BIFF8TBL framing remains a tabular fixture only. Native
     // workbooks require explicit selection and the real CFB/BIFF8 path above.
     if dialect.container == "ole2_biff8_or_tsv" && raw.starts_with(&OLE2_BIFF8_MAGIC) {
         let payload = extract_biff8_tabular_stream(raw)?;
-        return Ok(DecodedContainer {
-            text: decode_bytes_with_encoding(&dialect.encoding, &payload)?,
-            parsed_ole2_biff8: false,
-            zip_member: None,
-            workbook: None,
-            biff8_workbook: None,
-            json_table: None,
-            null_cells: BTreeSet::new(),
-            numeric_raw_for_scan: Vec::new(),
-            normalized_pii_values: Vec::new(),
-        });
+        let text = decode_bytes_with_encoding(&dialect.encoding, &payload)?;
+        return Ok(DecodedContainer::of_text(text));
     }
-    Ok(DecodedContainer {
-        text: decode_bytes_with_encoding(&dialect.encoding, raw)?,
-        parsed_ole2_biff8: false,
-        zip_member: None,
-        workbook: None,
-        biff8_workbook: None,
-        json_table: None,
-        null_cells: BTreeSet::new(),
-        numeric_raw_for_scan: Vec::new(),
-        normalized_pii_values: Vec::new(),
-    })
+    let text = decode_bytes_with_encoding(&dialect.encoding, raw)?;
+    Ok(DecodedContainer::of_text(text))
 }
 
 /// Extract embedded tabular records from an OLE2/BIFF8 container fixture (`E911–E914`).

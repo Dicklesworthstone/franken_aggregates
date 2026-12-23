@@ -7,13 +7,15 @@ use std::process::Command;
 
 use fquarry_ingest::dialect::{DialectRegistryFile, DialectRow};
 use fquarry_ingest::quarantine::{
-    CellValue, QuarantineOptions, QuarantineOutcome, quarantine_bytes,
+    CellValue, QuarantineOptions, QuarantineOutcome, QuarantinedRow, quarantine_bytes,
 };
 use fquarry_ingest::{IngestError, sha256_wire_digest};
 use fquarry_wire::corpus::quarantine_worker::{
-    QUARANTINE_WORKER_SCHEMA, QuarantineWorkerReply, QuarantineWorkerRequest,
-    QuarantineWorkerResult, WorkbookColumn, WorkbookSelection, decode_worker_reply,
+    PrintedSubtotal, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerReply, QuarantineWorkerRequest,
+    QuarantineWorkerResult, RepeatedTables, RepeatedTablesReport, TableSubtotal, WorkbookColumn,
+    WorkbookSelection, decode_workbook_selection, decode_worker_reply,
 };
+use proptest::prelude::*;
 use tempfile::tempdir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -68,6 +70,7 @@ fn selection() -> WorkbookSelection {
             output_header: output_header.into(),
         })
         .collect(),
+        repeated_tables: None,
     }
 }
 
@@ -402,6 +405,7 @@ fn privacy_selection() -> WorkbookSelection {
             output_header: output_header.into(),
         })
         .collect(),
+        repeated_tables: None,
     }
 }
 
@@ -524,6 +528,7 @@ fn repeated_shared_string_references_are_bounded_by_expanded_selected_values() {
             expected_header: "Notes".into(),
             output_header: "NOTES".into(),
         }],
+        repeated_tables: None,
     };
     let raw = workbook(&sheet, Some(&strings), None, CompressionMethod::Deflated);
     assert_eq!(
@@ -545,6 +550,7 @@ fn run_worker(raw: &[u8], selected: WorkbookSelection) -> QuarantineWorkerReply 
         check_pii: true,
         workbook: Some(selected),
         json_table: None,
+        pdf_table: None,
     };
     let output = Command::new(env!("CARGO_BIN_EXE_fquarry-ingest"))
         .args([
@@ -610,4 +616,463 @@ fn executable_returns_a_checked_total_and_preserves_header_and_formula_refusals(
             other => panic!("expected typed XLSX refusal, got {other:?}"),
         }
     }
+}
+
+/// Rows of a worksheet from `row|column|content` lines, in order. Content that starts with `=` is a
+/// formula and its stored value, split by `~`. A leading `'` marks digits kept as text, as in a
+/// spreadsheet program. Other digits are a number, and the rest is text.
+fn sheet_of(cells: &[(u32, &str, &str)], after_data: &str) -> String {
+    let mut sheet = format!(r#"<worksheet xmlns="{SHEET_NS}"><sheetData>"#);
+    let mut open = None;
+    for (row, column, content) in cells {
+        if open != Some(row) {
+            if open.is_some() {
+                sheet.push_str("</row>");
+            }
+            sheet.push_str(&format!(r#"<row r="{row}">"#));
+            open = Some(row);
+        }
+        let at = format!("{column}{row}");
+        sheet.push_str(&if let Some(formula) = content.strip_prefix('=') {
+            let (text, value) = formula.split_once('~').unwrap();
+            format!(r#"<c r="{at}"><f>{text}</f><v>{value}</v></c>"#)
+        } else if content.parse::<f64>().is_ok() {
+            format!(r#"<c r="{at}"><v>{content}</v></c>"#)
+        } else {
+            let text = content.strip_prefix('\'').unwrap_or(content);
+            format!(r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>"#)
+        });
+    }
+    format!("{sheet}</row></sheetData>{after_data}</worksheet>")
+}
+
+/// Invented counties and operators in the layout of the PA workbook: a title, a row of labels, the
+/// header, permits, a further mineral for the permit above, and a subtotal formula.
+const COUNTIES: &[(u32, &str, &str)] = &[
+    (1, "A", "Invented County One"),
+    (1, "F", " "),
+    (2, "C", "Total Tons"),
+    (2, "E", "Hours"),
+    (3, "A", "Company"),
+    (3, "B", "Permit"),
+    (3, "C", "Production"),
+    (3, "D", "Mineral"),
+    (3, "E", "Worked"),
+    (4, "A", "Total Recycling Corp"),
+    (4, "B", "'0100"),
+    (4, "C", "100"),
+    (4, "D", "Invented Sand"),
+    (4, "E", "7"),
+    (5, "A", "Invented Pit"),
+    (5, "B", "'0200"),
+    (5, "C", "200"),
+    (5, "D", "Invented Stone"),
+    (5, "E", "9"),
+    (6, "D", "Invented Clay"),
+    (7, "B", "2"),
+    (7, "C", "=SUM(C4:C6)~300"),
+    (9, "A", "Invented County Two"),
+    (10, "C", "Total Tons"),
+    (10, "E", "Hours"),
+    (11, "A", "Company"),
+    (11, "B", "Permit"),
+    (11, "C", "Production"),
+    (11, "D", "Mineral"),
+    (11, "E", "Worked"),
+    (12, "A", "Invented Quarry"),
+    (12, "B", "'0300"),
+    (12, "C", "400"),
+    (12, "D", "Invented Stone"),
+    (12, "E", "11"),
+    (13, "B", "1"),
+    (13, "C", "=SUM(C12:C12)~400"),
+    (15, "C", "=C7+C13~700"),
+];
+
+fn counties_selection() -> WorkbookSelection {
+    WorkbookSelection {
+        sheet: "2025".into(),
+        header_row: 3,
+        first_data_row: 4,
+        last_data_row: 13,
+        columns: [
+            ("A", "Company", "OPERATOR_NAME"),
+            ("B", "Permit", "PERMIT_ID"),
+            ("C", "Production", "TONS"),
+            ("D", "Mineral", "MINERAL"),
+            ("E", "Worked", "HOURS"),
+        ]
+        .into_iter()
+        .map(|(column, expected_header, output_header)| WorkbookColumn {
+            column: column.into(),
+            expected_header: expected_header.into(),
+            output_header: output_header.into(),
+        })
+        .collect(),
+        repeated_tables: Some(RepeatedTables {
+            first_row: 1,
+            key_column: "PERMIT_ID".into(),
+            total_column: "TONS".into(),
+            continued_columns: vec!["MINERAL".into()],
+            title_column: Some("COUNTY".into()),
+            subtotal_required: true,
+            grand_total_row: Some(15),
+        }),
+    }
+}
+
+/// `COUNTIES` with some cells replaced (`Some`) or taken out (`None`).
+fn counties_with(changes: &[(u32, &str, Option<&str>)], after_data: &str) -> Vec<u8> {
+    let mut cells: Vec<_> = COUNTIES.to_vec();
+    for &(row, column, content) in changes {
+        cells.retain(|cell| (cell.0, cell.1) != (row, column));
+        cells.extend(content.map(|content| (row, column, content)));
+    }
+    cells.sort_by_key(|cell| (cell.0, cell.1));
+    let sheet = sheet_of(&cells, after_data);
+    workbook(&sheet, None, None, CompressionMethod::Deflated)
+}
+
+fn tons(outcome: &QuarantineOutcome) -> i128 {
+    let rows = outcome.accepted_rows.iter();
+    rows.map(|row| match &row.cells["TONS"] {
+        CellValue::Integer { value, .. } => *value,
+        other => panic!("tons must be an integer, got {other:?}"),
+    })
+    .sum()
+}
+
+fn tables(outcome: &QuarantineOutcome) -> &RepeatedTablesReport {
+    let workbook = outcome.workbook.as_ref().unwrap();
+    workbook.repeated_tables.as_ref().unwrap()
+}
+
+fn subtotal(row: u32, printed: &str, difference: &str, rows: (u32, u32)) -> PrintedSubtotal {
+    PrintedSubtotal {
+        row,
+        printed: printed.into(),
+        difference: difference.into(),
+        formula_rows: Some(rows),
+    }
+}
+
+#[test]
+fn repeated_tables_keep_every_permit_and_check_each_printed_subtotal() {
+    let outcome = parse(&counties_with(&[], ""), counties_selection()).unwrap();
+    assert_eq!(tons(&outcome), 700);
+    assert_eq!(outcome.report.rows_in, 3);
+    assert_eq!(outcome.report.rows_accepted, 3);
+    assert_eq!(outcome.report.rows_dropped, 0);
+    let expected = RepeatedTablesReport {
+        tables: vec![
+            TableSubtotal {
+                header_row: 3,
+                data_rows: 2,
+                row_sum: "300".into(),
+                subtotal: Some(subtotal(7, "300", "0", (4, 6))),
+            },
+            TableSubtotal {
+                header_row: 11,
+                data_rows: 1,
+                row_sum: "400".into(),
+                subtotal: Some(subtotal(13, "400", "0", (12, 12))),
+            },
+        ],
+        title_rows: 4,
+        continued_rows: 1,
+        blank_rows: 1,
+        printed_grand_total: Some("700".into()),
+    };
+    assert_eq!(tables(&outcome), &expected);
+
+    let text = |row: usize, name: &str| match &outcome.accepted_rows[row].cells[name] {
+        CellValue::Text { value } => value.as_untrusted().clone(),
+        other => panic!("{name} must be text, got {other:?}"),
+    };
+    // An operator named "Total" is a permit row, and a permit keeps all its minerals.
+    assert_eq!(text(0, "OPERATOR_NAME"), "Total Recycling Corp");
+    assert_eq!(text(1, "MINERAL"), "Invented Stone\nInvented Clay");
+    assert_eq!(text(1, "COUNTY"), "Invented County One");
+    assert_eq!(text(2, "COUNTY"), "Invented County Two");
+}
+
+#[test]
+fn a_wrong_printed_subtotal_is_reported_and_changes_no_row() {
+    let short = [(7, "C", Some("=SUM(C4:C4)~100"))];
+    let outcome = parse(&counties_with(&short, ""), counties_selection()).unwrap();
+    assert_eq!(tons(&outcome), 700);
+    assert_eq!(outcome.report.rows_accepted, 3);
+    let found = &tables(&outcome).tables;
+    assert_eq!(found[0].subtotal, Some(subtotal(7, "100", "200", (4, 4))));
+    assert_eq!(found[1].subtotal.as_ref().unwrap().difference, "0");
+    // A formula that is not one SUM over the tons is not turned into a row range.
+    for formula in ["=C4~300", "=SUM(E4:E5)~300", "=SUM(C4:C5,C9)~300"] {
+        let raw = counties_with(&[(7, "C", Some(formula))], "");
+        let outcome = parse(&raw, counties_selection()).unwrap();
+        let found = tables(&outcome).tables[0].subtotal.as_ref().unwrap();
+        assert_eq!(found.formula_rows, None, "{formula}");
+        assert_eq!(found.difference, "0");
+    }
+}
+
+#[test]
+fn rows_that_fit_no_place_in_a_repeated_table_refuse_the_workbook() {
+    let merged =
+        |range: &str| format!(r#"<mergeCells count="1"><mergeCell ref="{range}"/></mergeCells>"#);
+    let refused = |changes: &[(u32, &str, Option<&str>)], after_data: &str, reason: &str| {
+        let error = parse(&counties_with(changes, after_data), counties_selection()).unwrap_err();
+        assert_eq!(error.code, "FQUARRY-REF-261", "{changes:?}");
+        assert_eq!(error.exit_code, 8, "{changes:?}");
+        assert_eq!(error.reason, reason, "{changes:?}");
+    };
+    // A header that is off by one character, in the first table and in a later one.
+    refused(
+        &[(3, "C", Some("Productions"))],
+        "",
+        "xlsx_header_identity_mismatch",
+    );
+    refused(
+        &[(11, "C", Some("production"))],
+        "",
+        "xlsx_header_identity_mismatch",
+    );
+    // A permit row between two tables, and one above the first.
+    let orphan = [(8, "B", Some("'0400")), (8, "C", Some("5"))];
+    refused(&orphan, "", "xlsx_row_outside_table");
+    let orphan = [(2, "B", Some("'0400")), (2, "C", Some("5"))];
+    refused(&orphan, "", "xlsx_row_outside_table");
+    // Tons that are not a whole number, or not a number.
+    for tons in ["200.5", "'200", "W"] {
+        refused(&[(5, "C", Some(tons))], "", "xlsx_total_not_a_whole_number");
+    }
+    refused(&[(5, "C", None)], "", "xlsx_total_not_a_whole_number");
+    refused(
+        &[(7, "C", Some("=SUM(C4:C6)~300.5"))],
+        "",
+        "xlsx_total_not_a_whole_number",
+    );
+    // Merged cells may only cover titles and labels.
+    for range in ["A5:B5", "C3:D3", "D5:D6", "B7:C7", "A12:A13", "C15:D15"] {
+        refused(&[], &merged(range), "xlsx_selected_cells_merged");
+    }
+    let titles = counties_with(&[], &merged("A1:E1"));
+    assert!(parse(&titles, counties_selection()).is_ok());
+    // No subtotal: before a blank row, before the next header and at the end of the range.
+    let last = [(13, "B", None), (13, "C", None)];
+    refused(&last, "", "xlsx_table_without_subtotal");
+    let first = [(7, "B", None), (7, "C", None)];
+    refused(&first, "", "xlsx_table_without_subtotal");
+    // A typed number is not a subtotal, whatever the row looks like.
+    refused(&[(7, "C", Some("300"))], "", "xlsx_table_without_subtotal");
+    // A formula in a permit row, a second title, a missing title and a filled extra column.
+    refused(&[(5, "E", Some("=4+5~9"))], "", "xlsx_formula_cell");
+    refused(
+        &[(8, "A", Some("Invented Note"))],
+        "",
+        "xlsx_table_title_missing",
+    );
+    refused(&[(9, "A", None)], "", "xlsx_table_title_missing");
+    refused(&[(5, "F", Some("1"))], "", "unmapped_populated_xlsx_column");
+    // A further mineral needs a permit above it, and nothing else in its row.
+    refused(&[(6, "E", Some("3"))], "", "xlsx_row_fits_no_rule");
+    refused(&[(15, "C", None)], "", "xlsx_grand_total_missing");
+}
+
+#[test]
+fn tables_without_subtotals_are_read_only_when_the_selection_allows_it() {
+    let bare = [
+        (7, "B", None),
+        (7, "C", None),
+        (13, "B", None),
+        (13, "C", None),
+    ];
+    let raw = counties_with(&bare, "");
+    let mut selected = counties_selection();
+    let repeated = selected.repeated_tables.as_mut().unwrap();
+    repeated.subtotal_required = false;
+    let outcome = parse(&raw, selected.clone()).unwrap();
+    assert_eq!(tons(&outcome), 700);
+    let found = tables(&outcome);
+    assert_eq!(found.tables.len(), 2);
+    assert!(found.tables.iter().all(|table| table.subtotal.is_none()));
+    assert_eq!((found.title_rows, found.blank_rows), (4, 3));
+    // A permit row after the next title is still outside every table.
+    let mut changes = bare.to_vec();
+    changes.extend([(10, "B", Some("'0400")), (10, "C", Some("5"))]);
+    let error = parse(&counties_with(&changes, ""), selected).unwrap_err();
+    assert_eq!(error.reason, "xlsx_row_outside_table");
+}
+
+#[test]
+fn executable_reports_repeated_tables_without_any_source_text() {
+    let short = [(7, "C", Some("=SUM(C4:C4)~100"))];
+    let reply = run_worker(&counties_with(&short, ""), counties_selection());
+    let encoded = serde_json::to_string(&reply.result).unwrap();
+    assert!(!encoded.contains("Invented"));
+    match reply.result {
+        QuarantineWorkerResult::Accepted { summary } => {
+            assert_eq!(summary.accepted_tons_sum, "700");
+            let found = summary.workbook.unwrap().repeated_tables.unwrap();
+            assert_eq!(
+                found.tables[0].subtotal,
+                Some(subtotal(7, "100", "200", (4, 4)))
+            );
+        }
+        other => panic!("expected an accepted summary, got {other:?}"),
+    }
+    let orphan = [(8, "B", Some("'0400")), (8, "C", Some("5"))];
+    let reply = run_worker(&counties_with(&orphan, ""), counties_selection());
+    assert_eq!(reply.exit_code(), 8);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// Tables of (tons per row, error of the printed subtotal). Every row is kept, and the reported
+    /// differences are the planted ones.
+    #[test]
+    fn planted_subtotal_errors_are_the_only_reported_differences(
+        planted in prop::collection::vec(
+            (
+                prop::collection::vec(0u32..10_000_000, 0..=200),
+                prop_oneof![3 => Just(0i64), 1 => -5_000i64..5_000],
+            ),
+            1..=100,
+        )
+    ) {
+        let mut sheet = format!(r#"<worksheet xmlns="{SHEET_NS}"><sheetData>"#);
+        let mut at = 0u32;
+        // Cells for columns A and B: what follows the coordinate in each `c` element.
+        let mut row = |sheet: &mut String, a: &str, b: &str| {
+            at += 1;
+            sheet.push_str(&format!(r#"<row r="{at}"><c r="A{at}"{a}</c><c r="B{at}"{b}</c></row>"#));
+            at
+        };
+        let text = |value: &str| format!(r#" t="inlineStr"><is><t>{value}</t></is>"#);
+        let mut expected = Vec::new();
+        for (rows, error) in &planted {
+            row(&mut sheet, ">", &text("Invented County"));
+            let header_row = row(&mut sheet, &text("Permit"), &text("Production"));
+            for tons in rows {
+                row(&mut sheet, &text("P"), &format!("><v>{tons}</v>"));
+            }
+            let sum: i64 = rows.iter().map(|tons| i64::from(*tons)).sum();
+            let first = header_row + 1;
+            let last = header_row + rows.len() as u32;
+            let printed = sum + error;
+            let total = format!("><f>SUM(B{first}:B{last})</f><v>{printed}</v>");
+            let subtotal_row = row(&mut sheet, ">", &total);
+            expected.push(TableSubtotal {
+                header_row,
+                data_rows: rows.len() as u64,
+                row_sum: sum.to_string(),
+                subtotal: Some(PrintedSubtotal {
+                    row: subtotal_row,
+                    printed: printed.to_string(),
+                    difference: (-error).to_string(),
+                    formula_rows: (first <= last).then_some((first, last)),
+                }),
+            });
+        }
+        sheet.push_str("</sheetData></worksheet>");
+        let mut selected = counties_selection();
+        selected.columns = vec![
+            WorkbookColumn {
+                column: "A".into(),
+                expected_header: "Permit".into(),
+                output_header: "PERMIT_ID".into(),
+            },
+            WorkbookColumn {
+                column: "B".into(),
+                expected_header: "Production".into(),
+                output_header: "TONS".into(),
+            },
+        ];
+        (selected.header_row, selected.first_data_row, selected.last_data_row) = (2, 3, at);
+        let repeated = selected.repeated_tables.as_mut().unwrap();
+        repeated.continued_columns.clear();
+        repeated.grand_total_row = None;
+
+        let raw = workbook(&sheet, None, None, CompressionMethod::Deflated);
+        let outcome = parse(&raw, selected).unwrap();
+        let rows: usize = planted.iter().map(|(rows, _)| rows.len()).sum();
+        let sum: i128 = planted.iter().flat_map(|(rows, _)| rows).map(|t| i128::from(*t)).sum();
+        prop_assert_eq!(outcome.accepted_rows.len(), rows);
+        prop_assert_eq!(outcome.report.rows_in, rows as u64);
+        prop_assert_eq!(outcome.report.rows_dropped, 0);
+        prop_assert_eq!(tons(&outcome), sum);
+        prop_assert_eq!(&tables(&outcome).tables, &expected);
+        prop_assert_eq!(tables(&outcome).title_rows, planted.len() as u64);
+    }
+}
+
+/// Reads the captured PA DEP 2025 workbook, which may not leave the mirror host. Set
+/// `FQUARRY_PA_WORKBOOK` to its path and run with `--ignored`. The expected values were measured on
+/// the same file with a separate Python reader.
+#[test]
+#[ignore = "needs the captured PA workbook, which stays on the mirror host"]
+fn captured_pa_workbook_adds_up_and_only_potter_county_differs() {
+    let raw = fs::read(std::env::var_os("FQUARRY_PA_WORKBOOK").unwrap()).unwrap();
+    assert_eq!(
+        sha256_wire_digest(&raw).as_str(),
+        "c7a432e2ed1ed0cfebba9e4f911e1bfd1b7286864e21c4656f7b1e30df915504"
+    );
+    let selected = include_bytes!("fixtures/pa_dep_im_2025_tables.json");
+    let outcome = parse(&raw, decode_workbook_selection(selected).unwrap()).unwrap();
+    let report = &outcome.report;
+    assert_eq!(
+        (report.rows_in, report.rows_accepted, report.rows_dropped),
+        (898, 898, 0)
+    );
+    let integer = |row: &QuarantinedRow, name: &str| match row.cells[name] {
+        CellValue::Integer { value, .. } => value,
+        _ => panic!("{name} must be an integer"),
+    };
+    let text = |row: &QuarantinedRow, name: &str| match &row.cells[name] {
+        CellValue::Text { value } => value.as_untrusted().clone(),
+        _ => panic!("{name} must be text"),
+    };
+    let rows = &outcome.accepted_rows;
+    let tons = |rows: &mut dyn Iterator<Item = &QuarantinedRow>| -> i128 {
+        rows.map(|row| integer(row, "PRODUCTION_TONS")).sum()
+    };
+    assert_eq!(tons(&mut rows.iter()), 103_947_203);
+    let found = tables(&outcome);
+    assert_eq!(found.printed_grand_total.as_deref(), Some("103945203"));
+    assert_eq!(found.tables.len(), 66);
+    let wrong: Vec<_> = found
+        .tables
+        .iter()
+        .filter(|table| table.subtotal.as_ref().unwrap().difference != "0")
+        .collect();
+    let potter = TableSubtotal {
+        header_row: 974,
+        data_rows: 8,
+        row_sum: "128800".into(),
+        subtotal: Some(subtotal(983, "126800", "2000", (976, 982))),
+    };
+    assert_eq!(wrong, [&potter]);
+    let mut in_potter = rows
+        .iter()
+        .filter(|row| text(row, "COUNTY") == "Potter County");
+    assert_eq!(tons(&mut in_potter), 128_800);
+
+    // Two Gettysburg permits print the same tons and hours. They are flagged, not merged.
+    let pair = outcome
+        .duplicate_groups
+        .iter()
+        .find(|group| group.signature.starts_with("tons=193414|hours=9761|"))
+        .unwrap();
+    assert_eq!(pair.row_numbers.len(), 2);
+    assert!(!pair.adjudicated);
+    for row in rows
+        .iter()
+        .filter(|row| pair.row_numbers.contains(&row.row_number))
+    {
+        assert!(row.is_duplicate_candidate && text(row, "MINE_NAME").contains("Gettysburg"));
+    }
+    let recycling = rows
+        .iter()
+        .filter(|row| text(row, "OPERATOR_NAME") == "Total Recycling Corp");
+    assert_eq!(recycling.count(), 1);
 }

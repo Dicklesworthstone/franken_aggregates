@@ -11,12 +11,14 @@ pub mod cas_adopt;
 pub mod corpus;
 pub mod dialect;
 pub mod lineage;
+pub mod margins;
 pub mod quarantine;
 pub mod worker;
 
 use std::fmt;
 
 use fquarry_wire::WireDigest;
+use fquarry_wire::corpus::pdf_table::PdfMarginReport;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -42,6 +44,9 @@ pub struct IngestError {
     pub reason: String,
     pub message: Box<str>,
     pub fix_cmd: Box<str>,
+    /// Which printed totals a refused PDF table contradicts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margins: Option<Box<PdfMarginReport>>,
 }
 
 impl IngestError {
@@ -60,6 +65,7 @@ impl IngestError {
             reason: reason.into(),
             message: message.into().into_boxed_str(),
             fix_cmd: fix_cmd.into().into_boxed_str(),
+            margins: None,
         }
     }
 }

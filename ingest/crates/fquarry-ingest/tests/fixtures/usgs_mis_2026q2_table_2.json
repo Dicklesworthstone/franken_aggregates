@@ -1,0 +1,24 @@
+{
+  "first_page": 3,
+  "last_page": 3,
+  "heading": "TABLE 2. Crushed stone sold or used by producers",
+  "header_end": "1st qtr. 2d qtr. 3d qtr. 4th qtr.",
+  "ends": ["1 Data may not add to totals"],
+  "columns": [
+    {"left": 0, "right": 11000, "content": "label", "output_header": "STATE"},
+    {"left": 11000, "right": 15200, "content": "integer", "output_header": "QTY_2025_Q1", "unit": "thousand_mt"},
+    {"left": 15200, "right": 19400, "content": "integer", "output_header": "QTY_2025_Q2", "unit": "thousand_mt"},
+    {"left": 19400, "right": 23600, "content": "integer", "output_header": "QTY_2025_Q3", "unit": "thousand_mt"},
+    {"left": 23600, "right": 27800, "content": "integer", "output_header": "QTY_2025_Q4", "unit": "thousand_mt"},
+    {"left": 27800, "right": 33800, "content": "integer", "output_header": "QTY_2025", "unit": "thousand_mt"},
+    {"left": 33800, "right": 40500, "content": "integer", "output_header": "VALUE_2025", "unit": "thousand_usd"},
+    {"left": 40500, "right": 44700, "content": "integer", "output_header": "QTY_2026_Q1", "unit": "thousand_mt"},
+    {"left": 44700, "right": 48900, "content": "decimal", "output_header": "CHANGE_2026_Q1_PCT"},
+    {"left": 48900, "right": 53100, "content": "integer", "output_header": "QTY_2026_Q2", "unit": "thousand_mt"},
+    {"left": 53100, "right": 61200, "content": "decimal", "output_header": "CHANGE_2026_Q2_PCT"}
+  ],
+  "row_column": "QTY_2025",
+  "row_tolerance": 400,
+  "no_figure": ["(5)"],
+  "totals": {"row": {"addends": ["QTY_2025_Q1", "QTY_2025_Q2", "QTY_2025_Q3", "QTY_2025_Q4"], "total": "QTY_2025"}, "column": {"label": "Total 2", "columns": ["QTY_2025_Q1", "QTY_2025_Q2", "QTY_2025_Q3", "QTY_2025_Q4", "QTY_2025", "VALUE_2025", "QTY_2026_Q1", "QTY_2026_Q2"]}, "rounding": {"significant_digits": 3}}
+}

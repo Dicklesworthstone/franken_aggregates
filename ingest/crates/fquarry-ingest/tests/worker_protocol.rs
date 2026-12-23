@@ -18,7 +18,7 @@ use tempfile::tempdir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const DIALECTS: &str = include_str!("../../../../registries/dialects.toml");
-const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001|\"San Jos\xe9\r\nprivate-row-marker\"|25|50\r\n";
+const ROWS: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|PRODUCTION_TONS|HOURS\r\n4100001|\"San Jos\xe9 \"private-row-marker\"\"|25|50\r\n";
 
 fn archive(method: CompressionMethod) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
@@ -42,6 +42,7 @@ fn request(raw: &[u8], source: &str, dialect: &str) -> QuarantineWorkerRequest {
         check_pii: true,
         workbook: None,
         json_table: None,
+        pdf_table: None,
     }
 }
 
@@ -111,7 +112,7 @@ fn refused(reply: &QuarantineWorkerReply, code: &str, exit: u8, reason: &str) {
 }
 
 #[test]
-fn binary_preserves_plain_and_stored_deflated_latin1_multiline_reports() {
+fn binary_preserves_plain_and_stored_deflated_latin1_inner_quote_reports() {
     let temp = tempdir().unwrap();
     let path = temp.path().join("input.dat");
     fs::write(&path, ROWS).unwrap();
@@ -121,6 +122,9 @@ fn binary_preserves_plain_and_stored_deflated_latin1_multiline_reports() {
     assert_eq!(plain.report.rows_accepted, 1);
     assert_eq!(plain.accepted_tons_sum, "25");
     assert!(plain.zip_member.is_none());
+    let quoting = plain.unescaped_quoting.as_ref().unwrap();
+    assert_eq!(quoting.cells_with_inner_quotes, 1);
+    assert_eq!(quoting.rejoined_sha256, sha256_wire_digest(ROWS));
     for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
         let raw = archive(method);
         fs::write(&path, &raw).unwrap();
@@ -128,6 +132,7 @@ fn binary_preserves_plain_and_stored_deflated_latin1_multiline_reports() {
         let summary = accepted(&reply);
         assert_eq!(summary.report, plain.report);
         assert_eq!(summary.accepted_tons_sum, "25");
+        assert_eq!(summary.unescaped_quoting, plain.unescaped_quoting);
         assert!(summary.report.conserves_rows());
         summary.report.verify_digest().unwrap();
         let zip = summary.zip_member.as_ref().unwrap();
@@ -186,6 +191,16 @@ fn binary_returns_content_free_nonzero_privacy_and_zip_refusals() {
     let rendered = String::from_utf8(output.stdout).unwrap();
     assert!(!rendered.contains("secret-person"));
     assert!(!rendered.contains("example.test"));
+
+    let two_readings = b"MINE_ID|CURRENT_MINE_NAME\r\n4100001|\"private-left|private-right\"\r\n";
+    fs::write(&path, two_readings).unwrap();
+    let (output, reply) = run(
+        &path,
+        &request(two_readings, "msha.mines", "msha_pipe_zip_v1"),
+    );
+    refused(&reply, "FQUARRY-REF-261", 8, "unexpected_delimiter_count");
+    let rendered = String::from_utf8(output.stdout).unwrap();
+    assert!(!rendered.contains("private-"));
 
     let bad_zip = b"PK\x03\x04private-corrupt-archive-marker";
     fs::write(&path, bad_zip).unwrap();

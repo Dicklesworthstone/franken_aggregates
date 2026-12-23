@@ -1,0 +1,23 @@
+{
+  "first_page": 6,
+  "last_page": 22,
+  "heading": "Table {n}. Rated Values for Concrete Aggregate",
+  "first_number": 1,
+  "header_end": "Code Code RSAI RSAI",
+  "ends": ["* = Project", "Concrete Rated Source Quality Catalog"],
+  "columns": [
+    {"left": 0, "right": 27000, "content": "not_extracted"},
+    {"left": 27000, "right": 34000, "content": "code", "output_header": "PRODUCER_CODE"},
+    {"left": 34000, "right": 41000, "content": "code", "output_header": "MATERIAL_CODE"},
+    {"left": 41000, "right": 46500, "content": "integer", "output_header": "RSLA"},
+    {"left": 46500, "right": 51500, "content": "integer", "output_header": "RSSM"},
+    {"left": 51500, "right": 56500, "content": "integer", "output_header": "RSMD"},
+    {"left": 56500, "right": 62000, "content": "integer", "output_header": "CA_RSAI"},
+    {"left": 62000, "right": 67200, "content": "decimal", "output_header": "COTE_RAW"},
+    {"left": 67200, "right": 73000, "content": "integer", "output_header": "FA_RSAI"}
+  ],
+  "row_column": "PRODUCER_CODE",
+  "row_tolerance": 400,
+  "no_figure": ["-"],
+  "flag": "*"
+}

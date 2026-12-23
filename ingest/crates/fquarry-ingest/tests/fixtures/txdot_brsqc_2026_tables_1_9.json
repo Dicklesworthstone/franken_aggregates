@@ -1,0 +1,23 @@
+{
+  "first_page": 8,
+  "last_page": 16,
+  "heading": "Table {n}. Rated Values for Hot-Mix Asphalt and Surface Treatment Aggregate",
+  "first_number": 1,
+  "header_end": "Code Code SAC",
+  "ends": ["* = Requires", "Bituminous Rated Source Quality Catalog"],
+  "columns": [
+    {"left": 0, "right": 28100, "content": "not_extracted"},
+    {"left": 28100, "right": 34700, "content": "code", "output_header": "PRODUCER_CODE"},
+    {"left": 34700, "right": 40100, "content": "code", "output_header": "MATERIAL_CODE"},
+    {"left": 40100, "right": 44500, "content": "letter", "output_header": "HMA_SAC"},
+    {"left": 44500, "right": 49400, "content": "letter", "output_header": "ST_SAC"},
+    {"left": 49400, "right": 54200, "content": "integer", "output_header": "RSLA"},
+    {"left": 54200, "right": 60500, "content": "integer", "output_header": "RSSHM"},
+    {"left": 60500, "right": 66000, "content": "integer", "output_header": "RSSST"},
+    {"left": 66000, "right": 71500, "content": "integer", "output_header": "RSMD"},
+    {"left": 71500, "right": 77200, "content": "integer", "output_header": "RSAI"}
+  ],
+  "row_column": "PRODUCER_CODE",
+  "row_tolerance": 400,
+  "flag": "*"
+}

@@ -49,6 +49,7 @@ fn selection() -> WorkbookSelection {
             output_header: output_header.into(),
         })
         .collect(),
+        repeated_tables: None,
     }
 }
 
@@ -518,6 +519,7 @@ fn run_worker(raw: &[u8], selected: WorkbookSelection) -> QuarantineWorkerReply 
         check_pii: true,
         workbook: Some(selected),
         json_table: None,
+        pdf_table: None,
     };
     let output = Command::new(env!("CARGO_BIN_EXE_fquarry-ingest"))
         .args([

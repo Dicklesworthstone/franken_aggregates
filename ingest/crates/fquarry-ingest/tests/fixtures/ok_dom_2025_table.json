@@ -1,0 +1,14 @@
+{
+  "first_page": 1,
+  "last_page": 1,
+  "heading": "Summary of Products Mined",
+  "header_end": "Product Mined 2025 Annual Tonnage",
+  "ends": [],
+  "columns": [
+    {"left": 0, "right": 45000, "content": "label", "output_header": "MINERAL"},
+    {"left": 45000, "right": 61200, "content": "integer", "output_header": "TONS"}
+  ],
+  "row_column": "TONS",
+  "row_tolerance": 400,
+  "totals": {"column": {"label": "Grand Total", "columns": ["TONS"]}, "rounding": {"unit": 1}}
+}

@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use fquarry_wire::WireDigest;
+use fquarry_wire::corpus::pdf_table::decode_pdf_table_selection;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_INPUT_BYTES, QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRefusal,
     QuarantineWorkerReply, QuarantineWorkerRequest, QuarantineWorkerResult,
@@ -44,6 +45,7 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
                 | "--registry-sha256"
                 | "--workbook-table-json"
                 | "--json-table-json"
+                | "--pdf-table-json"
         ) {
             return Err("unknown worker option");
         }
@@ -80,6 +82,11 @@ pub fn parse_args(args: &[String]) -> Result<(PathBuf, QuarantineWorkerRequest),
             .map(|value| decode_json_table_selection(value.as_bytes()))
             .transpose()
             .map_err(|_| "invalid JSON table selection")?,
+        pdf_table: values
+            .get("--pdf-table-json")
+            .map(|value| decode_pdf_table_selection(value.as_bytes()))
+            .transpose()
+            .map_err(|_| "invalid PDF table selection")?,
     };
     request
         .validate()
@@ -99,6 +106,7 @@ pub fn quarantine_file(path: &Path, request: QuarantineWorkerRequest) -> Quarant
                 exit_code: error.exit_code,
                 guard: error.guard.into_string(),
                 reason: error.reason,
+                margins: error.margins.map(|margins| *margins),
             },
         },
     };
@@ -160,6 +168,8 @@ fn run_file(
             enforce_pii_residual_scan: request.check_pii,
             workbook: request.workbook.clone(),
             json_table: request.json_table.clone(),
+            pdf_table: request.pdf_table.clone(),
+            pdf_extractor: registry.pdf_extractor.clone(),
             ..QuarantineOptions::default()
         },
     )?;
@@ -216,6 +226,8 @@ fn run_file(
         workbook: outcome.workbook,
         biff8_workbook: outcome.biff8_workbook,
         json_table: outcome.json_table,
+        pdf_table: outcome.pdf_table,
+        unescaped_quoting: outcome.unescaped_quoting,
     })
 }
 

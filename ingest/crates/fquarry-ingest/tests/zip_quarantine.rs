@@ -12,7 +12,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const DIALECTS: &str = include_str!("../../../../registries/dialects.toml");
 const ROWS: &[u8] =
-    b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n4100001|\"San Jos\xe9\r\nQuarry\"|12500\r\n";
+    b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n4100001|\"San Jos\xe9 \"Quarry\"\"|12500\r\n";
 
 fn archive(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));

@@ -1,0 +1,18 @@
+{
+  "first_page": 17,
+  "last_page": 17,
+  "heading": "Table 10. Rated Values for Microsurfacing Aggregate",
+  "header_end": "Code Code",
+  "ends": ["*These ratings"],
+  "columns": [
+    {"left": 0, "right": 37300, "content": "not_extracted"},
+    {"left": 37300, "right": 44500, "content": "code", "output_header": "PRODUCER_CODE"},
+    {"left": 44500, "right": 50700, "content": "code", "output_header": "MATERIAL_CODE"},
+    {"left": 50700, "right": 56000, "content": "letter", "output_header": "SAC"},
+    {"left": 56000, "right": 62000, "content": "integer", "output_header": "RSSMS"},
+    {"left": 62000, "right": 69000, "content": "integer", "output_header": "RSAI"}
+  ],
+  "row_column": "PRODUCER_CODE",
+  "row_tolerance": 400,
+  "flag": "*"
+}

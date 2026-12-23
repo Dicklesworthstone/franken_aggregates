@@ -467,7 +467,7 @@ fn exact_numeric(token: &str) -> Result<String, IngestError> {
         .map_err(|_| refusal("json_integer_out_of_range"))
 }
 
-fn append_row<'a>(
+pub(super) fn append_row<'a>(
     output: &mut String,
     values: impl Iterator<Item = &'a str>,
 ) -> Result<(), IngestError> {
