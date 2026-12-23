@@ -15,12 +15,15 @@ work each shift in applicable working places. Hazard notice, correction, withdra
 subject to the rule's exception, and examination records are operator responsibilities. The operator's
 covered-accident notification deadline runs from actual or constructive knowledge, with an outside limit
 of 15 minutes under the specified triggers. Determine the trigger using the regulatory accident definition
-(P04 C11). Repairs and maintenance require power off and blocking against hazardous motion. Limit activation
-to adjustments or testing that require it, with effective protection from hazardous motion (§19.4).
+(P04 C11, `.mor/run-20261128T193000Z/raw/P04-ETH-competition-law-and-licences.md:72@a597fdf`).
 [30 CFR §56.18002](https://www.ecfr.gov/current/title-30/section-56.18002),
-[30 CFR §56.14105](https://www.ecfr.gov/current/title-30/section-56.14105),
 [30 CFR §50.10](https://www.ecfr.gov/current/title-30/section-50.10),
 [30 CFR §50.2](https://www.ecfr.gov/current/title-30/section-50.2), accessed 2026-11-28.
+
+**[U]** Repairs and maintenance require power off and blocking against hazardous motion. Limit activation to
+adjustments or testing that require it, with effective protection from hazardous motion (§19.4).
+[30 CFR §56.14105](https://www.ecfr.gov/current/title-30/section-56.14105), accessed 2026-11-28. No committed record
+checks this reading yet; admitting the §23 obligation case requires one.
 
 **FACT.** The November 12, 2026 MSHA proposal records the April 11, 2025 Eighth Circuit stay of the 2024
 compliance deadlines and the associated enforcement pause. The proposal retains the 50 µg/m³ permissible

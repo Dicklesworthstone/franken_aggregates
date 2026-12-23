@@ -183,9 +183,9 @@ value of production.
   prospectively and can trigger a §26 impairment review (ADJ-X7-7, §25). *Why:* book depletion follows physical
   production and inventory carrying cost while tax eligibility follows the property's tax method and cut.
 - FACT (U.S. federal cost depletion, [26 CFR 1.611-2(a)](https://www.ecfr.gov/current/title-26/section-1.611-2),
-  accessed 2026-11-28). For a mineral property, the taxable
-  year's depletion basis is divided by the units remaining as of the taxable year: the recoverable units at year
-  end, including units recovered but not sold, plus the units sold within the year. The quotient is multiplied by
+  accessed 2026-11-28; `planning/review/R1_cod_4_on_P01-P7-P8-PD.md:1122@a597fdf`). For a mineral property, the
+  taxable year's depletion basis is divided by the units remaining as of the taxable year: the recoverable units at
+  year end, including units recovered but not sold, plus the units sold within the year. The quotient is multiplied by
   the units sold within the year under the taxpayer's method of accounting, excluding units for which depletion was
   previously allowed or allowable. Cash-method units follow receipt of payment. Accrual-method units follow
   physical-quantity inventory accounting. Unsold material can carry book depletion with zero

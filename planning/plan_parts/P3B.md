@@ -667,7 +667,7 @@ fixture driver, and required rest and employer records. The 11-hour driving limi
 property-carrying case. Freeze the applicable 49 CFR part 395 edition and scoped intrastate rules at pack
 admission. Other branches require their own dated applicability and exception evidence.
 [49 CFR part 395](https://www.govinfo.gov/app/details/CFR-2025-title49-vol5/CFR-2025-title49-vol5-part395)
-(2025 annual edition, accessed 2026-11-28).
+(2025 annual edition, accessed 2026-11-28; `planning/review/EXT1_deep_review.md:516@a597fdf`).
 
 Bind immediate ATP to the exact pile revision, live layers, faces, access path, loader rates, holds, rehandle
 destinations and time in the `ReclaimableInventoryView`. Charge rehandle against the same loader and receiving

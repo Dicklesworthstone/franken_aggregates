@@ -12,11 +12,11 @@ stay with the domain owners (§§9, 13, 20, 25, 32–33, 39).
 **FACT (`CheckedAtPinnedSource` / `ReportedInCompanion`).** At the audited pins, `fsqlite` 0.5.1 resolves a `^0.6.2`
 runtime requirement, `fastmcp-rust` 0.14.0 requires `=0.6.2`, and FA at `455fd0fd5f3a4b512f54685e96249924362e4385`
 pins 0.5.0. Main targets `=0.7.0` (E404, E519–E520, E526, ADJ-P-2/3). FrankenSim
-`1db0c116997d5a8fcbd06483c1ecb48b9de44578` and FA `455fd0fd5f3a4b512f54685e96249924362e4385` exist as local commits
-not yet on a remote branch (`OPEN-PROG-3`, ADJ-E1-38). Mining has zero `asupersync::` Rust use sites in its
-`fmine-*` crates. Its `fsqlite` dependency explains why a runtime can appear in a lockfile without supervising an
-ordinary command (E531, E533–E535, P00-BASELINE). A package graph, a working normal-route witness and a durability
-witness each answer a distinct admission question.
+`1db0c116997d5a8fcbd06483c1ecb48b9de44578` and FA `455fd0fd5f3a4b512f54685e96249924362e4385` resolve from their
+archives (§40.1, `OPEN-PROG-3`, ADJ-E1-38). Mining has zero `asupersync::` Rust use sites in its `fmine-*` crates.
+Its `fsqlite` dependency explains why a runtime can appear in a lockfile without supervising an ordinary command
+(E531, E533–E535, P00-BASELINE). A package graph, a working normal-route witness and a durability witness each
+answer a distinct admission question.
 
 ### 35.2 Verdicts on method
 
@@ -807,8 +807,8 @@ The domain keeps custody, valuation, tax inputs and the policy cut. The bridge t
 and receipts so the controller can distinguish an open source gap, a draft, a posted effect and a send whose
 outcome is still unknown.
 
-**FACT (`CheckedAtPinnedSource`).** At FA `455fd0fd5f3a4b512f54685e96249924362e4385` (local commit not yet on a
-remote branch; `OPEN-PROG-3`, ADJ-E1-38), the registries have no default aggregate mass or volume unit, the reviewed
+**FACT (`CheckedAtPinnedSource`).** At FA `455fd0fd5f3a4b512f54685e96249924362e4385` (resolved from its archive,
+§40.1; `OPEN-PROG-3`, ADJ-E1-38), the registries have no default aggregate mass or volume unit, the reviewed
 feed folds gross detail by account, unit, side and dimensions, and the detail CLI admits six line-item fields
 including entity and party (E408–E409, E414–E420). Ordinary journal dimensions follow a different interface
 (E418). `fa consolidate` is a read over supported book scope and omits unrealized profit in inventory

@@ -1552,17 +1552,18 @@ project economics (`KA-AGG-04`, `DR1:335`: 400k st, shift/staging/delay cost `$1
 anchored on their source capacity inputs in §16 (`ADJ-X2-3`), while §18 gates spec eligibility and lot release
 on dated DOT approval and assay fixtures (`GATE-QUAL-01`).
 
-**FACT (DOT catalogue identity — L21).** State DOT ratings are program-, table- and edition-scoped:
-- *TxDOT AQMP (`Tex-499-A`):* June 30, 2026 `CRSQC` (SHA-256 `79906cfa...`, 204 rows) and `BRSQC` (SHA-256
-  `67a9735a...`, 127 rows: 122 in Tables 1–9, 3 in Table 10, 2 in Table 11) sample rated sources at least twice
-  yearly and expressly retain project-level QA for unrated requirements and `*`-flagged cells (E289, E384–E389,
-  E700–E701). `BRSQC` splits soundness into `RSSHM / RSSST / RSSMS` while `CRSQC` prints `RSSM` (E390 PARTIAL),
-  and `CRSQC` contains an erratum on `FA-RSAI` (E387). Joining the full concrete `CRSQC` to `BRSQC` (hot-mix and
-  surface treatment) Tables 1–9 on `(producer_code, material_code)` gives 65 matched keys: **57/65 differ on RSLA,
-  50/65 on RSMD, 54/65 on RSAI, and 64/65 differ on at least one** (R12
-  corrected, ADJ-X1-2, X1 §1). Key `0050317/018` carries `31*` HMA and `36*` ST soundness versus `12` concrete,
-  proving per-property project flags. `CRSQC` omits the CoTE reporting unit; `Tex-428-A` measures **concrete**
-  specimens in `10⁻⁶ in./in./°F`, never raw rock directly (X1 §1, ADJ-X1-2).
+**FACT (DOT catalogue identity — L21).** State DOT ratings are program-, table- and edition-scoped (E384, E387,
+E390, ADJ-X1-2, and the rows that each item cites):
+- *TxDOT AQMP (`Tex-499-A`):* June 30, 2026 `CRSQC` (SHA-256 `79906cfa...`, 205 rows: the 204 of E389 and one whose
+  producer code has six digits) and `BRSQC` (SHA-256 `67a9735a...`, 127 rows: 122 in Tables 1–9, 3 in Table 10, 2
+  in Table 11) sample rated sources at least twice yearly and expressly retain project-level QA for unrated
+  requirements and `*`-flagged cells (E289, E384–E389, E700–E701). `BRSQC` splits soundness into
+  `RSSHM / RSSST / RSSMS` while `CRSQC` prints `RSSM` (E390 PARTIAL), and `CRSQC` contains an erratum on `FA-RSAI`
+  (E387). Joining the full concrete `CRSQC` to `BRSQC` (hot-mix and surface treatment) Tables 1–9 on
+  `(producer_code, material_code)` gives 65 matched keys: **57/65 differ on RSLA, 50/65 on RSMD, 54/65 on RSAI,
+  and 64/65 differ on at least one** (R12 corrected, ADJ-X1-2, X1 §1). Key `0050317/018` carries `31*` HMA and `36*`
+  ST soundness versus `12` concrete, proving per-property project flags. `CRSQC` omits the CoTE reporting unit;
+  `Tex-428-A` measures **concrete** specimens in `10⁻⁶ in./in./°F`, never raw rock directly (X1 §1, ADJ-X1-2).
 - *WSDOT, SCDOT & multi-state sources:* WSDOT 2026 `ss.pdf §9-03.8(1)` (Standard Specifications M 41-10, B2:512;
   App. E `wa.wsdot`) sets HMA wear `≤ 30%` LA (500 rev),
   degradation `≥ 30` (wearing) / `≥ 20` (non-wearing) and Sand Equivalent `≥ 45`; dated report `PS-B-344` lists

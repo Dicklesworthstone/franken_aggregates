@@ -17,14 +17,13 @@ Base facts that shaped the doctrine:
   of the exact pinned commit and its binary digest (§39).
 - FACT. The build host has 36 logical CPUs, 12 performance + 24 efficiency (`sysctl`, 2026-11-28), shared with other
   agents. Verification budgets are stated for that host (ADJ-X5-5).
-- FACT. The FrankenSim pin `1db0c11699` (`1db0c116997d5a8fcbd06483c1ecb48b9de44578`) and the FA pin `455fd0fd`
-  (`455fd0fd5f3a4b512f54685e96249924362e4385`) are commits in the local sibling repositories, but no remote branch
-  contains either (`git cat-file -t` and `git branch -r --contains`, 2026-11-28). The manifest-capable FA commit
-  `f32c64a610fc1a3ab19f950d4f98057927ee29f9` is on `origin/main` but does not descend from the pin, so KAT-AGG-19's
-  native manifest half applies only once a manifest-capable pin is admitted; its local roster half runs at the pin
-  (§39.7). An external
-  reviewer could not resolve them from the public locators (EXT1 A03). Until OPEN-PROG-3 is closed, a premise checked
-  against either pin is reproducible only from the bundled archives of §40.3 (ADR-VERIFY-07).
+- DESIGN (sibling pins resolve from archives, ADR-VERIFY-07, OPEN-PROG-3). A premise checked against the FrankenSim
+  pin `1db0c116997d5a8fcbd06483c1ecb48b9de44578` or the FA pin `455fd0fd5f3a4b512f54685e96249924362e4385` is
+  reproducible from the bundled archives of §40.3, each identified by its full commit. No check relies on a remote
+  branch that contains a pin: branches move, and an external reviewer could not resolve either pin from the public
+  locators (EXT1 A03). The manifest-capable FA commit `f32c64a610fc1a3ab19f950d4f98057927ee29f9` does not descend
+  from the FA pin, so KAT-AGG-19's native manifest half applies only once a manifest-capable pin is admitted; its
+  local roster half runs at the pin (§39.7).
 
 ### 40.2 Verdicts on method
 
@@ -226,8 +225,8 @@ name its runner and clean-input manifest, but a manifest cannot carry its own di
 
 ### 40.7 Statistical conventions
 
-FACT (computed with `python3 -I`, 2026-11-28; scripts are committed in `planning/brenner/deliverables/scripts/`
-and will be re-homed under `tools/oc/`):
+FACT (`python3 -I tools/oc/oc_suite.py --check` recomputes the probabilities, α levels and effective sizes below;
+the planning scripts behind them are in `planning/brenner/deliverables/scripts/`):
 
 - **Zero-failure batteries.** In n independent representative draws for one PX case, the one-sided 95 % upper
   bound on that case's escape rate is 1 − 0.05^(1/n): 13.91 % at n = 20; 4.95 % at 59; 4.08 % at 72; 2.95 % at 100;
