@@ -6,7 +6,9 @@
 //! or 1-byte tamper refuses `FQUARRY-REF-267` (exit 8) with zero fallback to stand-ins.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fquarry_mirror::{Digest as MirrorDigest, EndpointStatus, MirrorCas, MirrorReceipt};
 use fquarry_wire::WireDigest;
@@ -241,26 +243,8 @@ impl AdoptedCasStore {
             ));
         }
 
-        fs::write(self.object_path(&actual_content), payload_bytes).map_err(|e| {
-            IngestError::new(
-                FQUARRY_REF_267,
-                8,
-                "G-DATA-MIRROR",
-                "cas_write_failed",
-                format!("cannot write adopted blob for `{source_id}`: {e}"),
-                "fquarry data verify --corpus mvc-0",
-            )
-        })?;
-        fs::write(self.terms_path(&actual_terms), terms_bytes).map_err(|e| {
-            IngestError::new(
-                FQUARRY_REF_267,
-                8,
-                "G-DATA-MIRROR",
-                "cas_terms_write_failed",
-                format!("cannot write adopted terms blob for `{source_id}`: {e}"),
-                "fquarry data verify --corpus mvc-0",
-            )
-        })?;
+        publish(&self.object_path(&actual_content), payload_bytes)?;
+        publish(&self.terms_path(&actual_terms), terms_bytes)?;
 
         let record = AdoptedBlobRecord {
             source_id: source_id.to_owned(),
@@ -280,20 +264,10 @@ impl AdoptedCasStore {
                 "fquarry data verify --corpus mvc-0",
             )
         })?;
-        fs::write(
-            self.root.join("records").join(format!("{source_id}.json")),
-            rec_bytes,
-        )
-        .map_err(|e| {
-            IngestError::new(
-                FQUARRY_REF_267,
-                8,
-                "G-DATA-MIRROR",
-                "record_write_failed",
-                format!("cannot write adopted blob record for `{source_id}`: {e}"),
-                "fquarry data verify --corpus mvc-0",
-            )
-        })?;
+        let record_path = self.root.join("records").join(format!("{source_id}.json"));
+        if fs::read(&record_path).ok().as_deref() != Some(rec_bytes.as_slice()) {
+            write_whole(&record_path, &rec_bytes)?;
+        }
         Ok(record)
     }
 
@@ -496,7 +470,70 @@ impl AdoptedCasStore {
     }
 }
 
-fn validate_safe_source_id(source_id: &str) -> Result<(), IngestError> {
+/// Stores `bytes` at `path` and says whether it had to write. The same bytes stay as they are, and other
+/// bytes at the path refuse: a stored file never changes.
+pub(crate) fn publish(path: &Path, bytes: &[u8]) -> Result<bool, IngestError> {
+    match fs::read(path) {
+        Ok(stored) if stored == bytes => Ok(false),
+        Ok(_) => Err(store_refusal(
+            "stored_file_differs",
+            format!("{} already holds other bytes", path.display()),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            write_whole(path, bytes).map(|()| true)
+        }
+        Err(e) => Err(store_refusal(
+            "stored_file_unreadable",
+            format!("cannot read {}: {e}", path.display()),
+        )),
+    }
+}
+
+/// Writes a file under a temporary name and moves it into place, so that a stop in between leaves either
+/// no file at `path` or the complete one.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), IngestError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(store_refusal(
+            "stored_file_path",
+            "a stored file needs a name",
+        ));
+    };
+    let temporary = dir.join(format!(
+        ".{}.{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write = || -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let mut file = fs::File::create_new(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)?;
+        fs::File::open(dir)?.sync_all()
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&temporary);
+        store_refusal(
+            "stored_file_write_failed",
+            format!("cannot write {}: {e}", path.display()),
+        )
+    })
+}
+
+pub(crate) fn store_refusal(reason: &str, message: impl Into<String>) -> IngestError {
+    IngestError::new(
+        FQUARRY_REF_267,
+        8,
+        "G-DATA-MIRROR",
+        reason,
+        message,
+        "fquarry data verify --corpus mvc-0",
+    )
+}
+
+pub(crate) fn validate_safe_source_id(source_id: &str) -> Result<(), IngestError> {
     if source_id.is_empty()
         || source_id.len() > 128
         || source_id == "."

@@ -7,12 +7,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adopt;
 pub mod cas_adopt;
 pub mod corpus;
 pub mod dialect;
 pub mod lineage;
 pub mod margins;
 pub mod quarantine;
+pub mod stage;
 pub mod worker;
 
 use std::fmt;
