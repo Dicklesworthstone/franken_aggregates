@@ -145,13 +145,14 @@ log_step_json() {
 }
 
 # Steps 1..5: execute each live M0 vertical slice through `xtask slices --root <repo> --slice <ID>`.
-# The last field says whether the slice's data are invented.
+# The fourth field names the slice's links in the order of its path in plan §6.5. The last one says whether its data
+# are invented.
 SLICE_SPECS=(
-  "run-int-slice-001|INT-SLICE-001|Reality|5|false"
-  "run-int-slice-002|INT-SLICE-002|Sim|5|true"
-  "run-int-slice-003|INT-SLICE-003|Sim|5|true"
-  "run-int-slice-004|INT-SLICE-004|Sim|4|true"
-  "run-int-slice-005|INT-SLICE-005|Replay|5|true"
+  "run-int-slice-001|INT-SLICE-001|Reality|mirror-cas-store data-contract-licence dialect-parse-and-cut typed-claim cas-receipt|false"
+  "run-int-slice-002|INT-SLICE-002|Sim|fixture-slate-mass custody-lot-cell reservation-and-ticket invoice-event fa-outbox-intent|true"
+  "run-int-slice-003|INT-SLICE-003|Sim|ticket-correction-cell population-reconciliation invoice-adjustment net-cash-outbox|true"
+  "run-int-slice-004|INT-SLICE-004|Sim|ka-agg-26-regret decision-card-validate incomplete-card-controls|true"
+  "run-int-slice-005|INT-SLICE-005|Replay|sealer-vault-seal paired-arms-execute paired-receipt-verify|true"
 )
 
 BUILD_DIGEST=""
@@ -161,7 +162,8 @@ for spec in "${SLICE_SPECS[@]}"; do
   t0="$(now_ms)"
   run_expect_exit 0 "$SLICE_OUT" "$XTASK_BIN" slices --root "$REPO_ROOT" "${CAPTURED[@]}" --slice "$SLICE_ID" --output "$OUT_DIR/${STEP_NAME}_written.json"
   t1="$(now_ms)"
-  IFS='|' read -r S_BUILD S_OUT_DIG <<<"$(python3 -I -c '
+  # An assignment of its own: inside a here-string a failed check would not stop the script.
+  SAID="$(python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["all_passed"] is True, d
@@ -172,12 +174,13 @@ assert s["disposition"] == "PassSelfVerified", s
 assert s["negative_controls_passed"] is True, s
 assert s["first_failing_link"] is None, s
 assert s["synthetic"] is (sys.argv[4] == "true"), s
-assert len(s["links_executed"]) == int(sys.argv[3]), s
+assert s["links_executed"] == sys.argv[3].split(), s
 assert len(d["build_digest"]) == 64 and len(s["output_digest"]) == 64, d
 # Reject known fallback sentinel hashes from Defect #1
 assert s["output_digest"] != "0" * 64, s
 print(d["build_digest"] + "|" + s["output_digest"])
-' "$SLICE_OUT" "$SLICE_ID" "$EXP_LINKS" "$EXP_SYNTHETIC")"
+' "$SLICE_OUT" "$SLICE_ID" "$EXP_LINKS" "$EXP_SYNTHETIC")" || exit 8
+  IFS='|' read -r S_BUILD S_OUT_DIG <<<"$SAID"
   if [[ -z "$BUILD_DIGEST" ]]; then
     BUILD_DIGEST="$S_BUILD"
   elif [[ "$BUILD_DIGEST" != "$S_BUILD" ]]; then
@@ -266,11 +269,12 @@ if [[ "$TWO_USER_MODE" == "true" ]]; then
   EMIT_ARGS+=(--two-user)
 fi
 "$CASE_BIN" "${EMIT_ARGS[@]}" >"$BUNDLE_META"
-IFS='|' read -r STAGE_DIGEST POS_ID <<<"$(python3 -I -c '
+SAID="$(python3 -I -c '
 import json, sys
 m = json.load(open(sys.argv[1]))
-print(f"{m[\"stage_digest\"]}|{m[\"positive_bundle_id\"]}")
-' "$BUNDLE_META")"
+print(m["stage_digest"] + "|" + m["positive_bundle_id"])
+' "$BUNDLE_META")" || exit 8
+IFS='|' read -r STAGE_DIGEST POS_ID <<<"$SAID"
 
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
 chmod 0644 "${STAGING_TRUST_DIR}/trust_root.json"
