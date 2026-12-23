@@ -851,6 +851,36 @@ fn captured_usgs_table_2_has_43_numeric_states() {
     assert!(margins.lines.iter().all(|line| line.difference.is_none()));
 }
 
+#[test]
+#[ignore = "reads a captured document: set FQUARRY_MIRROR_CAS on the mirror host"]
+fn captured_usgs_table_4_adds_up_to_the_nation() {
+    let outcome = captured(
+        "usgs.mis_conagg",
+        "22cb8b972f4fab7d356cace493dd1280574a0b5d48e7d045861442721616db68",
+        include_str!("fixtures/usgs_mis_2026q2_table_4.json"),
+    );
+    let report = &outcome.report;
+    assert_eq!((report.rows_accepted, report.rows_excluded), (50, 1));
+    // Nothing is withheld. Eight states are not in the quarterly survey.
+    assert_eq!(outcome.suppressed_cells_count, 0);
+    assert_eq!(count(&outcome, "QTY_2026_Q2"), (42, 0, 8));
+    assert_eq!(count(&outcome, "QTY_2025"), (50, 0, 0));
+    let year = |row| integer(row, "QTY_2025").unwrap();
+    let sum: i128 = outcome.accepted_rows.iter().map(year).sum();
+    assert_eq!(sum, 922_997);
+    let margins = &provenance(&outcome).margins;
+    let total = margins.lines.iter();
+    let total = total.filter(|line| line.line == PdfLine::Column("QTY_2025".into()));
+    let total: Vec<_> = total.collect();
+    assert_eq!(total.len(), 1);
+    assert_eq!(total[0].verdict, PdfVerdict::Match);
+    assert_eq!(total[0].printed_total.as_deref(), Some("923000"));
+    assert_eq!(total[0].difference.as_deref(), Some("-3"));
+    // 42 states and the total row over the four quarters, and the two columns of the whole year.
+    assert_eq!(lines_with(margins, PdfVerdict::Match).len(), 42 + 1 + 2);
+    assert_eq!(lines_with(margins, PdfVerdict::NoFigure).len(), 8 + 6);
+}
+
 /// A rating without its project flag, or `None` where there is no figure.
 fn rating(row: &QuarantinedRow, name: &str) -> Option<i128> {
     match &row.cells[name] {

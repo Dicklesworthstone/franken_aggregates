@@ -23,6 +23,11 @@
     { "required_detail_fields": [], "step": "stone-sold", "world": "Reality" },
     { "required_detail_fields": ["value"], "step": "stone-of-five", "world": "Reality" },
     { "required_detail_fields": [], "step": "stone-withheld", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-gravel", "world": "Reality" },
+    { "required_detail_fields": [], "step": "gravel-sold", "world": "Reality" },
+    { "required_detail_fields": ["value"], "step": "gravel-of-states", "world": "Reality" },
+    { "required_detail_fields": [], "step": "gravel-not-surveyed", "world": "Reality" },
+    { "required_detail_fields": [], "step": "stone-prices", "world": "Reality" },
     { "required_detail_fields": ["tests_run"], "step": "reader-tests", "world": "Reality" }
   ]
 }

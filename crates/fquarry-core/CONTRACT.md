@@ -483,21 +483,34 @@ crushed and broken limestone. Other stone, sand and gravel have their own indust
 speak for the place and quarter. Establishments are always disclosed. Jobs are those of the quarter's third
 month, and a person with two jobs counts twice.
 
-`usgs.mis_conagg.crushed_stone.sold_or_used` reads the tons that USGS prints for a state and a year or quarter.
-The stored table must be the one with that title, because the report prints sand and gravel in the same form. The
-page prints thousands of metric tons. `value` is in metric tons, and `method.printed_in` keeps the printed unit.
-The nation is the total that the page prints below the states, so `method.rows_used` is 0. USGS estimates these
-figures from a sample of producers and rounds them, and the finding `estimated_by_publisher` says so with the
-rounding. `total_not_checked` marks a national total whose states could not be added up, because USGS withholds or
-does not survey one of them.
+`usgs.mis_conagg.crushed_stone.sold_or_used` and `usgs.mis_conagg.sand_and_gravel.sold_or_used` read the tons that
+USGS prints for a state and a year or quarter. The report prints both materials in the same form, so each claim
+reads only the stored table with its own title. A store keeps one table of a capture; the other table needs a
+second store. The page prints thousands of metric tons. `value` is in metric tons, and `method.printed_in` keeps the
+printed unit. The nation is the total that the page prints below the states, so `method.rows_used` is 0. USGS
+estimates these figures from a sample of producers and rounds them, and the finding `estimated_by_publisher` says so
+with the rounding. `total_not_checked` marks a national total whose states could not be added up, because USGS
+withholds or does not survey one of them.
+
+`bls.ppi.wpu1321` reads the producer price index of construction sand, gravel and crushed stone for a month, or the
+average of a year. It is an index number, not a price: 1982 is 100, as `method.printed_in` says. BLS prints three
+decimals, so `value` counts thousandths of a point and `parts_per_unit` is 1000. The finding `preliminary` marks a
+number that BLS may still revise. A footnote other than `P` refuses.
+
+`later_periods_in_file`, for tons and prices, says that the file already had a later month or quarter, so the figure
+need not be the one that the publisher printed first.
 
 - `value` is exact and `evidence` is `Derived`. `method` names the columns and contents used and the rows used and
   excluded, and splits a count of mines by industry code. MSHA's canvass of stone includes cement and lime, and
   the codes show how many.
-- `support` `US` is every row of a file that names states, the territories included. For BLS and USGS it is the
+- `support` `US` is every row of a file that names states, the territories included. For jobs and tons it is the
   nation's own figure, which leaves out Puerto Rico and the Virgin Islands, and the finding
-  `territories_not_included` says so. In the BLS file a county is asked for by its five digits, such as `48091`.
-- `period` is a year, or a quarter such as `2026-Q1` for BLS and USGS.
+  `territories_not_included` says so. In the file of jobs a county is asked for by its five digits, such as `48091`.
+  The price index has only `US`.
+- A `TableClaim` reads back from its JSON without loss, and an unknown field of the claim, its source or its method
+  refuses. `fquarry-ledger` takes the outcome of a forecast from it. `place_name` names the state or nation behind a
+  `support`.
+- `period` is a year, a quarter such as `2026-Q1` for jobs and tons, or a month such as `2026-11` for prices.
 - `as_of` is the capture time by the mirror's own clock. `first_available` is `Unknown`, because an adoption record
   names no outside witness of when the file first appeared.
 - A state's file is about one year only if the publisher names that year in the file's address or sheet name.
@@ -510,7 +523,7 @@ does not survey one of them.
 | FQUARRY-REF-101, exit 3 | Another source, place or period than the measure has, or two claims of different measures |
 | FQUARRY-REF-102, exit 3 | The column has another unit than the measure |
 | FQUARRY-REF-201, exit 3 | A row that counts holds no number, a withheld one or no identifier; never read as 0 |
-| FQUARRY-REF-234, exit 8 | Rows, record and source are not of one file, or a column is missing |
+| FQUARRY-REF-234, exit 8 | Rows, record and source are not of one file, or a column is missing or a footnote new |
 
 `sum`, `ratio` and `compare` take claims of one measure only. `sum` refuses overlapping places in one period, also
 a state and a county in it.

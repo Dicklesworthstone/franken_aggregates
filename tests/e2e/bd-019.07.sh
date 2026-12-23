@@ -153,7 +153,26 @@ if [[ "$MODE" == captured ]]; then
   # USGS withholds Delaware's figures.
   query stone-withheld - "$SOLD $USGS DE 2026-Q2"
   show stone-withheld 3 --expect-refusal FQUARRY-REF-201
-  # The readers' own tests on captured files, which stay out of the repository. Exactly six have to run. What a
+  # The same report's sand and gravel. A store keeps one table of a capture, so this one gets its own store.
+  SOLD=usgs.mis_conagg.sand_and_gravel.sold_or_used
+  GRAVEL="$OUT/store-gravel"
+  STORE="$GRAVEL" pdf adopt-gravel usgs.mis_conagg "$USGS" usgs_mis_2026q2_table_4
+  STORE="$GRAVEL" query gravel-sold - "$SOLD $USGS US 2025" "$SOLD $USGS US 2026-Q2" "$SOLD $USGS TX 2026-Q2" \
+    "$SOLD $USGS TX 2026-Q1" "$SOLD $USGS CA 2025" "$SOLD $USGS MI 2026-Q2" "$SOLD $USGS AL 2025"
+  show gravel-sold 0
+  FIFTY=()
+  for place in "${STATES[@]}"; do
+    [[ "$place" =~ ^(AS|GU|MP|PR|VI)$ ]] || FIFTY+=("$SOLD $USGS $place 2025")
+  done
+  STORE="$GRAVEL" query gravel-of-states sum "${FIFTY[@]}"
+  show gravel-of-states 0 --detail-from-stdout value=/data/result/value
+  # USGS does not survey Alabama's sand and gravel by quarter.
+  STORE="$GRAVEL" query gravel-not-surveyed - "$SOLD $USGS AL 2026-Q2"
+  show gravel-not-surveyed 3 --expect-refusal FQUARRY-REF-201
+  PRICE=bls.ppi.wpu1321
+  query stone-prices - "$PRICE $PPI US 2026-11" "$PRICE $PPI US 2026-08" "$PRICE $PPI US 2025" "$PRICE $PPI US 2024"
+  show stone-prices 0
+  # The readers' own tests on captured files, which stay out of the repository. Exactly seven have to run. What a
   # test prints stays in this folder.
   cat >"$OUT/work/reader_tests.sh" <<'SH'
 set -euo pipefail
@@ -165,7 +184,7 @@ for name in delimited json pdf xlsx; do
   passed=$((passed + ${count:-0}))
 done
 printf '{"tests_run":%s}\n' "$passed"
-[[ "$passed" == 6 ]] || exit 8
+[[ "$passed" == 7 ]] || exit 8
 SH
   CAS="$MIRROR/cas/sha256"
   WORKBOOK="$(python3 -I -c 'import json, sys
@@ -286,10 +305,37 @@ assert [(*claim["support"], claim["period"], claim["value"]) for claim in sold] 
     ("FL", "2026-Q2", "21200000"), ("OH", "2026-Q2", "21000000")], sold
 assert {(claim["unit"], claim["method"]["printed_in"]) for claim in sold} == {("mt", "thousand_mt")}
 estimate = {"finding": "estimated_by_publisher", "rounding": {"significant_digits": 3}}
-nation = [{"finding": "territories_not_included"}, estimate, {"finding": "total_not_checked"}]
-assert [claim["findings"] for claim in sold] == [nation] * 2 + [[estimate]] * 6, sold
+states_only, unchecked, preliminary, later = ({"finding": name} for name in (
+    "territories_not_included", "total_not_checked", "preliminary", "later_periods_in_file"))
+assert [claim["findings"] for claim in sold] == [
+    [states_only, estimate, unchecked], [states_only, later, estimate, unchecked], [later, estimate],
+    *[[estimate]] * 5], sold
 # The report's text calls these five the leading states and gives them 139 million together, before rounding.
 assert output("stone-of-five")["data"]["result"]["value"] == "139500000"
+
+# USGS, sand and gravel, read by eye from a picture of the page. All 50 states have a figure for 2025. They add up to
+# 3 thousand tons less than the printed total, which rounding explains, so that total was checked.
+assert output("adopt-gravel")["record"]["summary"]["report"]["rows_accepted"] == 50
+gravel = output("gravel-sold")["data"]["claims"]
+assert [(*claim["support"], claim["period"], claim["value"]) for claim in gravel] == [
+    ("US", "2025", "923000000"), ("US", "2026-Q2", "261000000"), ("TX", "2026-Q2", "24700000"),
+    ("TX", "2026-Q1", "25100000"), ("CA", "2025", "88300000"), ("MI", "2026-Q2", "10800000"),
+    ("AL", "2025", "13200000")], gravel
+assert [claim["findings"] for claim in gravel] == [
+    [states_only, later, estimate], [states_only, estimate, unchecked], [estimate], [later, estimate],
+    [later, estimate], [estimate], [later, estimate]], gravel
+assert len(output("gravel-of-states")["data"]["claims"]) == 50
+assert output("gravel-of-states")["data"]["result"]["value"] == "922997000"
+
+# The same index as above, as claims in thousandths of a point. November was the newest month.
+prices = output("stone-prices")["data"]["claims"]
+assert [(claim["period"], claim["value"]) for claim in prices] == [
+    ("2026-11", "563250"), ("2026-08", "562137"), ("2025", "526841"), ("2024", "492475")], prices
+assert {(claim["unit"], claim["parts_per_unit"], claim["method"]["printed_in"]) for claim in prices} == {
+    ("index", 1000, "points, 1982 = 100")}
+estimate = {"finding": "estimated_by_publisher"}
+assert [claim["findings"] for claim in prices] == [
+    [preliminary, estimate], [preliminary, later, estimate], [later, estimate], [later, estimate]], prices
 PY
   echo "bd-019.07: the captured files matched; step log: $LOG"
   exit 0
