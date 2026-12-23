@@ -180,6 +180,7 @@ fn absence() -> Step {
                 record: SourceRecordId::new("search-report").unwrap(),
                 class: EvidenceClass::Measured,
                 restrictions: BTreeSet::new(),
+                calibration: None,
             },
         )?;
         let seen = claim.project_at_cut(&scope, &cut, &BTreeSet::new())?;

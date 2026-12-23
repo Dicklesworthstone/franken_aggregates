@@ -536,6 +536,7 @@ pub fn query_claim_with_options(
                     "evidence study must preserve the complete decision world roster and instant",
                 ));
             }
+            study_input.evidence.check_calibration()?;
             let evaluation = evaluate_finite_evidence(&study_input.study)?;
             sources.push(study_input.evidence.record.clone());
             evidence_view = Some(json!({

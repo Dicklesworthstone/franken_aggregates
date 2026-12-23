@@ -1148,6 +1148,7 @@ fn ticket_claims(
                     .expect("src"),
                 class: EvidenceClass::Measured,
                 restrictions: BTreeSet::new(),
+                calibration: None,
             },
             ValueState::Known,
         )

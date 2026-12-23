@@ -55,6 +55,7 @@ fn source(name: &str, class: EvidenceClass) -> SourceEvidence {
         record: SourceRecordId::new(name).unwrap(),
         class,
         restrictions: BTreeSet::new(),
+        calibration: None,
     }
 }
 
@@ -621,6 +622,31 @@ fn evidence_model_cannot_change_the_decision_cut_world_roster_or_money_basis() {
             envelope.refusal
         );
         assert_eq!(envelope.refusal.unwrap().code, code);
+    }
+}
+
+#[test]
+fn a_claims_calibration_status_reaches_the_answer_and_a_contradicting_one_is_refused() {
+    let mut claim = fixture();
+    claim["decision"] = Value::Null;
+    let before = explain(&claim).data.unwrap();
+    assert!(before["projection"].get("calibration").is_none());
+    claim["claims"][0]["evidence"]["class"] = json!("ModelledUncalibrated");
+    claim["claims"][0]["evidence"]["calibration"] = json!("HindcastOnly");
+    let shown = explain(&claim);
+    assert_eq!(shown.exit.as_u8(), 0, "{:?}", shown.refusal);
+    let projection = &shown.data.as_ref().unwrap()["projection"];
+    assert_eq!(projection["evidence"], "ModelledUncalibrated");
+    assert_eq!(projection["calibration"], json!(["HindcastOnly"]));
+    assert_ne!(projection["id"], before["projection"]["id"]);
+
+    claim["claims"][0]["evidence"]["class"] = json!("ModelledCalibrated");
+    let mut study = evidence_fixture();
+    study["decision"]["evidence_study"]["evidence"]["class"] = json!("ModelledCalibrated");
+    for payload in [claim, study] {
+        let refused = explain(&payload);
+        assert_eq!(refused.exit.as_u8(), 8);
+        assert_eq!(refused.refusal.unwrap().code, "FQUARRY-REF-234");
     }
 }
 

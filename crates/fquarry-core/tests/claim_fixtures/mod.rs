@@ -121,6 +121,7 @@ pub fn mass(
                 .unwrap(),
             class,
             restrictions: restrictions(restricted),
+            calibration: None,
         },
         ValueState::Known,
     )
@@ -216,6 +217,7 @@ impl Model {
             record: SourceRecordId::new("model").unwrap(),
             class: EvidenceClass::Derived,
             restrictions: BTreeSet::new(),
+            calibration: None,
         };
         let spec = UncertaintySpec {
             schema: UNCERTAINTY_SCHEMA.into(),

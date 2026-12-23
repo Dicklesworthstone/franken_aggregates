@@ -11,6 +11,7 @@ use fquarry_core::time::{
 };
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
 use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::PosixNanos;
 use proptest::prelude::*;
 
@@ -80,6 +81,13 @@ fn evidence(record: &str, class: EvidenceClass) -> SourceEvidence {
         record: SourceRecordId::new(record).unwrap(),
         class,
         restrictions: BTreeSet::new(),
+        calibration: (class == EvidenceClass::ModelledCalibrated)
+            .then(|| calibrated_by("backtest")),
+    }
+}
+fn calibrated_by(record: &str) -> CalibrationStatus {
+    CalibrationStatus::Calibrated {
+        record: SourceRecordId::new(record).unwrap(),
     }
 }
 fn numeric(
@@ -773,9 +781,10 @@ fn complete_numeric_projection_requires_complete_coverage_and_known_cutoff() {
     source
         .restrictions
         .insert(RestrictionId::new("tenant-only").unwrap());
+    source.calibration = Some(CalibrationStatus::HindcastOnly);
     let restricted = numeric(&s, 25, vec![member("B", "v1")], source);
     // Authorization remains first: an inaccessible object reveals no mismatch,
-    // unknown-cutoff error, ID, quantity, evidence class or absence detail.
+    // unknown-cutoff error, ID, quantity, evidence class, calibration or absence detail.
     let hidden = restricted
         .project_at_cut(&scoped, &unknown, &BTreeSet::new())
         .unwrap();
@@ -786,9 +795,106 @@ fn complete_numeric_projection_requires_complete_coverage_and_known_cutoff() {
             value: None,
             state: KnowledgeState::Redacted,
             evidence: None,
+            calibration: BTreeSet::new(),
             absence: None
         }
     );
+}
+
+#[test]
+fn a_calibrated_model_names_the_record_of_its_errors_and_an_uncalibrated_one_has_none() {
+    let s = scope();
+    let at = cut(&s.world, 15);
+    let statuses = [
+        None,
+        Some(calibrated_by("backtest-2026")),
+        Some(CalibrationStatus::HindcastOnly),
+        Some(CalibrationStatus::NotCalibratable),
+    ];
+    let mut refused = Vec::new();
+    for class in STRONGEST_FIRST {
+        for (number, status) in statuses.iter().enumerate() {
+            let source = SourceEvidence {
+                calibration: status.clone(),
+                ..evidence("source", class)
+            };
+            let population = PopulationManifest {
+                scope: s.clone(),
+                grain: PopulationGrain::Lot,
+                members: vec![member("A", "v1")],
+            };
+            let digest = population.digest().unwrap();
+            let resolved = population.resolve(&digest).unwrap();
+            let made = [
+                QuantityClaim::numeric(
+                    s.clone(),
+                    qty(25, &s),
+                    resolved,
+                    source.clone(),
+                    ValueState::Estimated,
+                ),
+                QuantityClaim::without_value(s.clone(), MissingValue::Unknown, source),
+            ];
+            for claim in made {
+                match claim {
+                    Ok(claim) => {
+                        let seen = claim.project_at_cut(&s, &at, &BTreeSet::new()).unwrap();
+                        assert_eq!(seen.evidence, Some(class));
+                        assert_eq!(seen.calibration, status.iter().cloned().collect());
+                    }
+                    Err(error) => {
+                        assert_refusal(error, "FQUARRY-REF-234", 8);
+                        refused.push((class, number));
+                    }
+                }
+            }
+        }
+    }
+    // Each pair twice: with a value and without one.
+    let calibrated = EvidenceClass::ModelledCalibrated;
+    let uncalibrated = EvidenceClass::ModelledUncalibrated;
+    let expected = [
+        (calibrated, 0),
+        (calibrated, 2),
+        (calibrated, 3),
+        (uncalibrated, 1),
+    ];
+    assert_eq!(refused, expected.map(|pair| [pair, pair]).concat());
+}
+
+/// The wire form that existed before the status, and the three forms a status has.
+#[test]
+fn a_source_without_a_calibration_status_keeps_its_bytes() {
+    let plain = r#"{"class":"Measured","record":"ticket-1","restrictions":[]}"#;
+    let source: SourceEvidence = serde_json::from_str(plain).unwrap();
+    assert_eq!(source, evidence("ticket-1", EvidenceClass::Measured));
+    let bytes = to_jcs_bytes(&source, DecodeBudget::standard()).unwrap();
+    assert_eq!(String::from_utf8(bytes).unwrap(), plain);
+    for (text, status) in [
+        (
+            r#"{"Calibrated":{"record":"backtest"}}"#,
+            calibrated_by("backtest"),
+        ),
+        (r#""HindcastOnly""#, CalibrationStatus::HindcastOnly),
+        (r#""NotCalibratable""#, CalibrationStatus::NotCalibratable),
+    ] {
+        assert_eq!(serde_json::to_string(&status).unwrap(), text);
+        assert_eq!(
+            serde_json::from_str::<CalibrationStatus>(text).unwrap(),
+            status
+        );
+    }
+    for wrong in [
+        r#""Calibrated""#,
+        r#"{"Calibrated":{}}"#,
+        r#"{"Calibrated":{"record":"backtest","error":"0"}}"#,
+        r#""hindcast""#,
+    ] {
+        assert!(
+            serde_json::from_str::<CalibrationStatus>(wrong).is_err(),
+            "{wrong}"
+        );
+    }
 }
 
 #[test]
@@ -970,6 +1076,38 @@ proptest! {
             claims.push(numeric(&s, *value, vec![member(&name, "v1")], source));
             let sum = aggregate_quantities(&recipe(&s), &claims.iter().collect::<Vec<_>>()).unwrap();
             prop_assert_eq!(sum.restrictions(), &needed);
+        }
+    }
+
+    /// Whatever is added to a running total, in one sum or in sums of sums, no calibration status goes away.
+    #[test]
+    fn a_sum_keeps_the_calibration_status_of_every_input(
+        inputs in prop::collection::vec((0i128..3, 0usize..5), 1..12),
+    ) {
+        let s = scope();
+        let kinds = [
+            (EvidenceClass::Measured, None),
+            (EvidenceClass::ModelledCalibrated, Some(calibrated_by("backtest-a"))),
+            (EvidenceClass::ModelledCalibrated, Some(calibrated_by("backtest-b"))),
+            (EvidenceClass::ModelledUncalibrated, Some(CalibrationStatus::HindcastOnly)),
+            (EvidenceClass::ModelledUncalibrated, Some(CalibrationStatus::NotCalibratable)),
+        ];
+        let mut claims = Vec::new();
+        let mut needed = BTreeSet::new();
+        let mut running: Option<QuantityClaim> = None;
+        for (i, (value, kind)) in inputs.iter().enumerate() {
+            let name = format!("activity-{i}");
+            let (class, calibration) = kinds[*kind].clone();
+            needed.extend(calibration.clone());
+            let source = SourceEvidence { calibration, ..evidence(&name, class) };
+            let claim = numeric(&s, *value, vec![member(&name, "v1")], source);
+            let parts: Vec<_> = running.iter().chain([&claim]).collect();
+            let total = aggregate_quantities(&recipe(&s), &parts).unwrap();
+            prop_assert_eq!(total.calibration(), &needed);
+            running = Some(total);
+            claims.push(claim);
+            let sum = aggregate_quantities(&recipe(&s), &claims.iter().collect::<Vec<_>>()).unwrap();
+            prop_assert_eq!(sum.calibration(), &needed);
         }
     }
 

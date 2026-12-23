@@ -136,9 +136,15 @@ evidence classes have no universal ordering: measured/derived inputs produce Der
 classes retain their class, and incomparable mixtures conservatively produce Assertion. A recipe can only
 constrain that result. `project_at_cut` checks the requested scope and resolved cut/world and derives its
 instant from that cut. Without all required grants, the projection is opaque Redacted: no identity, amount,
-evidence class or absence details. Publisher suppression remains withheld even with grants.
+evidence class, calibration status or absence details. Publisher suppression remains withheld even with grants.
 For an authorized projection, partial/unknown cut completeness refuses with 309 (exit 4), and an unknown
 knowledge cutoff refuses with 205 (exit 8). A partial source roster cannot become an apparently complete sum.
+
+`CalibrationStatus` stands beside the evidence class: `Calibrated { record }`, `HindcastOnly` or
+`NotCalibratable`. A source of class `ModelledCalibrated` must name the record of its measured errors, and one
+of class `ModelledUncalibrated` cannot; both refuse with 234 (exit 8). A sum carries the statuses of all its
+inputs, so a hindcast stays visible in every total built on it, and no status raises a class. The field is left
+out of the bytes when nobody stated a status. The module does not open the record or judge the errors in it.
 
 A2 requires a digest-resolved search record with matching scope, coverage/effort references, positive exact
 effort and unit, sensitivity in (0,1], and a nonempty half-open validity interval. Outside the interval its
@@ -341,8 +347,9 @@ The bounded graph admits at most 64 components, 16 latent factors, 4096 worlds a
 subject also to the canonical codec's byte and structure budgets.
 
 `DecisionClaim::admit` requires exactly one resolved root binding the target claim's identity, complete
-physical scope and nominal anchor value. All material source ancestry, model restrictions and source
-restrictions survive zero coefficients and shared-input cancellation. Neither admitted roots nor decision
+physical scope and nominal anchor value. All material source ancestry, model restrictions, source
+restrictions and calibration statuses survive zero coefficients and shared-input cancellation. A root whose own
+evidence class contradicts its calibration status refuses with 202. Neither admitted roots nor decision
 claims have unchecked deserialization or direct serialization paths; their debug views are opaque.
 
 `project_at_cut` checks visibility before scope, numerical and time errors, then applies the existing

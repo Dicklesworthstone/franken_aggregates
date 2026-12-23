@@ -70,6 +70,7 @@ fn source() -> SourceEvidence {
         record: SourceRecordId::new("synthetic-ticket-source").unwrap(),
         class: EvidenceClass::Measured,
         restrictions: BTreeSet::new(),
+        calibration: None,
     }
 }
 

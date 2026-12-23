@@ -34,6 +34,7 @@ fn source_evidence(id: &str) -> SourceEvidence {
         record: record(id),
         class: EvidenceClass::Measured,
         restrictions: BTreeSet::new(),
+        calibration: None,
     }
 }
 fn cut() -> EvidenceCut {
@@ -543,6 +544,64 @@ fn cancellation_preserves_restricted_ancestry_and_visibility_precedes_errors() {
         FQUARRY_REF_101
     );
     assert!(!format!("{decision:?}").contains(f.x.id().as_str()));
+}
+
+/// The model, a source that counts with weight zero and the target itself each bring their own status.
+#[test]
+fn a_decision_shows_every_calibration_status_and_its_root_cannot_contradict_its_own() {
+    let modelled = |id: &str, class, calibration| SourceEvidence {
+        class,
+        calibration: Some(calibration),
+        ..source_evidence(id)
+    };
+    let backtest = || CalibrationStatus::Calibrated {
+        record: record("backtest"),
+    };
+    let uncalibrated = EvidenceClass::ModelledUncalibrated;
+    let mut f = Fixture::with_x_evidence(modelled(
+        "source-x",
+        uncalibrated,
+        CalibrationStatus::NotCalibratable,
+    ));
+    f.spec.coefficients.insert(f.x.id().clone(), integer(0));
+    let target = modelled(
+        "source-target",
+        uncalibrated,
+        CalibrationStatus::HindcastOnly,
+    );
+    f.target = claim(&scope(), "target", 160, target);
+    f.spec.claim = f.target.id().clone();
+    let model = modelled("model", EvidenceClass::ModelledCalibrated, backtest());
+    f.spec.evidence = model.clone();
+    f.requirements.evidence = model;
+    let seen = f.project(60).claim.unwrap();
+    assert_eq!(
+        seen.calibration,
+        BTreeSet::from([
+            backtest(),
+            CalibrationStatus::HindcastOnly,
+            CalibrationStatus::NotCalibratable,
+        ])
+    );
+    assert_eq!(seen.evidence, Some(EvidenceClass::Assertion));
+
+    for (class, calibration, holds) in [
+        (EvidenceClass::ModelledCalibrated, None, false),
+        (
+            EvidenceClass::ModelledCalibrated,
+            Some(CalibrationStatus::HindcastOnly),
+            false,
+        ),
+        (uncalibrated, Some(backtest()), false),
+        (uncalibrated, Some(CalibrationStatus::HindcastOnly), true),
+        (uncalibrated, None, true),
+    ] {
+        f.spec.evidence.class = class;
+        f.spec.evidence.calibration = calibration;
+        f.requirements.evidence = f.spec.evidence.clone();
+        let refusal = f.resolve().err().map(|error| error.code());
+        assert_eq!(refusal, (!holds).then_some(FQUARRY_REF_202), "{class:?}");
+    }
 }
 
 #[test]

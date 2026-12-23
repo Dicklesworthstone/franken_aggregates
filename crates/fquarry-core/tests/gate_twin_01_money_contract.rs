@@ -316,6 +316,7 @@ fn core_contract_preserves_suppressed_and_typed_absence_without_zero_coercion() 
         record: SourceRecordId::new("src:twin-b10-w-cell").unwrap(),
         class: EvidenceClass::Measured,
         restrictions: BTreeSet::new(),
+        calibration: None,
     };
 
     // TWIN-B10: Suppressed W cell projects as Redacted with value=None (never 0) and refuses aggregation.

@@ -424,7 +424,8 @@ Top-level fields are:
 
 Each `ClaimInput` has `scope`, `evidence` and `value`. `scope` is a core `ClaimScope`;
 the cut and every claim scope must identify Sim. `evidence` is `SourceEvidence`
-(`record`, evidence `class`, and `restrictions`). No caller-supplied grant is accepted.
+(`record`, evidence `class`, `restrictions`, and an optional `calibration` status). No
+caller-supplied grant is accepted.
 
 A `decision` contains `root` (`fquarry.finite-uncertainty.v1`), `expected_root`,
 `requirements`, `sources` (additional `ClaimInput` objects), and an exact `threshold`

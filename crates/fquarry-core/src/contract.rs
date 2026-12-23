@@ -129,6 +129,19 @@ impl EvidenceClass {
     }
 }
 
+/// Whether a model's errors were measured on outcomes it had not seen (§8.4). It stands beside the evidence
+/// class and never raises it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum CalibrationStatus {
+    /// `record` holds the measured errors.
+    Calibrated { record: SourceRecordId },
+    /// Judged only on history that was put together after its outcomes were known.
+    HindcastOnly,
+    /// No observation can measure the errors.
+    NotCalibratable,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KnowledgeState {
     Known,
@@ -180,6 +193,25 @@ pub struct SourceEvidence {
     pub record: SourceRecordId,
     pub class: EvidenceClass,
     pub restrictions: BTreeSet<RestrictionId>,
+    /// Absent where no model is involved or nobody has stated it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<CalibrationStatus>,
+}
+
+impl SourceEvidence {
+    /// `ModelledCalibrated` needs the record of its measured errors, and `ModelledUncalibrated` cannot have one.
+    pub fn check_calibration(&self) -> Result<(), ClaimError> {
+        let measured = matches!(self.calibration, Some(CalibrationStatus::Calibrated { .. }));
+        match self.class {
+            EvidenceClass::ModelledCalibrated if !measured => Err(ClaimError::InvalidWitness(
+                "a calibrated model needs the record of its measured errors",
+            )),
+            EvidenceClass::ModelledUncalibrated if measured => Err(ClaimError::InvalidWitness(
+                "an uncalibrated model cannot name a calibration record",
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -529,6 +561,9 @@ struct ClaimContent {
     knowledge: KnowledgeState,
     evidence: EvidenceClass,
     restrictions: BTreeSet<RestrictionId>,
+    /// The statuses of everything behind the value. Left out when empty.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    calibration: BTreeSet<CalibrationStatus>,
     ancestry: BTreeSet<ClaimId>,
     origin: Origin,
 }
@@ -553,6 +588,8 @@ pub struct QuantityProjection {
     pub value: Option<Qty>,
     pub state: KnowledgeState,
     pub evidence: Option<EvidenceClass>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub calibration: BTreeSet<CalibrationStatus>,
     pub absence: Option<AbsenceTreatment>,
 }
 
@@ -581,6 +618,7 @@ impl QuantityClaim {
                 "additive source mass must be nonnegative",
             ));
         }
+        evidence.check_calibration()?;
         let knowledge = match state {
             ValueState::Known => KnowledgeState::Known,
             ValueState::Estimated => KnowledgeState::Estimated,
@@ -594,6 +632,7 @@ impl QuantityClaim {
             knowledge,
             evidence: evidence.class,
             restrictions: evidence.restrictions,
+            calibration: evidence.calibration.into_iter().collect(),
             ancestry: BTreeSet::new(),
             origin: Origin::Source(evidence.record),
         })
@@ -606,6 +645,7 @@ impl QuantityClaim {
         if let MissingValue::Absence(record) = &missing {
             scope.require_same(&record.scope)?;
         }
+        evidence.check_calibration()?;
         let knowledge = missing.state(None);
         Self::checked(ClaimContent {
             scope,
@@ -613,6 +653,7 @@ impl QuantityClaim {
             knowledge,
             evidence: evidence.class,
             restrictions: evidence.restrictions,
+            calibration: evidence.calibration.into_iter().collect(),
             ancestry: BTreeSet::new(),
             origin: Origin::Source(evidence.record),
         })
@@ -630,6 +671,9 @@ impl QuantityClaim {
     }
     pub fn restrictions(&self) -> &BTreeSet<RestrictionId> {
         &self.content.restrictions
+    }
+    pub fn calibration(&self) -> &BTreeSet<CalibrationStatus> {
+        &self.content.calibration
     }
     pub fn ancestry(&self) -> &BTreeSet<ClaimId> {
         &self.content.ancestry
@@ -654,6 +698,7 @@ impl QuantityClaim {
                 value: None,
                 state: KnowledgeState::Redacted,
                 evidence: None,
+                calibration: BTreeSet::new(),
                 absence: None,
             });
         }
@@ -681,6 +726,7 @@ impl QuantityClaim {
             value,
             state,
             evidence: Some(self.content.evidence),
+            calibration: self.content.calibration.clone(),
             absence,
         })
     }
@@ -714,6 +760,7 @@ pub fn aggregate_quantities(
     let mut evidence = None;
     let mut knowledge = KnowledgeState::Known;
     let mut restrictions = BTreeSet::new();
+    let mut calibration = BTreeSet::new();
     let mut ancestry = BTreeSet::new();
     let mut parents = BTreeSet::new();
     for input in inputs {
@@ -746,6 +793,7 @@ pub fn aggregate_quantities(
             knowledge = KnowledgeState::Estimated;
         }
         restrictions.extend(input.content.restrictions.iter().cloned());
+        calibration.extend(input.content.calibration.iter().cloned());
         ancestry.extend(input.content.ancestry.iter().cloned());
         ancestry.insert(input.id.clone());
         parents.insert(input.id.clone());
@@ -769,6 +817,7 @@ pub fn aggregate_quantities(
         knowledge,
         evidence,
         restrictions,
+        calibration,
         ancestry,
         origin: Origin::Sum {
             recipe: Box::new(recipe.clone()),

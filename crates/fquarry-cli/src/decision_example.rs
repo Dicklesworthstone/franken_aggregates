@@ -34,6 +34,7 @@ fn source(name: &str) -> SourceEvidence {
         record: SourceRecordId::new(name).expect("static example source"),
         class: EvidenceClass::Assertion,
         restrictions: BTreeSet::new(),
+        calibration: None,
     }
 }
 

@@ -12,8 +12,8 @@ use fquarry_wire::WireDigest;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ClaimError, ClaimScope, EvidenceClass, KnowledgeState, QuantityClaim, QuantityProjection,
-    Representation, RestrictionId, SourceEvidence, SourceRecordId,
+    CalibrationStatus, ClaimError, ClaimScope, EvidenceClass, KnowledgeState, QuantityClaim,
+    QuantityProjection, Representation, RestrictionId, SourceEvidence, SourceRecordId,
 };
 use crate::ids::{ClaimId, GapSetRef, IdError};
 use crate::money::{ExactRatio, MoneyError};
@@ -143,6 +143,7 @@ pub struct ResolvedUncertainty {
     outcomes: Vec<WorldOutcome>,
     anchor_value: ExactRatio,
     restrictions: BTreeSet<RestrictionId>,
+    calibration: BTreeSet<CalibrationStatus>,
     ancestry: BTreeSet<ClaimId>,
     evidence: EvidenceClass,
 }
@@ -244,6 +245,11 @@ impl UncertaintySpec {
                 "uncertainty root does not match admitted scope or evidence",
             ));
         }
+        if spec.evidence.check_calibration().is_err() {
+            return Err(invalid(
+                "the model's evidence class contradicts its calibration status",
+            ));
+        }
         if requirements.variants.is_empty() || requirements.variants.len() > MAX_VARIANTS {
             return Err(invalid(
                 "structural variant roster is empty or exceeds its bound",
@@ -326,6 +332,7 @@ impl UncertaintySpec {
 
         let mut source_values = BTreeMap::new();
         let mut restrictions = spec.evidence.restrictions.clone();
+        let mut calibration: BTreeSet<_> = spec.evidence.calibration.iter().cloned().collect();
         let mut ancestry = BTreeSet::new();
         let mut evidence = spec.evidence.class;
         for source in sources {
@@ -339,6 +346,7 @@ impl UncertaintySpec {
                 return Err(invalid("duplicate material source claim"));
             }
             restrictions.extend(source.restrictions().iter().cloned());
+            calibration.extend(source.calibration().iter().cloned());
             ancestry.extend(source.ancestry().iter().cloned());
             ancestry.insert(source.id().clone());
             evidence = evidence.combine_material(source.evidence_class());
@@ -380,6 +388,7 @@ impl UncertaintySpec {
             outcomes,
             anchor_value: anchor_value.ok_or_else(|| invalid("anchor has no evaluated value"))?,
             restrictions,
+            calibration,
             ancestry,
             evidence,
         })
@@ -462,6 +471,7 @@ impl DecisionClaim {
         let mut root = root.clone();
         root.restrictions
             .extend(claim.restrictions().iter().cloned());
+        root.calibration.extend(claim.calibration().iter().cloned());
         root.ancestry.extend(claim.ancestry().iter().cloned());
         root.evidence = root.evidence.combine_material(claim.evidence_class());
         Ok(Self {
@@ -503,6 +513,7 @@ impl DecisionClaim {
         };
         claim.state = state;
         claim.evidence = Some(self.root.evidence);
+        claim.calibration = self.root.calibration.clone();
         let first = &self.root.outcomes[0];
         let mut lower = first.value;
         let mut upper = first.value;

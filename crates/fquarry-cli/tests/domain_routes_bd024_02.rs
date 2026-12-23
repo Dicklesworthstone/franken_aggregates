@@ -126,6 +126,7 @@ fn make_claim_payload(amount: i128, restricted: bool) -> Value {
         record: SourceRecordId::new("synthetic-ticket-source").unwrap(),
         class: EvidenceClass::Measured,
         restrictions,
+        calibration: None,
     };
     json!({
         "schema": "fquarry.claim-query.v1",
