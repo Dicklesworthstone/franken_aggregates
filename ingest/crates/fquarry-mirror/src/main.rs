@@ -72,6 +72,7 @@ fn print_help() {
          \n\
          Subcommands:\n\
            roster-freeze     --manifest <toml> [--out <json>]\n\
+                             [--predecessor <toml> [--mirror-dir <dir>]]\n\
            fetch-roster      --manifest <toml> --frozen-digest <hex> [--mirror-dir <dir>] [--config <toml>]\n\
            fetch             --manifest <toml> --source <id> [--snapshot-lane <RL>]\n\
                              [--mirror-dir <dir>] [--config <toml>] [--terms-only]\n\
@@ -145,9 +146,13 @@ fn load_config(config_path: Option<&PathBuf>) -> Result<MirrorConfig, MirrorErro
     Ok(MirrorConfig::default())
 }
 
+/// Print the digest and counts of a roster. A revision is compared with its predecessor, and with a store at hand its
+/// new addresses are looked up in the captured pages.
 fn cmd_roster_freeze(args: &[String]) -> Result<i32, MirrorError> {
     let mut manifest: Option<PathBuf> = None;
     let mut out_path: Option<PathBuf> = None;
+    let mut predecessor: Option<PathBuf> = None;
+    let mut mirror_dir: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -156,6 +161,12 @@ fn cmd_roster_freeze(args: &[String]) -> Result<i32, MirrorError> {
                 manifest = Some(PathBuf::from(next_flag_val(args, &mut i, "--manifest")?))
             }
             "--out" => out_path = Some(PathBuf::from(next_flag_val(args, &mut i, "--out")?)),
+            "--predecessor" => {
+                predecessor = Some(PathBuf::from(next_flag_val(args, &mut i, "--predecessor")?))
+            }
+            "--mirror-dir" => {
+                mirror_dir = Some(PathBuf::from(next_flag_val(args, &mut i, "--mirror-dir")?))
+            }
             other => {
                 return Err(MirrorError::new(
                     RefusalCode::UsageError,
@@ -173,9 +184,21 @@ fn cmd_roster_freeze(args: &[String]) -> Result<i32, MirrorError> {
         )
     })?;
     let frozen = MirrorRoster::load_file(&manifest)?;
-    let summary = frozen
+    let mut summary = frozen
         .roster
         .freeze_summary(frozen.raw_digest, frozen.raw_bytes_len);
+    if let Some(earlier) = predecessor {
+        summary.changes = Some(frozen.check_revises(&MirrorRoster::load_file(&earlier)?)?);
+        if let Some(store) = &mirror_dir {
+            frozen.check_new_urls(&MirrorCas::new(store))?;
+        }
+        summary.new_urls_checked = Some(mirror_dir.is_some());
+    } else if frozen.roster.revision.is_some() || mirror_dir.is_some() {
+        return Err(MirrorError::new(
+            RefusalCode::UsageError,
+            "a revised roster is frozen with --predecessor <toml>; --mirror-dir goes with it",
+        ));
+    }
 
     if let Some(out) = out_path {
         let bytes = serde_json::to_vec_pretty(&summary).map_err(|e| {

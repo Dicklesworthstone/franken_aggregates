@@ -27,54 +27,13 @@ mod pdf;
 mod xlsx;
 mod zip_container;
 
+pub use fquarry_wire::corpus::table_rows::{AbsenceReason, CellValue, Untrusted};
 pub use zip_container::{
     MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, ZipMemberProvenance,
 };
 
 /// OLE2 / BIFF8 compound file header magic bytes (`VA DMM Production.xls`, E911–E914).
 pub const OLE2_BIFF8_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-
-/// Explicit wrapper isolating free-text fields from trusted numeric/identifier channels (`ADR-DATA-05`).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Untrusted<T>(T);
-
-impl<T> Untrusted<T> {
-    pub fn new(inner: T) -> Self {
-        Self(inner)
-    }
-
-    pub fn as_untrusted(&self) -> &T {
-        &self.0
-    }
-}
-
-/// Typed absence classification for agency-suppressed or uncollected cells (`INV-DATA-6`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AbsenceReason {
-    AgencySuppressed,
-    NotObservable,
-    Redacted,
-}
-
-/// Typed cell value emitted by `ImportQuarantineRegion`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CellValue {
-    Integer {
-        value: i128,
-        unit_native: String,
-    },
-    Text {
-        value: Untrusted<String>,
-    },
-    Absent {
-        raw_token: String,
-        reason: AbsenceReason,
-    },
-    Empty,
-}
 
 /// Disposition assigned to each input data row (sums strictly to `rows_in`, zero drops).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

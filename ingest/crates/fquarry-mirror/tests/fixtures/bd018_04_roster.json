@@ -1,0 +1,94 @@
+{
+ "roster_id": "bd-018.04.e2e.v1",
+ "schema": "fquarry.step_roster.v1",
+ "steps": [
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "capture-notice",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "changes",
+    "execution_mode",
+    "new_urls_checked",
+    "roster_digest"
+   ],
+   "step": "revision-digest",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "terms-then-payload",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "terms-403",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "execution_mode",
+    "message"
+   ],
+   "step": "wrong-terms-class",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "execution_mode",
+    "message"
+   ],
+   "step": "invented-address",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "execution_mode",
+    "message"
+   ],
+   "step": "edited-history",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "discontinued-id",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "discontinued-source",
+   "world": "Reality"
+  },
+  {
+   "required_detail_fields": [
+    "endpoint_status",
+    "execution_mode",
+    "receipt_id"
+   ],
+   "step": "answer-without-data",
+   "world": "Reality"
+  }
+ ]
+}

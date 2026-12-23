@@ -15,8 +15,8 @@ use fquarry_wire::corpus::quarantine_worker::{
     decode_workbook_selection,
 };
 
-use crate::dialect::DialectRegistryFile;
-use crate::quarantine::{CellValue, QuarantineOptions, quarantine_bytes};
+use crate::dialect::{DialectRegistryFile, DialectRow};
+use crate::quarantine::{CellValue, QuarantineOptions, QuarantinedRow, quarantine_bytes};
 use crate::{IngestError, sha256_wire_digest};
 
 pub const DIALECTS_TOML: &str = include_str!("../../../../registries/dialects.toml");
@@ -160,10 +160,23 @@ fn run_file(
             "worker_input_digest_mismatch",
         ));
     }
+    parse_checked(&registry, dialect, request, &raw).map(|(summary, _)| summary)
+}
+
+/// The columns and accepted rows of a parsed table.
+pub(crate) type AcceptedTable = (Vec<String>, Vec<QuarantinedRow>);
+
+/// Parses bytes whose digest the caller has checked against the request.
+pub(crate) fn parse_checked(
+    registry: &DialectRegistryFile,
+    dialect: &DialectRow,
+    request: &QuarantineWorkerRequest,
+    raw: &[u8],
+) -> Result<(QuarantineWorkerSummary, AcceptedTable), IngestError> {
     let outcome = quarantine_bytes(
         &request.source_id,
         dialect,
-        &raw,
+        raw,
         &QuarantineOptions {
             enforce_pii_residual_scan: request.check_pii,
             workbook: request.workbook.clone(),
@@ -211,7 +224,7 @@ fn run_file(
             Some(CellValue::Empty | CellValue::Absent { .. }) | None => {}
         }
     }
-    Ok(QuarantineWorkerSummary {
+    let summary = QuarantineWorkerSummary {
         report: outcome.report,
         suppressed_cells_count: outcome.suppressed_cells_count,
         accepted_tons_sum: total.to_string(),
@@ -228,7 +241,8 @@ fn run_file(
         json_table: outcome.json_table,
         pdf_table: outcome.pdf_table,
         unescaped_quoting: outcome.unescaped_quoting,
-    })
+    };
+    Ok((summary, (outcome.headers, outcome.accepted_rows)))
 }
 
 fn refusal(code: &'static str, exit: u8, reason: &'static str) -> IngestError {

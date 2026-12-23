@@ -65,7 +65,8 @@ fn node(
     }
 }
 
-fn build_va_ole2_fixture() -> Vec<u8> {
+/// Invented permits in the BIFF8TBL test framing, sized to add up to the total Virginia prints.
+fn synthetic_va_rows() -> Vec<u8> {
     let mut va_tsv = String::from("PERMIT_NO\tCOMPANY\tCOMMODITY\tSOURCE_TONS\r\n");
     for i in 1..=421 {
         va_tsv.push_str(&format!(
@@ -106,10 +107,13 @@ fn run_adopt_and_stage(out_dir: &Path) -> Result<Value, String> {
     let config = MirrorConfig {
         mirror_user: Some("fquarry-mirror-e2e".to_owned()),
         sec_user_agent: None,
+        bls_user_agent: None,
         loopback_test_mode: true,
         timeout_ms: Some(1_000),
     };
 
+    // Synthetic rows. PA, VA and OK are sized to add up to the totals those states print, so a
+    // matching sum shows correct adding and says nothing about the publishers' files.
     let pa_bytes =
         b"ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINE_NAME,COUNTY,MINERAL,PRODUCTION_TONS,HOURS\n\
         PERMIT,PA-001,Total Recycling Corp,Fullerton Slag Bank,Lehigh,Slag,425000,14200\n\
@@ -119,7 +123,7 @@ fn run_adopt_and_stage(out_dir: &Path) -> Result<Value, String> {
         SUBTOTAL,,COUNTY_WORKSHEET_SUM,,All,All,103947203,913722\n\
         STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n"
             .to_vec();
-    let va_bytes = build_va_ole2_fixture();
+    let va_bytes = synthetic_va_rows();
     let ok_bytes = b"ROW_KIND,PERMIT_ID,OPERATOR,COUNTY,MINERAL,SOURCE_TONS\n\
         PERMIT,OK-101,Red River Quarry,Murray,Limestone,45110302\n\
         PERMIT,OK-102,Tulsa Stone Co,Tulsa,Limestone,44000000\n\

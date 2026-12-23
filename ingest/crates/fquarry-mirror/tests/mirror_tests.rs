@@ -55,6 +55,7 @@ fn mirror_principal() -> (ExecutionPrincipal, MirrorConfig) {
     let config = MirrorConfig {
         mirror_user: Some("fquarry_mirror_svc".to_string()),
         sec_user_agent: None,
+        bls_user_agent: None,
         loopback_test_mode: true,
         timeout_ms: Some(5_000),
     };
@@ -930,8 +931,16 @@ fn test_canary_eia_diesel_fresh_14d() {
 
 #[test]
 fn test_canary_bls_ppi_discontinued_rejected() {
-    let active_json = br#"{"status":"REQUEST_SUCCEEDED","Results":{"series":[{"seriesID":"WPU1321"},{"seriesID":"PCU212312212312"},{"seriesID":"PCU212321212321"}]}}"#;
-    assert!(run_canary_predicate("bls.ppi", "bls_ppi_active_series", active_json, 0).is_ok());
+    let answer = |series: &str| {
+        format!(
+            r#"{{"status":"REQUEST_SUCCEEDED","Results":{{"series":[{{"seriesID":"{series}","data":[{{"year":"2026"}}]}}]}}}}"#
+        )
+    };
+    for active in ["WPU1321", "PCU212312212312", "PCU212321212321"] {
+        let payload = answer(active);
+        let res = run_canary_predicate("bls.ppi", "bls_ppi_active_series", payload.as_bytes(), 0);
+        assert!(res.is_ok(), "active PPI '{active}' must be accepted");
+    }
 
     for bad_series in [
         "PCU21231-21231",
@@ -940,9 +949,7 @@ fn test_canary_bls_ppi_discontinued_rejected() {
         "PCU212319212319",
         "WPU132101213",
     ] {
-        let payload = format!(
-            r#"{{"status":"REQUEST_SUCCEEDED","Results":{{"series":[{{"seriesID":"{bad_series}"}}]}}}}"#
-        );
+        let payload = answer(bad_series);
         let res = run_canary_predicate("bls.ppi", "bls_ppi_active_series", payload.as_bytes(), 0);
         assert!(
             res.is_err(),
@@ -951,6 +958,130 @@ fn test_canary_bls_ppi_discontinued_rejected() {
         let err = res.unwrap_err();
         assert_eq!(err.code(), "FQUARRY-REF-255");
         assert_eq!(err.exit_code, 5);
+    }
+}
+
+/// Every canary the frozen roster names has a test: these here, or the one listed in `OWN_TEST`.
+#[test]
+fn every_canary_of_the_roster_accepts_a_good_body_and_refuses_broken_ones() {
+    const OWN_TEST: [&str; 5] = [
+        "msha_mine_id_latin1_pipe",
+        "usgs_t2_43_numeric_states",
+        "va_biff8_ole2",
+        "eia_diesel_fresh_14d",
+        "arcgis_json_no_status_404",
+    ];
+    let bls = |status: &str, series: &str| {
+        format!(r#"{{"status":"{status}","Results":{{"series":[{series}]}}}}"#).into_bytes()
+    };
+    let wage = r#"{"seriesID":"OEUN000000021230053303204","data":[{"year":"2025","value":"1"}]}"#;
+    let bls_good = vec![bls("REQUEST_SUCCEEDED", wage)];
+    let bls_bad = vec![
+        bls("REQUEST_NOT_PROCESSED", wage),
+        bls("REQUEST_SUCCEEDED", ""),
+        bls("REQUEST_SUCCEEDED", r#"{"seriesID":"X1","data":[]}"#),
+        bls("REQUEST_SUCCEEDED", r#"{"seriesID":"X1"}"#),
+        bls("REQUEST_SUCCEEDED", r#"{"data":[{"year":"2025"}]}"#),
+        br#"{"Results":{"series":[]}}"#.to_vec(),
+        b"<html>Access denied</html>".to_vec(),
+    ];
+    let book: (&str, &[u8]) = ("xl/workbook.xml", b"<workbook/>");
+    let sheet: (&str, &[u8]) = ("xl/worksheets/sheet1.xml", b"<worksheet/>");
+    let bodies = |texts: &[&str]| -> Vec<Vec<u8>> {
+        texts.iter().map(|text| text.as_bytes().to_vec()).collect()
+    };
+    let error_pages = [
+        "<title>404</title>",
+        "<h1>Page Not Found</h1>",
+        "<h2>SERVER ERROR</h2>",
+        " \r\n\t",
+    ];
+    let cases = [
+        (
+            "html_nonempty_no_soft_error",
+            bodies(&["<!doctype html><title>Production</title><p>1</p>"]),
+            bodies(&error_pages),
+        ),
+        (
+            "fhwa_html_no_server_error",
+            bodies(&["<p>Producers</p>"]),
+            bodies(&error_pages),
+        ),
+        (
+            "text_nonempty",
+            bodies(&["TABLE_NAME|COLUMN\n"]),
+            bodies(&error_pages),
+        ),
+        (
+            "csv_nonempty",
+            bodies(&["a,b\n1,2\n"]),
+            bodies(&["\n\n", "<html><body>Sign in</body></html>", "Server Error"]),
+        ),
+        (
+            "json_nonempty_no_soft_error",
+            bodies(&[r#"{"rows":[1]}"#, "[1]", r#"{"status":"ok","error":null}"#]),
+            bodies(&[
+                "",
+                "<html>Sign in</html>",
+                r#"{"rows":["#,
+                r#"{"status":404}"#,
+                r#"{"status":"404"}"#,
+                r#"{"error":{"code":500}}"#,
+            ]),
+        ),
+        (
+            "pdf_magic_nonempty",
+            bodies(&["%PDF-1.7\n1 0 obj"]),
+            bodies(&["", "%PDF-1", " %PDF-1.7\n1 0 obj", "<html>%PDF-1.7</html>"]),
+        ),
+        (
+            "xlsx_nonempty",
+            vec![make_zip(&[book, sheet])],
+            vec![
+                make_zip(&[book]),
+                make_zip(&[sheet]),
+                b"PK\x03\x04 cut off".to_vec(),
+                make_minimal_biff8_xls(0x0600, true),
+            ],
+        ),
+        (
+            "sec_edgar_valid",
+            vec![
+                br#"{"cik":"1"}"#.to_vec(),
+                b"<html>Item 1304</html>".to_vec(),
+                make_zip(&[("CIK1.json", b"{}")]),
+            ],
+            bodies(&[
+                "<html>Your Request Originates from an Undeclared Automated Tool</html>",
+                "<html>Request Rate Threshold Exceeded</html>",
+                r#"{"error":"keywords must be submitted"}"#,
+                r#"{"status":404}"#,
+            ]),
+        ),
+        ("bls_series_with_data", bls_good.clone(), bls_bad.clone()),
+        ("bls_ppi_active_series", bls_good, bls_bad),
+    ];
+    for (canary, good, bad) in &cases {
+        for body in good {
+            run_canary_predicate("fixture", canary, body, 0)
+                .unwrap_or_else(|error| panic!("{canary} refused a good body: {error}"));
+        }
+        for body in bad {
+            let Err(error) = run_canary_predicate("fixture", canary, body, 0) else {
+                panic!("{canary} accepted {}", String::from_utf8_lossy(body));
+            };
+            assert_eq!((error.code(), error.exit_code), ("FQUARRY-REF-255", 5));
+        }
+    }
+
+    let roster = repo_root().join("registries/m0_week1_mirror.toml");
+    for entry in MirrorRoster::load_file(&roster).unwrap().roster.sources {
+        let canary = entry.health_body_canary.as_str();
+        assert!(
+            OWN_TEST.contains(&canary) || cases.iter().any(|(name, ..)| *name == canary),
+            "'{canary}' of source '{}' has no test",
+            entry.source_id
+        );
     }
 }
 
@@ -1080,6 +1211,7 @@ fn terms_follow_the_frozen_source_and_url_across_captures() {
         milestone: "M0".into(),
         frozen_at_utc: "2026-11-29T00:00:00Z".into(),
         catalog_verified_date: "2026-11-28".into(),
+        revision: None,
         sources: vec![entry.clone()],
     };
     let frozen =
@@ -1189,6 +1321,7 @@ fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
         milestone: "M0".into(),
         frozen_at_utc: "2026-11-29T00:00:00Z".into(),
         catalog_verified_date: "2026-11-28".into(),
+        revision: None,
         sources: vec![entry],
     };
     let frozen =
@@ -2437,6 +2570,7 @@ fn test_week2_producer_audit_coverage_reverification_and_tamper_detection() {
         milestone: "M0".to_string(),
         frozen_at_utc: "2026-11-29T00:00:00Z".to_string(),
         catalog_verified_date: "2026-11-28".to_string(),
+        revision: None,
         sources: vec![e1.clone(), e2.clone(), e3.clone()],
     };
     let toml_bytes = roster.to_toml_string().unwrap().into_bytes();
@@ -2538,6 +2672,7 @@ fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
         milestone: "M0".into(),
         frozen_at_utc: "2026-11-29T00:00:00Z".into(),
         catalog_verified_date: "2026-11-28".into(),
+        revision: None,
         sources: vec![filing, entry("other.missing", "/missing"), bulk],
     };
     let tmp = TempDir::new().unwrap();
@@ -2549,6 +2684,7 @@ fn fetch_roster_checks_freeze_and_captures_past_an_unavailable_member() {
     let owner_config = MirrorConfig {
         mirror_user: Some(detect_os_username().unwrap()),
         sec_user_agent: Some("fixture local".into()),
+        bls_user_agent: None,
         loopback_test_mode: true,
         timeout_ms: Some(5000),
     };
@@ -2652,6 +2788,7 @@ impl RunStore {
             milestone: "M0".into(),
             frozen_at_utc: "2026-11-29T00:00:00Z".into(),
             catalog_verified_date: "2026-11-28".into(),
+            revision: None,
             sources: ids
                 .iter()
                 .map(|id| base_entry(id, "https://example.gov/d", "https://example.gov/t"))
@@ -3045,6 +3182,7 @@ fn test_cli_subcommands_and_e2e_flag_contracts() {
         milestone: "M0".to_string(),
         frozen_at_utc: "2026-11-29T00:00:00Z".to_string(),
         catalog_verified_date: "2026-11-28".to_string(),
+        revision: None,
         sources: vec![e_live, e_lane, e_soft],
     };
     let roster_toml = roster.to_toml_string().expect("serialize roster");
@@ -3691,6 +3829,7 @@ proptest! {
             milestone: "M0".to_string(),
             frozen_at_utc: "2026-11-29T00:00:00Z".to_string(),
             catalog_verified_date: "2026-11-28".to_string(),
+            revision: None,
             sources,
         };
         let orig_bytes = roster.to_toml_string().unwrap().into_bytes();

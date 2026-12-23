@@ -19,6 +19,36 @@ use std::time::Duration;
 /// person's name or email in a header; SEC uses the owner-configured `sec_user_agent`).
 const GENERIC_NON_SEC_USER_AGENT: &str = "fquarry-mirror/0.1";
 
+/// The hosts of the Bureau of Labor Statistics that the roster uses.
+const BLS_HOSTS: [&str; 4] = [
+    "www.bls.gov",
+    "api.bls.gov",
+    "data.bls.gov",
+    "download.bls.gov",
+];
+
+/// Whether a request needs an SEC rate permit, and the client name it sends. SEC gets the owner's own string, and
+/// without one there is no request. A BLS host gets the configured contact string, every other host the generic name.
+fn identify<'a>(
+    url: &str,
+    sec_source: bool,
+    config: &'a MirrorConfig,
+) -> Result<(bool, &'a str), MirrorError> {
+    let parsed = ureq::get(url).request_url().ok();
+    let host = parsed
+        .as_ref()
+        .map_or("", |parsed| parsed.host().trim_end_matches('.'));
+    // The original of an archived source can be on SEC even when the registered archive is elsewhere.
+    if sec_source || host == "sec.gov" || host.ends_with(".sec.gov") {
+        return Ok((true, config.require_sec_user_agent()?));
+    }
+    let contact = config
+        .bls_user_agent
+        .as_deref()
+        .filter(|_| BLS_HOSTS.contains(&host));
+    Ok((false, contact.unwrap_or(GENERIC_NON_SEC_USER_AGENT)))
+}
+
 /// Options controlling a single `fquarry-mirror fetch` invocation.
 #[derive(Clone, Debug)]
 pub struct FetchOptions {
@@ -85,16 +115,12 @@ pub fn capture_terms(
 ) -> Result<TermsReceipt, MirrorError> {
     enforce_mirror_custody(principal, config, Some(&entry.terms_url))?;
 
-    let is_sec =
+    let sec_source =
         is_sec_edgar_source(entry) || entry.terms_url.to_ascii_lowercase().contains("sec.gov/");
-    let user_agent = if is_sec {
-        let ua = config.require_sec_user_agent()?;
-        let limiter = SharedSecRateLimiter::new(cas.state_dir())?;
-        let _permit = limiter.acquire_blocking(sec_max_wait_ms)?;
-        ua
-    } else {
-        GENERIC_NON_SEC_USER_AGENT
-    };
+    let (needs_sec_permit, user_agent) = identify(&entry.terms_url, sec_source, config)?;
+    if needs_sec_permit {
+        SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(sec_max_wait_ms)?;
+    }
 
     let attempted_utc = reference_utc_override.unwrap_or_else(now_utc_secs);
     match http_get_bounded(
@@ -275,19 +301,10 @@ pub fn fetch_source(
     };
 
     let fetch_payload = |url: &str| -> Result<HttpFetchOutcome, MirrorError> {
-        // The original can be on SEC even when the registered archive is elsewhere.
-        let requires_sec_permit = is_sec
-            || ureq::get(url).request_url().is_ok_and(|parsed| {
-                let host = parsed.host().trim_end_matches('.');
-                host == "sec.gov" || host.ends_with(".sec.gov")
-            });
-        let user_agent = if requires_sec_permit {
-            let ua = config.require_sec_user_agent()?;
+        let (needs_sec_permit, user_agent) = identify(url, is_sec, config)?;
+        if needs_sec_permit {
             SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(opts.sec_max_wait_ms)?;
-            ua
-        } else {
-            GENERIC_NON_SEC_USER_AGENT
-        };
+        }
         Ok(http_get_bounded(
             url,
             user_agent,
@@ -581,14 +598,19 @@ fn http_get_bounded(
     timeout_ms: u64,
     max_bytes: u64,
 ) -> HttpFetchOutcome {
+    http_get(&http_agent(timeout_ms).build(), url, user_agent, max_bytes)
+}
+
+fn http_agent(timeout_ms: u64) -> ureq::AgentBuilder {
     let timeout = Duration::from_millis(timeout_ms);
-    let agent = ureq::AgentBuilder::new()
+    ureq::AgentBuilder::new()
         .timeout_connect(timeout)
         .timeout_read(timeout)
         .timeout_write(timeout)
         .redirects(0)
-        .build();
+}
 
+fn http_get(agent: &ureq::Agent, url: &str, user_agent: &str, max_bytes: u64) -> HttpFetchOutcome {
     let call_res = agent.get(url).set("User-Agent", user_agent).call();
     match call_res {
         Ok(resp) => {
@@ -677,4 +699,150 @@ pub fn sha256_file(path: &std::path::Path) -> Result<Digest, MirrorError> {
         )
     })?;
     Ok(Digest::sha256(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    const CONTACT: &str = "fquarry-mirror/0.1 (+https://franken-aggregates.com)";
+
+    /// Send one request per address with the name `identify` chose, all to a local server whatever the host, and return
+    /// each host with the name that arrived there.
+    fn names_received(urls: &[&str], config: &MirrorConfig) -> Vec<(String, String)> {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let local = listener.local_addr().expect("address");
+        let expected = urls.len();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for stream in listener.incoming().take(expected) {
+                let mut stream = stream.expect("connection");
+                let reader = BufReader::new(stream.try_clone().expect("clone"));
+                let (mut host, mut name) = (String::new(), String::new());
+                for line in reader.lines().map_while(Result::ok) {
+                    match line.split_once(": ") {
+                        _ if line.is_empty() => break,
+                        Some((key, value)) if key.eq_ignore_ascii_case("host") => {
+                            value.clone_into(&mut host);
+                        }
+                        Some((key, value)) if key.eq_ignore_ascii_case("user-agent") => {
+                            value.clone_into(&mut name);
+                        }
+                        _ => {}
+                    }
+                }
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .expect("answer");
+                seen.push((host, name));
+            }
+            seen
+        });
+        let agent = http_agent(5_000)
+            .resolver(move |_: &str| Ok(vec![local]))
+            .build();
+        for url in urls {
+            let (_, name) = identify(url, false, config).expect("a client name");
+            let outcome = http_get(&agent, url, name, 100);
+            assert!(
+                matches!(outcome, HttpFetchOutcome::Ok { .. }),
+                "{url}: {outcome:?}"
+            );
+        }
+        server.join().expect("server")
+    }
+
+    #[test]
+    fn each_host_receives_its_own_client_name() {
+        let config = MirrorConfig {
+            sec_user_agent: Some("fixture for SEC".into()),
+            bls_user_agent: Some(CONTACT.into()),
+            ..MirrorConfig::default()
+        };
+        let urls = [
+            "http://www.bls.gov/bls/blsterms.htm",
+            "http://api.bls.gov/publicAPI/v1/timeseries/data/WPU1321",
+            "http://www.sec.gov/files/company_tickers.json",
+            "http://www.eia.gov/petroleum/gasdiesel/",
+        ];
+        let pairs =
+            |rows: [(&str, &str); 4]| rows.map(|(host, name)| (host.to_owned(), name.to_owned()));
+        assert_eq!(
+            names_received(&urls, &config),
+            pairs([
+                ("www.bls.gov", CONTACT),
+                ("api.bls.gov", CONTACT),
+                ("www.sec.gov", "fixture for SEC"),
+                ("www.eia.gov", "fquarry-mirror/0.1"),
+            ])
+        );
+        // Without the key, BLS receives what every other host does.
+        let today = MirrorConfig {
+            bls_user_agent: None,
+            ..config
+        };
+        assert_eq!(
+            names_received(&urls[..1], &today)[0].1,
+            "fquarry-mirror/0.1"
+        );
+    }
+
+    #[test]
+    fn only_the_exact_bls_hosts_count_as_bls() {
+        let config = MirrorConfig {
+            sec_user_agent: Some("fixture for SEC".into()),
+            bls_user_agent: Some(CONTACT.into()),
+            ..MirrorConfig::default()
+        };
+        for (url, sec, name) in [
+            (
+                "https://data.bls.gov/cew/data/api/2026/1/industry/212312.csv",
+                false,
+                CONTACT,
+            ),
+            (
+                "https://download.bls.gov/pub/time.series/wp/",
+                false,
+                CONTACT,
+            ),
+            ("https://WWW.BLS.GOV./", false, CONTACT),
+            ("https://bls.gov/", false, "fquarry-mirror/0.1"),
+            (
+                "https://www.bls.gov.example.org/",
+                false,
+                "fquarry-mirror/0.1",
+            ),
+            (
+                "https://www.bls.gov@example.org/",
+                false,
+                "fquarry-mirror/0.1",
+            ),
+            (
+                "https://example.org/?from=https://www.bls.gov/",
+                false,
+                "fquarry-mirror/0.1",
+            ),
+            ("not an address", false, "fquarry-mirror/0.1"),
+            ("https://data.sec.gov/submissions/", true, "fixture for SEC"),
+            ("https://notsec.gov/", false, "fquarry-mirror/0.1"),
+        ] {
+            assert_eq!(
+                identify(url, false, &config).expect(url),
+                (sec, name),
+                "{url}"
+            );
+        }
+        // The owner's string is never replaced by another one.
+        let without = MirrorConfig {
+            sec_user_agent: None,
+            ..config
+        };
+        let error = identify("https://www.sec.gov/", false, &without).expect_err("no string");
+        assert_eq!((error.code(), error.exit_code), ("FQUARRY-REF-255", 5));
+        assert!(identify("https://www.bls.gov/", true, &without).is_err());
+    }
 }

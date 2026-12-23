@@ -4,6 +4,7 @@
 //! BD-019.02's strict decoder in `fquarry-core::data_contract` decodes the same frozen file
 //! unchanged (shared golden fixture).
 
+use crate::cas::MirrorCas;
 use crate::types::{Digest, EndpointStatus, LicenceTier, MirrorError, RefusalCode, SnapshotLane};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -42,7 +43,41 @@ pub struct MirrorRoster {
     pub milestone: String,
     pub frozen_at_utc: String,
     pub catalog_verified_date: String,
+    /// Present in a roster that corrects an earlier one. The first roster has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RosterRevision>,
     pub sources: Vec<RosterEntry>,
+}
+
+/// What a corrected roster says about the one before it, which stays as it was frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RosterRevision {
+    pub predecessor_sha256: Digest,
+    pub reason: String,
+    /// The addresses the earlier roster does not have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_urls: Vec<NewUrl>,
+}
+
+/// An address and the captured page that links to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewUrl {
+    pub url: String,
+    /// The `canonical_url` of a source of the earlier roster.
+    pub index_url: String,
+    /// The receipt of that source's capture.
+    pub index_receipt: Digest,
+}
+
+/// The sources a revision touches, by `source_id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RosterChanges {
+    pub changed: Vec<String>,
+    pub added: Vec<String>,
+    pub unchanged: usize,
 }
 
 /// Single resolved endpoint row in `FMT-DATASRC-1` (App. E.1 rule (1): one `source_id`,
@@ -102,6 +137,12 @@ pub struct RosterFreezeSummary {
     pub live_expected_count: usize,
     pub archived_substitute_expected_count: usize,
     pub unavailable_expected_count: usize,
+    /// What a revision changes, once it was compared with the roster it names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<RosterChanges>,
+    /// True once every new address was found as a link in its captured page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_urls_checked: Option<bool>,
 }
 
 const ALLOWED_CONFIDENTIALITY_PREDICATES: [&str; 6] = [
@@ -271,6 +312,25 @@ impl MirrorRoster {
                 ));
             }
         }
+        // The first frozen roster names a notice as the terms of its BLS sources and stays as it is. A revision may not.
+        if self.revision.is_some() {
+            let is_notice = |url: &str| {
+                self.sources
+                    .iter()
+                    .any(|e| e.dialect_id.contains("_notice_") && e.canonical_url == url)
+            };
+            if let Some(entry) = self.sources.iter().find(|entry| {
+                entry.expected_status != EndpointStatus::Unavailable && is_notice(&entry.terms_url)
+            }) {
+                return Err(MirrorError::new(
+                    RefusalCode::UsageError,
+                    format!(
+                        "source '{}': terms_url '{}' is a notice and not the publisher's terms",
+                        entry.source_id, entry.terms_url
+                    ),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -296,7 +356,179 @@ impl MirrorRoster {
             live_expected_count: live,
             archived_substitute_expected_count: archive,
             unavailable_expected_count: unavail,
+            changes: None,
+            new_urls_checked: None,
         }
+    }
+}
+
+/// Every address an entry carries.
+fn addresses(entry: &RosterEntry) -> impl Iterator<Item = &str> {
+    [
+        Some(entry.canonical_url.as_str()),
+        Some(entry.terms_url.as_str()),
+        entry.archive_for_url.as_deref(),
+        entry.resolution_index_url.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|address| !address.is_empty())
+}
+
+/// Whether `new` asks the BLS API for one series: the address `base` of the API and a series id, as in
+/// `…/timeseries/data/WPU1321`. On any other site, a name added to an address would be a guess.
+fn names_bls_series(base: &RosterEntry, new: &RosterEntry) -> bool {
+    [base, new]
+        .iter()
+        .all(|entry| entry.dialect_id == "bls_api_json_v1")
+        && base.canonical_url.ends_with('/')
+        && new
+            .canonical_url
+            .strip_prefix(&base.canonical_url)
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
+impl FrozenRoster {
+    /// Check that this roster revises `before` and rewrites none of its history. It names `before` by digest and was
+    /// frozen later. Every earlier source keeps its place, publisher, licence, group, dialect and lane, and a
+    /// discontinued series stays exactly as it is. An address is either known from `before`, one series of the BLS API
+    /// that `before` has, or listed with the captured page it was read from.
+    pub fn check_revises(&self, before: &FrozenRoster) -> Result<RosterChanges, MirrorError> {
+        let refuse = |detail: String| {
+            MirrorError::new(
+                RefusalCode::UsageError,
+                format!("not a revision of roster {}: {detail}", before.raw_digest),
+            )
+        };
+        let (new, old) = (&self.roster, &before.roster);
+        let Some(revision) = &new.revision else {
+            return Err(refuse("it names no predecessor".into()));
+        };
+        if revision.predecessor_sha256 != before.raw_digest {
+            return Err(refuse(format!(
+                "its predecessor is {}",
+                revision.predecessor_sha256
+            )));
+        }
+        if (&new.roster_id, &new.milestone) != (&old.roster_id, &old.milestone) {
+            return Err(refuse("it changes roster_id or milestone".into()));
+        }
+        let comparable = |time: &str| time.len() == 20 && time.ends_with('Z');
+        if !comparable(&new.frozen_at_utc)
+            || !comparable(&old.frozen_at_utc)
+            || new.frozen_at_utc <= old.frozen_at_utc
+        {
+            return Err(refuse(format!(
+                "frozen_at_utc '{}' is not later than '{}'",
+                new.frozen_at_utc, old.frozen_at_utc
+            )));
+        }
+
+        let mut known: BTreeSet<&str> = old.sources.iter().flat_map(addresses).collect();
+        for listed in &revision.new_urls {
+            if !old
+                .sources
+                .iter()
+                .any(|e| e.canonical_url == listed.index_url)
+            {
+                return Err(refuse(format!(
+                    "'{}' was read from '{}', which is no source of that roster",
+                    listed.url, listed.index_url
+                )));
+            }
+            known.insert(&listed.url);
+        }
+
+        let mut changes = RosterChanges::default();
+        for (place, earlier) in old.sources.iter().enumerate() {
+            let id = &earlier.source_id;
+            let Some(entry) = new.sources.get(place).filter(|e| e.source_id == *id) else {
+                return Err(refuse(format!("source '{id}' is not in its place")));
+            };
+            if entry == earlier {
+                changes.unchanged += 1;
+                continue;
+            }
+            if earlier.resolution_mode == ResolutionMode::DiscontinuedSeries {
+                return Err(refuse(format!(
+                    "source '{id}' is discontinued and stays as it is"
+                )));
+            }
+            for (field, same) in [
+                ("publisher", entry.publisher == earlier.publisher),
+                ("licence", entry.licence == earlier.licence),
+                (
+                    "priority_group",
+                    entry.priority_group == earlier.priority_group,
+                ),
+                ("dialect_id", entry.dialect_id == earlier.dialect_id),
+                (
+                    "snapshot_lane",
+                    entry.snapshot_lane == earlier.snapshot_lane,
+                ),
+            ] {
+                if !same {
+                    return Err(refuse(format!("source '{id}' changes its {field}")));
+                }
+            }
+            changes.changed.push(id.clone());
+        }
+        for entry in new.sources.iter().skip(old.sources.len()) {
+            changes.added.push(entry.source_id.clone());
+        }
+        for entry in &new.sources {
+            for address in addresses(entry) {
+                let is_series = address == entry.canonical_url
+                    && old.sources.iter().any(|base| names_bls_series(base, entry));
+                if !is_series && !known.contains(address) {
+                    return Err(refuse(format!(
+                        "source '{}' has the address '{address}' and no page it was read from",
+                        entry.source_id
+                    )));
+                }
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Check in the store that every new address stands as a link in the page it is said to be read from.
+    pub fn check_new_urls(&self, cas: &MirrorCas) -> Result<(), MirrorError> {
+        let listed = self.roster.revision.iter().flat_map(|r| &r.new_urls);
+        for new in listed {
+            let refuse = |detail: &str| {
+                MirrorError::new(
+                    RefusalCode::CasIntegrityFailed,
+                    format!("address '{}': {detail} '{}'", new.url, new.index_url),
+                )
+            };
+            let index = self
+                .roster
+                .sources
+                .iter()
+                .find(|entry| entry.canonical_url == new.index_url)
+                .ok_or_else(|| refuse("the roster has no source for"))?;
+            let receipt =
+                cas.load_mirror_receipt_by_digest(&index.source_id, &new.index_receipt)?;
+            let page = receipt
+                .admitted_snapshot()
+                .filter(|page| page.retrieved_url == new.index_url)
+                .ok_or_else(|| refuse("its receipt admitted no copy of"))?;
+            let bytes = cas.read_verified(&page.cas_uri, &Digest(page.content_sha256))?;
+            let text = String::from_utf8_lossy(&bytes);
+            // A page names another page of its own host from the root.
+            let origin = |url: &str| url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+            let own_host = origin(&new.url) == origin(&new.index_url);
+            let from_root = new.url[origin(&new.url).len()..].to_owned();
+            let is_link = |target: &str| {
+                ['"', '\'']
+                    .iter()
+                    .any(|quote| text.contains(&format!("{quote}{target}{quote}")))
+            };
+            if !is_link(&new.url) && !(own_host && from_root.len() > 1 && is_link(&from_root)) {
+                return Err(refuse("no link to it in the captured copy of"));
+            }
+        }
+        Ok(())
     }
 }
 

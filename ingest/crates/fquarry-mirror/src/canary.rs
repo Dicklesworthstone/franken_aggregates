@@ -117,7 +117,8 @@ pub fn run_canary_predicate(
         "usgs_t2_43_numeric_states" => check_usgs_t2_43_numeric_states(source_id, bytes),
         "va_biff8_ole2" => check_va_biff8_ole2(source_id, bytes),
         "eia_diesel_fresh_14d" => check_eia_diesel_fresh_14d(source_id, bytes, reference_utc),
-        "bls_ppi_active_series" => check_bls_ppi_active_series(source_id, bytes),
+        "bls_ppi_active_series" => check_bls_series(source_id, canary_id, bytes, true),
+        "bls_series_with_data" => check_bls_series(source_id, canary_id, bytes, false),
         "fhwa_html_no_server_error" => check_fhwa_html_no_server_error(source_id, bytes),
         "arcgis_json_no_status_404" => check_arcgis_json_no_status_404(source_id, bytes),
         "pdf_magic_nonempty" => check_pdf_magic(source_id, canary_id, bytes),
@@ -1096,65 +1097,44 @@ fn days_from_civil_checked(y: i32, m: u32, d: u32) -> Option<i64> {
 /// Discontinued BLS PPI IDs (App. E.5, E823): Oct 2025 discontinued series MUST be rejected.
 const DISCONTINUED_BLS_PPI_LONGS: [&str; 4] = ["212311", "212313", "212319", "132101213"];
 
-/// BLS PPI canary (§38.8, E822–E823): rejects discontinued PPI series IDs
-/// (`21231`, `212311`, `212313`, `212319`, `132101213`) and BLS API soft-error statuses.
-fn check_bls_ppi_active_series(source_id: &str, bytes: &[u8]) -> Result<String, MirrorError> {
-    let text = decode_latin1(bytes);
-    let lower = text.to_ascii_lowercase();
-    if let Some(msg) = contains_html_soft_error(&lower) {
-        return Err(soft_error(source_id, "bls_ppi_active_series", msg));
+/// A BLS API answer (E822–E825): the request succeeded, and every series it lists has an id and at least one data
+/// point. For a series it does not know, the service answers with status 200 and an empty list. With `reject_retired`,
+/// a discontinued PPI series is refused too.
+fn check_bls_series(
+    source_id: &str,
+    canary_id: &str,
+    bytes: &[u8],
+    reject_retired: bool,
+) -> Result<String, MirrorError> {
+    let refuse = |detail: &str| soft_error(source_id, canary_id, detail);
+    let answer: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| refuse(&format!("the answer is not JSON: {error}")))?;
+    let status = answer["status"].as_str().unwrap_or("absent");
+    if status != "REQUEST_SUCCEEDED" {
+        return Err(refuse(&format!("BLS API status '{status}'")));
     }
-
-    // If JSON, check BLS API status field and inspect seriesID fields explicitly.
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-        if let Some(status) = val.get("status").and_then(|v| v.as_str())
-            && (status.eq_ignore_ascii_case("REQUEST_NOT_PROCESSED")
-                || status.eq_ignore_ascii_case("REQUEST_FAILED")
-                || status == "404")
-        {
-            return Err(soft_error(
-                source_id,
-                "bls_ppi_active_series",
-                &format!("BLS API soft failure status '{status}'"),
-            ));
+    let series = answer["Results"]["series"]
+        .as_array()
+        .filter(|series| !series.is_empty())
+        .ok_or_else(|| refuse("the answer lists no series"))?;
+    let mut points = 0;
+    for item in series {
+        let id = item["seriesID"].as_str().unwrap_or_default();
+        if let Some(bad) = find_discontinued_ppi_id(id).filter(|_| reject_retired) {
+            return Err(refuse(&format!(
+                "discontinued BLS PPI series '{id}' matched banned id '{bad}' (E823)"
+            )));
         }
-        if let Some(series_list) = val
-            .get("Results")
-            .and_then(|r| r.get("series"))
-            .and_then(|s| s.as_array())
-        {
-            for item in series_list {
-                if let Some(sid) = item.get("seriesID").and_then(|v| v.as_str())
-                    && let Some(bad) = find_discontinued_ppi_id(sid)
-                {
-                    return Err(soft_error(
-                        source_id,
-                        "bls_ppi_active_series",
-                        &format!(
-                            "discontinued BLS PPI series '{sid}' matched banned id '{bad}' (E823)"
-                        ),
-                    ));
-                }
-            }
-            return Ok(format!("bls_ppi_active:series_count={}", series_list.len()));
+        let data = item["data"].as_array().map_or(0, Vec::len);
+        if id.is_empty() || data == 0 {
+            return Err(refuse(&format!("series '{id}' has no data")));
         }
+        points += data;
     }
-
-    // Fallback token scan for plain-text/CSV BLS payloads.
-    for token in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
-        if token.is_empty() {
-            continue;
-        }
-        if let Some(bad) = find_discontinued_ppi_id(token) {
-            return Err(soft_error(
-                source_id,
-                "bls_ppi_active_series",
-                &format!("discontinued BLS PPI token '{token}' matched banned id '{bad}' (E823)"),
-            ));
-        }
-    }
-
-    Ok("bls_ppi_active:ok".to_string())
+    Ok(format!(
+        "bls_series:series_count={},data_points={points}",
+        series.len()
+    ))
 }
 
 /// Detect discontinued BLS PPI series IDs without falsely rejecting active `PCU212312` or `PCU212321`.
@@ -1186,6 +1166,13 @@ fn check_fhwa_html_no_server_error(source_id: &str, bytes: &[u8]) -> Result<Stri
     let lower = text.to_ascii_lowercase();
     if let Some(msg) = contains_html_soft_error(&lower) {
         return Err(soft_error(source_id, "fhwa_html_no_server_error", msg));
+    }
+    if text.trim().is_empty() {
+        return Err(soft_error(
+            source_id,
+            "fhwa_html_no_server_error",
+            "the page is blank",
+        ));
     }
     Ok(format!("html_ok:bytes={}", bytes.len()))
 }

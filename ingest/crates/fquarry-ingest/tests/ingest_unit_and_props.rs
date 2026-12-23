@@ -144,13 +144,14 @@ fn msha_latin1_pipe_crlf_with_header_divergence_e725() {
     }
 }
 
+/// Synthetic rows, sized so that each table adds up to the total its state prints. They test row
+/// handling and adding. The captured PA workbook is read in `xlsx_quarantine.rs`.
 #[test]
-fn pa_va_ok_known_answer_fixtures_and_one_row_drop_control() {
+fn synthetic_pa_va_ok_rows_and_one_row_drop_control() {
     let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
 
-    // 1. PA DEP 2025: preserves "Total Recycling Corp", flags Gettysburg duplicate candidates
-    //    (193,414 st / 9,761 h) unadjudicated, preserves both 103,947,203 (county worksheet)
-    //    and 103,945,203 (statewide summary) with 2,000-source-ton delta!
+    // 1. Invented PA rows: an operator named "Total" stays, two rows with equal tons and hours are
+    //    flagged and not adjudicated, and two totals that differ by 2,000 tons are both kept.
     let pa_dialect = reg
         .require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im")
         .unwrap();
@@ -186,7 +187,7 @@ STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n";
             Some(CellValue::Text { value }) if value.as_untrusted() == "Total Recycling Corp"
         )
     }));
-    // Confirm county worksheet sum (103,947,203) vs printed statewide (103,945,203) = 2,000 delta.
+    // The permits add up to the first total, and the second differs from it by 2,000.
     let accepted_tons: i128 = pa_out
         .accepted_rows
         .iter()
@@ -220,7 +221,7 @@ STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n";
     assert_eq!(drop_err.code, FQUARRY_REF_261);
     assert_eq!(drop_err.exit_code, 8);
 
-    // 2. VA DMM 2025 BIFF8 OLE2: 422 permit rows summing strictly to 68,927,119 source tons (E913).
+    // 2. Invented VA rows in the BIFF8TBL test framing, which is not a native workbook.
     let va_dialect = reg
         .require_dialect("va_dmm_xls_biff8_v1", "va.dmm")
         .unwrap();
@@ -266,7 +267,7 @@ STATEWIDE_SUMMARY,,PRINTED_STATEWIDE_SUMMARY,,All,All,103945203,913722\n";
         .sum();
     assert_eq!(va_sum, 68_927_119);
 
-    // 3. OK DOM 2025: 89,110,302 source tons with county margins kept structurally separate (E920).
+    // 3. Invented OK rows: county margins stay apart from the permits.
     let ok_dialect = reg.require_dialect("ok_dom_pdf_v1", "ok.dom").unwrap();
     let ok_csv = "\
 ROW_KIND,PERMIT_ID,OPERATOR,COUNTY,MINERAL,SOURCE_TONS\n\
@@ -427,6 +428,7 @@ fn cas_adoption_from_mirror_perturb_check_and_non_week1_sources() {
     let config = MirrorConfig {
         mirror_user: Some("fquarry-mirror-test".to_owned()),
         sec_user_agent: None,
+        bls_user_agent: None,
         loopback_test_mode: true,
         timeout_ms: Some(1_000),
     };

@@ -26,6 +26,8 @@
   - `mirror_user`: owner-provisioned non-agent OS username (no default).
   - `sec_user_agent`: owner-configured SEC EDGAR `User-Agent` contact string (no default;
     never invented by an agent).
+  - `bls_user_agent`: optional contact string for the four BLS hosts. The owner approved
+    `fquarry-mirror/0.1 (+https://franken-aggregates.com)` on 2026-12-22.
   - `loopback_test_mode`: explicit boolean restricting fetches strictly to `127.0.0.1` / `[::1]`
     during local test runs.
 - Optional snapshot-lane parameters (`--snapshot-lane RL-AGG-01..05`, half-open validity
@@ -77,9 +79,9 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
    `MirrorOutcome::Unavailable { reason: MirrorFailure::TermsUnverified }`.
 3. **Body canaries (`ADR-DATA-02`):** Every HTTP 200 payload must pass its roster-declared
    `health_body_canary` predicate and dialect format check before CAS admission. Soft-error
-   HTTP 200 bodies (FHWA `SERVER ERROR` HTML, HIFLD JSON `"status":404`, discontinued BLS PPIs,
-   stale EIA diesel `>= 14 d`, invalid OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA
-   `MINE_ID`) are recorded `Unavailable { reason: SoftError }` with zero CAS admission.
+   HTTP 200 bodies (FHWA `SERVER ERROR` HTML, HIFLD JSON `"status":404`, discontinued BLS PPIs, a BLS
+   answer in which a series is missing or has no data point, stale EIA diesel `>= 14 d`, invalid
+   OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA `MINE_ID`) are recorded `Unavailable { reason: SoftError }` with zero CAS admission.
    Archive substitution requires an observed failure of the registered original URL. If it returns HTTP
    200 and passes the checks, the frozen archive row records `Unavailable { reason: OriginalAvailable }`.
    The mirror can admit the restored original once it has a registered source and terms of its own.
@@ -106,6 +108,19 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
 7. **Zero invented URLs (App. E.1, §38.8):** Pattern-built or unreceipted freeze-time URLs
    are refused by the strict roster loader; `sc.scdot_qpl2`, `ia.dot_t203`, and `atri.costs`
    are absent from `registries/m0_week1_mirror.toml`.
+8. **A roster is corrected by a new one (BD-018.04):** The revision names its predecessor by SHA-256 under
+   `[revision]` and is frozen later. `roster-freeze --predecessor` refuses it (`FQUARRY-REF-492`, exit 2) if an
+   earlier source is missing, moved, or has another publisher, licence, group, dialect or lane, if a
+   discontinued series differs in anything, or if a source that is to be fetched has a notice for its terms
+   page. Each new address is either the BLS API address of an earlier source with one series id added, or is
+   listed under `new_urls` with a source of the earlier roster and the receipt of its capture.
+   With `--mirror-dir`, the captured page must contain the address as a quoted link (`FQUARRY-REF-267`, exit 8);
+   without it, the output says `"new_urls_checked": false`. The first frozen roster names a BLS notice as the
+   terms of its BLS sources. It keeps decoding, and its receipts stay as they are.
+9. **One client name per host (BD-018.04):** `bls_user_agent` in the config goes to `www.bls.gov`,
+   `api.bls.gov`, `data.bls.gov` and `download.bls.gov` and to no other host. The loader refuses a value without
+   `(+https://…)` or with an `@`. Without the key, BLS gets the generic `fquarry-mirror/0.1`, like every other
+   host. SEC hosts get only `sec_user_agent`, and without it there is no request.
 
 ## Refusals and Exit Codes
 

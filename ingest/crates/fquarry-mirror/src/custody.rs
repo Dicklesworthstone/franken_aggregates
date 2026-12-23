@@ -29,6 +29,11 @@ pub struct MirrorConfig {
     /// Owner-configured SEC EDGAR `User-Agent` contact string (no default; never agent-invented).
     #[serde(default)]
     pub sec_user_agent: Option<String>,
+    /// Contact string the owner approved for the BLS hosts, and for no other. BLS refuses a client that gives no way to
+    /// reach its owner. It names the project's site, never a person or an email address. Without it, BLS gets the
+    /// generic name.
+    #[serde(default)]
+    pub bls_user_agent: Option<String>,
     /// Explicit loopback-only test flag: permits loopback `http://127.0.0.1` / `http://[::1]`
     /// harness runs while still forbidding any external URL or agent-principal custody bypass.
     #[serde(default)]
@@ -50,12 +55,23 @@ impl MirrorConfig {
                 ),
             )
         })?;
-        toml::from_str(&content).map_err(|e| {
+        let config: Self = toml::from_str(&content).map_err(|e| {
             MirrorError::new(
                 RefusalCode::UsageError,
                 format!("invalid mirror config TOML '{}': {e}", path.display()),
             )
-        })
+        })?;
+        if config.bls_user_agent.as_deref().is_some_and(|name| {
+            !name.contains("(+https://")
+                || name.contains('@')
+                || !name.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+        }) {
+            return Err(MirrorError::new(
+                RefusalCode::UsageError,
+                "bls_user_agent must name a site as '(+https://…)' and must not hold an email address",
+            ));
+        }
+        Ok(config)
     }
 
     /// Return the owner-configured SEC `User-Agent` or refuse with `FQUARRY-REF-255` (exit 5).

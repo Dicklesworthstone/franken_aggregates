@@ -23,8 +23,9 @@ pub use custody::{
 };
 pub use fetch::{FetchOptions, FetchResult, capture_terms, fetch_source, sec_budgeted_probe_get};
 pub use roster::{
-    FMT_DATASRC_1, FrozenRoster, MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, ResolutionMode,
-    RosterEntry, RosterFreezeSummary, expand_abbreviated_url, is_sec_edgar_source,
+    FMT_DATASRC_1, FrozenRoster, MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, NewUrl, ResolutionMode,
+    RosterChanges, RosterEntry, RosterFreezeSummary, RosterRevision, expand_abbreviated_url,
+    is_sec_edgar_source,
 };
 pub use sec_budget::{
     DurableBucketState, SEC_MAX_REQUESTS_PER_WINDOW, SEC_WINDOW_MS, SecPermit,
