@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use fquarry_core::ids::OccurrenceId;
 use fquarry_core::kernelctl::ComputeBudget;
+use fquarry_wire::corpus::pdf_table::PDF_TABLE_SELECTION_BUDGET;
 use fquarry_wire::corpus::quarantine_worker::{
     MAX_WORKER_REPLY_BYTES, QuarantineWorkerReply, QuarantineWorkerRequest, decode_worker_reply,
     WORKBOOK_SELECTION_BUDGET, JSON_TABLE_SELECTION_BUDGET,
@@ -48,7 +49,8 @@ pub fn run_quarantine_worker(
     }
 }
 
-/// The worker may open `input` and nothing else.
+/// The worker is given `input` and no other path. For a PDF it also runs the extractor that its dialect
+/// registry pins, in its own process group and under its own limits.
 fn worker_spec(
     program: &Path, input: &Path, request: &QuarantineWorkerRequest, timeout_ms: u64,
 ) -> Result<WorkerSpec, RuntimeError> {
@@ -91,6 +93,12 @@ fn worker_argv(
             .map_err(|_| RuntimeError::usage("JSON table selection must be valid UTF-8"))?;
         argv.extend(["--json-table-json".into(), json]);
     }
+    if let Some(selection) = &request.pdf_table {
+        let bytes = fquarry_wire::canonical::to_jcs_bytes(selection, PDF_TABLE_SELECTION_BUDGET)?;
+        let json = String::from_utf8(bytes)
+            .map_err(|_| RuntimeError::usage("PDF table selection must be valid UTF-8"))?;
+        argv.extend(["--pdf-table-json".into(), json]);
+    }
     Ok(argv)
 }
 
@@ -98,6 +106,7 @@ fn worker_argv(
 mod tests {
     use super::*;
     use crate::supervise::{is_file_flag, is_json_value_flag, is_scalar_value_flag};
+    use fquarry_wire::corpus::pdf_table::{PdfColumn, PdfContent, PdfTableSelection};
     use fquarry_wire::corpus::quarantine_worker::{
         JsonTableColumn, JsonTableSelection, JsonTableShape, QUARANTINE_WORKER_SCHEMA,
         WorkbookColumn, WorkbookSelection, decode_json_table_selection,
@@ -115,6 +124,7 @@ mod tests {
             check_pii: true,
             workbook: None,
             json_table: None,
+            pdf_table: None,
         }
     }
 
@@ -134,9 +144,25 @@ mod tests {
             columns: vec![WorkbookColumn {
                 column: "A".into(), expected_header: header.into(), output_header: "TONS".into(),
             }],
+            repeated_tables: None,
         };
         selection.validate().unwrap();
         QuarantineWorkerRequest { workbook: Some(selection), ..request() }
+    }
+
+    fn pdf_request(heading: &str) -> QuarantineWorkerRequest {
+        let selection = PdfTableSelection {
+            first_page: 1, last_page: 1, heading: heading.into(), first_number: None,
+            header_end: "Tons".into(), ends: Vec::new(),
+            columns: vec![PdfColumn {
+                left: 0, right: 61_200, content: PdfContent::Integer,
+                output_header: Some("TONS".into()), unit: None,
+            }],
+            row_column: "TONS".into(), row_tolerance: 400, no_figure: Vec::new(),
+            flag: None, totals: None,
+        };
+        selection.validate().unwrap();
+        QuarantineWorkerRequest { pdf_table: Some(selection), ..request() }
     }
 
     /// Build the region that production builds, with the given argv tokens appended.
@@ -149,7 +175,9 @@ mod tests {
 
     #[test]
     fn every_flag_the_builder_emits_is_known_to_the_path_guard() {
-        for request in [json_request("/records"), workbook_request("TONS/YEAR")] {
+        for request in [
+            json_request("/records"), workbook_request("TONS/YEAR"), pdf_request("Tons/year"),
+        ] {
             let argv = worker_argv(Path::new("/in/table"), &request).unwrap();
             let mut tokens = argv.iter();
             while let Some(flag) = tokens.next() {
@@ -169,6 +197,7 @@ mod tests {
             region(&json_request(pointer), &[]).unwrap();
         }
         region(&workbook_request("TONS/YEAR"), &[]).unwrap();
+        region(&pdf_request("Tons/year"), &[]).unwrap();
     }
 
     #[test]

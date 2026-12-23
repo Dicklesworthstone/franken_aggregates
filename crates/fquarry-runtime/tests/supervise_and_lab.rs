@@ -1205,8 +1205,11 @@ fn lab_runtime_1000_seed_determinism_protocol_and_all_adverse_schedules() {
     assert_eq!(report.seed_count, 1_000);
     assert_eq!(report.replay_pairs_passed, 1_000);
     assert!(report.deterministic_parity);
-    assert!(report.distinct_interleavings_observed > 1);
     assert_eq!(report.schedules_covered, AdverseSchedulePoint::ALL.len());
+    let counted: Vec<_> = report.distinct_orders.iter().map(|p| p.point).collect();
+    assert_eq!(counted, AdverseSchedulePoint::ALL);
+    assert!(report.distinct_orders.iter().all(|p| p.distinct_orders > 1));
+    assert_eq!(report.bound_scope, "over random seeds");
     // One-sided 95% zero-miss bound: 1 - 0.05^(1/1000) ~= 0.0029912...
     assert!((report.one_sided_95_zero_miss_bound - 0.0029912).abs() < 1e-5);
 }

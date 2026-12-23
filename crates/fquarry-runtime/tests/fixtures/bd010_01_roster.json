@@ -1,0 +1,138 @@
+{
+  "roster_id": "bd-010.01.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "limits",
+        "limits_digest"
+      ],
+      "step": "register-limits",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-NormalCommit",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-CancelBeforeScenarioLoad",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-CancelBeforePrepare",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-CancelBeforeWriterClaim",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-CancelAtPublishBarrier",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-TimeoutBeforePublishBarrier",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-CancelAfterPublishWitnessWithheld",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-TimeoutAfterPublishWitnessWithheld",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "distinct_orders",
+        "limits_digest",
+        "search"
+      ],
+      "step": "point-LostAckExactRetry",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "decisions",
+        "search",
+        "violated"
+      ],
+      "step": "planted-order-bug",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "violated"
+      ],
+      "step": "replay-failure",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [],
+      "step": "replay-without-the-planted-bug",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "planted",
+        "protocol"
+      ],
+      "step": "seed-report",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "report_digest"
+      ],
+      "step": "search-report",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "violated"
+      ],
+      "step": "search-report-missing-point",
+      "world": "Sim"
+    }
+  ]
+}
