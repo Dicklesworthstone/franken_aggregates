@@ -107,8 +107,9 @@ created, so this API does not return a business commit-unknown disposition.
 | FQUARRY-REF-235 | 5 | Storage I/O/barrier support or explicit configuration is unavailable. A failed put can still have installed immutable names. |
 | FQUARRY-REF-236 | 8 | Encoded or decoded data exceeds the caller's byte/structure budget. |
 
-These are exchange objects. The registered source/corpus/data-lane artifact
-precedence for FQUARRY-REF-267 is not implemented by relabelling these errors.
+These are exchange objects. This crate reads no registered source, corpus or
+data-lane artifact, so it never raises FQUARRY-REF-267. The command line's corpus
+lane reads those and raises it (`corpus_routes.rs` alters and removes a stored blob).
 
 ## Verification scope
 
@@ -120,8 +121,8 @@ symlink rejection. examples/exchange_round_trip.rs performs a real store/reopen
 round trip using project-authored synthetic ticket bytes. Its standalone JSON marks
 those bytes synthetic and reports the exact byte count, full body/manifest digests,
 reopen and retry result. Usage errors exit 2; storage errors retain CasError's
-refusal code and exit. tests/e2e/bd-008.sh records the actual RCH build and local
-execution separately, then independently checks the persisted fixture and context.
+refusal code and exit. tests/e2e/bd-008.sh runs the example and independently
+checks the persisted fixture and context.
 
 These local controls are implementation checks. They do not establish
 GATE-LEDGER-01, GATE-LEDGER-03, a qualified StorageProfile, witness authenticity,
@@ -332,6 +333,20 @@ occurrence alias and refuses a second 60-st reservation against the remaining
 40 st. A same-directory rerun returns the original dispositions without adding
 frames. `tests/e2e/bd-008.sh` independently checks the active control files, frame
 chain, CRCs, full digests, aliases and resource fold alongside the immutable cases.
+
+`tests/gate_ledger_01.rs` holds the GATE-LEDGER-01 fixture as a table of named
+cases, each runnable alone, over the same cell setup as `cell_commits.rs`: 60 st
+reserved and fulfilled once through an interruption, a lost acknowledgement, an
+exact retry, a changed payload and a fresh occurrence, and a 20-st ticket accepted
+twice that leaves 80 st. It also tests four properties. A journal of 1–64 frames
+verifies untouched and refuses with 232 after any flipped byte or any dropped,
+repeated or reordered frame, also when the chain is hashed again. An unpublished
+tail cut at every byte offset recovers the committed head. For up to 32 mixed
+requests the total debit equals the sum over distinct authorized transitions
+(INV-LEDGER-2). Equal canonical bytes share one reference that another purpose
+cannot open. A reducer that debits an alias fails the 80-st case and the debit
+property. `tests/e2e/bd-008.sh` runs the eleven fixture steps and logs each one's
+head before and after, stock, disposition and refusal.
 
 The only admitted world at this boundary is Sim. No actuator, external book
 posting, authenticated mandate, public receipt projection, backup/restore trust
@@ -819,25 +834,33 @@ witness signature, author/roster separation, frozen lane/unit/vintage/resolver/b
 input availability and both intake cutoffs before writing any candidate object. Existing
 forecasts and evidenced dispositions cannot be replaced; roster expansion is not provided.
 
-The new `ForecastRegistered` event retains the five original streams in CAS and binds
+The witness signature shows who accepted a commitment, not when it existed. Under a live trust root
+the import and every later registration therefore recompute the upper time bound, offline, from the
+stored `TimeEvidence` bytes: the signed manifest holds the commitment, the proof leads from that
+manifest to a Bitcoin block, and later block headers give the time (`fquarry_wire::time_anchor`). Missing
+evidence, a proof of another manifest, a manifest that another key signed, or a stated bound that
+differs from the recomputed one refuses FQUARRY-REF-308 (exit 8) before anything is written. The rule
+for proofs is `ANCHOR_POLICY`; a trust configuration file cannot name another one.
+
+The new `ForecastRegistered` event retains the five original streams and the time evidence in CAS and binds
 `registration.inputs` to `cut.bd020.registration.<previous-journal-head>`. Replay checks
 that cut against the preceding frame and verifies the retained commitment, witness and
 stream bindings before exposing the registration. Scoring uses each registration's own
 CAS input cut, so later admissions remain resolvable after reopening. The permanent store
 lock serializes these admissions with resolutions and inferential spending.
 
-An exact retry verifies the supplied signature and compares all five byte streams with
-the retained originals. It returns the existing registration without a new frame, including
+An exact retry verifies the supplied signature and time evidence and compares all six byte streams
+with the retained originals. It returns the existing registration without a new frame, including
 after resolution. Different commitments or witness bytes for an occupied opportunity
 refuse FQUARRY-REF-221 (exit 6). Unwitnessed, substituted or late streams refuse 308/8;
 off-roster or inconsistent recorded admissions refuse 222/8.
 
 Reimport still compares the original Day-1 tape against its immutable genesis commitment
-set. It also re-verifies all retained intake witnesses, including later admissions, against
-the supplied external trust root. New registrations never rewrite the original source tape,
+set. It also re-verifies all retained intake witnesses and their time evidence, including later
+admissions, against the supplied external trust root. New registrations never rewrite the original source tape,
 erase omissions or supply a missing original capture. The bundle reader accepts fixed files
-`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin` and `witness.json`,
-each a regular non-symlink file bounded to 2 MiB; trust configuration is supplied separately.
+`commitment.json`, `distribution.bin`, `baseline.bin`, `as_of_inputs.bin`, `witness.json` and
+`witness.time.json`, each a regular non-symlink file bounded to 2 MiB; trust configuration is supplied separately.
 
 Focused synthetic controls cover append/reopen/score with independently calculated 50/200
 absolute losses, concurrent admissions, unchanged Day-1 reimport, exact retry after resolution,

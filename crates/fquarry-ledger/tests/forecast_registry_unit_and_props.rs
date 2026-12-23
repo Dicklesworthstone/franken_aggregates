@@ -3,6 +3,11 @@
 //! shared inferential/alarm type tests, exact-binomial cutoff tests, property tests,
 //! and planted negatives for all 9 BD-020 review defects (`fq-fys`, `#43313`).
 
+#[path = "../../xtask/tests/mined_chain/mod.rs"]
+mod mined_chain;
+#[path = "../../xtask/tests/mined_evidence/mod.rs"]
+mod mined_evidence;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
@@ -36,7 +41,12 @@ use fquarry_ledger::forecast_registry::{
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
+use fquarry_wire::commitment_log::TimeEvidence;
 use fquarry_wire::exact::{ExactI128, ExactRatio, PosixNanos};
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::ANCHOR_POLICY;
+use mined_chain::TEST_ANCHOR_POLICY;
+use mined_evidence::mined_time_evidence;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -55,6 +65,32 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Fixture times are small whole seconds: a time proof is no finer than the second of a block.
+fn at(seconds: i128) -> PosixNanos {
+    PosixNanos(seconds * 1_000_000_000)
+}
+
+/// Prove and sign the bound that `witness` states for its commitment. Returns the bytes of the
+/// record and of its time evidence.
+fn attest(sk: &SigningKey, witness: &mut IntakeWitnessRecord) -> (Vec<u8>, Option<Vec<u8>>) {
+    let evidence = mined_time_evidence(
+        sk,
+        HexBytes::parse(witness.commitment_digest.as_str()).unwrap(),
+        witness.upper_time_bound_ns.unwrap().as_nanos(),
+    );
+    witness.proof_digest =
+        WireDigest::parse_hex(&evidence.proof.digest().unwrap().to_string()).unwrap();
+    (sign_witness(sk, witness), Some(evidence.to_bytes().unwrap()))
+}
+
+fn sign_witness(sk: &SigningKey, witness: &mut IntakeWitnessRecord) -> Vec<u8> {
+    witness.signature = Some(WitnessSignature {
+        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
+        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
+    });
+    to_jcs_bytes(witness, FORECAST_BUDGET).unwrap()
+}
+
 fn fixture_keypair() -> (SigningKey, WitnessTrustConfig) {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let vk = sk.verifying_key();
@@ -66,6 +102,7 @@ fn fixture_keypair() -> (SigningKey, WitnessTrustConfig) {
             hex_encode(vk.as_bytes())
         ),
         synthetic_fixture_only: false,
+        anchor_policy: TEST_ANCHOR_POLICY,
     };
     (sk, trust)
 }
@@ -130,7 +167,7 @@ fn make_snapshot_and_artifact(
     let artifact_bytes =
         format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual_scaled).into_bytes();
     let artifact_digest = digest_of(&artifact_bytes);
-    let disc = spec.disclosure_lo.map(PosixNanos);
+    let disc = spec.disclosure_lo.map(at);
     let pub_wit = make_signed_pub_witness(
         sk,
         trust,
@@ -150,7 +187,7 @@ fn make_snapshot_and_artifact(
         earliest_disclosure_lower_bound_ns: disc,
         first_print_available: spec.first_print_available,
         actual_value_scaled: Some(spec.actual_scaled),
-        input_ancestor_upper_bound_ns: spec.ancestor_upper.map(PosixNanos),
+        input_ancestor_upper_bound_ns: spec.ancestor_upper.map(at),
     };
     (snap, artifact_bytes)
 }
@@ -158,10 +195,10 @@ fn make_snapshot_and_artifact(
 fn build_signed_tape(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
-    witness_upper_ns: i128,
-    deadline_ns: i128,
-    disclosure_lo_ns: Option<i128>,
-    known_at_upper_ns: Option<i128>,
+    witness_upper: i128,
+    deadline: i128,
+    disclosure_lo: Option<i128>,
+    known_at_upper: Option<i128>,
 ) -> (RawDay1Tape, WireDigest, WireDigest) {
     let row = OpportunityRow {
         opportunity: "opp.bls.wpu1321.2026-12".into(),
@@ -180,8 +217,8 @@ fn build_signed_tape(
             description: "12-month seasonal persistence".into(),
         },
         lead_class: LeadClass::RegisteredNowcast,
-        intake_deadline_ns: PosixNanos(deadline_ns),
-        earliest_disclosure_lower_bound_ns: disclosure_lo_ns.map(PosixNanos),
+        intake_deadline_ns: at(deadline),
+        earliest_disclosure_lower_bound_ns: disclosure_lo.map(at),
         resolver: "resolver.bls.wpu1321.v1".into(),
         due: true,
     };
@@ -222,8 +259,8 @@ fn build_signed_tape(
         input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
         valid_at: PosixNanos(1_796_000_000_000_000_000),
         known_at: ExternalAvailabilityBound {
-            lower_bound_ns: Some(PosixNanos(50)),
-            upper_bound_ns: known_at_upper_ns.map(PosixNanos),
+            lower_bound_ns: Some(at(50)),
+            upper_bound_ns: known_at_upper.map(at),
         },
         resolver: "resolver.bls.wpu1321.v1".into(),
     };
@@ -237,18 +274,11 @@ fn build_signed_tape(
         commitment_digest: commitment_digest.clone(),
         purpose: COMMITMENT_SIGNING_PURPOSE.into(),
         time_proof_source: TimeProofSource::IndependentWitness,
-        upper_time_bound_ns: Some(PosixNanos(witness_upper_ns)),
-        proof_digest: digest_of(b"rfc3161-proof-bytes"),
+        upper_time_bound_ns: Some(at(witness_upper)),
+        proof_digest: digest_of(b"set by attest"),
         signature: None,
     };
-    let preimage = witness.signing_preimage().unwrap();
-    let sig = sk.sign(&preimage);
-    witness.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&sig.to_bytes()),
-    });
-    let witness_raw_bytes =
-        to_jcs_bytes(&witness, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let (witness_raw_bytes, time_evidence) = attest(sk, &mut witness);
 
     let tape = RawDay1Tape {
         roster_raw_bytes,
@@ -258,6 +288,7 @@ fn build_signed_tape(
             baseline_bytes: base_bytes,
             input_bytes,
             witness_raw_bytes,
+            time_evidence,
         }],
         explicit_dispositions: BTreeMap::new(),
         is_original_capture: true,
@@ -288,11 +319,7 @@ fn build_signed_two_opportunity_tape(
             serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
         witness.witness_id = format!("wit.day1.{index}");
         witness.commitment_digest = digest;
-        witness.signature = Some(WitnessSignature {
-            algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-            signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
-        });
-        entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+        (entry.witness_raw_bytes, entry.time_evidence) = attest(sk, &mut witness);
     }
     tape
 }
@@ -381,11 +408,7 @@ fn witnessed_registration_rejects_late_unwitnessed_and_substituted_bytes_without
             entry.commitment_raw_bytes = raw;
             let mut witness: IntakeWitnessRecord = serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
             witness.commitment_digest = digest;
-            witness.signature = Some(WitnessSignature {
-                algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-                signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
-            });
-            entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+            (entry.witness_raw_bytes, entry.time_evidence) = attest(&sk, &mut witness);
         }
         let error = store.register_witnessed_entry(&entry, &trust, false).unwrap_err();
         assert_eq!((error.code(), error.exit_code()), (if case == 3 { "FQUARRY-REF-222" } else { "FQUARRY-REF-308" }, 8));
@@ -395,6 +418,123 @@ fn witnessed_registration_rejects_late_unwitnessed_and_substituted_bytes_without
         assert!(store.state().registrations.is_empty());
     }
     assert!(store.register_witnessed_entry(&complete.entries[0], &trust, false).unwrap().1);
+}
+
+/// The import and the later registration both recompute the upper time bound from the proof bytes,
+/// offline, before anything is written (BD-020). The signed record alone proves no time.
+#[test]
+fn the_time_bound_is_recomputed_from_the_proof_before_anything_is_written() {
+    let (sk, trust) = fixture_keypair();
+    let live_trust = WitnessTrustConfig {
+        anchor_policy: ANCHOR_POLICY,
+        ..trust.clone()
+    };
+    let (honest, _, commitment_digest) =
+        build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let honest_witness: IntakeWitnessRecord =
+        serde_json::from_slice(&honest.entries[0].witness_raw_bytes).unwrap();
+    let honest_bytes = honest.entries[0].time_evidence.clone().unwrap();
+    let honest_evidence = TimeEvidence::decode(&honest_bytes).unwrap();
+    let commitment = HexBytes::parse(commitment_digest.as_str()).unwrap();
+    let other_day =
+        mined_time_evidence(&sk, HexBytes(*blake3::hash(b"another day").as_bytes()), 100_000_000_000);
+
+    // A witness that signs exactly the proof it is given, so that only the named fault remains.
+    let entry_with = |evidence: &TimeEvidence, stated: PosixNanos| {
+        let mut witness = honest_witness.clone();
+        witness.upper_time_bound_ns = Some(stated);
+        witness.proof_digest =
+            WireDigest::parse_hex(&evidence.proof.digest().unwrap().to_string()).unwrap();
+        RawTapeEntry {
+            witness_raw_bytes: sign_witness(&sk, &mut witness),
+            time_evidence: Some(evidence.to_bytes().unwrap()),
+            ..honest.entries[0].clone()
+        }
+    };
+    let without_evidence = RawTapeEntry {
+        time_evidence: None,
+        ..honest.entries[0].clone()
+    };
+    let mut other_proof = honest_evidence.clone();
+    other_proof.proof = other_day.proof.clone();
+    let stranger =
+        mined_time_evidence(&SigningKey::from_bytes(&[8u8; 32]), commitment, 100_000_000_000);
+    let unsigned_proof = RawTapeEntry {
+        time_evidence: Some(
+            mined_time_evidence(&sk, commitment, 99_000_000_000)
+                .to_bytes()
+                .unwrap(),
+        ),
+        ..honest.entries[0].clone()
+    };
+
+    let refusals = [
+        (without_evidence, &trust, "absent"),
+        (entry_with(&other_day, at(100)), &trust, "does not hold this commitment"),
+        (entry_with(&other_proof, at(100)), &trust, "the time proof is not for manifest 1"),
+        (
+            entry_with(&honest_evidence, at(99)),
+            &trust,
+            "the stated upper bound differs from the recomputed 100000000000",
+        ),
+        (
+            entry_with(&honest_evidence, PosixNanos(100_000_000_001)),
+            &trust,
+            "the stated upper bound differs from the recomputed 100000000000",
+        ),
+        (unsigned_proof, &trust, "another proof than the one the witness signed"),
+        (entry_with(&stranger, at(100)), &trust, "manifest signature"),
+        (honest.entries[0].clone(), &live_trust, "easier than the policy"),
+    ];
+
+    let dir = tempdir().unwrap();
+    let cut = EvidenceCutId::new("cut.time-evidence").unwrap();
+    let cas_dir = dir.path().join("cas");
+    let cas = CasStore::open(&cas_dir, StoreLimits::default()).unwrap();
+    let mut day1 = honest.clone();
+    day1.entries.clear();
+    let root = dir.path().join("store");
+    let mut store =
+        ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let journal = fs::read(root.join("journal.jsonl")).unwrap();
+    let count = |path: &str| fs::read_dir(dir.path().join(path)).unwrap().count();
+    let stored = count("store/cas/objects");
+
+    for (entry, root_of_trust, reason) in refusals {
+        let mut tape = honest.clone();
+        tape.entries = vec![entry.clone()];
+        let imported = import_day1_tape_into_cas(&cas, &tape, root_of_trust, &cut, None, false, None)
+            .map(drop);
+        let registered = store
+            .register_witnessed_entry(&entry, root_of_trust, false)
+            .map(drop);
+        for error in [imported.unwrap_err(), registered.unwrap_err()] {
+            assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8), "{reason}");
+            assert!(error.message().contains(reason), "{reason}: {}", error.message());
+        }
+        assert_eq!((count("cas/objects"), count("cas/exchanges")), (0, 0), "{reason}");
+        assert_eq!(count("store/cas/objects"), stored, "{reason}");
+        assert_eq!(fs::read(root.join("journal.jsonl")).unwrap(), journal, "{reason}");
+    }
+
+    // The unaltered entry passes both ways in, and its proof bytes are stored as they came.
+    import_day1_tape_into_cas(&cas, &honest, &trust, &cut, None, false, None).unwrap();
+    let (registration, appended) = store
+        .register_witnessed_entry(&honest.entries[0], &trust, false)
+        .unwrap();
+    assert!(appended);
+    assert_eq!(registration.witness_upper_bound_ns, at(100));
+    assert_eq!(
+        registration.cas_time_evidence_ref,
+        Some(digest_of(&honest_bytes))
+    );
+
+    // Each later import proves the recorded bound again from the stored bytes.
+    ForecastTapeStore::import_or_verify(&root, &day1, &trust, &cut, false, None).unwrap();
+    let error = ForecastTapeStore::import_or_verify(&root, &day1, &live_trust, &cut, false, None)
+        .unwrap_err();
+    assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-308", 8));
+    assert!(error.message().contains("easier than the policy"), "{}", error.message());
 }
 
 #[test]
@@ -511,7 +651,6 @@ fn build_signed_brier_tape(
     baseline_probability: Value,
     edition: &str,
 ) -> RawDay1Tape {
-    let budget = DecodeBudget::new(65536, 65536, 16, 1024);
     let (mut tape, _, _) = build_signed_tape(sk, trust, 100, 200, Some(300), Some(90));
     let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
     let row = &mut roster.rows[0];
@@ -541,11 +680,7 @@ fn build_signed_brier_tape(
     let mut witness: IntakeWitnessRecord =
         serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
     witness.commitment_digest = commitment_digest;
-    witness.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
-    });
-    entry.witness_raw_bytes = to_jcs_bytes(&witness, budget).unwrap();
+    (entry.witness_raw_bytes, entry.time_evidence) = attest(sk, &mut witness);
     tape
 }
 
@@ -591,11 +726,7 @@ fn build_signed_crps_tape(
     let mut witness: IntakeWitnessRecord =
         serde_json::from_slice(&entry.witness_raw_bytes).unwrap();
     witness.commitment_digest = commitment_digest;
-    witness.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
-    });
-    entry.witness_raw_bytes = to_jcs_bytes(&witness, FORECAST_BUDGET).unwrap();
+    (entry.witness_raw_bytes, entry.time_evidence) = attest(sk, &mut witness);
     tape
 }
 
@@ -623,6 +754,10 @@ fn write_bd048_tape_on_disk(
         fs::write(opp_dir.join("as_of_inputs.bin"), &entry.input_bytes).unwrap();
         let wit_rel = format!("witnesses/{}.json", comm.opportunity);
         fs::write(tape_dir.join(&wit_rel), &entry.witness_raw_bytes).unwrap();
+        if let Some(evidence) = &entry.time_evidence {
+            let evidence_rel = format!("witnesses/{}.time.json", comm.opportunity);
+            fs::write(tape_dir.join(evidence_rel), evidence).unwrap();
+        }
         idx.push(TapeEntryIndex {
             opportunity: comm.opportunity.clone(),
             kind: "commitment".into(),
@@ -786,17 +921,12 @@ fn gate_fcst_01_controls_p1_n1_through_n8_and_baseline_conflict_221() {
         commitment_digest: other_comm_digest,
         purpose: COMMITMENT_SIGNING_PURPOSE.into(),
         time_proof_source: TimeProofSource::IndependentWitness,
-        upper_time_bound_ns: Some(PosixNanos(100)),
-        proof_digest: digest_of(b"other-proof"),
+        upper_time_bound_ns: Some(at(100)),
+        proof_digest: digest_of(b"set by attest"),
         signature: None,
     };
-    let other_sig = sk.sign(&other_wit.signing_preimage().unwrap());
-    other_wit.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&other_sig.to_bytes()),
-    });
-    tape_n3.entries[0].witness_raw_bytes =
-        to_jcs_bytes(&other_wit, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let entry_n3 = &mut tape_n3.entries[0];
+    (entry_n3.witness_raw_bytes, entry_n3.time_evidence) = attest(&sk, &mut other_wit);
     let err_n3 =
         import_day1_tape_into_cas(&cas_p1, &tape_n3, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_n3.code(), err_n3.exit_code()), ("FQUARRY-REF-308", 8));
@@ -960,7 +1090,7 @@ fn planted_negative_defect1_no_post_outcome_forgery_and_cas_scored_only() {
     let mut imp_tight =
         import_day1_tape_into_cas(&cas, &tape_tight, &trust, &cut, None, false, None).unwrap();
     // Mutate in-memory row to simulate a tightened bound <= witness_upper; snapshot claims 999999.
-    imp_tight.roster.rows[0].earliest_disclosure_lower_bound_ns = Some(PosixNanos(95));
+    imp_tight.roster.rows[0].earliest_disclosure_lower_bound_ns = Some(at(95));
     let (snap_loose, art_loose) = make_snapshot_and_artifact(
         &sk,
         &trust,
@@ -1006,6 +1136,7 @@ fn planted_negative_defect2_external_trust_config_and_non_empty_witness_ids() {
         witness_principal: "syn-wit".into(),
         verification_endpoint_or_key: "synthetic-placeholder".into(),
         synthetic_fixture_only: true,
+        anchor_policy: ANCHOR_POLICY,
     };
     let err_syn = import_day1_tape_into_cas(&cas, &syn_tape, &syn_trust, &cut, None, false, None)
         .unwrap_err();
@@ -1020,6 +1151,7 @@ fn planted_negative_defect2_external_trust_config_and_non_empty_witness_ids() {
         witness_principal: "".into(),
         verification_endpoint_or_key: trust.verification_endpoint_or_key.clone(),
         synthetic_fixture_only: false,
+        anchor_policy: TEST_ANCHOR_POLICY,
     };
     let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
     let err_empty =
@@ -1441,6 +1573,7 @@ fn forecast_replay_rechecks_registration_metadata_after_rehash() {
         ("model", json!(digest_of(b"different-model").as_str())),
         ("unit", json!("different-unit")),
         ("witness_upper_bound_ns", json!("99")),
+        ("cas_time_evidence_ref", Value::Null),
         ("commitment", json!(digest_of(b"different-commitment").as_str())),
     ] {
         let dir = tempdir().unwrap();
@@ -1559,12 +1692,8 @@ fn forecast_resolution_withholds_unsupported_frozen_rule_without_append() {
     let mut witness: IntakeWitnessRecord =
         serde_json::from_slice(&tape.entries[0].witness_raw_bytes).unwrap();
     witness.commitment_digest = commitment_digest;
-    witness.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&sk.sign(&witness.signing_preimage().unwrap()).to_bytes()),
-    });
-    tape.entries[0].witness_raw_bytes =
-        to_jcs_bytes(&witness, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let entry = &mut tape.entries[0];
+    (entry.witness_raw_bytes, entry.time_evidence) = attest(&sk, &mut witness);
     let dir = tempdir().unwrap();
     let root = dir.path().join("store");
     let cut = EvidenceCutId::new("cut.replay.unsupported-rule").unwrap();
@@ -2604,21 +2733,16 @@ fn planted_negative_defects_4_5_6_8_coverage_chronology_bd048_and_claim_family_s
     let (mut comm_nh, _, _) =
         decode_commitment_strict(&tape_none_hi.entries[0].commitment_raw_bytes).unwrap();
     comm_nh.known_at = ExternalAvailabilityBound {
-        lower_bound_ns: Some(PosixNanos(500)),
+        lower_bound_ns: Some(at(500)),
         upper_bound_ns: None,
     };
     let (c_nh_bytes, c_nh_dig) = comm_nh.canonical_bytes_and_digest().unwrap();
     let mut w_nh: IntakeWitnessRecord =
         serde_json::from_slice(&tape_none_hi.entries[0].witness_raw_bytes).unwrap();
     w_nh.commitment_digest = c_nh_dig;
-    let s_nh = sk.sign(&w_nh.signing_preimage().unwrap());
-    w_nh.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&s_nh.to_bytes()),
-    });
-    tape_none_hi.entries[0].commitment_raw_bytes = c_nh_bytes;
-    tape_none_hi.entries[0].witness_raw_bytes =
-        to_jcs_bytes(&w_nh, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let entry_nh = &mut tape_none_hi.entries[0];
+    entry_nh.commitment_raw_bytes = c_nh_bytes;
+    (entry_nh.witness_raw_bytes, entry_nh.time_evidence) = attest(&sk, &mut w_nh);
     let err_nh = import_day1_tape_into_cas(&cas, &tape_none_hi, &trust, &cut, None, false, None)
         .unwrap_err();
     assert_eq!((err_nh.code(), err_nh.exit_code()), ("FQUARRY-REF-222", 8));
@@ -2635,19 +2759,14 @@ fn planted_negative_defects_4_5_6_8_coverage_chronology_bd048_and_claim_family_s
         decode_commitment_strict(&tape_sf.entries[0].commitment_raw_bytes).unwrap();
     c_sf.roster_digest = r_sf_dig;
     c_sf.lead_class = LeadClass::StrictForesight;
-    c_sf.valid_at = PosixNanos(100); // witness_upper == valid_at (not strictly before period start!)
+    c_sf.valid_at = at(100); // witness_upper == valid_at (not strictly before period start!)
     let (c_sf_bytes, c_sf_dig) = c_sf.canonical_bytes_and_digest().unwrap();
     let mut w_sf: IntakeWitnessRecord =
         serde_json::from_slice(&tape_sf.entries[0].witness_raw_bytes).unwrap();
     w_sf.commitment_digest = c_sf_dig;
-    let s_sf = sk.sign(&w_sf.signing_preimage().unwrap());
-    w_sf.signature = Some(WitnessSignature {
-        algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
-        signature_hex: hex_encode(&s_sf.to_bytes()),
-    });
-    tape_sf.entries[0].commitment_raw_bytes = c_sf_bytes;
-    tape_sf.entries[0].witness_raw_bytes =
-        to_jcs_bytes(&w_sf, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+    let entry_sf = &mut tape_sf.entries[0];
+    entry_sf.commitment_raw_bytes = c_sf_bytes;
+    (entry_sf.witness_raw_bytes, entry_sf.time_evidence) = attest(&sk, &mut w_sf);
     let err_sf =
         import_day1_tape_into_cas(&cas, &tape_sf, &trust, &cut, None, false, None).unwrap_err();
     assert_eq!((err_sf.code(), err_sf.exit_code()), ("FQUARRY-REF-222", 8));
@@ -2868,10 +2987,11 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    // Property (a): any single-byte tamper to a pinned stream, manifest, or witness fails import BEFORE chronology.
+    // Property (a): any single-byte tamper to a pinned stream, manifest, witness or time proof
+    // fails import BEFORE chronology.
     #[test]
     fn prop_single_byte_tamper_always_fails_import(
-        target_slot in 0usize..5,
+        target_slot in 0usize..6,
         flip_pos_pct in 0usize..100,
     ) {
         let dir = tempdir().unwrap();
@@ -2883,7 +3003,8 @@ proptest! {
             1 => &mut tape.entries[0].distribution_bytes,
             2 => &mut tape.entries[0].baseline_bytes,
             3 => &mut tape.entries[0].input_bytes,
-            _ => &mut tape.entries[0].witness_raw_bytes,
+            4 => &mut tape.entries[0].witness_raw_bytes,
+            _ => tape.entries[0].time_evidence.as_mut().unwrap(),
         };
         let idx = (flip_pos_pct * buf.len()) / 100;
         let idx = idx.min(buf.len() - 1);

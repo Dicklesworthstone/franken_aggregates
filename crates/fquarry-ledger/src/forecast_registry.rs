@@ -35,8 +35,11 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
+use fquarry_wire::commitment_log::{CommitmentKind, TimeEvidence};
 use fquarry_wire::exact::{ExactI128, ExactRatio, ExactU128, MAX_SAFE_JSON_INT, PosixNanos};
 use fquarry_wire::exchange::{BodyEncoding, ExpectedParent};
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, AnchorPolicy};
 use fquarry_wire::{WireDigest, WireError};
 use serde::{Deserialize, Serialize};
 
@@ -1803,6 +1806,14 @@ pub struct WitnessTrustConfig {
     pub witness_principal: String,
     pub verification_endpoint_or_key: String,
     pub synthetic_fixture_only: bool,
+    /// Rule for the time proofs of intake witnesses. It is not part of the file: every loaded
+    /// configuration gets [`ANCHOR_POLICY`], and a file that names a policy is refused.
+    #[serde(skip, default = "live_anchor_policy")]
+    pub anchor_policy: AnchorPolicy,
+}
+
+const fn live_anchor_policy() -> AnchorPolicy {
+    ANCHOR_POLICY
 }
 
 impl WitnessTrustConfig {
@@ -1950,8 +1961,13 @@ impl IntakeWitnessRecord {
     }
 
     /// Verify this witness against the independently provisioned trust root (`OPEN-FCST-1`).
+    ///
+    /// Under a live trust root, `time_evidence` must hold the bytes of the [`TimeEvidence`] from
+    /// which the upper time bound is recomputed. The signature alone shows who accepted the
+    /// commitment, not when it existed.
     pub fn verify_against_trust_root(
         &self,
+        time_evidence: Option<&[u8]>,
         trust: &WitnessTrustConfig,
         expected_commitment_digest: &WireDigest,
         author: &str,
@@ -2009,6 +2025,52 @@ impl IntakeWitnessRecord {
                 )
             })?;
             verify_ed25519_signature(&vk, &self.signing_preimage()?, sig_meta, lane)?;
+            self.verify_time_evidence(time_evidence, &trust.anchor_policy, &vk, lane)?;
+        }
+        Ok(())
+    }
+
+    /// Recompute the upper time bound from the stored proof bytes, offline (ADR-FCST-02). The
+    /// bound that the witness states is only compared with the result.
+    fn verify_time_evidence(
+        &self,
+        raw: Option<&[u8]>,
+        policy: &AnchorPolicy,
+        key: &VerifyingKey,
+        lane: &str,
+    ) -> Result<(), ForecastRegistryError> {
+        let refused = |problem: String| {
+            ForecastRegistryError::unwitnessed_or_late(
+                format!("time evidence of witness `{}`: {problem}", self.witness_id),
+                lane,
+            )
+        };
+        let malformed = |e: WireError| refused(e.message);
+        let raw = raw.ok_or_else(|| {
+            refused("absent; the signature alone does not show when the commitment existed".into())
+        })?;
+        let evidence = TimeEvidence::decode(raw).map_err(malformed)?;
+        let preimage = evidence.manifest.signing_preimage().map_err(malformed)?;
+        key.verify_strict(
+            &preimage,
+            &Signature::from_bytes(&evidence.manifest_signature.0),
+        )
+        .map_err(|e| refused(format!("manifest signature: {e}")))?;
+        if evidence.proof.digest().map_err(malformed)?.to_string() != self.proof_digest.as_str() {
+            return Err(refused(
+                "it holds another proof than the one the witness signed".into(),
+            ));
+        }
+        let commitment = HexBytes::parse(self.commitment_digest.as_str()).map_err(malformed)?;
+        let proven = evidence
+            .verify(CommitmentKind::Forecast, &commitment, policy)
+            .map_err(malformed)?
+            .upper_time_bound;
+        if self.upper_time_bound_ns != Some(proven) {
+            return Err(refused(format!(
+                "the stated upper bound differs from the recomputed {}",
+                proven.as_nanos()
+            )));
         }
         Ok(())
     }
@@ -2427,6 +2489,9 @@ pub struct ForecastRegistration {
     pub cas_baseline_ref: WireDigest,
     pub cas_inputs_ref: WireDigest,
     pub cas_witness_ref: WireDigest,
+    /// Absent only under a synthetic trust root, which has no time proofs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cas_time_evidence_ref: Option<WireDigest>,
 }
 
 /// Exact proper-score result for the frozen `brier_exact_ratio` rule.
@@ -2541,9 +2606,11 @@ pub struct RawTapeEntry {
     pub baseline_bytes: Vec<u8>,
     pub input_bytes: Vec<u8>,
     pub witness_raw_bytes: Vec<u8>,
+    /// Bytes of the [`TimeEvidence`] beside the witness record. A live trust root requires them.
+    pub time_evidence: Option<Vec<u8>>,
 }
 
-/// Read a standalone, externally witnessed registration bundle. The five fixed filenames are
+/// Read a standalone, externally witnessed registration bundle. The six fixed filenames are
 /// bytes to verify, never a source of trust configuration or a replacement opportunity roster.
 pub fn read_witnessed_entry_dir(path: &Path) -> Result<RawTapeEntry, ForecastRegistryError> {
     use std::io::Read;
@@ -2580,6 +2647,9 @@ pub fn read_witnessed_entry_dir(path: &Path) -> Result<RawTapeEntry, ForecastReg
         baseline_bytes: read("baseline.bin")?,
         input_bytes: read("as_of_inputs.bin")?,
         witness_raw_bytes: read("witness.json")?,
+        time_evidence: file_present(&path.join("witness.time.json"))?
+            .then(|| read("witness.time.json"))
+            .transpose()?,
     })
 }
 
@@ -2802,9 +2872,12 @@ pub fn read_bd048_tape_dir(
                 let input_bytes = read_regular_file(
                     &tape_dir.join(validate_safe_tape_rel_path(inp_rel, &comm.lane)?),
                 )?;
-                let witness_raw_bytes = read_regular_file(
-                    &tape_dir.join(validate_safe_tape_rel_path(wit_rel, &comm.lane)?),
-                )?;
+                let witness_path = tape_dir.join(validate_safe_tape_rel_path(wit_rel, &comm.lane)?);
+                let witness_raw_bytes = read_regular_file(&witness_path)?;
+                let evidence_path = witness_path.with_extension("time.json");
+                let time_evidence = file_present(&evidence_path)?
+                    .then(|| read_regular_file(&evidence_path))
+                    .transpose()?;
                 let wit_jcs = canonicalize_jcs(&witness_raw_bytes, FORECAST_BUDGET)?;
                 let wit_digest = digest_blake3(&wit_jcs);
                 if &wit_digest != expected_wit_digest {
@@ -2822,6 +2895,7 @@ pub fn read_bd048_tape_dir(
                     baseline_bytes,
                     input_bytes,
                     witness_raw_bytes,
+                    time_evidence,
                 });
             }
             "disposition" => {
@@ -2883,6 +2957,18 @@ fn read_regular_file(path: &Path) -> Result<Vec<u8>, ForecastRegistryError> {
     }
     fs::read(path)
         .map_err(|e| ForecastRegistryError::io(format!("unable to read `{}`: {e}", path.display())))
+}
+
+/// A tape without time evidence can still be read; the trust root decides whether it is needed.
+fn file_present(path: &Path) -> Result<bool, ForecastRegistryError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(ForecastRegistryError::io(format!(
+            "unable to stat `{}`: {e}",
+            path.display()
+        ))),
+    }
 }
 
 /// Validated pre-persistence entry produced during Phase 1 of [`import_day1_tape_into_cas`].
@@ -2977,6 +3063,7 @@ fn validate_raw_tape(
         let (witness, _): (IntakeWitnessRecord, _) =
             from_strict_json(&witness_jcs, FORECAST_BUDGET)?;
         witness.verify_against_trust_root(
+            entry.time_evidence.as_deref(),
             trust,
             &commitment_digest,
             &commitment.author,
@@ -3217,6 +3304,12 @@ fn persist_validated_entry(
     let cas_baseline_ref = put_raw("forecast_baseline_raw", &ve.raw.baseline_bytes)?;
     let cas_inputs_ref = put_raw("forecast_inputs_raw", &ve.raw.input_bytes)?;
     let cas_witness_ref = put_raw("forecast_witness_raw", &ve.raw.witness_raw_bytes)?;
+    let cas_time_evidence_ref = ve
+        .raw
+        .time_evidence
+        .as_deref()
+        .map(|raw| put_raw("forecast_time_evidence_raw", raw))
+        .transpose()?;
 
     Ok(ForecastRegistration {
         id: format!("fcst.{}", &ve.commitment_digest.as_str()[..16]),
@@ -3243,6 +3336,7 @@ fn persist_validated_entry(
         cas_baseline_ref,
         cas_inputs_ref,
         cas_witness_ref,
+        cas_time_evidence_ref,
     })
 }
 
@@ -3434,6 +3528,14 @@ fn verify_recorded_registration(
     let witness_jcs = canonicalize_jcs(&witness_bytes, FORECAST_BUDGET)?;
     let (witness, _): (IntakeWitnessRecord, _) =
         from_strict_json(&witness_jcs, FORECAST_BUDGET)?;
+    let holds_signed_proof = match &reg.cas_time_evidence_ref {
+        Some(stream_ref) => {
+            let evidence = TimeEvidence::decode(&load("forecast_time_evidence_raw", stream_ref)?)?;
+            evidence.proof.digest()?.to_string() == witness.proof_digest.as_str()
+        }
+        // Only a synthetic roster is admitted without a time proof.
+        None => roster.synthetic,
+    };
     let row = roster.row_by_id(&reg.opportunity).ok_or_else(|| {
         ForecastRegistryError::chronology_or_roster(
             "recorded registration is absent from the frozen roster",
@@ -3462,6 +3564,7 @@ fn verify_recorded_registration(
         || reg.known_at != commitment.known_at
         || reg.witness != witness.witness_id
         || Some(reg.witness_upper_bound_ns) != witness.upper_time_bound_ns
+        || !holds_signed_proof
         || witness.commitment_digest != digest
         || witness.purpose != COMMITMENT_SIGNING_PURPOSE
         || witness.time_proof_source != TimeProofSource::IndependentWitness
@@ -4531,6 +4634,7 @@ impl ForecastTapeStore {
                 let w_jcs = canonicalize_jcs(&entry.witness_raw_bytes, FORECAST_BUDGET)?;
                 let (wit, _): (IntakeWitnessRecord, _) = from_strict_json(&w_jcs, FORECAST_BUDGET)?;
                 wit.verify_against_trust_root(
+                    entry.time_evidence.as_deref(),
                     trust,
                     &comm_digest,
                     &comm.author,
@@ -4566,16 +4670,25 @@ impl ForecastTapeStore {
             // retained witnesses against the independently supplied root on every live import,
             // as well as the semantic/CAS consistency established by journal replay above.
             for reg in existing.state.registrations.values() {
-                let raw = load_forecast_stream(
-                    &existing.cas,
-                    &reg.inputs,
-                    existing.state.roster_cas_ref.digest(),
-                    "forecast_witness_raw",
-                    &reg.cas_witness_ref,
-                )?;
+                let load = |purpose, stream_ref| {
+                    load_forecast_stream(
+                        &existing.cas,
+                        &reg.inputs,
+                        existing.state.roster_cas_ref.digest(),
+                        purpose,
+                        stream_ref,
+                    )
+                };
+                let raw = load("forecast_witness_raw", &reg.cas_witness_ref)?;
                 let (witness, _): (IntakeWitnessRecord, _) =
                     from_strict_json(&raw, FORECAST_BUDGET)?;
+                let time_evidence = reg
+                    .cas_time_evidence_ref
+                    .as_ref()
+                    .map(|stream_ref| load("forecast_time_evidence_raw", stream_ref))
+                    .transpose()?;
                 witness.verify_against_trust_root(
+                    time_evidence.as_deref(),
                     trust,
                     &reg.commitment,
                     &reg.author,
@@ -4696,20 +4809,29 @@ impl ForecastTapeStore {
                 ("forecast_inputs_raw", &existing.cas_inputs_ref, &entry.input_bytes),
                 ("forecast_witness_raw", &existing.cas_witness_ref, &entry.witness_raw_bytes),
             ];
-            for (purpose, cas_ref, offered_bytes) in retained {
-                let bytes = load_forecast_stream(
+            let load = |purpose, cas_ref| {
+                load_forecast_stream(
                     &self.cas,
                     &existing.inputs,
                     self.state.roster_cas_ref.digest(),
                     purpose,
                     cas_ref,
-                )?;
-                if bytes != *offered_bytes {
-                    return Err(ForecastRegistryError::baseline_conflict(
-                        "opportunity already has a different committed forecast or witness",
-                        &ve.commitment.opportunity,
-                    ));
-                }
+                )
+            };
+            let mut same = true;
+            for (purpose, cas_ref, offered_bytes) in retained {
+                same &= load(purpose, cas_ref)? == *offered_bytes;
+            }
+            let retained_evidence = existing
+                .cas_time_evidence_ref
+                .as_ref()
+                .map(|cas_ref| load("forecast_time_evidence_raw", cas_ref))
+                .transpose()?;
+            if !same || retained_evidence != entry.time_evidence {
+                return Err(ForecastRegistryError::baseline_conflict(
+                    "opportunity already has a different committed forecast or witness",
+                    &ve.commitment.opportunity,
+                ));
             }
             return Ok((existing.clone(), false));
         }

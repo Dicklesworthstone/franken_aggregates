@@ -2,7 +2,7 @@
 //! Prebuilt deterministic GATE-FCST-01 / GATE-FCST-03 case runner, BD-048 E2E fixture
 //! generator, and signed `VerifyBundle` emitter (`BD-020` / `fq-fys`).
 //!
-//! Supports three modes:
+//! Supports four modes:
 //! 1. `--mode gate-fcst-01-m0-v1 --cut <CUT>` — read-only deterministic `ExternalBinary`
 //!    entrypoint invoked directly by `fquarry-verify bundle --trust` in a scrubbed `env -i`
 //!    subprocess. Executes real `forecast_registry` positive + P1 + N1..N8 + planted-negative
@@ -16,6 +16,8 @@
 //!    --verify-bin <BIN> [--two-user]` — hashes real disk binaries, computes canonical expected
 //!    outputs, and emits real Ed25519-signed positive + 5 mutated `VerifyBundle` files and
 //!    `TrustRoot` JSON for live `fquarry-verify bundle --trust`.
+//! 4. `stamped-manifest --out <FILE>` — writes the manifest that `gate_fcst_01_time_proof.json`
+//!    proves; needed only to stamp it again.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -41,7 +43,12 @@ use fquarry_ledger::forecast_registry::{
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
+use fquarry_wire::commitment_log::{
+    CommitmentKind, CommitmentManifest, TIME_EVIDENCE_SCHEMA, TimeEvidence, commitment_entry,
+};
 use fquarry_wire::exact::PosixNanos;
+use fquarry_wire::hex::HexBytes;
+use fquarry_wire::time_anchor::{ANCHOR_POLICY, TimeAnchorProof};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -50,6 +57,46 @@ const GATE_FCST_01_ID: &str = "GATE-FCST-01";
 const GATE_FCST_01_M0_CUT: &str = "cut.bd020.gate-fcst-01.m0";
 const GATE_FCST_01_ROSTER_ID: &str = "bd-020.e2e.v1";
 const BUDGET: DecodeBudget = DecodeBudget::new(2 * 1024 * 1024, 4 * 1024 * 1024, 32, 16_384);
+
+/// The Bitcoin proof of [`stamped_manifest`]. The program admits no other kind, so the fixtures carry
+/// a real one. A change to any commitment below, or to `registries/forecast_lanes.toml`, needs a new
+/// stamp: `stamped-manifest --out FILE` writes the bytes whose SHA-256 has to be stamped.
+const TIME_PROOF: &[u8] = include_bytes!("gate_fcst_01_time_proof.json");
+
+/// The dates frozen in one variant of the Day-1 tape, in seconds UTC. The proof bounds every
+/// commitment by a block time after [`BEFORE_PROOF`] and before [`AFTER_PROOF`].
+#[derive(Clone, Copy)]
+struct TapeDates {
+    deadline: i128,
+    disclosure_lo: i128,
+    known_hi: i128,
+}
+
+const KNOWN_LO: i128 = 1_796_083_200; // 2026-12-01T00:00Z
+const BEFORE_PROOF: i128 = 1_797_897_600; // 2026-12-22T00:00Z
+const AFTER_PROOF: i128 = 1_798_588_800; // 2026-12-30T00:00Z
+const VALID_AT: i128 = 1_798_761_600; // 2027-01-01T00:00Z
+const MAIN: TapeDates = TapeDates {
+    deadline: 1_798_675_200,      // 2026-12-31T00:00Z
+    disclosure_lo: 1_799_933_400, // 2027-01-14T13:30Z
+    known_hi: 1_797_811_200,      // 2026-12-21T00:00Z
+};
+const N1_LATE: TapeDates = TapeDates {
+    deadline: BEFORE_PROOF,
+    ..MAIN
+};
+const N5_DISCLOSED: TapeDates = TapeDates {
+    disclosure_lo: BEFORE_PROOF,
+    ..MAIN
+};
+const N7_LATER_INPUT: TapeDates = TapeDates {
+    known_hi: AFTER_PROOF,
+    ..MAIN
+};
+
+fn at(seconds: i128) -> PosixNanos {
+    PosixNanos(seconds * 1_000_000_000)
+}
 
 const DOMAIN_STEPS: [(&str, &str); 7] = [
     ("import-tape", "Reality"),
@@ -102,17 +149,49 @@ fn keypair_and_trust(seed_byte: u8) -> (SigningKey, WitnessTrustConfig) {
             hex_encode(vk.as_bytes())
         ),
         synthetic_fixture_only: false,
+        anchor_policy: ANCHOR_POLICY,
     };
     (sk, trust)
 }
 
+/// One manifest with the commitments of all four tapes. Nothing in a fixture is secret, so each
+/// commitment is its own salt.
+fn stamped_manifest() -> Result<CommitmentManifest, String> {
+    let mut entries = Vec::new();
+    for dates in [MAIN, N1_LATE, N5_DISCLOSED, N7_LATER_INPUT] {
+        for forecast in committed_forecasts(dates).1 {
+            let commitment = hex_commitment(&forecast.digest)?;
+            entries.push(commitment_entry(CommitmentKind::Forecast, &commitment, &commitment));
+        }
+    }
+    CommitmentManifest::after(None, entries).map_err(|e| e.message)
+}
+
+fn hex_commitment(digest: &WireDigest) -> Result<HexBytes<32>, String> {
+    HexBytes::parse(digest.as_str()).map_err(|e| e.message)
+}
+
+/// The fixture witness: a test key and a real time proof.
 fn sign_intake_witness(
     sk: &SigningKey,
     trust: &WitnessTrustConfig,
     witness_id: &str,
     commitment_digest: &WireDigest,
-    upper_ns: i128,
-) -> (IntakeWitnessRecord, Vec<u8>) {
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let commitment = hex_commitment(commitment_digest)?;
+    let manifest = stamped_manifest()?;
+    let preimage = manifest.signing_preimage().map_err(|e| e.message)?;
+    let evidence = TimeEvidence {
+        schema: TIME_EVIDENCE_SCHEMA.into(),
+        manifest_signature: HexBytes(sk.sign(&preimage).to_bytes()),
+        manifest,
+        salt: commitment,
+        proof: TimeAnchorProof::decode(TIME_PROOF).map_err(|e| e.message)?,
+    };
+    let proven = evidence
+        .verify(CommitmentKind::Forecast, &commitment, &ANCHOR_POLICY)
+        .map_err(|e| format!("gate_fcst_01_time_proof.json does not fit: {}", e.message))?;
+    let proof_digest = evidence.proof.digest().map_err(|e| e.message)?;
     let mut wit = IntakeWitnessRecord {
         witness_id: witness_id.into(),
         witness_principal: trust.witness_principal.clone(),
@@ -120,17 +199,21 @@ fn sign_intake_witness(
         commitment_digest: commitment_digest.clone(),
         purpose: COMMITMENT_SIGNING_PURPOSE.into(),
         time_proof_source: TimeProofSource::IndependentWitness,
-        upper_time_bound_ns: Some(PosixNanos(upper_ns)),
-        proof_digest: digest_bytes(format!("proof:{witness_id}").as_bytes()),
+        upper_time_bound_ns: Some(proven.upper_time_bound),
+        proof_digest: WireDigest::parse_hex(&proof_digest.to_string()).map_err(|e| e.message)?,
         signature: None,
     };
-    let sig = sk.sign(&wit.signing_preimage().expect("wit preimage"));
+    let record = sign_record(sk, &mut wit)?;
+    Ok((record, evidence.to_bytes().map_err(|e| e.message)?))
+}
+
+fn sign_record(sk: &SigningKey, wit: &mut IntakeWitnessRecord) -> Result<Vec<u8>, String> {
+    let sig = sk.sign(&wit.signing_preimage().map_err(|e| e.to_string())?);
     wit.signature = Some(WitnessSignature {
         algorithm: WITNESS_SIGNATURE_ALGORITHM_ED25519.into(),
         signature_hex: hex_encode(&sig.to_bytes()),
     });
-    let raw = to_jcs_bytes(&wit, BUDGET).expect("wit jcs");
-    (wit, raw)
+    to_jcs_bytes(wit, BUDGET).map_err(|e| e.message)
 }
 
 fn sign_pub_witness(
@@ -178,7 +261,7 @@ fn build_snapshot(
 ) -> (MirrorSnapshotOutcome, Vec<u8>) {
     let art = format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual).into_bytes();
     let art_dig = digest_bytes(&art);
-    let disc = spec.disclosure_lo.map(PosixNanos);
+    let disc = spec.disclosure_lo.map(at);
     let wit_id = format!("pub.{}.{}", spec.opp, spec.edition);
     let pw = sign_pub_witness(sk, trust, &wit_id, &art_dig, spec.edition, disc);
     let snap = MirrorSnapshotOutcome {
@@ -192,19 +275,23 @@ fn build_snapshot(
         earliest_disclosure_lower_bound_ns: disc,
         first_print_available: spec.first_print_available,
         actual_value_scaled: Some(spec.actual),
-        input_ancestor_upper_bound_ns: spec.anc_upper.map(PosixNanos),
+        input_ancestor_upper_bound_ns: spec.anc_upper.map(at),
     };
     (snap, art)
 }
 
-fn build_canonical_tape(
-    sk: &SigningKey,
-    trust: &WitnessTrustConfig,
-    witness_upper: i128,
-    deadline: i128,
-    disclosure_lo: Option<i128>,
-    known_hi: Option<i128>,
-) -> (RawDay1Tape, WireDigest, WireDigest) {
+/// One forecast before anybody has witnessed it.
+struct CommittedForecast {
+    opportunity: &'static str,
+    digest: WireDigest,
+    commitment: Vec<u8>,
+    distribution: Vec<u8>,
+    baseline: Vec<u8>,
+    inputs: Vec<u8>,
+}
+
+/// The roster bytes and the three forecasts that a tape with these dates commits to.
+fn committed_forecasts(dates: TapeDates) -> (Vec<u8>, Vec<CommittedForecast>) {
     let lanes_digest = canonical_forecast_lanes_digest();
     let rows = vec![
         OpportunityRow {
@@ -224,8 +311,8 @@ fn build_canonical_tape(
                 description: "12-month seasonal persistence".into(),
             },
             lead_class: LeadClass::RegisteredNowcast,
-            intake_deadline_ns: PosixNanos(deadline),
-            earliest_disclosure_lower_bound_ns: disclosure_lo.map(PosixNanos),
+            intake_deadline_ns: at(dates.deadline),
+            earliest_disclosure_lower_bound_ns: Some(at(dates.disclosure_lo)),
             resolver: "resolver.bls.wpu1321.v1".into(),
             due: true,
         },
@@ -246,8 +333,8 @@ fn build_canonical_tape(
                 description: "DOT seasonal persistence".into(),
             },
             lead_class: LeadClass::StrictForesight,
-            intake_deadline_ns: PosixNanos(deadline),
-            earliest_disclosure_lower_bound_ns: disclosure_lo.map(PosixNanos),
+            intake_deadline_ns: at(dates.deadline),
+            earliest_disclosure_lower_bound_ns: Some(at(dates.disclosure_lo)),
             resolver: "resolver.dot.v1".into(),
             due: true,
         },
@@ -268,8 +355,8 @@ fn build_canonical_tape(
                 description: "12-month seasonal persistence".into(),
             },
             lead_class: LeadClass::RegisteredNowcast,
-            intake_deadline_ns: PosixNanos(deadline),
-            earliest_disclosure_lower_bound_ns: disclosure_lo.map(PosixNanos),
+            intake_deadline_ns: at(dates.deadline),
+            earliest_disclosure_lower_bound_ns: Some(at(dates.disclosure_lo)),
             resolver: "resolver.bls.wpu1321.v1".into(),
             due: true,
         },
@@ -286,9 +373,7 @@ fn build_canonical_tape(
         .canonical_bytes_and_digest(Some(&lanes_digest))
         .expect("roster jcs");
 
-    let mut entries = Vec::new();
-    let mut primary_comm_digest = WireDigest::parse_hex(&"0".repeat(64)).unwrap();
-
+    let mut forecasts = Vec::new();
     for (opp, lane, unit, vintage, base_id, lead, dist_val, base_val, resolver) in [
         (
             "opp.bls.wpu1321.2026-12",
@@ -345,25 +430,46 @@ fn build_canonical_tape(
             baseline: base_id.into(),
             baseline_manifest: ByteManifestDigest::from_bytes(StreamRole::Baseline, &base_bytes),
             input_manifest: ByteManifestDigest::from_bytes(StreamRole::AsOfInputs, &input_bytes),
-            valid_at: PosixNanos(250),
+            valid_at: at(VALID_AT),
             known_at: ExternalAvailabilityBound {
-                lower_bound_ns: Some(PosixNanos(50)),
-                upper_bound_ns: known_hi.map(PosixNanos),
+                lower_bound_ns: Some(at(KNOWN_LO)),
+                upper_bound_ns: Some(at(dates.known_hi)),
             },
             resolver: resolver.into(),
         };
-        let (comm_bytes, comm_dig) = comm.canonical_bytes_and_digest().expect("comm jcs");
-        if opp == "opp.bls.wpu1321.2026-12" {
-            primary_comm_digest = comm_dig.clone();
-        }
-        let (_, wit_bytes) =
-            sign_intake_witness(sk, trust, &format!("wit.{opp}"), &comm_dig, witness_upper);
+        let (commitment, digest) = comm.canonical_bytes_and_digest().expect("comm jcs");
+        forecasts.push(CommittedForecast {
+            opportunity: opp,
+            digest,
+            commitment,
+            distribution: dist_bytes,
+            baseline: base_bytes,
+            inputs: input_bytes,
+        });
+    }
+    (roster_raw_bytes, forecasts)
+}
+
+/// A witnessed tape, its roster digest and the digest of its first commitment.
+fn build_canonical_tape(
+    sk: &SigningKey,
+    trust: &WitnessTrustConfig,
+    dates: TapeDates,
+) -> Result<(RawDay1Tape, WireDigest, WireDigest), String> {
+    let (roster_raw_bytes, forecasts) = committed_forecasts(dates);
+    let roster_digest = digest_bytes(&roster_raw_bytes);
+    let primary_comm_digest = forecasts[0].digest.clone();
+    let mut entries = Vec::new();
+    for forecast in forecasts {
+        let witness_id = format!("wit.{}", forecast.opportunity);
+        let (record, evidence) = sign_intake_witness(sk, trust, &witness_id, &forecast.digest)?;
         entries.push(RawTapeEntry {
-            commitment_raw_bytes: comm_bytes,
-            distribution_bytes: dist_bytes,
-            baseline_bytes: base_bytes,
-            input_bytes,
-            witness_raw_bytes: wit_bytes,
+            commitment_raw_bytes: forecast.commitment,
+            distribution_bytes: forecast.distribution,
+            baseline_bytes: forecast.baseline,
+            input_bytes: forecast.inputs,
+            witness_raw_bytes: record,
+            time_evidence: Some(evidence),
         });
     }
 
@@ -373,7 +479,7 @@ fn build_canonical_tape(
         explicit_dispositions: BTreeMap::new(),
         is_original_capture: true,
     };
-    (tape, roster_digest, primary_comm_digest)
+    Ok((tape, roster_digest, primary_comm_digest))
 }
 
 fn write_bd048_dir(
@@ -403,6 +509,10 @@ fn write_bd048_dir(
             .map_err(|e| e.to_string())?;
         let wit_rel = format!("witnesses/{}.json", comm.opportunity);
         fs::write(dir.join(&wit_rel), &entry.witness_raw_bytes).map_err(|e| e.to_string())?;
+        if let Some(evidence) = &entry.time_evidence {
+            let evidence_rel = format!("witnesses/{}.time.json", comm.opportunity);
+            fs::write(dir.join(evidence_rel), evidence).map_err(|e| e.to_string())?;
+        }
         header_entries.push(TapeEntryIndex {
             opportunity: comm.opportunity.clone(),
             kind: "commitment".into(),
@@ -461,7 +571,7 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
     let (sk, trust) = keypair_and_trust(0x21);
     let ev_cut = EvidenceCutId::new(cut).map_err(|e| e.to_string())?;
     let (tape, roster_dig, primary_comm_dig) =
-        build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+        build_canonical_tape(&sk, &trust, MAIN)?;
 
     // 1. Canonical BD-048 on-disk write + read-back + persisted append-only store import.
     let tape_dir = tmp.path().join("bd048_tape");
@@ -481,10 +591,10 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
             opp: "opp.bls.wpu1321.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let rcpt_p1 = store
@@ -497,10 +607,10 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
             opp: "opp.dot.tx.item247.2026-12",
             lane: "RL-AGG-04",
             edition: "first_bid_tab",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 2_400,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let rcpt_dot = store
@@ -513,10 +623,10 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
             opp: "opp.bls.n8.archive.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: false,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let rcpt_n8 = store
@@ -535,10 +645,10 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
             opp: "opp.bls.n8.archive.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let err_dup_n8 = reopened
@@ -549,10 +659,10 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
     // 3. Controls N1..N7 + external trust refusal + baseline conflict + INV-FCST-4 + DOT monitor.
     let cas_neg = CasStore::open(tmp.path().join("cas_neg"), StoreLimits::default())
         .map_err(|e| e.to_string())?;
-    let (tape_n1, _, _) = build_canonical_tape(&sk, &trust, 200, 200, Some(300), Some(90));
+    let (tape_n1, _, _) = build_canonical_tape(&sk, &trust, N1_LATE)?;
     let e_n1 = import_day1_tape_into_cas(&cas_neg, &tape_n1, &trust, &ev_cut, None, false, None)
         .unwrap_err();
-    let (mut tape_n2, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (mut tape_n2, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     let swapped = b"{\"as_of\":\"2026-12-99\"}".to_vec();
     let (mut c_n2, _, _) =
         decode_commitment_strict(&tape_n2.entries[0].commitment_raw_bytes).unwrap();
@@ -561,16 +671,17 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
     tape_n2.entries[0].input_bytes = swapped;
     let e_n2 = import_day1_tape_into_cas(&cas_neg, &tape_n2, &trust, &ev_cut, None, false, None)
         .unwrap_err();
-    let (mut tape_n3, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (mut tape_n3, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     tape_n3.entries[0].witness_raw_bytes = tape_n3.entries[1].witness_raw_bytes.clone();
+    tape_n3.entries[0].time_evidence = tape_n3.entries[1].time_evidence.clone();
     let e_n3 = import_day1_tape_into_cas(&cas_neg, &tape_n3, &trust, &ev_cut, None, false, None)
         .unwrap_err();
-    let (mut tape_n4, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (mut tape_n4, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     tape_n4.entries.pop();
     let imp_n4 = import_day1_tape_into_cas(&cas_neg, &tape_n4, &trust, &ev_cut, None, false, None)
         .map_err(|e| e.to_string())?;
     let e_n4 = audit_roster_coverage(&imp_n4, None, true).unwrap_err();
-    let (tape_n5, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(95), Some(80));
+    let (tape_n5, _, _) = build_canonical_tape(&sk, &trust, N5_DISCLOSED)?;
     let e_n5 = import_day1_tape_into_cas(&cas_neg, &tape_n5, &trust, &ev_cut, None, false, None)
         .unwrap_err();
     let mut imp_n6 = import_day1_tape_into_cas(&cas_neg, &tape, &trust, &ev_cut, None, false, None)
@@ -582,15 +693,15 @@ fn compute_gate_outputs(cut: &str) -> Result<Vec<OutputDigestDto>, String> {
             opp: "opp.bls.wpu1321.2026-12",
             lane: "RL-AGG-03",
             edition: "revised_4m",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let e_n6 = resolve_against_snapshot(&cas_neg, &mut imp_n6, &snap_n6, &art_n6, &trust, false)
         .unwrap_err();
-    let (tape_n7, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(150));
+    let (tape_n7, _, _) = build_canonical_tape(&sk, &trust, N7_LATER_INPUT)?;
     let e_n7 = import_day1_tape_into_cas(&cas_neg, &tape_n7, &trust, &ev_cut, None, false, None)
         .unwrap_err();
     let e_no_trust =
@@ -680,7 +791,7 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
 
     // Main positive BD-048 Day-1 tape (3 due opportunities: RL-AGG-03 P1, RL-AGG-04 DOT, RL-AGG-03 N8).
     let (tape, roster_dig, primary_comm_dig) =
-        build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+        build_canonical_tape(&sk, &trust, MAIN)?;
     let main_tape_dir = out_dir.join("main_tape");
     write_bd048_dir(&main_tape_dir, &tape, &trust)?;
     // Also plant an attacker's `trust_root.json` INSIDE `main_tape` to prove CLI ignores it!
@@ -691,10 +802,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
     .map_err(|e| e.to_string())?;
 
     // Negative BD-048 tapes: N1 late, N2 swapped inputs, N3 wrong opportunity, N4 omitted due row, N7 future ancestor.
-    let (tape_n1, _, _) = build_canonical_tape(&sk, &trust, 200, 200, Some(300), Some(90));
+    let (tape_n1, _, _) = build_canonical_tape(&sk, &trust, N1_LATE)?;
     write_bd048_dir(&out_dir.join("tape_n1_late"), &tape_n1, &trust)?;
 
-    let (mut tape_n2, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (mut tape_n2, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     let swapped = b"{\"as_of\":\"2026-12-99\"}".to_vec();
     let (mut c_n2, _, _) =
         decode_commitment_strict(&tape_n2.entries[0].commitment_raw_bytes).unwrap();
@@ -703,15 +814,30 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
     tape_n2.entries[0].input_bytes = swapped;
     write_bd048_dir(&out_dir.join("tape_n2_inputs"), &tape_n2, &trust)?;
 
-    let (mut tape_n3, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let (mut tape_n3, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     tape_n3.entries[0].witness_raw_bytes = tape_n3.entries[1].witness_raw_bytes.clone();
+    tape_n3.entries[0].time_evidence = tape_n3.entries[1].time_evidence.clone();
     write_bd048_dir(&out_dir.join("tape_n3_opp"), &tape_n3, &trust)?;
 
-    let (mut tape_n4, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    // A signed record without its time proof, and one that states a second less than the proof shows.
+    let (mut tape_unproven, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
+    tape_unproven.entries[0].time_evidence = None;
+    write_bd048_dir(&out_dir.join("tape_time_absent"), &tape_unproven, &trust)?;
+    let (mut tape_early, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
+    let mut early: IntakeWitnessRecord =
+        serde_json::from_slice(&tape_early.entries[0].witness_raw_bytes)
+            .map_err(|e| e.to_string())?;
+    early.upper_time_bound_ns = early
+        .upper_time_bound_ns
+        .map(|proven| PosixNanos(proven.as_nanos() - 1_000_000_000));
+    tape_early.entries[0].witness_raw_bytes = sign_record(&sk, &mut early)?;
+    write_bd048_dir(&out_dir.join("tape_time_early"), &tape_early, &trust)?;
+
+    let (mut tape_n4, _, _) = build_canonical_tape(&sk, &trust, MAIN)?;
     tape_n4.entries.pop();
     write_bd048_dir(&out_dir.join("tape_n4_omitted"), &tape_n4, &trust)?;
 
-    let (tape_n7, _, _) = build_canonical_tape(&sk, &trust, 100, 200, Some(300), Some(150));
+    let (tape_n7, _, _) = build_canonical_tape(&sk, &trust, N7_LATER_INPUT)?;
     write_bd048_dir(&out_dir.join("tape_n7_ancestor"), &tape_n7, &trust)?;
 
     // Signed snapshots + archived artifact files.
@@ -738,10 +864,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.bls.wpu1321.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let p1_art_dig = write_snap("snap_p1.json", &s_p1, &a_p1)?;
@@ -752,10 +878,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.dot.tx.item247.2026-12",
             lane: "RL-AGG-04",
             edition: "first_bid_tab",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 2_400,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let dot_art_dig = write_snap("snap_dot.json", &s_dot, &a_dot)?;
@@ -766,10 +892,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.bls.n8.archive.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(95),
+            disclosure_lo: Some(BEFORE_PROOF),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let _ = write_snap("snap_n5_early.json", &s_n5, &a_n5)?;
@@ -780,10 +906,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.bls.wpu1321.2026-12",
             lane: "RL-AGG-03",
             edition: "revised_4m",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let _ = write_snap("snap_n6_rev.json", &s_n6, &a_n6)?;
@@ -794,10 +920,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.bls.n8.archive.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: false,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let _ = write_snap("snap_n8_missing.json", &s_n8, &a_n8)?;
@@ -808,10 +934,10 @@ fn prepare_e2e_fixtures(out_dir: &Path) -> Result<Value, String> {
             opp: "opp.bls.n8.archive.2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
-            disclosure_lo: Some(300),
+            disclosure_lo: Some(MAIN.disclosure_lo),
             first_print_available: true,
             actual: 31_200,
-            anc_upper: Some(90),
+            anc_upper: Some(MAIN.known_hi),
         },
     );
     let _ = write_snap("snap_n8_overwrite.json", &s_n8_over, &a_n8_over)?;
@@ -1221,11 +1347,27 @@ fn main() -> ExitCode {
 
     let Some(cmd) = args.first().map(String::as_str) else {
         eprintln!(
-            "usage: gate_fcst_01_case <--mode gate-fcst-01-m0-v1 --cut CUT | prepare-e2e --out-dir DIR | emit-bundles ...>"
+            "usage: gate_fcst_01_case <--mode gate-fcst-01-m0-v1 --cut CUT | prepare-e2e --out-dir DIR | emit-bundles ... | stamped-manifest --out FILE>"
         );
         return ExitCode::from(2);
     };
     match cmd {
+        "stamped-manifest" => {
+            if args.len() != 3 || args[1] != "--out" {
+                eprintln!("usage: gate_fcst_01_case stamped-manifest --out <FILE>");
+                return ExitCode::from(2);
+            }
+            let written = stamped_manifest()
+                .and_then(|manifest| manifest.to_bytes().map_err(|e| e.message))
+                .and_then(|bytes| fs::write(&args[2], bytes).map_err(|e| e.to_string()));
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    ExitCode::from(5)
+                }
+            }
+        }
         "prepare-e2e" => {
             if args.len() != 3 || args[1] != "--out-dir" {
                 eprintln!("usage: gate_fcst_01_case prepare-e2e --out-dir <DIR>");
