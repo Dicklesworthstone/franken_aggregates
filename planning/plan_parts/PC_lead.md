@@ -9,17 +9,21 @@ the case's.
 
 - FACT. Run `20261128T193000Z`. Five independent generation passes, a baseline mapper plus four targeted operators,
   wrote raw outputs under `.mor/run-20261128T193000Z/raw/`. They covered value levers, twin identification, gym
-  exploits, and competition law with licences. Their candidate claims were normalised into 163 canonical claims.
+  exploits, and competition law with licences. Their candidate claims were normalised into 163 canonical claims
+  (`.mor/run-20261128T193000Z/NORMALIZER_NOTES.md:109@a597fdf`).
 - FACT. Every claim had exactly one independent audit, and no auditor audited a claim from a pass it had written
   (enforced by `planning/tools/merge_mor_audits.py`, which exits 8 on a self-audit). Audit inputs were blinded to
   authorship. Audited statuses: **101 VERIFIED, 53 PARTIALLY_SUPPORTED, 7 HYPOTHESIS, 1 REJECTED, 1 NON_MATERIAL**.
   By type, 63 are deductive, 37 observations, 30 design options, 14 questions, 13 recommendations, 4 value claims
-  and 2 causal claims.
+  and 2 causal claims (`status` and `claim_type` of the 163 lines from
+  `.mor/run-20261128T193000Z/final/MOR_CLAIMS.jsonl:1@a597fdf`).
 - FACT. The conflict screen found **no genuine conflicts** among the 163 records: every candidate pair differed in
-  question, scope, horizon or assumption, or was one-sided (`.mor/run-20261128T193000Z/CONFLICTS.md`). The tail
+  question, scope, horizon or assumption, or was one-sided
+  (`.mor/run-20261128T193000Z/CONFLICTS.md:7@a597fdf`). The tail
   screen admitted **one** hypothesis for a bounded test (C.6).
 - FACT. The external MOR skill validator (`validate_mor_run.py --phase final`, outside this repository; logged in
-  `.mor/run-20261128T193000Z/NORMALIZER_NOTES.md`) reported 0 errors and 0 warnings. The exact final artefacts are
+  `.mor/run-20261128T193000Z/NORMALIZER_NOTES.md:107@a597fdf`) reported 0 errors and 0 warnings. The exact final
+  artefacts are
   snapshotted under `.mor/run-20261128T193000Z/final/`.
 - Confidence in this appendix comes from source fidelity, the validity of each inference and independent evidence
   paths, never from how many passes agreed.

@@ -102,7 +102,7 @@ proof prevent code presence or a producer's test from being reported as a usable
 
 ### 1.1 The industry in one screen
 
-FACT (U.S., 2025 estimates unless noted):
+FACT (U.S., 2025 estimates unless noted; each row names its own anchors, from E017 to E963):
 
 | Quantity | Value | Anchor |
 |---|---|---|
@@ -161,7 +161,11 @@ property support as `IssuerPropertyDisclosure` and never widen coverage to undis
 national twin can match every published total and be wrong at every site, and a gym calibrated on it would teach
 agents the twin, not the industry.
 
-FACT: the paradox bites, quantitatively.
+FACT: the paradox bites, quantitatively. Sources of the four points, in order:
+`planning/brenner/analyses/B5_wedge_data_premortem.md:67@a597fdf`,
+`planning/brenner/analyses/X6_cod3_on_B6.md:105@a597fdf`,
+`planning/brenner/analyses/B4_markets_pricing_logistics.md:24@a597fdf`,
+`planning/brenner/analyses/X6_cod3_on_B6.md:30@a597fdf`.
 
 - The 2025 Pennsylvania publication gives permit-linked annual output and work hours. In B5's grouped sample,
   limestone/dolomite productivity spans 6.0–41.0 st per reported work-hour p10–p90 (6.8×, n = 123) and S&G

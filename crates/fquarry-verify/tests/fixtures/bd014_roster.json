@@ -1,41 +1,15 @@
 {
-  "roster_id": "bd-014.gate-verify-02.m0.v1",
+  "roster_id": "bd-014.gate-verify-02.m0.v2",
   "schema": "fquarry.step_roster.v1",
   "steps": [
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "run-oc-suite",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "lint-m0-plan-cut",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "neg-removed-stage-design",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "neg-unanchored-fact",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "neg-bad-mor-case-e-id",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "neg-undated-url",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": ["inputs_digest", "plan_digest", "receipt_id", "script_digest"],
-      "step": "neg-script-digest-mismatch",
-      "world": "Replay"
-    }
+    {"step": "run-oc-suite", "world": "Replay"},
+    {"step": "lint-m0-plan-cut", "world": "Replay"},
+    {"step": "neg-unanchored-fact", "world": "Replay"},
+    {"step": "neg-bad-mor-case-e-id", "world": "Replay"},
+    {"step": "neg-undated-url", "world": "Replay"},
+    {"step": "neg-removed-stage-design", "world": "Replay"},
+    {"step": "neg-script-digest-mismatch", "world": "Replay"},
+    {"step": "neg-later-stage-without-producer", "world": "Replay"},
+    {"step": "neg-later-stage-without-milestone", "world": "Replay"}
   ]
 }

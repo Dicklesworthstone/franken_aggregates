@@ -1,126 +1,120 @@
 #!/usr/bin/env bash
-# BD-014 (GATE-VERIFY-02 stage designs, power register, tools/oc/ scripts, plan lint)
-# 7-step BD-017 hash-linked e2e harness (zero heredocs, isolated python3 -I).
+# BD-014 (fq-rez), GATE-VERIFY-02 at M0: the plan lint on the real plan, and on copies with one planted defect each.
+# Every step is run and recorded by `xtask e2e-log run`; the log holds the digests of the scripts, the plan, the
+# registries and MOR_CASE.md. No independent gate Pass: the producer ran it.
+#
+# Steps: run-oc-suite (the known answers of tools/oc/oc_suite.py); lint-m0-plan-cut (stage designs and FACT anchors of
+# the assembled plan, exit 0); neg-* (exit 8 each, and the report must name the planted defect and nothing else).
+# Needs one built binary: cargo build -p xtask   (BD014_XTASK_BIN)
+# Exit 0: every step matched. 8: a step differed. 5: the script could not start.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+XTASK="${BD014_XTASK_BIN:-${CARGO_TARGET_DIR:-target}/debug/xtask}"
+ROSTER=crates/fquarry-verify/tests/fixtures/bd014_roster.json
+RUN_ID="${BD014_RUN_ID:-bd-014-$(date -u +%Y%m%dT%H%M%SZ)}"
+OUT="${BD014_OUT_DIR:-out/bd-014/$RUN_ID}"
+[[ -x "$XTASK" ]] || { echo "missing executable $XTASK; build it first (see the head of this script)" >&2; exit 5; }
+[[ ! -e "$OUT" ]] || { echo "output directory exists: $OUT" >&2; exit 5; }
+mkdir -p "$OUT" || exit 5
+LOG="$OUT/smoke_log.jsonl"
+PLAN=COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md
+DESIGNS=registries/stage_designs.toml
+POWER=registries/power_register.toml
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT_DIR="${BD014_OUT_DIR:-${TMPDIR:-/tmp}/fquarry_bd014_e2e_$$}"
-mkdir -p "$OUT_DIR"
-
-TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
-XTASK_BIN="${BD014_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
-ROSTER="$REPO_ROOT/crates/fquarry-verify/tests/fixtures/bd014_roster.json"
-
-if [[ ! -x "$XTASK_BIN" ]]; then
-  echo "missing executable $XTASK_BIN (build xtask first)" >&2
-  exit 8
-fi
-
-RUN_ID="${BD014_RUN_ID:-bd014-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-LOG_PATH="$OUT_DIR/steps.jsonl"
-SUMMARY_PATH="$OUT_DIR/summary.json"
-
-sha256_file() {
-  python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
-}
-
-OC_DIGEST="$(python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" --plan x --designs x --power x --mor-case x --blake3-file "$REPO_ROOT/tools/oc/oc_suite.py")"
-LINT_DIGEST="$(python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" --plan x --designs x --power x --mor-case x --blake3-file "$REPO_ROOT/tools/oc/plan_lint.py")"
-PLAN_DIGEST="$(python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" --plan x --designs x --power x --mor-case x --blake3-file "$REPO_ROOT/COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md")"
-
-"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG_PATH" >"$OUT_DIR/begin.json" || { cat "$OUT_DIR/begin.json" >&2; exit 8; }
-
-log_step() {
-  local step="$1" cmd_str="$2" ec="$3" out_file="$4" dur="$5" scr_dig="$6" rcpt="$7"
-  local out_dig out_dig_json det_json
-  out_dig="$(sha256_file "$out_file")"
-  out_dig_json="$(python3 -I -c 'import json,sys; print(json.dumps({"output":sys.argv[1]}, sort_keys=True))' "$out_dig")"
-  det_json="$(python3 -I -c 'import json,sys; print(json.dumps({"inputs_digest":sys.argv[1],"plan_digest":sys.argv[2],"receipt_id":sys.argv[3],"script_digest":sys.argv[4]}, sort_keys=True))' "$OC_DIGEST" "$PLAN_DIGEST" "$rcpt" "$scr_dig")"
-  "$XTASK_BIN" e2e-log step --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID" \
-    --step "$step" --world Replay --command "$cmd_str" --exit-code "$ec" \
-    --duration-ms "$dur" --output-digests-json "$out_dig_json" --detail-json "$det_json" \
-    >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
-}
-
-# Step 1: run-oc-suite under python3 -I
-t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-python3 -I "$REPO_ROOT/tools/oc/oc_suite.py" --check >"$OUT_DIR/oc_suite.json"
-t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-log_step "run-oc-suite" "python3 -I tools/oc/oc_suite.py --check" 0 "$OUT_DIR/oc_suite.json" "$((t1 - t0))" "$OC_DIGEST" "self-verified-oc"
-
-# Step 2: lint-m0-plan-cut
-t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" \
-  --plan "$REPO_ROOT/COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md" \
-  --designs "$REPO_ROOT/registries/stage_designs.toml" \
-  --power "$REPO_ROOT/registries/power_register.toml" \
-  --mor-case "$REPO_ROOT/MOR_CASE.md" \
-  --repo-root "$REPO_ROOT" --milestone M0 >"$OUT_DIR/lint_m0.json"
-t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-log_step "lint-m0-plan-cut" "python3 -I tools/oc/plan_lint.py --milestone M0" 0 "$OUT_DIR/lint_m0.json" "$((t1 - t0))" "$LINT_DIGEST" "self-verified-lint-m0"
-
-# Steps 3-7: negative-control copies (each MUST exit 8!)
-run_neg_copy() {
-  local step="$1" mode="$2"
-  local tmp_plan="$OUT_DIR/${step}_plan.md"
-  local tmp_des="$OUT_DIR/${step}_designs.toml"
-  local tmp_pow="$OUT_DIR/${step}_power.toml"
-  local out_file="$OUT_DIR/${step}_out.json"
-  python3 -I -c '
-import pathlib, sys
-mode, plan_src, des_src, pow_src, p_out, d_out, pw_out = sys.argv[1:]
-p_txt = pathlib.Path(plan_src).read_text(encoding="utf-8")
-d_txt = pathlib.Path(des_src).read_text(encoding="utf-8")
-pw_txt = pathlib.Path(pow_src).read_text(encoding="utf-8")
-if mode == "removed_stage":
-    idx = d_txt.find("[[stages]]")
-    idx2 = d_txt.find("[[stages]]", idx + 1)
-    d_txt = d_txt[:idx] + d_txt[idx2:]
-    p_txt = p_txt
-elif mode == "unanchored_fact":
-    p_txt = "FACT. Naked claim without any citation anchor.\n"
-elif mode == "bad_e_id":
-    p_txt = "FACT. Claim cites missing row (E000).\n"
-elif mode == "undated_url":
-    p_txt = "FACT. See https://example.gov/report without access date.\n"
-elif mode == "bad_script_digest":
-    d_txt = d_txt.replace("script_digest = \"", "script_digest = \"00", 1)
-    # trim 2 chars before closing quote on that line
-    lines = []
-    for l in d_txt.splitlines():
-        if l.startswith("script_digest = \"00"):
-            l = l[:-3] + "\""
-        lines.append(l)
-    d_txt = "\n".join(lines) + "\n"
-pathlib.Path(p_out).write_text(p_txt, encoding="utf-8")
-pathlib.Path(d_out).write_text(d_txt, encoding="utf-8")
-pathlib.Path(pw_out).write_text(pw_txt, encoding="utf-8")
-' "$mode" "$REPO_ROOT/COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md" "$REPO_ROOT/registries/stage_designs.toml" "$REPO_ROOT/registries/power_register.toml" "$tmp_plan" "$tmp_des" "$tmp_pow"
-
-  local t0 t1 ec
-  t0="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-  set +e
-  if [[ "$mode" == "unanchored_fact" || "$mode" == "bad_e_id" || "$mode" == "undated_url" ]]; then
-    python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" --plan "$tmp_plan" --designs "$tmp_des" --power "$tmp_pow" --mor-case "$REPO_ROOT/MOR_CASE.md" --repo-root "$REPO_ROOT" --check-facts >"$out_file" 2>&1
-  else
-    python3 -I "$REPO_ROOT/tools/oc/plan_lint.py" --plan "$tmp_plan" --designs "$tmp_des" --power "$tmp_pow" --mor-case "$REPO_ROOT/MOR_CASE.md" --repo-root "$REPO_ROOT" --milestone M0 >"$out_file" 2>&1
-  fi
-  ec=$?
-  set -e
-  t1="$(python3 -I -c 'import time; print(int(time.time()*1000))')"
-  if [[ "$ec" -ne 8 ]]; then
-    echo "expected exit 8 for negative control $step, got $ec" >&2
-    cat "$out_file" >&2
+# step NAME EXPECTED_EXIT [logger options...] -- PROGRAM ARGUMENT...
+step() {
+  local name="$1" expected="$2" status
+  shift 2
+  status="$("$XTASK" e2e-log run --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --step "$name" --world Replay \
+    --expect-exit "$expected" --stdout-file "$OUT/$name.json" --stderr-file "$OUT/$name.err" "$@")" || {
+    echo "$name differed: $status" >&2
+    cat "$OUT/$name.json" "$OUT/$name.err" >&2 || true
     exit 8
-  fi
-  log_step "$step" "python3 -I tools/oc/plan_lint.py ($mode)" "$ec" "$out_file" "$((t1 - t0))" "$LINT_DIGEST" "self-verified-$step"
+  }
+  TAIL="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["record_digest"])' "$status")"
+  echo "$name: exit $expected"
 }
 
-run_neg_copy "neg-removed-stage-design" "removed_stage"
-run_neg_copy "neg-unanchored-fact" "unanchored_fact"
-run_neg_copy "neg-bad-mor-case-e-id" "bad_e_id"
-run_neg_copy "neg-undated-url" "undated_url"
-run_neg_copy "neg-script-digest-mismatch" "bad_script_digest"
+# lint NAME EXPECTED_EXIT PLAN DESIGNS
+lint() {
+  step "$1" "$2" --input script=tools/oc/plan_lint.py --input "plan=$3" --input "designs=$4" --input "power=$POWER" \
+    --input mor_case=MOR_CASE.md -- python3 -I tools/oc/plan_lint.py --plan "$3" --designs "$4" --power "$POWER" \
+    --mor-case MOR_CASE.md --repo-root . --milestone M0 --check-facts
+}
 
-"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
-echo "BD-014 e2e passed: 7/7 hash-linked steps verified ($SUMMARY_PATH)"
+# One change to the real file each; a passage that is not there exactly once stops the script.
+python3 -I - "$PLAN" "$DESIGNS" "$OUT" <<'PY' || exit 5
+import re, sys
+from pathlib import Path
+
+plan, designs = (Path(name).read_text() for name in sys.argv[1:3])
+out = Path(sys.argv[3])
+
+
+def copy(name, text, old, new):
+    if text.count(old) != 1:
+        sys.exit(f"{name}: {text.count(old)} passages to change")
+    (out / name).write_text(text.replace(old, new))
+
+
+def table(gate, bead):
+    found = [t for t in designs.split("[[stages]]\n") if f'gate = "{gate}"' in t and f'bead = "{bead}"' in t]
+    return found[0]
+
+
+slot = next(t for t in designs.split("[[stages]]\n") if 'kind = "producer_slot"' in t)
+anchors = "; each row names its own anchors, from E017 to E963"
+copy("neg-unanchored-fact.md", plan, anchors, "")
+copy("neg-bad-mor-case-e-id.md", plan, anchors, anchors.replace("E963", "E000"))
+source = "usgs-aggregates-time-series-data-state-type-and-end-use)"
+copy("neg-undated-url.md", plan, f"{source},\naccessed 2026-11-28.", f"{source}.")
+copy("neg-removed-stage-design.toml", designs, "[[stages]]\n" + table("GATE-SCOPE-01", "BD-067"), "")
+statistical = table("GATE-FCST-03", "BD-020")
+digest = re.search(r'script_digest = "(\w+)"', statistical)[1]
+wrong = ("1" if digest[0] == "0" else "0") + digest[1:]
+copy("neg-script-digest-mismatch.toml", designs, statistical, statistical.replace(digest, wrong))
+for field, name in [("producer", "producer"), ("design_milestone", "milestone")]:
+    changed = re.sub(rf'(?m)^{field} = ".*"$', f'{field} = ""', slot)
+    copy(f"neg-later-stage-without-{name}.toml", designs, slot, changed)
+PY
+
+"$XTASK" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.json" || exit 8
+step run-oc-suite 0 --input script=tools/oc/oc_suite.py -- python3 -I tools/oc/oc_suite.py --check
+lint lint-m0-plan-cut 0 "$PLAN" "$DESIGNS"
+for name in neg-unanchored-fact neg-bad-mor-case-e-id neg-undated-url; do
+  lint "$name" 8 "$OUT/$name.md" "$DESIGNS"
+done
+for name in neg-removed-stage-design neg-script-digest-mismatch neg-later-stage-without-producer \
+  neg-later-stage-without-milestone; do
+  lint "$name" 8 "$PLAN" "$OUT/$name.toml"
+done
+"$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
+  >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
+
+# What each report must say: the planted defect once, and no other.
+python3 -I - "$OUT" <<'PY'
+import json, sys
+from pathlib import Path
+
+LISTS = ["duplicate_design_keys", "invalid_designs", "missing_producer_registrations", "power_errors",
+         "script_digest_mismatches", "uncovered_keys"]
+EXPECTED = {
+    "lint-m0-plan-cut": None,
+    "neg-unanchored-fact": ("fact_failures", "lacks any valid anchor"),
+    "neg-bad-mor-case-e-id": ("fact_failures", "nonexistent MOR_CASE anchor(s): E000"),
+    "neg-undated-url": ("fact_failures", "URL anchor without an access date"),
+    "neg-removed-stage-design": ("uncovered_keys", "GATE-SCOPE-01"),
+    "neg-script-digest-mismatch": ("script_digest_mismatches", "GATE-FCST-03"),
+    "neg-later-stage-without-producer": ("invalid_designs", "requires both producer and design_milestone"),
+    "neg-later-stage-without-milestone": ("invalid_designs", "requires both producer and design_milestone"),
+}
+for name, wanted in EXPECTED.items():
+    report = json.loads((Path(sys.argv[1]) / f"{name}.json").read_text())
+    found = [("fact_failures", json.dumps(f)) for f in report["fact_failures"]]
+    found += [(key, text) for key in LISTS for text in report["stage_report"][key]]
+    as_planted = not found if wanted is None else (
+        len(found) == 1 and found[0][0] == wanted[0] and wanted[1] in found[0][1])
+    if not as_planted or report["passed"] != (wanted is None) or not report["fact_check_enabled"]:
+        sys.exit(f"{name}: expected {wanted}, the report says {found}")
+PY
+echo "BD-014: every step matched; smoke log $LOG"

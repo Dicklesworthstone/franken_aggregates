@@ -1177,6 +1177,9 @@ $(487)M excess/obsolete inventory allowance — 35.3% of gross finished goods; P
 ticket leakage auditing (wrong SKU, missing fuel/detention/minimum-load fees, missing IRC §613 end-use tags)
 targets ~0.2% of billed revenue (~$200k/yr per $100M, DR1:342, IW-04), while working-capital discipline yields
 $0.06–$0.51/st recurring carry/rehandle savings plus $0.70–$1.75/st one-time cash release (P01 Table 2).
+P01 names the FY2025 Forms 10-K and their pages:
+`.mor/run-20261128T193000Z/raw/P01-FQ-value-levers.md:49@a597fdf` (Table 1),
+`.mor/run-20261128T193000Z/raw/P01-FQ-value-levers.md:71@a597fdf` (Table 2).
 
 **FACT** Physical measurement streams have distinct error structures and regulatory scopes: NIST Handbook 44
 governs `2.20 Scales` separately from `2.21 Belt-Conveyor Scale Systems` (B2 §6.4, X5 audit #17), while volume

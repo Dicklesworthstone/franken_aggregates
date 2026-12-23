@@ -1039,7 +1039,7 @@ B8 §3.2, X7 §1).
 **FACT (`ObservedWorkingTree` diagnostic; never counts toward a gate).** X7 and the adjudicator observed 111 rows
 accepted, 112/128 refused `FA-REF-192`/3, 129 rows failing usage, `region` available and `location` rejected in
 dimension registration, `FA-REF-111`/7 on self-review, and `FA-REF-034`/6 on a mismatched grant. Their
-`target/debug/fa` binary differs from `455fd0fd` (ADJ §11,
+`target/debug/fa` binary differs from `455fd0fd` (ADJ §11, `planning/brenner/analyses/ADJ_lead_X1-X8.md:276@a597fdf`,
 `planning/brenner/deliverables/scripts/x7_agy2_b8_audit.py`, ADJ-E1-38). Pinned-build runtime qualification is
 pending: run it on the verification runner (`rch`/`dsr`, ADJ-E1-48) and record exact argv, byte counts, exit and
 envelope, body and binary digests, receipts and effect-count oracle.

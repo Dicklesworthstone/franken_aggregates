@@ -275,7 +275,7 @@ proof prevent code presence or a producer's test from being reported as a usable
 
 ### 1.1 The industry in one screen
 
-FACT (U.S., 2025 estimates unless noted):
+FACT (U.S., 2025 estimates unless noted; each row names its own anchors, from E017 to E963):
 
 | Quantity | Value | Anchor |
 |---|---|---|
@@ -334,7 +334,11 @@ property support as `IssuerPropertyDisclosure` and never widen coverage to undis
 national twin can match every published total and be wrong at every site, and a gym calibrated on it would teach
 agents the twin, not the industry.
 
-FACT: the paradox bites, quantitatively.
+FACT: the paradox bites, quantitatively. Sources of the four points, in order:
+`planning/brenner/analyses/B5_wedge_data_premortem.md:67@a597fdf`,
+`planning/brenner/analyses/X6_cod3_on_B6.md:105@a597fdf`,
+`planning/brenner/analyses/B4_markets_pricing_logistics.md:24@a597fdf`,
+`planning/brenner/analyses/X6_cod3_on_B6.md:30@a597fdf`.
 
 - The 2025 Pennsylvania publication gives permit-linked annual output and work hours. In B5's grouped sample,
   limestone/dolomite productivity spans 6.0–41.0 st per reported work-hour p10–p90 (6.8×, n = 123) and S&G
@@ -3621,6 +3625,9 @@ $(487)M excess/obsolete inventory allowance — 35.3% of gross finished goods; P
 ticket leakage auditing (wrong SKU, missing fuel/detention/minimum-load fees, missing IRC §613 end-use tags)
 targets ~0.2% of billed revenue (~$200k/yr per $100M, DR1:342, IW-04), while working-capital discipline yields
 $0.06–$0.51/st recurring carry/rehandle savings plus $0.70–$1.75/st one-time cash release (P01 Table 2).
+P01 names the FY2025 Forms 10-K and their pages:
+`.mor/run-20261128T193000Z/raw/P01-FQ-value-levers.md:49@a597fdf` (Table 1),
+`.mor/run-20261128T193000Z/raw/P01-FQ-value-levers.md:71@a597fdf` (Table 2).
 
 **FACT** Physical measurement streams have distinct error structures and regulatory scopes: NIST Handbook 44
 governs `2.20 Scales` separately from `2.21 Belt-Conveyor Scale Systems` (B2 §6.4, X5 audit #17), while volume
@@ -7627,9 +7634,8 @@ accessed 2026-11-28.
 clean teams, restricted membership, data-room guardrails and reviewed aggregated outputs as antitrust
 safeguards, without creating a general legal safe harbor; counsel governs transaction-specific scope
 (ADJ-E1-24).
-[FTC pre-merger guidance][ftc-dd], accessed 2026-11-28.
-
-[ftc-dd]: https://www.ftc.gov/enforcement/competition-matters/2018/03/avoiding-antitrust-pitfalls-during-pre-merger-negotiations-due-diligence
+[FTC pre-merger guidance](https://www.ftc.gov/enforcement/competition-matters/2018/03/avoiding-antitrust-pitfalls-during-pre-merger-negotiations-due-diligence),
+accessed 2026-11-28.
 
 ### 26.2 Verdicts on method
 
@@ -8676,7 +8682,8 @@ audit 16.
 MSHA hours. MIS quarterly levels can inherit the annual benchmark and also incorporate a new limited producer panel
 and revisions. Exact cell dependence is [U]. This allows forecasts of publication values, with shared-input
 reconciliation for an hours-based model. E725, E735, E740, P02 §C01, ADJ-X6-3/4.
-[USGS annual methodology](https://www.usgs.gov/media/files/usgs-aggregates-time-series-data-state-type-and-end-use).
+[USGS annual methodology](https://www.usgs.gov/media/files/usgs-aggregates-time-series-data-state-type-and-end-use),
+accessed 2026-11-28.
 
 ### 29.2 Verdicts on method
 
@@ -9108,6 +9115,7 @@ with $4/st rail and $2/st transfer handling on the yard option, the direct 24-mi
 The 11-mi last mile via the yard is $26.20/st including rail and handling. The $3.40/st gap is a fixture result
 on comparable payload and clock assumptions. The physically closest 8-mi candidate in B6 §3.2 is disqualified
 in that fixture. The controls exercise both product filtering and end-to-end cost.
+`planning/brenner/analyses/X6_cod3_on_B6.md:72@a597fdf`.
 
 **DESIGN** For each node/period/product, enforce `opening stock + saleable output created here + accepted receipts
 = closing stock + outbound + local use + recorded loss` on conserved basis. Keep in-transit stock, paired custody
@@ -9268,7 +9276,8 @@ other available local supply, a rail option costs $18,000 per quarter and displa
 of qualified incremental delivery. Monotone quarter net value is `3 × max(0, 35,000 - A) - 18,000` USD when
 yard throughput covers the shortfall. At A = 20,000 st it is +$27,000, at the hours rake of 30,000 st it is
 −$3,000, and at A = 40,000 st it is −$18,000. Break-even available output is 29,000 st in this fixture.
-Both endpoints fit the same observations. B6 §3.1, X6 §2A, `b6_twin_refuters.py`.
+Both endpoints fit the same observations. B6 §3.1, X6 §2A,
+`python3 -I planning/brenner/deliverables/scripts/b6_twin_refuters.py`.
 
 ### 31.2 Verdicts on method
 
@@ -9316,13 +9325,17 @@ would cap gain at −$6,000 for the stated assumptions. Reported output of 31,00
 committed gives 24,000 available st, and the option gains +$15,000. An upper bound of 25,000 available st implies
 ≥+$12,000 only with sufficient usable yard throughput and the stated outside displacement. With a 5,000-st
 throughput limit the gain is `3 USD/st × 5,000 st − 18,000 USD = −3,000 USD` for the quarter. Evidence on
-available product and terminal terms can narrow either bound. B6 §3.1, X6 §2A/2D, `x6_twin_cross_exam.py`.
+available product and terminal terms can narrow either bound. B6 §3.1, X6 §2A/2D,
+`python3 -I planning/brenner/deliverables/scripts/b6_twin_refuters.py`,
+`planning/brenner/analyses/X6_cod3_on_B6.md:62@a597fdf`, `planning/brenner/analyses/X6_cod3_on_B6.md:78@a597fdf`.
 
 **FACT · synthetic recourse control** At the same dispatch history, two outage worlds have fixed-route losses
 of (0, 10) and (10, 0) USD per decision. A guaranteed lane costs $3. Minimizing separately with hidden outage
 knowledge gives $0 in each world. An observable fixed-route policy has a worst case of $10 and a randomized
 route policy has minimax expected cost of $5. The comparison must evaluate observable commitments under the
-same timing even if every structural world is enumerated. X6 §2D, `x6_twin_cross_exam.py`.
+same timing even if every structural world is enumerated. X6 §2D,
+`planning/brenner/analyses/X6_cod3_on_B6.md:80@a597fdf`,
+`planning/brenner/deliverables/scripts/x6_twin_cross_exam.py:26@a597fdf`.
 
 ### 31.4 Types and interfaces
 
@@ -9628,8 +9641,8 @@ and obligations against those same movements.
 **FACT (synthetic two-load fixture, 2026-11-28).** Two simultaneous arrivals need five minutes of service
 each. Their products are ready at minute 20 and minute 0 respectively. FIFO starts them at minutes 20 and
 25 for 45 truck-minutes of waiting. Ready-first starts at 0 and 20 for 20 truck-minutes. Deadlines are equal
-and both arms bought zero observations (`b3_gym_checks.py:21–28,38–40`, under
-`planning/brenner/deliverables/scripts/`).
+and both arms bought zero observations (`b3_gym_checks.py:21–28,38–40`,
+`python3 -I planning/brenner/deliverables/scripts/b3_gym_checks.py`).
 
 **FACT (2024 U.S. trucking sample).** ATRI reports $71.57 per truck-hour excluding fuel and $90.89 including
 fuel (E679, Verification Ledger). **DESIGN.** At an assumed 25 st payload, two minutes saved is
@@ -10658,7 +10671,8 @@ slot-minutes and 8 m³ of headroom pass separately against 100 st, 80 slot-minut
 120 st, 90 slot-minutes and 16 m³ exceed every limit. The m³ are modeled pond headroom in the fixture.
 In four demand scenarios, disjoint 50/50 st allocations fulfil 320 of 400 requested st, while a feasible
 100-st pool per scenario fulfils 400 of 400 st. Real values and service depend on firm priorities,
-lot eligibility and the exogenous trace (`b7_agency_refuters.py`, outputs A and C).
+lot eligibility and the exogenous trace
+(`python3 -I planning/brenner/deliverables/scripts/b7_agency_refuters.py`, outputs A and C).
 
 **DERIVATION (assumed quarry case, 2026-11-28).** 1.20 million st/year over 250 shipping days at 24 st/load
 is 200 loads/shipping day. At three minutes per review that is 600 reviewer-minutes/day. A 12-hour shift
@@ -10894,7 +10908,8 @@ owner. An uncommitted lease's cancellation/expiry releases it in the reducer.
 **FACT (synthetic counterexample, 2026-11-28).** A modeled ticket for 20 st, eight slot-minutes and
 2 m³ can leave 60 rather than 80 st of a 100-st opening stock if the same ticket is accepted twice
 under fresh occurrence IDs. Observed remaining inventory and receipts distinguish the cases
-(`x8_b7_counterexamples.py`, effect-identity fixture, ADJ-X8-1). **DESIGN.** Send exact retry against the
+(`python3 -I planning/brenner/deliverables/scripts/x8_b7_counterexamples.py`,
+effect-identity fixture, ADJ-X8-1). **DESIGN.** Send exact retry against the
 original occurrence and check current receipt access. Changed bytes conflict. With a fresh occurrence, an
 identical committed transition returns the existing disposition under current receipt access. A different
 fingerprint at the same transition key conflicts. A successor or partial requires a valid predecessor and ordinary
@@ -13413,7 +13428,7 @@ B8 §3.2, X7 §1).
 **FACT (`ObservedWorkingTree` diagnostic; never counts toward a gate).** X7 and the adjudicator observed 111 rows
 accepted, 112/128 refused `FA-REF-192`/3, 129 rows failing usage, `region` available and `location` rejected in
 dimension registration, `FA-REF-111`/7 on self-review, and `FA-REF-034`/6 on a mismatched grant. Their
-`target/debug/fa` binary differs from `455fd0fd` (ADJ §11,
+`target/debug/fa` binary differs from `455fd0fd` (ADJ §11, `planning/brenner/analyses/ADJ_lead_X1-X8.md:276@a597fdf`,
 `planning/brenner/deliverables/scripts/x7_agy2_b8_audit.py`, ADJ-E1-38). Pinned-build runtime qualification is
 pending: run it on the verification runner (`rch`/`dsr`, ADJ-E1-48) and record exact argv, byte counts, exit and
 envelope, body and binary digests, receipts and effect-count oracle.
@@ -15070,17 +15085,21 @@ the case's.
 
 - FACT. Run `20261128T193000Z`. Five independent generation passes, a baseline mapper plus four targeted operators,
   wrote raw outputs under `.mor/run-20261128T193000Z/raw/`. They covered value levers, twin identification, gym
-  exploits, and competition law with licences. Their candidate claims were normalised into 163 canonical claims.
+  exploits, and competition law with licences. Their candidate claims were normalised into 163 canonical claims
+  (`.mor/run-20261128T193000Z/NORMALIZER_NOTES.md:109@a597fdf`).
 - FACT. Every claim had exactly one independent audit, and no auditor audited a claim from a pass it had written
   (enforced by `planning/tools/merge_mor_audits.py`, which exits 8 on a self-audit). Audit inputs were blinded to
   authorship. Audited statuses: **101 VERIFIED, 53 PARTIALLY_SUPPORTED, 7 HYPOTHESIS, 1 REJECTED, 1 NON_MATERIAL**.
   By type, 63 are deductive, 37 observations, 30 design options, 14 questions, 13 recommendations, 4 value claims
-  and 2 causal claims.
+  and 2 causal claims (`status` and `claim_type` of the 163 lines from
+  `.mor/run-20261128T193000Z/final/MOR_CLAIMS.jsonl:1@a597fdf`).
 - FACT. The conflict screen found **no genuine conflicts** among the 163 records: every candidate pair differed in
-  question, scope, horizon or assumption, or was one-sided (`.mor/run-20261128T193000Z/CONFLICTS.md`). The tail
+  question, scope, horizon or assumption, or was one-sided
+  (`.mor/run-20261128T193000Z/CONFLICTS.md:7@a597fdf`). The tail
   screen admitted **one** hypothesis for a bounded test (C.6).
 - FACT. The external MOR skill validator (`validate_mor_run.py --phase final`, outside this repository; logged in
-  `.mor/run-20261128T193000Z/NORMALIZER_NOTES.md`) reported 0 errors and 0 warnings. The exact final artefacts are
+  `.mor/run-20261128T193000Z/NORMALIZER_NOTES.md:107@a597fdf`) reported 0 errors and 0 warnings. The exact final
+  artefacts are
   snapshotted under `.mor/run-20261128T193000Z/final/`.
 - Confidence in this appendix comes from source fidelity, the validity of each inference and independent evidence
   paths, never from how many passes agreed.
@@ -15393,7 +15412,8 @@ value of production.
   inventory to sale or other disposition. A supported Layer-5 (economic) reserve change updates the book rate
   prospectively and can trigger a §26 impairment review (ADJ-X7-7, §25). *Why:* book depletion follows physical
   production and inventory carrying cost while tax eligibility follows the property's tax method and cut.
-- FACT (U.S. federal cost depletion, 26 CFR 1.611-2(a), accessed 2026-11-28). For a mineral property, the taxable
+- FACT (U.S. federal cost depletion, [26 CFR 1.611-2(a)](https://www.ecfr.gov/current/title-26/section-1.611-2),
+  accessed 2026-11-28). For a mineral property, the taxable
   year's depletion basis is divided by the units remaining as of the taxable year: the recoverable units at year
   end, including units recovered but not sold, plus the units sold within the year. The quotient is multiplied by
   the units sold within the year under the taxpayer's method of accounting, excluding units for which depletion was

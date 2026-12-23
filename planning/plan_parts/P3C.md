@@ -1219,9 +1219,8 @@ accessed 2026-11-28.
 clean teams, restricted membership, data-room guardrails and reviewed aggregated outputs as antitrust
 safeguards, without creating a general legal safe harbor; counsel governs transaction-specific scope
 (ADJ-E1-24).
-[FTC pre-merger guidance][ftc-dd], accessed 2026-11-28.
-
-[ftc-dd]: https://www.ftc.gov/enforcement/competition-matters/2018/03/avoiding-antitrust-pitfalls-during-pre-merger-negotiations-due-diligence
+[FTC pre-merger guidance](https://www.ftc.gov/enforcement/competition-matters/2018/03/avoiding-antitrust-pitfalls-during-pre-merger-negotiations-due-diligence),
+accessed 2026-11-28.
 
 ### 26.2 Verdicts on method
 
