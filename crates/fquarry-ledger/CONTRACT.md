@@ -107,9 +107,18 @@ created, so this API does not return a business commit-unknown disposition.
 | FQUARRY-REF-235 | 5 | Storage I/O/barrier support or explicit configuration is unavailable. A failed put can still have installed immutable names. |
 | FQUARRY-REF-236 | 8 | Encoded or decoded data exceeds the caller's byte/structure budget. |
 
-These are exchange objects. This crate reads no registered source, corpus or
-data-lane artifact, so it never raises FQUARRY-REF-267. The command line's corpus
-lane reads those and raises it (`corpus_routes.rs` alters and removes a stored blob).
+These are exchange objects. FQUARRY-REF-267 is about registered data-lane artifacts, and only
+`adopted` raises it here (next section). The command line's corpus lane raises it for corpus blobs
+(`corpus_routes.rs` alters and removes one).
+
+## Reading an adopted file (BD-019.07)
+
+`adopted::AdoptedFile` reads one captured file from the store that `fquarry-ingest adopt` writes. It is
+opened by source and mirror receipt. The adoption record has to decode and name both. `content` and
+`terms` check the SHA-256 that the record gives. `rows` leaves that check to `AcceptedRowsReader::open`,
+which decodes the rows. A missing, changed or oversized file refuses FQUARRY-REF-267 (exit 8), and an
+unreadable one FQUARRY-REF-235 (exit 5). The module writes nothing and never looks for another file.
+`fquarry claim show` and `xtask slices` read through it, and their tests change and remove stored files.
 
 ## Verification scope
 

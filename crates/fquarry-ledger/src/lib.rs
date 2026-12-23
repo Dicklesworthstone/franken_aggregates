@@ -7,6 +7,7 @@
 //! and recovery. See CONTRACT.md for storage and access admission boundaries.
 
 mod backend;
+pub mod adopted;
 pub mod authorized_reservation;
 pub mod cas;
 pub mod cell;
