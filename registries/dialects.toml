@@ -15,10 +15,25 @@
 #   scan across all emitted fields (`FQUARRY-REF-265`, exit 7).
 # - Suppressed cells (`suppression_tokens`) remain typed `Absence`/`Redacted`; zero-coercion
 #   refuses `FQUARRY-REF-254` (exit 3).
+# - `quote_rule` is `rfc4180` unless a row says otherwise. `publisher_unescaped` is for a publisher
+#   that wraps text in quotes and leaves inner quotes as they are: every record needs the header's
+#   number of cells and the row's `line_ending`, or the file refuses `FQUARRY-REF-261` (exit 8).
 
 schema_version = "FMT-DIALECT-1"
 registry_id = "fquarry-m0-dialects"
 milestone = "M0"
+
+# The program that reads `pdf_extracted_table` files (BD-019.06, approved by the owner on 2026-12-22).
+# It is a separate program that is started for one document and never linked. Both digests are checked
+# before it runs; after an update of either file, PDFs refuse `FQUARRY-REF-232` (exit 8) until the new
+# version has been compared with this one and pinned here.
+[pdf_extractor]
+version = "poppler-26.01.0"
+licence = "GPL-2.0-only OR GPL-3.0-only"
+program = "/usr/bin/pdftotext"
+program_sha256 = "4f7ead0d77e5ed9016f7af415eabf65a3a9ff20d72e51c6d1437677895f3100f"
+library = "/usr/lib/x86_64-linux-gnu/libpoppler.so.156"
+library_sha256 = "947213c32960198a957552383a924c5b6cbd513ab8ea95d9a414f0a0c54581cd"
 
 [[dialects]]
 dialect_id = "msha_pipe_zip_v1"
@@ -34,7 +49,8 @@ crs = "EPSG:4326"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = []
-untrusted_text_columns = ["CURRENT_MINE_NAME", "CURRENT_OPERATOR_NAME", "CURRENT_CONTROLLER_NAME", "PRIMARY_SIC"]
+untrusted_text_columns = ["CURRENT_MINE_NAME", "CURRENT_OPERATOR_NAME", "CURRENT_CONTROLLER_NAME", "PRIMARY_SIC", "SECONDARY_SIC", "DIRECTIONS_TO_MINE", "NEAREST_TOWN", "CURR_MINE_NM", "MINE_NAME", "OPERATOR_NAME", "CONTROLLER_NAME"]
+quote_rule = "publisher_unescaped"
 notes = "MSHA latin-1 pipe-delimited CRLF where actual headers diverge from definition file (E725); coal prod ignored."
 
 [[dialects]]
@@ -136,7 +152,7 @@ crs = "none"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["NA", "--"]
-untrusted_text_columns = ["PRODUCER", "PIT_NAME", "COUNTY", "MATERIAL_CODE"]
+untrusted_text_columns = ["PRODUCER", "PRODUCER_CODE", "PIT_NAME", "COUNTY", "MATERIAL_CODE"]
 notes = "TxDOT CRSQC/BRSQC; mandatory agency_catalog_program axis (ADJ-X1-2); CoTE numeric refused (204)."
 
 [[dialects]]
