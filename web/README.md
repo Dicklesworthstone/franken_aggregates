@@ -26,8 +26,13 @@ bun run deploy   # wasm, test and build, then wrangler deploy; it needs a finish
 - `src/motion.test.ts` holds the motion program to answers worked by hand and to a balance of the rock through the plant.
   `src/twin.test.ts` holds the machines to published figures.
 - `src/chapters.ts` and `src/home.ts` hold the copy. `src/client/open.ts` holds the opening state of each figure.
-- `src/figures/` holds one module per figure, loaded when the reader gets near it. Files starting with `_` are shared:
-  the scenes, and the parts and materials they are built from.
+- `src/figures/` holds one module per figure, loaded when the reader gets near it, or in idle moments on a computer.
+  Files starting with `_` are shared: the scenes, and the parts and materials they are built from.
+- A 3D scene is built while the page is being read, so nothing in it may hold up the page. Code that builds one puts
+  `await breathe()` (`src/figures/lib.ts`) between its steps, each of a few milliseconds at most. `stage()` there queues
+  the scenes: one in view first, then one close by, then the rest. `studio()` (`src/figures/_studio.ts`) puts a finished
+  scene on the graphics card in portions and shows the canvas only once it holds a whole picture. All scenes share one
+  physics worker, which lets them take turns. `READABLE=1 OUT_DIR=<folder> bun src/build.ts` makes a build to profile.
 - `src/facts.ts` reads the registries and counts the source at build time. `src/states.ts` holds the USGS state table.
 - `media/share/` holds the link previews: `<page>.jpg` at 1200x630 for Open Graph and `<page>-x.jpg` at 1200x600 for X.
   Each is the page's own figure, running, photographed by `src/share.ts`. Retake them with
