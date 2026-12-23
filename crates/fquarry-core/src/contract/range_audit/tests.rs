@@ -602,14 +602,17 @@ proptest! {
         // Half the tables do not add up, so that the refusals are searched as well.
         table.row_totals[0] = table.row_totals[0].map(|total| total + off);
         let mut secrets: Vec<u64> = Vec::new();
-        for row in 0..rows {
-            let line = (0..cols).filter(|&col| hides(row, col)).map(|col| values[row][col]);
-            secrets.extend(line.clone());
-            secrets.push(line.sum());
+        let mut col_sums = vec![0; cols];
+        for (row, line) in values.iter().enumerate() {
+            let mut row_sum = 0;
+            for (col, &value) in line.iter().enumerate().filter(|&(col, _)| hides(row, col)) {
+                secrets.push(value);
+                row_sum += value;
+                col_sums[col] += value;
+            }
+            secrets.push(row_sum);
         }
-        for col in 0..cols {
-            secrets.push((0..rows).filter(|&row| hides(row, col)).map(|row| values[row][col]).sum());
-        }
+        secrets.extend(col_sums);
         secrets.retain(|&secret| secret > 0);
         let text = match table_exposure(&table, &[], TOLERANCE) {
             Ok(exposure) => format!("{exposure:?}"),
