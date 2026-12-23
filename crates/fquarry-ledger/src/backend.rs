@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use fquarry_wire::WireDigest;
 
 use crate::CasError;
-use crate::fault::{BoundaryFaultHook, PublicationBoundary};
+use crate::fault::{BoundaryFaultHook, InstallBoundaries};
 
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -112,18 +112,10 @@ impl LocalFs {
         digest: &WireDigest,
         bytes: &[u8],
         limit: usize,
-        write_boundary: PublicationBoundary,
-        sync_boundary: PublicationBoundary,
+        boundaries: InstallBoundaries,
         fault: Option<&BoundaryFaultHook>,
     ) -> Result<(), CasError> {
-        self.publish(
-            "objects",
-            digest,
-            bytes,
-            limit,
-            Some((write_boundary, sync_boundary)),
-            fault,
-        )
+        self.publish("objects", digest, bytes, limit, Some(boundaries), fault)
     }
 
     pub(crate) fn publish_manifest(
@@ -158,7 +150,7 @@ impl LocalFs {
         digest: &WireDigest,
         bytes: &[u8],
         limit: usize,
-        boundaries: Option<(PublicationBoundary, PublicationBoundary)>,
+        boundaries: Option<InstallBoundaries>,
         fault: Option<&BoundaryFaultHook>,
     ) -> Result<(), CasError> {
         if bytes.len() > limit {
@@ -169,14 +161,14 @@ impl LocalFs {
         match fs::symlink_metadata(&destination) {
             Ok(_) => {
                 verify_and_sync(&destination, bytes, limit)?;
-                return sync_directory(&directory);
+                return sync_namespace(&directory, boundaries, fault);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(CasError::io("inspect immutable destination", error)),
         }
 
         let (mut stage, mut file) = create_stage(&directory, digest)?;
-        if let (Some(hook), Some((write_boundary, _))) = (fault, boundaries) {
+        if let (Some(hook), Some([write_boundary, ..])) = (fault, boundaries) {
             if let Err(err) =
                 hook.write_staged_bytes(write_boundary, &mut file, bytes, "write staged artifact")
             {
@@ -189,7 +181,7 @@ impl LocalFs {
             file.write_all(bytes)
                 .map_err(|e| CasError::io("write staged artifact", e))?;
         }
-        if let (Some(hook), Some((_, sync_boundary))) = (fault, boundaries)
+        if let (Some(hook), Some([_, sync_boundary, ..])) = (fault, boundaries)
             && let Some(err) = hook.inject_error(sync_boundary, "sync staged artifact")
         {
             if hook.simulates_process_crash() {
@@ -201,6 +193,14 @@ impl LocalFs {
             .map_err(|e| CasError::io("sync staged artifact", e))?;
         drop(file);
 
+        if let (Some(hook), Some([_, _, install, _])) = (fault, boundaries)
+            && let Some(err) = hook.inject_error(install, "promote immutable artifact")
+        {
+            if hook.simulates_process_crash() {
+                stage.keep_on_drop = true;
+            }
+            return Err(err);
+        }
         // A hard link atomically installs the final name without replacing any
         // existing object. Both names are in one directory on the same filesystem.
         match fs::hard_link(&stage.path, &destination) {
@@ -212,8 +212,22 @@ impl LocalFs {
         // the exact expected bytes. Never overwrite or repair a corrupt object.
         verify_and_sync(&destination, bytes, limit)?;
         drop(stage);
-        sync_directory(&directory)
+        sync_namespace(&directory, boundaries, fault)
     }
+}
+
+/// Make an installed name durable: the last boundary of a publication.
+fn sync_namespace(
+    directory: &Path,
+    boundaries: Option<InstallBoundaries>,
+    fault: Option<&BoundaryFaultHook>,
+) -> Result<(), CasError> {
+    if let (Some(hook), Some([_, _, _, dir_sync])) = (fault, boundaries)
+        && let Some(err) = hook.inject_error(dir_sync, "sync storage namespace")
+    {
+        return Err(err);
+    }
+    sync_directory(directory)
 }
 
 /// Only an owned staging filename is cleaned up; final names are never removed.

@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use fquarry_core::ids::SupportId;
+use fquarry_core::refusal::RefusalCode;
 use fquarry_core::time::{AvailabilityBound, CutCompleteness};
 use fquarry_wire::exact::PosixNanos;
 
 use crate::journal::{JournalContext, JournalTip, VerifiedJournal};
 
-pub const FQUARRY_REF_238: &str = "FQUARRY-REF-238";
+pub const FQUARRY_REF_238: &str = RefusalCode::Ref238.as_str();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CutSelector {

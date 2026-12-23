@@ -782,18 +782,10 @@ impl JournalStore {
             // must not silently repair missing or corrupt retained evidence.
             self.verify(context, Some(&tip))?;
         }
-        self.cas.put_journal_object_with_fault(
-            &body,
-            PublicationBoundary::BodyWrite,
-            PublicationBoundary::BodySync,
-            fault,
-        )?;
-        self.cas.put_journal_object_with_fault(
-            &encoded,
-            PublicationBoundary::FrameWrite,
-            PublicationBoundary::FrameSync,
-            fault,
-        )?;
+        self.cas
+            .put_journal_object_with_fault(&body, PublicationBoundary::BODY, fault)?;
+        self.cas
+            .put_journal_object_with_fault(&encoded, PublicationBoundary::FRAME, fault)?;
         Ok(PreparedAppend {
             base: base.cloned(),
             tip,

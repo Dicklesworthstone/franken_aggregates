@@ -23,10 +23,10 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-use crate::CasError;
-use crate::cell::{Cell, CellError, RecoverySelection};
+use crate::cell::{Cell, CellError, FQUARRY_REF_310, RecoverySelection};
 use crate::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
 use crate::journal::{JournalContext, JournalLimits};
+use crate::{CasError, FQUARRY_REF_232, FQUARRY_REF_233, FQUARRY_REF_235};
 
 /// Verbatim §13.4 `StorageFailure` taxonomy (single workspace owner; reused by BD-059).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -77,37 +77,74 @@ impl StorageFailure {
     }
 }
 
-/// Named write, flush, rename, and sync boundaries of BD-008's local file publication path.
+/// Named write, flush, link, rename, unlink and sync boundaries of BD-008's local file publication path, in the order in
+/// which a commit passes them. A fault at a boundary happens in place of that operation, so a crash after an operation
+/// is the crash at the next boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum PublicationBoundary {
     BodyWrite,
     BodySync,
+    BodyInstall,
+    BodyDirSync,
     FrameWrite,
     FrameSync,
+    FrameInstall,
+    FrameDirSync,
     RecoveryMarkerWrite,
     RecoveryMarkerSync,
+    RecoveryMarkerInstall,
+    RecoveryMarkerDirSync,
     HeadTempWrite,
     HeadTempSync,
     HeadAtomicRename,
     FinalDirSync,
     RecoveryMarkerCleanup,
+    RecoveryMarkerCleanupSync,
 }
 
+/// Write, sync, link and directory sync: how a publication installs a new file.
+pub(crate) type InstallBoundaries = [PublicationBoundary; 4];
+
 impl PublicationBoundary {
+    pub(crate) const BODY: InstallBoundaries = [
+        Self::BodyWrite,
+        Self::BodySync,
+        Self::BodyInstall,
+        Self::BodyDirSync,
+    ];
+    pub(crate) const FRAME: InstallBoundaries = [
+        Self::FrameWrite,
+        Self::FrameSync,
+        Self::FrameInstall,
+        Self::FrameDirSync,
+    ];
+    pub(crate) const RECOVERY_MARKER: InstallBoundaries = [
+        Self::RecoveryMarkerWrite,
+        Self::RecoveryMarkerSync,
+        Self::RecoveryMarkerInstall,
+        Self::RecoveryMarkerDirSync,
+    ];
+
     pub const fn side(self) -> BarrierSide {
         match self {
             Self::BodyWrite
             | Self::BodySync
+            | Self::BodyInstall
+            | Self::BodyDirSync
             | Self::FrameWrite
             | Self::FrameSync
+            | Self::FrameInstall
+            | Self::FrameDirSync
             | Self::RecoveryMarkerWrite
             | Self::RecoveryMarkerSync
+            | Self::RecoveryMarkerInstall
+            | Self::RecoveryMarkerDirSync
             | Self::HeadTempWrite
             | Self::HeadTempSync => BarrierSide::BeforeReplacement,
             Self::HeadAtomicRename | Self::FinalDirSync => {
                 BarrierSide::BetweenReplacementAndFinalDurability
             }
-            Self::RecoveryMarkerCleanup => BarrierSide::AfterAck,
+            Self::RecoveryMarkerCleanup | Self::RecoveryMarkerCleanupSync => BarrierSide::AfterAck,
         }
     }
 }
@@ -126,25 +163,62 @@ pub enum BarrierSide {
 /// [`FaultCaseOutcome::fault_fired_at_boundary`] is never fabricated.
 #[derive(Debug)]
 pub struct BoundaryFaultHook {
-    target: PublicationBoundary,
+    target: Option<PublicationBoundary>,
     failure: StorageFailure,
+    halt: Option<fn() -> !>,
     fired_count: AtomicU64,
     truncated_bytes_written: AtomicU64,
     fired_boundaries: Mutex<Vec<PublicationBoundary>>,
+    passed: Mutex<Vec<PublicationBoundary>>,
 }
 
 impl BoundaryFaultHook {
+    /// Return `failure` at `target`. A `ProcessCrash` is only simulated: the error returns through a live process.
     pub fn new(target: PublicationBoundary, failure: StorageFailure) -> Self {
         Self {
-            target,
+            target: Some(target),
             failure,
+            halt: None,
             fired_count: AtomicU64::new(0),
             truncated_bytes_written: AtomicU64::new(0),
             fired_boundaries: Mutex::new(Vec::new()),
+            passed: Mutex::new(Vec::new()),
         }
     }
 
-    pub const fn target(&self) -> PublicationBoundary {
+    /// Call `halt` at `target`, for a process that is to be killed there.
+    pub fn halting_at(target: PublicationBoundary, halt: fn() -> !) -> Self {
+        Self {
+            halt: Some(halt),
+            ..Self::new(target, StorageFailure::ProcessCrash)
+        }
+    }
+
+    /// No fault. The hook only records the boundaries that a publication passes.
+    pub fn recording() -> Self {
+        Self {
+            target: None,
+            ..Self::new(PublicationBoundary::BodyWrite, StorageFailure::IoError)
+        }
+    }
+
+    /// The boundaries that the publication reached, in order.
+    pub fn passed(&self) -> Vec<PublicationBoundary> {
+        self.passed
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Record that the publication reached `boundary`, and whether the fault is to happen here.
+    fn fires_at(&self, boundary: PublicationBoundary) -> bool {
+        if let Ok(mut guard) = self.passed.lock() {
+            guard.push(boundary);
+        }
+        self.target == Some(boundary)
+    }
+
+    pub const fn target(&self) -> Option<PublicationBoundary> {
         self.target
     }
 
@@ -180,6 +254,9 @@ impl BoundaryFaultHook {
         if let Ok(mut guard) = self.fired_boundaries.lock() {
             guard.push(boundary);
         }
+        if let Some(halt) = self.halt {
+            halt();
+        }
         let source = match self.failure {
             StorageFailure::NoSpace => io::Error::new(
                 io::ErrorKind::StorageFull,
@@ -202,7 +279,7 @@ impl BoundaryFaultHook {
         boundary: PublicationBoundary,
         operation: &'static str,
     ) -> Option<CasError> {
-        if self.target != boundary {
+        if !self.fires_at(boundary) {
             return None;
         }
         Some(self.record_and_build_error(boundary, operation))
@@ -217,7 +294,7 @@ impl BoundaryFaultHook {
         bytes: &[u8],
         operation: &'static str,
     ) -> Result<(), CasError> {
-        if self.target != boundary {
+        if !self.fires_at(boundary) {
             return file
                 .write_all(bytes)
                 .map_err(|source| CasError::Io { operation, source });
@@ -279,7 +356,7 @@ impl IndependentFaultSchedule {
         }
         if !missing.is_empty() {
             return Err(FaultError {
-                code: "FQUARRY-REF-233",
+                code: FQUARRY_REF_233,
                 exit_code: 8,
                 message: format!(
                     "fault matrix incomplete (F6): missing scheduled cases: {}",
@@ -324,7 +401,7 @@ pub struct FaultError {
 impl FaultError {
     pub fn integrity(msg: impl Into<String>) -> Self {
         Self {
-            code: "FQUARRY-REF-232",
+            code: FQUARRY_REF_232,
             exit_code: 8,
             message: msg.into(),
         }
@@ -420,7 +497,7 @@ pub fn run_fault_case_with_hook(
     }
     if !case.failure.witnessed_at_m0() {
         return Err(FaultError {
-            code: "FQUARRY-REF-235",
+            code: FQUARRY_REF_235,
             exit_code: 5,
             message: format!(
                 "loss class {:?} is UnwitnessedAtM0 (deferred to BD-059 M1 profiles)",
@@ -465,7 +542,10 @@ pub fn run_fault_case_with_hook(
         let frame_digest = committed.tip.digest().as_str().to_owned();
 
         let (mutated_bytes, recovery_corrupted) = match case.boundary {
-            PublicationBoundary::BodyWrite | PublicationBoundary::BodySync => {
+            PublicationBoundary::BodyWrite
+            | PublicationBoundary::BodySync
+            | PublicationBoundary::BodyInstall
+            | PublicationBoundary::BodyDirSync => {
                 let target = cell_dir.join("objects").join(&body_digest);
                 let mut bytes =
                     fs::read(&target).map_err(|e| FaultError::integrity(e.to_string()))?;
@@ -474,7 +554,10 @@ pub fn run_fault_case_with_hook(
                 fs::write(&target, &bytes).map_err(|e| FaultError::integrity(e.to_string()))?;
                 (cut.max(1) as u64, false)
             }
-            PublicationBoundary::FrameWrite | PublicationBoundary::FrameSync => {
+            PublicationBoundary::FrameWrite
+            | PublicationBoundary::FrameSync
+            | PublicationBoundary::FrameInstall
+            | PublicationBoundary::FrameDirSync => {
                 let target = cell_dir.join("objects").join(&frame_digest);
                 let mut bytes =
                     fs::read(&target).map_err(|e| FaultError::integrity(e.to_string()))?;
@@ -485,7 +568,10 @@ pub fn run_fault_case_with_hook(
             }
             PublicationBoundary::RecoveryMarkerWrite
             | PublicationBoundary::RecoveryMarkerSync
-            | PublicationBoundary::RecoveryMarkerCleanup => {
+            | PublicationBoundary::RecoveryMarkerInstall
+            | PublicationBoundary::RecoveryMarkerDirSync
+            | PublicationBoundary::RecoveryMarkerCleanup
+            | PublicationBoundary::RecoveryMarkerCleanupSync => {
                 let torn = b"{\"schema\":\"fquarry.cell-recovery.v1\"";
                 fs::write(cell_dir.join("RECOVERY"), torn)
                     .map_err(|e| FaultError::integrity(e.to_string()))?;
@@ -588,7 +674,7 @@ pub fn run_fault_case_with_hook(
             .ok_or_else(|| {
                 FaultError::integrity("suspended live CellWriter unexpectedly allowed commit")
             })?;
-        retry_err.code() == "FQUARRY-REF-310" && retry_err.exit_code() == 9
+        retry_err.code() == FQUARRY_REF_310 && retry_err.exit_code() == 9
     } else {
         false
     };
@@ -684,7 +770,7 @@ pub fn run_fault_case_with_hook(
                     "BetweenReplacementAndFinalDurability fault hook did not return unknown outcome",
                 )
             })?;
-            if err.code() != "FQUARRY-REF-310" || err.exit_code() != 9 {
+            if err.code() != FQUARRY_REF_310 || err.exit_code() != 9 {
                 return Err(FaultError::integrity(format!(
                     "expected FQUARRY-REF-310 exit 9 at {:?}, got {} (exit {})",
                     case.boundary,

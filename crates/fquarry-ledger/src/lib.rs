@@ -11,6 +11,7 @@ pub mod adopted;
 pub mod authorized_reservation;
 pub mod cas;
 pub mod cell;
+pub mod disclosure;
 pub mod effect;
 pub mod economic_outbox;
 pub mod fault;
@@ -23,19 +24,24 @@ pub mod replay;
 pub mod reservation;
 pub mod reservation_cell;
 pub mod restore;
+pub mod rider_review;
 pub mod witness;
 
 use std::fmt;
 use std::io;
 
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::{WireError, WireErrorKind};
 
 pub use cas::{CasStore, ExchangeExpectation, ExchangeRef, LoadedExchange, StoreLimits};
 
-pub const FQUARRY_REF_231: &str = "FQUARRY-REF-231";
-pub const FQUARRY_REF_232: &str = "FQUARRY-REF-232";
-pub const FQUARRY_REF_235: &str = "FQUARRY-REF-235";
-pub const FQUARRY_REF_236: &str = "FQUARRY-REF-236";
+// Every code this crate raises comes from the generated refusal registry (BD-007).
+pub const FQUARRY_REF_231: &str = RefusalCode::Ref231.as_str();
+pub const FQUARRY_REF_232: &str = RefusalCode::Ref232.as_str();
+pub const FQUARRY_REF_233: &str = RefusalCode::Ref233.as_str();
+pub const FQUARRY_REF_235: &str = RefusalCode::Ref235.as_str();
+pub const FQUARRY_REF_236: &str = RefusalCode::Ref236.as_str();
+pub const FQUARRY_REF_267: &str = RefusalCode::Ref267.as_str();
 
 /// Storage failures never claim that an unsuccessful put left no immutable files.
 #[derive(Debug)]
@@ -102,6 +108,41 @@ impl std::error::Error for CasError {
             Self::Wire(error) => Some(error),
             Self::Io { source, .. } => Some(source),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adopted::AdoptedError;
+    use crate::cell::CellError;
+    use crate::effect::EffectError;
+
+    /// BD-009: the switch to the generated registry kept the code and exit of every typed BD-008 refusal.
+    #[test]
+    fn raised_refusals_keep_their_code_and_exit() {
+        let parent = CasError::ContextMismatch("x");
+        let cas = CasError::Integrity("x");
+        let storage = CasError::InvalidConfiguration("x");
+        let artifact = AdoptedError::Unusable("x");
+        let effect = EffectError::Conflict("x");
+        let unknown = CellError::OutcomeUnknown {
+            reason: "x",
+            source: None,
+        };
+        let raised = [
+            (parent.code(), parent.exit_code(), "FQUARRY-REF-231", 6),
+            (cas.code(), cas.exit_code(), "FQUARRY-REF-232", 8),
+            (storage.code(), storage.exit_code(), "FQUARRY-REF-235", 5),
+            (artifact.code(), artifact.exit_code(), "FQUARRY-REF-267", 8),
+            (effect.code(), effect.exit_code(), "FQUARRY-REF-306", 6),
+            (unknown.code(), unknown.exit_code(), "FQUARRY-REF-310", 9),
+        ];
+        for (code, exit, expected_code, expected_exit) in raised {
+            assert_eq!((code, exit), (expected_code, expected_exit));
+            let registered = RefusalCode::from_code_str(expected_code).unwrap();
+            assert_eq!(registered.exit().as_u8(), expected_exit, "{expected_code}");
         }
     }
 }

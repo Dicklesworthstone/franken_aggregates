@@ -34,6 +34,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::EvidenceCutId;
 use fquarry_core::money::ExactRatio as CheckedRatio;
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json, to_jcs_bytes};
 use fquarry_wire::commitment_log::{CommitmentKind, TimeEvidence};
 use fquarry_wire::exact::{ExactI128, ExactRatio, ExactU128, MAX_SAFE_JSON_INT, PosixNanos};
@@ -81,13 +82,13 @@ pub const EXPECTED_LANE_IDS: [&str; 5] = [
     "RL-AGG-05",
 ];
 
-/// Refusal codes from §11.6 and foundation I/O (§13.6).
-pub const FQUARRY_REF_221: &str = "FQUARRY-REF-221";
-pub const FQUARRY_REF_222: &str = "FQUARRY-REF-222";
-pub const FQUARRY_REF_223: &str = "FQUARRY-REF-223";
-pub const FQUARRY_REF_235: &str = "FQUARRY-REF-235";
-pub const FQUARRY_REF_308: &str = "FQUARRY-REF-308";
-pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
+// Refusal codes from §11.6 and foundation I/O (§13.6).
+pub use crate::FQUARRY_REF_235;
+pub const FQUARRY_REF_221: &str = RefusalCode::Ref221.as_str();
+pub const FQUARRY_REF_222: &str = RefusalCode::Ref222.as_str();
+pub const FQUARRY_REF_223: &str = RefusalCode::Ref223.as_str();
+pub const FQUARRY_REF_308: &str = RefusalCode::Ref308.as_str();
+pub const FQUARRY_REF_491: &str = RefusalCode::Ref491.as_str();
 
 /// Bounded JSON decode budget for forecast manifests, witnesses, frames, and snapshots.
 pub const FORECAST_BUDGET: DecodeBudget =
@@ -2076,16 +2077,24 @@ impl IntakeWitnessRecord {
     }
 }
 
-/// Independently signed publication witness binding an archived outcome artifact, its edition,
-/// and its defensible earliest-disclosure lower bound (`ADR-FCST-02`, `ADR-DATA-07`).
+/// Independently signed publication witness binding one opportunity to the archived outcome
+/// artifact, its source cell and edition, whether that artifact holds the first print, and its
+/// defensible earliest-disclosure lower bound (`ADR-FCST-02`, `ADR-DATA-07`).
+///
+/// The witness names its subject: rows of one lane share edition labels, so an artifact witnessed
+/// for one row says nothing about another. It also signs `first_print_available`, because a missing
+/// first print closes the row with its score withheld and only the witness may say so.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicationWitnessRecord {
     pub witness_id: String,
     pub witness_principal: String,
     pub trust_root_id: String,
+    pub opportunity: String,
+    pub cell: String,
     pub artifact_digest: WireDigest,
     pub edition: String,
+    pub first_print_available: bool,
     pub purpose: String,
     pub time_proof_source: TimeProofSource,
     pub earliest_disclosure_lower_bound_ns: Option<PosixNanos>,
@@ -2100,8 +2109,11 @@ impl PublicationWitnessRecord {
             witness_id: &'a str,
             witness_principal: &'a str,
             trust_root_id: &'a str,
+            opportunity: &'a str,
+            cell: &'a str,
             artifact_digest: &'a WireDigest,
             edition: &'a str,
+            first_print_available: bool,
             purpose: &'a str,
             time_proof_source: TimeProofSource,
             earliest_disclosure_lower_bound_ns: Option<PosixNanos>,
@@ -2122,8 +2134,11 @@ impl PublicationWitnessRecord {
                 witness_id: &self.witness_id,
                 witness_principal: &self.witness_principal,
                 trust_root_id: &self.trust_root_id,
+                opportunity: &self.opportunity,
+                cell: &self.cell,
                 artifact_digest: &self.artifact_digest,
                 edition: &self.edition,
+                first_print_available: self.first_print_available,
                 purpose: &self.purpose,
                 time_proof_source: self.time_proof_source,
                 earliest_disclosure_lower_bound_ns: self.earliest_disclosure_lower_bound_ns,
@@ -2170,6 +2185,24 @@ impl PublicationWitnessRecord {
         if self.time_proof_source != TimeProofSource::IndependentWitness {
             return Err(ForecastRegistryError::chronology_or_roster(
                 "publication witness cannot rely on host-clock timestamp (ADR-FCST-02 / E136)",
+                lane,
+            ));
+        }
+        if self.opportunity != snapshot.opportunity || self.cell != snapshot.cell {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "publication witness covers opportunity `{}` at cell `{}`, not `{}` at `{}`",
+                    self.opportunity, self.cell, snapshot.opportunity, snapshot.cell
+                ),
+                lane,
+            ));
+        }
+        if self.first_print_available != snapshot.first_print_available {
+            return Err(ForecastRegistryError::chronology_or_roster(
+                format!(
+                    "publication witness says first_print_available = {}, the snapshot says {}",
+                    self.first_print_available, snapshot.first_print_available
+                ),
                 lane,
             ));
         }
@@ -3701,7 +3734,8 @@ fn verify_recorded_resolution(
 ///   and stores resolving bytes verbatim in `cas`.
 /// - **Publication witness verification:** requires non-empty `publication_witness_id` and
 ///   verified `publication_witness` against `pub_trust` (Ed25519 `verify_strict` in live mode;
-///   rejects `HostClock`).
+///   rejects `HostClock`) for every outcome, a missing first print included. The witness names
+///   this opportunity and cell.
 /// - **Committed CAS scoring:** reads `distribution.bin` and `baseline.bin` directly from `cas`
 ///   via `CasStore::get_exchange` (verifying context + BLAKE3) and verifies `actual_value_scaled`
 ///   matches `decode_archived_actual_scaled(snapshot_artifact_bytes)`.
@@ -3812,6 +3846,16 @@ pub fn resolve_against_snapshot(
         Ok(r.digest().clone())
     };
 
+    // Verify the independent publication witness before anything closes the row (ADR-FCST-02). A
+    // closed row is immutable, so an unwitnessed "no first print" could bury a bad forecast.
+    let pub_wit = snapshot.publication_witness.as_ref().ok_or_else(|| {
+        ForecastRegistryError::chronology_or_roster(
+            "missing independent publication_witness record for this snapshot (ADR-FCST-02 / OPEN-FCST-1)",
+            &row.lane,
+        )
+    })?;
+    pub_wit.verify_against_trust_root(pub_trust, snapshot, allow_synthetic, &row.lane)?;
+
     // N8 (§11.7, §38.9, ADR-DATA-07): archive recovery missing first print -> stays Unresolved, score withheld.
     if !snapshot.first_print_available {
         let snap_cas_ref = archive_snapshot_bytes()?;
@@ -3839,15 +3883,6 @@ pub fn resolve_against_snapshot(
             .insert(snapshot.opportunity.clone(), receipt.clone());
         return Ok((receipt, snap_cas_ref));
     }
-
-    // Verify independent publication witness over archived artifact & disclosure bound (ADR-FCST-02).
-    let pub_wit = snapshot.publication_witness.as_ref().ok_or_else(|| {
-        ForecastRegistryError::chronology_or_roster(
-            "missing independent publication_witness record for first-print resolution (ADR-FCST-02 / OPEN-FCST-1)",
-            &row.lane,
-        )
-    })?;
-    pub_wit.verify_against_trust_root(pub_trust, snapshot, allow_synthetic, &row.lane)?;
 
     // N7: verify both committed `known_at` and snapshot ancestor upper bound precede witness_upper.
     reg.known_at

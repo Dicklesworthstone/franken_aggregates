@@ -1,6 +1,7 @@
 //! GATE-LEDGER-03 M0 fixture, controls F1–F6, R1–R2, V1, B1–B4, P1–P2,
 //! unit tests for all §13.4 types, planted negatives for all 6 BD-058 review fixes,
-//! dedicated per-step E2E test entry points, and all 4 property test suites (BD-058).
+//! and all 4 property test suites (BD-058). A crash here is an error returned by a live
+//! process; `crates/xtask/examples/ledger_03_case.rs` kills a real one at every boundary.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,7 +31,6 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
 use fquarry_wire::exact::{ExactRatio, PosixNanos};
 use proptest::prelude::*;
-use serde_json::json;
 use tempfile::tempdir;
 
 fn load_independent_schedule() -> IndependentFaultSchedule {
@@ -100,9 +100,7 @@ fn assert_scheduled_outcome(case: &FaultScheduleCase, outcome: &FaultCaseOutcome
                 outcome.immediate_refusal_code.as_deref(),
                 Some("FQUARRY-REF-310")
             );
-            assert!(outcome.writer_suspended_while_ambiguous);
-            assert!(outcome.live_writer_suspended);
-            assert!(outcome.value_after_recovery <= 1);
+            assert_possibly_published(case, outcome);
         }
         "F3" => {
             assert!(outcome.acknowledged);
@@ -120,7 +118,9 @@ fn assert_scheduled_outcome(case: &FaultScheduleCase, outcome: &FaultCaseOutcome
             assert_eq!(outcome.value_after_recovery, 0);
             if matches!(
                 case.boundary,
-                PublicationBoundary::HeadTempWrite | PublicationBoundary::HeadTempSync
+                PublicationBoundary::RecoveryMarkerDirSync
+                    | PublicationBoundary::HeadTempWrite
+                    | PublicationBoundary::HeadTempSync
             ) {
                 assert!(outcome.live_writer_suspended);
                 assert!(outcome.writer_suspended_while_ambiguous);
@@ -133,48 +133,105 @@ fn assert_scheduled_outcome(case: &FaultScheduleCase, outcome: &FaultCaseOutcome
                 outcome.immediate_refusal_code.as_deref(),
                 Some("FQUARRY-REF-310")
             );
-            assert!(outcome.writer_suspended_while_ambiguous);
-            assert!(outcome.live_writer_suspended);
-            assert_eq!(outcome.value_after_recovery, 1);
-            assert_eq!(outcome.recovery_selection.as_deref(), Some("CandidateHead"));
+            assert_possibly_published(case, outcome);
         }
         other => panic!("unexpected control `{other}`"),
     }
 }
 
-fn run_single_scheduled_case_for_e2e(case_id: &str) {
-    let schedule = load_independent_schedule();
-    let sched_digest = schedule.digest().unwrap();
-    let case = schedule
+/// The writer is suspended and recovery finds the head that is on disk: the old one when the rename itself failed, the
+/// new one when only the sync after it failed.
+fn assert_possibly_published(case: &FaultScheduleCase, outcome: &FaultCaseOutcome) {
+    assert!(outcome.writer_suspended_while_ambiguous);
+    assert!(outcome.live_writer_suspended);
+    assert!(!outcome.acknowledged);
+    let expected = match case.boundary {
+        PublicationBoundary::HeadAtomicRename => (0, Some("OldHead")),
+        PublicationBoundary::FinalDirSync => (1, Some("CandidateHead")),
+        other => panic!("{other:?} does not leave a possibly published head"),
+    };
+    assert_eq!(
+        (
+            outcome.value_after_recovery,
+            outcome.recovery_selection.as_deref()
+        ),
+        expected
+    );
+}
+
+/// The boundaries of one publication in commit order, written here by hand: §13.4's body, frame,
+/// marker and head, each with its write, sync, install and directory sync.
+const COMMIT_ORDER: [PublicationBoundary; 18] = [
+    PublicationBoundary::BodyWrite,
+    PublicationBoundary::BodySync,
+    PublicationBoundary::BodyInstall,
+    PublicationBoundary::BodyDirSync,
+    PublicationBoundary::FrameWrite,
+    PublicationBoundary::FrameSync,
+    PublicationBoundary::FrameInstall,
+    PublicationBoundary::FrameDirSync,
+    PublicationBoundary::RecoveryMarkerWrite,
+    PublicationBoundary::RecoveryMarkerSync,
+    PublicationBoundary::RecoveryMarkerInstall,
+    PublicationBoundary::RecoveryMarkerDirSync,
+    PublicationBoundary::HeadTempWrite,
+    PublicationBoundary::HeadTempSync,
+    PublicationBoundary::HeadAtomicRename,
+    PublicationBoundary::FinalDirSync,
+    PublicationBoundary::RecoveryMarkerCleanup,
+    PublicationBoundary::RecoveryMarkerCleanupSync,
+];
+
+/// A commit without a fault passes every boundary once, in order, and a fault stops it at its own boundary: nothing
+/// after the target runs, except that a failed marker cleanup no longer stops anything.
+#[test]
+fn a_commit_passes_the_18_boundaries_in_order_and_a_fault_fires_only_at_its_own() {
+    let dir = tempdir().unwrap();
+    let commit = |name: &str, hook: &BoundaryFaultHook| {
+        let cell = Cell::open(
+            dir.path().join(name),
+            increment_fixture_context(),
+            JournalLimits::default(),
+        )
+        .unwrap();
+        let mut writer = cell.claim_writer().unwrap();
+        writer
+            .commit_with_fault_hook(
+                None,
+                &increment_request(1),
+                |_, _| Ok(FrameDisposition::Committed),
+                hook,
+            )
+            .is_ok()
+    };
+
+    let recording = BoundaryFaultHook::recording();
+    assert!(commit("recording", &recording));
+    assert_eq!(recording.passed(), COMMIT_ORDER);
+    assert_eq!((recording.target(), recording.trigger_count()), (None, 0));
+
+    for (place, boundary) in COMMIT_ORDER.into_iter().enumerate() {
+        let hook = BoundaryFaultHook::new(boundary, StorageFailure::IoError);
+        let acknowledged = commit(&format!("{boundary:?}"), &hook);
+        assert_eq!(hook.passed(), COMMIT_ORDER[..=place]);
+        assert_eq!(hook.trigger_count(), 1);
+        assert!(hook.fired_at(boundary));
+        assert_eq!(acknowledged, boundary.side() == BarrierSide::AfterAck);
+    }
+
+    // The registered schedule is this list with every failure that M0 witnesses.
+    let scheduled: BTreeSet<_> = load_independent_schedule()
         .cases
         .iter()
-        .find(|c| c.case_id == case_id)
-        .unwrap_or_else(|| panic!("missing case `{case_id}` in independent schedule"));
-    let dir = tempdir().unwrap();
-    let cell_dir = dir.path().join(case_id);
-    let outcome = run_fault_case_on_cell(&cell_dir, case).unwrap();
-    assert_scheduled_outcome(case, &outcome);
-
-    let step_json = json!({
-        "boundary": format!("{:?}", outcome.boundary),
-        "side": format!("{:?}", outcome.side),
-        "failure": format!("{:?}", outcome.failure),
-        "head_before": outcome.head_before.as_ref().map_or("genesis", WireDigest::as_str),
-        "head_after": outcome.head_after_recovery.as_ref().map_or("genesis", WireDigest::as_str),
-        "value_before": outcome.value_before,
-        "value_after": outcome.value_after_recovery,
-        "inputs_digest": sched_digest.as_str(),
-        "receipt_id": "none",
-        "observed_exit_code": outcome.immediate_exit_code,
-        "observed_refusal_code": outcome.immediate_refusal_code,
-        "fault_fired_at_boundary": outcome.fault_fired_at_boundary,
-        "hook_trigger_count": outcome.hook_trigger_count,
-        "truncated_bytes_written": outcome.truncated_bytes_written,
-        "live_writer_suspended": outcome.live_writer_suspended,
-        "cleanup_pending": outcome.cleanup_pending,
-        "recovery_selection": outcome.recovery_selection,
-    });
-    println!("BD058_STEP_JSON={step_json}");
+        .map(|case| (case.boundary, format!("{:?}", case.failure)))
+        .collect();
+    let expected: BTreeSet<_> = COMMIT_ORDER
+        .into_iter()
+        .flat_map(|boundary| {
+            ["ProcessCrash", "NoSpace", "IoError"].map(|failure| (boundary, failure.to_owned()))
+        })
+        .collect();
+    assert_eq!(scheduled, expected);
 }
 
 #[test]
@@ -192,10 +249,12 @@ fn f1_through_f6_barrier_fault_matrix_and_corruption_quarantine() {
 
     // F6: completeness passes when every scheduled case ran, and FAILS (exit 8) if ANY case is missing!
     schedule.check_completeness(&executed).unwrap();
-    let mut incomplete = executed.clone();
-    incomplete.remove("f5_final_dir_sync_enospc");
-    let err_f6 = schedule.check_completeness(&incomplete).unwrap_err();
-    assert_eq!((err_f6.code, err_f6.exit_code), ("FQUARRY-REF-233", 8));
+    for case in &schedule.cases {
+        let mut incomplete = executed.clone();
+        assert!(incomplete.remove(&case.case_id), "ids are unique");
+        let err_f6 = schedule.check_completeness(&incomplete).unwrap_err();
+        assert_eq!((err_f6.code, err_f6.exit_code), ("FQUARRY-REF-233", 8));
+    }
 
     // Corruption quarantines lane with FQUARRY-REF-232 (exit 8) across HEAD, frame, body, and RECOVERY!
     for (suffix, boundary) in [
@@ -520,7 +579,45 @@ fn planted_negative_restore_checks_signed_checkpoint_and_committed_tail() {
             ("FQUARRY-REF-232", 8),
             "committed_tail `{tail}` must refuse with FQUARRY-REF-232"
         );
+        assert!(
+            !dir.path().join(suffix).exists(),
+            "committed_tail `{tail}` leaves no cell to write to"
+        );
     }
+
+    // 3c. A signed manifest and a caller agree on a head that the files do not have. Only the replay
+    // shows it, and by then the files are written: they must not be there as a cell.
+    let other_head = digest_of(b"a head that no file has");
+    let mut wrong_head = base_backup.clone();
+    wrong_head.manifest.witnessed_head = other_head.clone();
+    let wrong_head = resign(wrong_head);
+    let target = dir.path().join("clean_wrong_head");
+    let restore =
+        |backup, head| restore_clean_host(backup, &target, &ctx, &vk, "fquarry-ledger-0.1.0", head);
+    let err_head = restore(&wrong_head, &other_head).unwrap_err();
+    assert_eq!((err_head.code, err_head.exit_code), ("FQUARRY-REF-233", 8));
+    assert!(!target.exists());
+    // What the refused restore wrote stays beside it, and the next one does not build on that.
+    let err_leftover = restore(&base_backup, &witnessed_head).unwrap_err();
+    assert_eq!(err_leftover.code, "FQUARRY-REF-232");
+    assert!(!target.exists());
+
+    // 3d. A target that cannot be written is a storage failure, not a failed verification.
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let err_storage = restore_clean_host(
+        &base_backup,
+        &file.join("cell"),
+        &ctx,
+        &vk,
+        "fquarry-ledger-0.1.0",
+        &witnessed_head,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err_storage.code, err_storage.exit_code),
+        ("FQUARRY-REF-235", 5)
+    );
 
     // Empty checkpoint `""` is explicitly admitted at M0 alongside `"genesis"`.
     let mut empty_ckpt = base_backup;
@@ -1030,643 +1127,154 @@ fn planted_negative_replay_budget_wired_into_real_journal_and_archival_replay() 
     );
 }
 
-// ============================================================================
-// Dedicated per-step E2E entry points (each emits real parsed BD058_STEP_JSON)
-// ============================================================================
-
-#[test]
-fn e2e_fault_case_f1_body_write_crash() {
-    run_single_scheduled_case_for_e2e("f1_body_write_crash");
-}
-#[test]
-fn e2e_fault_case_f4_body_sync_enospc() {
-    run_single_scheduled_case_for_e2e("f4_body_sync_enospc");
-}
-#[test]
-fn e2e_fault_case_f4_frame_write_enospc() {
-    run_single_scheduled_case_for_e2e("f4_frame_write_enospc");
-}
-#[test]
-fn e2e_fault_case_f4_frame_sync_io() {
-    run_single_scheduled_case_for_e2e("f4_frame_sync_io");
-}
-#[test]
-fn e2e_fault_case_f1_recovery_marker_crash() {
-    run_single_scheduled_case_for_e2e("f1_recovery_marker_crash");
-}
-#[test]
-fn e2e_fault_case_f4_recovery_marker_sync_io() {
-    run_single_scheduled_case_for_e2e("f4_recovery_marker_sync_io");
-}
-#[test]
-fn e2e_fault_case_f4_head_temp_enospc() {
-    run_single_scheduled_case_for_e2e("f4_head_temp_enospc");
-}
-#[test]
-fn e2e_fault_case_f4_head_temp_sync_io() {
-    run_single_scheduled_case_for_e2e("f4_head_temp_sync_io");
-}
-#[test]
-fn e2e_fault_case_f2_head_rename_crash() {
-    run_single_scheduled_case_for_e2e("f2_head_rename_crash");
-}
-#[test]
-fn e2e_fault_case_f2_final_dir_sync_crash() {
-    run_single_scheduled_case_for_e2e("f2_final_dir_sync_crash");
-}
-#[test]
-fn e2e_fault_case_f5_final_dir_sync_enospc() {
-    run_single_scheduled_case_for_e2e("f5_final_dir_sync_enospc");
-}
-#[test]
-fn e2e_fault_case_f5_final_dir_sync_io() {
-    run_single_scheduled_case_for_e2e("f5_final_dir_sync_io");
-}
-#[test]
-fn e2e_fault_case_f3_ack_committed() {
-    run_single_scheduled_case_for_e2e("f3_ack_committed");
-}
-
-#[test]
-fn e2e_step_f6_matrix_completeness() {
-    let schedule = load_independent_schedule();
-    let sched_digest = schedule.digest().unwrap();
-    let executed: BTreeSet<String> = schedule.cases.iter().map(|c| c.case_id.clone()).collect();
-    schedule.check_completeness(&executed).unwrap();
-    let mut incomplete = executed.clone();
-    incomplete.remove("f5_final_dir_sync_enospc");
-    let err = schedule.check_completeness(&incomplete).unwrap_err();
-    assert_eq!((err.code, err.exit_code), ("FQUARRY-REF-233", 8));
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "MatrixCompleteness",
-            "side": "BothSides",
-            "failure": "MissingCaseControlF6",
-            "head_before": sched_digest.as_str(),
-            "head_after": sched_digest.as_str(),
-            "value_before": executed.len(),
-            "value_after": incomplete.len(),
-            "inputs_digest": sched_digest.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_r1_backup_and_restore_clean() {
-    let dir = tempdir().unwrap();
-    let src_dir = dir.path().join("src_host");
-    let clean_dir = dir.path().join("clean_host");
-    let ctx = increment_fixture_context();
-    let cell = Cell::open(&src_dir, ctx.clone(), JournalLimits::default()).unwrap();
-    let mut writer = cell.claim_writer().unwrap();
-    writer
-        .commit(None, &increment_request(1), |_, _| {
-            Ok(FrameDisposition::Committed)
-        })
-        .unwrap();
-    drop(writer);
-    let head_before = cell.read().unwrap().tip().unwrap().digest().clone();
-    let val_before = committed_increment_value(&cell).unwrap();
-
-    let sk = SigningKey::from_bytes(&[11u8; 32]);
-    let vk = sk.verifying_key();
-    let backup = create_authenticated_backup(
-        &src_dir,
-        &ctx,
-        &sk,
-        "backup-key-m0-v1",
-        vec!["fquarry-ledger-0.1.0".into()],
-    )
-    .unwrap();
-    let restored = restore_clean_host(
-        &backup,
-        &clean_dir,
-        &ctx,
-        &vk,
-        "fquarry-ledger-0.1.0",
-        &head_before,
-    )
-    .unwrap();
-    let head_after = restored.read().unwrap().tip().unwrap().digest().clone();
-    let val_after = committed_increment_value(&restored).unwrap();
-    assert_eq!(head_before, head_after);
-    assert_eq!((val_before, val_after), (1, 1));
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "BackupManifest",
-            "side": "AfterAck",
-            "failure": "None",
-            "head_before": head_before.as_str(),
-            "head_after": head_after.as_str(),
-            "value_before": val_before,
-            "value_after": val_after,
-            "inputs_digest": backup.manifest.raw_bytes,
-            "receipt_id": "none",
-            "observed_exit_code": 0,
-            "observed_refusal_code": serde_json::Value::Null,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_r1_exact_retry_after_restore() {
-    let dir = tempdir().unwrap();
-    let src_dir = dir.path().join("src_host");
-    let clean_dir = dir.path().join("clean_host");
-    let ctx = increment_fixture_context();
-    let req = increment_request(1);
-    let cell = Cell::open(&src_dir, ctx.clone(), JournalLimits::default()).unwrap();
-    let mut writer = cell.claim_writer().unwrap();
-    let orig = writer
-        .commit(None, &req, |_, _| Ok(FrameDisposition::Committed))
-        .unwrap();
-    drop(writer);
-    let head_before = cell.read().unwrap().tip().unwrap().digest().clone();
-
-    let sk = SigningKey::from_bytes(&[11u8; 32]);
-    let vk = sk.verifying_key();
-    let backup = create_authenticated_backup(
-        &src_dir,
-        &ctx,
-        &sk,
-        "backup-key-m0-v1",
-        vec!["fquarry-ledger-0.1.0".into()],
-    )
-    .unwrap();
-    let restored = restore_clean_host(
-        &backup,
-        &clean_dir,
-        &ctx,
-        &vk,
-        "fquarry-ledger-0.1.0",
-        &head_before,
-    )
-    .unwrap();
-    let val_before = committed_increment_value(&restored).unwrap();
-    let tip = restored.read().unwrap().tip().cloned();
-    let mut rw = restored.claim_writer().unwrap();
-    let retry = rw
-        .commit(tip.as_ref(), &req, |_, _| Ok(FrameDisposition::Committed))
-        .unwrap();
-    drop(rw);
-    assert_eq!(retry.kind, AppendKind::ExactRetry);
-    assert_eq!(retry.result, orig.result);
-    let head_after = restored.read().unwrap().tip().unwrap().digest().clone();
-    let val_after = committed_increment_value(&restored).unwrap();
-    assert_eq!((val_before, val_after), (1, 1));
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "RestoreExactRetry",
-            "side": "AfterAck",
-            "failure": "None",
-            "head_before": head_before.as_str(),
-            "head_after": head_after.as_str(),
-            "value_before": val_before,
-            "value_after": val_after,
-            "inputs_digest": backup.manifest.raw_bytes,
-            "receipt_id": "none",
-            "observed_exit_code": 0,
-            "observed_refusal_code": serde_json::Value::Null,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_r2_restore_auth_and_gap() {
-    let dir = tempdir().unwrap();
-    let src_dir = dir.path().join("src_host");
-    let ctx = increment_fixture_context();
-    let cell = Cell::open(&src_dir, ctx.clone(), JournalLimits::default()).unwrap();
-    let mut writer = cell.claim_writer().unwrap();
-    writer
-        .commit(None, &increment_request(1), |_, _| {
-            Ok(FrameDisposition::Committed)
-        })
-        .unwrap();
-    drop(writer);
-    let head_before = cell.read().unwrap().tip().unwrap().digest().clone();
-
-    let sk = SigningKey::from_bytes(&[11u8; 32]);
-    let vk = sk.verifying_key();
-    let backup = create_authenticated_backup(
-        &src_dir,
-        &ctx,
-        &sk,
-        "backup-key-m0-v1",
-        vec!["fquarry-ledger-0.1.0".into()],
-    )
-    .unwrap();
-
-    let mut bad_sig = backup.clone();
-    bad_sig.manifest.signature.signature_hex = "00".repeat(64);
-    let err_sig = restore_clean_host(
-        &bad_sig,
-        &dir.path().join("bad_sig"),
-        &ctx,
-        &vk,
-        "fquarry-ledger-0.1.0",
-        &head_before,
-    )
-    .unwrap_err();
-    assert_eq!((err_sig.code, err_sig.exit_code), ("FQUARRY-REF-232", 8));
-
-    let newer = digest_of(b"witnessed-head-ahead");
-    let err_gap = restore_clean_host(
-        &backup,
-        &dir.path().join("gap"),
-        &ctx,
-        &vk,
-        "fquarry-ledger-0.1.0",
-        &newer,
-    )
-    .unwrap_err();
-    assert_eq!((err_gap.code, err_gap.exit_code), ("FQUARRY-REF-233", 8));
-
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "RestoreVerify",
-            "side": "AfterAck",
-            "failure": "AuthAndWitnessGap",
-            "head_before": head_before.as_str(),
-            "head_after": newer.as_str(),
-            "value_before": 1,
-            "value_after": 0,
-            "inputs_digest": backup.manifest.raw_bytes,
-            "receipt_id": "none",
-            "observed_exit_code": err_gap.exit_code,
-            "observed_refusal_code": err_gap.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_v1_versioned_archival_replay() {
-    let dir = tempdir().unwrap();
-    let ctx = JournalContext::new(
-        "archival-scale-cell",
-        SimRunId::new("bd058-v1-run").unwrap(),
-        SimWorldId::new("bd058-v1-world").unwrap(),
-        EvidenceCutId::new("cut.bd058.v1").unwrap(),
-    )
-    .unwrap();
-    let cell = Cell::open(dir.path().join("v1_cell"), ctx, JournalLimits::default()).unwrap();
-    let occ = OccurrenceId::new("scale-ticket-0001").unwrap();
-    let req = EffectRequest::new(
-        EffectIdentity {
-            occurrence: occ.clone(),
-            effect: DomainEffectKey::new("scale-mass-0001").unwrap(),
-            transition: EffectTransitionKey::new("weigh-0001").unwrap(),
-            phase: EffectPhase::Settled,
-            predecessor: None,
-        },
-        br#"{"st":3}"#,
-        DecodeBudget::new(65536, 65536, 8, 64),
-    )
-    .unwrap();
-    let mut writer = cell.claim_writer().unwrap();
-    writer
-        .commit(None, &req, |_, _| Ok(FrameDisposition::Committed))
-        .unwrap();
-    drop(writer);
-    let journal = cell.read().unwrap();
-    let event = ArchivedPhysicalEvent {
-        source_id: "ticket.scale.0001".into(),
-        canonical_bytes_hex: hex_encode(br#"{"st":3}"#),
-        mass_short_tons: ExactRatio::reduced(3, 1).unwrap(),
-        valid_at: PosixNanos(1_796_000_000_000_000_000),
-        observed_at: PosixNanos(1_796_000_000_000_000_050),
-        recorded_at: PosixNanos(1_796_000_000_000_000_100),
-        original_cut: EvidenceCutId::new("cut.bd058.v1").unwrap(),
-    };
-    let orig_spec = InterpretationSpec {
-        decoder: ARCHIVAL_DECODER_V1.into(),
-        upcasts: vec![UPCAST_IDENTITY_V1.into()],
-        rules: RULE_QUANTUM_1_ST_V1.into(),
-    };
-    let rev_spec = InterpretationSpec {
-        decoder: ARCHIVAL_DECODER_V1.into(),
-        upcasts: vec![
-            UPCAST_IDENTITY_V1.into(),
-            UPCAST_QUANTUM_SPLIT_HALF_ST_V2.into(),
-        ],
-        rules: RULE_QUANTUM_0_5_ST_V2.into(),
-    };
-    let p_orig = replay_archived_event_from_journal(
-        &journal,
-        &occ,
-        &event,
-        &orig_spec,
-        ReplayBudget::default_ledger(),
-    )
-    .unwrap();
-    let p_rev = replay_archived_event_from_journal(
-        &journal,
-        &occ,
-        &event,
-        &rev_spec,
-        ReplayBudget::default_ledger(),
-    )
-    .unwrap();
-    assert_eq!((p_orig.reporting_quanta, p_rev.reporting_quanta), (3, 6));
-    assert_ne!(p_orig.output_digest, p_rev.output_digest);
-
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "InterpretationSpec",
-            "side": "AfterAck",
-            "failure": "None",
-            "head_before": p_orig.output_digest.as_str(),
-            "head_after": p_rev.output_digest.as_str(),
-            "value_before": p_orig.reporting_quanta,
-            "value_after": p_rev.reporting_quanta,
-            "inputs_digest": p_orig.source_head.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": 0,
-            "observed_refusal_code": serde_json::Value::Null,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_b1_decode_limit() {
-    let budget = default_budget();
-    let meter = ReplayBudgetMeter::new(budget).unwrap();
-    let ok = meter.decode_rle_bounded(&[64u8, b'A']).unwrap();
-    let err = meter.decode_rle_bounded(&[65u8, b'A']).unwrap_err();
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_236, 8));
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "DecodeBudget",
-            "side": "BeforeReplacement",
-            "failure": "DecodeBudget",
-            "head_before": digest_of(&ok).as_str(),
-            "head_after": digest_of(&ok).as_str(),
-            "value_before": ok.len(),
-            "value_after": 65,
-            "inputs_digest": budget_dig.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_b2_reference_cycle() {
-    let budget = default_budget();
-    let meter = ReplayBudgetMeter::new(budget).unwrap();
-    let mut cycle = BTreeMap::new();
-    cycle.insert("A".into(), vec!["B".into()]);
-    cycle.insert("B".into(), vec!["A".into()]);
-    let err = meter.check_reference_graph(&cycle).unwrap_err();
-    assert_eq!(err.fault, Some(ReplayFault::ReferenceCycle));
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_236, 8));
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "ReferenceCycle",
-            "side": "BeforeReplacement",
-            "failure": "ReferenceCycle",
-            "head_before": budget_dig.as_str(),
-            "head_after": budget_dig.as_str(),
-            "value_before": 2,
-            "value_after": 0,
-            "inputs_digest": budget_dig.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_b3_arithmetic_quota() {
-    let budget = default_budget();
-    let mut meter = ReplayBudgetMeter::new(budget).unwrap();
-    let mut acc = 0i128;
-    for _ in 0..8 {
-        acc = meter.checked_add_i128(acc, 10).unwrap();
-    }
-    let err = meter.checked_add_i128(acc, 10).unwrap_err();
-    assert_eq!(err.fault, Some(ReplayFault::ArithmeticBudget));
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_237, 3));
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "ArithmeticBudget",
-            "side": "BeforeReplacement",
-            "failure": "ArithmeticBudget",
-            "head_before": budget_dig.as_str(),
-            "head_after": budget_dig.as_str(),
-            "value_before": 8,
-            "value_after": 9,
-            "inputs_digest": budget_dig.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_b4_overflow_separation() {
-    let budget = default_budget();
-    let mut meter = ReplayBudgetMeter::new(budget).unwrap();
-    let err = meter.checked_add_i128(i128::MAX, 1).unwrap_err();
-    assert_eq!(err.fault, None);
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_104, 3));
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "CheckedOverflow104",
-            "side": "BeforeReplacement",
-            "failure": "Overflow104",
-            "head_before": budget_dig.as_str(),
-            "head_after": budget_dig.as_str(),
-            "value_before": 0,
-            "value_after": 0,
-            "inputs_digest": budget_dig.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_p1_same_timestamp_cascade() {
-    let budget = default_budget();
-    let mut state = CommittedLogicalState::new(digest_of(b"p1-e2e-head"), 100);
-    apply_transition_group_atomic(&mut state, budget, &[200, 200, 200, 200]).unwrap();
-    let head_before = state.head_digest.clone();
-    let val_before = state.applied_transitions;
-    let err = apply_transition_group_atomic(&mut state, budget, &[200]).unwrap_err();
-    assert_eq!(err.fault, Some(ReplayFault::SameTimestampProgress));
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_237, 3));
-    assert_eq!(state.head_digest, head_before);
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "SameTimestampProgress",
-            "side": "BeforeReplacement",
-            "failure": "SameTimestampProgress",
-            "head_before": head_before.as_str(),
-            "head_after": state.head_digest.as_str(),
-            "value_before": val_before,
-            "value_after": state.applied_transitions,
-            "inputs_digest": budget_dig.as_str(),
-            "receipt_id": "none",
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
-#[test]
-fn e2e_step_p2_pivot_budget() {
-    let budget = default_budget();
-    let mut meter = ReplayBudgetMeter::new(budget).unwrap();
-    let mut last_ok = 0u64;
-    for _ in 0..12 {
-        last_ok = meter.charge_pivot().unwrap();
-    }
-    let err = meter.charge_pivot().unwrap_err();
-    assert_eq!(err.fault, Some(ReplayFault::IterationBudget));
-    assert_eq!((err.code, err.exit_code), (FQUARRY_REF_237, 3));
-    let budget_dig = digest_of(&budget.canonical_jcs_bytes().unwrap());
-    let sched_digest = load_independent_schedule().digest().unwrap();
-    println!(
-        "BD058_STEP_JSON={}",
-        json!({
-            "boundary": "IterationBudget",
-            "side": "BeforeReplacement",
-            "failure": "IterationBudget",
-            "head_before": budget_dig.as_str(),
-            "head_after": budget_dig.as_str(),
-            "value_before": last_ok,
-            "value_after": last_ok + 1,
-            "inputs_digest": sched_digest.as_str(),
-            "receipt_id": format!("self-verified-bd058-{}", sched_digest.as_str()),
-            "observed_exit_code": err.exit_code,
-            "observed_refusal_code": err.code,
-        })
-    );
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    // Property (a): across random schedules and up to 4 acked increments, recovered value == acked or acked + 1, never more.
+    // Property (a): up to 8 increments, each interrupted by any case of the schedule or by none. After recovery the
+    // value is the number of acknowledged increments, or one more, and the retry brings it to exactly one more.
     #[test]
     fn prop_fault_schedule_recovers_acked_or_acked_plus_one_only(
-        acked_prefix in 0u64..=4,
-        case_idx in 0usize..13,
+        faults in prop::collection::vec(prop::option::of(any::<prop::sample::Index>()), 1..=8),
     ) {
-        let sched = load_independent_schedule();
-        let case = &sched.cases[case_idx];
+        let schedule = load_independent_schedule();
         let dir = tempdir().unwrap();
         let cell_dir = dir.path().join("prop_cell");
-        let ctx = increment_fixture_context();
-        let cell = Cell::open(&cell_dir, ctx.clone(), JournalLimits::default()).unwrap();
-        for i in 1..=acked_prefix {
-            let mut w = cell.claim_writer().unwrap();
+        let context = increment_fixture_context();
+        Cell::open(&cell_dir, context.clone(), JournalLimits::default()).unwrap();
+        for (acknowledged, fault) in faults.iter().enumerate() {
+            let acknowledged = acknowledged as u64;
+            let request = increment_request(acknowledged + 1);
+            let open = || Cell::open_existing(&cell_dir, context.clone(), JournalLimits::default());
+            let hook = fault.as_ref().map_or_else(BoundaryFaultHook::recording, |index| {
+                let case = index.get(&schedule.cases);
+                BoundaryFaultHook::new(case.boundary, case.failure)
+            });
+            let cell = open().unwrap();
             let tip = cell.read().unwrap().tip().cloned();
-            w.commit(tip.as_ref(), &increment_request(i + 100), |_, _| {
-                Ok(FrameDisposition::Committed)
-            })
-            .unwrap();
-        }
-        let outcome = run_fault_case_on_cell(&cell_dir, case).unwrap();
-        prop_assert!(outcome.fault_fired_at_boundary);
-        prop_assert_eq!(outcome.hook_trigger_count, 1);
-        if outcome.acknowledged {
-            prop_assert_eq!(outcome.value_after_recovery, acked_prefix + 1);
-        } else {
-            prop_assert!(
-                outcome.value_after_recovery == acked_prefix
-                    || outcome.value_after_recovery == acked_prefix + 1
-            );
+            let mut writer = cell.claim_writer().unwrap();
+            let answered = writer
+                .commit_with_fault_hook(
+                    tip.as_ref(),
+                    &request,
+                    |_, _| Ok(FrameDisposition::Committed),
+                    &hook,
+                )
+                .is_ok();
+            drop(writer);
+            prop_assert_eq!(hook.trigger_count(), u64::from(fault.is_some()));
+
+            if cell_dir.join("RECOVERY").exists() {
+                Cell::open_for_recovery(&cell_dir, context.clone(), JournalLimits::default())
+                    .unwrap()
+                    .recover_occurrence_guarded(&request.identity().occurrence, |_| Ok(()))
+                    .unwrap();
+            }
+            let recovered = committed_increment_value(&open().unwrap()).unwrap();
+            if answered {
+                prop_assert_eq!(recovered, acknowledged + 1);
+            } else {
+                prop_assert!((acknowledged..=acknowledged + 1).contains(&recovered));
+            }
+
+            let cell = open().unwrap();
+            let tip = cell.read().unwrap().tip().cloned();
+            let retried = cell
+                .claim_writer()
+                .unwrap()
+                .commit(tip.as_ref(), &request, |_, _| Ok(FrameDisposition::Committed))
+                .unwrap();
+            let already_there = recovered == acknowledged + 1;
+            prop_assert_eq!(retried.kind == AppendKind::ExactRetry, already_there);
+            prop_assert_eq!(committed_increment_value(&cell).unwrap(), acknowledged + 1);
+            prop_assert_eq!(cell.read().unwrap().entries().len() as u64, acknowledged + 1);
         }
     }
 
-    // Property (b): streaming decode never exceeds decoded_bytes limit and refuses exactly at limit + 1.
+    // Property (b): a random run-length input that decodes to about four times the limit or less is decoded exactly, in
+    // one allocation within the limit, or refused because it decodes to more.
     #[test]
-    fn prop_streaming_decode_refuses_exact_limit_plus_one(
-        limit in 1u64..=200,
-        actual_len in 0u64..=400,
+    fn prop_bounded_decode_refuses_exact_limit_plus_one(
+        (limit, runs) in (64u64..=8192).prop_flat_map(|limit| {
+            (Just(limit), prop::collection::vec(any::<(u8, u8)>(), 0..=(4 * limit as usize) / 128))
+        }),
     ) {
-        let mut b = default_budget();
-        b.decoded_bytes = limit;
-        b.encoded_bytes = 2048;
-        let meter = ReplayBudgetMeter::new(b).unwrap();
-        let mut rle = Vec::new();
-        let mut rem = actual_len;
-        while rem > 0 {
-            let chunk = rem.min(200) as u8;
-            rle.push(chunk);
-            rle.push(b'X');
-            rem -= u64::from(chunk);
-        }
-        let res = meter.decode_rle_bounded(&rle);
-        if actual_len <= limit {
-            let out = res.unwrap();
-            prop_assert_eq!(out.len() as u64, actual_len);
-        } else {
-            let err = res.unwrap_err();
-            prop_assert_eq!(err.fault, Some(ReplayFault::DecodeBudget));
-            prop_assert_eq!(err.code, FQUARRY_REF_236);
-        }
-    }
-
-    // Property (c): random reference graphs up to 20 nodes — every DAG within budget accepted, any added back-edge cycle rejected.
-    #[test]
-    fn prop_reference_graph_accepts_dag_and_rejects_any_cycle(
-        node_count in 2usize..=20,
-        edges in prop::collection::vec((0usize..20, 0usize..20), 0..24),
-        cycle_from in 0usize..20,
-    ) {
-        let mut dag: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for i in 0..node_count {
-            dag.insert(format!("n{i}"), Vec::new());
-        }
-        // Build strict DAG: only allow i -> j where i < j.
-        for (u, v) in edges {
-            let a = u % node_count;
-            let b = v % node_count;
-            if a < b {
-                let list = dag.get_mut(&format!("n{a}")).unwrap();
-                let target = format!("n{b}");
-                if !list.contains(&target) && list.len() < 8 {
-                    list.push(target);
-                }
+        let mut budget = default_budget();
+        budget.decoded_bytes = limit;
+        budget.encoded_bytes = 2 * runs.len() as u64 + 2;
+        let meter = ReplayBudgetMeter::new(budget).unwrap();
+        let encode = |runs: &[(u8, u8)]| runs.iter().flat_map(|&(n, byte)| [n, byte]).collect::<Vec<u8>>();
+        let expected: Vec<u8> = runs
+            .iter()
+            .flat_map(|&(n, byte)| std::iter::repeat_n(byte, usize::from(n)))
+            .collect();
+        match meter.decode_rle_bounded(&encode(&runs)) {
+            Ok(decoded) => {
+                prop_assert!(expected.len() as u64 <= limit);
+                prop_assert!(decoded.capacity() as u64 <= limit);
+                prop_assert_eq!(&decoded, &expected);
+            }
+            Err(error) => {
+                prop_assert!(expected.len() as u64 > limit);
+                prop_assert_eq!(error.fault, Some(ReplayFault::DecodeBudget));
+                prop_assert_eq!((error.code, error.exit_code), (FQUARRY_REF_236, 8));
             }
         }
-        let mut b = default_budget();
-        b.nesting = 64;
-        b.total_references = 10_000;
-        let meter = ReplayBudgetMeter::new(b).unwrap();
-        prop_assert!(meter.check_reference_graph(&dag).is_ok());
 
-        // Inject a cycle (self-loop on `u`).
-        let u = cycle_from % node_count;
-        dag.get_mut(&format!("n{u}")).unwrap().push(format!("n{u}"));
-        let err = meter.check_reference_graph(&dag).unwrap_err();
-        prop_assert_eq!(err.fault, Some(ReplayFault::ReferenceCycle));
-        prop_assert_eq!(err.code, FQUARRY_REF_236);
+        // The edge itself: exactly the limit is accepted, and one byte more is refused.
+        let mut full = vec![(255u8, b'x'); (limit / 255) as usize];
+        full.push(((limit % 255) as u8, b'x'));
+        let mut roomy = budget;
+        roomy.encoded_bytes = 2 * full.len() as u64 + 2;
+        let meter = ReplayBudgetMeter::new(roomy).unwrap();
+        prop_assert_eq!(meter.decode_rle_bounded(&encode(&full)).unwrap().len() as u64, limit);
+        full.push((1, b'y'));
+        prop_assert!(meter.decode_rle_bounded(&encode(&full)).is_err());
+    }
+
+    // Property (c): any directed graph of up to 64 nodes is refused exactly when it has a cycle. Whether it has one is
+    // decided here by removing nodes without references until none is left (Kahn), not by the checked depth-first walk.
+    #[test]
+    fn prop_reference_graph_refuses_exactly_the_cyclic_graphs(
+        node_count in 1usize..=64,
+        forward_only in any::<bool>(),
+        edges in prop::collection::vec((any::<prop::sample::Index>(), any::<prop::sample::Index>()), 0..=96),
+    ) {
+        let mut graph: BTreeMap<String, Vec<String>> =
+            (0..node_count).map(|node| (format!("n{node}"), Vec::new())).collect();
+        for (from, to) in &edges {
+            let (from, to) = (from.index(node_count), to.index(node_count));
+            if !forward_only || from < to {
+                graph.get_mut(&format!("n{from}")).unwrap().push(format!("n{to}"));
+            }
+        }
+        let mut left = graph.clone();
+        loop {
+            let free: Vec<String> = left
+                .iter()
+                .filter(|(_, references)| !references.iter().any(|to| left.contains_key(to)))
+                .map(|(node, _)| node.clone())
+                .collect();
+            if free.is_empty() {
+                break;
+            }
+            left.retain(|node, _| !free.contains(node));
+        }
+        let cyclic = !left.is_empty();
+        prop_assert!(!(forward_only && cyclic));
+
+        let mut budget = default_budget();
+        budget.nesting = 64;
+        budget.references_per_node = 96;
+        budget.total_references = 96;
+        let checked = ReplayBudgetMeter::new(budget).unwrap().check_reference_graph(&graph);
+        if cyclic {
+            let error = checked.unwrap_err();
+            prop_assert_eq!(error.fault, Some(ReplayFault::ReferenceCycle));
+            prop_assert_eq!((error.code, error.exit_code), (FQUARRY_REF_236, 8));
+        } else {
+            let references: usize = graph.values().map(Vec::len).sum();
+            prop_assert_eq!(checked.unwrap(), references as u64);
+        }
     }
 
     // Property (d): a failed same-timestamp transition group NEVER changes committed head, logical time, or same_timestamp_count.

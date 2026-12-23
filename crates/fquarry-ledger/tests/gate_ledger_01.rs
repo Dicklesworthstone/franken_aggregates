@@ -14,6 +14,7 @@ use cell_fixture::{admit, assert_error, context, fulfil, open, request, reserve,
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EvidenceCutId, OccurrenceId, SimRunId, SimWorldId,
 };
+use fquarry_core::kernelctl::DeterminismClass;
 use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend, RecoveryOutcome, RecoverySelection};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
@@ -23,6 +24,7 @@ use fquarry_ledger::journal::{
     AppendKind, JournalContext, JournalEntry, JournalError, JournalLimits, JournalStore,
     JournalTip, VerifiedJournal,
 };
+use fquarry_ledger::witness::{JournalReplayBundle, ReplayBinding};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs};
 use fquarry_wire::exact::ExactU128;
@@ -506,6 +508,24 @@ fn objects(root: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+/// Every file below `root` with its bytes.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                found.insert(path, bytes);
+            }
+        }
+    }
+    found
+}
+
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
         cases,
@@ -853,6 +873,53 @@ proptest! {
     #[test]
     fn total_debit_is_the_sum_of_distinct_authorized_transitions(sequence in ops()) {
         debit_is_the_sum_of_distinct_transitions(&sequence, JournalEntry::applies_effect)?;
+    }
+
+    /// BD-009 property (c), INV-LEDGER-4: reading and exporting a journal that holds retries, aliases and
+    /// refusals leaves its head, effect index, balances and every stored byte as they were.
+    #[test]
+    fn replaying_a_committed_journal_changes_nothing(
+        sent in prop::collection::vec((0_u8..8, 0_u8..4, 1_u64..=60), 0..=32),
+    ) {
+        let (_dir, root, cell) = new_cell();
+        let mut writer = cell.claim_writer().unwrap();
+        let mut tip = writer.commit(None, &reserve("reserve:1", 100), admit).unwrap().tip;
+        for (attempt, ticket, quantity) in sent {
+            let effect = request(
+                &format!("attempt:{attempt}"),
+                "shipment:1",
+                &format!("ticket:{ticket}"),
+                EffectPhase::Fulfilled,
+                Some("lease:1"),
+                quantity,
+            );
+            match writer.commit(Some(&tip), &effect, admit) {
+                Ok(committed) => tip = committed.tip,
+                Err(error) => assert_error(error, "FQUARRY-REF-306", 6),
+            }
+        }
+        let binding = || ReplayBinding {
+            build: frame_digest(b"build").unwrap(),
+            interpretation: frame_digest(b"interpretation").unwrap(),
+            class: DeterminismClass::Exact,
+            target: "synthetic".into(),
+            synthetic: true,
+        };
+        let export = |journal: &VerifiedJournal| {
+            let bundle = JournalReplayBundle::from_verified(journal, binding()).unwrap();
+            bundle.to_canonical_bytes().unwrap()
+        };
+        let (stored, journal, balances) = (files(&root), cell.read().unwrap(), summary(&cell));
+        let exported = export(&journal);
+
+        let reopened = open(&root);
+        let replayed = reopened.read().unwrap();
+        prop_assert_eq!(export(&replayed), exported);
+        prop_assert_eq!(replayed.tip(), Some(&tip));
+        prop_assert_eq!(replayed.entries().len(), journal.entries().len());
+        prop_assert!(replayed.effect_index() == journal.effect_index());
+        prop_assert_eq!(summary(&reopened), balances);
+        prop_assert!(files(&root) == stored, "a replay wrote to the cell");
     }
 }
 

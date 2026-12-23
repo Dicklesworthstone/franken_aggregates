@@ -7,13 +7,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-pub const FQUARRY_REF_104: &str = "FQUARRY-REF-104";
-pub const FQUARRY_REF_236: &str = "FQUARRY-REF-236";
-pub const FQUARRY_REF_237: &str = "FQUARRY-REF-237";
+pub use crate::FQUARRY_REF_236;
+
+pub const FQUARRY_REF_104: &str = RefusalCode::Ref104.as_str();
+pub const FQUARRY_REF_237: &str = RefusalCode::Ref237.as_str();
 
 /// Verbatim §13.4 `ReplayBudget` (8 positive ceilings; single workspace owner).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,9 +180,9 @@ impl ReplayBudgetMeter {
         (self.last_timestamp, self.same_ts_used)
     }
 
-    /// Control B1: streaming bounded decode of a run-length compressed byte stream
-    /// (`[count: u8, byte: u8]*`), checking encoded length BEFORE allocation and decoded
-    /// size WHILE streaming so allocation NEVER exceeds `budget.decoded_bytes`!
+    /// Control B1: bounded decode of a run-length compressed byte stream (`[count: u8, byte: u8]*`).
+    /// The encoded length and the decoded length are checked before the one allocation, which
+    /// never exceeds `budget.decoded_bytes`.
     pub fn decode_rle_bounded(&self, encoded: &[u8]) -> Result<Vec<u8>, ReplayBudgetError> {
         if encoded.len() as u64 > self.budget.encoded_bytes {
             return Err(ReplayBudgetError::from_fault(
@@ -198,28 +200,27 @@ impl ReplayBudgetMeter {
                 "malformed odd-length RLE stream",
             ));
         }
-        let max_dec = usize::try_from(self.budget.decoded_bytes).unwrap_or(usize::MAX);
-        let mut out = Vec::with_capacity(max_dec.min(4096));
-        for &[count_u8, byte] in encoded.as_chunks::<2>().0 {
-            let count = usize::from(count_u8);
-            let next_len = out.len().checked_add(count).ok_or_else(|| {
-                ReplayBudgetError::from_fault(
-                    ReplayFault::DecodeBudget,
-                    "decoded byte count overflow",
-                )
-            })?;
-            if next_len > max_dec {
+        // The counts are summed first, so the output is allocated once and never above the limit.
+        let pairs = encoded.as_chunks::<2>().0;
+        let mut decoded_len = 0u64;
+        for &[count, _] in pairs {
+            decoded_len = decoded_len.saturating_add(u64::from(count));
+            if decoded_len > self.budget.decoded_bytes {
                 return Err(ReplayBudgetError::from_fault(
                     ReplayFault::DecodeBudget,
                     format!(
-                        "streaming decoded byte {} exceeds decoded_bytes limit {}",
-                        next_len, self.budget.decoded_bytes
+                        "decoded byte {decoded_len} exceeds decoded_bytes limit {}",
+                        self.budget.decoded_bytes
                     ),
                 ));
             }
-            for _ in 0..count {
-                out.push(byte);
-            }
+        }
+        let capacity = usize::try_from(decoded_len).map_err(|_| {
+            ReplayBudgetError::from_fault(ReplayFault::DecodeBudget, "decoded byte count overflow")
+        })?;
+        let mut out = Vec::with_capacity(capacity);
+        for &[count, byte] in pairs {
+            out.resize(out.len() + usize::from(count), byte);
         }
         Ok(out)
     }

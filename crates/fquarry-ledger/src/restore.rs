@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
@@ -18,7 +18,8 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-use crate::cell::Cell;
+use crate::FQUARRY_REF_235;
+use crate::cell::{Cell, CellError};
 use crate::journal::{JournalContext, JournalLimits};
 
 pub const BACKUP_MANIFEST_SCHEMA: &str = "fquarry.backup_manifest.v1";
@@ -102,7 +103,7 @@ pub struct RestoreError {
 impl RestoreError {
     pub fn integrity(msg: impl Into<String>) -> Self {
         Self {
-            code: "FQUARRY-REF-232",
+            code: crate::FQUARRY_REF_232,
             exit_code: 8,
             message: msg.into(),
         }
@@ -110,9 +111,27 @@ impl RestoreError {
 
     pub fn witness_or_reader(msg: impl Into<String>) -> Self {
         Self {
-            code: "FQUARRY-REF-233",
+            code: crate::FQUARRY_REF_233,
             exit_code: 8,
             message: msg.into(),
+        }
+    }
+
+    fn storage(path: &Path, error: io::Error) -> Self {
+        Self {
+            code: FQUARRY_REF_235,
+            exit_code: 5,
+            message: format!("{}: {error}", path.display()),
+        }
+    }
+}
+
+impl From<CellError> for RestoreError {
+    fn from(error: CellError) -> Self {
+        Self {
+            code: error.code(),
+            exit_code: error.exit_code(),
+            message: error.to_string(),
         }
     }
 }
@@ -137,11 +156,8 @@ pub fn create_authenticated_backup(
     key_id: impl Into<String>,
     readers: Vec<String>,
 ) -> Result<AuthenticatedBackup, RestoreError> {
-    let cell = Cell::open_existing(cell_dir, context.clone(), JournalLimits::default())
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    let journal = cell
-        .read()
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
+    let cell = Cell::open_existing(cell_dir, context.clone(), JournalLimits::default())?;
+    let journal = cell.read()?;
     let tip = journal.tip().ok_or_else(|| {
         RestoreError::witness_or_reader("cannot back up an empty cell with no committed head")
     })?;
@@ -189,6 +205,9 @@ pub fn create_authenticated_backup(
 ///   (`FQUARRY-REF-232`, exit 8),
 /// - unauthorized reader build version (`FQUARRY-REF-233`, exit 8),
 /// - gap between backup head and independently witnessed expected head (`FQUARRY-REF-233`, exit 8).
+///
+/// A storage failure is `FQUARRY-REF-235` (exit 5). The files are written and replayed under
+/// `<clean_dir>.restoring`, and `clean_dir` exists only once the replay has given the witnessed head.
 pub fn restore_clean_host(
     backup: &AuthenticatedBackup,
     clean_dir: &Path,
@@ -253,33 +272,29 @@ pub fn restore_clean_host(
         )));
     }
 
-    if clean_dir.exists() {
-        return Err(RestoreError::integrity(
-            "clean-host restore target directory must not already exist",
-        ));
+    let staging = {
+        let mut name = clean_dir.as_os_str().to_owned();
+        name.push(".restoring");
+        PathBuf::from(name)
+    };
+    for dir in [clean_dir, &staging] {
+        if dir.exists() {
+            return Err(RestoreError::integrity(format!(
+                "{} must not exist before a clean-host restore",
+                dir.display()
+            )));
+        }
     }
     let mut dirs_to_sync: BTreeSet<PathBuf> = BTreeSet::new();
-    fs::create_dir_all(clean_dir.join("objects"))
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    fs::create_dir_all(clean_dir.join("exchanges"))
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    dirs_to_sync.insert(clean_dir.to_path_buf());
-    dirs_to_sync.insert(clean_dir.join("objects"));
-    dirs_to_sync.insert(clean_dir.join("exchanges"));
+    dirs_to_sync.insert(staging.clone());
+    for name in ["objects", "exchanges"] {
+        let dir = staging.join(name);
+        fs::create_dir_all(&dir).map_err(|e| RestoreError::storage(&dir, e))?;
+        dirs_to_sync.insert(dir);
+    }
 
     // Install the clean host's permanent LOCK inode BEFORE placing restored control files.
-    {
-        let mut opts = OpenOptions::new();
-        opts.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let lock_file = opts
-            .open(clean_dir.join("LOCK"))
-            .map_err(|e| RestoreError::integrity(e.to_string()))?;
-        lock_file
-            .sync_all()
-            .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    }
+    write_file_synced(&staging.join("LOCK"), &[])?;
 
     for (rel, hex_val) in &backup.files_hex {
         if rel.is_empty()
@@ -309,9 +324,9 @@ pub fn restore_clean_host(
         if normal_count == 0 {
             return Err(RestoreError::integrity("empty relative path in backup"));
         }
-        let target = clean_dir.join(rel_path);
+        let target = staging.join(rel_path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| RestoreError::integrity(e.to_string()))?;
+            fs::create_dir_all(parent).map_err(|e| RestoreError::storage(parent, e))?;
             dirs_to_sync.insert(parent.to_path_buf());
         }
         let raw = decode_hex_vec(hex_val)
@@ -319,25 +334,17 @@ pub fn restore_clean_host(
         write_file_synced(&target, &raw)?;
     }
 
-    // Fsync every restored directory (children before parent) and the restore target's parent dir.
+    // Fsync every restored directory, children before parent.
     let mut ordered_dirs: Vec<PathBuf> = dirs_to_sync.into_iter().collect();
     ordered_dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
     for dir in &ordered_dirs {
         sync_directory(dir)?;
     }
-    if let Some(parent) = clean_dir.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        sync_directory(parent)?;
-    }
 
     // Re-verify full journal replay from genesis on the restored clean host and confirm head,
     // committed_tail count, and genesis continuity match the authenticated manifest!
-    let cell = Cell::open_existing(clean_dir, context.clone(), JournalLimits::default())
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
-    let journal = cell
-        .read()
-        .map_err(|e| RestoreError::integrity(e.to_string()))?;
+    let cell = Cell::open_existing(&staging, context.clone(), JournalLimits::default())?;
+    let journal = cell.read()?;
     let tip = journal.tip().ok_or_else(|| {
         RestoreError::integrity("restored cell has no committed journal head after replay")
     })?;
@@ -358,6 +365,14 @@ pub fn restore_clean_host(
             "restored journal tip sequence does not match contiguous genesis committed_tail",
         ));
     }
+
+    // Nobody can have opened the cell under its final name before this.
+    fs::rename(&staging, clean_dir).map_err(|e| RestoreError::storage(clean_dir, e))?;
+    match clean_dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => sync_directory(parent)?,
+        _ => sync_directory(Path::new("."))?,
+    }
+    let cell = Cell::open_existing(clean_dir, context.clone(), JournalLimits::default())?;
     Ok(cell)
 }
 
@@ -385,20 +400,18 @@ fn write_file_synced(path: &Path, bytes: &[u8]) -> Result<(), RestoreError> {
     opts.write(true).create_new(true);
     #[cfg(unix)]
     opts.mode(0o600);
-    let mut file = opts
-        .open(path)
-        .map_err(|e| RestoreError::integrity(format!("create restored file: {e}")))?;
-    file.write_all(bytes)
-        .map_err(|e| RestoreError::integrity(format!("write restored file: {e}")))?;
-    file.sync_all()
-        .map_err(|e| RestoreError::integrity(format!("fsync restored file: {e}")))?;
-    Ok(())
+    opts.open(path)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .map_err(|e| RestoreError::storage(path, e))
 }
 
 fn sync_directory(dir: &Path) -> Result<(), RestoreError> {
     File::open(dir)
         .and_then(|file| file.sync_all())
-        .map_err(|e| RestoreError::integrity(format!("fsync restored directory: {e}")))
+        .map_err(|e| RestoreError::storage(dir, e))
 }
 
 fn collect_dir_files(
@@ -407,9 +420,8 @@ fn collect_dir_files(
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), RestoreError> {
     let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| RestoreError::integrity(e.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
+        .and_then(Iterator::collect::<io::Result<_>>)
+        .map_err(|e| RestoreError::storage(dir, e))?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let path = entry.path();
@@ -426,7 +438,7 @@ fn collect_dir_files(
                 .map_err(|e| RestoreError::integrity(e.to_string()))?
                 .to_string_lossy()
                 .replace('\\', "/");
-            let bytes = fs::read(&path).map_err(|e| RestoreError::integrity(e.to_string()))?;
+            let bytes = fs::read(&path).map_err(|e| RestoreError::storage(&path, e))?;
             out.insert(rel, hex_encode(&bytes));
         }
     }

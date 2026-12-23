@@ -30,6 +30,7 @@ thread_local! {
 use fquarry_core::contract::authority::AuthorityError;
 use fquarry_core::contract::obligation::ObligationError;
 use fquarry_core::ids::{EvidenceCutId, OccurrenceId, WorldRef};
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::exchange::ExpectedParent;
@@ -42,7 +43,7 @@ use crate::backend::lock_exclusive;
 use crate::effect::{
     EffectError, EffectPreflight, EffectRequest, FrameDisposition, StoredDisposition,
 };
-use crate::fault::{BoundaryFaultHook, PublicationBoundary};
+use crate::fault::{BoundaryFaultHook, InstallBoundaries, PublicationBoundary};
 use crate::journal::{
     AppendKind, JournalContext, JournalError, JournalLimits, JournalStore, JournalTip,
     VerifiedJournal,
@@ -50,8 +51,8 @@ use crate::journal::{
 use crate::read_cut::{CutSelector, HeadObservations, ReadCutRequest, ReadSnapshot};
 use crate::replay::budget::ReplayBudget;
 
-pub const FQUARRY_REF_310: &str = "FQUARRY-REF-310";
-pub const FQUARRY_REF_532: &str = "FQUARRY-REF-532";
+pub const FQUARRY_REF_310: &str = RefusalCode::Ref310.as_str();
+pub const FQUARRY_REF_532: &str = RefusalCode::Ref532.as_str();
 const CONTEXT_SCHEMA: &str = "fquarry.cell-context.v1";
 const HEAD_SCHEMA: &str = "fquarry.cell-head.v1";
 const FENCE_SCHEMA: &str = "fquarry.cell-fence.v1";
@@ -896,16 +897,30 @@ impl Cell {
         &self,
         name: &str,
         bytes: &[u8],
-        boundaries: Option<(PublicationBoundary, PublicationBoundary)>,
+        boundaries: Option<InstallBoundaries>,
         fault: Option<&BoundaryFaultHook>,
     ) -> Result<(), CasError> {
         if regular_present(&self.path(name))? {
             return Err(CasError::Integrity("new cell control already exists"));
         }
-        let stage = stage_control_with_fault(&self.root, bytes, boundaries, fault)?;
+        let staging = boundaries.map(|[write, sync, ..]| (write, sync));
+        let mut stage = stage_control_with_fault(&self.root, bytes, staging, fault)?;
+        if let (Some(hook), Some([_, _, install, _])) = (fault, boundaries)
+            && let Some(err) = hook.inject_error(install, "install new cell control")
+        {
+            if hook.simulates_process_crash() {
+                stage.keep_on_drop = true;
+            }
+            return Err(err);
+        }
         fs::hard_link(&stage.path, self.path(name))
             .map_err(|e| CasError::io("install new cell control", e))?;
         drop(stage);
+        if let (Some(hook), Some([_, _, _, dir_sync])) = (fault, boundaries)
+            && let Some(err) = hook.inject_error(dir_sync, "sync cell namespace")
+        {
+            return Err(err);
+        }
         sync_directory(&self.root)
     }
 
@@ -932,6 +947,14 @@ impl Cell {
         }
         fs::remove_file(self.path("RECOVERY"))
             .map_err(|e| CasError::io("remove completed recovery marker", e))?;
+        if let Some(err) = fault.and_then(|hook| {
+            hook.inject_error(
+                PublicationBoundary::RecoveryMarkerCleanupSync,
+                "sync cell namespace",
+            )
+        }) {
+            return Err(err);
+        }
         sync_directory(&self.root)
     }
 }
@@ -1181,10 +1204,7 @@ impl CellWriter {
         if let Err(error) = self.cell.install_control_with_fault(
             "RECOVERY",
             &marker_bytes,
-            Some((
-                PublicationBoundary::RecoveryMarkerWrite,
-                PublicationBoundary::RecoveryMarkerSync,
-            )),
+            Some(PublicationBoundary::RECOVERY_MARKER),
             fault,
         ) {
             self.suspended = true;

@@ -26,7 +26,7 @@ pub enum AdoptedError {
 impl AdoptedError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unusable(_) => "FQUARRY-REF-267",
+            Self::Unusable(_) => crate::FQUARRY_REF_267,
             Self::Unreadable => crate::FQUARRY_REF_235,
         }
     }

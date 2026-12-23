@@ -112,18 +112,20 @@ fn make_signed_pub_witness(
     trust: &WitnessTrustConfig,
     witness_id: &str,
     artifact_digest: &WireDigest,
-    edition: &str,
-    disclosure_lo: Option<PosixNanos>,
+    spec: &SnapshotSpec<'_>,
 ) -> PublicationWitnessRecord {
     let mut pw = PublicationWitnessRecord {
         witness_id: witness_id.into(),
         witness_principal: trust.witness_principal.clone(),
         trust_root_id: trust.trust_root_id.clone(),
+        opportunity: spec.opp.into(),
+        cell: spec.cell.into(),
         artifact_digest: artifact_digest.clone(),
-        edition: edition.into(),
+        edition: spec.edition.into(),
+        first_print_available: spec.first_print_available,
         purpose: PUBLICATION_SIGNING_PURPOSE.into(),
         time_proof_source: TimeProofSource::IndependentWitness,
-        earliest_disclosure_lower_bound_ns: disclosure_lo,
+        earliest_disclosure_lower_bound_ns: spec.disclosure_lo.map(at),
         proof_digest: digest_of(b"pub-witness-proof"),
         signature: None,
     };
@@ -137,6 +139,7 @@ fn make_signed_pub_witness(
 
 struct SnapshotSpec<'a> {
     opp: &'a str,
+    cell: &'a str,
     lane: &'a str,
     edition: &'a str,
     disclosure_lo: Option<i128>,
@@ -149,6 +152,7 @@ impl SnapshotSpec<'static> {
     fn bls_first_print() -> Self {
         Self {
             opp: "opp.bls.wpu1321.2026-12",
+            cell: "WPU1321:2026-12",
             lane: "RL-AGG-03",
             edition: "preliminary_first_print",
             disclosure_lo: Some(300),
@@ -167,24 +171,17 @@ fn make_snapshot_and_artifact(
     let artifact_bytes =
         format!("{{\"actual_value_scaled\":\"{}\"}}", spec.actual_scaled).into_bytes();
     let artifact_digest = digest_of(&artifact_bytes);
-    let disc = spec.disclosure_lo.map(at);
-    let pub_wit = make_signed_pub_witness(
-        sk,
-        trust,
-        "pub.bls.2026-12.first",
-        &artifact_digest,
-        spec.edition,
-        disc,
-    );
+    let pub_wit =
+        make_signed_pub_witness(sk, trust, "pub.bls.2026-12.first", &artifact_digest, &spec);
     let snap = MirrorSnapshotOutcome {
         opportunity: spec.opp.into(),
         lane: spec.lane.into(),
         edition: spec.edition.into(),
         artifact_digest,
-        cell: "WPU1321:2026-12".into(),
+        cell: spec.cell.into(),
         publication_witness_id: "pub.bls.2026-12.first".into(),
         publication_witness: Some(pub_wit),
-        earliest_disclosure_lower_bound_ns: disc,
+        earliest_disclosure_lower_bound_ns: spec.disclosure_lo.map(at),
         first_print_available: spec.first_print_available,
         actual_value_scaled: Some(spec.actual_scaled),
         input_ancestor_upper_bound_ns: spec.ancestor_upper.map(at),
@@ -1109,6 +1106,79 @@ fn planted_negative_defect1_no_post_outcome_forgery_and_cas_scored_only() {
     );
 }
 
+/// A genuinely signed witness resolves only the row and cell it names, and only the witness can say
+/// that the first print is missing. A refusal leaves the row open, so the real print still scores it.
+#[test]
+fn a_publication_witness_speaks_only_for_its_own_row_and_cell() {
+    let dir = tempdir().unwrap();
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.bd020.subject").unwrap();
+    let cas = CasStore::open(dir.path().join("cas"), StoreLimits::default()).unwrap();
+    let (tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
+    let mut imported =
+        import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None).unwrap();
+    let due = SnapshotSpec::bls_first_print().opp;
+
+    // The same lane and edition label, witnessed for another row and carrying that row's number.
+    let (mut other_row, other_art) = make_snapshot_and_artifact(
+        &sk,
+        &trust,
+        SnapshotSpec {
+            opp: "opp.bls.wpu1322.2026-12",
+            actual_scaled: 31_250,
+            ..SnapshotSpec::bls_first_print()
+        },
+    );
+    other_row.opportunity = due.into();
+
+    let (print, art) = make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
+    let mut other_cell = print.clone();
+    other_cell.cell = "WPU1321:2026-11".into();
+
+    // The first print exists and is witnessed, but the submitter claims it is missing.
+    let mut withheld = print.clone();
+    withheld.first_print_available = false;
+    let mut withheld_unwitnessed = withheld.clone();
+    withheld_unwitnessed.publication_witness = None;
+    // Rewriting the witness to match breaks its signature.
+    let mut withheld_forged = withheld.clone();
+    withheld_forged
+        .publication_witness
+        .as_mut()
+        .unwrap()
+        .first_print_available = false;
+
+    for (name, snapshot, artifact) in [
+        ("another row", &other_row, &other_art),
+        ("another cell", &other_cell, &art),
+        ("claimed missing", &withheld, &art),
+        ("claimed missing, no witness", &withheld_unwitnessed, &art),
+        ("claimed missing, forged witness", &withheld_forged, &art),
+    ] {
+        let error =
+            resolve_against_snapshot(&cas, &mut imported, snapshot, artifact, &trust, false)
+                .unwrap_err();
+        assert_eq!(
+            (error.code(), error.exit_code()),
+            ("FQUARRY-REF-222", 8),
+            "{name}"
+        );
+        assert!(!imported.receipts.contains_key(due), "{name}");
+        assert!(
+            imported
+                .dispositions
+                .get(due)
+                .is_none_or(|disposition| !disposition.is_closed_for_due_row()),
+            "{name} closed the row"
+        );
+    }
+
+    let (receipt, _) =
+        resolve_against_snapshot(&cas, &mut imported, &print, &art, &trust, false).unwrap();
+    assert!(receipt.scored);
+    assert_eq!(receipt.actual_value_scaled, Some(31_200));
+}
+
 /// Planted negative for Defect #2: explicit external trust config only, never deriving
 /// `allow_synthetic` from untrusted `roster.synthetic`, and rejecting empty witness/trust IDs.
 #[test]
@@ -1272,16 +1342,16 @@ fn forecast_stale_and_concurrent_handles_preserve_both_resolutions() {
         assert_eq!(first.head(), second.head());
         let (snapshot_a, artifact_a) =
             make_snapshot_and_artifact(&sk, &trust, SnapshotSpec::bls_first_print());
-        let (mut snapshot_b, artifact_b) = make_snapshot_and_artifact(
+        let (snapshot_b, artifact_b) = make_snapshot_and_artifact(
             &sk,
             &trust,
             SnapshotSpec {
                 opp: "opp.bls.wpu1321.2027-01",
+                cell: "WPU1321:2027-01",
                 actual_scaled: 31_250,
                 ..SnapshotSpec::bls_first_print()
             },
         );
-        snapshot_b.cell = "WPU1321:2027-01".into();
         if concurrent {
             let barrier = Barrier::new(2);
             std::thread::scope(|scope| {

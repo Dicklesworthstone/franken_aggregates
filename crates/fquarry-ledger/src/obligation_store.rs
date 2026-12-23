@@ -18,6 +18,7 @@ use fquarry_core::authz::obligation::{
     PackReopenProof, ReleaseEvaluationRequest, evaluate_obligation_pack,
 };
 use fquarry_core::ids::{DomainEffectKey, EffectTransitionKey, OccurrenceId};
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
@@ -100,7 +101,7 @@ impl ObligationStoreError {
             Self::Cell(e) => e.code(),
             Self::Effect(e) => e.code(),
             Self::Pack(e) => e.code(),
-            Self::Codec(_) => "FQUARRY-REF-232",
+            Self::Codec(_) => crate::FQUARRY_REF_232,
         }
     }
 
@@ -120,7 +121,7 @@ impl fmt::Display for ObligationStoreError {
             Self::Cell(e) => write!(f, "{e}"),
             Self::Effect(e) => write!(f, "{e}"),
             Self::Pack(e) => write!(f, "{e}"),
-            Self::Codec(m) => write!(f, "FQUARRY-REF-232 (exit 8): {m}"),
+            Self::Codec(m) => write!(f, "{} (exit 8): {m}", self.code()),
         }
     }
 }
@@ -557,16 +558,17 @@ pub fn commit_obligation_release(
                             let msg = rcpt
                                 .refusal_reason
                                 .unwrap_or_else(|| "replayed obligation refusal".into());
-                            match rcpt.refusal_code.as_deref() {
-                                Some("FQUARRY-REF-301") => Err(PackError::WorldEffectDenied(msg)),
-                                Some("FQUARRY-REF-309") => {
+                            let code = rcpt.refusal_code.as_deref();
+                            match code.and_then(RefusalCode::from_code_str) {
+                                Some(RefusalCode::Ref301) => Err(PackError::WorldEffectDenied(msg)),
+                                Some(RefusalCode::Ref309) => {
                                     Err(PackError::SourceCutUnavailable(msg))
                                 }
-                                Some("FQUARRY-REF-454") => {
+                                Some(RefusalCode::Ref454) => {
                                     Err(PackError::LegalConstraintPricedAway(msg))
                                 }
-                                Some("FQUARRY-REF-491") => Err(PackError::InvalidPack(msg)),
-                                Some("FQUARRY-REF-104") => {
+                                Some(RefusalCode::Ref491) => Err(PackError::InvalidPack(msg)),
+                                Some(RefusalCode::Ref104) => {
                                     Err(PackError::Overflow("obligation arithmetic overflow"))
                                 }
                                 _ => Err(PackError::ObligationEvidenceRequired {

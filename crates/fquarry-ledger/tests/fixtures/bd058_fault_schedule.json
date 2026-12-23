@@ -1,97 +1,60 @@
 {
+  "schema": "fquarry.ledger_fault_schedule.v1",
+  "schedule_id": "gate-ledger-03.m0.independent-fault-schedule.v2",
   "cases": [
-    {
-      "boundary": "BodyWrite",
-      "case_id": "f1_body_write_crash",
-      "control": "F1",
-      "failure": "ProcessCrash",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "BodySync",
-      "case_id": "f4_body_sync_enospc",
-      "control": "F4",
-      "failure": "NoSpace",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "FrameWrite",
-      "case_id": "f4_frame_write_enospc",
-      "control": "F4",
-      "failure": "NoSpace",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "FrameSync",
-      "case_id": "f4_frame_sync_io",
-      "control": "F4",
-      "failure": "IoError",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "RecoveryMarkerWrite",
-      "case_id": "f1_recovery_marker_crash",
-      "control": "F1",
-      "failure": "ProcessCrash",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "RecoveryMarkerSync",
-      "case_id": "f4_recovery_marker_sync_io",
-      "control": "F4",
-      "failure": "IoError",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "HeadTempWrite",
-      "case_id": "f4_head_temp_enospc",
-      "control": "F4",
-      "failure": "NoSpace",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "HeadTempSync",
-      "case_id": "f4_head_temp_sync_io",
-      "control": "F4",
-      "failure": "IoError",
-      "side": "BeforeReplacement"
-    },
-    {
-      "boundary": "HeadAtomicRename",
-      "case_id": "f2_head_rename_crash",
-      "control": "F2",
-      "failure": "ProcessCrash",
-      "side": "BetweenReplacementAndFinalDurability"
-    },
-    {
-      "boundary": "FinalDirSync",
-      "case_id": "f2_final_dir_sync_crash",
-      "control": "F2",
-      "failure": "ProcessCrash",
-      "side": "BetweenReplacementAndFinalDurability"
-    },
-    {
-      "boundary": "FinalDirSync",
-      "case_id": "f5_final_dir_sync_enospc",
-      "control": "F5",
-      "failure": "NoSpace",
-      "side": "BetweenReplacementAndFinalDurability"
-    },
-    {
-      "boundary": "FinalDirSync",
-      "case_id": "f5_final_dir_sync_io",
-      "control": "F5",
-      "failure": "IoError",
-      "side": "BetweenReplacementAndFinalDurability"
-    },
-    {
-      "boundary": "RecoveryMarkerCleanup",
-      "case_id": "f3_ack_committed",
-      "control": "F3",
-      "failure": "ProcessCrash",
-      "side": "AfterAck"
-    }
-  ],
-  "schedule_id": "gate-ledger-03.m0.independent-fault-schedule.v1",
-  "schema": "fquarry.ledger_fault_schedule.v1"
+    {"case_id": "f1_body_write_crash", "control": "F1", "boundary": "BodyWrite", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_body_write_enospc", "control": "F4", "boundary": "BodyWrite", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_body_write_io", "control": "F4", "boundary": "BodyWrite", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_body_sync_crash", "control": "F1", "boundary": "BodySync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_body_sync_enospc", "control": "F4", "boundary": "BodySync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_body_sync_io", "control": "F4", "boundary": "BodySync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_body_install_crash", "control": "F1", "boundary": "BodyInstall", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_body_install_enospc", "control": "F4", "boundary": "BodyInstall", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_body_install_io", "control": "F4", "boundary": "BodyInstall", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_body_dir_sync_crash", "control": "F1", "boundary": "BodyDirSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_body_dir_sync_enospc", "control": "F4", "boundary": "BodyDirSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_body_dir_sync_io", "control": "F4", "boundary": "BodyDirSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_frame_write_crash", "control": "F1", "boundary": "FrameWrite", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_frame_write_enospc", "control": "F4", "boundary": "FrameWrite", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_frame_write_io", "control": "F4", "boundary": "FrameWrite", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_frame_sync_crash", "control": "F1", "boundary": "FrameSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_frame_sync_enospc", "control": "F4", "boundary": "FrameSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_frame_sync_io", "control": "F4", "boundary": "FrameSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_frame_install_crash", "control": "F1", "boundary": "FrameInstall", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_frame_install_enospc", "control": "F4", "boundary": "FrameInstall", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_frame_install_io", "control": "F4", "boundary": "FrameInstall", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_frame_dir_sync_crash", "control": "F1", "boundary": "FrameDirSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_frame_dir_sync_enospc", "control": "F4", "boundary": "FrameDirSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_frame_dir_sync_io", "control": "F4", "boundary": "FrameDirSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_marker_write_crash", "control": "F1", "boundary": "RecoveryMarkerWrite", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_marker_write_enospc", "control": "F4", "boundary": "RecoveryMarkerWrite", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_marker_write_io", "control": "F4", "boundary": "RecoveryMarkerWrite", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_marker_sync_crash", "control": "F1", "boundary": "RecoveryMarkerSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_marker_sync_enospc", "control": "F4", "boundary": "RecoveryMarkerSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_marker_sync_io", "control": "F4", "boundary": "RecoveryMarkerSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_marker_install_crash", "control": "F1", "boundary": "RecoveryMarkerInstall", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_marker_install_enospc", "control": "F4", "boundary": "RecoveryMarkerInstall", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_marker_install_io", "control": "F4", "boundary": "RecoveryMarkerInstall", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_marker_dir_sync_crash", "control": "F1", "boundary": "RecoveryMarkerDirSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_marker_dir_sync_enospc", "control": "F4", "boundary": "RecoveryMarkerDirSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_marker_dir_sync_io", "control": "F4", "boundary": "RecoveryMarkerDirSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_head_temp_write_crash", "control": "F1", "boundary": "HeadTempWrite", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_head_temp_write_enospc", "control": "F4", "boundary": "HeadTempWrite", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_head_temp_write_io", "control": "F4", "boundary": "HeadTempWrite", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f1_head_temp_sync_crash", "control": "F1", "boundary": "HeadTempSync", "side": "BeforeReplacement", "failure": "ProcessCrash"},
+    {"case_id": "f4_head_temp_sync_enospc", "control": "F4", "boundary": "HeadTempSync", "side": "BeforeReplacement", "failure": "NoSpace"},
+    {"case_id": "f4_head_temp_sync_io", "control": "F4", "boundary": "HeadTempSync", "side": "BeforeReplacement", "failure": "IoError"},
+    {"case_id": "f2_head_rename_crash", "control": "F2", "boundary": "HeadAtomicRename", "side": "BetweenReplacementAndFinalDurability", "failure": "ProcessCrash"},
+    {"case_id": "f5_head_rename_enospc", "control": "F5", "boundary": "HeadAtomicRename", "side": "BetweenReplacementAndFinalDurability", "failure": "NoSpace"},
+    {"case_id": "f5_head_rename_io", "control": "F5", "boundary": "HeadAtomicRename", "side": "BetweenReplacementAndFinalDurability", "failure": "IoError"},
+    {"case_id": "f2_final_dir_sync_crash", "control": "F2", "boundary": "FinalDirSync", "side": "BetweenReplacementAndFinalDurability", "failure": "ProcessCrash"},
+    {"case_id": "f5_final_dir_sync_enospc", "control": "F5", "boundary": "FinalDirSync", "side": "BetweenReplacementAndFinalDurability", "failure": "NoSpace"},
+    {"case_id": "f5_final_dir_sync_io", "control": "F5", "boundary": "FinalDirSync", "side": "BetweenReplacementAndFinalDurability", "failure": "IoError"},
+    {"case_id": "f3_marker_cleanup_crash", "control": "F3", "boundary": "RecoveryMarkerCleanup", "side": "AfterAck", "failure": "ProcessCrash"},
+    {"case_id": "f3_marker_cleanup_enospc", "control": "F3", "boundary": "RecoveryMarkerCleanup", "side": "AfterAck", "failure": "NoSpace"},
+    {"case_id": "f3_marker_cleanup_io", "control": "F3", "boundary": "RecoveryMarkerCleanup", "side": "AfterAck", "failure": "IoError"},
+    {"case_id": "f3_marker_cleanup_sync_crash", "control": "F3", "boundary": "RecoveryMarkerCleanupSync", "side": "AfterAck", "failure": "ProcessCrash"},
+    {"case_id": "f3_marker_cleanup_sync_enospc", "control": "F3", "boundary": "RecoveryMarkerCleanupSync", "side": "AfterAck", "failure": "NoSpace"},
+    {"case_id": "f3_marker_cleanup_sync_io", "control": "F3", "boundary": "RecoveryMarkerCleanupSync", "side": "AfterAck", "failure": "IoError"}
+  ]
 }

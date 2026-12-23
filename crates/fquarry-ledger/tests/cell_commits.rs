@@ -554,6 +554,8 @@ mod read_cuts {
         ReadDegradation, ReadPurpose, SupportObservation,
     };
     use fquarry_wire::exact::PosixNanos;
+    use proptest::prelude::*;
+    use proptest::test_runner::TestRunner;
 
     fn witnessed(ns: i128) -> AvailabilityBound {
         AvailabilityBound::Witnessed {
@@ -759,5 +761,47 @@ mod read_cuts {
         check(&query, &watermarks, ReadDegradation::MissingLimits);
         query.required.clear();
         check(&query, &watermarks, ReadDegradation::MissingRoster);
+    }
+
+    /// BD-009: age is query time minus observation time. A cut served from a cache is no fresher for it.
+    #[test]
+    fn a_read_is_stale_exactly_when_its_age_exceeds_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cell = open(tmp.path());
+        let mut writer = cell.claim_writer().unwrap();
+        let tip = writer.commit(None, &reserve("r1", 60), admit).unwrap().tip;
+        let mut runner = TestRunner::new(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        });
+        // Half of the cases sit within one nanosecond of the limit.
+        let slack = prop_oneof![-1i64..=1, -100_000i64..=100_000];
+        let triples = (-1_000_000i64..1_000_000, 0i64..100_000, slack);
+        runner
+            .run(&triples, |(observed, age, slack)| {
+                let limit = (age + slack).max(0);
+                let expected = if age > limit {
+                    ObservationFreshness::Stale
+                } else {
+                    ObservationFreshness::Current
+                };
+                let (mut query, mut watermarks, id) = inputs(Some(tip.clone()));
+                query.evaluated_at = witnessed(i128::from(observed + age));
+                let limits = query.required.get_mut(&id).unwrap().as_mut().unwrap();
+                limits.max_age_ns = u128::try_from(limit).unwrap();
+                let support = watermarks.supports.get_mut(&id).unwrap();
+                support.observed_through = witnessed(i128::from(observed));
+                support.available_at = witnessed(i128::from(observed));
+                support.admitted_at = witnessed(i128::from(observed));
+                for selector in [CutSelector::Active, CutSelector::At(Some(tip.clone()))] {
+                    query.selector = selector;
+                    let read = cell.read_cut(&query, Some(&watermarks)).unwrap();
+                    prop_assert_eq!(read.evidence().freshness(), expected);
+                    let current = expected == ObservationFreshness::Current;
+                    prop_assert_eq!(read.current_journal().is_ok(), current);
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

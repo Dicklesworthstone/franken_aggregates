@@ -13,6 +13,7 @@ use std::fmt;
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EntityId, SupportId, UnitId,
 };
+use fquarry_core::refusal::RefusalCode;
 use fquarry_core::time::HalfOpenInterval;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
@@ -23,7 +24,7 @@ use crate::effect::{EffectError, EffectIdentity, EffectPhase, EffectRequest, Fra
 use crate::journal::JournalContext;
 use crate::{FQUARRY_REF_231, FQUARRY_REF_232, FQUARRY_REF_236};
 
-pub const FQUARRY_REF_304: &str = "FQUARRY-REF-304";
+pub const FQUARRY_REF_304: &str = RefusalCode::Ref304.as_str();
 pub const RESERVATION_REQUEST_SCHEMA: &str = "fquarry.reservation-request.v1";
 const CONFIG_SCHEMA: &str = "fquarry.reservation-config.v1";
 const CONFIG_DOMAIN: &[u8] = b"fquarry.reservation-config.v1\0";

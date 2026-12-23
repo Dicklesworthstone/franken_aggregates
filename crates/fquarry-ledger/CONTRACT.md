@@ -88,8 +88,10 @@ document's business meaning.
 The backend uses std file and directory sync_all and same-filesystem hard links.
 Its usable barrier support depends on the platform. This is a local storage
 candidate, not an admitted StorageProfile or evidence of power-loss durability.
-The macOS device-cache barriers, independent fault matrix, authenticated backup
-and restore, retention and authority admission remain their planned owners' work.
+The macOS device-cache barriers, the qualified storage profiles with their
+kernel-crash, power-loss and disk-loss witnesses, retention and authority
+admission remain their planned owners' work (BD-059 for the profiles). The M0
+fault matrix and the restore have their own section below.
 
 A put acknowledges immutable storage only. A manifest can become readable before
 the final directory sync completes; its mere presence is not a business commit
@@ -636,6 +638,45 @@ deny access before exposing an occurrence mismatch, reject re-keying and a chang
 prove unchanged heads, writer epochs and one original receipt through repeated recovery. These are
 local producer checks; no independent durability or native runtime admission is implied.
 
+## Fault matrix, restore and versioned replay (BD-058)
+
+DESIGN (§13.4, §13.7). `fault::PublicationBoundary` names the 18 write, sync, link, rename and
+unlink steps of one commit in their order. `CellWriter::commit_with_fault_hook` takes a
+`BoundaryFaultHook` that acts in place of one named step: it returns ENOSPC or an I/O error, or it
+halts so that another process can kill the committing one. At a write step half of the bytes are
+written first. `commit` runs the same path without a fault. After a fault:
+
+| Fault at | Head | Answer |
+| --- | --- | --- |
+| a step before `HeadAtomicRename` | old | FQUARRY-REF-235 (exit 5) |
+| `HeadAtomicRename` or `FinalDirSync` | old or new, until recovery selects one | FQUARRY-REF-310 (exit 9), and the writer is suspended |
+| the removal of the marker or its sync | new | the commit is acknowledged with `cleanup_pending` |
+
+A process that finds the marker on disk refuses to read or write with FQUARRY-REF-310 until
+`Cell::open_for_recovery` has resolved it. After every fault a retry of the same request leaves one
+effect and one frame. A `ProcessCrash` is a killed process. ENOSPC and I/O errors are injected at the
+step, not raised by a full or broken disk. `KernelCrash`, `PowerLoss` and `DiskLoss` stay
+`UnwitnessedAtM0`: this crate claims nothing about them before BD-059.
+
+`restore::create_authenticated_backup` signs the committed files of a cell. `restore_clean_host`
+checks the signature, the admitted reader builds, the digest of the files and that the backup ends at
+the head that the caller got from an independent witness. It then writes the files under
+`<target>.restoring`, replays them and renames the folder to the target. A failed signature, digest or
+frame count refuses FQUARRY-REF-232, and an unadmitted reader or a gap to the witnessed head
+FQUARRY-REF-233 (both exit 8). A storage failure is FQUARRY-REF-235 (exit 5). After a refusal nothing
+exists at the target. What was written stays under the staging name, and a later restore to the same
+target refuses until an operator has moved it away.
+
+`replay::interpret` replays one archived event under a named decoder, upcast chain and rule version.
+The event's source identity, bytes, times and cut stay as they were, and the output digest binds the
+interpretation and the source head. `replay::budget` charges work before it runs. The decoded size and
+reference cycles refuse FQUARRY-REF-236 (exit 8); arithmetic, pivots and transitions at one timestamp
+refuse FQUARRY-REF-237 (exit 3); an overflow is FQUARRY-REF-104 (exit 3), never 237. A refused
+transition group leaves the head and the logical time unchanged.
+
+`tests/gate_ledger_03_m0.rs` checks these within one process. `tests/e2e/bd-058.sh` runs the
+registered cases of GATE-LEDGER-03, each commit in a process of its own. Both are producer checks.
+
 ## Obligation checks at the publication fence
 
 `commit_obligation_checked_reservation` extends the authorized reservation path with a resolved
@@ -678,6 +719,33 @@ Once publication is allowed, the synchronous operation owns its barrier and reta
 result or FQUARRY-REF-310 (exit 9) uncertain outcome. A later cancellation must not replace that
 disposition. This boundary does not make filesystem locks or fsync interruptible, and it supplies
 no independent durability admission. The runtime owns native context/deadline observation.
+
+## Release admission against the disclosure history (BD-019.02)
+
+`disclosure::admit` commits one release to a cell only if `G-DATA-CONF` clears it together with every release
+the cell already holds (§38.7, ADR-DATA-03). The check runs inside the commit guard, so of two releases that are
+harmless alone and give a number away together, one is admitted and the other refuses FQUARRY-REF-252 (exit 7).
+Earlier releases that the cell does not hold go into the request's `prior_released_*` fields.
+
+- A refusal commits nothing. A writer that is fenced out claims the cell again, up to 64 times, and then returns
+  FQUARRY-REF-231 (exit 6). Exit 9 means an unknown outcome: retry the same release id.
+- An exact retry returns the stored release. The same id with other content refuses FQUARRY-REF-306 (exit 6).
+- `disclosure::history` refuses FQUARRY-REF-232 (exit 8) if an entry is not a release record.
+
+No claim: a cell serves a Sim world, so this admits modelled releases. A Reality release also needs the named
+human review of §38.7, and no route supplies it. `fquarry data export` stages that review and releases nothing.
+
+## The owner's signature on a licence disposition (BD-019.01)
+
+`rider_review` checks the Ed25519 `review_signature` of an `FMT-RIDER-1` disposition against the owner's trusted
+review identity (§38.4, INV-LIC-1). `xtask check-rider` and `fquarry policy rider-status` both call it.
+
+- `owner_review_identity` reads `registries/rider_trust.json`: `null` means that no identity is trusted yet, and a
+  test key refuses FQUARRY-REF-269 (exit 7).
+- `verify_disposition_signature_for_mode` returns a `ReviewSignatureCheck`. Only `Verified` can admit a workflow, and
+  the core's admission rule still compares the actual workflow, actors, access and validity.
+
+No claim: a verified signature shows who signed which bytes. It is no licensor permission (OPEN-LIC-1).
 
 ## Immutable witness export (BD-009)
 
@@ -748,6 +816,12 @@ For each resolved receipt, replay reloads the committed predictions and archived
 recomputes both exact losses and checks the recorded values, target vintage and closure.
 Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
 registration metadata or loss fields consistent with their retained source bytes.
+
+DESIGN (ADR-FCST-02, ADR-DATA-07): nothing closes a row without a publication witness. The signed
+`PublicationWitnessRecord` names the opportunity, source cell, edition, artifact digest, disclosure lower
+bound and whether the artifact holds the first print. `resolve_against_snapshot` compares each of them with
+the submitted snapshot and refuses FQUARRY-REF-222 (exit 8) on any difference, which leaves the row open. So a
+witness for one row cannot resolve another, and nobody but the witness can report a missing first print.
 
 DESIGN (ADR-FCST-03, plan §11.4): supported frozen rules are `mae_exact_scaled`,
 `brier_exact_ratio` and `crps_discrete_exact_scaled`. MAE reads

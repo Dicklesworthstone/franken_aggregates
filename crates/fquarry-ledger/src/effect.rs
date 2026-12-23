@@ -9,13 +9,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use fquarry_core::ids::{DomainEffectKey, EffectTransitionKey, OccurrenceId};
+use fquarry_core::refusal::RefusalCode;
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, to_jcs_bytes};
 use fquarry_wire::{WireDigest, WireError, WireErrorKind};
 use serde::{Deserialize, Serialize};
 
 use crate::{FQUARRY_REF_231, FQUARRY_REF_232, FQUARRY_REF_236};
 
-pub const FQUARRY_REF_306: &str = "FQUARRY-REF-306";
+pub const FQUARRY_REF_306: &str = RefusalCode::Ref306.as_str();
 const FINGERPRINT_DOMAIN: &[u8] = b"fquarry.effect-fingerprint.v1\0";
 const DEFAULT_INDEX_ENTRIES: usize = 65_536;
 
