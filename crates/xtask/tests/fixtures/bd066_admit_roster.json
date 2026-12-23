@@ -1,0 +1,187 @@
+{
+  "roster_id": "bd-066.admit.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [],
+      "step": "load-lock",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "build-stable-aarch64",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "build-stable-x86_64",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "live_features",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "feature-union",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "live_features",
+        "lock_digest",
+        "receipt_id",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "match-witness-aarch64",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "live_features",
+        "lock_digest",
+        "receipt_id",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "match-witness-x86_64",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "live_features",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "check-stack-use",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "decisions",
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "receipt_ids",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "admit-rows",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-other-graph",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-no-witness",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-feature-drift",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-two-runtimes",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-short-pin",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-fallback-without-witness",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "nc-unregistered-runner",
+      "world": "Reality"
+    }
+  ]
+}

@@ -1474,22 +1474,40 @@ pub(crate) fn check_observed(content: &str) -> Result<(), (usize, &'static str, 
     Ok(())
 }
 
-/// The digest of the last record of a log that may still grow, if `e2e-log run` observed every record and one of
-/// them names `output` among its outputs. `check` verifies the links between the records once the log is complete.
-pub(crate) fn observed_tail(content: &str, output: &[u8]) -> Result<WireDigest, String> {
+/// The records of a log that may still grow, each with its digest, if `e2e-log run` observed every one of them and
+/// each links to the one before it. `check` compares a complete log with its roster.
+pub(crate) fn observed_records(content: &str) -> Result<Vec<(StepRecord, WireDigest)>, String> {
     check_observed(content)
         .map_err(|(seq, kind, why)| format!("step log record {seq}: {kind}: {why}"))?;
-    let output = blake3_digest(output);
-    let mut named = false;
-    let mut tail = None;
+    let mut records: Vec<(StepRecord, WireDigest)> = Vec::new();
     for line in existing_log_lines(content) {
         let (record, _) =
             StepRecord::from_strict_json(line.as_bytes(), budget()).map_err(|e| e.to_string())?;
-        named |= record.output_digests.values().any(|d| *d == output);
-        tail = Some(record.record_digest(budget()).map_err(|e| e.to_string())?);
+        if let Some((_, before)) = records.last()
+            && record.prev != *before
+        {
+            return Err(format!(
+                "step log record {}: it does not link to the record before it",
+                records.len()
+            ));
+        }
+        let digest = record.record_digest(budget()).map_err(|e| e.to_string())?;
+        records.push((record, digest));
     }
-    tail.filter(|_| named)
-        .ok_or_else(|| "no step of the log wrote this output".to_owned())
+    Ok(records)
+}
+
+/// The digest of the last record of such a log, if one of the records names `output` among its outputs.
+pub(crate) fn observed_tail(content: &str, output: &[u8]) -> Result<WireDigest, String> {
+    let records = observed_records(content)?;
+    let output = blake3_digest(output);
+    let named = |(record, _): &(StepRecord, WireDigest)| {
+        record.output_digests.values().any(|d| *d == output)
+    };
+    match records.last() {
+        Some((_, tail)) if records.iter().any(named) => Ok(tail.clone()),
+        _ => Err("no step of the log wrote this output".to_owned()),
+    }
 }
 
 /// Emit a run-binding defect in the same shape as a `LogDefect` and return exit 8.

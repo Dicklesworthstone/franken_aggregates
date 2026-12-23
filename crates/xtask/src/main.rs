@@ -18,7 +18,7 @@ use xtask::allowlist::{ALLOWED_XTASK_COMMANDS, lookup_command, validate_command_
 use xtask::canonical::{canonical_json_digest, to_canonical_json_string};
 use xtask::controls::{run_all_frozen_controls, run_frozen_control};
 use xtask::scope::{
-    EXIT_OK, EXIT_USAGE, EXIT_VERIFY_FAILURE, Milestone, NEXT_ACTION_CLI_USAGE,
+    ClosureId, EXIT_OK, EXIT_USAGE, EXIT_VERIFY_FAILURE, Milestone, NEXT_ACTION_CLI_USAGE,
     NEXT_ACTION_SCOPE_DIVERGENCE, REFUSAL_CLI_USAGE, REFUSAL_SCOPE_DIVERGENCE, ScopeCheckOptions,
     TargetTriple, run_scope_check,
 };
@@ -27,9 +27,10 @@ use xtask::stack_admission::{
     LiveStackAdmissionInput, RuntimeWitness, evaluate_live_stack_admission,
 };
 use xtask::stack_use::{
-    CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED, REFUSAL_STACK_USE_FAILED,
-    StackCheckOptions, StackCheckReport, TargetGraph, build_candidate_receipt_with_options,
-    evaluate_candidate_receipt, parse_candidate_build_status, run_all_stack_negative_controls,
+    ALLOWED_CANDIDATE_TARGETS, CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED,
+    REFUSAL_STACK_USE_FAILED, StackCheckOptions, StackCheckReport, TargetGraph,
+    build_candidate_receipt_with_options, evaluate_candidate_receipt,
+    extract_offline_workspace_graph, parse_candidate_build_status, run_all_stack_negative_controls,
     run_stack_negative_control, run_stack_use_check,
 };
 
@@ -630,7 +631,25 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                 return EXIT_VERIFY_FAILURE;
             }
         };
-        let report = evaluate_live_stack_admission(&input);
+        // One lockfile per closure: which target is named changes no direct dependency.
+        let target = TargetTriple(ALLOWED_CANDIDATE_TARGETS[0].to_owned());
+        let live = match [ClosureId::Main, ClosureId::Ingest]
+            .into_iter()
+            .map(|closure| extract_offline_workspace_graph(&opts.root, closure, target.clone()))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(live) => live,
+            Err(e) => {
+                emit_refusal(
+                    REFUSAL_STACK_USE_FAILED,
+                    EXIT_VERIFY_FAILURE,
+                    e,
+                    NEXT_ACTION_STACK_USE_FAILED,
+                );
+                return EXIT_VERIFY_FAILURE;
+            }
+        };
+        let report = evaluate_live_stack_admission(&input, &live);
         let json = match to_canonical_json_string(&report) {
             Ok(j) => j,
             Err(e) => {

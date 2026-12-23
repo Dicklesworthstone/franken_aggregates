@@ -7,11 +7,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fquarry_wire::envelope::ExitCode;
+use fquarry_wire::steplog::StepRecord;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::canonical::{Digest, canonical_json_digest};
-use crate::e2e_log::observed_tail;
+use crate::e2e_log::{observed_records, observed_tail};
 use crate::scope::{
     ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, ProducerVerdict, RunnerKind, RunnerReceipt,
     ScopeViolation, TargetTriple, ToolchainDigest, validate_runner_identity,
@@ -20,8 +22,8 @@ use crate::stack_use::{
     ALLOWED_ASUPERSYNC_SLIM_FEATURES, ALLOWED_CANDIDATE_TARGETS, BANNED_ASUPERSYNC_FEATURES,
     CandidateBuildReceipt, CandidateBuildStatus, ConsumerId, EvidenceStatus,
     FALLBACK_NIGHTLY_CHANNEL, NEXT_ACTION_STACK_USE_FAILED, Posture, REFUSAL_STACK_USE_FAILED,
-    ReceiptRef, RowClass, SourcePin, StackLockFile, StackUseRecord, StackViolation,
-    StackViolationKind, TargetGraph, is_exact_semver_pin, is_full_40_hex_commit,
+    ReceiptRef, ResolvedGraphInput, RowClass, SourcePin, StackLockFile, StackUseRecord,
+    StackViolation, StackViolationKind, TargetGraph, is_exact_semver_pin, is_full_40_hex_commit,
     is_immutable_64_hex_checksum, is_remote_reachable_locator,
 };
 
@@ -169,16 +171,18 @@ impl RuntimeWitness {
     }
 }
 
-/// Per-Consume-row live evidence input supplied to `BD-066` (`§35.4`, `§35.7`).
+/// What the caller cites for one Consume row (`§35.4`, `§35.7`). Everything else that admits a row is read from the
+/// live graph, and the `asupersync` row is admitted by a matched `RuntimeWitness` and by nothing cited here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConsumeRowEvidence {
-    /// Target crate name (e.g. `asupersync`, `franken-kernel`, `franken-evidence`, `franken-decision`, `fsqlite`).
-    pub crate_name: String,
-    pub exact_release_checked: bool,
-    pub normal_route_checked: bool,
+    /// `<consumer>:<crate>`, as in [`RowAdmissionDecision::row_id`].
+    pub row_id: String,
+    /// `step:<record digest>` of a step in [`LiveStackAdmissionInput::step_logs`] that ran the consumer's ordinary
+    /// route through this crate and exited 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behavior_witness: Option<ReceiptRef>,
-    /// Optional witnessed std-supervisor fallback receipt under `KILL-SUB-RUNTIME` (applicable ONLY to `asupersync`).
+    /// The same for the std supervisor that carries the scope of `asupersync` under `KILL-SUB-RUNTIME`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kill_sub_runtime_std_witness: Option<ReceiptRef>,
 }
@@ -196,8 +200,10 @@ pub struct LiveStackAdmissionInput {
     /// Optional `INT-AS-001` witnesses matching `nightly_fallback_receipts`.
     #[serde(default)]
     pub nightly_fallback_witnesses: Vec<RuntimeWitness>,
-    /// Per-row behavioral evidence keyed by crate name.
     pub row_evidence: Vec<ConsumeRowEvidence>,
+    /// The text of the step logs that `row_evidence` cites. `e2e-log run` must have observed every step of them.
+    #[serde(default)]
+    pub step_logs: Vec<String>,
     /// Allowlist of registered verification runner hosts (`rch` workers / `dsr` hosts, G-SUB-1).
     pub registered_runner_hosts: Vec<String>,
 }
@@ -222,6 +228,8 @@ pub enum SelectedToolchainPath {
 pub enum RowAdmissionState {
     Admitted {
         admission_witness: ReceiptRef,
+        /// The command whose observed run is the witness, so that a reader can see what was exercised.
+        command: String,
     },
     CandidateNarrowedScope {
         reason: String,
@@ -724,10 +732,82 @@ fn evaluate_target_pair(
     )
 }
 
+/// `<consumer>:<crate>`, the name by which evidence and decisions refer to a row of the lock.
+fn row_id_from_record(rec: &StackUseRecord) -> String {
+    format!("{}:{}", rec.consumer.0, crate_name_from_record(rec))
+}
+
+/// The witness that admits one Consume row and the command it saw, or why the row is not admitted.
+///
+/// The release and the use come from the live graph of the row's closure: the consumer has to depend on exactly the
+/// pinned release. The behaviour comes from a run. For `asupersync` that is a runtime witness that
+/// `GATE-SUB-STABLE-01` matched; for any other crate it is the step that the row cites. Either was taken at the
+/// `Cargo.lock` of the live graph. That the step's command goes through the crate is the caller's reading of the
+/// command, which is why the decision repeats it.
+fn row_witness(
+    rec: &StackUseRecord,
+    live: &[ResolvedGraphInput],
+    runtime: &[&RuntimeWitness],
+    cited: Option<&ReceiptRef>,
+    steps: &BTreeMap<String, StepRecord>,
+) -> Result<(ReceiptRef, String), String> {
+    let release = rec.pin.commit_or_version.0.trim_start_matches('=');
+    let package = format!("{}@{release}", rec.pin.locator.0);
+    let graph = live
+        .iter()
+        .find(|graph| graph.closure == rec.closure)
+        .ok_or_else(|| format!("no live graph of the `{}` closure", rec.closure))?;
+    let depends = graph.nodes.iter().any(|node| {
+        node.source.is_none() && node.name == rec.consumer.0 && node.dependencies.contains(&package)
+    });
+    if !depends {
+        return Err(format!(
+            "`{}` does not depend on `{package}` in the live graph",
+            rec.consumer.0
+        ));
+    }
+    if crate_name_from_record(rec) == "asupersync" {
+        return runtime
+            .iter()
+            .find(|w| {
+                w.lock_digest == graph.lock_digest && w.runtime_package_ids.contains(&package)
+            })
+            .map(|w| (w.receipt_id.clone(), w.command.clone()))
+            .ok_or_else(|| {
+                "GATE-SUB-STABLE-01 matched no runtime witness at the live Cargo.lock".to_owned()
+            });
+    }
+    let cited = cited.ok_or_else(|| "no step is cited as its behavior witness".to_owned())?;
+    let step = steps.get(&cited.0).ok_or_else(|| {
+        format!(
+            "`{}` is not a step that `e2e-log run` observed to succeed",
+            cited.0
+        )
+    })?;
+    // `e2e-log run` hashes the files named as inputs before it starts the command.
+    let lock = graph.lock_digest.to_hex();
+    let read_lock = step
+        .detail
+        .get("observation")
+        .and_then(|seen| seen.get("input_digests")?.as_object())
+        .is_some_and(|inputs| inputs.values().any(|d| d.as_str() == Some(lock.as_str())));
+    if !read_lock {
+        return Err(format!(
+            "step `{}` does not name the live Cargo.lock of the `{}` closure as an input",
+            step.step, rec.closure
+        ));
+    }
+    Ok((cited.clone(), step.command.clone()))
+}
+
 /// Evaluate `GATE-SUB-STABLE-01` and `GATE-STACK-USE-01` (`BD-066`) from candidate build receipts,
-/// `INT-AS-001` `RuntimeWitness`es, optional `ADJ-P-2` nightly fallback evidence, and per-row
-/// Consume behavior evidence.
-pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveStackAdmissionReport {
+/// `INT-AS-001` `RuntimeWitness`es, optional `ADJ-P-2` nightly fallback evidence, the steps that
+/// Consume rows cite, and `live`: the graphs extracted from the tree under judgement, one for each
+/// closure that the lock names. A row whose closure has no graph is not admitted.
+pub fn evaluate_live_stack_admission(
+    input: &LiveStackAdmissionInput,
+    live: &[ResolvedGraphInput],
+) -> LiveStackAdmissionReport {
     // --- Stage 1: GATE-SUB-STABLE-01 ---
     let (
         stable_targets,
@@ -831,21 +911,55 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
     let lock_digest = canonical_json_digest(&input.lock)
         .unwrap_or_else(|_| Digest::of_domain_bytes("fquarry.bd066.lock", b""));
     let mut stack_violations = Vec::new();
-    let mut evidence_by_crate: BTreeMap<&str, &ConsumeRowEvidence> = BTreeMap::new();
+    let known_rows: BTreeSet<String> = input
+        .lock
+        .records
+        .iter()
+        .filter(|rec| rec.posture == Posture::Consume)
+        .map(row_id_from_record)
+        .collect();
+    let mut evidence_by_row: BTreeMap<&str, &ConsumeRowEvidence> = BTreeMap::new();
     for ev in &input.row_evidence {
-        if evidence_by_crate
-            .insert(ev.crate_name.as_str(), ev)
-            .is_some()
-        {
+        if !known_rows.contains(&ev.row_id) {
             stack_violations.push(StackViolation::new(
-                StackViolationKind::InvalidLockSchema,
-                format!(
-                    "duplicate ConsumeRowEvidence entry for crate `{}`",
-                    ev.crate_name
-                ),
+                StackViolationKind::InvalidRowEvidence,
+                format!("the lock has no Consume row `{}`", ev.row_id),
+            ));
+        } else if evidence_by_row.insert(&ev.row_id, ev).is_some() {
+            stack_violations.push(StackViolation::new(
+                StackViolationKind::InvalidRowEvidence,
+                format!("duplicate ConsumeRowEvidence entry for row `{}`", ev.row_id),
             ));
         }
     }
+    let mut steps: BTreeMap<String, StepRecord> = BTreeMap::new();
+    for (index, log) in input.step_logs.iter().enumerate() {
+        match observed_records(log) {
+            Ok(records) => steps.extend(
+                records
+                    .into_iter()
+                    .filter(|(step, _)| {
+                        step.exit_code == ExitCode::Ok && step.refusal_code.is_none()
+                    })
+                    .map(|(step, digest)| (format!("step:{digest}"), step)),
+            ),
+            Err(why) => stack_violations.push(StackViolation::new(
+                StackViolationKind::InvalidRowEvidence,
+                format!("step log {index}: {why}"),
+            )),
+        }
+    }
+    let runtime: Vec<&RuntimeWitness> = input
+        .stable_witnesses
+        .iter()
+        .chain(&input.nightly_fallback_witnesses)
+        .filter(|w| {
+            sub_ok
+                && gate_sub_stable_01
+                    .matched_witness_ids
+                    .contains(&w.receipt_id)
+        })
+        .collect();
 
     let mut admitted_lock = input.lock.clone();
     let mut decisions = Vec::new();
@@ -857,7 +971,7 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
             continue;
         }
         let crate_name = crate_name_from_record(rec);
-        let row_id = format!("{}:{crate_name}", rec.consumer.0);
+        let row_id = row_id_from_record(rec);
         let judged_class = expected_m0_consume_class(&crate_name, rec.fallback.row_class);
 
         if rec.fallback.row_class != judged_class {
@@ -880,94 +994,56 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
             ));
         }
 
-        // Check pin reachability (INV-SUB-4).
-        let pin_check = check_m0_pin_reachability(&rec.pin);
-        let ev = evidence_by_crate.get(crate_name.as_str()).copied();
-
-        let state = if let Err(pin_violation) = pin_check {
-            let reason = pin_violation.detail.clone();
-            stack_violations.push(pin_violation);
-            rec.admission_witness = None;
-            if judged_class == RowClass::Required {
-                required_blocked = true;
-                RowAdmissionState::BlockedRequired {
-                    reason,
-                    refusal_code: REFUSAL_STACK_USE_FAILED.to_owned(),
-                }
-            } else {
-                narrow_scope_active = true;
-                RowAdmissionState::CandidateNarrowedScope {
-                    reason,
-                    narrower_scope: rec.fallback.fallback.clone(),
-                }
+        let evidence = evidence_by_row.get(row_id.as_str()).copied();
+        // An unreachable pin (INV-SUB-4) fails the gate whatever the class of its row.
+        let pin = check_m0_pin_reachability(&rec.pin);
+        let pin_reachable = pin.is_ok();
+        let witness = match pin {
+            Ok(()) => {
+                let cited = evidence.and_then(|e| e.behavior_witness.as_ref());
+                row_witness(rec, live, &runtime, cited, &steps)
             }
-        } else if crate_name == "asupersync" && !sub_ok {
-            rec.admission_witness = None;
-            if let Some(std_wit) = ev.and_then(|e| e.kill_sub_runtime_std_witness.clone()) {
-                narrow_scope_active = true;
-                RowAdmissionState::CandidateNarrowedScope {
-                    reason: format!(
-                        "KILL-SUB-RUNTIME narrow fallback active with witnessed std supervision `{}`",
-                        std_wit.0
-                    ),
-                    narrower_scope: rec.fallback.fallback.clone(),
-                }
-            } else {
-                required_blocked = true;
-                stack_violations.push(StackViolation::new(
-                    StackViolationKind::CandidateBuildFailed,
-                    "required row `asupersync` cannot be admitted while GATE-SUB-STABLE-01 is unmet"
-                        .to_owned(),
-                ));
-                RowAdmissionState::BlockedRequired {
-                    reason: "GATE-SUB-STABLE-01 unmet and no KILL-SUB-RUNTIME std witness provided"
-                        .to_owned(),
-                    refusal_code: REFUSAL_STACK_USE_FAILED.to_owned(),
-                }
+            Err(violation) => {
+                let reason = violation.detail.clone();
+                stack_violations.push(violation);
+                Err(reason)
             }
-        } else if let Some(row_ev) = ev
-            && row_ev.exact_release_checked
-            && row_ev.normal_route_checked
-            && let Some(wit) = row_ev.behavior_witness.as_ref()
-            && !wit.0.trim().is_empty()
-        {
-            rec.admission_witness = Some(wit.clone());
-            RowAdmissionState::Admitted {
-                admission_witness: wit.clone(),
-            }
-        } else {
-            rec.admission_witness = None;
-            let reason = format!(
-                "missing exact release, normal-route, or behavioral witness evidence for `{row_id}`"
-            );
-            if judged_class == RowClass::Required {
-                if crate_name == "asupersync"
-                    && let Some(std_wit) = ev.and_then(|e| e.kill_sub_runtime_std_witness.clone())
-                {
+        };
+        rec.admission_witness = witness.as_ref().ok().map(|(id, _)| id.clone());
+        let state = match witness {
+            Ok((admission_witness, command)) => RowAdmissionState::Admitted {
+                admission_witness,
+                command,
+            },
+            Err(reason) => {
+                // KILL-SUB-RUNTIME: a std supervisor that was seen to work carries the scope of `asupersync`.
+                let std_supervisor = evidence
+                    .and_then(|e| e.kill_sub_runtime_std_witness.as_ref())
+                    .filter(|_| pin_reachable && crate_name == "asupersync")
+                    .filter(|id| steps.contains_key(&id.0));
+                if judged_class == RowClass::Optional || std_supervisor.is_some() {
                     narrow_scope_active = true;
                     RowAdmissionState::CandidateNarrowedScope {
-                        reason: format!(
-                            "KILL-SUB-RUNTIME narrow fallback active with witnessed std supervision `{}`",
-                            std_wit.0
-                        ),
+                        reason: match std_supervisor {
+                            Some(id) => {
+                                format!("{reason}; KILL-SUB-RUNTIME std supervision `{}`", id.0)
+                            }
+                            None => reason,
+                        },
                         narrower_scope: rec.fallback.fallback.clone(),
                     }
                 } else {
                     required_blocked = true;
-                    stack_violations.push(StackViolation::new(
-                        StackViolationKind::CandidateBuildPending,
-                        reason.clone(),
-                    ));
+                    if pin_reachable {
+                        stack_violations.push(StackViolation::new(
+                            StackViolationKind::CandidateBuildPending,
+                            format!("required row `{row_id}`: {reason}"),
+                        ));
+                    }
                     RowAdmissionState::BlockedRequired {
                         reason,
                         refusal_code: REFUSAL_STACK_USE_FAILED.to_owned(),
                     }
-                }
-            } else {
-                narrow_scope_active = true;
-                RowAdmissionState::CandidateNarrowedScope {
-                    reason,
-                    narrower_scope: rec.fallback.fallback.clone(),
                 }
             }
         };

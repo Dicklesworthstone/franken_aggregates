@@ -376,6 +376,7 @@ pub enum StackViolationKind {
     MissingRequiredM0Row,
     CandidateBuildFailed,
     CandidateBuildPending,
+    InvalidRowEvidence,
 }
 
 /// Concrete stack-use check violation.

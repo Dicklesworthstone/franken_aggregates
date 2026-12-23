@@ -1,0 +1,151 @@
+{
+  "roster_id": "bd-066.native.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "build",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "status",
+        "target",
+        "toolchain"
+      ],
+      "step": "candidate",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "step-log",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "commitment-log",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "refusal-registry",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "licence-digests",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "sealer-digests",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "sealer-key",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "forecast-register",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "verify-bundle",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "workbook",
+      "world": "Replay"
+    },
+    {
+      "required_detail_fields": [
+        "feature_union_digest",
+        "graph_digest",
+        "lock_digest",
+        "runtime_package_ids",
+        "target",
+        "toolchain"
+      ],
+      "step": "json",
+      "world": "Replay"
+    }
+  ]
+}
