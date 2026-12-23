@@ -259,9 +259,10 @@ test("an empty crusher holds its speed, and its toggle holds the jaw", () => {
  * crushers were. Fed at the plant's rate the chamber is part full, and what comes out is coarser, by up to 13 points.
  */
 test("a full crusher makes the sizes its chart gives", () => {
-  // Eight seconds to fill it, then ten that count.
-  for (const [, chart, here] of crushed(kin, true, 8, 10).sizes) expect(Math.abs(here - chart)).toBeLessThan(8);
-}, 300_000);
+  // Eight seconds to fill it, then forty that count, as `engine/measure.ts` does for the page. Ten are too few: the
+  // stones' shapes differ in the last digits between machines, and ten seconds were off by 5.4 points on one, 8 on another.
+  for (const [, chart, here] of crushed(kin, true, 8, 40).sizes) expect(Math.abs(here - chart)).toBeLessThan(8);
+}, 900_000);
 
 test("the crusher breaks rock without stalling, jamming a crumb in a jaw or flinging one", () => {
   const { front, feed, out } = mill(kin);
