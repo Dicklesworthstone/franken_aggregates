@@ -13,6 +13,7 @@ pub mod e2e_log;
 pub mod forecast_day1;
 pub mod gen_refusals;
 pub mod rider;
+pub mod roster_agreement;
 pub mod scope;
 pub mod sign_collection;
 pub mod slices;

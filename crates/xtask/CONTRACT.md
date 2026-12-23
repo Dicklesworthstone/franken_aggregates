@@ -244,12 +244,17 @@ Status: implemented at BD-007 (WP-02, M0); producer verification is `PassSelfVer
    `check-allowlist` validates the registry, validates remedies whose route is active and wired at the active
    milestone, validates the `fquarry robot-docs refusal <code>` fallback for unbound/later routes, and checks
    `crates/fquarry-core/src/refusal/generated.rs` byte-drift.
+8. **Mirror rosters (BD-019.07, `roster_agreement`)**: `registry-check` also reads the rosters that
+   `[roster_agreement]` in `registries/dialects.toml` pins. Each still has its pinned SHA-256. Every entry either
+   has exactly one registered dialect or is listed once as `not_tabular` with a reason, never both, and an entry
+   without a file is exactly one that the roster has as `Unavailable`. The report counts both kinds. Every
+   disagreement is a violation of kind `RosterDisagreement` that names the entry.
 
 ### Refusals
 
 | Code | Exit | Trigger | Next Action |
 |---|---:|---|---|
-| `FQUARRY-REF-534` | 8 | Registry load error, negative-control violation, drift on `--check`, or unreadable file | `fquarry doctor --json` |
+| `FQUARRY-REF-534` | 8 | Registry load error, negative-control violation, drift on `--check`, roster disagreement, or unreadable file | `fquarry doctor --json` |
 | `FQUARRY-REF-492` | 2 | Invalid CLI flag or unknown negative control ID | `fquarry robot-docs tour` |
 
 ### What `xtask gen-refusals` and `xtask registry-check` Do Not Claim
@@ -258,3 +263,24 @@ Status: implemented at BD-007 (WP-02, M0); producer verification is `PassSelfVer
   `fquarry-verify` receipt (ADJ-R1-3, Lesson L5).
 - Static template validation does not replace BD-024.03's runtime `G-NEXT-1` verification of rendered remedies
   against live receiving parsers across all milestones.
+
+---
+
+## Contract Section: `xtask slices` (BD-054)
+
+Status: producer runs are `PassSelfVerified`; a slice closes only on an independent `fquarry-verify` receipt.
+
+- `xtask slices [--root <dir>] [--store <dir> --receipt <sha256>] [--slice <ID> | --negative <name>] [--output <path>]`
+  runs INT-SLICE-001 to 005 and prints one record per slice: its links in order, its first failing link, the
+  digest of its result and whether its data are synthetic.
+- INT-SLICE-001 (BD-019.07) runs on one captured file: MSHA's list of mines, in a store that `fquarry-ingest
+  adopt` wrote, named by its mirror receipt. It checks the file, the terms and the rows against the recorded
+  digests, takes the licence from `registries/sources.toml`, and counts the mines at work in stone and in sand
+  and gravel. MSHA's file gives no tons, so the slice claims none.
+- The capture time is the as-of time. First availability and completeness stay `Unknown`, because the mirror's
+  own clock proves neither.
+- Without a capture the slice fails at `mirror-cas-store` with FQUARRY-REF-267 (exit 8). A changed or missing
+  file refuses in the same way, and an invented record with FQUARRY-REF-259 (exit 8). Nothing stands in for the
+  capture, and the other four slices keep their own verdicts.
+- `slices::write_invented_record` writes two invented mines, labelled `SyntheticFixture`, for the negative
+  controls. Slices 002 to 005 run on worlds built into the program and are always `synthetic: true`.

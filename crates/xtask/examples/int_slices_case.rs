@@ -3,13 +3,15 @@
 //! `VerifyBundle` emitter (`fq-82q`).
 //!
 //! Supports two modes:
-//! 1. `--mode int-slices-m0-v1 --cut <CUT>` — read-only deterministic `ExternalBinary`
-//!    entrypoint invoked directly by `fquarry-verify bundle --trust` in a scrubbed `env -i`
-//!    subprocess. Executes all five real M0 vertical slices (`run_all_m0_slices`) plus all 14
-//!    live negative controls (`M0_SLICE_NEGATIVE_CONTROLS`) and prints canonical JCS
-//!    `Vec<OutputDigestDto>` JSON to stdout.
+//! 1. `--mode int-slices-m0-v1 --cut <CUT> --store <DIR> --receipt <SHA256>` — read-only
+//!    deterministic `ExternalBinary` entrypoint invoked directly by `fquarry-verify bundle
+//!    --trust` in a scrubbed `env -i` subprocess. Executes all five real M0 vertical slices
+//!    (`run_all_m0_slices`), the first of them on the captured record named by `--store` and
+//!    `--receipt`, plus every live negative control (`M0_SLICE_NEGATIVE_CONTROLS`), and prints
+//!    canonical JCS `Vec<OutputDigestDto>` JSON to stdout.
 //! 2. `emit-bundles --out-dir <DIR> --trust-out <FILE> --host <HOST> --case-bin <BIN>
-//!    --verify-bin <BIN> [--two-user]` — hashes real binaries on disk, computes canonical
+//!    --verify-bin <BIN> --store <DIR> --receipt <SHA256> [--two-user]` — hashes real binaries
+//!    on disk, computes canonical
 //!    expected outputs, and emits Ed25519-signed `positive.json` + 5 mutated `VerifyBundle`
 //!    files (`omit`, `reorder`, `duplicate`, `altered_expected`, `poisoned_input`) and
 //!    verifier `trust_root.json` for live `fquarry-verify bundle --trust`.
@@ -19,12 +21,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ed25519_dalek::{Signer, SigningKey};
+use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use serde::Serialize;
 use serde_json::{Value, json};
 use xtask::canonical::Digest;
 use xtask::slices::{
-    M0_SLICE_NEGATIVE_CONTROLS, int_slice_001_fixture_bytes, run_all_m0_slices,
+    CapturedRecord, M0_SLICE_NEGATIVE_CONTROLS, run_all_m0_slices, run_int_slice_001,
     run_slice_negative_control,
 };
 
@@ -86,14 +89,25 @@ fn build_digest_from_binary(path: &Path) -> Result<Digest, String> {
     ))
 }
 
-fn compute_slice_outputs(cut: &str, exe_path: &Path) -> Result<Vec<OutputDigestDto>, String> {
+fn captured_record(store: &str, receipt: &str) -> Result<CapturedRecord, String> {
+    Ok(CapturedRecord {
+        store: PathBuf::from(store),
+        receipt: WireDigest::parse_hex(receipt).map_err(|e| e.message)?,
+    })
+}
+
+fn compute_slice_outputs(
+    cut: &str,
+    exe_path: &Path,
+    captured: &CapturedRecord,
+) -> Result<Vec<OutputDigestDto>, String> {
     if cut != INT_SLICES_M0_CUT {
         return Err(format!(
             "unsupported cut `{cut}` (expected `{INT_SLICES_M0_CUT}`)"
         ));
     }
     let build_digest = build_digest_from_binary(exe_path)?;
-    let summary = run_all_m0_slices(build_digest);
+    let summary = run_all_m0_slices(build_digest, Some(captured));
     if !summary.all_passed {
         let failed: Vec<String> = summary
             .slices
@@ -146,7 +160,7 @@ fn compute_slice_outputs(cut: &str, exe_path: &Path) -> Result<Vec<OutputDigestD
         });
     }
     outputs.push(OutputDigestDto {
-        name: "negative_controls_14".to_owned(),
+        name: "negative_controls".to_owned(),
         digest: jcs_digest(&neg_outcomes)?,
     });
     outputs.push(OutputDigestDto {
@@ -182,6 +196,7 @@ fn emit_signed_bundles(
     actual_host: &str,
     case_bin: &Path,
     verify_bin: &Path,
+    captured: &CapturedRecord,
     two_user: bool,
 ) -> Result<Value, String> {
     let prod_sk = SigningKey::from_bytes(&[0x64u8; 32]);
@@ -193,7 +208,11 @@ fn emit_signed_bundles(
         .map_err(|e| format!("canonicalize case_bin `{}`: {e}", case_bin.display()))?;
     let case_bin_digest = hash_file_on_disk(&case_bin_canon)?;
     let verify_bin_digest = hash_file_on_disk(verify_bin)?;
-    let expected_outputs = compute_slice_outputs(INT_SLICES_M0_CUT, &case_bin_canon)?;
+    let expected_outputs = compute_slice_outputs(INT_SLICES_M0_CUT, &case_bin_canon, captured)?;
+    let store = captured
+        .store
+        .to_str()
+        .ok_or("the store's path is not UTF-8")?;
     let expected_outputs_val =
         serde_json::to_value(&expected_outputs).map_err(|e| e.to_string())?;
 
@@ -260,6 +279,8 @@ fn emit_signed_bundles(
         "allowed_args": [
             {"flag": "--mode", "allowed_values": ["int-slices-m0-v1"]},
             {"flag": "--cut", "allowed_values": [INT_SLICES_M0_CUT]},
+            {"flag": "--store", "allowed_values": [store]},
+            {"flag": "--receipt", "allowed_values": [captured.receipt.as_str()]},
         ],
         "allowed_observations": [],
         "allowed_oracles": ["int-slices-m0-bd054-v1"],
@@ -319,19 +340,29 @@ fn emit_signed_bundles(
     )
     .map_err(|e| e.to_string())?;
 
-    let fixture_digest = blake3::hash(&int_slice_001_fixture_bytes())
-        .to_hex()
-        .to_string();
-    let base_inputs = vec![json!({
-        "name": "int_slice_001_usgs_mcs_csv",
-        "digest": fixture_digest,
-        "provenance": "sealed_generated",
-    })];
-    let base_argv = vec![
-        "--mode".to_string(),
-        "int-slices-m0-v1".to_string(),
-        "--cut".to_string(),
-        INT_SLICES_M0_CUT.to_string(),
+    let (first, _) = run_int_slice_001(Some(captured)).map_err(|e| e.detail)?;
+    let base_inputs = vec![
+        json!({
+            "name": "int_slice_001_msha_mines",
+            "digest": first.claim.source.content_sha256,
+            "provenance": "pinned_empirical",
+        }),
+        // The other four slices run on worlds built into this program, so the bundle stays synthetic.
+        json!({
+            "name": "int_slices_002_005_built_in_worlds",
+            "digest": case_bin_digest,
+            "provenance": "sealed_generated",
+        }),
+    ];
+    let base_argv = [
+        "--mode",
+        "int-slices-m0-v1",
+        "--cut",
+        INT_SLICES_M0_CUT,
+        "--store",
+        store,
+        "--receipt",
+        captured.receipt.as_str(),
     ];
 
     let build_one = |step_names: &[&str],
@@ -536,7 +567,17 @@ fn emit_signed_bundles(
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() == 4 && args[0] == "--mode" && args[1] == "int-slices-m0-v1" && args[2] == "--cut"
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let [
+        "--mode",
+        "int-slices-m0-v1",
+        "--cut",
+        cut,
+        "--store",
+        store,
+        "--receipt",
+        receipt,
+    ] = words[..]
     {
         let exe = match std::env::current_exe().and_then(fs::canonicalize) {
             Ok(p) => p,
@@ -545,7 +586,9 @@ fn main() -> ExitCode {
                 return ExitCode::from(8);
             }
         };
-        return match compute_slice_outputs(&args[3], &exe) {
+        let outputs = captured_record(store, receipt)
+            .and_then(|captured| compute_slice_outputs(cut, &exe, &captured));
+        return match outputs {
             Ok(outputs) => {
                 let jcs = to_jcs_bytes(&outputs, BUDGET).expect("outputs jcs");
                 println!("{}", String::from_utf8(jcs).expect("utf8"));
@@ -559,7 +602,10 @@ fn main() -> ExitCode {
     }
 
     let Some(cmd) = args.first().map(String::as_str) else {
-        eprintln!("usage: int_slices_case <--mode int-slices-m0-v1 --cut CUT | emit-bundles ...>");
+        eprintln!(
+            "usage: int_slices_case <--mode int-slices-m0-v1 --cut CUT --store DIR --receipt SHA256 \
+             | emit-bundles ...>"
+        );
         return ExitCode::from(2);
     };
     match cmd {
@@ -569,6 +615,8 @@ fn main() -> ExitCode {
             let mut host: Option<String> = None;
             let mut case_bin: Option<PathBuf> = None;
             let mut verify_bin: Option<PathBuf> = None;
+            let mut store: Option<&str> = None;
+            let mut receipt: Option<&str> = None;
             let mut two_user = false;
             let mut i = 1usize;
             while i < args.len() {
@@ -593,6 +641,14 @@ fn main() -> ExitCode {
                         verify_bin = args.get(i + 1).map(PathBuf::from);
                         i += 2;
                     }
+                    "--store" => {
+                        store = words.get(i + 1).copied();
+                        i += 2;
+                    }
+                    "--receipt" => {
+                        receipt = words.get(i + 1).copied();
+                        i += 2;
+                    }
                     "--two-user" => {
                         two_user = true;
                         i += 1;
@@ -611,12 +667,20 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::from(2);
             };
+            let captured = store
+                .zip(receipt)
+                .and_then(|(store, receipt)| captured_record(store, receipt).ok());
+            let Some(captured) = captured else {
+                eprintln!("emit-bundles requires --store DIR and --receipt SHA256");
+                return ExitCode::from(2);
+            };
             match emit_signed_bundles(
                 &out_dir,
                 &trust_out,
                 &host,
                 &case_bin,
                 &verify_bin,
+                &captured,
                 two_user,
             ) {
                 Ok(val) => {

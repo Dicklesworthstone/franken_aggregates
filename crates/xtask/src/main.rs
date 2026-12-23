@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 
+use fquarry_wire::WireDigest;
 use serde::Serialize;
 
 use xtask::allowlist::{ALLOWED_XTASK_COMMANDS, lookup_command, validate_command_allowlist};
@@ -22,7 +23,9 @@ use xtask::scope::{
     NEXT_ACTION_SCOPE_DIVERGENCE, REFUSAL_CLI_USAGE, REFUSAL_SCOPE_DIVERGENCE, ScopeCheckOptions,
     TargetTriple, run_scope_check,
 };
-use xtask::slices::{compute_real_build_digest, run_all_m0_slices, run_slice_negative_control};
+use xtask::slices::{
+    CapturedRecord, compute_real_build_digest, run_all_m0_slices, run_slice_negative_control,
+};
 use xtask::stack_admission::{
     LiveStackAdmissionInput, RuntimeWitness, evaluate_live_stack_admission,
 };
@@ -846,6 +849,8 @@ fn run_slices_cmd(args: &[String]) -> i32 {
     let mut output_path: Option<PathBuf> = None;
     let mut only_slice: Option<String> = None;
     let mut negative_name: Option<String> = None;
+    let mut store: Option<PathBuf> = None;
+    let mut receipt: Option<WireDigest> = None;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -867,6 +872,20 @@ fn run_slices_cmd(args: &[String]) -> i32 {
                 output_path = Some(PathBuf::from(v));
                 i += 2;
             }
+            "--store" => {
+                let Some(v) = args.get(i + 1) else {
+                    return usage_error("missing value for `--store`");
+                };
+                store = Some(PathBuf::from(v));
+                i += 2;
+            }
+            "--receipt" => {
+                let Some(v) = args.get(i + 1).and_then(|v| WireDigest::parse_hex(v).ok()) else {
+                    return usage_error("`--receipt` takes the SHA-256 of a mirror receipt");
+                };
+                receipt = Some(v);
+                i += 2;
+            }
             "--slice" => {
                 let Some(v) = args.get(i + 1) else {
                     return usage_error("missing value for `--slice`");
@@ -884,6 +903,11 @@ fn run_slices_cmd(args: &[String]) -> i32 {
             other => return usage_error(&format!("unknown flag `{other}` for `slices`")),
         }
     }
+    let captured = match (store, receipt) {
+        (Some(store), Some(receipt)) => Some(CapturedRecord { store, receipt }),
+        (None, None) => None,
+        _ => return usage_error("`--store` and `--receipt` name one captured record together"),
+    };
 
     if let Some(ref neg) = negative_name {
         return match run_slice_negative_control(neg) {
@@ -933,7 +957,7 @@ fn run_slices_cmd(args: &[String]) -> i32 {
             return EXIT_VERIFY_FAILURE;
         }
     };
-    let mut summary = run_all_m0_slices(build_digest);
+    let mut summary = run_all_m0_slices(build_digest, captured.as_ref());
     if let Some(ref sid) = only_slice {
         summary.slices.retain(|s| &s.slice_id == sid);
         if summary.slices.is_empty() {
@@ -1048,6 +1072,6 @@ fn print_help() {
         "  xtask sign-collection-receipt --key <0600-seed-file> --input <unsigned-receipt.json> [--out <signed-receipt.json>]"
     );
     println!(
-        "  xtask slices          [--root <dir>] [--slice <INT-SLICE-001..005> | --negative <name>] [--output <path>]"
+        "  xtask slices          [--root <dir>] [--store <dir> --receipt <sha256>] [--slice <INT-SLICE-001..005> | --negative <name>] [--output <path>]"
     );
 }

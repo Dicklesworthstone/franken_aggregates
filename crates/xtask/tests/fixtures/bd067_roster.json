@@ -2,7 +2,7 @@
   "roster_id": "bd-067.gate-scope-01.m0.v1",
   "schema": "fquarry.step_roster.v1",
   "steps": [
-    {"step": "record-cut", "world": "Replay"},
+    {"step": "pins", "world": "Replay"},
     {"step": "tree-check", "world": "Replay"},
     {"step": "p1", "world": "Replay"},
     {"step": "n1", "world": "Replay"},

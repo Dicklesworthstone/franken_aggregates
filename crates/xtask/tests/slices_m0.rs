@@ -2,23 +2,24 @@
 //! and planted negatives built directly from review `#43482` Defects #1–#6 and BD-006 Defect #11.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use ed25519_dalek::SigningKey;
 use fquarry_core::contract::{DecisionCardError, EvidenceValueCriterion};
 use fquarry_core::money::{ExactRatio, Money};
 use fquarry_core::units::{MassState, Qty, QtyBasis, TonDenominator, TonUnit};
-use fquarry_wire::WireDigest;
-use fquarry_wire::exact::ExactU128;
+use fquarry_wire::corpus::sha256_wire_digest;
+use fquarry_wire::exact::{ExactI128, ExactU128};
 use proptest::prelude::*;
 use tempfile::tempdir;
 use xtask::canonical::{Digest, canonical_json_digest};
 use xtask::slices::{
-    M0_SLICE_IDS, SliceRosterSpec, TicketRevisionEntry, compute_real_build_digest,
-    conserve_parcel_mass, int_slice_001_fixture_bytes, m0_slice_roster, price_quantity_on_basis,
-    reconcile_ticket_population, run_all_m0_slices, run_int_slice_001, run_int_slice_002,
-    run_int_slice_003, run_int_slice_004, run_int_slice_005, run_slice_negative_control,
-    validate_slice_link_order, verify_paired_arms,
+    CapturedRecord, M0_SLICE_IDS, SliceRosterSpec, TicketRevisionEntry, compute_real_build_digest,
+    conserve_parcel_mass, m0_slice_roster, price_quantity_on_basis, reconcile_ticket_population,
+    run_all_m0_slices, run_int_slice_001, run_int_slice_002, run_int_slice_003, run_int_slice_004,
+    run_int_slice_005, run_slice_negative_control, validate_slice_link_order, verify_paired_arms,
+    write_invented_record,
 };
 
 fn repo_root() -> PathBuf {
@@ -30,35 +31,118 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn wire_digest_of(bytes: &[u8]) -> WireDigest {
-    let hex = blake3::hash(bytes).to_hex().to_string();
-    WireDigest::parse_hex(&hex).expect("valid digest")
+fn adoption_path(record: &CapturedRecord) -> PathBuf {
+    let name = format!("{}.json", record.receipt.as_str());
+    record.store.join("adoptions/msha.mines").join(name)
+}
+
+fn edit_adoption(record: &CapturedRecord, from: &str, to: &str) {
+    let path = adoption_path(record);
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches(from).count(), 1, "{from}");
+    fs::write(path, text.replace(from, to)).unwrap();
+}
+
+/// The invented record with the label of a capture, in a test's own folder. It shows that the links
+/// work. Only the end-to-end script runs the slice on a file from MSHA.
+fn relabelled_record(store: &Path) -> CapturedRecord {
+    let record = write_invented_record(store).unwrap();
+    edit_adoption(&record, "\"SyntheticFixture\"", "\"RealPublicCapture\"");
+    record
+}
+
+#[test]
+fn slice_001_needs_every_piece_of_a_captured_record() {
+    let folder = tempdir().unwrap();
+    let record = write_invented_record(folder.path()).unwrap();
+    let refused = |record: Option<&CapturedRecord>| {
+        let e = run_int_slice_001(record).expect_err("the slice has to refuse");
+        (e.refusal_code, e.exit_code, e.failing_link)
+    };
+    let at = |code: &str, link: &str| (format!("FQUARRY-REF-{code}"), 8, link.to_owned());
+
+    assert_eq!(refused(None), at("267", "mirror-cas-store"));
+    assert_eq!(refused(Some(&record)), at("259", "dialect-parse-and-cut"));
+    edit_adoption(&record, "\"SyntheticFixture\"", "\"RealPublicCapture\"");
+    run_int_slice_001(Some(&record)).expect("the relabelled record passes");
+
+    let elsewhere = CapturedRecord {
+        store: record.store.clone(),
+        receipt: sha256_wire_digest(b"another receipt"),
+    };
+    assert_eq!(refused(Some(&elsewhere)), at("267", "mirror-cas-store"));
+
+    for (kind, link) in [
+        ("objects", "mirror-cas-store"),
+        ("terms", "mirror-cas-store"),
+        ("rows", "dialect-parse-and-cut"),
+    ] {
+        let mut stored = fs::read_dir(folder.path().join(kind)).unwrap();
+        let path = stored.next().unwrap().unwrap().path();
+        let bytes = fs::read(&path).unwrap();
+        let mut changed = bytes.clone();
+        changed[5] ^= 1;
+        fs::write(&path, changed).unwrap();
+        assert_eq!(refused(Some(&record)), at("267", link), "{kind} changed");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(refused(Some(&record)), at("267", link), "{kind} missing");
+        fs::write(&path, bytes).unwrap();
+    }
+    run_int_slice_001(Some(&record)).expect("the restored record passes");
+}
+
+#[test]
+fn slices_command_takes_a_store_and_a_receipt_together() {
+    let folder = tempdir().unwrap();
+    let record = relabelled_record(folder.path());
+    let (store, receipt) = (record.store.to_str().unwrap(), record.receipt.as_str());
+    let root = repo_root();
+    let run = |more: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["slices", "--slice", "INT-SLICE-001", "--root"])
+            .arg(&root)
+            .args(more)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        (output.status.code().unwrap(), text)
+    };
+    for half in [
+        ["--store", store],
+        ["--receipt", receipt],
+        ["--receipt", "abc"],
+    ] {
+        assert_eq!(run(&half).0, 2, "{half:?}");
+    }
+    let (exit, text) = run(&[]);
+    let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(exit, 8);
+    assert_eq!(
+        summary["slices"][0]["first_failing_link"],
+        "mirror-cas-store"
+    );
+    assert_eq!(summary["slices"][0]["synthetic"], true);
+
+    let (exit, text) = run(&["--store", store, "--receipt", receipt]);
+    let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(exit, 0, "{text}");
+    assert_eq!(summary["slices"][0]["synthetic"], false);
 }
 
 #[test]
 fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
-    // INT-SLICE-001: USGS MCS 2025 CSV dialect -> CasStore -> G-DATA-LIC -> EvidenceCut -> Claim -> CAS receipt.
-    let raw = int_slice_001_fixture_bytes();
-    let d = wire_digest_of(&raw);
-    let (s1, s1_links) = run_int_slice_001(Some(&raw), &d).expect("slice 001");
-    assert_eq!(s1.value_usd_per_metric_ton, "18.50");
-    assert_eq!(s1.unit_as_published, "metric_ton");
-    assert_eq!(s1.licence_tier, "T1PublicDomain");
-    assert_eq!(s1.value_state, "Known");
+    // INT-SLICE-001: of the two invented mines one is at work, and the other is counted as left out.
+    let folder = tempdir().unwrap();
+    let record = relabelled_record(folder.path());
+    let (s1, s1_links) = run_int_slice_001(Some(&record)).expect("slice 001");
+    assert_eq!(s1.claim.value, ExactI128(1));
+    assert_eq!(s1.claim.method.rows_total, 2);
+    assert_eq!(s1.claim.method.rows_excluded, 1);
+    assert_eq!(s1.claim.source.receipt_sha256, record.receipt);
     assert_eq!(
         s1_links,
         m0_slice_roster("INT-SLICE-001").unwrap().expected_links
     );
-    let mut bad = raw.clone();
-    bad[5] ^= 0x01;
-    assert!(matches!(
-        run_int_slice_001(Some(&bad), &d),
-        Err(ref e) if e.refusal_code == "FQUARRY-REF-267" && e.exit_code == 8
-    ));
-    assert!(matches!(
-        run_int_slice_001(None, &d),
-        Err(ref e) if e.refusal_code == "FQUARRY-REF-267" && e.exit_code == 8
-    ));
 
     // INT-SLICE-002: real Cell reservation + ticket + exact retry + conflict + CAS FA outbox.
     let (s2, s2_links) = run_int_slice_002().expect("slice 002");
@@ -147,7 +231,7 @@ fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
 
     // Combined runner & link-roster validator.
     let bd = compute_real_build_digest(&repo_root()).expect("real build digest");
-    let summary = run_all_m0_slices(bd);
+    let summary = run_all_m0_slices(bd, Some(&record));
     assert!(summary.all_passed);
     let ids: Vec<&str> = summary.slices.iter().map(|s| s.slice_id.as_str()).collect();
     assert_eq!(ids, M0_SLICE_IDS);
@@ -157,26 +241,24 @@ fn all_five_m0_slices_exact_derivations_and_negative_controls_pass() {
 fn planted_negatives_for_bd054_defects_1_through_6_and_bd006_defect_11() {
     // Defect #1a: INT-SLICE-001 output_digest MUST actually hash Slice001Result (NEVER constant empty digest!).
     let bd = Digest::of_domain_bytes("build.test", b"def1");
-    let summary = run_all_m0_slices(bd);
+    let folder = tempdir().unwrap();
+    let record = relabelled_record(folder.path());
+    let summary = run_all_m0_slices(bd, Some(&record));
     let empty_fallback = Digest::of_domain_bytes("slice001", b"");
     assert_ne!(
         summary.slices[0].output_digest, empty_fallback,
         "INT-SLICE-001 output_digest must never fall back to constant empty-bytes digest"
     );
-    let raw1 = int_slice_001_fixture_bytes();
-    let (res1, _) = run_int_slice_001(Some(&raw1), &wire_digest_of(&raw1)).unwrap();
+    let (res1, _) = run_int_slice_001(Some(&record)).unwrap();
     let expected_s1_digest =
         canonical_json_digest(&res1).expect("Slice001Result must canonicalize cleanly under JCS");
     assert_eq!(summary.slices[0].output_digest, expected_s1_digest);
-    let raw_alt = String::from_utf8(raw1)
-        .unwrap()
-        .replace(",1850,", ",1950,")
-        .into_bytes();
-    let (res_alt, _) = run_int_slice_001(Some(&raw_alt), &wire_digest_of(&raw_alt)).unwrap();
+    edit_adoption(&record, "1795996800000000000", "1795996800000000001");
+    let (res_alt, _) = run_int_slice_001(Some(&record)).unwrap();
     let alt_digest = canonical_json_digest(&res_alt).unwrap();
     assert_ne!(
         expected_s1_digest, alt_digest,
-        "changing Slice001Result price must change output_digest"
+        "another capture time must change output_digest"
     );
 
     // Defect #1b: real build_digest MUST change when a workspace source file changes!
@@ -197,22 +279,15 @@ fn planted_negatives_for_bd054_defects_1_through_6_and_bd006_defect_11() {
     let d2 = compute_real_build_digest(ws.path()).unwrap();
     assert_ne!(d1, d2, "build_digest must reflect real source-tree changes");
 
-    // Defect #2 + #6: G-DATA-LIC rejects T2 without FMT-NOTICE-1 (REF-253), T3 (REF-264),
-    // T4Banned (REF-251), and unknown tier string (REF-251), AND reports ONLY completed links!
-    for (tier_str, exp_code, exp_exit) in [
-        ("T2OpenAttribution", "FQUARRY-REF-253", 7u8),
-        ("T3IsolatedOrFactsOnly", "FQUARRY-REF-264", 7u8),
-        ("T4Banned", "FQUARRY-REF-251", 7u8),
-        ("NotATier", "FQUARRY-REF-251", 7u8),
+    // Defect #2 + #6: G-DATA-LIC rejects T2 without FMT-NOTICE-1 (REF-253) and T4Banned (REF-251),
+    // AND reports ONLY completed links! T3 is tested beside the slice; the registry supplies the tier.
+    for (control, exp_code) in [
+        ("slice001-t2-no-notice", "FQUARRY-REF-253"),
+        ("slice001-t4-banned", "FQUARRY-REF-251"),
     ] {
-        let csv = String::from_utf8(int_slice_001_fixture_bytes())
-            .unwrap()
-            .replace("T1PublicDomain", tier_str)
-            .into_bytes();
-        let err = run_int_slice_001(Some(&csv), &wire_digest_of(&csv))
-            .expect_err(&format!("tier {tier_str} must refuse"));
-        assert_eq!(err.refusal_code, exp_code, "tier={tier_str}: {err:?}");
-        assert_eq!(err.exit_code, exp_exit);
+        let err = run_slice_negative_control(control).expect_err(control);
+        assert_eq!(err.refusal_code, exp_code, "{control}: {err:?}");
+        assert_eq!(err.exit_code, 7);
         assert_eq!(err.failing_link, "data-contract-licence");
         assert_eq!(err.completed_links, vec!["mirror-cas-store".to_owned()]);
     }
@@ -428,8 +503,10 @@ proptest! {
     #[test]
     fn prop_slice_verdicts_invariant_under_rerun(seed in any::<u64>()) {
         let bd = Digest::of_domain_bytes("build.prop", &seed.to_be_bytes());
-        let r1 = run_all_m0_slices(bd);
-        let r2 = run_all_m0_slices(bd);
+        let folder = tempdir().unwrap();
+        let record = relabelled_record(folder.path());
+        let r1 = run_all_m0_slices(bd, Some(&record));
+        let r2 = run_all_m0_slices(bd, Some(&record));
         prop_assert!(r1.all_passed);
         prop_assert_eq!(r1, r2);
     }
@@ -437,8 +514,17 @@ proptest! {
 
 #[test]
 fn pass1_audit_regressions_honest_synthetic_flag_and_supersession_cycles_and_forged_card_flags() {
-    let summary = run_all_m0_slices(Digest::of_domain_bytes("build", b"audit-pass1"));
-    assert!(summary.slices[0].synthetic);
+    // Without a captured record the first slice fails, and the other four keep their own verdicts.
+    let summary = run_all_m0_slices(Digest::of_domain_bytes("build", b"audit-pass1"), None);
+    assert!(!summary.all_passed);
+    assert_eq!(summary.slices[0].disposition, "Fail");
+    assert!(summary.slices.iter().all(|slice| slice.synthetic));
+    let others = &summary.slices[1..];
+    assert!(
+        others
+            .iter()
+            .all(|slice| slice.disposition == "PassSelfVerified")
+    );
 
     let dangling = vec![TicketRevisionEntry {
         ticket_activity_id: "tkt:1".into(),

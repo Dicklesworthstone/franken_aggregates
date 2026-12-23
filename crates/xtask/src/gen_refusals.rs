@@ -146,6 +146,8 @@ pub enum RefusalViolationKind {
     InvalidRemedyTemplate,
     InvalidDocsPointer,
     InvalidRowField,
+    /// A mirror roster and `registries/dialects.toml` disagree (BD-019.07).
+    RosterDisagreement,
 }
 
 /// Structured violation produced during refusal registry validation.
@@ -293,6 +295,9 @@ pub struct RegistryCheckReport {
     pub exit_histogram: BTreeMap<u8, usize>,
     pub registry_raw_digest: String,
     pub registry_canonical_digest: String,
+    /// What the mirror rosters hold (BD-019.07). Absent when a check failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roster_agreement: Option<crate::roster_agreement::RosterAgreementReport>,
     pub violations: Vec<RefusalRegistryViolation>,
 }
 
@@ -1886,6 +1891,7 @@ pub fn run_registry_check_cli(args: &[String]) -> i32 {
                     exit_histogram: BTreeMap::new(),
                     registry_raw_digest: Digest::of_bytes(raw.as_bytes()).to_string(),
                     registry_canonical_digest: String::new(),
+                    roster_agreement: None,
                     violations,
                 };
                 emit_json_and_return(&report, report_out.as_deref(), EXIT_VERIFY_FAILURE)
@@ -1909,6 +1915,7 @@ pub fn run_registry_check_cli(args: &[String]) -> i32 {
                     exit_histogram: BTreeMap::new(),
                     registry_raw_digest: Digest::of_bytes(raw.as_bytes()).to_string(),
                     registry_canonical_digest: String::new(),
+                    roster_agreement: None,
                     violations,
                 };
                 return emit_json_and_return(&report, report_out.as_deref(), EXIT_VERIFY_FAILURE);
@@ -1925,21 +1932,36 @@ pub fn run_registry_check_cli(args: &[String]) -> i32 {
 
     match parse_and_validate_refusals_registry(&raw) {
         Ok(validated) => {
+            let (roster_agreement, violations) = match crate::roster_agreement::check(&root) {
+                Ok(agreement) => (Some(agreement), Vec::new()),
+                Err(found) => {
+                    let kind = RefusalViolationKind::RosterDisagreement;
+                    let found = found.into_iter();
+                    let violation = |detail| RefusalRegistryViolation::new(kind, None, detail);
+                    (None, found.map(violation).collect())
+                }
+            };
+            let (verdict, exit_code) = if violations.is_empty() {
+                ("pass_self_verified", EXIT_OK)
+            } else {
+                ("fail", EXIT_VERIFY_FAILURE)
+            };
             let report = RegistryCheckReport {
                 registry_id: REFUSAL_REGISTRY_ID.to_owned(),
                 schema_version: validated.loaded.cut.schema_version,
                 edition: validated.loaded.data.edition,
-                verdict: "pass_self_verified".to_owned(),
-                exit_code: EXIT_OK,
-                refusal_code: None,
+                verdict: verdict.to_owned(),
+                exit_code,
+                refusal_code: (exit_code != EXIT_OK).then(|| REFUSAL_SCOPE_DIVERGENCE.to_owned()),
                 registry_path: reg_file.display().to_string(),
                 code_count: validated.sorted_rows.len(),
                 exit_histogram: validated.exit_histogram,
                 registry_raw_digest: validated.raw_digest.to_string(),
                 registry_canonical_digest: validated.loaded.cut.content_digest.as_str().to_owned(),
-                violations: Vec::new(),
+                roster_agreement,
+                violations,
             };
-            emit_json_and_return(&report, report_out.as_deref(), EXIT_OK)
+            emit_json_and_return(&report, report_out.as_deref(), exit_code)
         }
         Err(violations) => {
             let report = RegistryCheckReport {
@@ -1954,6 +1976,7 @@ pub fn run_registry_check_cli(args: &[String]) -> i32 {
                 exit_histogram: BTreeMap::new(),
                 registry_raw_digest: Digest::of_bytes(raw.as_bytes()).to_string(),
                 registry_canonical_digest: String::new(),
+                roster_agreement: None,
                 violations,
             };
             emit_json_and_return(&report, report_out.as_deref(), EXIT_VERIFY_FAILURE)

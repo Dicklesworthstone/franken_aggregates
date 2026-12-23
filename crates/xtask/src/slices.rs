@@ -19,14 +19,10 @@ use fquarry_core::contract::{
     PopulationManifest, QuantityClaim, SourceEvidence, SourceRecordId, SumRecipe, ValueState,
     aggregate_quantities,
 };
-use fquarry_core::data_contract::guards::{ExportMode, LicenceCheckRequest, evaluate_g_data_lic};
-use fquarry_core::data_contract::rights::{
-    BanReason, IsolationBoundary, LicenceSet, LicenceTier, SourceGrantRef,
-};
 use fquarry_core::ids::{
     CardId, ClaimId, CountedFlowId, DomainEffectKey, EffectTransitionKey, EntityId, EvidenceCutId,
-    MethodEditionId, OccurrenceId, PublicCutRef, RevisionId, SimRunId, SimWorldId, SiteCalendarId,
-    SupportId, UnitId, WitnessRef, WorldRef as CoreWorldRef,
+    MethodEditionId, OccurrenceId, RevisionId, SimRunId, SimWorldId, SiteCalendarId, SupportId,
+    UnitId, WitnessRef, WorldRef as CoreWorldRef,
 };
 use fquarry_core::money::{
     Currency, ExactRatio, FaUnitRef, FreightAdjustment, FreightResponsibility, MixConvention,
@@ -39,7 +35,7 @@ use fquarry_core::units::{
     ConversionCard, MassBasisPair, MassState, MoistureBasisBridge, MoistureFraction,
     MoistureFractionBasis, Qty, QtyBasis, QuantityRecord, TonDenominator, TonUnit, UnitsError,
 };
-use fquarry_ledger::cas::{CasStore, ExchangeExpectation, ExchangeRef, StoreLimits};
+use fquarry_ledger::cas::{CasStore, ExchangeExpectation, StoreLimits};
 use fquarry_ledger::cell::{Cell, CellError, CommittedAppend};
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
 use fquarry_ledger::journal::{AppendKind, JournalContext, JournalLimits};
@@ -64,6 +60,9 @@ use serde::{Deserialize, Serialize};
 use tempfile::tempdir;
 
 use crate::canonical::{Digest, canonical_json_digest, to_canonical_json_bytes};
+
+mod captured;
+pub use captured::{CapturedRecord, Slice001Result, run_int_slice_001, write_invented_record};
 
 /// Expected ordered slice IDs run by `xtask slices` (`BD-054`).
 pub const M0_SLICE_IDS: &[&str] = &[
@@ -239,573 +238,6 @@ impl SliceRefusal {
             degrade_reason,
         })
     }
-}
-
-// ============================================================================
-// INT-SLICE-001: mirrored CSV record -> CasStore -> G-DATA-LIC -> Claim -> CAS receipt
-// ============================================================================
-
-/// Canonical CSV header for the USGS MCS 2025 unit-value dialect fixture.
-const USGS_MCS_DIALECT_HEADER: &str = "source_id,commodity,unit_as_published,unit_value_cents_per_metric_ton,support,basis,as_of_ns,first_available_ns,licence_tier";
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Slice001Result {
-    pub source_id: String,
-    pub value_usd_per_metric_ton: String,
-    pub unit_as_published: String,
-    pub support: String,
-    pub basis: String,
-    pub as_of_ns: PosixNanos,
-    pub first_available_ns: PosixNanos,
-    pub evidence_cut_id: String,
-    pub licence_tier: String,
-    pub evidence_class: String,
-    pub value_state: String,
-    pub cas_blob_digest: WireDigest,
-    pub receipt_cas_digest: WireDigest,
-    pub claim_id: String,
-}
-
-#[derive(Clone, Debug)]
-struct ParsedUsgsMcsRow {
-    source_id: String,
-    commodity: String,
-    unit_as_published: String,
-    unit_value_cents_per_metric_ton: i128,
-    support: String,
-    basis: String,
-    as_of_ns: i128,
-    first_available_ns: i128,
-    licence_tier_raw: String,
-}
-
-fn parse_usgs_mcs_csv_dialect(bytes: &[u8]) -> Result<ParsedUsgsMcsRow, String> {
-    let text = std::str::from_utf8(bytes).map_err(|e| format!("non-UTF-8 dialect payload: {e}"))?;
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.len() != 2 {
-        return Err(format!(
-            "expected header + 1 data row in USGS MCS dialect record, got {} lines",
-            lines.len()
-        ));
-    }
-    if lines[0].trim() != USGS_MCS_DIALECT_HEADER {
-        return Err(format!(
-            "USGS MCS dialect header mismatch: got `{}`",
-            lines[0].trim()
-        ));
-    }
-    let cols: Vec<&str> = lines[1].split(',').map(str::trim).collect();
-    if cols.len() != 9 {
-        return Err(format!("expected 9 CSV columns, got {}", cols.len()));
-    }
-    let cents = cols[3]
-        .parse::<i128>()
-        .map_err(|e| format!("invalid unit_value_cents_per_metric_ton `{}`: {e}", cols[3]))?;
-    let as_of_ns = cols[6]
-        .parse::<i128>()
-        .map_err(|e| format!("invalid as_of_ns `{}`: {e}", cols[6]))?;
-    let first_available_ns = cols[7]
-        .parse::<i128>()
-        .map_err(|e| format!("invalid first_available_ns `{}`: {e}", cols[7]))?;
-    Ok(ParsedUsgsMcsRow {
-        source_id: cols[0].to_owned(),
-        commodity: cols[1].to_owned(),
-        unit_as_published: cols[2].to_owned(),
-        unit_value_cents_per_metric_ton: cents,
-        support: cols[4].to_owned(),
-        basis: cols[5].to_owned(),
-        as_of_ns,
-        first_available_ns,
-        licence_tier_raw: cols[8].to_owned(),
-    })
-}
-
-fn parse_strict_licence_tier(raw: &str) -> Result<LicenceTier, String> {
-    match raw {
-        "T1PublicDomain" => Ok(LicenceTier::T1PublicDomain),
-        "T2OpenAttribution" => Ok(LicenceTier::T2OpenAttribution {
-            licence_id: "CC-BY-4.0".to_owned(),
-            required_notice: "Attribution required via FMT-NOTICE-1".to_owned(),
-            change_note: false,
-        }),
-        "T3IsolatedOrFactsOnly" => Ok(LicenceTier::T3IsolatedOrFactsOnly {
-            boundary: IsolationBoundary::FactsOnlyNoRawExport,
-            max_verbatim_bytes: 0,
-        }),
-        "T4Banned" => Ok(LicenceTier::T4Banned {
-            reason: BanReason::ShareAlikeDatabaseTaint,
-        }),
-        other => Err(format!(
-            "unrecognized licence tier `{other}`; expected T1PublicDomain|T2OpenAttribution|T3IsolatedOrFactsOnly|T4Banned"
-        )),
-    }
-}
-
-/// Canonical fixture CSV dialect bytes for `INT-SLICE-001` (USGS MCS 2025 $18.50/metric ton, E953).
-pub fn int_slice_001_fixture_bytes() -> Vec<u8> {
-    format!(
-        "{USGS_MCS_DIALECT_HEADER}\nusgs:mcs-2025:crushed-stone-e953,crushed_stone,metric_ton,1850,support:us-national,producer_unit_value_fob_plant,1735689600000000000,1738368000000000000,T1PublicDomain\n"
-    )
-    .into_bytes()
-}
-
-/// Run `INT-SLICE-001` through a real on-disk `fquarry_ledger::CasStore`, real `G-DATA-LIC`
-/// (`evaluate_g_data_lic`), real `EvidenceCut`, real `QuantityClaim`, and real CAS receipt storage.
-///
-/// Missing blob (`None`) or 1-byte tamper refuses `FQUARRY-REF-267` (exit 8) with NO stand-in.
-pub fn run_int_slice_001(
-    cas_bytes: Option<&[u8]>,
-    expected_cas_digest: &WireDigest,
-) -> Result<(Slice001Result, Vec<String>), SliceError> {
-    let mut links = Vec::with_capacity(5);
-    let tmp = tempdir().map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-235",
-            5,
-            "mirror-cas-store",
-            links.clone(),
-            format!("tempdir failed: {e}"),
-            None,
-        )
-    })?;
-    let cas = CasStore::open(tmp.path().join("cas"), StoreLimits::default()).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-235",
-            5,
-            "mirror-cas-store",
-            links.clone(),
-            format!("CasStore::open failed: {e}"),
-            None,
-        )
-    })?;
-
-    // Link 1: mirror-cas-store — persist and read back from real CasStore, verifying exact digest.
-    let cut_id_seed = EvidenceCutId::new("cut:usgs-mcs-2025-intake").expect("cut");
-    let raw_exp = ExchangeExpectation::new(
-        "slice001.mirror.usgs_mcs_csv.v1",
-        &cut_id_seed,
-        ExpectedParent::Genesis,
-        "fquarry-mirror-fixture",
-        "public-t1-mirror",
-        BodyEncoding::Opaque,
-    )
-    .map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "mirror-cas-store",
-            links.clone(),
-            e.to_string(),
-            None,
-        )
-    })?;
-
-    let loaded_bytes = if let Some(bytes) = cas_bytes {
-        let manifest = raw_exp.manifest_for(bytes).map_err(|e| {
-            SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "mirror-cas-store",
-                links.clone(),
-                e.to_string(),
-                None,
-            )
-        })?;
-        let stored_ref = cas.put_exchange(bytes, &manifest, &raw_exp).map_err(|e| {
-            SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "mirror-cas-store",
-                links.clone(),
-                e.to_string(),
-                None,
-            )
-        })?;
-        // Verify exact raw body digest against expected_cas_digest before reading back from CasStore,
-        // so any 1-byte tamper refuses REF-267 exit 8 with no stand-in!
-        if &manifest.body != expected_cas_digest {
-            return Err(SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "mirror-cas-store",
-                links,
-                format!(
-                    "CAS blob digest mismatch (tampered bytes): expected {expected_cas_digest}, got {}",
-                    manifest.body
-                ),
-                None,
-            ));
-        }
-        let reloaded = cas.get_exchange(&stored_ref, &raw_exp).map_err(|e| {
-            SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "mirror-cas-store",
-                links.clone(),
-                format!("CasStore readback failed: {e}"),
-                None,
-            )
-        })?;
-        if &wire_digest_of(&reloaded.body) != expected_cas_digest {
-            return Err(SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "mirror-cas-store",
-                links,
-                "CAS readback body digest diverged from expected_cas_digest",
-                None,
-            ));
-        }
-        reloaded.body
-    } else {
-        // Attempt real read from empty CasStore -> guaranteed missing CAS artifact REF-267 exit 8!
-        let _missing = cas
-            .get_exchange(
-                &ExchangeRef::from_digest(expected_cas_digest.clone()),
-                &raw_exp,
-            )
-            .map_err(|e| {
-                SliceRefusal::new(
-                    "FQUARRY-REF-267",
-                    8,
-                    "mirror-cas-store",
-                    links.clone(),
-                    format!("missing registered CAS snapshot blob ({e}); no stand-in substitutes"),
-                    None,
-                )
-            })?;
-        unreachable!("empty CasStore never contains expected_cas_digest")
-    };
-    let actual_blob_digest = wire_digest_of(&loaded_bytes);
-    links.push("mirror-cas-store".to_owned());
-
-    // Parse USGS MCS CSV dialect row BEFORE G-DATA-LIC so source_id & licence_tier are real parsed inputs.
-    let parsed = parse_usgs_mcs_csv_dialect(&loaded_bytes).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "data-contract-licence",
-            links.clone(),
-            e,
-            None,
-        )
-    })?;
-
-    // Link 2: data-contract-licence — enforce real `fquarry-core::data_contract::guards::evaluate_g_data_lic`.
-    let tier = parse_strict_licence_tier(&parsed.licence_tier_raw).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-251",
-            7,
-            "data-contract-licence",
-            links.clone(),
-            e,
-            None,
-        )
-    })?;
-    let terms_sha256 = {
-        use sha2::{Digest as Sha2Digest, Sha256};
-        encode_lower_hex(&Sha256::digest(
-            b"17 U.S.C. 105 U.S. Geological Survey Mineral Commodity Summaries 2025 public domain",
-        ))
-    };
-    let source_grant = SourceGrantRef {
-        grant_id: "grant:usgs-mcs-2025:17usc105".to_owned(),
-        source_id: parsed.source_id.clone(),
-        cut_id: cut_id_seed.clone(),
-        artifact_class: "slice001_public_claim_record".to_owned(),
-        purpose: "int-slice-001-public-monitor".to_owned(),
-        recipient: "public-replay".to_owned(),
-        valid_start_ns: PosixNanos(parsed.as_of_ns),
-        valid_end_ns: PosixNanos(parsed.first_available_ns.saturating_add(86_400_000_000_000)),
-        terms_sha256,
-    };
-    let licence_set = LicenceSet::try_from_source(
-        &parsed.source_id,
-        &tier,
-        "https://www.usgs.gov/centers/national-minerals-information-center",
-        vec![source_grant],
-        None,
-    )
-    .map_err(|e| {
-        SliceRefusal::new(
-            &e.code,
-            e.exit_code,
-            "data-contract-licence",
-            links.clone(),
-            e.message.as_ref(),
-            None,
-        )
-    })?;
-    let source_ids = vec![parsed.source_id.clone()];
-    let lic_req = LicenceCheckRequest {
-        corpus_id: "mvc-0",
-        source_ids: &source_ids,
-        licence_set: &licence_set,
-        export_mode: ExportMode::RawOrExpressive,
-        artifact_class: "slice001_public_claim_record",
-        purpose: "int-slice-001-public-monitor",
-        recipient: "public-replay",
-        access_time: PosixNanos(parsed.first_available_ns),
-        notice_bundle: None,
-        verbatim_bytes: loaded_bytes.len(),
-        max_t3_verbatim_bytes: 0,
-        required_record_licences: &[],
-    };
-    evaluate_g_data_lic(&lic_req).map_err(|e| {
-        SliceRefusal::new(
-            &e.code,
-            e.exit_code,
-            "data-contract-licence",
-            links.clone(),
-            e.message.as_ref(),
-            None,
-        )
-    })?;
-    links.push("data-contract-licence".to_owned());
-
-    // Link 3: dialect-parse-and-cut — validate unit/chronology and bind real EvidenceCut!
-    if parsed.unit_as_published != "metric_ton" {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-102",
-            3,
-            "dialect-parse-and-cut",
-            links,
-            "expected metric_ton as published (no implicit short-ton conversion)",
-            None,
-        ));
-    }
-    if parsed.commodity.is_empty() || parsed.basis.is_empty() {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "dialect-parse-and-cut",
-            links,
-            "commodity and basis must be non-empty in USGS MCS dialect record",
-            None,
-        ));
-    }
-    if parsed.first_available_ns < parsed.as_of_ns {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-103",
-            3,
-            "dialect-parse-and-cut",
-            links,
-            "first_available_ns precedes as_of_ns (invalid chronology)",
-            None,
-        ));
-    }
-    let world = CoreWorldRef::Reality(PublicCutRef::new("cut:usgs-mcs-2025").expect("cut"));
-    let evidence_cut = EvidenceCut::new(EvidenceCutFields {
-        world: world.clone(),
-        valid_at: PosixNanos(parsed.as_of_ns),
-        known_at: AvailabilityBound::Witnessed {
-            at: PosixNanos(parsed.first_available_ns),
-            witness: WitnessRef::new("wit:usgs-mcs-2025-release").expect("wit"),
-        },
-        recorded_head: actual_blob_digest.clone(),
-        calendar: SiteCalendarId::new("cal:us-national-annual").expect("cal"),
-        source_cut: actual_blob_digest.clone(),
-        completeness: CutCompleteness::Verified {
-            witness: WitnessRef::new("wit:usgs-mcs-2025-complete").expect("wit"),
-        },
-    })
-    .map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-103",
-            3,
-            "dialect-parse-and-cut",
-            links.clone(),
-            format!("EvidenceCut failed: {e:?}"),
-            None,
-        )
-    })?;
-    links.push("dialect-parse-and-cut".to_owned());
-
-    // Link 4: typed-claim — real `QuantityClaim` keeping metric ton unit explicitly, ValueState::Known.
-    let qty_basis = QtyBasis {
-        unit: TonUnit::Metric,
-        state: MassState::AsWeighedWet,
-        denominator: TonDenominator::ShippedExternal,
-    };
-    let support_id = SupportId::new(&parsed.support).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "typed-claim",
-            links.clone(),
-            format!("invalid support id: {e:?}"),
-            None,
-        )
-    })?;
-    let scope = ClaimScope {
-        world,
-        measurand: MeasurandId::new(&format!(
-            "meas:usgs-{}-{}",
-            parsed.commodity.replace('_', "-"),
-            parsed.basis.replace('_', "-")
-        ))
-        .expect("measurand"),
-        family: MeasurandFamily::World {
-            operator: ObservationOperatorId::new("op:usgs-mcs-national-survey").expect("op"),
-        },
-        method_edition: MethodEditionId::new("usgs-mcs-2025").expect("me"),
-        support: support_id,
-        cut: evidence_cut.id().clone(),
-        counted_flow: CountedFlowId::new("flow:us-crushed-stone-sold-or-used").expect("cf"),
-        basis: qty_basis,
-    };
-    let pop_manifest = PopulationManifest {
-        scope: scope.clone(),
-        grain: PopulationGrain::PublisherReportingUnit,
-        members: vec![CountedMember {
-            activity: CountedActivityId::new("act:usgs-national-crushed-stone-2025").expect("act"),
-            revision: RevisionId::new("rev:2025-preliminary").expect("rev"),
-            supersedes: None,
-        }],
-    };
-    let pop_digest = pop_manifest.digest().expect("pop digest");
-    let resolved_pop = pop_manifest.resolve(&pop_digest).expect("resolve pop");
-    let qty = Qty::with_basis(
-        ExactRatio::new(parsed.unit_value_cents_per_metric_ton, 100).expect("ratio"),
-        qty_basis,
-    );
-    let src_rec_id = SourceRecordId::new(&parsed.source_id).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "typed-claim",
-            links.clone(),
-            format!("invalid source_id: {e:?}"),
-            None,
-        )
-    })?;
-    let claim = QuantityClaim::numeric(
-        scope,
-        qty,
-        resolved_pop,
-        SourceEvidence {
-            record: src_rec_id,
-            class: EvidenceClass::Measured,
-            restrictions: BTreeSet::new(),
-        },
-        ValueState::Known,
-    )
-    .map_err(|e| {
-        SliceRefusal::new(
-            e.code(),
-            e.exit_code(),
-            "typed-claim",
-            links.clone(),
-            e.to_string(),
-            None,
-        )
-    })?;
-    links.push("typed-claim".to_owned());
-
-    // Link 5: cas-receipt — archive canonical receipt JSON into CasStore with parent = raw blob digest!
-    let sign = if parsed.unit_value_cents_per_metric_ton < 0 {
-        "-"
-    } else {
-        ""
-    };
-    let abs_cents = parsed.unit_value_cents_per_metric_ton.unsigned_abs();
-    let value_formatted = format!("{sign}{}.{:02}", abs_cents / 100, abs_cents % 100);
-    let receipt_payload = serde_json::json!({
-        "schema": "fquarry.slice001.claim_receipt.v1",
-        "claim_id": claim.id().as_str(),
-        "evidence_cut_id": evidence_cut.id().as_str(),
-        "cas_blob_digest": actual_blob_digest.as_str(),
-        "licence_tier": parsed.licence_tier_raw,
-        "evidence_class": "Measured",
-        "value_state": "Known",
-        "value_usd_per_metric_ton": value_formatted,
-        "unit_as_published": parsed.unit_as_published,
-    });
-    let receipt_jcs = to_canonical_json_bytes(&receipt_payload).map_err(|e| {
-        SliceRefusal::new("FQUARRY-REF-491", 8, "cas-receipt", links.clone(), e, None)
-    })?;
-    let rcpt_exp = ExchangeExpectation::new(
-        "slice001.claim_receipt.v1",
-        evidence_cut.id(),
-        ExpectedParent::Head(actual_blob_digest.clone()),
-        "xtask-slices-bd054",
-        "public-t1-claim",
-        BodyEncoding::CanonicalJson,
-    )
-    .map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "cas-receipt",
-            links.clone(),
-            e.to_string(),
-            None,
-        )
-    })?;
-    let rcpt_manifest = rcpt_exp.manifest_for(&receipt_jcs).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "cas-receipt",
-            links.clone(),
-            e.to_string(),
-            None,
-        )
-    })?;
-    let rcpt_ref = cas
-        .put_exchange(&receipt_jcs, &rcpt_manifest, &rcpt_exp)
-        .map_err(|e| {
-            SliceRefusal::new(
-                "FQUARRY-REF-267",
-                8,
-                "cas-receipt",
-                links.clone(),
-                e.to_string(),
-                None,
-            )
-        })?;
-    let rcpt_loaded = cas.get_exchange(&rcpt_ref, &rcpt_exp).map_err(|e| {
-        SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "cas-receipt",
-            links.clone(),
-            e.to_string(),
-            None,
-        )
-    })?;
-    if rcpt_loaded.body != receipt_jcs {
-        return Err(SliceRefusal::new(
-            "FQUARRY-REF-267",
-            8,
-            "cas-receipt",
-            links,
-            "CAS receipt readback mismatch",
-            None,
-        ));
-    }
-    links.push("cas-receipt".to_owned());
-
-    Ok((
-        Slice001Result {
-            source_id: parsed.source_id,
-            value_usd_per_metric_ton: value_formatted,
-            unit_as_published: parsed.unit_as_published,
-            support: parsed.support,
-            basis: parsed.basis,
-            as_of_ns: PosixNanos(parsed.as_of_ns),
-            first_available_ns: PosixNanos(parsed.first_available_ns),
-            evidence_cut_id: evidence_cut.id().as_str().to_owned(),
-            licence_tier: parsed.licence_tier_raw,
-            evidence_class: "Measured".into(),
-            value_state: "Known".into(),
-            cas_blob_digest: actual_blob_digest,
-            receipt_cas_digest: rcpt_ref.digest().clone(),
-            claim_id: claim.id().as_str().to_owned(),
-        },
-        links,
-    ))
 }
 
 // ============================================================================
@@ -3007,6 +2439,7 @@ pub const M0_SLICE_NEGATIVE_CONTROLS: &[&str] = &[
     "slice001-cas-missing",
     "slice001-t2-no-notice",
     "slice001-t4-banned",
+    "slice001-invented-record",
     "slice002-dry-on-wet",
     "slice003-double-count",
     "slice003-partial-cycle",
@@ -3023,33 +2456,11 @@ pub const M0_SLICE_NEGATIVE_CONTROLS: &[&str] = &[
 /// (or `Ok(())` if a control unexpectedly failed to refuse!).
 pub fn run_slice_negative_control(name: &str) -> Result<(), SliceError> {
     match name {
-        "slice001-cas-tamper" => {
-            let raw = int_slice_001_fixture_bytes();
-            let d = wire_digest_of(&raw);
-            let mut bad = raw;
-            bad[5] ^= 0x01;
-            run_int_slice_001(Some(&bad), &d).map(|_| ())
-        }
-        "slice001-cas-missing" => {
-            let d = wire_digest_of(&int_slice_001_fixture_bytes());
-            run_int_slice_001(None, &d).map(|_| ())
-        }
-        "slice001-t2-no-notice" => {
-            let bad_csv = format!(
-                "{USGS_MCS_DIALECT_HEADER}\nusgs:mcs-2025:t2,crushed_stone,metric_ton,1850,support:us-national,producer_unit_value_fob_plant,1735689600000000000,1738368000000000000,T2OpenAttribution\n"
-            )
-            .into_bytes();
-            let d = wire_digest_of(&bad_csv);
-            run_int_slice_001(Some(&bad_csv), &d).map(|_| ())
-        }
-        "slice001-t4-banned" => {
-            let bad_csv = format!(
-                "{USGS_MCS_DIALECT_HEADER}\nusgs:mcs-2025:t4,crushed_stone,metric_ton,1850,support:us-national,producer_unit_value_fob_plant,1735689600000000000,1738368000000000000,T4Banned\n"
-            )
-            .into_bytes();
-            let d = wire_digest_of(&bad_csv);
-            run_int_slice_001(Some(&bad_csv), &d).map(|_| ())
-        }
+        "slice001-cas-tamper"
+        | "slice001-cas-missing"
+        | "slice001-t2-no-notice"
+        | "slice001-t4-banned"
+        | "slice001-invented-record" => captured::negative_control(name),
         "slice002-dry-on-wet" => {
             let pair = conserve_parcel_mass(2_500, 400).expect("pair");
             price_quantity_on_basis(&pair.wet().quantity, 1_800, pair.dry().quantity.basis())
@@ -3226,6 +2637,7 @@ fn finalize_slice_record<T: Serialize>(
     build_digest: Digest,
     outcome: Result<(T, Vec<String>), SliceError>,
     neg_ok: bool,
+    synthetic: bool,
 ) -> SliceDispositionRecord {
     let roster = m0_slice_roster(slice_id).expect("registered M0 slice roster");
     match outcome {
@@ -3242,7 +2654,7 @@ fn finalize_slice_record<T: Serialize>(
                     ),
                     first_failing_link: Some("roster-order-check".into()),
                     negative_controls_passed: false,
-                    synthetic: true,
+                    synthetic,
                 };
             }
             // NEVER silently swallow a JCS canonicalization error (`Defect #1`)!
@@ -3260,7 +2672,7 @@ fn finalize_slice_record<T: Serialize>(
                         ),
                         first_failing_link: Some("canonical-output-digest".into()),
                         negative_controls_passed: false,
-                        synthetic: true,
+                        synthetic,
                     };
                 }
             };
@@ -3273,7 +2685,7 @@ fn finalize_slice_record<T: Serialize>(
                     output_digest,
                     first_failing_link: Some("negative-controls".into()),
                     negative_controls_passed: false,
-                    synthetic: true,
+                    synthetic,
                 };
             }
             SliceDispositionRecord {
@@ -3284,7 +2696,7 @@ fn finalize_slice_record<T: Serialize>(
                 output_digest,
                 first_failing_link: None,
                 negative_controls_passed: true,
-                synthetic: true,
+                synthetic,
             }
         }
         Err(refusal) => {
@@ -3300,7 +2712,7 @@ fn finalize_slice_record<T: Serialize>(
                 output_digest: err_digest,
                 first_failing_link: Some(refusal.failing_link),
                 negative_controls_passed: false,
-                synthetic: true,
+                synthetic,
             }
         }
     }
@@ -3308,12 +2720,15 @@ fn finalize_slice_record<T: Serialize>(
 
 /// Execute all five M0 vertical slices (`INT-SLICE-001..005`) and emit a deterministic
 /// build-level disposition summary (`xtask slices`).
-pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
+///
+/// INT-SLICE-001 runs on `captured` only. Without it the slice fails at its first link and the other
+/// four keep their own verdicts.
+pub fn run_all_m0_slices(
+    build_digest: Digest,
+    captured: Option<&CapturedRecord>,
+) -> SlicesRunSummary {
     let mut slices = Vec::with_capacity(5);
 
-    // INT-SLICE-001 + negative controls (CAS missing, 1-byte tamper, T2 without FMT-NOTICE-1, T4Banned).
-    let s1_bytes = int_slice_001_fixture_bytes();
-    let s1_digest = wire_digest_of(&s1_bytes);
     let s1_neg_ok = matches!(
         run_slice_negative_control("slice001-cas-missing"),
         Err(ref e) if e.refusal_code == "FQUARRY-REF-267" && e.exit_code == 8
@@ -3326,12 +2741,19 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
     ) && matches!(
         run_slice_negative_control("slice001-t4-banned"),
         Err(ref e) if e.refusal_code == "FQUARRY-REF-251" && e.exit_code == 7
+    ) && matches!(
+        run_slice_negative_control("slice001-invented-record"),
+        Err(ref e) if e.refusal_code == "FQUARRY-REF-259" && e.exit_code == 8
     );
+    let s1_out = run_int_slice_001(captured);
+    // A failed slice shows nothing about real data, so its record stays synthetic.
+    let s1_synthetic = s1_out.is_err();
     slices.push(finalize_slice_record(
         "INT-SLICE-001",
         build_digest,
-        run_int_slice_001(Some(&s1_bytes), &s1_digest),
+        s1_out,
         s1_neg_ok,
+        s1_synthetic,
     ));
 
     // INT-SLICE-002
@@ -3344,6 +2766,7 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
         build_digest,
         s2_out,
         s2_neg_ok,
+        true,
     ));
 
     // INT-SLICE-003
@@ -3358,6 +2781,7 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
         build_digest,
         s3_out,
         s3_neg_ok,
+        true,
     ));
 
     // INT-SLICE-004
@@ -3374,6 +2798,7 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
         build_digest,
         s4_out,
         s4_neg_ok,
+        true,
     ));
 
     // INT-SLICE-005
@@ -3393,6 +2818,7 @@ pub fn run_all_m0_slices(build_digest: Digest) -> SlicesRunSummary {
         build_digest,
         s5_out,
         s5_neg_ok,
+        true,
     ));
 
     let all_passed = slices

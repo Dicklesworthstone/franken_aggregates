@@ -86,6 +86,8 @@ const SOURCE_TREE_SKIP_DIRS: &[&str] = &[
     ".git",
     ".ntm",
     ".rch",
+    ".rch-go",
+    ".rch-tmp",
     "__pycache__",
     "cas",
     "data",
@@ -102,6 +104,10 @@ const SOURCE_TREE_SKIP_DIRS: &[&str] = &[
     "tenants",
     "ws",
 ];
+
+/// File names excluded from `source_tree` hashing: Finder's, and the archive that rch unpacks a clean build from and
+/// leaves beside it.
+const SOURCE_TREE_SKIP_FILES: &[&str] = &[".DS_Store", ".rch-clean-overlay-base.tar"];
 
 /// Program milestones (plan §S3, §45).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -2233,7 +2239,7 @@ fn collect_source_files(
             }
             collect_source_files(root, &path, out, violations);
         } else if path.is_file() {
-            if name == ".DS_Store" {
+            if SOURCE_TREE_SKIP_FILES.contains(&name) {
                 continue;
             }
             let rel = to_posix_rel(path.strip_prefix(root).unwrap_or(&path));

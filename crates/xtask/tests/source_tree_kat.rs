@@ -48,6 +48,31 @@ fn hash_source_tree_matches_shared_known_answer() {
     assert_ne!(moved.to_hex(), SOURCE_TREE_KAT);
 }
 
+/// A clean build on an rch worker has rch's archive and scratch folders beside the commit's files. The digest must still
+/// be the commit's, or no such build could be shown to come from it. Any other file still counts.
+#[test]
+fn what_rch_adds_to_a_clean_build_is_not_source() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_fixture(tmp.path());
+    for (rel, bytes) in [
+        (".rch-clean-overlay-base.tar", &b"the commit's archive"[..]),
+        (".rch-tmp/rustc.tmp", b"scratch"),
+        (".rch-go/cache/x", b"cache"),
+    ] {
+        let path = tmp.path().join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, bytes).expect("write");
+    }
+    let mut violations = Vec::new();
+    let digest = hash_source_tree(tmp.path(), &mut violations);
+    assert!(violations.is_empty(), "{violations:?}");
+    assert_eq!(digest.to_hex(), SOURCE_TREE_KAT);
+
+    fs::write(tmp.path().join(".rch-other"), b"not rch's").expect("write");
+    let moved = hash_source_tree(tmp.path(), &mut violations);
+    assert_ne!(moved.to_hex(), SOURCE_TREE_KAT);
+}
+
 /// The producer follows symlinks, so a symlinked skip lane (`target -> elsewhere`) is skipped and
 /// the digest stays on the known answer; the verifier mirrors this
 /// (`symlinked_skip_lane_is_skipped_like_the_producer`).
