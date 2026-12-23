@@ -1,0 +1,13 @@
+{
+  "roster_id": "bd-019.09.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["exact"], "step": "planted-leak", "world": "Sim" },
+    { "required_detail_fields": ["exact"], "step": "one-line-rule-misses-it", "world": "Sim" },
+    { "required_detail_fields": ["ranges"], "step": "flow-sheet", "world": "Sim" },
+    { "required_detail_fields": ["checkable"], "step": "meters", "world": "Sim" },
+    { "required_detail_fields": ["error"], "step": "three-way-refused", "world": "Sim" },
+    { "required_detail_fields": ["error"], "step": "rounded-refused", "world": "Sim" },
+    { "required_detail_fields": ["error"], "step": "too-large", "world": "Sim" }
+  ]
+}

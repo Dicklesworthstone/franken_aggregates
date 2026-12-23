@@ -434,3 +434,61 @@ The direct synthetic controls in `tests/evidence_value.rs` derive KA-AGG-26's 20
 They also cover the stronger adversary, permit/deadline holds, phantom opportunities, cost ties,
 fractional values, every money-basis axis, overflow, order invariance and search budgets. The held
 BD-040 pilot and its independent GATE-DEC-01/GATE-GYM-06 receipts remain open.
+
+## Range audit of withheld cells and missing meters
+
+`contract::range_audit` computes how closely a hidden number can be worked out from the known ones (BD-019.09,
+ADR-DATA-03, KILL-TWIN-1, INV-TALLY-3). A withheld table cell and an unmetered plant flow are both an edge of
+unknown value in a network whose node balances are known. Hidden values are non-negative integers. The module is
+pure: no file, clock or float.
+
+- `flow_range` returns the exact lowest and highest value of one hidden flow. `upper` is `None` when nothing
+  limits it. Node 0 is the outside, the balances sum to zero, and a capacity counts only if the caller gives it.
+- `checkable_meters` says which meters the others can check. It needs the drawing and no reading.
+- `table_exposure` grades every withheld cell of a two-way table, given every sum released earlier over the same
+  source rows. `Exact`: one value is possible. `Narrow`: the possible values span at most
+  `ExposureTolerance::REGISTERED`, 20% of the upper end. Everything else is `Wide`.
+
+`table_exposure` returns positions and grades, and no error holds a number, so the audit cannot become the leak.
+`flow_range` does return numbers: plant code and audits of our own releases may call it, never on a source's
+withheld cells.
+
+`NotTwoWay` refuses known sums that do not split into two families that nest, three-way tables included.
+`Inconsistent` means that no assignment meets the totals, as with rounded ones. `TooLarge` is more than 4,096
+cells or hidden flows, 8,192 nodes, or 100,000 augmenting steps; it counts steps, never time. A release path
+refuses on any `Exact` or `Narrow` cell and on every error, with 252 (exit 7), as `examples/range_audit_case.rs`
+does. No registered verb reaches the module yet; BD-019.02 and BD-029 are its consumers.
+
+No claim: `Wide` covers the sums the caller lists and nothing else a reader may know, such as a producer's own
+figure. It does not replace the three-operation floor of California's PRC §2207(g), which `data_contract` checks.
+
+## Claims from stored tables (`data_contract::table_claim`)
+
+`table_claims` works out what the accepted rows of one captured file say about a place and time (BD-019.07,
+INV-P2, INV-CLAIM-1). It is pure. The caller passes the adoption record, a reader over rows whose digest was
+checked, and the source's catalogue row. Several claims take one pass over the rows.
+
+`MEASURES` is the closed list of statements. Each fixes its source, the column that is counted or added, the unit
+and the rows that count. MSHA's files give mines and hours, never tons. The tons of a state's file stay
+`source_ton_unverified`. A count carries what it counts, `mine_id` or `permit`.
+
+- `value` is exact and `evidence` is `Derived`. `method` names the columns and contents used and the rows used and
+  excluded, and splits a count of mines by industry code. MSHA's canvass of stone includes cement and lime, and
+  the codes show how many.
+- `support` `US` is every row of a file that names states, the territories included.
+- A state's file is about one year only if the publisher names that year in the file's address or sheet name.
+- `findings` lists what a reader must know: rows not accepted, possible duplicates, repeated identifiers, rows
+  without a state, a year that was not over at the capture, and a printed total that differs from its rows. None
+  of them was repaired, and none changes the value.
+
+| Refusal | When |
+|---|---|
+| FQUARRY-REF-101, exit 3 | Another source, place or period than the measure has, or two claims of different measures |
+| FQUARRY-REF-102, exit 3 | The column has another unit than the measure |
+| FQUARRY-REF-201, exit 3 | A row that counts holds no number or no identifier; it is never read as zero |
+| FQUARRY-REF-234, exit 8 | Rows, record and source are not of one file, or a column is missing |
+
+`sum`, `ratio` and `compare` take claims of one measure only. `sum` refuses overlapping places in one period.
+
+No claim: a count of mines or permits is not a count of quarries, companies or tons, and a state's total is what
+its operators reported.

@@ -17,6 +17,7 @@ pub mod evidence_value;
 pub mod identity;
 pub mod obligation;
 pub mod population;
+pub mod range_audit;
 pub mod support;
 pub mod uncertainty;
 

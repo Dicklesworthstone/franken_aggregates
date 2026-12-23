@@ -11,8 +11,10 @@
 //!   subtraction/differencing audit, TOARC municipal floor, ADJ-E1-17 predicate conjunctions,
 //!   provenance-tag competition wall `FQUARRY-REF-701`, `DealCleanRoom` `FQUARRY-REF-462`, and
 //!   `TwinCalibration` `FQUARRY-REF-460`).
+//! - `table_claim` (BD-019.07): counts and totals of one publisher table's stored rows, by place and year.
 
 pub mod guards;
 pub mod rider;
 pub mod rights;
 pub mod sources;
+pub mod table_claim;
