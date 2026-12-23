@@ -5,6 +5,10 @@
 #                                  run one ordinary command through every other required crate of the lock.
 #                                  DIR is the output directory of that bd-010.sh run, with its runtime witness.
 #   bd-066.sh admit AARCH64 X86_64 On any machine: judge the lock against the two output directories of `native`.
+#   bd-066.sh here                 On each native target: build all that is needed (BD066_JOBS at a time, 1 by default),
+#                                  run bd-010.sh, bd-011.sh and `native`, and print their evidence as a tar in base64.
+#                                  A build worker that takes only cargo commands for its own target T runs it so:
+#     cargo run --locked --target T --config 'target.T.runner=["bash","tests/e2e/bd-066.sh","here"]' -p xtask
 #
 # `xtask e2e-log run` starts each command and records what it saw. Each native step names both Cargo.lock files as
 # inputs, so evidence from another dependency set admits nothing. The admission extracts the graphs from this tree.
@@ -16,11 +20,41 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 MODE="${1:-}"
+if [[ "$MODE" == here ]]; then
+  OUT="$(mktemp -d /var/tmp/bd066.XXXXXX)" || exit 5
+  build() { cargo build --quiet --locked -j "${BD066_JOBS:-1}" "$@" || exit 8; }
+  build -p xtask -p fquarry-cli -p fquarry-verify -p fquarry-sealer
+  build -p fquarry-runtime --bin fquarry-test-worker
+  build -p fquarry-ledger --example gate_fcst_01_case
+  build --release -p fquarry-runtime --example intake_schedules
+  build --manifest-path ingest/Cargo.toml -p fquarry-ingest
+  folder() { # the target folder of the workspace with this manifest
+    cargo metadata --no-deps --format-version 1 --manifest-path "$1" |
+      python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
+  }
+  MAIN="$(folder Cargo.toml)" INGEST="$(folder ingest/Cargo.toml)" LAB=release/examples/intake_schedules
+  export XTASK_BIN="$MAIN/debug/xtask" FQUARRY_BIN="$MAIN/debug/fquarry" FQUARRY_VERIFY_BIN="$MAIN/debug/fquarry-verify"
+  export FQUARRY_SEALER_BIN="$MAIN/debug/fquarry-sealer" FQUARRY_INGEST_BIN="$INGEST/debug/fquarry-ingest"
+  export FCST_CASE_BIN="$MAIN/debug/examples/gate_fcst_01_case"
+  FAILED=()
+  BD010_XTASK_BIN="$XTASK_BIN" BD010_FQUARRY_BIN="$FQUARRY_BIN" BD010_LAB_BIN="$MAIN/$LAB" \
+    BD010_OUT_DIR="$OUT/intake" bash tests/e2e/bd-010.sh || FAILED+=(bd-010)
+  BD011_XTASK_BIN="$XTASK_BIN" BD011_FQUARRY_BIN="$FQUARRY_BIN" BD011_LAB_BIN="$MAIN/$LAB" \
+    BD011_WORKER_BIN="$MAIN/debug/fquarry-test-worker" BD011_OUT_DIR="$OUT/supervise" \
+    bash tests/e2e/bd-011.sh || FAILED+=(bd-011)
+  BD066_OUT_DIR="$OUT/native" bash tests/e2e/bd-066.sh native "$OUT/intake" || FAILED+=(native)
+  [[ ${#FAILED[@]} == 0 ]] || { echo "bd-066 here: ${FAILED[*]} failed" >&2; exit 8; }
+  echo "--- evidence"
+  tar -cz -C "$OUT" intake/smoke_log.jsonl supervise/smoke_log.jsonl \
+    native/{graph,candidate,witness,summary}.json native/steps.jsonl | base64 | fold -w 120
+  echo "--- end"
+  exit 0
+fi
 NEEDED=(XTASK_BIN)
 case "$MODE:$#" in
   native:2) NEEDED+=(FQUARRY_BIN FQUARRY_VERIFY_BIN FQUARRY_SEALER_BIN FQUARRY_INGEST_BIN FCST_CASE_BIN) ;;
   admit:3) ;;
-  *) echo "usage: bd-066.sh native BD010_DIR | bd-066.sh admit AARCH64_DIR X86_64_DIR" >&2; exit 5 ;;
+  *) echo "usage: bd-066.sh native BD010_DIR | admit AARCH64_DIR X86_64_DIR | here" >&2; exit 5 ;;
 esac
 for name in "${NEEDED[@]}"; do
   [[ "${!name:-}" == /* && -x "${!name}" ]] || {

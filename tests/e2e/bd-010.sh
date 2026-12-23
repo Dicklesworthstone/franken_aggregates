@@ -156,7 +156,9 @@ step witness Reality 0 - --input "answer=$OUT/normal.json" --input "steps=$OUT/s
 DETAIL="$(details "receipt_id=$(value "$WITNESS" receipt_id)")"
 step witness-holds Reality 0 - --input "witness=$WITNESS" \
   -- "$XTASK" check-stack-use --target "$TARGET" "${RUNNER[@]}" --check-witness "$WITNESS"
-step witness-of-another-graph Reality 8 FQUARRY-REF-530 --input "witness=$WITNESS" \
+# Both native targets resolve the same graph today, so a witness of the other one differs in its target alone.
+# tests/stack_admission.rs changes the graph digest and every other field.
+step witness-of-another-target Reality 8 FQUARRY-REF-530 --input "witness=$WITNESS" \
   -- "$XTASK" check-stack-use --target "$OTHER_TARGET" "${RUNNER[@]}" --check-witness "$WITNESS"
 "$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
   >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
@@ -216,7 +218,7 @@ require(witness["observed"] == records["witness"]["prev"], "the witness does not
 identity = request["identity"]
 require((witness["command"], witness["occurrence"], witness["effect"])
         == ("intake", identity["occurrence"], identity["effect"]), "the witness names another run")
-require("graph digest" in output("witness-of-another-graph")["why"], "refused for another reason than the graph")
+require("witness target" in output("witness-of-another-target")["why"], "refused for another reason than the target")
 for error in errors:
     print(error, file=sys.stderr)
 raise SystemExit(8 if errors else 0)
