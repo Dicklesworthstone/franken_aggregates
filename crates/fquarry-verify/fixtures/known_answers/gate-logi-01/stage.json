@@ -1,0 +1,286 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "ka-agg-06": "protocol_control",
+    "ka-agg-06-tie": "protocol_control",
+    "ka-agg-06-caps": "protocol_control",
+    "ka-agg-08": "protocol_control",
+    "ka-agg-08-transfer-mutation": "protocol_control",
+    "ka-agg-38": "protocol_control",
+    "ka-agg-38-throughput-period": "protocol_control",
+    "dr1-source-cut": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-LOGI-01",
+    "scope": "bd-021.12-gate-logi-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "93e71555afb5f66c80c649fde0005a4e40fdfdf0bbac0ae6f538c5e47ff6bb7d",
+        "mutated_controls": "1e5d0455180d351c08d7466cf64dfdbd8481cfd5bf112e9a693f761897833ed5"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-logi-01-m0-v1",
+      "steps": [
+        {
+          "step": "ka-agg-06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-06-tie",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-06-caps",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-08-transfer-mutation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-38",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-38-throughput-period",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "basis-metric-tonne-unconverted",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "basis-wet-unconverted",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "basis-fob-vs-delivered",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "basis-annual-vs-monthly",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ratio-invalid-or-overflow",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutation-b5-input-swap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "ka-agg-06",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-06-tie",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-06-caps",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-08",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-08-transfer-mutation",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-38",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-38-throughput-period",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "basis-metric-tonne-unconverted",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "basis-wet-unconverted",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "basis-fob-vs-delivered",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "basis-annual-vs-monthly",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ratio-invalid-or-overflow",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "mutation-b5-input-swap",
+        "expected_cut": "m0-gate-logi-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "13",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-logi-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "dr1-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_logi01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "ka-agg-06",
+        "digest": "2fc2c186e70870d3a6410b8065317ddd890b1d0d9d2f3cfe0e236a96f28995cd"
+      },
+      {
+        "name": "ka-agg-06-tie",
+        "digest": "a69cf79e08afe7075e65177d28d3612db7af4702e667b1910e79b62ce32dcc3d"
+      },
+      {
+        "name": "ka-agg-06-caps",
+        "digest": "d05e9170aafcd2634700f372fc234d460f84030da99453819e4b376f125c5a72"
+      },
+      {
+        "name": "ka-agg-08",
+        "digest": "930415a2e0732cadee8df470580748faaef2931f13d67f0196c8fc439f36aaf7"
+      },
+      {
+        "name": "ka-agg-08-transfer-mutation",
+        "digest": "52bd184eeaec29857bb4844769e9f00816ae1458fa516e6e8a28fa2d3d1411a0"
+      },
+      {
+        "name": "ka-agg-38",
+        "digest": "2f1b9ea1c113d98a19c76a70bcfa08bdc130829d29981bf60b76c9f5de23ac72"
+      },
+      {
+        "name": "ka-agg-38-throughput-period",
+        "digest": "d680ef0e915604ea3bb68f142a4662d5aaeb1236324c5ce232eedca84b023111"
+      },
+      {
+        "name": "basis-metric-tonne-unconverted",
+        "digest": "4de887a50f08230701f0ff189f99c8b460d20378b280f735eddb4be9e6e8247f"
+      },
+      {
+        "name": "basis-wet-unconverted",
+        "digest": "274e23c9af632f54d4aa6a557d68bac8975e70fe0c43c3cbff42dd858913b3fa"
+      },
+      {
+        "name": "basis-fob-vs-delivered",
+        "digest": "cf78b5202a2264c2bc68abf5127b48ff030c16bd2c98ed9663874f1dd922ccf9"
+      },
+      {
+        "name": "basis-annual-vs-monthly",
+        "digest": "f766aaada197b63e0ba3f7fabd7ccb971820907b5e39b236d035ca52e83debe6"
+      },
+      {
+        "name": "ratio-invalid-or-overflow",
+        "digest": "cc2ce892f79a7d002a6667a9bb1ffd161ed93517e473d67d0ed339d48bdb6f82"
+      },
+      {
+        "name": "mutation-b5-input-swap",
+        "digest": "1f4dbcb8434d0f286b367df231b4163867ca879ec1f1460013ee32d5ffd32a56"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

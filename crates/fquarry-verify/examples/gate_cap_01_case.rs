@@ -3,7 +3,8 @@
 //!
 //! Keeps `fquarry-verify` binary strictly on its single `registries/scope.toml` verb (`bundle`)
 //! while letting the logged E2E script execute each of the 3 E020 roster cases and each of
-//! the 3 mutated/ranking controls individually and emit canonical JSON + digests.
+//! the 3 mutated/ranking controls individually. `--output <file>` saves the canonical output
+//! bytes, so that the step logger can digest them itself.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,7 +17,7 @@ use fquarry_verify::known_answers::cap::{
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: gate_cap_01_case --fixtures <dir> [--cut <cut>] <case <step-id> | control <control-id> | meta>"
+        "usage: gate_cap_01_case --fixtures <dir> [--cut <cut>] [--output <file>] <case <step-id> | control <control-id> | meta>"
     );
     ExitCode::from(2)
 }
@@ -25,6 +26,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut fixtures_dir: Option<PathBuf> = None;
     let mut cut = GATE_CAP_01_CUT.to_string();
+    let mut output: Option<PathBuf> = None;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -40,6 +42,13 @@ fn main() -> ExitCode {
                     return usage();
                 };
                 cut = v.clone();
+                i += 2;
+            }
+            "--output" => {
+                let Some(v) = args.get(i + 1) else {
+                    return usage();
+                };
+                output = Some(PathBuf::from(v));
                 i += 2;
             }
             _ => break,
@@ -59,6 +68,12 @@ fn main() -> ExitCode {
         }
     };
 
+    let save = |canonical: &str| match &output {
+        Some(path) => std::fs::write(path, canonical)
+            .inspect_err(|e| eprintln!("cannot write `{}`: {e}", path.display())),
+        None => Ok(()),
+    };
+
     match cmd {
         "case" => {
             let Some(step_id) = args.get(i + 1).map(String::as_str) else {
@@ -70,6 +85,9 @@ fn main() -> ExitCode {
             };
             match run_case(fix, &cut) {
                 Ok(res) => {
+                    if save(&res.canonical_output_json).is_err() {
+                        return ExitCode::from(5);
+                    }
                     let out = serde_json::json!({
                         "case_id": res.case_id,
                         "step_id": res.step_id,
@@ -79,7 +97,6 @@ fn main() -> ExitCode {
                         "npv_display_m": res.npv_display_m,
                         "npv_cents": res.npv_cents.to_string(),
                         "inputs_digest": res.fixture_digest.as_str(),
-                        "expected_digest": res.output_digest.as_str(),
                         "output_digest": res.output_digest.as_str(),
                     });
                     println!("{out}");
@@ -97,8 +114,12 @@ fn main() -> ExitCode {
             };
             match run_control(ctrl_id, &fixtures, &cut) {
                 Ok(res) => {
+                    if save(&res.canonical_output_json).is_err() {
+                        return ExitCode::from(5);
+                    }
                     let out = serde_json::json!({
                         "control_id": res.control_id,
+                        "cut": cut,
                         "expected_refusal": res.expected_refusal,
                         "actual_refusal": res.actual_refusal,
                         "expected_exit": res.expected_exit,

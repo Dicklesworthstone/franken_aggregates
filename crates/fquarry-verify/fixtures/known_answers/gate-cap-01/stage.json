@@ -1,0 +1,163 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "e020-dcf": "protocol_control",
+    "e020-land": "protocol_control",
+    "e020-day-zero-mutation": "protocol_control",
+    "b8-terminal-vs-rail-diagnostic": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-CAP-01",
+    "scope": "bd-021.02-gate-cap-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "ae50ee1dcc5dd342fbc9bd571784abea9d52081b17cc02eda2711b63b626894c",
+        "mutated_controls": "ae01f6670f087930c9d686bd4080a000d18738b286de464e4a107ae6e3e60807"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-cap-01-m0-v1",
+      "steps": [
+        {
+          "step": "e020-dcf",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "e020-land",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "e020-day-zero-mutation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutation-drop-closure",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mutation-move-day-zero",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ranking-diagnostic",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "e020-dcf",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "e020-land",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "e020-day-zero-mutation",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mutation-drop-closure",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "mutation-move-day-zero",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "ranking-diagnostic",
+        "expected_cut": "m0-gate-cap-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 4
+      }
+    ],
+    "terminal_position": "6",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-cap-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "b8-money-checks-python3-I"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_cap01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "e020-dcf",
+        "digest": "b7b41a49257fc21f8b835213748b627a5ff945e5b05cab2ea82c54c7b06891a1"
+      },
+      {
+        "name": "e020-land",
+        "digest": "56e622c9d2914f664832d0139ddbe0f44c89bf8e1c5f36c22cdb02d717cb11dc"
+      },
+      {
+        "name": "e020-day-zero-mutation",
+        "digest": "1be190a5132ec974c21315ea07b4c59df1b205d4a0bf01cc374c8a00763fd460"
+      },
+      {
+        "name": "mutation-drop-closure",
+        "digest": "f913ad22949ce4633626328a638171208b3a9406246f56192197a00ac8702890"
+      },
+      {
+        "name": "mutation-move-day-zero",
+        "digest": "027e0964cec2608088e73a6538d0310f822137a6d96a792c6701ad202af2967f"
+      },
+      {
+        "name": "ranking-diagnostic",
+        "digest": "a4d03def9c859136b80dd2e2eaf6de09904f247934b7635741f189bbd46a90b9"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
