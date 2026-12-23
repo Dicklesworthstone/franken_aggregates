@@ -1,276 +1,276 @@
 #!/usr/bin/env bash
-# BD-011 (INT-AS-001 subprocess supervision, budgets, timeout/reap, and cancellation)
-# 9-step BD-017 hash-linked logged e2e harness (zero bash heredocs).
+# BD-011: the registered `intake` verb runs a worker process under a deadline, stops and reaps it, and keeps a proven
+# abort before publication apart from an unknown outcome after it (INT-AS-001, plan sections 35.6 and 35.7).
+# Run it once on each native target. Every step is run and recorded by `xtask e2e-log run`; the cells are
+# synthetic, and a passing run is the producer's own check, not an independent gate Pass.
+#
+# Two things are seen from outside the program under test: an observer reads the process table while the worker
+# runs, and the unknown outcome comes from a real `intake` that is killed once its recovery marker is on disk.
+#
+# Needs four built binaries:
+#   cargo build -p xtask -p fquarry-cli                                     (BD011_XTASK_BIN, BD011_FQUARRY_BIN)
+#   cargo build -p fquarry-runtime --bin fquarry-test-worker                (BD011_WORKER_BIN)
+#   cargo build --release -p fquarry-runtime --example intake_schedules     (BD011_LAB_BIN)
+# Exit 0: every step matched. 8: a step differed. 5: the script could not start.
 set -euo pipefail
-
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT_DIR="${BD011_OUT_DIR:-${TMPDIR:-/tmp}/fquarry_bd011_e2e_$$}"
-mkdir -p "$OUT_DIR/cells"
-
-TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
-XTASK_BIN="${BD011_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
-FQUARRY_BIN="${BD011_FQUARRY_BIN:-$TARGET_DIR/debug/fquarry}"
-WORKER_BIN="${BD011_WORKER_BIN:-$TARGET_DIR/debug/fquarry-test-worker}"
-ROSTER="$REPO_ROOT/crates/fquarry-runtime/tests/fixtures/bd011_roster.json"
-
-for bin in "$XTASK_BIN" "$FQUARRY_BIN" "$WORKER_BIN"; do
-  if [[ ! -x "$bin" ]]; then
-    echo "missing executable $bin (build xtask, fquarry, and fquarry-test-worker first)" >&2
-    exit 8
-  fi
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+TARGET_DIR="$(cd "${CARGO_TARGET_DIR:-target}" 2>/dev/null && pwd || true)"
+XTASK="${BD011_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
+FQUARRY="${BD011_FQUARRY_BIN:-$TARGET_DIR/debug/fquarry}"
+WORKER="${BD011_WORKER_BIN:-$TARGET_DIR/debug/fquarry-test-worker}"
+LAB="${BD011_LAB_BIN:-$TARGET_DIR/release/examples/intake_schedules}"
+ROSTER=crates/fquarry-runtime/tests/fixtures/bd011_roster.json
+RUN_ID="${BD011_RUN_ID:-bd-011-$(date -u +%Y%m%dT%H%M%SZ)}"
+OUT="${BD011_OUT_DIR:-out/bd-011/$RUN_ID}"
+for binary in "$XTASK" "$FQUARRY" "$WORKER" "$LAB"; do
+  [[ "$binary" == /* && -x "$binary" ]] || {
+    echo "not the absolute path of an executable: $binary; build it first (see the head of this script)" >&2
+    exit 5
+  }
 done
+[[ ! -e "$OUT" ]] || { echo "output directory exists: $OUT" >&2; exit 5; }
+mkdir -p "$OUT" || exit 5
+OUT="$(cd "$OUT" && pwd)"
+LOG="$OUT/smoke_log.jsonl"
+TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+RUNNER=(--runner-kind "${BD011_RUNNER_KIND:-rch}" --runner-host "${BD011_RUNNER_HOST:-$(hostname -s)}")
+DETAIL='{}'
 
-RUN_ID="${BD011_RUN_ID:-bd011-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-LOG_PATH="$OUT_DIR/steps.jsonl"
-SUMMARY_PATH="$OUT_DIR/summary.json"
-RUNNER_KIND="${BD011_RUNNER_KIND:-rch}"
-RUNNER_HOST="${BD011_RUNNER_HOST:-$(hostname -s)}"
-
-TARGET_TRIPLE="$(rustc -vV 2>/dev/null | awk '/^host:/{print $2}')"
-TARGET_TRIPLE="${TARGET_TRIPLE:-unknown-target}"
-
-sha256_file() {
-  python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
-}
-
-"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG_PATH" >"$OUT_DIR/begin.json" || { cat "$OUT_DIR/begin.json" >&2; exit 8; }
-
-GRAPH_DIGEST="uncomputed"
-
-log_step() {
-  local step="$1" world="$2" exp_exit="$3" exp_ref="$4" cmd_str="$5" out_file="$6" in_dig="$7" act_exit="$8" dur="$9" verb_id="${10}" occ_id="${11}" cls_hint="${12}"
-  if [[ "$act_exit" != "$exp_exit" ]]; then
-    echo "FAIL step=$step expected exit=$exp_exit got=$act_exit" >&2
-    cat "$out_file" >&2 || true
+# step NAME WORLD EXPECTED_EXIT REFUSAL|- [logger options...] -- COMMAND...
+step() {
+  local name="$1" world="$2" expected="$3" refusal="$4" options=()
+  shift 4
+  while [[ "$1" != "--" ]]; do options+=("$1"); shift; done
+  shift
+  [[ "$refusal" == "-" ]] || options+=(--expect-refusal "$refusal")
+  "$XTASK" e2e-log run --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --step "$name" --world "$world" \
+    --expect-exit "$expected" --stdout-file "$OUT/$name.json" --stderr-file "$OUT/$name.err" \
+    --detail-json "$DETAIL" "${options[@]}" -- "$@" >"$OUT/$name.status" || {
+    echo "$name differed: $(cat "$OUT/$name.status")" >&2
+    cat "$OUT/$name.json" "$OUT/$name.err" >&2 || true
     exit 8
-  fi
-  local parsed
-  parsed="$(python3 -c '
-import json, sys
-exp_ref, cls_hint = sys.argv[1], sys.argv[2]
-raw = open(sys.argv[3], "rb").read()
-ref = ""
-pid = 0
-deadline = 0
-sig = -1
-wait_st = "none"
-reap_obs = False
-rel_seq = 0
-frame_delta = 0
-cls = cls_hint
-rcpt = "none"
-try:
-    d = json.loads(raw)
-    if isinstance(d, dict):
-        if isinstance(d.get("refusal"), dict):
-            ref = str(d["refusal"].get("code") or "")
-        data = d.get("data") or {}
-        if isinstance(data, dict):
-            cls = str(data.get("classification") or cls)
-            if "committed_frame_delta" in data and data["committed_frame_delta"] is not None:
-                frame_delta = int(data["committed_frame_delta"])
-            pw = data.get("process_witness") or {}
-            if isinstance(pw, dict):
-                pid = int(pw.get("pid") or 0)
-                deadline = int(pw.get("deadline_ms") or 0)
-                if pw.get("signal_sent") is not None:
-                    sig = int(pw["signal_sent"])
-                wc = pw.get("wait_exit_code")
-                ws = pw.get("wait_signal")
-                wait_st = f"code={wc},sig={ws}"
-                reap_obs = bool(pw.get("reap_observed", False))
-                rel_seq = int(pw.get("reservation_release_seq") or 0)
-        rcpts = d.get("receipts") or []
-        if rcpts and isinstance(rcpts[0], dict):
-            rcpt = str(rcpts[0].get("digest") or "none")
-except Exception:
-    pass
-if exp_ref and ref != exp_ref:
-    sys.stderr.write(f"step refusal mismatch: expected {exp_ref}, got {ref}\n")
-    sys.exit(1)
-print(f"{ref}|{pid}|{deadline}|{sig}|{wait_st}|{reap_obs}|{rel_seq}|{frame_delta}|{cls}|{rcpt}")
-' "$exp_ref" "$cls_hint" "$out_file")"
-  local ref pid deadline sig wait_st reap_obs rel_seq frame_delta cls rcpt
-  IFS='|' read -r ref pid deadline sig wait_st reap_obs rel_seq frame_delta cls rcpt <<< "$parsed"
-  local out_dig out_dig_json det_json
-  out_dig="$(sha256_file "$out_file")"
-  out_dig_json="$(python3 -c 'import json,sys; print(json.dumps({"output":sys.argv[1]}, sort_keys=True))' "$out_dig")"
-  det_json="$(python3 -c 'import json,sys; print(json.dumps({"classification":sys.argv[1],"committed_frame_delta":int(sys.argv[2]),"deadline":int(sys.argv[3]),"graph_digest":sys.argv[4],"inputs_digest":sys.argv[5],"occurrence_id":sys.argv[6],"reap_observation":sys.argv[7]=="True","receipt_id":sys.argv[8],"reservation_release_sequence":int(sys.argv[9]),"signal_sent":int(sys.argv[10]),"target_triple":sys.argv[11],"verb_id":sys.argv[12],"wait_status":sys.argv[13],"worker_pid":int(sys.argv[14])}, sort_keys=True))' \
-    "$cls" "$frame_delta" "$deadline" "$GRAPH_DIGEST" "$in_dig" "$occ_id" "$reap_obs" "$rcpt" "$rel_seq" "$sig" "$TARGET_TRIPLE" "$verb_id" "$wait_st" "$pid")"
-  local args=(e2e-log step --log "$LOG_PATH" --roster "$ROSTER" --run-id "$RUN_ID"
-    --step "$step" --world "$world" --command "$cmd_str" --exit-code "$act_exit"
-    --duration-ms "$dur" --output-digests-json "$out_dig_json" --detail-json "$det_json")
-  if [[ -n "$ref" ]]; then
-    args+=(--refusal-code "$ref")
-  fi
-  "$XTASK_BIN" "${args[@]}" >"$OUT_DIR/log_${step}.json" || { cat "$OUT_DIR/log_${step}.json" >&2; exit 8; }
+  }
+  echo "$name: exit $expected ${refusal#-}"
 }
 
-# Step 1: graph (check-stack-use on pinned asupersync=0.7.0 slim+process)
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-"$XTASK_BIN" check-stack-use --runner-kind "$RUNNER_KIND" --runner-host "$RUNNER_HOST" >"$OUT_DIR/graph.json"
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-GRAPH_DIGEST="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["target_graphs"][0]["graph_digest"])' "$OUT_DIR/graph.json")"
-log_step "graph" "Reality" 0 "" "xtask check-stack-use" "$OUT_DIR/graph.json" "$(sha256_file "$REPO_ROOT/franken-stack.lock")" 0 "$((t1 - t0))" "intake" "none" "GraphVerified"
-
-# Step 2: lab-cancel (registered 1,000-seed LabRuntime protocol + cancellation/obligation schedules)
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-cargo test -j 1 -p fquarry-runtime --test supervise_and_lab lab_runtime_1000_seed_determinism_protocol_and_all_adverse_schedules -- --nocapture >"$OUT_DIR/lab_cancel.log" 2>&1
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-log_step "lab-cancel" "Sim" 0 "" "cargo test -p fquarry-runtime lab_runtime_1000_seed" "$OUT_DIR/lab_cancel.log" "$GRAPH_DIGEST" 0 "$((t1 - t0))" "intake" "lab-occ-1" "LabDeterministic1000Seeds"
-
-# Prepare synthetic Sim scenario & bound request JSON (zero heredocs)
-python3 -c '
-import json, sys
-scenario = {
-  "schema": "fquarry.synthetic-scenario.v1",
-  "synthetic": True,
-  "world": {"Sim": ["bd011-run", "bd011-world"]},
-  "company": "synthetic-company",
-  "evidence_cut": "synthetic-cut",
-  "scope": {"asset": "synthetic-quarry", "support": "synthetic-shift", "interval": {"start": "0", "end": "1000"}},
-  "evaluated_at": "100",
-  "resources": [
-    {"id": "stock", "unit": "dry-short-ton", "quantum": "one-dry-short-ton", "opening": "100", "authority_ceiling": "100"},
-    {"id": "slots", "unit": "minute", "quantum": "one-loading-minute", "opening": "80", "authority_ceiling": "80"},
-    {"id": "headroom", "unit": "cubic-metre", "quantum": "one-cubic-metre", "opening": "12", "authority_ceiling": "12"}
-  ],
-  "permit_coverage": "Authorized",
-  "permit_enforcement": "NoActiveHold",
-  "mandate_revoked": False
-}
-json.dump(scenario, open(sys.argv[1], "w"), sort_keys=True)
-' "$OUT_DIR/scenario.json"
-
-init_cell() {
-  local cdir="$1" rfile="$2"
-  "$FQUARRY_BIN" intake --cell "$cdir" --initialize "$OUT_DIR/scenario.json" --json >"$OUT_DIR/init_$(basename "$cdir").json"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["data"]["next_request"]; json.dump(d, open(sys.argv[2], "w"), sort_keys=True)' \
-    "$OUT_DIR/init_$(basename "$cdir").json" "$rfile"
+# details [KEY=VALUE...]: what every record after the first repeats from the graph, and the given strings
+details() {
+  python3 -I -c 'import json,sys
+graph = json.load(open(sys.argv[1]))["target_graphs"][0]
+detail = {key: graph[key] for key in ("target", "graph_digest")}
+print(json.dumps(detail | dict(pair.split("=", 1) for pair in sys.argv[2:])))' "$OUT/graph.json" "$@"
 }
 
-# Step 3: timeout-reap — fixture worker exceeds deadline through ordinary `fquarry intake`
-init_cell "$OUT_DIR/cells/c_timeout" "$OUT_DIR/req_timeout.json"
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-set +e
-"$FQUARRY_BIN" intake --cell "$OUT_DIR/cells/c_timeout" --input "$OUT_DIR/req_timeout.json" \
-  --worker-bin "$WORKER_BIN" --worker-mode sleep --worker-sleep-ms 5000 --timeout-ms 80 --json >"$OUT_DIR/timeout_reap.json" 2>"$OUT_DIR/timeout_reap.err"
-rc=$?
-set -e
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-# Independent OS verification that the spawned PID is gone AND reap_seq < release_seq
-python3 -c '
-import json, os, sys
-d = json.load(open(sys.argv[1]))["data"]
-pw = d["process_witness"]
-pid = int(pw["pid"])
-assert pid > 0, "expected nonzero pid"
-assert pw["reap_observed"] is True, "expected reap_observed=true"
-assert pw["pgid_gone"] is True, "expected pgid_gone=true"
-assert int(pw["reap_seq"]) < int(pw["reservation_release_seq"]), "G-RT-1 reap must precede release"
-assert d["committed_frame_delta"] == 0
-try:
-    os.kill(pid, 0)
-    sys.stderr.write(f"FAIL: pid {pid} still alive after timeout/reap\n")
-    sys.exit(1)
-except ProcessLookupError:
-    pass
-' "$OUT_DIR/timeout_reap.json"
-log_step "timeout-reap" "Sim" 5 "FQUARRY-REF-532" "fquarry intake --worker-mode sleep --timeout-ms 80" "$OUT_DIR/timeout_reap.json" "$(sha256_file "$OUT_DIR/req_timeout.json")" "$rc" "$((t1 - t0))" "intake" "reserve-1" "ProvenPreCommitAbort"
+"$XTASK" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.json" || exit 8
+GRAPH=/target_graphs/0
+step graph Reality 0 - --input lock=Cargo.lock --input stack=franken-stack.lock \
+  --detail-from-stdout "target=$GRAPH/target" --detail-from-stdout "graph_digest=$GRAPH/graph_digest" \
+  --detail-from-stdout "runtime_package_ids=$GRAPH/runtime_package_ids" \
+  -- "$XTASK" check-stack-use --target "$TARGET" "${RUNNER[@]}"
+DETAIL="$(details)"
+SOURCES=(--input lab_harness.rs=crates/fquarry-runtime/src/lab_harness.rs
+  --input intake_schedules.rs=crates/fquarry-runtime/examples/intake_schedules.rs)
+step lab-cancel Sim 0 - "${SOURCES[@]}" --detail-from-stdout points -- "$LAB" adverse None 100
+"$LAB" limits >"$OUT/registered-limits.json"
+python3 -I -c 'import json,sys
+print(json.dumps(json.load(open(sys.argv[1]))["limits"] | {"max_runs": 3000}))' "$OUT/registered-limits.json" \
+  >"$OUT/limits.json"
+step lab-release-before-reap Sim 8 FQUARRY-REF-530 "${SOURCES[@]}" --input "limits=$OUT/limits.json" \
+  --detail-from-stdout violated -- "$LAB" planted "$OUT/limits.json" "$OUT/release-before-reap.schedule"
 
-# Step 4: cancel-pre — zero-ms deadline / cancel before publication -> zero effects, exit 5, FQUARRY-REF-532
-init_cell "$OUT_DIR/cells/c_cancel_pre" "$OUT_DIR/req_cancel_pre.json"
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-set +e
-"$FQUARRY_BIN" intake --cell "$OUT_DIR/cells/c_cancel_pre" --input "$OUT_DIR/req_cancel_pre.json" --timeout-ms 0 --json >"$OUT_DIR/cancel_pre.json" 2>"$OUT_DIR/cancel_pre.err"
-rc=$?
-set -e
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-log_step "cancel-pre" "Sim" 5 "FQUARRY-REF-532" "fquarry intake --timeout-ms 0" "$OUT_DIR/cancel_pre.json" "$(sha256_file "$OUT_DIR/req_cancel_pre.json")" "$rc" "$((t1 - t0))" "intake" "reserve-1" "ProvenPreCommitAbort"
+# One cell for each way to stop, all opened from the scenario that `robot-docs` shows, and their one request.
+"$FQUARRY" robot-docs schemas --json >"$OUT/schemas.json"
+python3 -I - "$OUT" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+scenario = json.loads((out / "schemas.json").read_bytes())["data"]["synthetic_intake"]["scenario_example"]
+(out / "scenario.json").write_text(json.dumps(scenario))
+PY
+for cell in timed-out cancelled withheld failed to-crash; do
+  "$FQUARRY" intake --cell "$OUT/$cell" --initialize "$OUT/scenario.json" --json >"$OUT/$cell-opened.json"
+done
+python3 -I - "$OUT" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+request = json.loads((out / "timed-out-opened.json").read_bytes())["data"]["next_request"]
+(out / "request.json").write_text(json.dumps(request))
+request["identity"]["occurrence"] = "another-occurrence"
+(out / "fresh.json").write_text(json.dumps(request))
+PY
+OCCURRENCE="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["identity"]["occurrence"])' \
+  "$OUT/request.json")"
 
-# Step 5: cancel-post — interruption after publication with witness withheld -> exit 9, FQUARRY-REF-310
-init_cell "$OUT_DIR/cells/c_cancel_post" "$OUT_DIR/req_cancel_post.json"
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-set +e
-"$FQUARRY_BIN" intake --cell "$OUT_DIR/cells/c_cancel_post" --input "$OUT_DIR/req_cancel_post.json" \
-  --worker-bin "$WORKER_BIN" --worker-mode ok --withhold-ack --json >"$OUT_DIR/cancel_post.json" 2>"$OUT_DIR/cancel_post.err"
-rc=$?
-set -e
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-python3 -c '
-import json, sys
-env = json.load(open(sys.argv[1]))
-acts = env["next_actions"]
-assert len(acts) == 1 and acts[0]["argv"][1:3] == ["action", "status"], f"expected ONLY action status next_action, got {acts}"
-' "$OUT_DIR/cancel_post.json"
-log_step "cancel-post" "Sim" 9 "FQUARRY-REF-310" "fquarry intake --worker-mode ok --withhold-ack" "$OUT_DIR/cancel_post.json" "$(sha256_file "$OUT_DIR/req_cancel_post.json")" "$rc" "$((t1 - t0))" "intake" "reserve-1" "PostCommitUnknown"
+# on CELL REQUEST: the logger options of a step on that cell; its record holds the journal head before and after
+on() { ON=(--input "head=$1/cell/HEAD" --output "head=$1/cell/HEAD" --input "request=$OUT/$2.json"); }
+supervised() { # CELL REQUEST [options of the worker or the verb...]
+  COMMAND=("$FQUARRY" intake --cell "$1" --input "$OUT/$2.json" --worker-bin "$WORKER" "${@:3}" --json)
+}
+STOPPED=(--detail-from-stdout classification=/data/classification
+  --detail-from-stdout committed_frames=/data/committed_frame_delta)
+PROCESS=(--detail-from-stdout process=/data/process_witness)
+DETAIL="$(details "verb=intake" "occurrence=$OCCURRENCE")"
 
-# Step 6: recover — action status on original occurrence resolves to exact 1 effect
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-"$FQUARRY_BIN" action status --cell "$OUT_DIR/cells/c_cancel_post" --occurrence reserve-1 --json >"$OUT_DIR/recover.json"
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1]))["data"]
-assert d["status"] == "Recorded" and d["balances"]["stock"]["reserved"] == "60"
-' "$OUT_DIR/recover.json"
-log_step "recover" "Sim" 0 "" "fquarry action status --occurrence reserve-1" "$OUT_DIR/recover.json" "$(sha256_file "$OUT_DIR/cancel_post.json")" 0 "$((t1 - t0))" "action.status" "reserve-1" "PostCommitWitnessed"
+# The observer sees the worker in the process table, then sees it gone. The odd number names this worker only.
+python3 -I - "$WORKER" 60011 >"$OUT/observed.json" <<'PY' &
+import json, subprocess, sys, time
+worker, token = sys.argv[1:]
+seen, gone, end = None, False, time.monotonic() + 180
+while not gone and time.monotonic() < end:
+    table = subprocess.run(["ps", "-axww", "-o", "pid=", "-o", "pgid=", "-o", "command="],
+                           capture_output=True, text=True, check=True).stdout
+    rows = [row for row in (line.split(None, 2) for line in table.splitlines()) if len(row) == 3]
+    running = [{"pid": int(pid), "pgid": int(pgid)} for pid, pgid, command in rows
+               if command.startswith(worker) and token in command]
+    gone = seen is not None and not running
+    seen = running[0] if running else seen
+print(json.dumps({"seen": seen, "gone": gone}))
+PY
+OBSERVER=$!
+on "$OUT/timed-out" request
+supervised "$OUT/timed-out" request --worker-mode sleep --worker-sleep-ms 60011 --timeout-ms 5000
+step timeout-reap Sim 5 FQUARRY-REF-532 "${ON[@]}" "${STOPPED[@]}" "${PROCESS[@]}" -- "${COMMAND[@]}"
+wait "$OBSERVER"
 
-# Step 7: fresh-while-unknown — install pending RECOVERY marker & verify fresh occurrence held (exit 9, 0 second effects)
-python3 -c '
-import json, os, sys
-cell = os.path.join(sys.argv[1], "cell")
-head = json.load(open(os.path.join(cell, "HEAD")))
-fence = json.load(open(os.path.join(cell, "FENCE")))
-marker = {"candidate": head["tip"], "epoch": fence["epoch"], "occurrence": "reserve-1", "old": None, "schema": "fquarry.cell-recovery.v1"}
-with open(os.path.join(cell, "RECOVERY"), "w") as f:
-    f.write(json.dumps(marker, separators=(",", ":"), sort_keys=True))
-req = json.load(open(sys.argv[2]))
-req["identity"]["occurrence"] = "fresh-occ-2"
-json.dump(req, open(sys.argv[3], "w"), sort_keys=True)
-' "$OUT_DIR/cells/c_cancel_post" "$OUT_DIR/req_cancel_post.json" "$OUT_DIR/req_fresh.json"
+on "$OUT/cancelled" request
+step cancel-pre Sim 5 FQUARRY-REF-532 "${ON[@]}" \
+  -- "$FQUARRY" intake --cell "$OUT/cancelled" --input "$OUT/request.json" --timeout-ms 0 --json
+on "$OUT/withheld" request
+supervised "$OUT/withheld" request --worker-mode ok --withhold-ack
+step cancel-post Sim 9 FQUARRY-REF-310 "${ON[@]}" "${STOPPED[@]}" "${PROCESS[@]}" -- "${COMMAND[@]}"
+DETAIL="$(details "verb=action status" "occurrence=$OCCURRENCE")"
+step recover Sim 0 - "${ON[@]}" --detail-from-stdout status=/data/status \
+  -- "$FQUARRY" action status --cell "$OUT/withheld" --occurrence "$OCCURRENCE" --json
 
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-set +e
-"$FQUARRY_BIN" intake --cell "$OUT_DIR/cells/c_cancel_post" --input "$OUT_DIR/req_fresh.json" \
-  --worker-bin "$WORKER_BIN" --worker-mode ok --json >"$OUT_DIR/fresh_while_unknown.json" 2>"$OUT_DIR/fresh_while_unknown.err"
-rc=$?
-set -e
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-python3 -c '
-import json, sys
-env = json.load(open(sys.argv[1]))
-acts = env["next_actions"]
-assert len(acts) == 1 and acts[0]["argv"][1:3] == ["action", "status"], f"expected ONLY action status next_action, got {acts}"
-assert "--occurrence=reserve-1" in acts[0]["argv"], f"expected --occurrence=reserve-1 in {acts[0]}"
-assert not any("fresh-occ-2" in tok for tok in acts[0]["argv"]), f"must not echo fresh-occ-2 in {acts[0]}"
-' "$OUT_DIR/fresh_while_unknown.json"
-log_step "fresh-while-unknown" "Sim" 9 "FQUARRY-REF-310" "fquarry intake fresh occurrence while Unknown" "$OUT_DIR/fresh_while_unknown.json" "$(sha256_file "$OUT_DIR/req_fresh.json")" "$rc" "$((t1 - t0))" "intake" "fresh-occ-2" "PostCommitUnknown"
+# Kill a real publication after its recovery marker is on disk. The process may be faster, so try on fresh copies.
+python3 -I - "$OUT" "$FQUARRY" <<'PY' || { echo "no publication could be interrupted" >&2; exit 8; }
+import pathlib, shutil, subprocess, sys
+out, fquarry = pathlib.Path(sys.argv[1]), sys.argv[2]
+for attempt in range(200):
+    cell = out / "crashes" / str(attempt)
+    shutil.copytree(out / "to-crash", cell)
+    marker = cell / "cell" / "RECOVERY"
+    intake = subprocess.Popen([fquarry, "intake", "--cell", str(cell), "--input", str(out / "request.json"), "--json"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while intake.poll() is None and not marker.exists():
+        pass
+    intake.kill()
+    intake.wait()
+    if marker.exists():
+        (out / "crashed.txt").write_text(str(cell))
+        raise SystemExit(0)
+raise SystemExit(8)
+PY
+CRASHED="$(cat "$OUT/crashed.txt")"
+DETAIL="$(details "verb=intake" "occurrence=another-occurrence")"
+on "$CRASHED" fresh
+supervised "$CRASHED" fresh --worker-mode ok
+step fresh-while-unknown Sim 9 FQUARRY-REF-310 "${ON[@]}" "${STOPPED[@]}" --input "marker=$CRASHED/cell/RECOVERY" \
+  --detail-from-stdout next_action=/next_actions/0/argv -- "${COMMAND[@]}"
+DETAIL="$(details "verb=intake" "occurrence=$OCCURRENCE")"
+on "$CRASHED" request
+step recover-crash Sim 0 - "${ON[@]}" --detail-from-stdout recovery=/data/recovery \
+  -- "$FQUARRY" intake --cell "$CRASHED" --recover --occurrence "$OCCURRENCE" --json
+step retry-after-crash Sim 0 - "${ON[@]}" --detail-from-stdout committed_frames=/data/appended_frames \
+  -- "$FQUARRY" intake --cell "$CRASHED" --input "$OUT/request.json" --json
 
-# Step 8: io-failure — worker I/O failure before effect -> exit 5, FQUARRY-REF-532
-init_cell "$OUT_DIR/cells/c_io_fail" "$OUT_DIR/req_io_fail.json"
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-set +e
-"$FQUARRY_BIN" intake --cell "$OUT_DIR/cells/c_io_fail" --input "$OUT_DIR/req_io_fail.json" \
-  --worker-bin "$WORKER_BIN" --worker-mode io-fail --json >"$OUT_DIR/io_failure.json" 2>"$OUT_DIR/io_failure.err"
-rc=$?
-set -e
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-log_step "io-failure" "Sim" 5 "FQUARRY-REF-532" "fquarry intake --worker-mode io-fail" "$OUT_DIR/io_failure.json" "$(sha256_file "$OUT_DIR/req_io_fail.json")" "$rc" "$((t1 - t0))" "intake" "reserve-1" "ProvenPreCommitAbort"
+on "$OUT/failed" request
+supervised "$OUT/failed" request --worker-mode io-fail
+step io-failure Sim 5 FQUARRY-REF-532 "${ON[@]}" "${STOPPED[@]}" "${PROCESS[@]}" -- "${COMMAND[@]}"
+on "$OUT/timed-out" request
+DETAIL="$(details "verb=action status" "occurrence=$OCCURRENCE")"
+step aggtime Sim 0 - "${ON[@]}" --detail-from-stdout at=/data/at --detail-from-stdout evidence_cut=/data/evidence_cut \
+  -- "$FQUARRY" action status --cell "$OUT/timed-out" --occurrence "$OCCURRENCE" --json
+DETAIL="$(details "verb=intake" "occurrence=$OCCURRENCE")"
+supervised "$OUT/timed-out" request --worker-mode ok
+step commit-after-abort Sim 0 - "${ON[@]}" "${PROCESS[@]}" \
+  --detail-from-stdout committed_frames=/data/appended_frames -- "${COMMAND[@]}"
 
-# Step 9: aggtime — INV-CORE-3 check that AggTime and evidence_cut are unchanged by host timeout
-t0="$(python3 -c 'import time; print(int(time.time()*1000))')"
-"$FQUARRY_BIN" action status --cell "$OUT_DIR/cells/c_timeout" --occurrence reserve-1 --json >"$OUT_DIR/aggtime.json"
-t1="$(python3 -c 'import time; print(int(time.time()*1000))')"
-python3 -c '
-import json, sys
-t = json.load(open(sys.argv[1]))["data"]
-s = json.load(open(sys.argv[2]))["data"]
-assert t["agg_time_at_head"] == "100" and s["at"] == "100"
-assert t["evidence_cut_at_head"] == "synthetic-cut" and s["evidence_cut"] == "synthetic-cut"
-assert s["head"] is None and s["status"] == "AbsentAtHead"
-' "$OUT_DIR/timeout_reap.json" "$OUT_DIR/aggtime.json"
-log_step "aggtime" "Sim" 0 "" "verify INV-CORE-3 AggTime and evidence_cut unchanged after host timeout" "$OUT_DIR/aggtime.json" "$(sha256_file "$OUT_DIR/timeout_reap.json")" 0 "$((t1 - t0))" "action.status" "reserve-1" "InvCore3Verified"
+cp "$LOG" "$OUT/steps-before-witness.jsonl"
+step witness Reality 0 - --input "answer=$OUT/commit-after-abort.json" --input "steps=$OUT/steps-before-witness.jsonl" \
+  --detail-from-stdout receipt_id -- "$XTASK" check-stack-use --target "$TARGET" "${RUNNER[@]}" \
+  --witness-answer "$OUT/commit-after-abort.json" --witness-log "$OUT/steps-before-witness.jsonl"
+TAIL="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["record_digest"])' "$OUT/witness.status")"
+"$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
+  >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
 
-"$XTASK_BIN" e2e-log check --log "$LOG_PATH" --roster "$ROSTER" >"$SUMMARY_PATH"
-echo "BD-011 e2e passed: 9/9 hash-linked steps verified on $TARGET_TRIPLE ($SUMMARY_PATH)"
+# What the outputs must say, written by hand from the bead and plan sections 33.5, 35.6 and 35.7.
+python3 -I - "$OUT" <<'PY'
+import json, os, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+def output(step):
+    return json.loads((out / f"{step}.json").read_bytes())
+records = {r["step"]: r for r in map(json.loads, (out / "smoke_log.jsonl").read_text().splitlines())}
+def head_moved(step):
+    record = records[step]
+    return record["detail"]["observation"]["input_digests"]["head"] != record["output_digests"]["head"]
+errors = []
+def require(holds, text):
+    if not holds:
+        errors.append(text)
+def alive(signal_to, number):
+    try:
+        signal_to(number, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+points = output("lab-cancel")["points"]
+require(len(points) == 9 and all(p["first_failing"] is None for p in points), "lab: not nine correct points")
+require("released before the worker was reaped" in output("lab-release-before-reap")["violated"],
+        "the planted supervisor was caught by another requirement")
+
+timed_out = output("timeout-reap")["data"]["process_witness"]
+observed = json.loads((out / "observed.json").read_bytes())
+require(observed["seen"] == {"pid": timed_out["pid"], "pgid": timed_out["pgid"]}, "the observer saw another worker")
+require(observed["gone"] is True, "the observer did not see the worker go")
+require(not alive(os.kill, timed_out["pid"]) and not alive(os.killpg, timed_out["pgid"]), "a process is left")
+require(timed_out["deadline_ms"] <= 5000 and timed_out["signal_sent"] in (15, 9), "no deadline signal")
+require(timed_out["wait_signal"] in (15, 9), "the worker did not end by a signal")
+order = [event["event"] for event in sorted(timed_out["events"], key=lambda event: int(event["seq"]))]
+wanted = ["ReservationAcquired", "ChildSpawned", "InterruptionTriggered", "SignalSent", "WaitStatusCaptured",
+          "ReapObserved", "ReservationReleased"]
+require([event for event in wanted if event in order] == list(dict.fromkeys(order)) and order[-1] == wanted[-1],
+        f"events out of order: {order}")
+
+for step in ("timeout-reap", "io-failure"):
+    data = output(step)["data"]
+    require((data["classification"], data["committed_frame_delta"]) == ("ProvenPreCommitAbort", 0), f"{step}: {data}")
+    require(data["head_before"] is None and data["head_after"] is None, f"{step}: the journal is not empty")
+require(output("io-failure")["data"]["process_witness"]["wait_exit_code"] == 66, "not the worker's own I/O failure")
+for step in ("timeout-reap", "cancel-pre", "io-failure", "recover", "fresh-while-unknown", "aggtime"):
+    require(not head_moved(step), f"{step}: the head moved")
+require(head_moved("cancel-post") and head_moved("commit-after-abort"), "a commit did not move the head")
+
+original = json.loads((out / "request.json").read_bytes())["identity"]["occurrence"]
+for step in ("cancel-post", "fresh-while-unknown"):
+    actions = [action["argv"] for action in output(step)["next_actions"]]
+    require(output(step)["data"]["classification"] == "PostCommitUnknown", f"{step}: not unknown")
+    require(len(actions) == 1 and actions[0][:3] == ["fquarry", "action", "status"]
+            and f"--occurrence={original}" in actions[0], f"{step}: next actions {actions}")
+
+def stock(step):
+    balance = output(step)["data"]["balances"]["stock"]
+    return balance["physical"], balance["reserved"], balance["free"]
+ONE_EFFECT, NO_EFFECT = ("100", "60", "40"), ("100", "0", "100")
+require(output("recover")["data"]["status"] == "Recorded" and stock("recover") == ONE_EFFECT, "recover: not one effect")
+settled = {"CandidateHead": ("Recorded", ONE_EFFECT, "0"), "OldHead": ("AbsentAtHead", NO_EFFECT, "1")}
+selection = output("recover-crash")["data"]["recovery"]["selection"]
+status, balance, frames = settled.get(selection, (None, None, None))
+require((output("recover-crash")["data"]["status"], stock("recover-crash")) == (status, balance),
+        f"recover-crash: {selection} with another state")
+require(output("retry-after-crash")["data"]["appended_frames"] == frames and stock("retry-after-crash") == ONE_EFFECT,
+        f"retry-after-crash: not exactly one effect after {selection}")
+
+scenario = json.loads((out / "scenario.json").read_bytes())
+after = output("aggtime")["data"]
+require((after["at"], after["evidence_cut"]) == (scenario["evaluated_at"], scenario["evidence_cut"]),
+        "the host timeout changed AggTime or the evidence cut")
+require(after["status"] == "AbsentAtHead", "aggtime: the aborted occurrence is recorded")
+require(output("commit-after-abort")["data"]["appended_frames"] == "1" and stock("commit-after-abort") == ONE_EFFECT,
+        "commit-after-abort: not one effect")
+print(f"killed publication: the recovery selected {selection}")
+for error in errors:
+    print(error, file=sys.stderr)
+raise SystemExit(8 if errors else 0)
+PY
+echo "BD-011 on $TARGET: every step matched; smoke log $LOG"

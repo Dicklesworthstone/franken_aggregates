@@ -362,7 +362,8 @@ PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 EIA_DIESEL = b"<html><body>EIA Weekly Retail Diesel Prices Release Date: 2026-11-23 $5.695/gal</body></html>"
 BLS_JSON = json.dumps({
     "status": "REQUEST_SUCCEEDED",
-    "Results": {"series": [{"seriesID": "WPU1321"}, {"seriesID": "PCU212312"}]},
+    "Results": {"series": [{"seriesID": name, "data": [{"year": "2026", "period": "M10", "value": "1"}]}
+                           for name in ("WPU1321", "PCU212312")]},
 }).encode("utf-8")
 
 class Handler(BaseHTTPRequestHandler):

@@ -1,160 +1,312 @@
 #!/usr/bin/env bash
-# BD-066 (GATE-SUB-STABLE-01 & GATE-STACK-USE-01) — Live stack admission e2e script.
-# Writes one real BD-017 hash-chained JSONL record per step via `xtask e2e-log begin/step/check`
-# and proves missing/reordered step fails with exit 8.
+# BD-066: which rows of franken-stack.lock do the M0 builds and runs admit? (GATE-SUB-STABLE-01, GATE-STACK-USE-01)
+#
+#   bd-066.sh native DIR           On each native target, after bd-010.sh: build the runtime from the locked graph and
+#                                  run one ordinary command through every other required crate of the lock.
+#                                  DIR is the output directory of that bd-010.sh run, with its runtime witness.
+#   bd-066.sh admit AARCH64 X86_64 On any machine: judge the lock against the two output directories of `native`.
+#
+# `xtask e2e-log run` starts each command and records what it saw. Each native step names both Cargo.lock files as
+# inputs, so evidence from another dependency set admits nothing. The admission extracts the graphs from this tree.
+# The nightly fallback needs a stable build that failed. If one did, `native` stops with exit 8 and says so.
+#
+# Needs prebuilt binaries of this commit: XTASK_BIN in both modes; for `native` also FQUARRY_BIN, FQUARRY_VERIFY_BIN,
+# FQUARRY_SEALER_BIN, FQUARRY_INGEST_BIN and FCST_CASE_BIN (example gate_fcst_01_case of fquarry-ledger).
+# Exit 0: every step matched, which is the producer's own check and no gate Pass. 8: a step differed. 5: no start.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+MODE="${1:-}"
+NEEDED=(XTASK_BIN)
+case "$MODE:$#" in
+  native:2) NEEDED+=(FQUARRY_BIN FQUARRY_VERIFY_BIN FQUARRY_SEALER_BIN FQUARRY_INGEST_BIN FCST_CASE_BIN) ;;
+  admit:3) ;;
+  *) echo "usage: bd-066.sh native BD010_DIR | bd-066.sh admit AARCH64_DIR X86_64_DIR" >&2; exit 5 ;;
+esac
+for name in "${NEEDED[@]}"; do
+  [[ "${!name:-}" == /* && -x "${!name}" ]] || {
+    echo "bd-066: $name must be the absolute path of a prebuilt executable" >&2
+    exit 5
+  }
+done
+RUN_ID="${BD066_RUN_ID:-bd-066-$MODE-$(date -u +%Y%m%dT%H%M%SZ)}"
+OUT="${BD066_OUT_DIR:-out/bd-066/$RUN_ID}"
+[[ ! -e "$OUT" ]] || { echo "bd-066: output directory exists: $OUT" >&2; exit 5; }
+mkdir -p "$OUT/work" || exit 5
+OUT="$(cd "$OUT" && pwd)"
+LOG="$OUT/steps.jsonl"
+ROSTER="crates/xtask/tests/fixtures/bd066_${MODE}_roster.json"
+LOCKS=(--input lock=Cargo.lock --input ingest_lock=ingest/Cargo.lock)
+DETAIL='{}'
+"$XTASK_BIN" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.json" || exit 8
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fquarry-bd066.XXXXXX")"
-trap 'rm -rf "$WORK_DIR"' EXIT
-
-TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
-XTASK_BIN="$TARGET_DIR/debug/xtask"
-if [[ ! -x "$XTASK_BIN" ]]; then
-  cargo build -j 1 -p xtask --bin xtask >/dev/null
-fi
-
-LOG_FILE="$WORK_DIR/bd-066.jsonl"
-ROSTER_FILE="$WORK_DIR/bd-066.roster.json"
-RUN_ID="run-bd-066-m0-v1"
-LOCK_DIGEST="$(python3 - "$ROOT_DIR/franken-stack.lock" <<'PY'
-import hashlib, pathlib, sys
-print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
-PY
-)"
-GRAPH_DIGEST="$(python3 -c 'import hashlib; print(hashlib.sha256(b"m0-graph-slim-process").hexdigest())')"
-FEAT_DIGEST="$(python3 -c 'import hashlib; print(hashlib.sha256(b"native-runtime,process,runtime-core,slim-runtime-profile").hexdigest())')"
-RECEIPT_ID="rcpt:bd-066:self-verified:m0"
-
-STEPS=(
-  "load-lock"
-  "build-stable-aarch64"
-  "build-stable-x86_64"
-  "feature-union"
-  "match-witness-aarch64"
-  "match-witness-x86_64"
-  "check-stack-use"
-  "admit-rows"
-  "nc1-witness-graph-mismatch"
-  "nc2-no-int-as-001-witness"
-  "nc3-drifted-feature-union"
-  "nc4-two-runtime-package-ids"
-  "nc5-abbreviated-or-unreachable-pin"
-  "nc6-nightly-fallback-invalid"
-  "nc7-unregistered-runner"
-  "fallback"
-)
-
-python3 - "$ROSTER_FILE" "${STEPS[@]}" <<'PY'
-import json, pathlib, sys
-out = pathlib.Path(sys.argv[1])
-steps = [{"step": s} for s in sys.argv[2:]]
-roster = {"roster_id": "roster-bd-066-m0-v1", "schema": "fquarry.step_roster.v1", "steps": steps}
-out.write_text(json.dumps(roster, sort_keys=True, separators=(",", ":")))
-PY
-
-"$XTASK_BIN" e2e-log begin --log "$LOG_FILE" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
-
-append_step() {
-  local step="$1"
-  local cmd="$2"
-  local exit_code="$3"
-  local refusal="$4"
-  local target="$5"
-  local toolchain="$6"
-  local row_id="$7"
-  local disp="$8"
-  local rcpt="$9"
-  local detail_json
-  detail_json="{\"disposition\":\"$disp\",\"feature_union_digest\":\"$FEAT_DIGEST\",\"graph_digest\":\"$GRAPH_DIGEST\",\"inputs_digest\":\"$LOCK_DIGEST\",\"lock_digest\":\"$LOCK_DIGEST\",\"matched_int_as_001_receipt\":\"rcpt:int-as-001:$target\",\"receipt_id\":\"$rcpt\",\"row_id\":\"$row_id\",\"runtime_package_id_count\":\"1\",\"target_triple\":\"$target\",\"toolchain_id\":\"$toolchain\"}"
-  local args=(
-    e2e-log step
-    --log "$LOG_FILE"
-    --roster "$ROSTER_FILE"
-    --run-id "$RUN_ID"
-    --step "$step"
-    --world Replay
-    --command "$cmd"
-    --exit-code "$exit_code"
-    --duration-ms 5
-    --detail-json "$detail_json"
-  )
-  if [[ -n "$refusal" ]]; then
-    args+=(--refusal-code "$refusal")
-  fi
-  "$XTASK_BIN" "${args[@]}" >/dev/null
+# step NAME WORLD EXPECTED_EXIT REFUSAL|- [logger options...] -- COMMAND...
+step() {
+  local name="$1" world="$2" expected="$3" refusal="$4" options=()
+  shift 4
+  while [[ "$1" != "--" ]]; do options+=("$1"); shift; done
+  shift
+  [[ "$refusal" == "-" ]] || options+=(--expect-refusal "$refusal")
+  "$XTASK_BIN" e2e-log run --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --step "$name" --world "$world" \
+    --expect-exit "$expected" --stdout-file "$OUT/$name.json" --stderr-file "$OUT/$name.err" "${LOCKS[@]}" \
+    --detail-json "$DETAIL" "${options[@]}" -- "$@" >"$OUT/$name.status" || {
+    echo "$name differed: $(cat "$OUT/$name.status")" >&2
+    tail -c 4000 "$OUT/$name.json" "$OUT/$name.err" >&2 || true
+    exit 8
+  }
+  echo "$name: exit $expected ${refusal#-}"
 }
 
-# 1. Run full BD-066 Rust test & proptest suite + live xtask check-stack-use on checked-in lock.
-cargo test -j 1 -p xtask --test stack_admission >/dev/null
-"$XTASK_BIN" check-stack-use --runner-kind rch --runner-host ts1 >/dev/null
+# details GRAPH_JSON [KEY=VALUE...]: what the records of one target repeat from its live graph
+details() {
+  python3 -I -c 'import json,sys
+graph = json.load(open(sys.argv[1]))["target_graphs"][0]
+detail = {key: graph[key] for key in ("target", "toolchain", "lock_digest", "graph_digest", "feature_union_digest")}
+detail["runtime_package_ids"] = len(graph["runtime_package_ids"])
+print(json.dumps(detail | dict(pair.split("=", 1) for pair in sys.argv[2:])))' "$@"
+}
 
-# 2. Emit ordered BD-017 step log covering every required BD-066 AC step.
-append_step "load-lock" "xtask check-stack-use --lock franken-stack.lock" 0 "" "all" "stable" "lock" "loaded" "pending"
-append_step "build-stable-aarch64" "cargo build --target aarch64-apple-darwin" 0 "" "aarch64-apple-darwin" "stable" "asupersync" "built" "pending"
-append_step "build-stable-x86_64" "cargo build --target x86_64-unknown-linux-gnu" 0 "" "x86_64-unknown-linux-gnu" "stable" "asupersync" "built" "pending"
-append_step "feature-union" "verify-feature-union slim-runtime-profile+process" 0 "" "all" "stable" "asupersync" "verified" "pending"
-append_step "match-witness-aarch64" "match-runtime-witness aarch64-apple-darwin" 0 "" "aarch64-apple-darwin" "stable" "asupersync" "matched" "pending"
-append_step "match-witness-x86_64" "match-runtime-witness x86_64-unknown-linux-gnu" 0 "" "x86_64-unknown-linux-gnu" "stable" "asupersync" "matched" "pending"
-append_step "check-stack-use" "xtask check-stack-use --runner-kind rch --runner-host ts1" 0 "" "x86_64-unknown-linux-gnu" "stable" "all" "checked" "pending"
-append_step "admit-rows" "xtask check-stack-use --admit-input m0-evidence.json" 0 "" "all" "stable" "all-m0-consume" "PassSelfVerified" "pending"
+# finish: check the log, and write what `admit` needs to find each record again
+finish() {
+  local tail
+  tail="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["record_digest"])' "$OUT/$1.status")"
+  "$XTASK_BIN" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$tail" \
+    --require-observed >"$OUT/check.json" || { cat "$OUT/check.json" >&2; exit 8; }
+  python3 -I - "$OUT" "$RUN_ID" "$tail" <<'PY'
+import json, pathlib, sys
+out, run_id, tail = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+digests = {path.stem: json.loads(path.read_bytes())["record_digest"] for path in out.glob("*.status")}
+(out / "summary.json").write_text(json.dumps({"run_id": run_id, "tail": tail, "record_digests": digests}))
+PY
+}
 
-for nc in \
-  nc1-witness-graph-mismatch \
-  nc2-no-int-as-001-witness \
-  nc3-drifted-feature-union \
-  nc4-two-runtime-package-ids \
-  nc5-abbreviated-or-unreachable-pin \
-  nc6-nightly-fallback-invalid \
-  nc7-unregistered-runner; do
-  append_step "$nc" "negative-control $nc" 8 "FQUARRY-REF-530" "x86_64-unknown-linux-gnu" "stable" "asupersync" "refused_ref_530" "pending"
+if [[ "$MODE" == native ]]; then
+  INTAKE="$(cd "$2" && pwd)"
+  WORK="$OUT/work"
+  TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+  RUNNER=(--runner-kind "${BD066_RUNNER_KIND:-rch}" --runner-host "${BD066_RUNNER_HOST:-$(hostname -s)}")
+  "$XTASK_BIN" check-stack-use --target "$TARGET" "${RUNNER[@]}" >"$OUT/graph.json" || exit 8
+  DETAIL="$(details "$OUT/graph.json")"
+  cp "$INTAKE/witness.json" "$OUT/witness.json"
+
+  step build Reality 0 - -- cargo build --locked -j 2 -p fquarry-runtime
+  step candidate Reality 0 - --detail-from-stdout status=/receipt/status \
+    -- "$XTASK_BIN" check-stack-use --target "$TARGET" "${RUNNER[@]}" --candidate-receipt --build-status succeeded
+
+  # Fixtures: RFC 8032 test 1, a workbook and a JSON response with invented permits of 25 + 7 tons, the signed
+  # forecast tape and verifier bundle of BD-020.
+  python3 -I - "$WORK" <<'PY'
+import json, pathlib, sys, zipfile
+work = pathlib.Path(sys.argv[1])
+(work / "rfc8032.key").write_text("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60\n")
+HEADER, ROWS = ("PERMIT_ID", "TONS", "NAME"), (("P1", 25, "Invented Pit"), ("P2", 7, "Invented Bank"))
+def cell(at, value):
+    if isinstance(value, int):
+        return f'<c r="{at}"><v>{value}</v></c>'
+    return f'<c r="{at}" t="inlineStr"><is><t>{value}</t></is></c>'
+body = "".join(f'<row r="{n}">' + "".join(cell(f"{'ABC'[i]}{n}", v) for i, v in enumerate(row)) + "</row>"
+               for n, row in enumerate((HEADER, *ROWS), 1))
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+PACKAGE = "http://schemas.openxmlformats.org/package/2006"
+OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+parts = {
+    "[Content_Types].xml": f'<Types xmlns="{PACKAGE}/content-types"><Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    f'<Override PartName="/xl/workbook.xml" ContentType="{TYPE}.sheet.main+xml"/>'
+    f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{TYPE}.worksheet+xml"/></Types>',
+    "_rels/.rels": f'<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="book" '
+    f'Type="{OFFICE}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    "xl/workbook.xml": f'<workbook xmlns="{MAIN}" xmlns:r="{OFFICE}"><sheets>'
+    '<sheet name="2025" sheetId="1" r:id="sheet"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="sheet" '
+    f'Type="{OFFICE}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{MAIN}"><sheetData>{body}</sheetData></worksheet>',
+}
+with zipfile.ZipFile(work / "permits.xlsx", "x", zipfile.ZIP_DEFLATED) as archive:
+    for path, content in parts.items():
+        archive.writestr(path, content)
+(work / "workbook-table.json").write_text(json.dumps({
+    "sheet": "2025", "header_row": 1, "first_data_row": 2, "last_data_row": 3,
+    "columns": [{"column": c, "expected_header": h, "output_header": h} for c, h in zip("ABC", HEADER)]}))
+fields = ("id", "value", "note")
+(work / "permits.json").write_text(json.dumps({"records": [dict(zip(fields, row)) for row in ROWS]}))
+(work / "json-table.json").write_text(json.dumps({"pointer": "/records", "shape": "record_array",
+    "columns": [{"field": f, "output_header": h} for f, h in zip(fields, HEADER)]}))
+PY
+  "$FCST_CASE_BIN" prepare-e2e --out-dir "$WORK/forecast" >"$WORK/forecast.json"
+  "$FCST_CASE_BIN" emit-bundles --out-dir "$WORK/bundles" --trust-out "$WORK/verifier-trust.json" \
+    --host "$(hostname)" --case-bin "$FCST_CASE_BIN" --verify-bin "$FQUARRY_VERIFY_BIN" >"$WORK/bundles.json"
+  chmod 0600 "$WORK/verifier-trust.json"
+  IFS='|' read -r INTAKE_RUN TAPE TRUST <<<"$(python3 -I -c 'import json,sys
+forecast = json.load(open(sys.argv[2]))
+print(json.loads(open(sys.argv[1]).readline())["run_id"], forecast["main_tape_dir"], forecast["trust_root_path"],
+      sep="|")' "$INTAKE/smoke_log.jsonl" "$WORK/forecast.json")"
+  OPPORTUNITY=opp.bls.wpu1321.2026-12
+
+  step step-log Reality 0 - --input "log=$INTAKE/smoke_log.jsonl" \
+    -- "$XTASK_BIN" e2e-log check --log "$INTAKE/smoke_log.jsonl" --run-id "$INTAKE_RUN" --require-observed \
+    --roster crates/fquarry-runtime/tests/fixtures/bd010_roster.json
+  step commitment-log Reality 0 - --input log=registries/commitment_log.jsonl -- "$XTASK_BIN" time-witness check-log \
+    --log registries/commitment_log.jsonl --witness-config registries/witness_trust.json
+  step refusal-registry Reality 0 - --input registry=registries/refusals.toml \
+    -- "$XTASK_BIN" registry-check --registry registries/refusals.toml
+  step licence-digests Reality 0 - --input licence=LICENSE -- "$XTASK_BIN" check-rider resolve \
+    --registry registries/rider_dispositions.toml --license-file LICENSE --stack-lock franken-stack.lock
+  step sealer-digests Sim 0 - -- "$FQUARRY_SEALER_BIN" fixture-digests
+  step sealer-key Sim 0 - -- "$FQUARRY_SEALER_BIN" pubkey --signing-key "$WORK/rfc8032.key"
+  step forecast-register Replay 0 - -- "$FQUARRY_BIN" forecast register --opportunity "$OPPORTUNITY" \
+    --dist "$TAPE/commitments/$OPPORTUNITY/distribution.bin" --baseline seasonal_persistence_v1 \
+    --tape-dir "$TAPE" --witness-config "$TRUST" --json
+  step verify-bundle Replay 0 - -- env -i "$FQUARRY_VERIFY_BIN" bundle --trust "$WORK/verifier-trust.json" --json \
+    "$WORK/bundles/positive.json"
+  step workbook Replay 0 - -- "$FQUARRY_BIN" data quarantine --file "$WORK/permits.xlsx" \
+    --workbook-table "$WORK/workbook-table.json" --dialect pa_dep_im_xlsx_v1 --source pa.dep_im \
+    --worker-bin "$FQUARRY_INGEST_BIN" --emit-report --check-pii --json
+  step json Replay 0 - -- "$FQUARRY_BIN" data quarantine --file "$WORK/permits.json" \
+    --json-table "$WORK/json-table.json" --dialect sec_edgar_json_v1 --source sec.edgar \
+    --worker-bin "$FQUARRY_INGEST_BIN" --emit-report --check-pii --json
+  python3 -I - "$OUT" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+public = (out / "sealer-key.json").read_text().strip()
+assert public == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "RFC 8032 test 1"
+for name in ("workbook", "json"):
+    assert json.loads((out / f"{name}.json").read_bytes())["data"]["accepted_tons_sum"] == "32", name
+PY
+  finish json
+  echo "bd-066 native on $TARGET: every step matched; evidence in $OUT"
+  exit 0
+fi
+
+AARCH64="$(cd "$2" && pwd)"
+X86_64="$(cd "$3" && pwd)"
+step load-lock Reality 0 - --input stack=franken-stack.lock --output "rows=$OUT/load-lock.json" -- python3 -I -c \
+  'import json, sys, tomllib; json.dump(tomllib.load(open("franken-stack.lock", "rb")), sys.stdout)'
+
+native_log() { # STEP DIR: check the native log again, from its first record to the last one it reported
+  local run_id tail
+  IFS=' ' read -r run_id tail <<<"$(python3 -I -c 'import json,sys
+found = json.load(open(sys.argv[1])); print(found["run_id"], found["tail"])' "$2/summary.json")"
+  DETAIL="$(details "$2/graph.json")"
+  step "$1" Reality 0 - --input "log=$2/steps.jsonl" -- "$XTASK_BIN" e2e-log check --log "$2/steps.jsonl" \
+    --roster crates/xtask/tests/fixtures/bd066_native_roster.json --run-id "$run_id" --expect-tail "$tail" \
+    --require-observed
+}
+live() { # STEP DIR TARGET [witness]: the live graph of a target, and whether the witness from there is for it
+  local host options=()
+  host="$(python3 -I -c 'import json,sys
+print(json.load(open(sys.argv[1]))["target_graphs"][0]["runner"]["host"])' "$2/graph.json")"
+  DETAIL="$(details "$2/graph.json")"
+  if [[ "${4:-}" == witness ]]; then
+    options=(--check-witness "$2/witness.json")
+    DETAIL="$(details "$2/graph.json" "receipt_id=$(python3 -I -c 'import json,sys
+print(json.load(open(sys.argv[1]))["receipt_id"])' "$2/witness.json")")"
+  fi
+  step "$1" Reality 0 - --input "evidence=$2/graph.json" \
+    --detail-from-stdout live_features=/target_graphs/0/feature_union_digest \
+    -- "$XTASK_BIN" check-stack-use --target "$3" --runner-kind "${BD066_RUNNER_KIND:-rch}" --runner-host "$host" \
+    "${options[@]}"
+}
+native_log build-stable-aarch64 "$AARCH64"
+native_log build-stable-x86_64 "$X86_64"
+live feature-union "$AARCH64" aarch64-apple-darwin
+live match-witness-aarch64 "$AARCH64" aarch64-apple-darwin witness
+live match-witness-x86_64 "$X86_64" x86_64-unknown-linux-gnu witness
+live check-stack-use "$X86_64" x86_64-unknown-linux-gnu
+
+# The admission input, and one copy with one fault for each negative control.
+python3 -I - "$OUT" "$AARCH64" "$X86_64" <<'PY'
+import copy, json, pathlib, sys
+out, *natives = map(pathlib.Path, sys.argv[1:])
+def load(path):
+    return json.loads(path.read_bytes())
+receipts = [load(native / "candidate.json")["receipt"] for native in natives]
+steps = load(natives[1] / "summary.json")["record_digests"]
+CITED = {
+    "fquarry-wire:blake3": "step-log", "fquarry-wire:sha2": "commitment-log", "fquarry-core:toml": "refusal-registry",
+    "xtask:sha2": "licence-digests", "xtask:ed25519-dalek": "commitment-log",
+    "fquarry-sealer:blake3": "sealer-digests", "fquarry-sealer:ed25519-dalek": "sealer-key",
+    "fquarry-ledger:ed25519-dalek": "forecast-register", "fquarry-verify:blake3": "verify-bundle",
+    "fquarry-verify:ed25519-dalek": "verify-bundle", "fquarry-ingest:zip": "workbook",
+    "fquarry-ingest:roxmltree": "workbook", "fquarry-ingest:serde_json": "json",
+}
+good = {
+    "lock": load(out / "load-lock.json"),
+    "stable_receipts": receipts,
+    "stable_witnesses": [load(native / "witness.json") for native in natives],
+    "row_evidence": [{"row_id": row, "behavior_witness": f"step:{steps[step]}"} for row, step in CITED.items()],
+    "step_logs": [(native / "steps.jsonl").read_text() for native in natives],
+    "registered_runner_hosts": sorted({receipt["runner"]["host"] for receipt in receipts}),
+}
+def write(name, change=lambda case: None):
+    case = copy.deepcopy(good)
+    change(case)
+    (out / "work" / f"{name}.json").write_text(json.dumps(case))
+def other_graph(case):
+    case["stable_witnesses"][1]["graph"] = "0" * 64
+def no_witness(case):
+    case["stable_witnesses"] = []
+def feature_drift(case):
+    case["stable_receipts"][1]["target_graph"]["feature_union"]["asupersync"].append("simd-intrinsics")
+def two_runtimes(case):
+    ids = case["stable_receipts"][1]["target_graph"]["runtime_package_ids"]
+    ids.append(ids[0].replace("@0.7.0", "@0.6.0"))
+def short_pin(case):
+    row = next(r for r in case["lock"]["records"] if r["pin"]["locator"].endswith("#asupersync"))
+    row["pin"]["commit_or_version"] = "0.7"
+def fallback_without_witness(case):
+    case["nightly_fallback_receipts"] = copy.deepcopy(case["stable_receipts"])
+    for receipt in case["nightly_fallback_receipts"]:
+        receipt["toolchain"]["channel"] = "nightly-2026-08-31"
+    case["stable_receipts"][1]["status"] = {"Failed": {"reason": "planted for this control"}}
+def unregistered_runner(case):
+    case["registered_runner_hosts"] = ["another-host"]
+write("admit-rows")
+for control in (other_graph, no_witness, feature_drift, two_runtimes, short_pin, fallback_without_witness,
+                unregistered_runner):
+    write("nc-" + control.__name__.replace("_", "-"), control)
+PY
+DETAIL="$(details "$X86_64/graph.json")"
+RUNNER=(--runner-kind "${BD066_RUNNER_KIND:-rch}" --runner-host "$(hostname -s)")
+admission() { # STEP EXIT REFUSAL [logger options...]
+  step "$1" Reality "$2" "$3" --input "case=$OUT/work/$1.json" "${@:4}" \
+    -- "$XTASK_BIN" check-stack-use "${RUNNER[@]}" --admit-input "$OUT/work/$1.json"
+}
+admission admit-rows 0 - --detail-from-stdout decisions=/gate_stack_use_01/decisions \
+  --detail-from-stdout receipt_ids=/gate_sub_stable_01/matched_witness_ids
+CONTROLS=(other-graph no-witness feature-drift two-runtimes short-pin fallback-without-witness unregistered-runner)
+for control in "${CONTROLS[@]}"; do
+  admission "nc-$control" 8 FQUARRY-REF-530
 done
 
-# Conditional fallback step declared in roster (not triggered when 2/2 stable succeeded).
-append_step "fallback" "nightly-2026-08-31-fallback conditional-check" 0 "" "all" "nightly-2026-08-31" "asupersync" "conditional_not_triggered_2of2_stable" "$RECEIPT_ID"
-
-# 3. Verify intact 16-step chain succeeds (exit 0).
-"$XTASK_BIN" e2e-log check "$LOG_FILE" --roster "$ROSTER_FILE" >/dev/null
-
-# 4. Negative control: missing step fails with exit 8.
-MISSING_LOG="$WORK_DIR/missing.jsonl"
-head -n 14 "$LOG_FILE" > "$MISSING_LOG"
-tail -n 1 "$LOG_FILE" >> "$MISSING_LOG"
-set +e
-"$XTASK_BIN" e2e-log check "$MISSING_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1
-MISSING_RC=$?
-set -e
-if [[ "$MISSING_RC" -ne 8 ]]; then
-  echo "expected missing step to fail exit 8, got $MISSING_RC" >&2
-  exit 1
-fi
-
-# 5. Negative control: reordered step fails with exit 8.
-REORDERED_LOG="$WORK_DIR/reordered.jsonl"
-head -n 2 "$LOG_FILE" > "$REORDERED_LOG"
-sed -n '4p' "$LOG_FILE" >> "$REORDERED_LOG"
-sed -n '3p' "$LOG_FILE" >> "$REORDERED_LOG"
-tail -n +5 "$LOG_FILE" >> "$REORDERED_LOG"
-set +e
-"$XTASK_BIN" e2e-log check "$REORDERED_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1
-REORDERED_RC=$?
-set -e
-if [[ "$REORDERED_RC" -ne 8 ]]; then
-  echo "expected reordered step to fail exit 8, got $REORDERED_RC" >&2
-  exit 1
-fi
-
-# 6. Negative control: duplicate step fails with exit 8.
-DUP_LOG="$WORK_DIR/dup.jsonl"
-cat "$LOG_FILE" > "$DUP_LOG"
-tail -n 1 "$LOG_FILE" >> "$DUP_LOG"
-set +e
-"$XTASK_BIN" e2e-log check "$DUP_LOG" --roster "$ROSTER_FILE" >/dev/null 2>&1
-DUP_RC=$?
-set -e
-if [[ "$DUP_RC" -ne 8 ]]; then
-  echo "expected duplicate step to fail exit 8, got $DUP_RC" >&2
-  exit 1
-fi
-
-echo '{"status":"PassSelfVerified","gates":["GATE-SUB-STABLE-01","GATE-STACK-USE-01"],"steps_logged":16,"negative_controls_verified":7}'
+# What the outputs must say, written by hand from the bead and the lock.
+python3 -I - "$OUT" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+def report(step):
+    return json.loads((out / f"{step}.json").read_bytes())
+gates = report("admit-rows")
+stable, use = gates["gate_sub_stable_01"], gates["gate_stack_use_01"]
+assert sorted(stable["matched_targets"]) == ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+states = {decision["row_id"]: next(iter(decision["state"])) for decision in use["decisions"]}
+narrowed = {"fquarry-core:franken-kernel", "fquarry-core:franken-evidence", "fquarry-core:franken-decision",
+            "fquarry-ingest:fsqlite"}
+assert {row for row, state in states.items() if state != "Admitted"} == narrowed, states
+assert len(states) == 18, states
+assert all(decision["plan_evidence_bundle"] is None for decision in use["decisions"])
+assert use["archive_check_gate"] == "GATE-VERIFY-04"
+WHY = {
+    "nc-other-graph": "witness graph digest", "nc-no-witness": "without matching INT-AS-001 RuntimeWitness",
+    "nc-feature-drift": "asupersync feature `simd-intrinsics`", "nc-two-runtimes": "resolved 2 runtime package IDs",
+    "nc-short-pin": "abbreviated or unpinned commit/version `0.7`",
+    "nc-fallback-without-witness": "without matching INT-AS-001 RuntimeWitness",
+    "nc-unregistered-runner": "not in the registered verification runner allowlist",
+}
+for step, reason in WHY.items():
+    found = report(step)
+    said = [v["detail"] for gate in ("gate_sub_stable_01", "gate_stack_use_01") for v in found[gate]["violations"]]
+    assert any(reason in detail for detail in said), (step, said)
+PY
+finish "nc-${CONTROLS[-1]}"
+cp "$LOG" "$OUT/smoke_log.jsonl"
+echo "bd-066: both stable targets matched, so the nightly fallback was not run; smoke log $OUT/smoke_log.jsonl"
