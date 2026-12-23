@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 
@@ -23,12 +23,14 @@ use xtask::scope::{
     TargetTriple, run_scope_check,
 };
 use xtask::slices::{compute_real_build_digest, run_all_m0_slices, run_slice_negative_control};
-use xtask::stack_admission::{LiveStackAdmissionInput, evaluate_live_stack_admission};
+use xtask::stack_admission::{
+    LiveStackAdmissionInput, RuntimeWitness, evaluate_live_stack_admission,
+};
 use xtask::stack_use::{
     CandidateBuildStatus, NEXT_ACTION_STACK_USE_FAILED, REFUSAL_STACK_USE_FAILED,
-    StackCheckOptions, build_candidate_receipt_with_options, evaluate_candidate_receipt,
-    parse_candidate_build_status, run_all_stack_negative_controls, run_stack_negative_control,
-    run_stack_use_check,
+    StackCheckOptions, StackCheckReport, TargetGraph, build_candidate_receipt_with_options,
+    evaluate_candidate_receipt, parse_candidate_build_status, run_all_stack_negative_controls,
+    run_stack_negative_control, run_stack_use_check,
 };
 
 #[derive(Serialize)]
@@ -93,6 +95,7 @@ fn run() -> i32 {
         "slices" => run_slices_cmd(&args[1..]),
         "sign-collection-receipt" => xtask::sign_collection::run_cli(&args[1..]),
         "time-witness" => xtask::time_witness::run_cli(&args[1..]),
+        "verify-bundle" => xtask::verify_bundle::run_cli(&args[1..]),
         other => {
             emit_refusal(
                 REFUSAL_CLI_USAGE,
@@ -382,6 +385,9 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
     let mut candidate_receipt = false;
     let mut build_status_raw: Option<String> = None;
     let mut admit_input_path: Option<PathBuf> = None;
+    let mut witness_answer: Option<PathBuf> = None;
+    let mut witness_log: Option<PathBuf> = None;
+    let mut check_witness: Option<PathBuf> = None;
 
     let mut idx = 0usize;
     while idx < args.len() {
@@ -466,6 +472,18 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
                     return usage_error("missing value for `--admit-input`");
                 };
                 admit_input_path = Some(PathBuf::from(val));
+                idx += 2;
+            }
+            flag @ ("--witness-answer" | "--witness-log" | "--check-witness") => {
+                let Some(val) = args.get(idx + 1) else {
+                    return usage_error(&format!("missing value for `{flag}`"));
+                };
+                let path = match flag {
+                    "--witness-answer" => &mut witness_answer,
+                    "--witness-log" => &mut witness_log,
+                    _ => &mut check_witness,
+                };
+                *path = Some(PathBuf::from(val));
                 idx += 2;
             }
             "--allow-fallback-nightly" => {
@@ -685,8 +703,26 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
         };
     }
 
+    if witness_answer.is_some() != witness_log.is_some()
+        || (witness_answer.is_some() && check_witness.is_some())
+    {
+        return usage_error(
+            "a runtime witness needs `--witness-answer` with `--witness-log`, or `--check-witness` alone",
+        );
+    }
+
     let report = run_stack_use_check(&opts);
-    let json = match to_canonical_json_string(&report) {
+    let answered = match (&witness_answer, &witness_log, &check_witness) {
+        // A live graph that fails its own check is reported as such, whatever the witness says.
+        _ if report.exit_code != EXIT_OK => to_canonical_json_string(&report),
+        (Some(answer), Some(log), _) => new_runtime_witness(&report, answer, log)
+            .and_then(|witness| to_canonical_json_string(&witness)),
+        (_, _, Some(witness)) => {
+            check_runtime_witness(&report, witness).and_then(|()| to_canonical_json_string(&report))
+        }
+        _ => to_canonical_json_string(&report),
+    };
+    let json = match answered {
         Ok(j) => j,
         Err(e) => {
             emit_refusal(
@@ -708,6 +744,40 @@ fn run_check_stack_use_cmd(args: &[String]) -> i32 {
     }
     println!("{json}");
     report.exit_code
+}
+
+fn read_witness_input(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("failed reading `{}`: {e}", path.display()))
+}
+
+fn only_graph(report: &StackCheckReport) -> Result<&TargetGraph, String> {
+    match report.target_graphs.as_slice() {
+        [graph] => Ok(graph),
+        graphs => Err(format!(
+            "expected one live target graph, found {}",
+            graphs.len()
+        )),
+    }
+}
+
+fn new_runtime_witness(
+    report: &StackCheckReport,
+    answer: &Path,
+    log: &Path,
+) -> Result<RuntimeWitness, String> {
+    let log = String::from_utf8(read_witness_input(log)?).map_err(|e| e.to_string())?;
+    RuntimeWitness::from_run(only_graph(report)?, &read_witness_input(answer)?, &log)
+}
+
+fn check_runtime_witness(report: &StackCheckReport, path: &Path) -> Result<(), String> {
+    let witness: RuntimeWitness = serde_json::from_slice(&read_witness_input(path)?)
+        .map_err(|e| format!("`{}` is not a runtime witness: {e}", path.display()))?;
+    let differences = witness.differences(only_graph(report)?);
+    if differences.is_empty() {
+        return Ok(());
+    }
+    let details: Vec<_> = differences.into_iter().map(|d| d.detail).collect();
+    Err(details.join("; "))
 }
 
 fn write_optional_file(path: Option<&PathBuf>, content: &str) -> Result<(), i32> {
@@ -938,6 +1008,9 @@ fn print_help() {
     );
     println!(
         "                        [--allow-fallback-nightly] [--toolchain-override <nightly-2026-08-31>]"
+    );
+    println!(
+        "                        [--witness-answer <intake.json> --witness-log <steps.jsonl> | --check-witness <path>]"
     );
     println!(
         "                        [--controls-dir <dir>] [--control <NC1..NC6>] [--run-controls] [--output <path>]"

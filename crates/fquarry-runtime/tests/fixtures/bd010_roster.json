@@ -1,0 +1,101 @@
+{
+  "roster_id": "bd-010.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    {
+      "required_detail_fields": ["graph_digest", "lock_digest", "runner", "runtime_package_ids", "target", "toolchain"],
+      "step": "graph",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "protocol", "runner", "target", "toolchain"],
+      "step": "lab-seeds",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "points", "runner", "target", "toolchain"],
+      "step": "lab-adverse",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "runner", "target", "toolchain", "violated"],
+      "step": "lab-adverse-root-first",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "runner", "target", "toolchain", "violated"],
+      "step": "lab-adverse-double-commit",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "committed_frames", "effect", "graph_digest", "occurrence", "runner", "target", "toolchain", "verb"
+      ],
+      "step": "normal",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "effect", "graph_digest", "next_action", "occurrence", "runner", "target", "toolchain", "verb"
+      ],
+      "step": "lost-ack",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "committed_frames", "effect", "graph_digest", "occurrence", "runner", "target", "toolchain", "verb"
+      ],
+      "step": "status",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "committed_frames", "effect", "graph_digest", "occurrence", "runner", "target", "toolchain", "verb"
+      ],
+      "step": "exact-retry",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": [
+        "effect", "graph_digest", "next_action", "occurrence", "runner", "target", "toolchain", "verb"
+      ],
+      "step": "changed-payload",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "runner", "target", "toolchain"],
+      "step": "missing-cell",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "runner", "target", "toolchain"],
+      "step": "scenario-not-synthetic",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["effect", "graph_digest", "occurrence", "runner", "target", "toolchain", "verb"],
+      "step": "damaged-frame",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "runner", "target", "toolchain"],
+      "step": "unregistered-verb",
+      "world": "Sim"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "observed", "receipt_id", "runner", "target", "toolchain"],
+      "step": "witness",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "receipt_id", "runner", "target", "toolchain"],
+      "step": "witness-holds",
+      "world": "Reality"
+    },
+    {
+      "required_detail_fields": ["graph_digest", "receipt_id", "runner", "target", "toolchain"],
+      "step": "witness-of-another-graph",
+      "world": "Reality"
+    }
+  ]
+}

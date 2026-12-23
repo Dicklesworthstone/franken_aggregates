@@ -14,6 +14,9 @@
 //!   every step boundary so `LabRuntime`'s seed-derived PRNG genuinely explores
 //!   different task interleavings across seeds while remaining 100% deterministic
 //!   on same-seed replay.
+//! - A task that waits for another one blocks (`LabWait`) and is woken when its condition holds, so each
+//!   program has a finite number of schedules and a deadlock shows as a stalled run. `lab_search` tries those
+//!   schedules one by one; [`check_lab_trace`] is the check that both apply.
 //! - Live `ObligationKind::Lease` and `ObligationKind::Ack` tokens are minted inside
 //!   the running async tasks via `Cx::current()` and committed/aborted at the actual
 //!   reap/ack boundaries so `LabRuntime`'s `obligation_leak` oracle verifies zero leaks.
@@ -22,11 +25,13 @@
 //!   seed-driven interleavings catch a real concurrency bug (`committed_effects == 2`).
 
 use std::collections::BTreeSet;
+use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 
 use asupersync::Cx;
 use asupersync::lab::oracle::determinism::assert_deterministic_for_seeds;
-use asupersync::lab::{LabConfig, LabRuntime};
+use asupersync::lab::{LabConfig, LabRunReport, LabRuntime};
 use asupersync::record::obligation::{ObligationAbortReason, ObligationKind};
 use asupersync::runtime::yield_now;
 use asupersync::types::{Budget, RegionId};
@@ -92,7 +97,23 @@ pub enum LabFaultInjection {
     /// `yield_now().await` between the absence check and head replacement so
     /// contending async tasks can double-commit on interleaving seeds.
     PlantedDoubleCommit,
+    /// Planted publication bug: the writer replaces the head before it writes the body that the head names.
+    /// A schedule in which the contender commits first stays correct.
+    PlantedRootFirst,
+    /// Planted ordering bug: when the interrupt arrives after the child's exit was seen and before anything
+    /// but the worker ran ([`PLANTED_ORDER`]), the worker releases its reservation before it reaps the child.
+    /// Every other order is correct.
+    PlantedReleaseBeforeReap,
 }
+
+/// The one order of recorded steps in which [`LabFaultInjection::PlantedReleaseBeforeReap`] misbehaves.
+pub const PLANTED_ORDER: [&str; 5] = [
+    "worker:acquire",
+    "worker:spawn",
+    "worker:execute",
+    "worker:wait",
+    "interrupter:armed",
+];
 
 /// Deterministic trace emitted by one `LabRuntime` adverse-schedule run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +143,63 @@ pub struct LabIntakeTrace {
     pub interleaving_steps: Vec<String>,
 }
 
+/// Checks one finished schedule: the same requirements whether a seed or the schedule search chose its order.
+/// Reap comes before release and the head is written last. An interruption before publication leaves no effect
+/// (532, exit 5), one after it leaves exactly one unresolved effect (310, exit 9), and any other run commits
+/// exactly once. `AggTime` and the evidence cut never move.
+pub fn check_lab_trace(trace: &LabIntakeTrace) -> Result<(), String> {
+    let point = trace.point;
+    let require = |holds: bool, violated: &str| {
+        if holds {
+            Ok(())
+        } else {
+            Err(format!("{point:?}: {violated}"))
+        }
+    };
+    require(trace.quiescent, "the lab did not become quiescent")?;
+    require(trace.obligation_leak_oracle_passed, "an obligation leaked")?;
+    require(
+        trace.worker_reap_seq > 0 && trace.worker_reap_seq < trace.reservation_release_seq,
+        "G-RT-1: the reservation was released before the worker was reaped",
+    )?;
+    require(trace.root_last_verified, "the head was not written last")?;
+    require(!trace.interleaving_steps.is_empty(), "no step was recorded")?;
+    require(trace.agg_time_ns == 100, "AggTime moved")?;
+    require(
+        trace.evidence_cut == "synthetic-cut",
+        "the evidence cut moved",
+    )?;
+    let (effects, refusal, exit) = if point.is_pre_publication_interruption() {
+        (0, Some("FQUARRY-REF-532"), 5)
+    } else if point.is_post_publication_unknown() {
+        require(trace.unknown_preserved, "the unknown outcome was dropped")?;
+        require(
+            trace.fresh_occurrence_blocked_while_unknown,
+            "a fresh occurrence was admitted while the outcome was unknown",
+        )?;
+        (1, Some("FQUARRY-REF-310"), 9)
+    } else {
+        (1, None, 0)
+    };
+    require(
+        trace.committed_effects_initial == effects
+            && trace.committed_effects_after_resolution == effects,
+        "wrong number of committed effects",
+    )?;
+    require(
+        trace.refusal_code.as_deref() == refusal,
+        "wrong refusal code",
+    )?;
+    require(trace.exit_code == exit, "wrong exit code")
+}
+
+/// How many different orders of recorded steps the seeds produced at one adverse schedule point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointOrders {
+    pub point: AdverseSchedulePoint,
+    pub distinct_orders: usize,
+}
+
 /// Summary report of the 1,000-seed `LabRuntime` determinism protocol (§35.7).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeedProtocolReport {
@@ -129,9 +207,36 @@ pub struct SeedProtocolReport {
     pub seed_count: u64,
     pub replay_pairs_passed: u64,
     pub one_sided_95_zero_miss_bound: f64,
+    /// What the bound is about: the failure rate over random seeds, not the share of possible orders that ran.
+    pub bound_scope: String,
     pub schedules_covered: usize,
-    pub distinct_interleavings_observed: usize,
+    pub distinct_orders: Vec<PointOrders>,
     pub deterministic_parity: bool,
+}
+
+/// What a lab task waits for before it continues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LabWait {
+    InterruptArmed,
+    WorkerDone,
+    FenceFree,
+    HeadReplaced,
+    RecoveryPending,
+    AckWithheld,
+}
+
+/// Blocks the calling task until `wait` holds. It is not runnable in the meantime.
+async fn wait_for(state: &Arc<Mutex<LabCellState>>, wait: LabWait) {
+    poll_fn(|cx| {
+        let mut s = state.lock().expect("state lock");
+        if s.holds(wait) {
+            Poll::Ready(())
+        } else {
+            s.waiters.push((wait, cx.waker().clone()));
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 struct LabCellState {
@@ -167,6 +272,8 @@ struct LabCellState {
     unknown_preserved: bool,
     writer_aborted: bool,
     writer_done: bool,
+
+    waiters: Vec<(LabWait, Waker)>,
 
     // Completion barrier across all 4 concurrent tasks
     remaining_tasks: usize,
@@ -206,6 +313,7 @@ impl LabCellState {
             unknown_preserved: false,
             writer_aborted: false,
             writer_done: false,
+            waiters: Vec::new(),
             remaining_tasks: 4,
         }
     }
@@ -215,8 +323,27 @@ impl LabCellState {
         self.seq
     }
 
+    /// Records a step after its state change, and wakes the tasks whose condition now holds.
     fn record_step(&mut self, label: &str) {
         self.interleaving_steps.push(label.to_owned());
+        for (wait, waker) in std::mem::take(&mut self.waiters) {
+            if self.holds(wait) {
+                waker.wake();
+            } else {
+                self.waiters.push((wait, waker));
+            }
+        }
+    }
+
+    fn holds(&self, wait: LabWait) -> bool {
+        match wait {
+            LabWait::InterruptArmed => self.interrupt_armed,
+            LabWait::WorkerDone => self.worker_done,
+            LabWait::FenceFree => self.writer_fence_holder.is_none(),
+            LabWait::HeadReplaced => self.head_replace_seq.is_some(),
+            LabWait::RecoveryPending => self.recovery_pending,
+            LabWait::AckWithheld => self.ack_withheld,
+        }
     }
 
     fn task_finished(&mut self, trace: &Arc<Mutex<LabIntakeTrace>>) {
@@ -310,15 +437,17 @@ pub fn run_lab_intake_schedule_with_fault(
         host_deadline_ms,
         fault,
     );
-    let report = lab.run_until_quiescent_with_report();
-    let leak_passed = report
+    finished_trace(&trace, &lab.run_until_quiescent_with_report())
+}
+
+/// Returns the trace together with what the lab itself observed about the run.
+pub fn finished_trace(trace: &Mutex<LabIntakeTrace>, report: &LabRunReport) -> LabIntakeTrace {
+    let mut out = trace.lock().expect("trace lock").clone();
+    out.quiescent = report.quiescent;
+    out.obligation_leak_oracle_passed = report
         .oracle_report
         .entry("obligation_leak")
         .is_none_or(|e| e.passed);
-
-    let mut out = trace.lock().expect("trace lock").clone();
-    out.quiescent = report.quiescent;
-    out.obligation_leak_oracle_passed = leak_passed;
     out
 }
 
@@ -426,13 +555,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             );
 
             if worker_phase_interrupt {
-                loop {
-                    let armed = worker_state.lock().expect("state lock").interrupt_armed;
-                    if armed {
-                        break;
-                    }
-                    yield_now().await;
-                }
+                wait_for(&worker_state, LabWait::InterruptArmed).await;
                 {
                     let mut s = worker_state.lock().expect("state lock");
                     let _ = s.bump();
@@ -487,6 +610,12 @@ pub fn execute_intake_program_on_lab_with_fault(
 
                 {
                     let mut s = worker_state.lock().expect("state lock");
+                    if fault == LabFaultInjection::PlantedReleaseBeforeReap
+                        && s.interleaving_steps == PLANTED_ORDER
+                    {
+                        s.reservation_held = false;
+                        s.reservation_release_seq = s.bump();
+                    }
                     s.worker_reap_seq = s.bump();
                     s.child_reaped = true;
                     s.record_step("worker:reap");
@@ -499,8 +628,10 @@ pub fn execute_intake_program_on_lab_with_fault(
                         s.child_reaped && !s.child_alive,
                         "G-RT-1 reap before release"
                     );
-                    s.reservation_held = false;
-                    s.reservation_release_seq = s.bump();
+                    if s.reservation_held {
+                        s.reservation_held = false;
+                        s.reservation_release_seq = s.bump();
+                    }
                     s.worker_done = true;
                     s.record_step("worker:release_completed");
                     s.task_finished(&worker_trace);
@@ -524,17 +655,7 @@ pub fn execute_intake_program_on_lab_with_fault(
                 s.record_step("interrupter:armed");
             }
             if point.is_post_publication_unknown() {
-                loop {
-                    let published = int_state
-                        .lock()
-                        .expect("state lock")
-                        .head_replace_seq
-                        .is_some();
-                    if published {
-                        break;
-                    }
-                    yield_now().await;
-                }
+                wait_for(&int_state, LabWait::HeadReplaced).await;
                 {
                     let mut s = int_state.lock().expect("state lock");
                     s.ack_withheld = true;
@@ -571,13 +692,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
             yield_now().await;
 
-            loop {
-                let done = writer_state.lock().expect("state lock").worker_done;
-                if done {
-                    break;
-                }
-                yield_now().await;
-            }
+            wait_for(&writer_state, LabWait::WorkerDone).await;
 
             if writer_state.lock().expect("state lock").worker_aborted {
                 {
@@ -600,9 +715,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             yield_now().await;
 
             if point == AdverseSchedulePoint::CancelBeforePrepare {
-                while !writer_state.lock().expect("state lock").interrupt_armed {
-                    yield_now().await;
-                }
+                wait_for(&writer_state, LabWait::InterruptArmed).await;
                 {
                     let mut s = writer_state.lock().expect("state lock");
                     s.writer_aborted = true;
@@ -623,9 +736,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             yield_now().await;
 
             if point == AdverseSchedulePoint::CancelBeforeWriterClaim {
-                while !writer_state.lock().expect("state lock").interrupt_armed {
-                    yield_now().await;
-                }
+                wait_for(&writer_state, LabWait::InterruptArmed).await;
                 {
                     let mut s = writer_state.lock().expect("state lock");
                     s.writer_aborted = true;
@@ -638,22 +749,12 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
 
             // Acquire single-writer fence unless running the planted double-commit fault.
-            if fault == LabFaultInjection::None {
-                loop {
-                    let acquired = {
-                        let mut s = writer_state.lock().expect("state lock");
-                        if s.writer_fence_holder.is_none() {
-                            s.writer_fence_holder = Some("writer");
-                            s.record_step("writer:claim_fence");
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if acquired {
-                        break;
-                    }
-                    yield_now().await;
+            if fault != LabFaultInjection::PlantedDoubleCommit {
+                wait_for(&writer_state, LabWait::FenceFree).await;
+                {
+                    let mut s = writer_state.lock().expect("state lock");
+                    s.writer_fence_holder = Some("writer");
+                    s.record_step("writer:claim_fence");
                 }
             } else {
                 writer_state
@@ -670,9 +771,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             yield_now().await;
 
             if point == AdverseSchedulePoint::CancelAtPublishBarrier {
-                while !writer_state.lock().expect("state lock").interrupt_armed {
-                    yield_now().await;
-                }
+                wait_for(&writer_state, LabWait::InterruptArmed).await;
                 {
                     let mut s = writer_state.lock().expect("state lock");
                     if s.writer_fence_holder == Some("writer") {
@@ -688,23 +787,25 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
 
             if was_absent {
-                {
-                    let mut s = writer_state.lock().expect("state lock");
-                    let obj_seq = s.bump();
-                    s.object_write_seq.get_or_insert(obj_seq);
-                    s.record_step("writer:object_write");
-                }
-                yield_now().await;
-
-                {
-                    let mut s = writer_state.lock().expect("state lock");
-                    let head_seq = s.bump();
-                    s.head_replace_seq.get_or_insert(head_seq);
-                    s.committed_occurrences.push("lab-occ-1".into());
-                    if point.is_post_publication_unknown() {
-                        s.recovery_pending = true;
+                // The body first and the head last, except under the planted root-first fault.
+                let root_first = fault == LabFaultInjection::PlantedRootFirst;
+                for (second, replaces_head) in [(false, root_first), (true, !root_first)] {
+                    if second {
+                        yield_now().await;
                     }
-                    s.record_step("writer:head_replace");
+                    let mut s = writer_state.lock().expect("state lock");
+                    let seq = s.bump();
+                    if replaces_head {
+                        s.head_replace_seq.get_or_insert(seq);
+                        s.committed_occurrences.push("lab-occ-1".into());
+                        if point.is_post_publication_unknown() {
+                            s.recovery_pending = true;
+                        }
+                        s.record_step("writer:head_replace");
+                    } else {
+                        s.object_write_seq.get_or_insert(seq);
+                        s.record_step("writer:object_write");
+                    }
                 }
             } else {
                 writer_state
@@ -723,9 +824,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             yield_now().await;
 
             if point.is_post_publication_unknown() {
-                while !writer_state.lock().expect("state lock").ack_withheld {
-                    yield_now().await;
-                }
+                wait_for(&writer_state, LabWait::AckWithheld).await;
                 {
                     let mut s = writer_state.lock().expect("state lock");
                     s.unknown_preserved = true;
@@ -764,13 +863,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
             yield_now().await;
 
-            loop {
-                let done = cont_state.lock().expect("state lock").worker_done;
-                if done {
-                    break;
-                }
-                yield_now().await;
-            }
+            wait_for(&cont_state, LabWait::WorkerDone).await;
 
             if cont_state.lock().expect("state lock").worker_aborted
                 || point.is_pre_publication_interruption()
@@ -782,13 +875,7 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
 
             if point.is_post_publication_unknown() {
-                loop {
-                    let pending = cont_state.lock().expect("state lock").recovery_pending;
-                    if pending {
-                        break;
-                    }
-                    yield_now().await;
-                }
+                wait_for(&cont_state, LabWait::RecoveryPending).await;
                 {
                     let mut s = cont_state.lock().expect("state lock");
                     if s.recovery_pending {
@@ -823,22 +910,12 @@ pub fn execute_intake_program_on_lab_with_fault(
             }
             yield_now().await;
 
-            if fault == LabFaultInjection::None {
-                loop {
-                    let acquired = {
-                        let mut s = cont_state.lock().expect("state lock");
-                        if s.writer_fence_holder.is_none() {
-                            s.writer_fence_holder = Some("contender");
-                            s.record_step("contender:claim_fence");
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if acquired {
-                        break;
-                    }
-                    yield_now().await;
+            if fault != LabFaultInjection::PlantedDoubleCommit {
+                wait_for(&cont_state, LabWait::FenceFree).await;
+                {
+                    let mut s = cont_state.lock().expect("state lock");
+                    s.writer_fence_holder = Some("contender");
+                    s.record_step("contender:claim_fence");
                 }
 
                 let was_absent = {
@@ -923,14 +1000,14 @@ pub fn execute_intake_program_on_lab_with_fault(
 ///
 /// Calls `asupersync::lab::oracle::determinism::assert_deterministic_for_seeds` over
 /// `0..seed_count` (default `1_000`), verifying 1,000/1,000 same-seed replay parity
-/// across all registered adverse schedules, confirming distinct seed-driven interleavings
-/// are actually explored, and reporting the exact one-sided 95% zero-miss bound
-/// `1 - 0.05^(1/N)`.
+/// across all registered adverse schedules with [`check_lab_trace`], counting the distinct
+/// orders of every point, and reporting the exact one-sided 95% zero-miss bound
+/// `1 - 0.05^(1/N)` over random seeds.
 pub fn run_registered_seed_determinism_protocol(seed_count: u64) -> SeedProtocolReport {
     let schedules = AdverseSchedulePoint::ALL;
-    let distinct_interleavings: Arc<Mutex<BTreeSet<Vec<String>>>> =
-        Arc::new(Mutex::new(BTreeSet::new()));
-    let distinct_ref = Arc::clone(&distinct_interleavings);
+    let orders: Arc<Mutex<Vec<BTreeSet<Vec<String>>>>> =
+        Arc::new(Mutex::new(vec![BTreeSet::new(); schedules.len()]));
+    let orders_ref = Arc::clone(&orders);
 
     assert_deterministic_for_seeds(0..seed_count, |lab| {
         let root = lab.state.create_root_region(Budget::INFINITE);
@@ -941,62 +1018,36 @@ pub fn run_registered_seed_determinism_protocol(seed_count: u64) -> SeedProtocol
                 .create_child_region(root, Budget::INFINITE)
                 .expect("create child region for schedule");
             let deadline_ms = 50 + (idx as u64) * 25;
-            traces.push((
+            traces.push(execute_intake_program_on_lab(
+                lab,
+                child_region,
+                idx as u64,
                 point,
-                execute_intake_program_on_lab(lab, child_region, idx as u64, point, deadline_ms),
+                deadline_ms,
             ));
         }
         let report = lab.run_until_quiescent_with_report();
-        assert!(report.quiescent, "LabRuntime must reach quiescence");
-        assert!(
-            report
-                .oracle_report
-                .entry("obligation_leak")
-                .is_none_or(|e| e.passed),
-            "obligation_leak oracle must pass across all registered schedules"
-        );
-        for (point, trace) in traces {
-            let t = trace.lock().expect("trace lock");
-            assert!(
-                t.worker_reap_seq > 0 && t.worker_reap_seq < t.reservation_release_seq,
-                "G-RT-1 violated for schedule {point:?}"
-            );
-            assert!(t.root_last_verified, "root-last violated for {point:?}");
-            assert!(!t.interleaving_steps.is_empty());
-            assert_eq!(t.agg_time_ns, 100);
-            assert_eq!(t.evidence_cut, "synthetic-cut");
-            if point == AdverseSchedulePoint::NormalCommit {
-                distinct_ref
-                    .lock()
-                    .expect("interleavings lock")
-                    .insert(t.interleaving_steps.clone());
+        for (idx, trace) in traces.iter().enumerate() {
+            let t = finished_trace(trace, &report);
+            if let Err(violated) = check_lab_trace(&t) {
+                panic!("{violated}");
             }
-            if point.is_pre_publication_interruption() {
-                assert_eq!(t.committed_effects_initial, 0);
-                assert_eq!(t.committed_effects_after_resolution, 0);
-                assert_eq!(t.refusal_code.as_deref(), Some("FQUARRY-REF-532"));
-                assert_eq!(t.exit_code, 5);
-            } else if point.is_post_publication_unknown() {
-                assert!(t.unknown_preserved);
-                assert!(t.fresh_occurrence_blocked_while_unknown);
-                assert_eq!(t.committed_effects_after_resolution, 1);
-                assert_eq!(t.refusal_code.as_deref(), Some("FQUARRY-REF-310"));
-                assert_eq!(t.exit_code, 9);
-            } else {
-                assert_eq!(t.committed_effects_after_resolution, 1);
-                assert_eq!(t.exit_code, 0);
-            }
+            orders_ref.lock().expect("orders lock")[idx].insert(t.interleaving_steps);
         }
     });
 
-    let distinct_count = distinct_interleavings
-        .lock()
-        .expect("interleavings lock")
-        .len();
+    let distinct_orders: Vec<PointOrders> = schedules
+        .iter()
+        .zip(orders.lock().expect("orders lock").iter())
+        .map(|(&point, seen)| PointOrders {
+            point,
+            distinct_orders: seen.len(),
+        })
+        .collect();
     if seed_count >= 16 {
         assert!(
-            distinct_count > 1,
-            "LabRuntime seeds must explore multiple distinct concurrent interleavings (observed {distinct_count})"
+            distinct_orders.iter().all(|p| p.distinct_orders > 1),
+            "LabRuntime seeds must explore several orders at every point: {distinct_orders:?}"
         );
     }
 
@@ -1006,8 +1057,9 @@ pub fn run_registered_seed_determinism_protocol(seed_count: u64) -> SeedProtocol
         seed_count,
         replay_pairs_passed: seed_count,
         one_sided_95_zero_miss_bound: bound,
+        bound_scope: "over random seeds".into(),
         schedules_covered: schedules.len(),
-        distinct_interleavings_observed: distinct_count,
+        distinct_orders,
         deterministic_parity: true,
     }
 }

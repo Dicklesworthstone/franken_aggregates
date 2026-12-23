@@ -233,7 +233,7 @@ old, refused and alias receipts to retain their original disposition alongside c
 `quarantine::run_quarantine_worker` connects the registered `data.quarantine` route to
 the isolated ingest executable using the same `WorkerRegion` and owned runtime. It
 permits only the selected input path, clears ambient environment, limits stdout to
-16 KiB and stderr to 4 KiB, and enforces the caller's 0..30000 ms deadline with a 150 ms
+64 KiB and stderr to 4 KiB, and enforces the caller's 0..30000 ms deadline with a 150 ms
 kill grace. CPU and file-size limits derive from its fixed logical budget. These are
 process limits; the witness continues to disclose the existing advisory filesystem
 confinement posture rather than claiming a kernel filesystem sandbox.
@@ -281,10 +281,26 @@ inside ingest; main gains no XML, workbook or ingest dependency.
   planted post-publication abort classifiers, and forged PIDs (`FQUARRY-REF-530`, exit 8).
 - `lab_harness` executes the intake + supervision state machine inside four concurrent `LabRuntime` async tasks
   at equal priority (`0`) with `asupersync::runtime::yield_now().await` at step boundaries and live `Cx`
-  `ObligationKind::Lease` / `ObligationKind::Ack` tokens, running the 1,000-seed
-  `asupersync::lab::oracle::determinism::assert_deterministic_for_seeds` protocol (`0..1000`, 1,000/1,000
-  replay pairs, one-sided 95% zero-miss bound `≈ 0.2991%`), confirming distinct seed-driven interleavings and
-  providing `LabFaultInjection::PlantedDoubleCommit` as a negative control.
+  `ObligationKind::Lease` / `ObligationKind::Ack` tokens. A task that waits for another one blocks until its
+  condition holds, so every program has a finite number of schedules and a deadlock shows as a stalled run.
+  `check_lab_trace` is the one check of a finished schedule. The seed protocol
+  (`asupersync::lab::oracle::determinism::assert_deterministic_for_seeds`, `0..1000`, 1,000/1,000 replay pairs)
+  applies it to all nine adverse schedule points and counts the distinct orders of each. Its one-sided 95%
+  zero-miss bound `≈ 0.2991%` is a bound over random seeds; it does not say how many possible orders ran.
+  `LabFaultInjection::PlantedDoubleCommit`, `PlantedRootFirst` and `PlantedReleaseBeforeReap` are negative
+  controls.
+- `lab_search` (BD-010.01) runs the schedules of one point's program one by one with the pinned
+  `ExactScheduleExplorer` and the same check, under limits that are registered first (`REGISTERED`: 200,000
+  runs per point) and whose digest is in every result. `Coverage::Exhausted` means that every schedule of that
+  program under one virtual worker, without injected faults, was run; it says nothing about several workers or
+  real threads. Every other end is `Coverage::Bounded` with its counts, never a share of the possible schedules.
+  A schedule that fails is saved as bytes, and `replay_schedule` replays it in another process. A zero limit is
+  refused before any run. `ScheduleSearchReport::check` refuses a report that lacks one of the nine points.
+  `tests/e2e/bd-010.01.sh` runs the registered search and records each step with `xtask e2e-log run`.
+- `tests/e2e/bd-010.sh` runs one commit, one lost acknowledgement with its recovery, and the refusals of the
+  `intake` command on the native target it is started on, and makes the `RuntimeWitness` of that run with
+  `xtask check-stack-use --witness-answer`. No input to `intake` reaches FQUARRY-REF-102 (exit 3) or
+  FQUARRY-REF-309 (exit 4); other routes hold those two examples in the GATE-SURF-02 roster.
 
 Independent native verification receipts on both targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`)
 from a separate verifier principal remain Pending until BD-013 / BD-068 issues them (`PassSelfVerified` only).

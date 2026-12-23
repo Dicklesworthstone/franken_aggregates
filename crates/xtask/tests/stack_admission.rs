@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use proptest::prelude::*;
+use serde_json::{Value, json};
 use xtask::canonical::{Digest, canonical_json_digest};
 use xtask::scope::{
     CleanBuildManifest, EXIT_OK, EXIT_VERIFY_FAILURE, RunnerKind, RunnerReceipt, TargetTriple,
@@ -53,7 +55,8 @@ fn sample_receipt_and_witness(
         clean_input_manifest: None,
     };
     let lock_digest = Digest::of_domain_bytes("fquarry.lock", b"m0-main-lock");
-    let graph_digest = Digest::of_domain_bytes("fquarry.graph", format!("{target}:{channel}").as_bytes());
+    let graph_digest =
+        Digest::of_domain_bytes("fquarry.graph", format!("{target}:{channel}").as_bytes());
     let mut feature_union = BTreeMap::new();
     feature_union.insert(
         "asupersync".to_owned(),
@@ -99,7 +102,7 @@ fn sample_receipt_and_witness(
         status,
         admitted: false,
     };
-    let witness = RuntimeWitness {
+    let mut witness = RuntimeWitness {
         graph: graph_digest,
         target: TargetTriple(target.to_owned()),
         toolchain,
@@ -107,13 +110,17 @@ fn sample_receipt_and_witness(
         command: "intake".to_owned(),
         occurrence: format!("occ:int-as-001:{target}"),
         effect: format!("eff:int-as-001:{target}"),
-        observed: Digest::of_domain_bytes("fquarry.trace", format!("trace:{target}:{channel}").as_bytes()),
-        receipt_id: ReceiptRef(format!("rcpt:int-as-001:{target}:{channel}")),
+        observed: Digest::of_domain_bytes(
+            "fquarry.trace",
+            format!("trace:{target}:{channel}").as_bytes(),
+        ),
+        receipt_id: ReceiptRef(String::new()),
         runtime_package_ids: vec![
             "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0".to_owned(),
         ],
         lock_digest,
     };
+    witness.receipt_id = witness.own_receipt_id().expect("receipt id");
     (receipt, witness)
 }
 
@@ -381,7 +388,8 @@ fn all_seven_bd066_negative_controls_fail_with_ref_530_exit_8() {
 
     // NC4: Two runtime package IDs on one target (`INV-RT-1`).
     let mut nc4 = full_passing_m0_input();
-    let second_id = "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.9".to_owned();
+    let second_id =
+        "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.9".to_owned();
     nc4.stable_receipts[0]
         .target_graph
         .runtime_package_ids
@@ -403,7 +411,10 @@ fn all_seven_bd066_negative_controls_fail_with_ref_530_exit_8() {
         r5.gate_stack_use_01.refusal_code.as_deref(),
         Some(REFUSAL_STACK_USE_FAILED)
     );
-    assert_eq!(r5.gate_stack_use_01.admitted_lock.records[0].admission_witness, None);
+    assert_eq!(
+        r5.gate_stack_use_01.admitted_lock.records[0].admission_witness,
+        None
+    );
 
     // NC6: Nightly fallback offered without matching INT-AS-001 witness OR with wrong profile.
     let mut nc6 = full_passing_m0_input();
@@ -524,8 +535,242 @@ proptest! {
     }
 }
 
+/// The fields of a first intake's answer that a witness reads. `bd-010.sh` feeds it the real command's answer.
+fn intake_answer() -> Value {
+    json!({
+        "schema": "fquarry.envelope.v1",
+        "verb": "intake",
+        "status": "CommittedSim",
+        "effect": {"occurrence_id": "reserve-1", "domain_effect_key": "shipment-1"},
+        "data": {
+            "append_kind": "Original",
+            "appended_frames": "1",
+            "runtime": {"engine": "asupersync", "version": "0.7.0", "live_cx": true},
+        },
+    })
+}
+
+/// The log of one step in which the real `e2e-log run` observed `/bin/cat` print `answer`.
+fn log_of(answer: &str, expect_exit: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = |name: &str| {
+        dir.path()
+            .join(name)
+            .to_str()
+            .expect("UTF-8 path")
+            .to_owned()
+    };
+    let (log, roster, output) = (
+        path("steps.jsonl"),
+        path("roster.json"),
+        path("answer.json"),
+    );
+    let steps = json!({
+        "roster_id": "int-as-001-test",
+        "schema": "fquarry.step_roster.v1",
+        "steps": [{"required_detail_fields": [], "step": "normal", "world": "Sim"}],
+    });
+    fs::write(&roster, steps.to_string()).expect("write roster");
+    fs::write(&output, answer).expect("write answer");
+    let common = [
+        "--log",
+        &log,
+        "--roster",
+        &roster,
+        "--run-id",
+        "int-as-001-test-1",
+    ];
+    for (command, rest) in [
+        ("begin", vec![]),
+        (
+            "run",
+            vec![
+                "--step",
+                "normal",
+                "--world",
+                "Sim",
+                "--expect-exit",
+                expect_exit,
+                "--",
+                "/bin/cat",
+                &output,
+            ],
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["e2e-log", command])
+            .args(common)
+            .args(rest)
+            .output()
+            .expect("spawn xtask");
+        let met = command == "begin" || expect_exit == "0";
+        assert_eq!(
+            out.status.success(),
+            met,
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    fs::read_to_string(&log).expect("read log")
+}
+
 #[test]
-fn pass1_audit_regressions_block_working_tree_with_archive_beta_channel_and_skipped_stable_fallback() {
+fn a_committed_intake_gives_a_witness_that_no_changed_field_survives() {
+    let mut input = full_passing_m0_input();
+    let answer = intake_answer().to_string();
+    let log = log_of(&answer, "0");
+    for (receipt, slot) in input
+        .stable_receipts
+        .iter()
+        .zip(&mut input.stable_witnesses)
+    {
+        let graph = &receipt.target_graph;
+        let witness = RuntimeWitness::from_run(graph, answer.as_bytes(), &log).expect("witness");
+        assert_eq!(
+            (
+                witness.command.as_str(),
+                witness.occurrence.as_str(),
+                witness.effect.as_str()
+            ),
+            ("intake", "reserve-1", "shipment-1")
+        );
+        assert_eq!(
+            witness.observed,
+            Digest::of_bytes(log.trim_end().as_bytes())
+        );
+        assert_eq!(witness.differences(graph), []);
+
+        let other = Digest::of_bytes(b"another");
+        let edits: [(&str, &dyn Fn(&mut RuntimeWitness)); 11] = [
+            ("graph digest", &|w| w.graph = other),
+            ("target", &|w| w.target.0.push('x')),
+            ("lock digest", &|w| w.lock_digest = other),
+            ("toolchain digest", &|w| w.toolchain.digest = other),
+            ("runtime_package_ids", &|w| {
+                w.runtime_package_ids.push("asupersync@0.6.9".into())
+            }),
+            ("receipt id", &|w| w.runner.host.push('x')),
+            ("receipt id", &|w| w.command.push('x')),
+            ("receipt id", &|w| w.occurrence.push('x')),
+            ("receipt id", &|w| w.effect.push('x')),
+            ("receipt id", &|w| w.observed = other),
+            ("receipt id", &|w| w.receipt_id.0.push('x')),
+        ];
+        for (index, (named, edit)) in edits.into_iter().enumerate() {
+            let mut changed = witness.clone();
+            edit(&mut changed);
+            let details: Vec<_> = changed
+                .differences(graph)
+                .into_iter()
+                .map(|difference| difference.detail)
+                .collect();
+            assert!(
+                details.iter().any(|d| d.contains(named)),
+                "edit {index}: {details:?}"
+            );
+            // Whoever edits a field can recompute the id, but not make the graph agree.
+            changed.receipt_id = changed.own_receipt_id().expect("receipt id");
+            assert_eq!(
+                changed.differences(graph).is_empty(),
+                named == "receipt id",
+                "edit {index}"
+            );
+        }
+        *slot = witness;
+    }
+    assert_eq!(evaluate_live_stack_admission(&input).exit_code, EXIT_OK);
+
+    input.stable_witnesses[1].effect.push('x');
+    let refused = evaluate_live_stack_admission(&input);
+    assert_eq!(refused.exit_code, EXIT_VERIFY_FAILURE);
+    assert_eq!(
+        refused.gate_sub_stable_01.refusal_code.as_deref(),
+        Some(REFUSAL_STACK_USE_FAILED)
+    );
+}
+
+#[test]
+fn no_witness_comes_from_an_answer_that_committed_nothing_or_was_not_observed() {
+    let (receipt, _) = sample_receipt_and_witness(
+        "x86_64-unknown-linux-gnu",
+        "stable",
+        "ts1",
+        CandidateBuildStatus::Succeeded,
+    );
+    let mut graph = receipt.target_graph;
+    let refusal = |graph: &TargetGraph, answer: &str, log: &str| {
+        RuntimeWitness::from_run(graph, answer.as_bytes(), log).expect_err("no witness")
+    };
+    for (pointer, value, says) in [
+        ("/schema", json!("fquarry.envelope.v2"), "`/schema`"),
+        ("/verb", json!("action status"), "`/verb`"),
+        ("/status", json!("Ok"), "`/status`"),
+        ("/effect", Value::Null, "`/effect/occurrence_id`"),
+        (
+            "/data/append_kind",
+            json!("ExactRetry"),
+            "`/data/append_kind`",
+        ),
+        (
+            "/data/appended_frames",
+            json!("0"),
+            "`/data/appended_frames`",
+        ),
+        ("/data/runtime/live_cx", json!(false), "live `Cx`"),
+        ("/data/runtime/version", json!("0.6.9"), "asupersync@0.6.9"),
+    ] {
+        let mut answer = intake_answer();
+        *answer.pointer_mut(pointer).expect("field") = value;
+        let answer = answer.to_string();
+        let why = refusal(&graph, &answer, &log_of(&answer, "0"));
+        assert!(why.contains(says), "{pointer}: {why}");
+    }
+
+    let answer = intake_answer().to_string();
+    let observed = log_of(&answer, "0");
+    let missed = refusal(&graph, &answer, &log_of(&answer, "5"));
+    assert!(missed.contains("ExpectationNotMet"), "{missed}");
+    let foreign = refusal(&graph, &answer, &log_of("{}", "0"));
+    assert!(foreign.contains("no step of the log"), "{foreign}");
+    let asserted = observed.replace("xtask e2e-log run", "somebody");
+    assert_ne!(asserted, observed);
+    let asserted = refusal(&graph, &answer, &asserted);
+    assert!(asserted.contains("AssertedNotObserved"), "{asserted}");
+
+    graph
+        .runtime_package_ids
+        .push("registry+https://example.invalid#asupersync@0.6.9".into());
+    let two = refusal(&graph, &answer, &observed);
+    assert!(two.contains("the graph resolves"), "{two}");
+}
+
+#[test]
+fn half_a_witness_request_is_a_usage_error() {
+    for flags in [
+        &["--witness-answer", "a"][..],
+        &["--witness-log", "l"],
+        &[
+            "--witness-answer",
+            "a",
+            "--witness-log",
+            "l",
+            "--check-witness",
+            "w",
+        ],
+        &["--check-witness"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("check-stack-use")
+            .args(flags)
+            .output()
+            .expect("spawn xtask");
+        assert_eq!(out.status.code(), Some(2), "{flags:?}");
+    }
+}
+
+#[test]
+fn pass1_audit_regressions_block_working_tree_with_archive_beta_channel_and_skipped_stable_fallback()
+ {
     use xtask::stack_use::RepoRef;
 
     // 1. ObservedWorkingTree MUST be rejected even when archive_bundle is Some(...)!

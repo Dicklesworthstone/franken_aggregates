@@ -124,6 +124,13 @@ Later beads add and register their own subcommands in `crates/xtask/src/allowlis
     `NC6_feature_union_digest_drift`).
   - `--allow-fallback-nightly`: permits `nightly-2026-08-31` in `rust-toolchain.toml` per ADR-SUB-03
     only when explicitly opted in.
+  - `--witness-answer <file> --witness-log <file>`: writes the `RuntimeWitness` of one intake. The answer must
+    report one newly committed effect on a live `Cx`, `e2e-log run` must have observed every record of the step
+    log, one of them must name the answer's digest, and the live graph must resolve the asupersync version that
+    ran. The receipt id is a digest of all the other fields.
+  - `--check-witness <file>`: refuses (`FQUARRY-REF-530`, exit 8) a witness whose target, graph, lock, toolchain
+    or runtime package differs from the live graph, or whose receipt id is not its own. The id reveals a changed
+    field; it does not show who wrote the witness.
   - `--output <path>`: writes canonical UTF-8 JSON to disk in addition to stdout.
 
 ### Outputs

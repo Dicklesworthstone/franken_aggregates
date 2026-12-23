@@ -8,8 +8,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::canonical::{Digest, canonical_json_digest};
+use crate::e2e_log::observed_tail;
 use crate::scope::{
     ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, ProducerVerdict, RunnerKind, RunnerReceipt,
     ScopeViolation, TargetTriple, ToolchainDigest, validate_runner_identity,
@@ -19,8 +21,8 @@ use crate::stack_use::{
     CandidateBuildReceipt, CandidateBuildStatus, ConsumerId, EvidenceStatus,
     FALLBACK_NIGHTLY_CHANNEL, NEXT_ACTION_STACK_USE_FAILED, Posture, REFUSAL_STACK_USE_FAILED,
     ReceiptRef, RowClass, SourcePin, StackLockFile, StackUseRecord, StackViolation,
-    StackViolationKind, is_exact_semver_pin, is_full_40_hex_commit, is_immutable_64_hex_checksum,
-    is_remote_reachable_locator,
+    StackViolationKind, TargetGraph, is_exact_semver_pin, is_full_40_hex_commit,
+    is_immutable_64_hex_checksum, is_remote_reachable_locator,
 };
 
 /// Required effective profile string for `GATE-SUB-STABLE-01` (`§35.7`).
@@ -47,6 +49,124 @@ pub struct RuntimeWitness {
     pub receipt_id: ReceiptRef,
     pub runtime_package_ids: Vec<String>,
     pub lock_digest: Digest,
+}
+
+impl RuntimeWitness {
+    /// Binds an intake that committed one effect to the graph of the build that ran it (BD-010).
+    ///
+    /// `answer` is what `fquarry intake --json` printed, and `log` is the step log so far. `e2e-log run` must have
+    /// observed every record of the log, and one of them must name `answer` among its outputs. The digest of the
+    /// last record becomes `observed`, so the next record of that log links to the same digest.
+    ///
+    /// # Errors
+    /// Says which of these conditions does not hold.
+    pub fn from_run(graph: &TargetGraph, answer: &[u8], log: &str) -> Result<Self, String> {
+        let observed = Digest::parse_hex(observed_tail(log, answer)?.as_str())?;
+        let answer: Value =
+            serde_json::from_slice(answer).map_err(|e| format!("the intake answer: {e}"))?;
+        let text = |pointer: &str| {
+            answer
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("the intake answer has no `{pointer}`"))
+        };
+        for (pointer, required) in [
+            ("/schema", "fquarry.envelope.v1"),
+            ("/verb", "intake"),
+            ("/status", "CommittedSim"),
+            ("/data/append_kind", "Original"),
+            ("/data/appended_frames", "1"),
+            ("/data/runtime/engine", "asupersync"),
+        ] {
+            let found = text(pointer)?;
+            if found != required {
+                return Err(format!(
+                    "the intake answer has `{found}` at `{pointer}`, not `{required}`"
+                ));
+            }
+        }
+        if answer.pointer("/data/runtime/live_cx") != Some(&Value::Bool(true)) {
+            return Err("the intake answer reports no live `Cx`".to_owned());
+        }
+        let running = format!("asupersync@{}", text("/data/runtime/version")?);
+        match graph.runtime_package_ids.as_slice() {
+            [only] if only.ends_with(&running) => {}
+            found => {
+                return Err(format!(
+                    "the command ran on `{running}`, but the graph resolves {found:?}"
+                ));
+            }
+        }
+        let mut witness = Self {
+            graph: graph.graph_digest,
+            target: graph.target.clone(),
+            toolchain: graph.toolchain.clone(),
+            runner: graph.runner.clone(),
+            command: text("/verb")?.to_owned(),
+            occurrence: text("/effect/occurrence_id")?.to_owned(),
+            effect: text("/effect/domain_effect_key")?.to_owned(),
+            observed,
+            receipt_id: ReceiptRef(String::new()),
+            runtime_package_ids: graph.runtime_package_ids.clone(),
+            lock_digest: graph.lock_digest,
+        };
+        witness.receipt_id = witness.own_receipt_id()?;
+        Ok(witness)
+    }
+
+    /// The id that the other fields give. A witness in which any field was changed carries a wrong one.
+    ///
+    /// # Errors
+    /// Only if the fields have no canonical encoding.
+    pub fn own_receipt_id(&self) -> Result<ReceiptRef, String> {
+        let mut unnamed = self.clone();
+        unnamed.receipt_id = ReceiptRef(String::new());
+        let digest = canonical_json_digest(&unnamed)?.to_hex();
+        let target = &self.target.0;
+        Ok(ReceiptRef(format!("rcpt:int-as-001:{target}:{digest}")))
+    }
+
+    /// Everything in which this witness differs from `graph`, and a receipt id that is not its own.
+    pub fn differences(&self, graph: &TargetGraph) -> Vec<StackViolation> {
+        use StackViolationKind::{DuplicateRuntimePackageId, FeatureUnionDigestDrift};
+        let own_id = self.own_receipt_id().map_or_else(|e| e, |id| id.0);
+        let hex = Digest::to_hex;
+        let pairs = [
+            ("receipt id", self.receipt_id.0.clone(), own_id),
+            ("target", self.target.0.clone(), graph.target.0.clone()),
+            ("graph digest", hex(&self.graph), hex(&graph.graph_digest)),
+            (
+                "lock digest",
+                hex(&self.lock_digest),
+                hex(&graph.lock_digest),
+            ),
+            (
+                "toolchain digest",
+                hex(&self.toolchain.digest),
+                hex(&graph.toolchain.digest),
+            ),
+        ];
+        let mut found: Vec<_> = pairs
+            .into_iter()
+            .filter(|(_, own, expected)| own != expected)
+            .map(|(what, own, expected)| {
+                StackViolation::new(
+                    FeatureUnionDigestDrift,
+                    format!("INT-AS-001 witness {what} `{own}` != `{expected}`"),
+                )
+            })
+            .collect();
+        if self.runtime_package_ids != graph.runtime_package_ids {
+            found.push(StackViolation::new(
+                DuplicateRuntimePackageId,
+                format!(
+                    "witness runtime_package_ids {:?} != candidate {:?}",
+                    self.runtime_package_ids, graph.runtime_package_ids
+                ),
+            ));
+        }
+        found
+    }
 }
 
 /// Per-Consume-row live evidence input supplied to `BD-066` (`§35.4`, `§35.7`).
@@ -325,33 +445,19 @@ pub fn verify_candidate_and_witness(
         ));
     }
 
-    // 3. Target, graph digest, lock digest, and toolchain digest equality (digests, NOT version strings!).
-    if witness.target != receipt.target || receipt.target_graph.target != receipt.target {
+    // 3. The witness against the candidate's graph (digests, NOT version strings!), and the candidate against itself.
+    violations.extend(witness.differences(&receipt.target_graph));
+    if receipt.target_graph.target != receipt.target
+        || receipt.target_graph.toolchain.digest != receipt.toolchain.digest
+    {
         violations.push(StackViolation::new(
             StackViolationKind::FeatureUnionDigestDrift,
             format!(
-                "target mismatch: candidate=`{}`, graph=`{}`, witness=`{}`",
-                receipt.target.0, receipt.target_graph.target.0, witness.target.0
-            ),
-        ));
-    }
-    if witness.graph != receipt.target_graph.graph_digest {
-        violations.push(StackViolation::new(
-            StackViolationKind::FeatureUnionDigestDrift,
-            format!(
-                "INT-AS-001 witness graph digest `{}` != candidate graph digest `{}`",
-                witness.graph.to_hex(),
-                receipt.target_graph.graph_digest.to_hex()
-            ),
-        ));
-    }
-    if witness.lock_digest != receipt.target_graph.lock_digest {
-        violations.push(StackViolation::new(
-            StackViolationKind::FeatureUnionDigestDrift,
-            format!(
-                "INT-AS-001 witness lock_digest `{}` != candidate lock_digest `{}`",
-                witness.lock_digest.to_hex(),
-                receipt.target_graph.lock_digest.to_hex()
+                "candidate `{}` built with `{}` carries a graph of `{}` with `{}`",
+                receipt.target.0,
+                receipt.toolchain.digest.to_hex(),
+                receipt.target_graph.target.0,
+                receipt.target_graph.toolchain.digest.to_hex()
             ),
         ));
     }
@@ -364,18 +470,6 @@ pub fn verify_candidate_and_witness(
                 "INT-AS-001 witness lock_digest `{}` != expected lock_digest `{}`",
                 witness.lock_digest.to_hex(),
                 exp_lock.to_hex()
-            ),
-        ));
-    }
-    if witness.toolchain.digest != receipt.toolchain.digest
-        || receipt.target_graph.toolchain.digest != receipt.toolchain.digest
-    {
-        violations.push(StackViolation::new(
-            StackViolationKind::FeatureUnionDigestDrift,
-            format!(
-                "toolchain digest mismatch: candidate=`{}`, witness=`{}`",
-                receipt.toolchain.digest.to_hex(),
-                witness.toolchain.digest.to_hex()
             ),
         ));
     }
@@ -398,15 +492,6 @@ pub fn verify_candidate_and_witness(
                 receipt.target.0,
                 cand_ids.len(),
                 cand_ids
-            ),
-        ));
-    }
-    if witness.runtime_package_ids != *cand_ids {
-        violations.push(StackViolation::new(
-            StackViolationKind::DuplicateRuntimePackageId,
-            format!(
-                "witness runtime_package_ids {:?} != candidate {:?}",
-                witness.runtime_package_ids, cand_ids
             ),
         ));
     }
@@ -748,10 +833,16 @@ pub fn evaluate_live_stack_admission(input: &LiveStackAdmissionInput) -> LiveSta
     let mut stack_violations = Vec::new();
     let mut evidence_by_crate: BTreeMap<&str, &ConsumeRowEvidence> = BTreeMap::new();
     for ev in &input.row_evidence {
-        if evidence_by_crate.insert(ev.crate_name.as_str(), ev).is_some() {
+        if evidence_by_crate
+            .insert(ev.crate_name.as_str(), ev)
+            .is_some()
+        {
             stack_violations.push(StackViolation::new(
                 StackViolationKind::InvalidLockSchema,
-                format!("duplicate ConsumeRowEvidence entry for crate `{}`", ev.crate_name),
+                format!(
+                    "duplicate ConsumeRowEvidence entry for crate `{}`",
+                    ev.crate_name
+                ),
             ));
         }
     }

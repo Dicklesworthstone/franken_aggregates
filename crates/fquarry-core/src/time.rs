@@ -334,6 +334,14 @@ pub struct OffsetPeriod {
     pub utc: HalfOpenInterval,
     pub offset_seconds: i32,
 }
+/// One dated shift or closure of a site, in UTC. A shift across a clock change is an hour longer or shorter than
+/// its local times suggest, so nothing recurs and nothing is inferred.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SitePeriod {
+    pub name: String,
+    pub utc: HalfOpenInterval,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarFields {
@@ -342,6 +350,15 @@ pub struct CalendarFields {
     pub tz_revision: String,
     pub witness: Option<WitnessRef>,
     pub offsets: Vec<OffsetPeriod>,
+    /// Empty means that no shifts are pinned, not that the site is closed.
+    pub shifts: Vec<SitePeriod>,
+    pub holidays: Vec<SitePeriod>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteStatus<'a> {
+    OnShift(&'a SitePeriod),
+    Holiday(&'a SitePeriod),
+    OffShift,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CalendarFields", into = "CalendarFields")]
@@ -388,10 +405,60 @@ impl SiteCalendar {
                 ));
             }
         }
+        let (first, last) = (
+            fields.offsets[0].utc,
+            fields.offsets[fields.offsets.len() - 1].utc,
+        );
+        let mut site: Vec<_> = fields.shifts.iter().chain(&fields.holidays).collect();
+        site.sort_unstable_by_key(|period| period.utc.start);
+        for period in &site {
+            if period.name.trim().is_empty()
+                || period.utc.start < first.start
+                || period.utc.end > last.end
+            {
+                return Err(TimeError::Unverified(
+                    "a shift or holiday has no name or lies outside the pinned mapping",
+                ));
+            }
+        }
+        if site
+            .windows(2)
+            .any(|pair| pair[1].utc.start < pair[0].utc.end)
+        {
+            return Err(TimeError::Invalid(
+                "site shifts and holidays overlap".into(),
+            ));
+        }
         Ok(Self(fields))
     }
     pub fn fields(&self) -> &CalendarFields {
         &self.0
+    }
+    /// What the pinned calendar says about the site at one instant. Without a witness, a pinned shift or coverage
+    /// of the instant the answer is unknown, never "off shift".
+    pub fn status_at(&self, instant: PosixNanos) -> Result<SiteStatus<'_>, TimeError> {
+        if self.0.witness.is_none() {
+            return Err(TimeError::Unverified("site calendar has no witness"));
+        }
+        if self.0.shifts.is_empty() {
+            return Err(TimeError::Unverified("site calendar has no pinned shifts"));
+        }
+        if !self
+            .0
+            .offsets
+            .iter()
+            .any(|period| period.utc.contains(instant))
+        {
+            return Err(TimeError::Unverified(
+                "instant is outside calendar coverage",
+            ));
+        }
+        let at = |periods: &[SitePeriod]| periods.iter().position(|p| p.utc.contains(instant));
+        Ok(match (at(&self.0.shifts), at(&self.0.holidays)) {
+            (Some(shift), _) => SiteStatus::OnShift(&self.0.shifts[shift]),
+            (None, Some(holiday)) => SiteStatus::Holiday(&self.0.holidays[holiday]),
+            (None, None) => SiteStatus::OffShift,
+        })
     }
     /// Local is a civil nanosecond coordinate; the offset and fold become evidence.
     pub fn map_local(
@@ -604,6 +671,13 @@ mod tests {
         unknown.first_available = AvailabilityBound::Unknown;
         let error = cut.eligibility(&unknown, &membership()).unwrap_err();
         assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_205, 8));
+        // A time that an agent writes on its own record is input metadata: no value of it makes the record visible.
+        for claimed in [i128::MIN, 0, 5, 9, 10, 11, i128::MAX] {
+            unknown.observed_at = PosixNanos(claimed);
+            let error = cut.eligibility(&unknown, &membership()).unwrap_err();
+            assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_205, 8));
+        }
+        unknown.observed_at = stamp().observed_at;
         unknown.first_available = witnessed(4);
         let err_backwards = cut.eligibility(&unknown, &membership()).unwrap_err();
         assert_eq!(
@@ -665,6 +739,8 @@ mod tests {
                     offset_seconds: offset_neg,
                 },
             ],
+            shifts: Vec::new(),
+            holidays: Vec::new(),
         })
         .unwrap();
         let mapped = cal
@@ -750,8 +826,126 @@ mod tests {
                     offset_seconds: -18_000,
                 },
             ],
+            shifts: vec![],
+            holidays: vec![],
         })
         .unwrap()
+    }
+    fn site_period(name: &str, start: i128, end: i128) -> SitePeriod {
+        SitePeriod {
+            name: name.into(),
+            utc: interval(start * NANOS_PER_SECOND, end * NANOS_PER_SECOND),
+        }
+    }
+    /// Local times by hand from the 2026 U.S. rule. Saturday 31 October, EDT: day 06:00 to 14:00 is 10:00Z to
+    /// 18:00Z. The night shift starts 22:00 EDT = 02:00Z and ends Sunday 06:00 EST = 11:00Z, nine hours later.
+    /// Sunday's closure, 08:00 to 18:00 EST, is 13:00Z to 23:00Z.
+    fn staffed_calendar() -> CalendarFields {
+        let mut data = fallback_calendar().fields().clone();
+        data.shifts = vec![
+            site_period("night", 1_793_498_400, 1_793_530_800),
+            site_period("day", 1_793_440_800, 1_793_469_600),
+        ];
+        data.holidays = vec![site_period("closure", 1_793_538_000, 1_793_574_000)];
+        data
+    }
+    #[test]
+    fn site_shifts_and_holidays_follow_the_pinned_calendar_across_the_clock_change() {
+        let calendar = SiteCalendar::new(staffed_calendar()).unwrap();
+        let local = |seconds: i128, fold| {
+            let at = PosixNanos(seconds * NANOS_PER_SECOND);
+            calendar.map_local(at, fold).unwrap().utc
+        };
+        let name = |instant| match calendar.status_at(instant).unwrap() {
+            SiteStatus::OnShift(period) | SiteStatus::Holiday(period) => period.name.clone(),
+            SiteStatus::OffShift => "off".to_string(),
+        };
+        // Civil coordinates: midnight at the start of 31 October is 1_793_404_800, of 1 November 1_793_491_200.
+        let (saturday, sunday) = (1_793_404_800, 1_793_491_200);
+        let hour = 3_600;
+        for (at, expected) in [
+            (local(saturday + 6 * hour - 1, None), "off"),
+            (local(saturday + 6 * hour, None), "day"),
+            (local(saturday + 14 * hour, None), "off"),
+            (local(saturday + 22 * hour, None), "night"),
+            // Both occurrences of 01:30 belong to the same shift.
+            (local(sunday + hour + 1_800, Some(DstFold::First)), "night"),
+            (local(sunday + hour + 1_800, Some(DstFold::Second)), "night"),
+            (local(sunday + 6 * hour - 1, None), "night"),
+            (local(sunday + 6 * hour, None), "off"),
+            (local(sunday + 8 * hour, None), "closure"),
+            (local(sunday + 18 * hour, None), "off"),
+        ] {
+            assert_eq!(name(at), expected, "{at:?}");
+        }
+        assert!(matches!(
+            calendar.status_at(local(sunday + 9 * hour, None)),
+            Ok(SiteStatus::Holiday(_))
+        ));
+        let SiteStatus::OnShift(night) = calendar.status_at(local(sunday, None)).unwrap() else {
+            panic!("midnight belongs to the night shift");
+        };
+        let worked = night.utc.end().0 - night.utc.start().0;
+        assert_eq!(worked, 9 * hour * NANOS_PER_SECOND);
+        let raw = serde_json::to_string(&calendar).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SiteCalendar>(&raw).unwrap(),
+            calendar
+        );
+    }
+    #[test]
+    fn unknown_site_hours_and_contradictory_periods_refuse() {
+        let noon = PosixNanos(1_793_462_400 * NANOS_PER_SECOND);
+        let refused = |data: CalendarFields, instant| {
+            let error = SiteCalendar::new(data)
+                .unwrap()
+                .status_at(instant)
+                .unwrap_err();
+            assert_eq!((error.code(), error.exit_code()), (FQUARRY_REF_205, 8));
+        };
+        // A calendar that pins no shifts knows the time but not whether anyone is working.
+        refused(fallback_calendar().fields().clone(), noon);
+        let mut unwitnessed = staffed_calendar();
+        unwitnessed.witness = None;
+        refused(unwitnessed, noon);
+        refused(
+            staffed_calendar(),
+            PosixNanos(1_793_577_600 * NANOS_PER_SECOND),
+        );
+
+        let day = (1_793_440_800, 1_793_469_600);
+        for bad in [
+            site_period(" ", 1_793_480_000, 1_793_480_001),
+            site_period("before the mapping", 1_793_404_799, 1_793_404_801),
+            site_period("after the mapping", 1_793_577_599, 1_793_577_601),
+            site_period("overlaps the day shift", day.1 - 1, day.1 + 1),
+            site_period("inside the day shift", day.0 + 1, day.1 - 1),
+        ] {
+            for as_holiday in [false, true] {
+                let mut data = staffed_calendar();
+                let periods = if as_holiday {
+                    &mut data.holidays
+                } else {
+                    &mut data.shifts
+                };
+                periods.push(bad.clone());
+                let raw = serde_json::to_value(&data).unwrap();
+                assert_eq!(
+                    SiteCalendar::new(data).unwrap_err().code(),
+                    FQUARRY_REF_205,
+                    "{bad:?}"
+                );
+                assert!(serde_json::from_value::<SiteCalendar>(raw).is_err());
+            }
+        }
+        let mut touching = staffed_calendar();
+        touching
+            .shifts
+            .push(site_period("evening", day.1, 1_793_498_400));
+        assert!(
+            SiteCalendar::new(touching).is_ok(),
+            "one shift may start as another ends"
+        );
     }
     #[test]
     fn two_dst_occurrences_have_independently_specified_cuts_on_replay() {

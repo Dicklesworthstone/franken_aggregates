@@ -1420,7 +1420,7 @@ fn cmd_check(args: &[String]) -> i32 {
 
 /// Require every record to carry an `e2e-log run` observation whose declared expectation was
 /// met. Runs only after `check_jsonl_str` accepted the log, so every line is a valid record.
-fn check_observed(content: &str) -> Result<(), (usize, &'static str, String)> {
+pub(crate) fn check_observed(content: &str) -> Result<(), (usize, &'static str, String)> {
     let trimmed = content
         .strip_suffix("\r\n")
         .or_else(|| content.strip_suffix('\n'))
@@ -1472,6 +1472,24 @@ fn check_observed(content: &str) -> Result<(), (usize, &'static str, String)> {
         }
     }
     Ok(())
+}
+
+/// The digest of the last record of a log that may still grow, if `e2e-log run` observed every record and one of
+/// them names `output` among its outputs. `check` verifies the links between the records once the log is complete.
+pub(crate) fn observed_tail(content: &str, output: &[u8]) -> Result<WireDigest, String> {
+    check_observed(content)
+        .map_err(|(seq, kind, why)| format!("step log record {seq}: {kind}: {why}"))?;
+    let output = blake3_digest(output);
+    let mut named = false;
+    let mut tail = None;
+    for line in existing_log_lines(content) {
+        let (record, _) =
+            StepRecord::from_strict_json(line.as_bytes(), budget()).map_err(|e| e.to_string())?;
+        named |= record.output_digests.values().any(|d| *d == output);
+        tail = Some(record.record_digest(budget()).map_err(|e| e.to_string())?);
+    }
+    tail.filter(|_| named)
+        .ok_or_else(|| "no step of the log wrote this output".to_owned())
 }
 
 /// Emit a run-binding defect in the same shape as a `LogDefect` and return exit 8.
