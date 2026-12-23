@@ -30,6 +30,7 @@
 #   BATTERY_OUT        a new output folder outside the tree; BATTERY_RUN_ID names the run
 #   BATTERY_CASE_DETAILS   KEY=/json/pointer words: what each case's record copies out of what the case printed
 #   BATTERY_STEP_DETAILS   the same for the gate's own STEPS
+#   BATTERY_DETAILS        "KEY":VALUE members of JSON that the caller knows, for the records of all other steps
 #   BATTERY_PRODUCER, BATTERY_WITNESS, BATTERY_VERIFIER   OS users, for a caller that may `sudo -u` to them
 # Without those users the caller plays all three parts. That shows that the mechanism works; it is no custody, and the
 # verdict stays a self-check (ADR-VERIFY-06, ADJ-R1-3).
@@ -237,13 +238,13 @@ json.dump(roster, open(sys.argv[3], "x"))
 PY
 "$XTASK" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.out" || stop "no log" 5
 
-INPUTS="$(head -1 "$OUT/steps" | cut -f5)"
+INPUTS="$(head -1 "$OUT/steps" | cut -f5)" KNOWN="${BATTERY_DETAILS:-}"
 # step NAME EXIT REFUSAL|- [e2e-log options...] -- PROGRAM ARG...: a step of this script's own log.
 step() {
   local name="$1" expected="$2" refusal="$3"
   shift 3
   log_step "" "$LOG" "$ROSTER" "$RUN_ID" "$name" "$expected" "$refusal" Replay \
-    "{\"case_id\":\"$GATE\",\"expected_digest\":null,\"inputs_digest\":\"$INPUTS\"}" "$@"
+    "{\"case_id\":\"$GATE\",\"expected_digest\":null,\"inputs_digest\":\"$INPUTS\"${KNOWN:+,$KNOWN}}" "$@"
 }
 step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file "$OUT/pins.out" \
   --stderr-file "$OUT/pins.err" -- python3 -I "$FIXTURES/derive_stages.py" check "$GATE"
@@ -252,7 +253,7 @@ log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
 own_details=()
 for detail in ${BATTERY_STEP_DETAILS:-}; do own_details+=(--detail-from-stdout "$detail"); done
 for own in ${OWN_STEPS//,/ }; do
-  step "$own" 0 - ${own_details[@]+"${own_details[@]}"} --stdout-file "$OUT/$own.out" \
+  KNOWN="" step "$own" 0 - ${own_details[@]+"${own_details[@]}"} --stdout-file "$OUT/$own.out" \
     --stderr-file "$OUT/$own.err" -- "$@" "$own"
 done
 [[ -z "$ORACLE" ]] || step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
@@ -272,8 +273,8 @@ judge() { # BUNDLE: the verifier's command, one word per line
 COMMAND=()
 while IFS= read -r word; do COMMAND+=("$word"); done < <(judge bundle.json)
 step verify 0 - --input "bundle=$OUT/producer/bundle.json" --stdout-file "$OUT/verify.out" \
-  --stderr-file "$OUT/verify.err" --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun -- \
-  "${COMMAND[@]}"
+  --stderr-file "$OUT/verify.err" --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
+  --detail-from-stdout disposition=/data/verdict -- "${COMMAND[@]}"
 for change in omit reorder duplicate alter; do
   case "$change" in
     omit) defect="step coverage failure (OmittedStep)" ;;
@@ -284,7 +285,8 @@ for change in omit reorder duplicate alter; do
   COMMAND=()
   while IFS= read -r word; do COMMAND+=("$word"); done < <(judge "$change-bundle.json")
   step "verify-mutated-$change" 8 FQUARRY-REF-233 --input "bundle=$OUT/producer/$change-bundle.json" \
-    --stdout-file "$OUT/$change.out" --stderr-file "$OUT/$change.err" -- "${COMMAND[@]}"
+    --stdout-file "$OUT/$change.out" --stderr-file "$OUT/$change.err" \
+    --detail-from-stdout disposition=/data/verdict -- "${COMMAND[@]}"
   grep -qF "$defect" "$OUT/$change.out" ||
     stop "the $change bundle was refused for another reason: $(cat "$OUT/$change.out")"
 done
