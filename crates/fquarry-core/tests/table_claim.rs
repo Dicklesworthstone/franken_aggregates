@@ -8,7 +8,7 @@ use fquarry_core::contract::ClaimError;
 use fquarry_core::data_contract::rights::{LicenceTierKey, UnitBasisSpec};
 use fquarry_core::data_contract::sources::{SourceCatalogRow, decode_sources_registry_strict};
 use fquarry_core::data_contract::table_claim::{
-    CountedKind, TableClaim, TableClaimRequest, TableFinding, place_name, table_claims,
+    CountedKind, TableClaim, TableClaimRequest, TableFinding, place_code, place_name, table_claims,
 };
 use fquarry_core::money::ExactRatio;
 use fquarry_wire::corpus::pdf_table::{
@@ -816,10 +816,13 @@ fn every_state_is_found_by_its_name() {
         let claim = table.one(SOLD, postal, SUMMER).unwrap();
         assert_eq!(claim.value.0, tons * 1000, "{postal}");
         assert_eq!(place_name(postal), Some(name.trim_start()));
+        assert_eq!(place_code(name.trim_start()), Some(postal));
     }
     assert_eq!(place_name("US"), Some("United States"));
+    assert_eq!(place_code("United States"), Some("US"));
     for unknown in ["XX", "tx", "48091", ""] {
         assert_eq!(place_name(unknown), None);
+        assert_eq!(place_code(unknown), None);
     }
 }
 

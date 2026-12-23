@@ -997,6 +997,15 @@ pub fn place_name(support: &str) -> Option<&'static str> {
     state_name(support)
 }
 
+/// The support of a claim about a state or nation, by its name: the reverse of [`place_name`].
+pub fn place_code(name: &str) -> Option<&'static str> {
+    if name == "United States" {
+        return Some(EVERY_STATE);
+    }
+    let found = STATES.iter().find(|(.., state)| *state == name);
+    found.map(|(postal, ..)| *postal)
+}
+
 /// The area code of a claim's support. A state is asked for by its postal code only, so that one place has one
 /// name.
 fn area_code(support: &str) -> Option<String> {
