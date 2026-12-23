@@ -74,9 +74,12 @@ if prebuilt != "1":
             log(step, cargo + command, process, duration, {"exit_code": 0}, [f"build exit {process.returncode}"])
             print(f"BD-008: {step} exit {process.returncode}; build log: {out / 'smoke_log.jsonl'}")
             raise SystemExit(8)
-candidates = [path for path in (target / "debug/deps").glob("gate_ledger_01-*") if not path.suffix and os.access(path, os.X_OK)]
+# Cargo keeps a test binary in debug/deps, or newer versions in the package's own folder under debug/build.
+candidates = [path for folder in ("deps", "build/fquarry-ledger/*/out")
+              for path in (target / "debug").glob(f"{folder}/gate_ledger_01-*")
+              if not path.suffix and os.access(path, os.X_OK)]
 if not candidates:
-    print(f"BD-008: no gate_ledger_01 test binary under {target / 'debug/deps'}", file=sys.stderr)
+    print(f"BD-008: no gate_ledger_01 test binary under {target / 'debug'}", file=sys.stderr)
     raise SystemExit(5)
 gate = str(max(candidates, key=lambda path: path.stat().st_mtime))
 
