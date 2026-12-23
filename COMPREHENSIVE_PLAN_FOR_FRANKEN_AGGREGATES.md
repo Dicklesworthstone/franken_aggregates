@@ -4000,17 +4000,18 @@ project economics (`KA-AGG-04`, `DR1:335`: 400k st, shift/staging/delay cost `$1
 anchored on their source capacity inputs in §16 (`ADJ-X2-3`), while §18 gates spec eligibility and lot release
 on dated DOT approval and assay fixtures (`GATE-QUAL-01`).
 
-**FACT (DOT catalogue identity — L21).** State DOT ratings are program-, table- and edition-scoped:
-- *TxDOT AQMP (`Tex-499-A`):* June 30, 2026 `CRSQC` (SHA-256 `79906cfa...`, 204 rows) and `BRSQC` (SHA-256
-  `67a9735a...`, 127 rows: 122 in Tables 1–9, 3 in Table 10, 2 in Table 11) sample rated sources at least twice
-  yearly and expressly retain project-level QA for unrated requirements and `*`-flagged cells (E289, E384–E389,
-  E700–E701). `BRSQC` splits soundness into `RSSHM / RSSST / RSSMS` while `CRSQC` prints `RSSM` (E390 PARTIAL),
-  and `CRSQC` contains an erratum on `FA-RSAI` (E387). Joining the full concrete `CRSQC` to `BRSQC` (hot-mix and
-  surface treatment) Tables 1–9 on `(producer_code, material_code)` gives 65 matched keys: **57/65 differ on RSLA,
-  50/65 on RSMD, 54/65 on RSAI, and 64/65 differ on at least one** (R12
-  corrected, ADJ-X1-2, X1 §1). Key `0050317/018` carries `31*` HMA and `36*` ST soundness versus `12` concrete,
-  proving per-property project flags. `CRSQC` omits the CoTE reporting unit; `Tex-428-A` measures **concrete**
-  specimens in `10⁻⁶ in./in./°F`, never raw rock directly (X1 §1, ADJ-X1-2).
+**FACT (DOT catalogue identity — L21).** State DOT ratings are program-, table- and edition-scoped (E384, E387,
+E390, ADJ-X1-2, and the rows that each item cites):
+- *TxDOT AQMP (`Tex-499-A`):* June 30, 2026 `CRSQC` (SHA-256 `79906cfa...`, 205 rows: the 204 of E389 and one whose
+  producer code has six digits) and `BRSQC` (SHA-256 `67a9735a...`, 127 rows: 122 in Tables 1–9, 3 in Table 10, 2
+  in Table 11) sample rated sources at least twice yearly and expressly retain project-level QA for unrated
+  requirements and `*`-flagged cells (E289, E384–E389, E700–E701). `BRSQC` splits soundness into
+  `RSSHM / RSSST / RSSMS` while `CRSQC` prints `RSSM` (E390 PARTIAL), and `CRSQC` contains an erratum on `FA-RSAI`
+  (E387). Joining the full concrete `CRSQC` to `BRSQC` (hot-mix and surface treatment) Tables 1–9 on
+  `(producer_code, material_code)` gives 65 matched keys: **57/65 differ on RSLA, 50/65 on RSMD, 54/65 on RSAI,
+  and 64/65 differ on at least one** (R12 corrected, ADJ-X1-2, X1 §1). Key `0050317/018` carries `31*` HMA and `36*`
+  ST soundness versus `12` concrete, proving per-property project flags. `CRSQC` omits the CoTE reporting unit;
+  `Tex-428-A` measures **concrete** specimens in `10⁻⁶ in./in./°F`, never raw rock directly (X1 §1, ADJ-X1-2).
 - *WSDOT, SCDOT & multi-state sources:* WSDOT 2026 `ss.pdf §9-03.8(1)` (Standard Specifications M 41-10, B2:512;
   App. E `wa.wsdot`) sets HMA wear `≤ 30%` LA (500 rev),
   degradation `≥ 30` (wearing) / `≥ 20` (non-wearing) and Sand Equivalent `≥ 45`; dated report `PS-B-344` lists
@@ -5116,7 +5117,7 @@ fixture driver, and required rest and employer records. The 11-hour driving limi
 property-carrying case. Freeze the applicable 49 CFR part 395 edition and scoped intrastate rules at pack
 admission. Other branches require their own dated applicability and exception evidence.
 [49 CFR part 395](https://www.govinfo.gov/app/details/CFR-2025-title49-vol5/CFR-2025-title49-vol5-part395)
-(2025 annual edition, accessed 2026-11-28).
+(2025 annual edition, accessed 2026-11-28; `planning/review/EXT1_deep_review.md:516@a597fdf`).
 
 Bind immediate ATP to the exact pile revision, live layers, faces, access path, loader rates, holds, rehandle
 destinations and time in the `ReclaimableInventoryView`. Charge rehandle against the same loader and receiving
@@ -6430,12 +6431,15 @@ work each shift in applicable working places. Hazard notice, correction, withdra
 subject to the rule's exception, and examination records are operator responsibilities. The operator's
 covered-accident notification deadline runs from actual or constructive knowledge, with an outside limit
 of 15 minutes under the specified triggers. Determine the trigger using the regulatory accident definition
-(P04 C11). Repairs and maintenance require power off and blocking against hazardous motion. Limit activation
-to adjustments or testing that require it, with effective protection from hazardous motion (§19.4).
+(P04 C11, `.mor/run-20261128T193000Z/raw/P04-ETH-competition-law-and-licences.md:72@a597fdf`).
 [30 CFR §56.18002](https://www.ecfr.gov/current/title-30/section-56.18002),
-[30 CFR §56.14105](https://www.ecfr.gov/current/title-30/section-56.14105),
 [30 CFR §50.10](https://www.ecfr.gov/current/title-30/section-50.10),
 [30 CFR §50.2](https://www.ecfr.gov/current/title-30/section-50.2), accessed 2026-11-28.
+
+**[U]** Repairs and maintenance require power off and blocking against hazardous motion. Limit activation to
+adjustments or testing that require it, with effective protection from hazardous motion (§19.4).
+[30 CFR §56.14105](https://www.ecfr.gov/current/title-30/section-56.14105), accessed 2026-11-28. No committed record
+checks this reading yet; admitting the §23 obligation case requires one.
 
 **FACT.** The November 12, 2026 MSHA proposal records the April 11, 2025 Eighth Circuit stay of the 2024
 compliance deadlines and the associated enforcement pause. The proposal retains the 50 µg/m³ permissible
@@ -11585,11 +11589,11 @@ stay with the domain owners (§§9, 13, 20, 25, 32–33, 39).
 **FACT (`CheckedAtPinnedSource` / `ReportedInCompanion`).** At the audited pins, `fsqlite` 0.5.1 resolves a `^0.6.2`
 runtime requirement, `fastmcp-rust` 0.14.0 requires `=0.6.2`, and FA at `455fd0fd5f3a4b512f54685e96249924362e4385`
 pins 0.5.0. Main targets `=0.7.0` (E404, E519–E520, E526, ADJ-P-2/3). FrankenSim
-`1db0c116997d5a8fcbd06483c1ecb48b9de44578` and FA `455fd0fd5f3a4b512f54685e96249924362e4385` exist as local commits
-not yet on a remote branch (`OPEN-PROG-3`, ADJ-E1-38). Mining has zero `asupersync::` Rust use sites in its
-`fmine-*` crates. Its `fsqlite` dependency explains why a runtime can appear in a lockfile without supervising an
-ordinary command (E531, E533–E535, P00-BASELINE). A package graph, a working normal-route witness and a durability
-witness each answer a distinct admission question.
+`1db0c116997d5a8fcbd06483c1ecb48b9de44578` and FA `455fd0fd5f3a4b512f54685e96249924362e4385` resolve from their
+archives (§40.1, `OPEN-PROG-3`, ADJ-E1-38). Mining has zero `asupersync::` Rust use sites in its `fmine-*` crates.
+Its `fsqlite` dependency explains why a runtime can appear in a lockfile without supervising an ordinary command
+(E531, E533–E535, P00-BASELINE). A package graph, a working normal-route witness and a durability witness each
+answer a distinct admission question.
 
 ### 35.2 Verdicts on method
 
@@ -13196,8 +13200,8 @@ The domain keeps custody, valuation, tax inputs and the policy cut. The bridge t
 and receipts so the controller can distinguish an open source gap, a draft, a posted effect and a send whose
 outcome is still unknown.
 
-**FACT (`CheckedAtPinnedSource`).** At FA `455fd0fd5f3a4b512f54685e96249924362e4385` (local commit not yet on a
-remote branch; `OPEN-PROG-3`, ADJ-E1-38), the registries have no default aggregate mass or volume unit, the reviewed
+**FACT (`CheckedAtPinnedSource`).** At FA `455fd0fd5f3a4b512f54685e96249924362e4385` (resolved from its archive,
+§40.1; `OPEN-PROG-3`, ADJ-E1-38), the registries have no default aggregate mass or volume unit, the reviewed
 feed folds gross detail by account, unit, side and dimensions, and the detail CLI admits six line-item fields
 including entity and party (E408–E409, E414–E420). Ordinary journal dimensions follow a different interface
 (E418). `fa consolidate` is a read over supported book scope and omits unrealized profit in inventory
@@ -13574,14 +13578,13 @@ Base facts that shaped the doctrine:
   of the exact pinned commit and its binary digest (§39).
 - FACT. The build host has 36 logical CPUs, 12 performance + 24 efficiency (`sysctl`, 2026-11-28), shared with other
   agents. Verification budgets are stated for that host (ADJ-X5-5).
-- FACT. The FrankenSim pin `1db0c11699` (`1db0c116997d5a8fcbd06483c1ecb48b9de44578`) and the FA pin `455fd0fd`
-  (`455fd0fd5f3a4b512f54685e96249924362e4385`) are commits in the local sibling repositories, but no remote branch
-  contains either (`git cat-file -t` and `git branch -r --contains`, 2026-11-28). The manifest-capable FA commit
-  `f32c64a610fc1a3ab19f950d4f98057927ee29f9` is on `origin/main` but does not descend from the pin, so KAT-AGG-19's
-  native manifest half applies only once a manifest-capable pin is admitted; its local roster half runs at the pin
-  (§39.7). An external
-  reviewer could not resolve them from the public locators (EXT1 A03). Until OPEN-PROG-3 is closed, a premise checked
-  against either pin is reproducible only from the bundled archives of §40.3 (ADR-VERIFY-07).
+- DESIGN (sibling pins resolve from archives, ADR-VERIFY-07, OPEN-PROG-3). A premise checked against the FrankenSim
+  pin `1db0c116997d5a8fcbd06483c1ecb48b9de44578` or the FA pin `455fd0fd5f3a4b512f54685e96249924362e4385` is
+  reproducible from the bundled archives of §40.3, each identified by its full commit. No check relies on a remote
+  branch that contains a pin: branches move, and an external reviewer could not resolve either pin from the public
+  locators (EXT1 A03). The manifest-capable FA commit `f32c64a610fc1a3ab19f950d4f98057927ee29f9` does not descend
+  from the FA pin, so KAT-AGG-19's native manifest half applies only once a manifest-capable pin is admitted; its
+  local roster half runs at the pin (§39.7).
 
 ### 40.2 Verdicts on method
 
@@ -13783,8 +13786,8 @@ name its runner and clean-input manifest, but a manifest cannot carry its own di
 
 ### 40.7 Statistical conventions
 
-FACT (computed with `python3 -I`, 2026-11-28; scripts are committed in `planning/brenner/deliverables/scripts/`
-and will be re-homed under `tools/oc/`):
+FACT (`python3 -I tools/oc/oc_suite.py --check` recomputes the probabilities, α levels and effective sizes below;
+the planning scripts behind them are in `planning/brenner/deliverables/scripts/`):
 
 - **Zero-failure batteries.** In n independent representative draws for one PX case, the one-sided 95 % upper
   bound on that case's escape rate is 1 − 0.05^(1/n): 13.91 % at n = 20; 4.95 % at 59; 4.08 % at 72; 2.95 % at 100;
@@ -15413,9 +15416,9 @@ value of production.
   prospectively and can trigger a §26 impairment review (ADJ-X7-7, §25). *Why:* book depletion follows physical
   production and inventory carrying cost while tax eligibility follows the property's tax method and cut.
 - FACT (U.S. federal cost depletion, [26 CFR 1.611-2(a)](https://www.ecfr.gov/current/title-26/section-1.611-2),
-  accessed 2026-11-28). For a mineral property, the taxable
-  year's depletion basis is divided by the units remaining as of the taxable year: the recoverable units at year
-  end, including units recovered but not sold, plus the units sold within the year. The quotient is multiplied by
+  accessed 2026-11-28; `planning/review/R1_cod_4_on_P01-P7-P8-PD.md:1122@a597fdf`). For a mineral property, the
+  taxable year's depletion basis is divided by the units remaining as of the taxable year: the recoverable units at
+  year end, including units recovered but not sold, plus the units sold within the year. The quotient is multiplied by
   the units sold within the year under the taxpayer's method of accounting, excluding units for which depletion was
   previously allowed or allowable. Cash-method units follow receipt of payment. Accrual-method units follow
   physical-quantity inventory accounting. Unsold material can carry book depletion with zero

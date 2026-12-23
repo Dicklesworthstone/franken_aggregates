@@ -105,7 +105,26 @@ retry aliases leave it unchanged. Plain reservation journals lack the required g
 The `data.authority` report is scoped to `RecordedGrantStructureAndExposure`. Its ceilings are those
 last applied in successful recorded transitions; it does not authenticate grant issuance, current
 authority, revocation/hold history or source reads. The existing resource report retains its own
-arithmetic-only scope. None of these modes issues a milestone gate `Pass`. See the
+arithmetic-only scope.
+
+A journal of forecasts is checked against what was really published. Give the frozen panel, the
+archive of releases and the scorecard that you were shown:
+
+~~~bash
+fquarry-verify journal --trust verifier-root.json --expect expected.json \
+  --expect-digest "$EXPECTED_DIGEST" --checkpoint checkpoint.json \
+  --panel panel.json --panel-digest "$PANEL_DIGEST" \
+  --releases releases.json --releases-digest "$RELEASES_DIGEST" \
+  --scorecard scorecard.json --json replay.json
+~~~
+
+The verifier recomputes every score from the first published value. It refuses a score taken from a
+later revision, a forecast that arrived after the deadline or after publication, and a scorecard that
+leaves a forecast out; `refusal.evidence` names which one happened. For example, a 90 % forecast that an
+index passes 100 loses 0.56 Brier points to a 50 % comparator when the first print is 98, even if a
+revision later lifts the index to 102.
+
+None of these modes issues a milestone gate `Pass`. See the
 [verifier contract](crates/fquarry-verify/CONTRACT.md) for the trust and replay boundaries.
 
 ### Run a synthetic resource reservation

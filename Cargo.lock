@@ -2037,6 +2037,7 @@ dependencies = [
  "ed25519-dalek",
  "fquarry-core",
  "fquarry-ledger",
+ "fquarry-runtime",
  "fquarry-sealer",
  "fquarry-verify",
  "fquarry-wire",
