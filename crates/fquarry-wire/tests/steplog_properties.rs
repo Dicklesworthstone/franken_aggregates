@@ -169,7 +169,7 @@ proptest! {
 
     #[test]
     fn prop_delete_duplicate_truncate_and_alter_byte_always_detected_at_or_before_affected_seq(
-        specs in prop::collection::vec(arb_step_spec(), 2..=24),
+        specs in prop::collection::vec(arb_step_spec(), 1..=30),
         idx_raw in 0usize..64usize,
     ) {
         let n = specs.len();
@@ -195,24 +195,27 @@ proptest! {
         prop_assert_eq!(err_dup.kind, LogDefectKind::Duplicate);
         prop_assert!(err_dup.first_failing_seq.0 <= (i + 1) as u128);
 
-        // 3. Truncate after record k (k in 0..n-1) -> Truncated at k + 1
-        let k = idx_raw % (n - 1);
-        let truncated = lines[..=k].to_vec();
-        let err_trunc = check_log(&truncated, &roster, budget()).expect_err("truncate must fail");
-        prop_assert_eq!(err_trunc.kind, LogDefectKind::Truncated);
-        prop_assert_eq!(err_trunc.first_failing_seq.0, (k + 1) as u128);
+        // Parts 3 and 4 need a record after the changed one.
+        if n > 1 {
+            // 3. Truncate after record k (k in 0..n-1) -> Truncated at k + 1
+            let k = idx_raw % (n - 1);
+            let truncated = lines[..=k].to_vec();
+            let err_trunc = check_log(&truncated, &roster, budget()).expect_err("truncate must fail");
+            prop_assert_eq!(err_trunc.kind, LogDefectKind::Truncated);
+            prop_assert_eq!(err_trunc.first_failing_seq.0, (k + 1) as u128);
 
-        // 4. Change a semantic byte in record k (k < n-1) -> BrokenLink at k + 1
-        let mut altered = lines.clone();
-        let needle = format!("\"note\":\"{}\"", specs[k].note);
-        let flipped_first = if specs[k].note.starts_with('Z') { 'A' } else { 'Z' };
-        let mutated_note = format!("{flipped_first}{}", &specs[k].note[1..]);
-        let replacement = format!("\"note\":\"{mutated_note}\"");
-        altered[k] = altered[k].replacen(&needle, &replacement, 1);
-        prop_assert_ne!(&altered[k], &lines[k]);
-        let err_alt = check_log(&altered, &roster, budget()).expect_err("altered byte must fail");
-        prop_assert_eq!(err_alt.kind, LogDefectKind::BrokenLink);
-        prop_assert!(err_alt.first_failing_seq.0 <= (k + 1) as u128);
+            // 4. Change a semantic byte in record k (k < n-1) -> BrokenLink at k + 1
+            let mut altered = lines.clone();
+            let needle = format!("\"note\":\"{}\"", specs[k].note);
+            let flipped_first = if specs[k].note.starts_with('Z') { 'A' } else { 'Z' };
+            let mutated_note = format!("{flipped_first}{}", &specs[k].note[1..]);
+            let replacement = format!("\"note\":\"{mutated_note}\"");
+            altered[k] = altered[k].replacen(&needle, &replacement, 1);
+            prop_assert_ne!(&altered[k], &lines[k]);
+            let err_alt = check_log(&altered, &roster, budget()).expect_err("altered byte must fail");
+            prop_assert_eq!(err_alt.kind, LogDefectKind::BrokenLink);
+            prop_assert!(err_alt.first_failing_seq.0 <= (k + 1) as u128);
+        }
 
         // 5. Corrupt a header byte on the final record n-1 (`prev` first hex char) -> BrokenLink at n-1
         let mut altered_last = lines.clone();
@@ -229,7 +232,7 @@ proptest! {
 
     #[test]
     fn prop_swap_and_foreign_run_insert_always_detected_at_or_before_affected_seq(
-        specs in prop::collection::vec(arb_step_spec(), 2..=24),
+        specs in prop::collection::vec(arb_step_spec(), 2..=30),
         a_raw in 0usize..64usize,
         b_raw in 0usize..64usize,
     ) {
