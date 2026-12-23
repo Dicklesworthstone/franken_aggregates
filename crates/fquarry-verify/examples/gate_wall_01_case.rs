@@ -12,20 +12,23 @@ use fquarry_verify::known_answers::wall::{
     FROZEN_WALL_FIXTURE_FILES, GATE_WALL_01_CUT, GATE_WALL_01_MUTATED_CONTROL_IDS, case_answer,
     control_answer, load_wall_fixture_from_dir,
 };
+use serde_json::Value;
 
 fn run_step(fixtures: &Path, step_id: &str, cut: &str) -> Result<Option<StepOutput>, String> {
-    let answer = if GATE_WALL_01_MUTATED_CONTROL_IDS.contains(&step_id) {
-        control_answer(step_id, cut)?
+    let (answer, kind) = if GATE_WALL_01_MUTATED_CONTROL_IDS.contains(&step_id) {
+        (control_answer(step_id, cut)?, "control")
     } else if FROZEN_WALL_FIXTURE_FILES
         .iter()
         .any(|(id, ..)| *id == step_id)
     {
         let (fixture, digest) = load_wall_fixture_from_dir(fixtures, step_id)?;
-        case_answer(&fixture, &digest, cut)?
+        (case_answer(&fixture, &digest, cut)?, "result")
     } else {
         return Ok(None);
     };
-    let summary = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+    let mut summary: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+    // At one place for both kinds, so that each step's record can copy it.
+    summary["persistence_delta_digest"] = summary[kind]["persistence_delta_digest"].clone();
     Ok(Some((answer, summary)))
 }
 

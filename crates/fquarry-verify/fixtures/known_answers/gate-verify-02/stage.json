@@ -1,0 +1,245 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "designs": "protocol_control",
+    "mor-case": "protocol_control",
+    "plan": "protocol_control",
+    "power": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-VERIFY-02",
+    "scope": "bd-014-gate-verify-02-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "a98c6b2d37ac05d735ddc31508360199702572daae6d1d18a80ee656c49a9997",
+        "mutated_controls": "a10dd2163329ce0a5ceea1f210ccc79a524941bfbceb3d641608e95862966cc9"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-014.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "lint-m0-plan-cut",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-unanchored-fact",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-bad-mor-case-e-id",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-undated-url",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-removed-stage-design",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-script-digest-mismatch",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-roster",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-unknown-control",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-later-stage-without-producer",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-later-stage-without-milestone",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-unregistered-producers",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "lint-m0-plan-cut",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-unanchored-fact",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-bad-mor-case-e-id",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-undated-url",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-removed-stage-design",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-script-digest-mismatch",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-missing-roster",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-unknown-control",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-later-stage-without-producer",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-later-stage-without-milestone",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-unregistered-producers",
+        "expected_cut": "cut.m0.gate_verify_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "11",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-verify-02-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_verify_02.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "lint-m0-plan-cut",
+        "digest": "33a33685fb24981c930d3632643dc79247722ce0ef2f6fa79ff9f7ab1343504c"
+      },
+      {
+        "name": "neg-unanchored-fact",
+        "digest": "35a6b4de1a467b9dc0cefb81d54107e86055d9a4c52a163134ae570cd0bd051b"
+      },
+      {
+        "name": "neg-bad-mor-case-e-id",
+        "digest": "1e6821fd293a371b09a8fb90eed281520afbe13ed9212532090a36beea94387b"
+      },
+      {
+        "name": "neg-undated-url",
+        "digest": "9922c3038a9b43336cbc757ab9769b37d683c1d6ba266d9ef77d5a5652116914"
+      },
+      {
+        "name": "neg-removed-stage-design",
+        "digest": "0620da836b3dd46122f60fcc89e64b7e305fadd39b8874bedc4400c87835a664"
+      },
+      {
+        "name": "neg-script-digest-mismatch",
+        "digest": "0c9fce63f97c73878f503b2b9b1090f83c0737cdd96e04c4bba8edfd460bc882"
+      },
+      {
+        "name": "neg-missing-roster",
+        "digest": "af88396874a5ba8e00d4671bc49c420a2b88292efacd337952448c220c3a087f"
+      },
+      {
+        "name": "neg-unknown-control",
+        "digest": "338836c414d85558de3c7c220447f15aa70eae65e14a130949294d29a0202c96"
+      },
+      {
+        "name": "neg-later-stage-without-producer",
+        "digest": "82bddedc094735ce56b992265b8f137dd61b6d49c1d15b68d6dd2f2cada2235b"
+      },
+      {
+        "name": "neg-later-stage-without-milestone",
+        "digest": "d3dfc08e353ac6bbfd9b7e3d94ce74fd67ebb82bc40bf3009472a4eaaef37242"
+      },
+      {
+        "name": "neg-unregistered-producers",
+        "digest": "2b1f8f05ace642ca94a806b374d1bdcabd4f95f7237e3ba4e78067844e8fd9e1"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

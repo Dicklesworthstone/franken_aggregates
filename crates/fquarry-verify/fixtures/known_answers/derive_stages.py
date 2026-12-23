@@ -3772,6 +3772,49 @@ def external_step(cut, name, found, refusal=None, exit_code=0):
                        "refusal_code": refusal}, exit_code, refusal)
 
 
+def verify_02(_load, _digest):
+    """What §41.2 and ADR-VERIFY-02 ask of the plan's stages, of their designs and of each FACT. As it stands the commit
+    meets them; each control plants one defect, and the lint must name that one and no other. The last control takes
+    from the trust root, in turn, each stage that BD-014 says its producer registers. `tests/e2e/bd-014.sh` puts the
+    same changes before tools/oc/plan_lint.py, so this stage has no oracle."""
+    cut = "cut.m0.gate_verify_02.v1"
+    step = partial(external_step, cut)
+    slot = "unreadable_design missing required field"
+    producers = {"GATE-GYM-03": "BD-023", "GATE-HAUL-01": "BD-021", "GATE-LOGI-02": "BD-021", "GATE-QUAL-01": "BD-021",
+                 "GATE-TWIN-01": "BD-021", "GATE-WALL-01": "BD-022", "INT-NUM-001": "BD-021"}
+    controls = [step(f"neg-{name}", found, exit_code=8) for name, found in {
+        "unanchored-fact": "unanchored_fact",
+        "bad-mor-case-e-id": "invalid_mor_case_anchor E000",
+        "undated-url": "undated_url_anchor",
+        "removed-stage-design": "uncovered_stage_key M0 GATE-SCOPE-01 BD-067",
+        "script-digest-mismatch": "script_digest_mismatch M0 GATE-FCST-03 BD-020",
+        "missing-roster": "invalid_roster M0 GATE-SCOPE-01 BD-067",
+        "unknown-control": "invalid_roster M0 GATE-VERIFY-01 BD-013",
+        "later-stage-without-producer": f"{slot} `producer`",
+        "later-stage-without-milestone": f"{slot} `design_milestone`",
+        "unregistered-producers": "; ".join(
+            f"missing_producer_registration M0 {gate} {bead}" for gate, bead in sorted(producers.items())),
+    }.items()]
+    return {
+        "gate": "GATE-VERIFY-02",
+        "scope": "bd-014-gate-verify-02-m0",
+        "roster_id": "bd-014.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-verify-02-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": [],
+        "sources": {
+            "designs": "registries/stage_designs.toml",
+            "mor-case": "MOR_CASE.md",
+            "plan": "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
+            "power": "registries/power_register.toml",
+        },
+        "controls": [each.name for each in controls],
+        "steps": [step("lint-m0-plan-cut", "Accepted"), *controls],
+    }
+
+
 def verify_03(_load, _digest):
     """What ADR-VERIFY-03, §35.6 and §39.6 say of each case: the registered build of a pin counts and answers, any other
     program is ineligible, and a pin, build, worker or receipt that is not there is refused with its own code. No second
@@ -5999,7 +6042,8 @@ GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blas
          "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
          "gate-surf-01": surf_01, "gate-surf-02": surf_02,
-         "gate-tally-01": tally_01, "gate-twin-01": twin_01, "gate-verify-03": verify_03, "gate-verify-04": verify_04,
+         "gate-tally-01": tally_01, "gate-twin-01": twin_01,
+         "gate-verify-02": verify_02, "gate-verify-03": verify_03, "gate-verify-04": verify_04,
          "gate-wall-01": wall_01, "int-num-001": num_001,
          **{f"int-slice-{number}": partial(int_slice, number) for number in INT_SLICES}}
 

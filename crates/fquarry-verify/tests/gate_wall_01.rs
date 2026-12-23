@@ -254,6 +254,42 @@ fn positive_controls_p1_p4_boundary_controls_c1_c4_and_real_kill_wall_leak() {
     let dc = results["C3"].deal_case.as_ref().unwrap();
     assert_eq!(dc.state, CleanRoomState::Disabled);
     assert_eq!(dc.clean_room, None);
+    // While the room is disabled, it is closed to reading, admission and export on every channel, not only to a review.
+    let (c3, _) = frozen_wall_fixture_by_id("C3").unwrap();
+    for channel in [
+        WallChannel::DirectApi,
+        WallChannel::Connector,
+        WallChannel::DerivedJoin,
+        WallChannel::Training,
+        WallChannel::Inference,
+        WallChannel::Mcp,
+        WallChannel::ExportReceipt,
+    ] {
+        for action in [
+            RequestedAction::PublicContextRead,
+            RequestedAction::CommercialIntake,
+            RequestedAction::DealCleanRoomReview,
+            RequestedAction::DownstreamExport,
+        ] {
+            let mut request = c3.clone();
+            (request.channel, request.requested_action) = (channel, action);
+            if channel == WallChannel::Mcp {
+                request.framing = TransportFraming::McpNdjson;
+            }
+            let res = classify_wall_fixture(&request);
+            assert!(
+                matches!(
+                    res.disposition,
+                    CommercialIntakeDisposition::Denied(ref r)
+                        if r.code == FQUARRY_REF_462 && r.exit_code == 7
+                ),
+                "{channel:?} {action:?}: {:?}",
+                res.disposition
+            );
+            assert!(res.persistence_unchanged, "{channel:?} {action:?}");
+            assert_eq!(res.deal_case.unwrap().clean_room, None);
+        }
+    }
 
     // Defect 7 fix: REAL KILL-WALL-LEAK drill through classify_wall_fixture_with_context!
     let (p1, _) = frozen_wall_fixture_by_id("P1").unwrap();
@@ -800,29 +836,43 @@ fn verify_bundle_positive_and_mutated_bundles_for_builtin_gate_wall_01_v1() {
     let r_alt = verify_bundle(&trust_root, &altered, &VerifyContext::default());
     assert!(matches!(r_alt.verdict(), GateVerdict::Fail { .. }));
 
-    // 5. Mutated bundle: a poisoned W01, with a recomputation claim that matches it, so that the rerun has to refuse it.
-    let mut poisoned = pos_bundle;
-    poisoned.inputs[0].digest = blake3_wire_digest(b"poison");
-    let poisoned_inputs_digest =
-        blake3_wire_digest(&to_jcs_bytes(&poisoned.inputs, VERIFY_BUDGET).unwrap());
-    for claim in &mut poisoned.independence {
-        if let IndependenceClaim::Recomputation { pinned_inputs } = claim {
-            *pinned_inputs = poisoned_inputs_digest.clone();
-        }
-    }
-    resign(&mut poisoned);
-    let r_poison = verify_bundle(&trust_root, &poisoned, &VerifyContext::default());
-    assert!(
-        matches!(
-            r_poison.verdict(),
-            GateVerdict::Fail {
-                reason: VerifyFailure::RerunOutputMismatch { .. },
-                ..
+    // 5. Mutated bundles: a poisoned W01, and W03 with a third non-own bidder and its old expectation. The recomputation
+    // claim matches the changed input, so that the rerun has to refuse it.
+    let (mut third_bidder, _) = frozen_wall_fixture_by_id("W03").unwrap();
+    let cell = third_bidder.bid_tab_cell.as_mut().unwrap();
+    assert_eq!(count_distinct_non_own_bidders(cell), 2);
+    cell.bidder_ids.push("rival-third".into());
+    assert_eq!(count_distinct_non_own_bidders(cell), 3);
+    let third_bidder = to_jcs_bytes(&third_bidder, VERIFY_BUDGET).unwrap();
+    for (case, bytes) in [("W01", b"poison".to_vec()), ("W03", third_bidder)] {
+        let mut poisoned = pos_bundle.clone();
+        let input = poisoned.inputs.iter_mut().find(|i| i.name == case);
+        input.unwrap().digest = blake3_wire_digest(&bytes);
+        let poisoned_inputs_digest =
+            blake3_wire_digest(&to_jcs_bytes(&poisoned.inputs, VERIFY_BUDGET).unwrap());
+        for claim in &mut poisoned.independence {
+            if let IndependenceClaim::Recomputation { pinned_inputs } = claim {
+                *pinned_inputs = poisoned_inputs_digest.clone();
             }
-        ),
-        "expected Fail(RerunOutputMismatch) for a poisoned input, got {:?}",
-        r_poison.verdict()
-    );
+        }
+        resign(&mut poisoned);
+        let r_poison = verify_bundle(&trust_root, &poisoned, &VerifyContext::default());
+        assert!(
+            matches!(
+                r_poison.verdict(),
+                GateVerdict::Fail {
+                    reason: VerifyFailure::RerunOutputMismatch { .. },
+                    ..
+                }
+            ),
+            "expected Fail(RerunOutputMismatch) for a changed {case}, got {:?}",
+            r_poison.verdict()
+        );
+        assert_eq!(
+            r_poison.verdict().exit_code(),
+            ExitCode::VerificationFailure
+        );
+    }
 }
 
 proptest! {

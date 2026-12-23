@@ -4,8 +4,11 @@
 //! (a) 1–64 step roster coverage and exact first-failing-step reporting under random
 //!     combinations of omission, duplication, insertion, permutation, and cut change (INV-VERIFY-2).
 //! (b) Canonical `VerifyBundle` round-trip and `bundle_id` signature invariance / field sensitivity.
-//! (c) No generated input yields `Pass` when `producer == verifier` or via producer self-check (INV-VERIFY-1).
+//! (c) No generated input yields `Pass` when `producer == verifier`, via producer self-check, from another signer or
+//!     from the bytes of an earlier `Pass` (INV-VERIFY-1).
 //! (d) No verdict ever emits `granted_support` above `claimed_support`, stage ceiling, or scope (INV-VERIFY-5).
+//! (e) Design, pins, runner, clean-input manifest and independence evidence are each required (INV-VERIFY-3, -4, -6,
+//!     -7). INV-VERIFY-8 has its property test in `gate_verify_03_m0.rs`, with the type that carries it.
 
 #![forbid(unsafe_code)]
 
@@ -14,8 +17,9 @@ use std::collections::BTreeMap;
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_verify::gates::bundle::{
     BUNDLE_SCHEMA_V1, BundleSignature, CleanBuildManifest, FixtureProvenance, GateId,
-    IndependenceClaim, OracleRef, OutputDigest, PinSet, PinnedComponent, PinnedInput, PrincipalId,
-    RunnerKind, RunnerReceipt, StorageRef, ToolchainDigest, VERIFY_BUDGET, VerifyBundle,
+    IndependenceClaim, ObservationRef, OracleRef, OutputDigest, PathDigest, PinSet,
+    PinnedComponent, PinnedInput, PrincipalId, RunnerKind, RunnerReceipt, StorageRef,
+    ToolchainDigest, VERIFY_BUDGET, VerifyBundle,
 };
 use fquarry_verify::gates::steplog_verify::{
     ExpectedStep, VerifierDeclaredStep, VerifierStepRecord, VerifierStepRoster,
@@ -35,11 +39,12 @@ use fquarry_verify::known_answers::{
     blake3_wire_digest,
 };
 use fquarry_verify::monitors::{COVERAGE_WITNESS_SCHEMA_V2, CoverageWitness};
-use fquarry_verify::oracles::ComparisonRule;
+use fquarry_verify::oracles::{ComparisonRule, VerifiedIndependence};
 use fquarry_verify::scores::DeterminismClass;
-use fquarry_wire::WorldRef;
+use fquarry_wire::canonical::from_strict_json;
 use fquarry_wire::envelope::ExitCode;
-use fquarry_wire::exact::{ExactU128, PosixNanos};
+use fquarry_wire::exact::{ExactRatio, ExactU128, PosixNanos};
+use fquarry_wire::{WireDigest, WorldRef};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -418,6 +423,45 @@ fn make_toy_fixture(
     (trust_root, bundle, producer_sk, authority_sk)
 }
 
+/// One edit of a bundle that passed.
+type Change = fn(&mut VerifyBundle);
+
+/// Registers the edited stage, then binds and signs the edited bundle with the keys that `make_toy_fixture` derives
+/// from `sk_seed`. What the verifier then refuses, it refuses for the edit and not for a stale digest or signature.
+fn reseal(trust_root: &mut TrustRoot, bundle: &mut VerifyBundle, sk_seed: [u8; 32]) {
+    let stage = &mut trust_root.stages[0];
+    stage.registered_stage = stage.compute_stage_digest().expect("stage digest");
+    bundle.registered_stage = stage.registered_stage.clone();
+    let mut witness_seed = sk_seed;
+    witness_seed[0] ^= 0xA5;
+    bind_test_witness(bundle, &SigningKey::from_bytes(&witness_seed), "wk1");
+    sign_test_bundle(bundle, &SigningKey::from_bytes(&sk_seed), "k1");
+}
+
+/// A bundle that passes against a local trust root, before a test takes something away from it.
+fn passing_fixture(sk_seed: [u8; 32]) -> (TrustRoot, VerifyBundle) {
+    let support = EvidenceSupportLevel::LocalDeterministicControl;
+    let (trust_root, bundle, _, _) =
+        make_toy_fixture("producer-p", "verifier-v", false, support, support, sk_seed);
+    (trust_root, bundle)
+}
+
+fn verdict_of(trust_root: &TrustRoot, bundle: &VerifyBundle) -> GateVerdict {
+    verify_bundle(trust_root, bundle, &VerifyContext::default())
+        .verdict()
+        .clone()
+}
+
+fn zero_digest() -> WireDigest {
+    WireDigest::parse_hex(&"0".repeat(64)).expect("zero digest")
+}
+
+/// `n/11` in lowest terms, for `n` up to 12.
+fn elevenths(n: i128) -> ExactRatio {
+    let (num, den) = if n % 11 == 0 { (n / 11, 1) } else { (n, 11) };
+    ExactRatio::new_canonical(num, den).expect("canonical ratio")
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
@@ -520,13 +564,12 @@ proptest! {
     }
 
     /// AC 5(b): VerifyBundle canonical round-trip `decode(encode(b)) == b`;
-    /// `bundle_id` invariant under signature mutations, sensitive to payload mutations.
+    /// `bundle_id` invariant under signature mutations, and different after a change to any payload field.
     #[test]
     fn prop_bundle_roundtrip_and_bundle_id_sensitivity(
         sk_seed in any::<[u8; 32]>(),
         sig_byte in any::<u8>(),
         key_suffix in "[a-z0-9]{1,12}",
-        mutated_arg in "[a-z0-9_-]{1,16}",
         support in arb_support_level(),
     ) {
         let (_, mut bundle, _, _) = make_toy_fixture(
@@ -553,9 +596,69 @@ proptest! {
         let after_sig = bundle.compute_bundle_id().expect("after sig");
         prop_assert_eq!(&after_sig, &orig_id);
 
-        bundle.argv.push(format!("--{mutated_arg}"));
-        let after_payload = bundle.compute_bundle_id().expect("after payload");
-        prop_assert_ne!(&after_payload, &orig_id);
+        let changes: [(&str, Change); 15] = [
+            ("argv", |b| b.argv.push("--more".to_string())),
+            ("clean_build_manifest", |b| b.clean_build_manifest = None),
+            ("coverage_witness", |b| b.coverage_witness = blake3_wire_digest(b"another witness")),
+            ("declared_support", |b| {
+                b.declared_support = match b.declared_support {
+                    EvidenceSupportLevel::None => EvidenceSupportLevel::ExternalEmpirical,
+                    _ => EvidenceSupportLevel::None,
+                }
+            }),
+            ("gate", |b| b.gate = GateId::new("GATE-OTHER-01").expect("gate")),
+            ("independence", |b| {
+                b.independence.pop();
+            }),
+            ("inputs", |b| {
+                b.inputs.pop();
+            }),
+            ("outputs", |b| b.outputs.swap(0, 1)),
+            ("pins", |b| b.pins.unpinned = true),
+            ("producer", |b| b.producer = PrincipalId::new("someone-else").expect("principal")),
+            ("registered_stage", |b| b.registered_stage = blake3_wire_digest(b"another stage")),
+            ("runner", |b| b.runner.host.push('x')),
+            ("schema", |b| b.schema.push('x')),
+            ("steps", |b| {
+                b.steps.pop();
+            }),
+            ("witness_payload", |b| b.witness_payload.run_id.push('x')),
+        ];
+        // A field added to the payload fails here until it has its own change above.
+        let payload = serde_json::to_value(bundle.payload()).expect("payload");
+        let fields: Vec<&str> = payload.as_object().expect("object").keys().map(String::as_str).collect();
+        prop_assert_eq!(fields, changes.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+
+        let mut seen = vec![orig_id];
+        for (field, change) in changes {
+            let mut changed = bundle.clone();
+            change(&mut changed);
+            let id = changed.compute_bundle_id().expect("changed id");
+            prop_assert!(!seen.contains(&id), "a change to `{}` keeps an earlier bundle_id", field);
+            seen.push(id);
+        }
+    }
+
+    /// AC 5(c) / INV-VERIFY-1: a bundle passes only in the verifier's own rerun. The bytes of that `Pass` do not decode
+    /// into a verdict, and the same bundle under another key does not pass.
+    #[test]
+    fn prop_a_pass_cannot_be_replayed_or_signed_by_another_inv_verify_1(
+        sk_seed in any::<[u8; 32]>(),
+        other_seed in any::<[u8; 32]>(),
+    ) {
+        prop_assume!(sk_seed != other_seed);
+        let (trust_root, mut bundle) = passing_fixture(sk_seed);
+        let verdict = verdict_of(&trust_root, &bundle);
+        prop_assert!(matches!(verdict, GateVerdict::Pass(_)), "{:?}", verdict);
+        let bytes = verdict.to_canonical_jcs_bytes(VERIFY_BUDGET).expect("encode the verdict");
+        prop_assert!(from_strict_json::<GateVerdict>(&bytes, VERIFY_BUDGET).is_err());
+
+        sign_test_bundle(&mut bundle, &SigningKey::from_bytes(&other_seed), "k1");
+        let verdict = verdict_of(&trust_root, &bundle);
+        prop_assert!(
+            matches!(&verdict, GateVerdict::Fail { first_failure, .. } if first_failure == "<producer_auth>"),
+            "{:?}", verdict
+        );
     }
 
     /// AC 5(c) / INV-VERIFY-1: No generated input yields `Pass` when producer == verifier,
@@ -646,6 +749,174 @@ proptest! {
         prop_assert!(report.granted_support() <= EvidenceSupportLevel::ExternalDeterministicControl);
         if !matches!(*report.verdict(), GateVerdict::Pass(_)) {
             prop_assert_eq!(report.granted_support(), EvidenceSupportLevel::None);
+        }
+    }
+
+    /// INV-VERIFY-3: a statistical stage passes only with a registered design, a named calculation and two
+    /// probabilities that the design tells apart. A deterministic one needs its roster and its mutated controls.
+    #[test]
+    fn prop_a_stage_without_a_design_is_ineligible_inv_verify_3(
+        sk_seed in any::<[u8; 32]>(),
+        good in 0i128..=12,
+        bad in 0i128..=12,
+        registered in any::<bool>(),
+        calculation in prop::sample::select(vec!["", "tools/oc/power.py"]),
+        placeholder in 0usize..2,
+    ) {
+        let (trust_root, bundle) = passing_fixture(sk_seed);
+        let verdict_under = |design: OperatingCharacteristic| {
+            let (mut trust_root, mut bundle) = (trust_root.clone(), bundle.clone());
+            trust_root.stages[0].operating_characteristic = design;
+            reseal(&mut trust_root, &mut bundle, sk_seed);
+            verdict_of(&trust_root, &bundle)
+        };
+        let no_design = |verdict: &GateVerdict| matches!(
+            verdict,
+            GateVerdict::Ineligible { why: Ineligibility::MissingOperatingCharacteristic { .. } }
+        );
+
+        let verdict = verdict_under(OperatingCharacteristic::Statistical {
+            registered_design: if registered { blake3_wire_digest(b"design") } else { zero_digest() },
+            p_pass_at_good: elevenths(good),
+            p_pass_at_bad: elevenths(bad),
+            power_calculation: PathDigest {
+                path: calculation.to_string(),
+                digest: blake3_wire_digest(b"calculation"),
+            },
+        });
+        if registered && !calculation.is_empty() && good <= 11 && bad < good {
+            prop_assert!(matches!(verdict, GateVerdict::Pass(_)), "{:?}", verdict);
+        } else {
+            prop_assert!(no_design(&verdict), "{:?}", verdict);
+        }
+
+        let mut digests = [blake3_wire_digest(b"roster"), blake3_wire_digest(b"controls")];
+        digests[placeholder] = zero_digest();
+        let [expected_roster, mutated_controls] = digests;
+        let verdict =
+            verdict_under(OperatingCharacteristic::Deterministic { expected_roster, mutated_controls });
+        prop_assert!(no_design(&verdict), "{:?}", verdict);
+    }
+
+    /// INV-VERIFY-4 and -7: without full pins, host or clean-input manifest a bundle is `Ineligible`, however it is
+    /// signed. A build whose tree or environment differs from its manifest passes only under a new manifest.
+    #[test]
+    fn prop_pins_runner_and_manifest_are_required_inv_verify_4_7(
+        sk_seed in any::<[u8; 32]>(),
+        extra in "[a-z]{1,8}",
+        in_tree in any::<bool>(),
+    ) {
+        let (mut trust_root, bundle) = passing_fixture(sk_seed);
+        let mut verdict_after = |change: &dyn Fn(&mut VerifyBundle)| {
+            let mut bundle = bundle.clone();
+            change(&mut bundle);
+            reseal(&mut trust_root, &mut bundle, sk_seed);
+            verdict_of(&trust_root, &bundle)
+        };
+        let unpinned: [Change; 5] = [
+            |b| b.pins.unpinned = true,
+            |b| b.pins.components.clear(),
+            |b| b.pins.components[0].commit.truncate(39),
+            |b| b.pins.toolchain.digest = blake3_wire_digest(b"another toolchain"),
+            |b| {
+                b.pins.toolchain.digest = zero_digest();
+                b.runner.toolchain.digest = zero_digest();
+            },
+        ];
+        for (case, change) in unpinned.iter().enumerate() {
+            let verdict = verdict_after(change);
+            prop_assert!(
+                matches!(verdict, GateVerdict::Ineligible { why: Ineligibility::UnpinnedBuild { .. } }),
+                "case {}: {:?}", case, verdict
+            );
+        }
+        let verdict = verdict_after(&|b| b.runner.host = " ".to_string());
+        prop_assert!(
+            matches!(verdict, GateVerdict::Ineligible { why: Ineligibility::MissingRunnerProvenance { .. } }),
+            "{:?}", verdict
+        );
+        let verdict = verdict_after(&|b| b.runner.clean_input_manifest = None);
+        prop_assert!(
+            matches!(verdict, GateVerdict::Ineligible { why: Ineligibility::MissingCleanInputManifest }),
+            "{:?}", verdict
+        );
+
+        let edit = |b: &mut VerifyBundle| {
+            let manifest = b.clean_build_manifest.as_mut().expect("manifest");
+            if in_tree {
+                manifest.source_tree = blake3_wire_digest(extra.as_bytes());
+            } else {
+                manifest.allowlisted_env.push((extra.to_uppercase(), "1".to_string()));
+            }
+        };
+        let verdict = verdict_after(&edit);
+        prop_assert!(
+            matches!(&verdict, GateVerdict::Fail { first_failure, .. } if first_failure == "<clean_input_manifest>"),
+            "{:?}", verdict
+        );
+        let verdict = verdict_after(&|b| {
+            edit(b);
+            let manifest = b.clean_build_manifest.as_ref().expect("manifest");
+            b.runner.clean_input_manifest = Some(manifest.digest().expect("new manifest digest"));
+        });
+        prop_assert!(matches!(verdict, GateVerdict::Pass(_)), "{:?}", verdict);
+    }
+
+    /// INV-VERIFY-6 and ADR-VERIFY-06: a stage passes only if each property that it requires has its own claim, and
+    /// each claim of an independent implementation or measurement names a registered source. The report states exactly
+    /// the properties that were claimed.
+    #[test]
+    fn prop_each_independence_property_needs_its_own_evidence_inv_verify_6(
+        sk_seed in any::<[u8; 32]>(),
+        claimed in any::<[bool; 4]>(),
+        required in any::<[bool; 4]>(),
+        registered in any::<bool>(),
+    ) {
+        let (mut trust_root, mut bundle) = passing_fixture(sk_seed);
+        let name = if registered { "registered-source" } else { "unknown-source" };
+        let stage = &mut trust_root.stages[0];
+        stage.allowed_oracles = vec![OracleRef("registered-source".to_string())];
+        stage.allowed_observations = vec![ObservationRef("registered-source".to_string())];
+        [
+            stage.require_custody,
+            stage.require_recomputation,
+            stage.require_implementation,
+            stage.require_empirical_measurement,
+        ] = required;
+        let claims = [
+            IndependenceClaim::Custody {
+                principal: bundle.producer.clone(),
+                storage: StorageRef("file:///spool/prop".to_string()),
+            },
+            IndependenceClaim::Recomputation {
+                pinned_inputs: bundle.compute_pinned_inputs_digest().expect("inputs digest"),
+            },
+            IndependenceClaim::Implementation {
+                oracle: OracleRef(name.to_string()),
+                derivation: blake3_wire_digest(b"derivation"),
+            },
+            IndependenceClaim::EmpiricalMeasurement { observation: ObservationRef(name.to_string()) },
+        ];
+        bundle.independence =
+            claims.into_iter().zip(claimed).filter(|(_, made)| *made).map(|(claim, _)| claim).collect();
+        reseal(&mut trust_root, &mut bundle, sk_seed);
+
+        let report = verify_bundle(&trust_root, &bundle, &VerifyContext::default());
+        let covered = required.iter().zip(claimed).all(|(required, claimed)| claimed || !required);
+        let backed = registered || !(claimed[2] || claimed[3]);
+        if claimed.contains(&true) && covered && backed {
+            prop_assert!(matches!(report.verdict(), GateVerdict::Pass(_)), "{:?}", report.verdict());
+            let [custody, recomputation, implementation, empirical_measurement] = claimed;
+            prop_assert_eq!(
+                report.verified_independence(),
+                VerifiedIndependence { custody, recomputation, implementation, empirical_measurement }
+            );
+        } else {
+            let no_evidence = matches!(
+                report.verdict(),
+                GateVerdict::Ineligible { why: Ineligibility::MissingIndependenceEvidence { .. } }
+            );
+            prop_assert!(no_evidence, "{:?}", report.verdict());
         }
     }
 }
