@@ -1,28 +1,29 @@
 /** The page's side of the physics: asks the worker for motion, and shows it smoothly in between. */
 import * as THREE from "three";
+import { helper } from "../client/again";
 import type { Frame } from "../client/motion-worker";
 import { skin, type Family } from "./_stone";
 
 declare const MOTION_WASM: string;
 declare const MOTION_WORKER: string;
 
-let worker: Worker | undefined;
+let worker: ((message: object) => void) | undefined;
 let count = 0;
 /** Why nothing can move, once the program has failed to load. */
 let broken = MOTION_WORKER ? "" : "This build has no motion program";
 type Reply = { key: number; first?: Record<string, unknown>; frame?: Frame; ms?: number; error?: string };
 const heard = new Map<number, (r: Reply) => void>();
-function start() {
-  if (!worker) {
-    worker = new Worker(MOTION_WORKER, { type: "module" });
-    worker.onmessage = ({ data }: MessageEvent<Reply>) => heard.get(data.key)?.(data);
+function send(message: object) {
+  worker ??= helper<Reply>(
+    MOTION_WORKER,
+    (reply) => heard.get(reply.key)?.(reply),
     // A worker that will not load answers nobody, so everyone who is waiting is told.
-    worker.onerror = () => {
+    () => {
       broken = "The motion program did not start";
       heard.forEach((tell, key) => tell({ key, error: broken }));
-    };
-  }
-  return worker;
+    },
+  );
+  worker(message);
 }
 
 /** One running scene. Frames arrive ahead of time and are played back at a steady pace. */
@@ -53,7 +54,7 @@ export class Act<First> {
           this.frames.push(r.frame);
         }
       });
-      start().postMessage({ key: this.key, scene, spec, url: new URL(MOTION_WASM, location.href).href });
+      send({ key: this.key, scene, spec, url: new URL(MOTION_WASM, location.href).href });
     });
   }
   /**
@@ -64,7 +65,7 @@ export class Act<First> {
     if (broken) return;
     while (this.frames.length + this.asked < this.lead + 1) {
       this.asked++;
-      start().postMessage({ key: this.key, seconds: this.every, input });
+      send({ key: this.key, seconds: this.every, input });
     }
     if (this.frames.length < 2) return;
     if (this.at < 0) this.at = this.frames[0]!.time[0]!;
@@ -79,7 +80,7 @@ export class Act<First> {
   }
   close() {
     heard.delete(this.key);
-    worker?.postMessage({ key: this.key, close: true });
+    worker?.({ key: this.key, close: true });
   }
 }
 /** Between two angles that may have wrapped. */

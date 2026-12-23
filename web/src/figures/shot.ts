@@ -9,7 +9,7 @@ import type { Shot } from "../client/ops";
 import type { Bench } from "./_bench3d";
 import { LONG, reading, type Reading, strip } from "./_seis";
 import { type Felt, felt, line, Shake, sound } from "./_shake";
-import { $, clamp, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range, reader, reduced, rng, script, stage } from "./lib";
+import { $, clamp, download, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range, reader, reduced, rng, script, stage } from "./lib";
 
 const TIMES = OPEN.shot.times;
 const SPAN = [-11, 126] as const;
@@ -227,9 +227,8 @@ export default function (root: HTMLElement) {
       ctx.fillText("Worst 8 ms", clamp(x((a + b) / 2), 34, w - 34), top - 17);
     }
   }
-  const waves = fetch(GROUND_WAVES).then(async (r) => {
-    if (!r.ok) throw Error(`The ground waves answered ${r.status}`);
-    shake = new Shake(await r.arrayBuffer());
+  const waves = download(GROUND_WAVES, (r) => r.arrayBuffer()).then((bytes) => {
+    shake = new Shake(bytes);
     shake.charge(charge.value);
     listen();
     frame.poke();

@@ -7,6 +7,7 @@ import { BODY, CHUTES, DECK, DECKS, FEED, FEEDER, HOPPER, HOUSING, JAW, LEAN, le
 import { ROCK_FACTS } from "../measured";
 import { Fine, LEAST } from "../figures/_fine";
 import type { Family } from "../figures/_stone";
+import { again } from "./again";
 
 export type Frame = Record<string, Float32Array> & { time: Float32Array };
 export interface Scene {
@@ -443,8 +444,12 @@ if (typeof document === "undefined" && typeof (globalThis as { Bun?: unknown }).
     const { key } = data;
     try {
       if (data.scene) {
-        ready ??= init({ module_or_path: data.url! });
-        await ready;
+        ready ??= again(() => init({ module_or_path: data.url! }));
+        // The next scene asks for the program anew.
+        await ready.catch((error) => {
+          ready = undefined;
+          throw error;
+        });
         const made = SCENES[data.scene]!(data.spec as never);
         open.set(key, made);
         return postMessage({ key, first: made.first });

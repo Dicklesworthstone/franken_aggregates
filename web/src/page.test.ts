@@ -5,9 +5,9 @@ import { join } from "node:path";
 // @ts-expect-error Cloudflare runs this file as it stands: plain JavaScript without types.
 import worker from "../worker.js";
 import { chapters } from "./chapters";
+import { again, download, helper } from "./client/again";
 import { checks, demos } from "./demos";
 import { KIND, refusals, RETRY, sources, TOPICS } from "./facts";
-import { script } from "./figures/lib";
 import { index } from "./home";
 import { short, tidy, usd } from "./money";
 import { perTonne, STATES } from "./states";
@@ -47,12 +47,74 @@ test("search finds every chapter, figure, state, source and refusal", () => {
 test("a script that doesn't arrive is asked for again, three times in all", async () => {
   let asked = 0;
   const after = (missing: number) => () => (++asked > missing ? Promise.resolve("here") : Promise.reject(Error("missing")));
-  expect([await script(after(0), [0, 0]), asked]).toEqual(["here", 1]);
+  expect([await again(after(0), [0, 0]), asked]).toEqual(["here", 1]);
   asked = 0;
-  expect([await script(after(2), [0, 0]), asked]).toEqual(["here", 3]);
+  expect([await again(after(2), [0, 0]), asked]).toEqual(["here", 3]);
   asked = 0;
-  expect(await script(after(3), [0, 0]).catch((error) => error.message)).toBe("missing");
+  expect(await again(after(3), [0, 0]).catch((error) => error.message)).toBe("missing");
   expect(asked).toBe(3);
+});
+
+test("a data file that is missing at first is read once it is there", async () => {
+  let asked = 0;
+  const server = Bun.serve({ port: 0, fetch: () => (++asked > 2 ? Response.json([1, 2]) : new Response("missing", { status: 404 })) });
+  const url = `${server.url}data/a.json`;
+  expect(await download(url, (r) => r.json(), [0, 0])).toEqual([1, 2]);
+  expect(asked).toBe(3);
+  asked = -9;
+  expect(await download(url, (r) => r.json(), [0, 0]).catch((error) => error.message)).toBe(`${url} answered 404`);
+  await server.stop(true);
+});
+
+test("a worker whose script is missing at first hears everything that was said to it, once", async () => {
+  type Stand = { onmessage?: (event: object) => void; onerror?: () => void; said: string[]; ended: boolean };
+  const real = globalThis.Worker;
+  const made: Stand[] = [];
+  globalThis.Worker = class {
+    said: string[] = [];
+    ended = false;
+    constructor() {
+      made.push(this);
+    }
+    postMessage(message: string) {
+      this.said.push(message);
+    }
+    terminate() {
+      this.ended = true;
+    }
+  } as never;
+  const pause = () => new Promise((go) => setTimeout(go, 5));
+  try {
+    const heard: string[] = [];
+    let lost = 0;
+    const listen = () => helper<string>("worker.js", (reply) => heard.push(reply), () => lost++, [0, 0]);
+    const tell = listen();
+    tell("a");
+    made[0]!.onerror!();
+    // Said while no worker is there.
+    tell("b");
+    await pause();
+    made[1]!.onerror!();
+    await pause();
+    tell("c");
+    expect(made.map((w) => [w.said.join(""), w.ended])).toEqual([["a", true], ["ab", true], ["abc", false]]);
+    made[2]!.onmessage!({ data: "yes" });
+    tell("d");
+    expect([made[2]!.said.join(""), heard, lost]).toEqual(["abcd", ["yes"], 0]);
+    // One that breaks down after an answer is not started again: its scenes are gone.
+    made[2]!.onerror!();
+    await pause();
+    expect([made.length, lost]).toEqual([3, 1]);
+
+    listen()("e");
+    for (const n of [3, 4, 5]) {
+      made[n]!.onerror!();
+      await pause();
+    }
+    expect([made.length, lost]).toEqual([6, 2]);
+  } finally {
+    globalThis.Worker = real;
+  }
 });
 
 test("the server lets a browser keep a script for a year, and a missing one not at all", async () => {

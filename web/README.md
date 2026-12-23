@@ -42,7 +42,7 @@ bun run deploy   # wasm, test and build, then wrangler deploy; it needs a finish
 - The build overwrites `out/` in place. Scripts and data of the builds before it, over three days, stay online for pages
   that are still open. All other leftovers are listed in `out/.assetsignore`, so they are never uploaded.
 - While a new version goes up, a page can ask for a script a moment before it is there. `worker.js` keeps browsers from
-  remembering that answer, and `script()` in `src/figures/lib.ts` asks again.
+  remembering that answer, and `src/client/again.ts` asks again for scripts, data files, programs and workers.
 
 ## The digital twin
 

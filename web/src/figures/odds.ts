@@ -2,7 +2,7 @@
 import { ask, latest } from "../client/engine";
 import { FIRST, headline, penalty, sealedRequest, sealVerdict, shown, span, SUBJECTS, type Tape } from "../client/forecasts";
 import type { Forecast } from "../client/ops";
-import { $, $$, clamp, failed, finding, INK, judge, mix, onWidth, range, reader, rng, seg, toggle, took } from "./lib";
+import { $, $$, clamp, download, failed, finding, INK, judge, mix, onWidth, range, reader, rng, seg, toggle, took } from "./lib";
 import { HALO, line, n, path, text } from "./_svg";
 
 const RULE = "#f2c14e";
@@ -68,9 +68,7 @@ export default async function (root: HTMLElement) {
   const ours = reader(root, "penalty");
   const theirs = reader(root, "rule");
   const ms = took(root);
-  const loaded = await fetch(file);
-  if (!loaded.ok) return failed(root, `${file}: ${loaded.status}`);
-  const tape = (await loaded.json()) as Tape;
+  const tape = await download(file, (r) => r.json() as Promise<Tape>);
 
   let subject = SUBJECTS[FIRST.subject]!;
   let time = FIRST.time;

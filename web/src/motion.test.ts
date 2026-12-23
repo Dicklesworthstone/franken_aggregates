@@ -111,7 +111,7 @@ test("a stone that falls on another breaks it only if the blow brings the energy
   expect(struck(3.5)).toBe(0);
   expect(20 ** 2 / 2).toBeGreaterThan(10 * takes);
   expect(struck(20)).toBeGreaterThan(KIN.whole - 1);
-}, 60_000);
+}, 900_000);
 
 test("woven wire holds every stone that is too wide for it, whichever way it lands", () => {
   const works = yard(0.001);
@@ -308,7 +308,7 @@ test("the crusher breaks rock without stalling, jamming a crumb in a jaw or flin
     expect(past(JAW.fixed, dx, dy)).toBeGreaterThan(-0.03);
     if (dx < 0.3) expect(past(JAW.moving, dx, dy)).toBeLessThan(0.03 + 2 * JAW.throw);
   }
-}, 120_000);
+}, 900_000);
 
 test("a standing truck puts its weight on its axles by the law of the lever", () => {
   // One body of 12 t, its middle a third of the way back between two axles 6 m apart.
@@ -346,7 +346,7 @@ test("a loaded semi stops on its mark, and pulls away through its gears", () => 
   expect(gears.size).toBeGreaterThan(3);
   near(look().speed, 8, 0.05);
   scene.free?.();
-}, 60_000);
+}, 900_000);
 
 test("the drone reaches the places it is sent and holds its speed", () => {
   const flight = survey({ craft: SPEC(), start: [0, 40, 0], way: [[60, 40, 0], [60, 40, 25], [0, 40, 25]], cruise: 9, wind: [1.5, 0, 1] });

@@ -1,5 +1,11 @@
 /** Everything the search box and the two registry figures look up, fetched once when first needed. */
 import type { Index } from "../home";
+import { download } from "./again";
 
 let got: Promise<Index> | undefined;
-export const pageIndex = () => (got ??= fetch(document.body.dataset.index!).then((r) => (r.ok ? (r.json() as Promise<Index>) : Promise.reject(Error(`The index answered ${r.status}`)))));
+export const pageIndex = () => {
+  got ??= download(document.body.dataset.index!, (r) => r.json() as Promise<Index>);
+  // The next search asks anew.
+  got.catch(() => (got = undefined));
+  return got;
+};

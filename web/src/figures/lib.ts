@@ -14,6 +14,7 @@ export const fmt = (v: number | string, digits = 0) =>
   Number(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace("-", "−");
 import { tidy } from "../money";
 
+export { again as script, download } from "../client/again";
 export { short, usd } from "../money";
 
 /** mulberry32: anything drawn by lot repeats from its seed. */
@@ -249,17 +250,6 @@ export function finish<T>(box: Element, work: Promise<T>): Promise<T> {
   const done = () => void finishing.delete(work);
   work.then(done, done);
   return work;
-}
-/** Loads a script of the page, and asks twice more if it doesn't arrive, as on a weak connection. */
-export async function script<T>(load: () => Promise<T>, waits = [1000, 4000]): Promise<T> {
-  for (const wait of waits) {
-    try {
-      return await load();
-    } catch {
-      await new Promise((go) => setTimeout(go, wait));
-    }
-  }
-  return load();
 }
 /** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
 export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promise<T | undefined> {

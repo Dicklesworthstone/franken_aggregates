@@ -2,7 +2,7 @@
 import { TRACES } from "../traces";
 import type { Dig } from "./_dig3d";
 import { Round } from "./_round";
-import { $, $$, loop, range, reduced, script, stage } from "./lib";
+import { $, $$, download, loop, range, reduced, script, stage } from "./lib";
 
 declare const LOADER_ROUND: string;
 
@@ -16,12 +16,7 @@ export default function (root: HTMLElement) {
   let scene: Dig | undefined;
   let round: Round | undefined;
   let coming: Promise<Round> | undefined;
-  const record = () =>
-    (coming ??= (async () => {
-      const reply = await fetch(LOADER_ROUND);
-      if (!reply.ok) throw Error(`The loader's round did not arrive: ${reply.status}`);
-      return (round = new Round(await reply.arrayBuffer()));
-    })());
+  const record = () => (coming ??= download(LOADER_ROUND, async (r) => (round = new Round(await r.arrayBuffer()))));
   let playing = false;
   let shown = "";
   const play = (on: boolean) => {
