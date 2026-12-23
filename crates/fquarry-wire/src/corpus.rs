@@ -7,6 +7,7 @@
 pub mod delimited;
 pub mod pdf_table;
 pub mod quarantine_worker;
+pub mod roster;
 pub mod table_rows;
 
 use serde::{Deserialize, Serialize};

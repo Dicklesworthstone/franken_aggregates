@@ -96,6 +96,12 @@ the total lines that were asked for, and contradicts none of them. A report with
 difference in any line. A refusal carries a margin report only for the reason `pdf_totals_mismatch`, and then it
 must. At most 300 total lines fit. No cell of the table crosses this boundary, only printed totals.
 
+DESIGN (BD-019.07, mirror rosters): `corpus::roster::RosterAgreement` is the `[roster_agreement]` table of
+`registries/dialects.toml`. It pins the rosters it describes by path and SHA-256, says which registered dialect
+reads an entry whose dialect has another name in the roster, and lists the entries that hold no table, each with a
+reason. A frozen roster is never edited, so the difference is recorded here. The types only decode the table.
+`xtask registry-check` compares it with the rosters.
+
 - Untrusted or producer-emitted UTF-8 JSON bytes accompanied by an explicit caller-supplied `DecodeBudget`
   (`max_encoded_bytes`, `max_decoded_bytes`, `max_nesting`, `max_keys`).
 - Typed DTOs (`Envelope<T>`, `FaIntentEnvelope`, `PostSlotKey`, `SignedJsonPayload<T>`, `ExactI128`,
