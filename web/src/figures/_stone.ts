@@ -4,7 +4,7 @@
  * together exactly. The physics gets these same solids, so what is drawn is what collides.
  */
 import * as THREE from "three";
-import { rng } from "./lib";
+import { breathe, rng } from "./lib";
 
 export type P3 = readonly [number, number, number];
 /** Convex solid: each face is a ring of corners, counter-clockwise seen from outside. */
@@ -270,11 +270,12 @@ export function family(seed: number, parents: number, split: Split = { pieces: [
  * of joints nearly upright, and small pieces where `crushed` is high, as it is beside a hole. The
  * pieces fit together exactly.
  */
-export function rubble(ground: Solid, into: number, seed: number, crushed: (at: P3) => number): Solid[] {
+export async function rubble(ground: Solid, into: number, seed: number, crushed: (at: P3) => number): Promise<Solid[]> {
   const random = rng(seed);
   const sets: P3[] = [unit([0.07, 1, 0.05]), unit([1, 0.1, 0.24]), unit([-0.2, 0.08, 1])];
   const pieces = [{ solid: ground, rank: 1 }];
   for (let guard = 0; pieces.length < into && guard < into * 4; guard++) {
+    await breathe();
     // Among the largest few, so that sizes stay as mixed as they are in a real muck pile.
     const { solid, rank } = pieces.splice(Math.floor(random() ** 2 * Math.min(pieces.length, 9)), 1)[0]!;
     const { centre, volume } = weigh(solid);
@@ -301,11 +302,12 @@ export function rubble(ground: Solid, into: number, seed: number, crushed: (at: 
   return pieces.map((x) => x.solid);
 }
 /** The same solid gone to stones where it lies: about so many, large and small, each loose and turned its own way. */
-export function broken(solid: Solid, into: number, seed: number): Solid[] {
+export async function broken(solid: Solid, into: number, seed: number): Promise<Solid[]> {
   const random = rng(seed);
   // Some corners are crushed finer than others.
   const [fine, other] = [direction(random), direction(random)];
-  return rubble(solid, into, seed, (at) => 0.25 + 4 * Math.max(0, dot(fine, at), dot(other, at)) ** 2).map((piece) => {
+  const pieces = await rubble(solid, into, seed, (at) => 0.25 + 4 * Math.max(0, dot(fine, at), dot(other, at)) ** 2);
+  return pieces.map((piece) => {
     const { centre: from } = weigh(piece);
     const [axis, a, away] = [direction(random), (random() - 0.5) * 1.3, 0.97 + random() * 0.17];
     const [c, s, k] = [Math.cos(a), Math.sin(a), 0.74 + random() * 0.2];

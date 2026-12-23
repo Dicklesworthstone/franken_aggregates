@@ -8,10 +8,10 @@
  * frankensim's vehicle model works out, and the springs, bags and tyres are drawn to match it.
  */
 import * as THREE from "three";
-import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { breathe } from "./lib";
 import { heapOn } from "./_load";
 import { clad, type Bakery } from "./_matter";
-import { bar, beam, bolt, join, Kit, plain, plate, ring, slab, turned, type G } from "./_parts";
+import { bar, beam, bolt, creased, join, Kit, plain, plate, ring, slab, turned, type G } from "./_parts";
 
 type P2 = readonly [number, number];
 export type RigFinish = "paint" | "trim" | "chrome" | "alloy" | "frame" | "glass" | "rubber" | "black" | "lamp" | "amber" | "red" | "stop" | "tape" | "grey";
@@ -72,7 +72,7 @@ export function loft(stations: readonly Station[], crease = 0.6, around = 6): G 
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
   g.computeVertexNormals();
-  return plain(toCreasedNormals(g, crease));
+  return plain(creased(g, crease));
 }
 /** A tube through points. */
 export const tube = (points: readonly (readonly [number, number, number])[], r: number, round = 10): G =>
@@ -83,7 +83,7 @@ const panel = (outline: readonly P2[], z: number, thick: number) => plate(outlin
 
 /* ---------- Wheels ---------- */
 /** Tyre with ribs or lugs, its wheel and hub, about z, its outer face toward +z. */
-export function wheel(kind: "steer" | "dual"): { rubber: G; metal: G; dark: G } {
+function wheel(kind: "steer" | "dual"): { rubber: G; metal: G; dark: G } {
   const [R, w] = [TYRE, 0.14];
   // Tread ribs, shoulder, sidewall with its bead.
   const p: P2[] = [[0.292, -0.105], [0.31, -0.118], [0.36, -0.134], [0.43, -w], [0.478, -0.128], [0.507, -0.112]];
@@ -145,7 +145,7 @@ function tractor(kit: Kit<RigFinish>, rear: number) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
     g.computeVertexNormals();
-    return plain(toCreasedNormals(g, 0.7));
+    return plain(creased(g, 0.7));
   };
   kit.add("paint", ...both(fender));
   // Inner wings carry the fenders to the hood, and the headlamps sit in their noses.
@@ -368,6 +368,41 @@ export interface RigModel {
   load(full: number): void;
   dispose(): void;
 }
+/* What every truck shares is worked out once: its wheels, and all that is ahead of the bed for a length of frame. */
+const KINDS = ["steer", "dual"] as const;
+const wheels = new Map<(typeof KINDS)[number], ReturnType<typeof wheel>>();
+const cabs = new Map<string, [RigFinish, G][]>();
+function wheelOf(kind: (typeof KINDS)[number]) {
+  let g = wheels.get(kind);
+  if (!g) wheels.set(kind, (g = wheel(kind)));
+  return g;
+}
+function cabOf(rear: number) {
+  const key = rear.toFixed(3);
+  let parts = cabs.get(key);
+  if (!parts) {
+    const kit = new Kit<RigFinish>();
+    tractor(kit, rear);
+    // A reader who drags the axles about asks for many lengths; the last few are enough to keep.
+    if (cabs.size > 7) cabs.delete(cabs.keys().next().value!);
+    cabs.set(key, (parts = kit.whole()));
+  }
+  return parts;
+}
+const rearmost = ({ kind, axles }: RigSpec) => (kind === "semi" ? axles[2]! : axles.at(-1)!);
+/** Works out what a truck will need, with pauses, so that `rig` is quick. */
+export async function ready(spec: RigSpec) {
+  for (const k of KINDS) {
+    wheelOf(k);
+    await breathe();
+  }
+  cabOf(rearmost(spec));
+  await breathe();
+}
+export async function raise(f: RigFinishes, bake: Bakery, spec: RigSpec, stone?: string): Promise<RigModel> {
+  await ready(spec);
+  return rig(f, bake, spec, stone);
+}
 export function rig(f: RigFinishes, bake: Bakery, spec: RigSpec, stone = "#b9b0a2"): RigModel {
   const { kind, axles } = spec;
   const semi = kind === "semi";
@@ -382,7 +417,7 @@ export function rig(f: RigFinishes, bake: Bakery, spec: RigSpec, stone = "#b9b0a
   const keep = (g: THREE.Group) => (g.traverse((o) => o instanceof THREE.Mesh && made.push(o.geometry)), g);
 
   const head = new Kit<RigFinish>();
-  tractor(head, drives.at(-1)!);
+  for (const [finish, g] of cabOf(rearmost(spec))) head.add(finish, g);
   if (semi) {
     // Fifth wheel: a greased plate with its throat, on a rocking stand.
     const s = new THREE.Shape();
@@ -457,9 +492,8 @@ export function rig(f: RigFinishes, bake: Bakery, spec: RigSpec, stone = "#b9b0a
     }
   });
   const spots = axles.flatMap((x, i) => (kinds[i] === "steer" ? [[x, 1.03, i], [x, -1.03, i]] : [[x, 1.085, i], [x, 0.742, i], [x, -0.742, i], [x, -1.085, i]])) as [number, number, number][];
-  const sets = (["steer", "dual"] as const).map((k) => {
-    const g = wheel(k);
-    made.push(g.rubber, g.metal, g.dark);
+  const sets = KINDS.map((k) => {
+    const g = wheelOf(k);
     const mine = spots.filter(([, , i]) => (kinds[i] === "steer") === (k === "steer"));
     const meshes = [new THREE.InstancedMesh(g.rubber, f.rubber, mine.length), new THREE.InstancedMesh(g.metal, k === "steer" ? f.chrome : f.alloy, mine.length), new THREE.InstancedMesh(g.dark, f.grey, mine.length)];
     for (const m of meshes) {

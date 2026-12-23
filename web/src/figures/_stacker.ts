@@ -1,5 +1,6 @@
 /** A radial stacker: a trussed conveyor that turns up and down about its tail, on legs that telescope. */
 import * as THREE from "three";
+import { breathe } from "./lib";
 import { bar, beam, Kit, slab } from "./_parts";
 import { AWAY, type P3 } from "./_plan";
 import { conveyor, type Finish, type Finishes } from "./_plant";
@@ -21,14 +22,15 @@ export interface Stacker {
 }
 
 /** `tail` is where the belt starts and `over` the point on the ground its head stands above. */
-export function stacker(steel: Steel, name: string, tail: P3, over: readonly [x: number, z: number]): Stacker {
+export async function stacker(steel: Steel, name: string, tail: P3, over: readonly [x: number, z: number]): Promise<Stacker> {
   const [fx, high, fz] = tail;
   const long = Math.hypot(over[0] - fx, over[1] - fz) + 0.5;
   const yaw = Math.atan2(-(over[1] - fz), over[0] - fx);
   const group = new THREE.Group();
   const arm = new THREE.Group();
   arm.position.set(fx, high, fz);
-  const belt = conveyor(steel, { ...AWAY, flat: 0.22, wing: 0.34, pulley: 0.28, speed: HASTE, name, from: [0, 0, 0], to: [long, 0, 0] });
+  const belt = await conveyor(steel, { ...AWAY, flat: 0.22, wing: 0.34, pulley: 0.28, speed: HASTE, name, from: [0, 0, 0], to: [long, 0, 0] });
+  await breathe();
   const frame = new Kit<Finish>();
   for (const s of [-0.68, 0.68]) {
     // A deeper truss from the feed end to the legs and beyond, and cables over a mast.
@@ -41,6 +43,7 @@ export function stacker(steel: Steel, name: string, tail: P3, over: readonly [x:
   // Feed hopper over the tail.
   frame.add("body", slab(1.7, 0.7, 0.04, 0.5, 0.62, -0.62).rotateX(-0.12), slab(1.7, 0.7, 0.04, 0.5, 0.62, 0.62).rotateX(0.12), slab(0.04, 0.8, 1.3, -0.34, 0.6, 0));
   arm.add(belt.group, frame.build(steel));
+  await breathe();
   // Carriage: an axle with two pairs of tyres that roll round the tail.
   const cart = new THREE.Group();
   const base = new Kit<Finish>();

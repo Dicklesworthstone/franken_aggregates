@@ -63,7 +63,6 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     },
     (w, h) => (box = { w, h }),
   );
-  s.hold = true;
   const { scene, camera, renderer } = s;
   camera.near = 2;
   camera.far = 2400;
@@ -78,7 +77,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
   await breathe();
   /* ---------- The yard and the country behind it ---------- */
   const land = field(17);
-  scene.add(floor(bake, 420, 300, { tint: "#e8dfcd", grid: small ? 90 : 170 }));
+  scene.add(await floor(bake, 420, 300, { tint: "#e8dfcd", grid: small ? 90 : 170 }));
   const hills = new THREE.PlaneGeometry(2600, 900, 150, 60).rotateX(-Math.PI / 2);
   const at = hills.getAttribute("position") as THREE.BufferAttribute;
   for (let i = 0; i < at.count; i++) {
@@ -90,6 +89,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
   const ridge = new THREE.Mesh(hills, clad(bake.get("turf", 512), { color: "#87956a", tiles: 0.05 }));
   ridge.receiveShadow = true;
   scene.add(ridge);
+  await breathe();
   const lots = rng(4);
   const planted: Planted[] = [];
   for (let i = 0; i < 4000 && planted.length < (small ? 90 : 290); i++) {
@@ -99,7 +99,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     const edge = z > -113;
     planted.push({ species: !edge && lots() < 0.55 ? "pine" : "oak", x, y: 0.2, z, size: edge ? 0.16 + lots() * 0.26 : 0.64 + lots() * 0.42 });
   }
-  const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, true, small ? 2 : 3);
   scene.add(trees.group);
 
   await breathe();
@@ -125,7 +125,8 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
     ),
   );
   // A 30 t loader at work on the near side, for scale.
-  const digger = loader(rigFinishes(bake, "#d79a1c", true), bake, STONE);
+  await breathe();
+  const digger = await loader(rigFinishes(bake, "#d79a1c", true), bake, STONE);
   scene.add(digger.group);
   const DIG = -26;
   const plan = round(DIG, Math.sqrt(R * R - DIG * DIG) + 1.5, Math.sqrt(R * R - DIG * DIG) + 22);
@@ -161,7 +162,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
 
   await breathe();
   /* ---------- The drone and its camera ---------- */
-  const flyer = craft();
+  const flyer = await craft();
   scene.add(flyer.group);
   const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: "#d7ff3e", blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false, fog: false }));
   mark.scale.setScalar(0.028);
@@ -388,8 +389,7 @@ export async function scan(root: HTMLElement, canvas: HTMLCanvasElement): Promis
       readout.textContent = `${fmt(speed * 2.23694)} mph, ${fmt(place.y * 3.28084)} ft up, ${pictures.length} ${pictures.length === 1 ? "picture" : "pictures"}`;
     }
   }
-  s.hold = false;
-  s.frame.poke();
+  void s.open();
   return {
     set(error, gap, real) {
       goal.error = shell(error);

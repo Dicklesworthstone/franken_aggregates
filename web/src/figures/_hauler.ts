@@ -10,7 +10,7 @@
 import * as THREE from "three";
 import { HAULER_FACTS as H } from "../measured";
 import { field, REPOSE, scatter, strewn } from "./_ground";
-import { clamp, rng } from "./lib";
+import { breathe, clamp, rng } from "./lib";
 import { clad, type Bakery } from "./_matter";
 import { bar, beam, bolts, grating, Kit, plate, rail, ring, slab, turned, type G } from "./_parts";
 import { COURSES, HOP, PAD, PARKED, raised, SPOUT, TRUCK } from "./_plan";
@@ -237,7 +237,7 @@ function load(bake: Bakery, small: boolean): THREE.Group {
   return group;
 }
 
-export function hauler(bake: Bakery, small = false): THREE.Group {
+export async function hauler(bake: Bakery, small = false): Promise<THREE.Group> {
   const f: Record<Finish, THREE.Material> = {
     ...rigFinishes(bake, "#dca21f", small),
     paint: clad(bake.get("paint", small ? 512 : 1024), { color: "#d8920c", tiles: 0.8, dust: 0.26, dustColour: "#b3a690", clearcoat: 0.3, clearcoatRoughness: 0.45 }),
@@ -257,10 +257,13 @@ export function hauler(bake: Bakery, small = false): THREE.Group {
     for (const p of [foot, head]) frame.add("frame", bar(0.1, 0.24, ...p));
   }
   truck.add(frame.build(f));
+  await breathe();
   const bodyKit = new Kit<Finish>();
   tray(bodyKit);
   const inside = bodyKit.build(f);
+  await breathe();
   inside.add(load(bake, small));
+  await breathe();
   inside.position.set(-px, -py, 0);
   const body = new THREE.Group();
   body.add(inside);

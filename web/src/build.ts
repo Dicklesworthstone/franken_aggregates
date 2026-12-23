@@ -36,7 +36,7 @@ async function bundle(entry: string, options: Partial<Parameters<typeof Bun.buil
   const built = await Bun.build({
     target: "browser",
     format: "esm",
-    minify: true,
+    minify: !process.env.READABLE,
     naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
     ...options,
     entrypoints: [join(root, entry)],

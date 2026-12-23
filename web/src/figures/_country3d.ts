@@ -378,6 +378,7 @@ export function country(
   });
 
   const cabShape = new THREE.SphereGeometry(0.5, 10, 8);
+  void s.open();
   return {
     year(tall, seconds) {
       const shown = shared.uT.value;

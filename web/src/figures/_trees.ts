@@ -10,7 +10,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clad, type Bakery } from "./_matter";
-import { rng } from "./lib";
+import { breathe, rng } from "./lib";
 
 type Species = "pine" | "oak";
 const V = THREE.Vector3;
@@ -420,18 +420,48 @@ const breeze = (m: THREE.Material, leaf: boolean) => {
   return m;
 };
 
+/** What is grown once and stands in every scene on the page: each renderer sends its own copy to the graphics card. */
+const sprays = new Map<string, THREE.Texture>();
+const stock = new Map<string, { wood: THREE.BufferGeometry; leaves: THREE.BufferGeometry }>();
+function spray(species: Species, light: boolean, renderer: THREE.WebGLRenderer) {
+  const key = `${species}-${light}`;
+  const known = sprays.get(key) ?? drawn(light ? 512 : 1024, species === "pine" ? needles : oakSpray, renderer);
+  sprays.set(key, known);
+  return known;
+}
+async function raise(species: Species, k: number, light: boolean) {
+  const key = `${species}-${k}-${light}`;
+  const known = stock.get(key);
+  if (known) return known;
+  const tree = species === "pine" ? pine(k + 1) : oak(k + 1);
+  await breathe();
+  if (light) tree.tufts = tree.tufts.filter((_, i) => i % 2 === 0).map((t) => ({ ...t, size: t.size * 1.3 }));
+  const limbs: THREE.BufferGeometry[] = [];
+  for (const { limb, sides } of tree.limbs) {
+    limbs.push(tube(limb, sides));
+    await breathe();
+  }
+  const wood = mergeGeometries(limbs)!;
+  await breathe();
+  const made = { wood, leaves: foliage(tree, species, k) };
+  stock.set(key, made);
+  await breathe();
+  return made;
+}
+
 /** Grows a few of each species and plants copies. `light` halves the leaves for small screens. */
-export function forest(renderer: THREE.WebGLRenderer, bake: Bakery, planted: Planted[], light = false, kinds = 3): Stand {
+export async function forest(renderer: THREE.WebGLRenderer, bake: Bakery, planted: Planted[], light = false, kinds = 3): Promise<Stand> {
   const group = new THREE.Group();
   const bark = {
     pine: breeze(clad(bake.get("bark"), { tiles: 0.55, color: "#c8b19d" }), false),
     oak: breeze(clad(bake.get("scales"), { tiles: 0.9, color: "#8d877c" }), false),
   };
   const leaf = {} as Record<Species, THREE.Material>;
-  for (const [name, draw] of [["pine", needles], ["oak", oakSpray]] as const) {
+  for (const name of ["pine", "oak"] as const) {
     if (!planted.some((p) => p.species === name)) continue;
+    await breathe();
     leaf[name] = breeze(
-      new THREE.MeshStandardMaterial({ map: drawn(light ? 512 : 1024, draw, renderer), alphaTest: 0.36, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, vertexColors: true, envMapIntensity: 1.35 }),
+      new THREE.MeshStandardMaterial({ map: spray(name, light, renderer), alphaTest: 0.36, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, vertexColors: true, envMapIntensity: 1.35 }),
       true,
     );
   }
@@ -441,10 +471,8 @@ export function forest(renderer: THREE.WebGLRenderer, bake: Bakery, planted: Pla
     for (let k = 0; k < kinds; k++) {
       const spots = mine.filter((_, i) => i % kinds === k);
       if (!spots.length) continue;
-      const tree = species === "pine" ? pine(k + 1) : oak(k + 1);
-      if (light) tree.tufts = tree.tufts.filter((_, i) => i % 2 === 0).map((t) => ({ ...t, size: t.size * 1.3 }));
-      const wood = mergeGeometries(tree.limbs.map(({ limb, sides }) => tube(limb, sides)))!;
-      const parts = [new THREE.InstancedMesh(wood, bark[species], spots.length), new THREE.InstancedMesh(foliage(tree, species, k), leaf[species], spots.length)];
+      const { wood, leaves } = await raise(species, k, light);
+      const parts = [new THREE.InstancedMesh(wood, bark[species], spots.length), new THREE.InstancedMesh(leaves, leaf[species], spots.length)];
       const m = new THREE.Matrix4();
       const q = new THREE.Quaternion();
       spots.forEach((p, i) => {

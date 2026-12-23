@@ -15,7 +15,7 @@ import { Act } from "./_motion";
 import { bar, beam, involute, Kit, slab } from "./_parts";
 import { AWAY, PRODUCTS, type Belt, type P3 } from "./_plan";
 import { conveyor, DRIVE, finishes, plant, turning, type Finish } from "./_plant";
-import { rig, rigFinishes } from "./_rig";
+import { raise, rigFinishes } from "./_rig";
 import { axles, engine, stance, under } from "./_tractor";
 import { crane, drill, truckScale } from "./_site";
 import { HASTE, stacker } from "./_stacker";
@@ -47,7 +47,6 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     if (!reduced) clock += step;
     pose(step);
   }, () => {});
-  s.hold = true;
   const { scene, camera, renderer } = s;
   camera.near = 60;
   camera.far = 2600;
@@ -62,13 +61,14 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
 
   await breathe();
   /* ---------- Ground, face and woods ---------- */
-  const flat = floor(bake, 420, 250, { tint: "#e8dfcd", grid: small ? 110 : 220 });
+  const flat = await floor(bake, 420, 250, { tint: "#e8dfcd", grid: small ? 110 : 220 });
   flat.position.set(84, 0, -20);
   scene.add(flat);
   const step = small ? 0.5 : 0.45;
-  scene.add(face(bake, { path: [[-80, -28], [-30, -26], [4, -26], [22, -31], [36, -48], [42, -96]], foot: 0, high: 12, seed: 4, shelf: 17, step }));
-  scene.add(face(bake, { path: [[-86, -44], [-30, -42], [-2, -43], [14, -51], [24, -68], [28, -110]], foot: 11.6, high: 11.5, seed: 9, shelf: 60, soil: true, step }));
+  scene.add(await face(bake, { path: [[-80, -28], [-30, -26], [4, -26], [22, -31], [36, -48], [42, -96]], foot: 0, high: 12, seed: 4, shelf: 17, step }));
+  scene.add(await face(bake, { path: [[-86, -44], [-30, -42], [-2, -43], [14, -51], [24, -68], [28, -110]], foot: 11.6, high: 11.5, seed: 9, shelf: 60, soil: true, step }));
   scene.add(scatter(bake, small ? 200 : 700, 5, (r) => ({ x: -30 + r() * 52, y: 0, z: -24 + r() ** 2.4 * 9, size: 0.25 + r() ** 4 * 1.7 })));
+  await breathe();
   const land = field(27);
   const hills = new THREE.PlaneGeometry(1500, 700, 130, 46).rotateX(-Math.PI / 2);
   const at = hills.getAttribute("position") as THREE.BufferAttribute;
@@ -79,6 +79,7 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   }
   hills.computeVertexNormals();
   scene.add(new THREE.Mesh(hills, clad(bake.get("turf", 512), { color: "#87956a", tiles: 0.05 })));
+  await breathe();
   const planted: Planted[] = [];
   for (let i = 0; i < 3000 && planted.length < (small ? 110 : 300); i++) {
     const onTop = i % 4 === 0;
@@ -89,7 +90,7 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     if (planted.some((t) => Math.hypot(t.x - x, t.z - z) < (edge ? 2.6 : 4.6))) continue;
     planted.push({ species: !edge && lots() < 0.55 ? "pine" : "oak", x, y: onTop ? 22.6 : 0.2, z, size: edge ? 0.17 + lots() * 0.24 : 0.58 + lots() * 0.42 });
   }
-  const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, true, small ? 2 : 3);
   scene.add(trees.group);
 
   await breathe();
@@ -107,12 +108,13 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     cone.castShadow = true;
     scene.add(cone);
   }
-  const works = plant(steel, { timing: involute(24, 0.01), pinion: involute(DRIVE.pinion, DRIVE.module), wheel: involute(DRIVE.wheel, DRIVE.module) }, FAN);
+  await breathe();
+  const works = await plant(steel, { timing: involute(24, 0.01), pinion: involute(DRIVE.pinion, DRIVE.module), wheel: involute(DRIVE.wheel, DRIVE.module) }, FAN);
   works.group.position.set(PX, 0, PZ);
   works.group.scale.setScalar(BIG);
   scene.add(works.group);
   // A belt from where the loader tips to the plant's hopper.
-  const feed = conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [2, 1.5, 11], to: [PX - 5.1 * BIG, 14.5, PZ] });
+  const feed = await conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [2, 1.5, 11], to: [PX - 5.1 * BIG, 14.5, PZ] });
   scene.add(feed.group);
   const kit = new Kit<Finish>();
   for (let x = 9; x < feed.long - 3; x += 10.4) {
@@ -133,16 +135,20 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
 
   await breathe();
   /* ---------- Stackers and piles ---------- */
-  const stands = PILES.map((over, i) => {
+  const stand = async (i: number) => {
+    await breathe();
+    const over = PILES[i]!;
     const { colour, grain, stones, sand, r } = STONE[i]!;
     const pile = heap(bake, { grain, stones: small ? stones >> 1 : stones, colour, seed: i * 5 + 2, sand });
     pile.group.position.set(over[0], 0, over[1]);
     pile.size(r);
-    const arm = stacker(steel, `strip${i}`, [FEET[i]![0], 1.5, FEET[i]![1]], over);
+    const arm = await stacker(steel, `strip${i}`, [FEET[i]![0], 1.5, FEET[i]![1]], over);
     arm.raise(Math.max(7.6, pile.top + 1.6));
     scene.add(pile.group, arm.group);
     return { pile, arm };
-  });
+  };
+  const stands: Awaited<ReturnType<typeof stand>>[] = [];
+  for (let i = 0; i < PILES.length; i++) stands.push(await stand(i));
   const EACH = small ? 60 : 150;
   const riding = strewn().slice(0, 4).map((shape, k) => {
     const mesh = new THREE.InstancedMesh(shape, clad(bake.get("stone", 512), { color: "#ffffff", tiles: 1.2, fixed: false }), EACH);
@@ -228,23 +234,25 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
   for (let z = -16.6; z < -9.4; z += 0.36) kit.add("dark", bar(0.012, 8.8, 0, 0, 0, 6).rotateY(Math.PI / 2).translate(LOW + 4.2, 9.69, z));
   for (const z of [-15.8, -13.9, -12.1, -10.2]) for (let y = 7.85; y < 9; y += 0.4) kit.add("dark", bar(0.014, 1.1, 0, 0, 0, 6).rotateX(Math.PI / 2).translate(FAR + 0.4, y, z));
   scene.add(kit.build(steel));
-  const lifter = crane({ ...steel, body: orange.body }, 24.6, 31, 17.6, 12.4);
+  await breathe();
+  const lifter = await crane({ ...steel, body: orange.body }, 24.6, 31, 17.6, 12.4);
   lifter.group.position.set(147, 0, -24);
   lifter.group.rotation.y = -0.22;
   scene.add(lifter.group);
 
   await breathe();
   /* ---------- What drives ---------- */
-  const digger = loader(rigFinishes(bake, "#d79a1c", true), bake, "#a89f90");
+  const digger = await loader(rigFinishes(bake, "#d79a1c", true), bake, "#a89f90");
   scene.add(digger.group);
+  await breathe();
   const plan = round(2.4, -6.5, 7.2);
   const muck = heap(bake, { grain: 0.5, stones: small ? 200 : 520, colour: "#a89f90", seed: 91 });
   muck.size(6.4);
   muck.group.position.set(1, 0, -13.4);
   scene.add(muck.group);
   const [long, tri] = [[0, 3.35, 4.57, 14.33, 15.55], [0, 4.27, 5.59]];
-  const semi = rig(rigFinishes(bake, "#e9e4d8", true), bake, { kind: "semi", axles: long }, STONE[0].colour);
-  const dump = rig(rigFinishes(bake, "#a33a26", true), bake, { kind: "dump", axles: tri }, STONE[1].colour);
+  const semi = await raise(rigFinishes(bake, "#e9e4d8", true), bake, { kind: "semi", axles: long }, STONE[0].colour);
+  const dump = await raise(rigFinishes(bake, "#a33a26", true), bake, { kind: "dump", axles: tri }, STONE[1].colour);
   semi.group.rotation.y = Math.PI;
   semi.load(0.86);
   dump.load(0);
@@ -309,7 +317,5 @@ export async function strip(root: HTMLElement, canvas: HTMLCanvasElement): Promi
     camera.position.set(middle + Math.sin(swing) * dist, aim + Math.sin(tilt) * dist, Math.cos(swing) * Math.cos(tilt) * dist);
     camera.lookAt(middle, aim, 0);
   }
-  s.hold = false;
-  s.frame.poke();
-  return s.first;
+  return s.open();
 }

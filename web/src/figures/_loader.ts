@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { LOADER_FACTS as F } from "../measured";
 import { BUCKET_WIDE, CARRY, cylinders, EDGE, far, GUARD, HIGH, linkage, LOW, type P2, PINS as PIN, plus, racked, SHELL, TIPPED, turnBy } from "./_digger";
+import { breathe } from "./lib";
 import { heapOn } from "./_load";
 import { clad, type Bakery } from "./_matter";
 import { bar, beam, bolts, Kit, plate, ring, slab, turned, type G } from "./_parts";
@@ -34,7 +35,7 @@ export interface Loading {
   /** How full the bucket is, from 0 to 1. */
   full: number;
 }
-export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
+export async function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
   const fin: Record<Finish, THREE.Material> = { ...f, worn: clad(bake.get("worn", 512), { color: "#b9b2a8", metalness: 0.7, tiles: 0.9, fixed: false, dust: 0.25 }) };
   const group = new THREE.Group();
   const body = new THREE.Group();
@@ -74,6 +75,7 @@ export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
     }
   }
 
+  await breathe();
   /* ---------- Front frame: axle, tower and the hitch ---------- */
   const y0 = LOADER.axle;
   const nose = new Kit<Finish>();
@@ -100,6 +102,7 @@ export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
   nose.add("chrome", bar(0.07, 0.86, 0, 0, 0, 24).rotateX(PI / 2).translate(-BASE / 2, 1.09, 0));
   front.add(nose.build(fin));
 
+  await breathe();
   /* ---------- Rear frame: engine, cab, tanks ---------- */
   const tail = new Kit<Finish>();
   tail.add("frame", turned([[0.1, -T + 0.2], [0.19, -T + 0.22], [0.2, -0.42], [0.31, -0.24], [0.33, 0.24], [0.2, 0.42], [0.19, T - 0.22], [0.1, T - 0.2]], 32).translate(-BASE / 2, y0, 0));
@@ -133,6 +136,7 @@ export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
   const pipe = F.exhaust.value;
   tail.add("chrome", tube([[-2.1, 2.8, 0.3], [-2.1, pipe - 0.16, 0.3], [-2.2, pipe, 0.3]], 0.06, 16));
   tail.add("black", turned([[0.02, -0.17], [0.13, -0.17], [0.13, 0.12], [0.17, 0.13], [0.17, 0.17], [0.02, 0.2]], 28).rotateX(-PI / 2).translate(-1.75, hood + 0.17, -0.32), bar(0.095, 0.42, 0, 0, 0, 20).rotateX(PI / 2).translate(-2.1, hood + 0.14, 0.3));
+  await breathe();
   // Cab: four posts, a floor, a roof that overhangs, and glass between.
   const cab = { x0: -1.2, x1: 0.28, low: 1.96, sill: 2.4, high: F.cab.value - 0.19, w: 0.78 };
   const [glass, tallest] = [(cab.sill + cab.high) / 2, cab.high - cab.sill];
@@ -152,6 +156,7 @@ export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
   tail.add("black", new THREE.TorusGeometry(0.19, 0.016, 10, 36).rotateY(PI / 2).rotateZ(-0.5).translate(-0.2, 2.92, 0) as G);
   rear.add(tail.build(fin));
 
+  await breathe();
   /* ---------- Arms, bellcrank, link and bucket ---------- */
   const arms = new THREE.Group();
   const boom = new Kit<Finish>();
@@ -194,6 +199,7 @@ export function loader(f: RigFinishes, bake: Bakery, stone = "#a9a294") {
   // Bore from the area of oil that lifts, and as long as the machine lets each be at its shortest.
   const tiltRam = ram(Math.sqrt(oil.tilt[0]! / PI) * 1.12, oil.tilt[2]! - 0.04, 0);
   const liftRams = [-0.66, 0.66].map((z) => ram(Math.sqrt(oil.lift[0]! / 2 / PI) * 1.12, oil.lift[2]! - 0.04, z));
+  await breathe();
   // Bucket, from its hinge pin: the shell that the stones lie in, its sides, a bolt-on edge, and the bars of
   // the guard above it.
   const bucket = new THREE.Group();

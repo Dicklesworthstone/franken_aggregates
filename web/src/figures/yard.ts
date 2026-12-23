@@ -3,7 +3,7 @@ import { latest, warm } from "../client/engine";
 import { insight, limit } from "../client/insight";
 import { MARGIN, OPEN } from "../client/open";
 import type { Slate } from "../client/ops";
-import { $, $$, failed, range, reader, seg, took, usd } from "./lib";
+import { $, $$, failed, range, reader, seg, stage, took, usd } from "./lib";
 import type { Yard } from "./_yard3d";
 
 const CASES: Record<string, number[]> = {
@@ -54,9 +54,7 @@ export default async function (root: HTMLElement) {
   send();
 
   // The poster stays when there is no WebGL or the reader is saving data.
-  const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
-  if (saving) return void root.classList.add("flat");
-  try {
+  await stage(root, async () => {
     const { yard } = await import("./_yard3d");
     scene = await yard(
       root,
@@ -70,8 +68,5 @@ export default async function (root: HTMLElement) {
     );
     const open = shown ?? { made: [300000, 165385, 150000, 151923], caps: OPEN.slate.caps };
     scene.set(open.made, open.caps);
-  } catch (error) {
-    console.warn("The yard is shown as a picture", error);
-    root.classList.add("flat");
-  }
+  });
 }

@@ -1,5 +1,6 @@
 /** Machines and works around a quarry: a blasthole drill, a truck scale, and a crane setting a bridge girder. */
 import * as THREE from "three";
+import { breathe } from "./lib";
 import { bar, beam, bolts, Kit, plate, ring, roll, sheave, slab, turned, type G } from "./_parts";
 import type { P3 } from "./_plan";
 import type { Finish, Finishes } from "./_plant";
@@ -126,7 +127,7 @@ export interface Crane {
  * A 250 t lattice-boom crawler at the group's origin with its boom toward +x, holding a girder over the
  * bearing it goes to. `reach` and `high` place the boom tip.
  */
-export function crane(f: Finishes, reach: number, high: number, girder: number, hang: number): Crane {
+export async function crane(f: Finishes, reach: number, high: number, girder: number, hang: number): Promise<Crane> {
   const group = new THREE.Group();
   const under = new Kit<Finish>();
   for (const z of [-3.1, 3.1]) crawler(under, 8.8, 0.62, 1.05, 0, 0.72, z);
@@ -143,6 +144,7 @@ export function crane(f: Finishes, reach: number, high: number, girder: number, 
   const mast: P3 = [-3.4, Y + 7.4, 0];
   for (const z of [-0.9, 0.9]) top.add("yellow", beam([0.8, Y + 0.6, z], [mast[0], mast[1], z * 0.7], 0.22, "box"), beam([-4.6, Y + 0.6, z], [mast[0], mast[1], z * 0.7], 0.16, "box"));
   top.add("bright", bar(0.3, 1.7, mast[0], mast[1], 0, 26));
+  await breathe();
   // Boom: four chords laced on every side, in sections pinned end to end. The heel narrows in height only,
   // so that its two feet stand wide apart; the top narrows both ways, straight to the head.
   const tip = new THREE.Vector3(reach, high, 0);
@@ -157,6 +159,7 @@ export function crane(f: Finishes, reach: number, high: number, girder: number, 
   const joints = [heel, heel + Math.round(middle / 3), heel + Math.round((2 * middle) / 3), bays - head];
   const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
   for (let i = 0; i < bays; i++) {
+    await breathe();
     for (const [a, b] of corners) boom.add("yellow", tube(at(i, a, b), at(i + 1, a, b), 0.058, 14));
     const k = i % 2 ? 1 : -1;
     for (const s of [-1, 1]) boom.add("yellow", tube(at(i, k, s), at(i + 1, -k, s), 0.028), tube(at(i, s, k), at(i + 1, s, -k), 0.028));
@@ -181,6 +184,7 @@ export function crane(f: Finishes, reach: number, high: number, girder: number, 
   lines.add("steel", beam([-0.6, Y + 1.5, 0], [reach + 0.2, high + 0.4, 0], 0.03, "box"));
   upper.add(top.build(f), arm, lines.build(f));
 
+  await breathe();
   // What hangs from it: falls of rope, the block with its hook, slings and a plate girder.
   const load = new THREE.Group();
   load.position.set(reach + 0.35, high - 0.2, 0);

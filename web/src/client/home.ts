@@ -1,5 +1,6 @@
 /** The page's behaviour: figures that load as they come near, the chapter marker, and search. */
 import { figures } from "virtual:figures";
+import { breathe, saving } from "../figures/lib";
 
 // A chapter's own page is the whole site, opened at that chapter. It is held in place while the
 // figures above it load, until the reader takes over.
@@ -41,7 +42,29 @@ function once(els: Iterable<Element>, options: IntersectionObserverInit, fn: (el
   }, options);
   for (const el of els) watch.observe(el);
 }
-once(document.querySelectorAll("[data-fig]"), { rootMargin: "900px 0px" }, (el) => void mount(el));
+const started = new Set<HTMLElement>();
+const start = (el: HTMLElement) => {
+  if (started.has(el)) return;
+  started.add(el);
+  return mount(el);
+};
+const figs = document.querySelectorAll<HTMLElement>("[data-fig]");
+once(figs, { rootMargin: "900px 0px" }, (el) => void start(el));
+// On a large screen the rest are made ready ahead, in the page's idle moments, so that none is still being
+// built when the reader gets to it. It begins with the reader's first move, or soon after the first figure.
+if (matchMedia("(min-width: 1000px) and (hover: hover)").matches && !saving()) {
+  let begun = false;
+  const ahead = async () => {
+    if (begun) return;
+    begun = true;
+    for (const el of figs) {
+      await breathe();
+      await start(el);
+    }
+  };
+  for (const kind of ["scroll", "pointermove", "keydown"]) addEventListener(kind, () => void ahead(), { once: true, passive: true });
+  addEventListener("load", () => setTimeout(() => void ahead(), 2500));
+}
 
 // Marks the chapter being read.
 const spies = [...document.querySelectorAll<HTMLElement>("[data-spy]")];

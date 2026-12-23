@@ -6,7 +6,7 @@
  * degrees, crushed stone's angle of repose, with its largest pieces at the foot, where they roll.
  */
 import * as THREE from "three";
-import { rng } from "./lib";
+import { breathe, rng } from "./lib";
 import { clad, type Bakery } from "./_matter";
 import { family, skin, stone } from "./_stone";
 
@@ -56,7 +56,7 @@ export interface Face {
 }
 const TONES = { rock: ["#8f8a80", "#a49b8c", "#77736c"], rust: "#7d5a40", soil: "#6d5138", pale: "#c9c2b4" };
 /** One bench: the rock face, the shelf above it, and the drill traces left in it. */
-export function face(bake: Bakery, f: Face): THREE.Group {
+export async function face(bake: Bakery, f: Face): Promise<THREE.Group> {
   const { step = 0.3, shelf = 6, high, foot } = f;
   const n = field(f.seed);
   // Points along the foot, evenly spaced, with the direction out of the rock at each.
@@ -99,7 +99,12 @@ export function face(bake: Bakery, f: Face): THREE.Group {
   const colour: number[] = [];
   const [rock0, rock1, rock2, rust, soil, pale] = [...TONES.rock, TONES.rust, TONES.soil, TONES.pale].map((c) => new THREE.Color(c)) as THREE.Color[];
   const c = new THREE.Color();
-  const sets = Array.from({ length: cols + 1 }, (_, i) => Array.from({ length: rows + 1 }, (_, j) => set(i * step, j * step)));
+  const down = Array.from({ length: rows + 1 }, (_, j) => j);
+  const sets: ReturnType<typeof set>[][] = [];
+  for (let i = 0; i <= cols; i++) {
+    sets.push(down.map((j) => set(i * step, j * step)));
+    await breathe();
+  }
   // A joint runs between two vertices wherever they lie on different facets. The nearer one is moved
   // onto it, so that joints are lines and not steps of the mesh, and takes the facet that stands out.
   const seam = (i: number, j: number, k: number, l: number) => {
@@ -120,6 +125,7 @@ export function face(bake: Bakery, f: Face): THREE.Group {
       if (i < cols) seam(i, j, i + 1, j);
       if (j < rows) seam(i, j, i, j + 1);
     }
+    await breathe();
   }
   const point = (i: number, j: number) => {
     const s = sets[i]![j]!;
@@ -146,9 +152,15 @@ export function face(bake: Bakery, f: Face): THREE.Group {
     if (f.soil) c.lerp(soil!, Math.min(1, Math.max(0, (v / high - 0.84 + (n.fbm(u * 0.25, 77, 3) - 0.5) * 0.22) * 9)));
     return [c.r, c.g, c.b] as const;
   };
-  const grid = Array.from({ length: cols + 1 }, (_, i) => Array.from({ length: rows + 1 }, (_, j) => point(i, j)));
-  const tints = Array.from({ length: cols + 1 }, (_, i) => Array.from({ length: rows + 1 }, (_, j) => tint(i, j)));
+  const grid: ReturnType<typeof point>[][] = [];
+  const tints: ReturnType<typeof tint>[][] = [];
+  for (let i = 0; i <= cols; i++) {
+    grid.push(down.map((j) => point(i, j)));
+    tints.push(down.map((j) => tint(i, j)));
+    await breathe();
+  }
   for (let i = 0; i < cols; i++) {
+    await breathe();
     for (let j = 0; j < rows; j++) {
       const ring = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]] as const;
       const on = ring.map(([k, l]) => sets[k]![l]!.off !== undefined);
@@ -174,10 +186,12 @@ export function face(bake: Bakery, f: Face): THREE.Group {
     const t = f.soil ? soil! : rock1!;
     for (let k = 0; k < 6; k++) colour.push(t.r, t.g, t.b);
   }
+  await breathe();
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(at, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(colour, 3));
   g.computeVertexNormals();
+  await breathe();
   const group = new THREE.Group();
   const rock = new THREE.Mesh(g, clad(bake.get("stone"), { tiles: 0.42, vertexColors: true, dust: 0.55, dustColour: "#a99a83", side: THREE.DoubleSide }));
   rock.castShadow = rock.receiveShadow = true;
@@ -203,7 +217,7 @@ export function face(bake: Bakery, f: Face): THREE.Group {
 }
 
 /** The pit floor: rolled stone and dust, with ruts where `ruts` run, falling away to the edges. */
-export function floor(bake: Bakery, wide: number, deep: number, options: { seed?: number; rise?: (x: number, z: number) => number; tint?: string; grid?: number } = {}) {
+export async function floor(bake: Bakery, wide: number, deep: number, options: { seed?: number; rise?: (x: number, z: number) => number; tint?: string; grid?: number } = {}) {
   const { seed = 5, rise = () => 0, tint = "#b7a98f", grid = 90 } = options;
   const n = field(seed);
   const g = new THREE.PlaneGeometry(wide, deep, grid, Math.round((grid * deep) / wide)).rotateX(-PI / 2);
@@ -212,11 +226,13 @@ export function floor(bake: Bakery, wide: number, deep: number, options: { seed?
   const [dry, wet] = [new THREE.Color("#ffffff"), new THREE.Color("#9c8f7c")];
   const c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
+    if (i % 256 === 0) await breathe();
     const [x, z] = [p.getX(i), p.getZ(i)];
     p.setY(i, (n.fbm(x * 0.08 + 40, z * 0.08 + 40, 3) - 0.5) * 0.22 + rise(x, z));
     c.copy(dry).lerp(wet, Math.max(0, n.fbm(x * 0.05 + 9, z * 0.05 + 9, 4) - 0.42) * 2.6).toArray(colour, i * 3);
   }
   g.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+  await breathe();
   g.computeVertexNormals();
   const mesh = new THREE.Mesh(g, clad(bake.get("floor"), { tiles: 0.16, vertexColors: true, color: tint }));
   mesh.receiveShadow = true;

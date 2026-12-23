@@ -92,7 +92,6 @@ export async function dig(root: HTMLElement, canvas: HTMLCanvasElement, round: R
   }, (w, h) => {
     reach = clamp(1.55 / (w / h), 1, 1.75);
   });
-  s.hold = true;
   const { scene, camera, renderer } = s;
   camera.near = 0.6;
   camera.far = 900;
@@ -119,18 +118,18 @@ export async function dig(root: HTMLElement, canvas: HTMLCanvasElement, round: R
     return g;
   };
   const [pit, feed] = [straight(-1), straight(1)];
-  scene.add(floor(bake, 190, 190, { tint: "#cdbfa8", grid: small ? 100 : 190, seed: 21 }));
+  scene.add(await floor(bake, 190, 190, { tint: "#cdbfa8", grid: small ? 100 : 190, seed: 21 }));
   const step = small ? 0.5 : 0.28;
   // The bench the shot came from: the wall runs across the machine's way, and the broken rock lies against it.
-  const wall = face(bake, { path: [[-6, -60], [2.5, -34], [0.3, -16], [0, -6], [0, 3], [0.6, 8], [6, 14], [22, 24], [44, 34]], foot: 0, high: 12.2, seed: 8, shelf: 16, step });
+  const wall = await face(bake, { path: [[-6, -60], [2.5, -34], [0.3, -16], [0, -6], [0, 3], [0.6, 8], [6, 14], [22, 24], [44, 34]], foot: 0, high: 12.2, seed: 8, shelf: 16, step });
   const rock = (wall.children[0] as THREE.Mesh).geometry.getAttribute("position");
   let nearest = Infinity;
   for (let i = 0; i < rock.count; i++) if (rock.getY(i) < PIT.high && Math.abs(rock.getZ(i) + PIT.half) < 2 * PIT.half) nearest = Math.min(nearest, rock.getX(i));
   wall.position.x = PIT.back - 0.3 - nearest;
   pit.add(wall);
   const land = field(31);
-  scene.add(face(bake, { path: [[-84, 36], [-58, -2], [-40, -30], [-8, -46], [30, -44], [58, -30]], foot: 0, high: 12.4, seed: 13, shelf: 20, step: small ? 0.8 : 0.5 }));
-  scene.add(face(bake, { path: [[-108, 40], [-80, -14], [-54, -46], [-12, -66], [36, -62], [70, -44]], foot: 12.2, high: 11, seed: 17, shelf: 60, soil: true, step: small ? 0.9 : 0.6 }));
+  scene.add(await face(bake, { path: [[-84, 36], [-58, -2], [-40, -30], [-8, -46], [30, -44], [58, -30]], foot: 0, high: 12.4, seed: 13, shelf: 20, step: small ? 0.8 : 0.5 }));
+  scene.add(await face(bake, { path: [[-108, 40], [-80, -14], [-54, -46], [-12, -66], [36, -62], [70, -44]], foot: 12.2, high: 11, seed: 17, shelf: 60, soil: true, step: small ? 0.9 : 0.6 }));
   const lots = rng(77);
   const planted: Planted[] = [];
   for (let i = 0; i < 1400 && planted.length < (small ? 70 : 170); i++) {
@@ -189,9 +188,10 @@ export async function dig(root: HTMLElement, canvas: HTMLCanvasElement, round: R
   pan.receiveShadow = true;
   pan.frustumCulled = false;
   bin.add(pan);
-  const machine = loader(rigFinishes(bake, "#e0a31a", small), bake);
+  await breathe();
+  const machine = await loader(rigFinishes(bake, "#e0a31a", small), bake);
   yard.add(machine.group);
-  const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, true, small ? 2 : 3);
   scene.add(trees.group);
   let blown = 0;
 
@@ -284,9 +284,7 @@ export async function dig(root: HTMLElement, canvas: HTMLCanvasElement, round: R
     canvas.style.opacity = String(clamp(Math.min((f + 1) * head.each, (end - f) * head.each + FADE) / FADE, 0, 1));
   };
   yard.updateMatrixWorld(true);
-  s.hold = false;
-  s.frame.poke();
-  await s.first;
+  await s.open();
   return {
     seek(to) {
       f = clamp(to, 0, head.frames - 1);

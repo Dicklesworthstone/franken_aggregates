@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { ARM, CANT, DISC, EYE, MIDDLE, RADIUS, ROTORS } from "./_craft";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { breathe } from "./lib";
 import { bar, Kit, plain, slab, turned, type G } from "./_parts";
 
 type P2 = readonly [number, number];
@@ -76,7 +77,7 @@ function skin(x: number, z: number, top: boolean) {
   return top ? LIP + (through(RIDGE, r) - LIP) * dome : -UNDER - (through(KEEL, r) - UNDER) * dome;
 }
 /** The top of the shell, or its underside: a net laid along each arm, from the middle of the craft to the end of its pod. */
-function half(top: boolean): G {
+async function half(top: boolean): Promise<G> {
   const [rows, across] = [64, 24];
   const end = Math.max(...quarter.map(([x, z]) => (x + z) / Math.SQRT2));
   /** Half the width of the arm on one side of its middle line, `d` along it. Near the middle of the craft its neighbour takes over. */
@@ -99,7 +100,9 @@ function half(top: boolean): G {
     const corner = (x + z) / Math.SQRT2;
     along[along.reduce((best, d, i) => (Math.abs(d - corner) < Math.abs(along[best]! - corner) ? i : best), 0)] = corner;
   }
-  const parts = ROTORS.map(([sx, sz]) => {
+  const parts: G[] = [];
+  for (const [sx, sz] of ROTORS) {
+    await breathe();
     const at = new Float32Array((rows + 1) * (across + 1) * 3);
     const list: number[] = [];
     for (let i = 0; i <= rows; i++) {
@@ -117,8 +120,9 @@ function half(top: boolean): G {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(at, 3));
     g.setIndex(list);
-    return g;
-  });
+    parts.push(g);
+  }
+  await breathe();
   // Welded where the four meet, so that light runs over the joins.
   const g = mergeVertices(mergeGeometries(parts)!, 2e-5);
   g.computeVertexNormals();
@@ -268,7 +272,7 @@ export interface Craft {
   /** Place, turn (x, y, z, w), then angle and speed of each rotor, as the physics reports them. */
   pose(at: THREE.Vector3, turn: THREE.Quaternion, rotors: readonly (readonly [number, number])[]): void;
 }
-export function craft(): Craft {
+export async function craft(): Promise<Craft> {
   const lamp = (color: string) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
   const paint: Record<Finish, THREE.Material> = {
     shell: new THREE.MeshPhysicalMaterial({ color: "#e9e9e6", roughness: 0.3, clearcoat: 0.7, clearcoatRoughness: 0.18 }),
@@ -283,9 +287,10 @@ export function craft(): Craft {
     green: lamp("#5dff6e"),
   };
   const kit = new Kit<Finish>();
-  kit.add("shell", half(true), half(false), rim(-UNDER, LIP));
+  kit.add("shell", await half(true), await half(false), rim(-UNDER, LIP));
   kit.add("dark", rim(-0.0005, 0.0004, 0.00012));
 
+  await breathe();
   // The mast its satellite antenna sits in.
   kit.add("dark", post([[0.0246, 0.0322], [0.0246, 0.0342], [0.0235, 0.0346]], 56));
   kit.add("white", post([[0.0231, 0.033], [0.0222, 0.0584], [0.021, 0.0622], [0.0185, 0.0634], [0, 0.0636]], 56));
@@ -336,6 +341,7 @@ export function craft(): Craft {
     }
   }
 
+  await breathe();
   // The tray under its belly: the grille of its fan, two cameras that watch the ground and two sounders.
   kit.add("white", tray([[-0.022, 1.02], [-0.031, 1], [-0.036, 0.97], [-0.0415, 0.84], [-0.0441, 0.76], [-0.0446, 0.7]]));
   kit.add("grille", slab(0.058, 0.0008, 0.062, 0, -0.0447, -0.013, 0.0003));
@@ -347,6 +353,7 @@ export function craft(): Craft {
   }
 
   for (const [sx, sz, way] of ROTORS) {
+    await breathe();
     // The pod's lamp, seen from below: red ahead and green behind.
     kit.add("dark", post([[0.0122, 0], [0.0126, 0.0016], [0, 0.002]], 36).rotateX(Math.PI).translate(sx * ARM, -0.0085, sz * ARM));
     kit.add(sz > 0 ? "red" : "green", post([[0.0104, 0], [0.0078, 0.0016], [0, 0.0022]], 32).rotateX(Math.PI).translate(sx * ARM, -0.0101, sz * ARM));
@@ -365,6 +372,7 @@ export function craft(): Craft {
 
   // Two hoops for legs, each one bar from shell to shell, with soft feet and a camera at each root.
   for (const s of [-1, 1]) {
+    await breathe();
     const down = [
       [0.061, -0.013, 0.0635, 0.021, 0.02], [0.0625, -0.0225, 0.0655, 0.0185, 0.0175], [0.067, -0.038, 0.0698, 0.0132, 0.0136],
       [0.0715, -0.0607, 0.0731, 0.0098, 0.011], [0.0742, -0.09, 0.0758, 0.009, 0.0098], [0.075, -0.112, 0.0773, 0.009, 0.0094],
@@ -379,6 +387,7 @@ export function craft(): Craft {
     }
   }
 
+  await breathe();
   // The gimbal hangs by its yaw motor; an arm reaches back and down to the motor that rolls it.
   const Z = 0.0268;
   kit.add("dark", post([[0, -0.0474], [0.0133, -0.0474], [0.0133, -0.0436], [0, -0.0436]], 40).translate(0, 0, Z));
@@ -391,6 +400,7 @@ export function craft(): Craft {
   hull.position.set(-MIDDLE[0], -MIDDLE[1], -MIDDLE[2]);
   group.add(hull);
 
+  await breathe();
   // What rolls: a yoke round to a motor on each side. What nods between them: the camera.
   const yoke = new Kit<Finish>();
   yoke.add("dark", bar(0.011, 0.0074, 0, 0, 0.004, 40));
@@ -416,6 +426,7 @@ export function craft(): Craft {
   eye.position.z = EYE[2];
   rolls.add(eye);
 
+  await breathe();
   // Bell, hub and two blades of each rotor. Several copies stand for one turning while the shutter is open.
   const rotors = ROTORS.map(([sx, sz, way]) => {
     const mount = new THREE.Group();

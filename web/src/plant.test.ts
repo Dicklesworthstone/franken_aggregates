@@ -3,10 +3,13 @@
  * gaps against what a plant needs, and masses that must come out as they went in.
  */
 import { expect, test } from "bun:test";
+import * as THREE from "three";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { crown, spread } from "./figures/_bed";
 import { Fine, passes, SPLIT } from "./figures/_fine";
 import { CHUTES, COURSES, DECK, DECKS, FEED, HOP, HOPPER, leant, LIP, MAIN, PAD, PAN, PARKED, PRODUCTS, raised, SCREEN, SPOUT, TAIL, TRUCK, type Slide, upFloor } from "./figures/_plan";
 import { rise, WALL } from "./figures/_hauler";
+import { creased } from "./figures/_parts";
 import { HAULER_FACTS } from "./measured";
 
 const near = (got: number, want: number, share: number) => {
@@ -178,6 +181,14 @@ test("a bed's cross-section holds the area it is given, and lies in the trough",
       near(sum, area, 1e-4);
       near(crown(half, half, flat, trough) + 1, floor(half) + 1, 1e-9);
     }
+  }
+});
+
+test("the quick way to smooth a part's bends gives the numbers three gives", () => {
+  const profile = [[0.05, -0.2], [0.3, -0.2], [0.32, -0.18], [0.32, 0.1], [0.12, 0.2], [0.05, 0.2]].map(([r, y]) => new THREE.Vector2(r, y));
+  const forms = [() => new THREE.LatheGeometry(profile, 48), () => new THREE.CylinderGeometry(0.018, 0.018, 0.013, 6), () => new THREE.TorusKnotGeometry(4, 1.3, 90, 12), () => new THREE.BoxGeometry(2, 0.004, 1, 5, 2, 5).toNonIndexed()];
+  for (const form of forms) {
+    for (const bend of [0.4, 0.7, 1.2]) expect(creased(form(), bend).getAttribute("normal").array).toEqual(toCreasedNormals(form(), bend).getAttribute("normal").array);
   }
 });
 

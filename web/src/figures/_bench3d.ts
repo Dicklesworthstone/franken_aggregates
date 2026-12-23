@@ -42,6 +42,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
   const goal = { charge: 60, far: 500 };
   const now = { ...goal };
   let wide = 2.4;
+  let box = { w: 1, h: 1 };
   let time = 0;
   /** 1 once the camera has drawn back to take in the fallen rock. */
   let drawn = 0;
@@ -51,8 +52,10 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     for (const key of ["charge", "far"] as const) now[key] = mix(now[key], goal[key], k);
     drawn = mix(drawn, clock > 170 ? 1 : 0, reduced ? 1 : 1 - Math.exp(-dt * 1.7));
     pose();
-  }, (w, h) => (wide = w / h));
-  s.hold = true;
+  }, (w, h) => {
+    box = { w, h };
+    wide = w / h;
+  });
   const { scene, camera, renderer } = s;
   camera.far = 1600;
   renderer.toneMappingExposure = 0.56;
@@ -63,19 +66,21 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
 
   await breathe();
   /* ---------- Ground ---------- */
-  scene.add(floor(bake, 260, 120, { tint: "#ddd3c0", grid: small ? 70 : 130 }).translateZ(58));
+  scene.add((await floor(bake, 260, 120, { tint: "#ddd3c0", grid: small ? 70 : 130 })).translateZ(58));
   const cut: [number, number][] = [[-95, -9], [-55, 2], [-30, 0.4], [LEFT - 0.6, 0], [LEFT - 0.5, BACK - 0.4], [RIGHT + 0.5, BACK - 0.4], [RIGHT + 0.6, 0], [22, 0.6], [52, 2.4], [98, -10]];
-  scene.add(face(bake, { path: cut, foot: 0, high: HIGH, seed: 6, shelf: 13, step: small ? 0.5 : 0.3 }));
+  scene.add(await face(bake, { path: cut, foot: 0, high: HIGH, seed: 6, shelf: 13, step: small ? 0.5 : 0.3 }));
   const g = new THREE.PlaneGeometry(760, 520, small ? 100 : 190, small ? 80 : 150).rotateX(-Math.PI / 2).translate(60, 0, -268.5);
   const p = g.getAttribute("position") as THREE.BufferAttribute;
   const tint = new Float32Array(p.count * 3);
   const [grass, straw, dirt, c] = ["#aab573", "#d3c389", "#b3a287", "#000"].map((v) => new THREE.Color(v)) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
   for (let i = 0; i < p.count; i++) {
+    if (i % 256 === 0) await breathe();
     const [x, z] = [p.getX(i), p.getZ(i)];
     p.setY(i, height(x, z));
     c.copy(grass).lerp(straw, smooth(land.fbm(x * 0.03 + 20, z * 0.03, 3) * 2.6 - 0.8)).lerp(dirt, smooth((z + 24 + (land.fbm(x * 0.09, z * 0.09, 3) - 0.5) * 16) / 7)).toArray(tint, i * 3);
   }
   g.setAttribute("color", new THREE.BufferAttribute(tint, 3));
+  await breathe();
   g.computeVertexNormals();
   const quake = new Quaking(shake);
   quake.load();
@@ -83,12 +88,12 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
   field3.receiveShadow = true;
   scene.add(field3);
   // The drill pad: crushed stone over the whole pattern, and level behind it.
-  const pad = floor(bake, RIGHT - LEFT + 34, 18, { tint: "#cfc4b0", grid: 60, seed: 12 });
+  const pad = await floor(bake, RIGHT - LEFT + 34, 18, { tint: "#cfc4b0", grid: 60, seed: 12 });
   pad.position.set((LEFT + RIGHT) / 2, HIGH + 0.1, BACK - 8.7);
   scene.add(pad);
   // And along the crest on either side of the shot.
   for (const [from, to] of [[-92, LEFT - 0.9], [RIGHT + 0.9, 96]] as const) {
-    const side = floor(bake, to - from, 12, { tint: "#cfc4b0", grid: 60, seed: 12 });
+    const side = await floor(bake, to - from, 12, { tint: "#cfc4b0", grid: 60, seed: 12 });
     side.position.set((from + to) / 2, HIGH + 0.12, -8.2);
     scene.add(side);
   }
@@ -98,12 +103,12 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
   await breathe();
   /* ---------- The rock, in the pieces it will break into ---------- */
   const lots = rng(63);
-  const solids = (() => {
+  const solids = await (async () => {
     const [w, d] = [RIGHT - LEFT, -BACK];
     const whole = shift(block(w, HIGH, d), [(LEFT + RIGHT) / 2, HIGH / 2, BACK / 2]);
     // Rock beside a hole is crushed finer than rock between holes.
     const beside = (at: P3) => 1 + 3.2 * HOLES.reduce((most, [x, z]) => Math.max(most, Math.exp(-(((at[0] - x) ** 2 + (at[2] - z) ** 2) / 1.6))), 0) * (at[1] < HIGH * 0.72 ? 1 : 0.2);
-    return rubble(whole, small ? 330 : 720, 5, beside).map((piece) => {
+    return (await rubble(whole, small ? 330 : 720, 5, beside)).map((piece) => {
       // The old face is not a plane: each piece on it broke back to a plane of its own.
       const front = Math.max(...piece.flat().map((q) => q[2]));
       if (front < -0.02) return piece;
@@ -112,14 +117,19 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
       return trim(piece, n, reach - 0.06 - lots() ** 2 * 0.7);
     });
   })();
+  await breathe();
   const rock = sorted(solids);
   const hole = rock.at.map(([x, , z]) => {
     const row = z > BETWEEN ? 0 : 1;
     return HOLES.reduce((best, [hx], i) => (i % 2 === row && Math.abs(hx - x) < Math.abs(HOLES[best]![0] - x) ? i : best), row);
   });
-  const skins = rock.family.solids.map(skin);
   // What each parcel goes to: stones of a foot and a half or so, all in one skin, for they fly together.
-  const shards = rock.family.solids.map((solid, i) => skin(broken(solid, Math.max(2, Math.round((rock.size[i]! / (small ? 0.6 : 0.41)) ** 3)), 900 + i).flat()));
+  const [skins, shards]: [THREE.BufferGeometry[], THREE.BufferGeometry[]] = [[], []];
+  for (const [i, solid] of rock.family.solids.entries()) {
+    skins.push(skin(solid));
+    shards.push(skin((await broken(solid, Math.max(2, Math.round((rock.size[i]! / (small ? 0.6 : 0.41)) ** 3)), 900 + i)).flat()));
+    await breathe();
+  }
   const pieces = new THREE.BatchedMesh(2 * skins.length, [...skins, ...shards].reduce((n, k) => n + k.getAttribute("position").count, 0), 0, clad(bake.get("stone"), { tiles: 0.42, fixed: false, dust: 0.5, dustColour: "#a99a83" }));
   pieces.castShadow = pieces.receiveShadow = true;
   pieces.sortObjects = pieces.perObjectFrustumCulled = pieces.frustumCulled = false;
@@ -133,7 +143,8 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     show(i, false);
     pieces.setMatrixAt(2 * i, m4.makeScale(rock.size[i]!, rock.size[i]!, rock.size[i]!).setPosition(...rock.at[i]!));
   };
-  skins.forEach((k, i) => {
+  for (const [i, k] of skins.entries()) {
+    await breathe();
     for (const form of [k, shards[i]!]) pieces.addInstance(pieces.addGeometry(form));
     // Water has stained the joints that reach the face.
     const stained = rock.at[i]![2] > -1.1 && lots() < 0.4 ? 0.2 + lots() * 0.45 : 0;
@@ -142,7 +153,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     home(i);
     k.dispose();
     shards[i]!.dispose();
-  });
+  }
   scene.add(pieces);
 
   await breathe();
@@ -170,12 +181,13 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
 
   await breathe();
   /* ---------- Dust and gas ---------- */
-  const smoke = (() => {
+  const smoke = await (async () => {
     const canvas2 = document.createElement("canvas");
     canvas2.width = canvas2.height = 128;
     const ctx = canvas2.getContext("2d")!;
     const image = ctx.createImageData(128, 128);
     for (let y = 0; y < 128; y++) {
+      await breathe();
       for (let x = 0; x < 128; x++) {
         const r = Math.hypot(x - 63.5, y - 63.5) / 63.5;
         const puff = clamp((1 - r) * 1.5 + (fbm(x * 0.055, y * 0.055) - 0.5) * 1.7 - 0.12, 0, 1);
@@ -216,7 +228,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     const young = !beyond && into < 6;
     planted.push({ species: !young && pick() < 0.5 ? "pine" : "oak", x, y: height(x, z) - 0.15, z, size: young ? 0.24 + pick() * 0.3 : 0.64 + pick() * 0.42 });
   }
-  const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, true, small ? 2 : 3);
   trees.group.traverse((o) => {
     if (o instanceof THREE.Mesh) quake.over(o.material as THREE.Material);
   });
@@ -292,7 +304,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
   s.after = () => {
     if (!lens?.offsetWidth) return;
     const [w, h] = [lens.offsetWidth, lens.offsetHeight];
-    const [x, y] = [lens.offsetLeft, root.clientHeight - lens.offsetTop - h];
+    const [x, y] = [lens.offsetLeft, box.h - lens.offsetTop - h];
     near.aspect = w / h;
     near.updateProjectionMatrix();
     const was = [tape.visible, feet.sprite.visible];
@@ -305,7 +317,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     renderer.shadowMap.autoUpdate = true;
     [tape.visible, feet.sprite.visible] = was as [boolean, boolean];
     renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, root.clientWidth, root.clientHeight);
+    renderer.setViewport(0, 0, box.w, box.h);
   };
 
   let record: Felt | undefined;
@@ -382,8 +394,7 @@ export async function bench(root: HTMLElement, canvas: HTMLCanvasElement, shake:
     for (const h of holes) h.name.grow(narrow ? 1.5 : 1);
     trees.sway(0.25, 0.1, time);
   }
-  s.hold = false;
-  s.frame.poke();
+  void s.open();
   return {
     set(charge, distance, over) {
       quake.load();

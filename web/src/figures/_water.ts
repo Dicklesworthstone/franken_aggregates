@@ -104,5 +104,5 @@ export function water(wide: number, deep: number, o: Options = {}) {
     mirror.shadowMap.autoUpdate = auto;
     mesh.visible = true;
   }
-  return { mesh, time, reflect };
+  return { mesh, time, reflect, target };
 }

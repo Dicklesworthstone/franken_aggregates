@@ -3,6 +3,73 @@
  * graphics card, broken stone with its grain, and steel that gathers dust where dust would lie.
  */
 import * as THREE from "three";
+import { frame, watched, yields } from "./lib";
+
+/* ---------- Pictures drawn on the graphics card, without holding up the page ---------- */
+interface Job {
+  material: THREE.Material;
+  /** Where it is drawn: shaders for a texture differ from shaders for the screen. */
+  target: THREE.WebGLRenderTarget;
+  draw: () => void;
+}
+interface Line {
+  next: Job[];
+  done: Job[];
+  work: Promise<void>;
+}
+const lines = new WeakMap<THREE.WebGLRenderer, Line>();
+const QUAD = new THREE.PlaneGeometry(2, 2);
+const VIEW = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+/** Runs something that draws plain colours into a texture, and puts the renderer back as it was. */
+function onto<T>(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, work: () => T): T {
+  const [before, tone, auto] = [renderer.getRenderTarget(), renderer.toneMapping, renderer.shadowMap.autoUpdate];
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(target);
+  try {
+    return work();
+  } finally {
+    renderer.setRenderTarget(before);
+    renderer.toneMapping = tone;
+    renderer.shadowMap.autoUpdate = auto;
+  }
+}
+/** Draws what is waiting: the shaders compile side by side in the background, then one picture goes to a frame. */
+async function drawWaiting(renderer: THREE.WebGLRenderer, line: Line) {
+  const jobs = line.next.splice(0);
+  if (!jobs.length) return;
+  line.done.push(...jobs);
+  const sheet = new THREE.Scene();
+  for (const { material } of jobs) sheet.add(new THREE.Mesh(QUAD, material));
+  await onto(renderer, jobs[0]!.target, () => renderer.compileAsync(sheet, VIEW));
+  let count = 0;
+  for (const { target, draw } of jobs) {
+    onto(renderer, target, draw);
+    // Several to a frame when the reader is waiting for them.
+    if (++count % 5 && watched(renderer.domElement)) continue;
+    do await frame();
+    while (yields(renderer.domElement));
+  }
+}
+function later(renderer: THREE.WebGLRenderer, job: Job) {
+  let line = lines.get(renderer);
+  if (!line) lines.set(renderer, (line = { next: [], done: [], work: Promise.resolve() }));
+  const mine = line;
+  if (mine.next.push(job) === 1) mine.work = mine.work.then(() => drawWaiting(renderer, mine));
+}
+/** Settles once every surface a scene has asked for is drawn. */
+export async function surfaced(renderer: THREE.WebGLRenderer) {
+  const line = lines.get(renderer);
+  for (let seen: Promise<void> | undefined; line && seen !== line.work; ) await (seen = line.work);
+}
+/** Draws them all again: a graphics context that was lost comes back empty. */
+export function resurface(renderer: THREE.WebGLRenderer) {
+  const line = lines.get(renderer);
+  if (!line) return;
+  line.next.unshift(...line.done.splice(0));
+  line.work = line.work.catch(() => {}).then(() => drawWaiting(renderer, line));
+}
 
 /* ---------- Noise the shaders share ---------- */
 const NOISE = `
@@ -139,8 +206,6 @@ export type SurfaceName = keyof typeof RECIPES;
 /** Bakes tiles on the graphics card, once for each renderer. */
 export class Bakery {
   private made = new Map<string, Surface>();
-  private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
-  private view = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private deep: number;
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -148,8 +213,8 @@ export class Bakery {
   ) {
     this.deep = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   }
-  /** Draws `main`, the body of a function from a tile's uv to a colour, into a texture. */
-  draw(body: string, size: number, srgb = false) {
+  /** A texture that `main`, the body of a function from a tile's uv to a colour, is about to be drawn into. */
+  draw(body: string, size: number, srgb = false): THREE.Texture {
     const target = new THREE.WebGLRenderTarget(size, size, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
     target.texture.wrapS = target.texture.wrapT = THREE.RepeatWrapping;
     target.texture.anisotropy = this.deep;
@@ -160,16 +225,8 @@ export class Bakery {
       vertexShader: "varying vec2 at; void main(){ at=uv; gl_Position=vec4(position.xy,0.,1.); }",
       fragmentShader: `precision highp float; varying vec2 at; ${NOISE}\n${body}`,
     });
-    this.quad.material = material;
-    const [before, tone, auto] = [this.renderer.getRenderTarget(), this.renderer.toneMapping, this.renderer.shadowMap.autoUpdate];
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.setRenderTarget(target);
-    this.renderer.render(this.quad, this.view);
-    this.renderer.setRenderTarget(before);
-    this.renderer.toneMapping = tone;
-    this.renderer.shadowMap.autoUpdate = auto;
-    material.dispose();
+    const quad = new THREE.Mesh(QUAD, material);
+    later(this.renderer, { material, target, draw: () => this.renderer.render(quad, VIEW) });
     return target.texture;
   }
   get(name: SurfaceName, size = this.size): Surface {
@@ -374,14 +431,16 @@ export function daylight(renderer: THREE.WebGLRenderer, scene: THREE.Scene, w: W
   const eye = new THREE.CubeCamera(0.1, 50, cube);
   const stage = new THREE.Scene();
   stage.add(dome);
-  const tone = renderer.toneMapping;
-  renderer.toneMapping = THREE.NoToneMapping;
-  eye.update(renderer, stage);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromCubemap(cube.texture).texture;
-  renderer.toneMapping = tone;
-  pmrem.dispose();
-  dome.geometry.dispose();
+  later(renderer, {
+    material: dome.material,
+    target: cube,
+    draw() {
+      eye.update(renderer, stage);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromCubemap(cube.texture).texture;
+      pmrem.dispose();
+    },
+  });
   scene.background = cube.texture;
 
   const top = Math.max(beam.r, beam.g, beam.b);

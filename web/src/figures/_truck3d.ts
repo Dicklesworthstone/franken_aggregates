@@ -15,7 +15,7 @@ import { field, scatter } from "./_ground";
 import { Bakery, clad, daylight } from "./_matter";
 import { Act } from "./_motion";
 import { bar, beam, bolts, Kit, plate, slab } from "./_parts";
-import { rig as model, rigFinishes, type RigModel } from "./_rig";
+import { ready, rig as model, rigFinishes, type RigModel } from "./_rig";
 import { axleMass, axles, engine, stance, under } from "./_tractor";
 import { studio, tag } from "./_studio";
 import { forest, type Planted } from "./_trees";
@@ -122,7 +122,6 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
     if (innerWidth >= 1000) s.camera.setViewOffset(w, h, 0, h * -0.15, w, h);
     else s.camera.clearViewOffset();
   });
-  s.hold = true;
   const { scene, camera, renderer } = s;
   camera.near = 1;
   camera.far = 1500;
@@ -171,7 +170,7 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
     // Oaks keep to the damp ground by the river and pines take the slope.
     planted.push({ species: off < 30 ? (plant() < 0.8 ? "oak" : "pine") : plant() < 0.72 ? "pine" : "oak", x, y: height(x, z) - 0.1, z, size: 0.62 + plant() * 0.42 });
   }
-  const trees = forest(renderer, bake, planted, small, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, small, small ? 2 : 3);
   scene.add(trees.group);
 
   await breathe();
@@ -204,6 +203,8 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
   lettering.anisotropy = 8;
   const sign = new THREE.Mesh(new THREE.BoxGeometry(1, 190 / 1400, 0.004), new THREE.MeshPhysicalMaterial({ map: lettering, roughness: 0.4, clearcoat: 0.6 }));
   sign.castShadow = sign.receiveShadow = true;
+  // The truck that comes first is ready before the scene opens.
+  await ready({ kind: "semi", axles: [0, 11 * FT, 15 * FT, 47 * FT, 51 * FT] });
 
   let shape: Rig | undefined;
   let body: RigModel | undefined;
@@ -416,8 +417,8 @@ export async function bridge(root: HTMLElement, canvas: HTMLCanvasElement, onDra
   });
   for (const kind of ["pointerup", "pointercancel"]) canvas.addEventListener(kind, () => (held = undefined));
 
-  s.hold = false;
-  s.frame.poke();
+  if (river.target) s.mirror = { target: river.target, without: river.mesh };
+  void s.open();
   return {
     rig(r, gap) {
       shape = r;

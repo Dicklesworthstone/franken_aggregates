@@ -16,12 +16,12 @@ import { Act } from "./_motion";
 import { bar, beam, involute, Kit, slab } from "./_parts";
 import { AWAY, PRODUCTS, type Belt, type P3 } from "./_plan";
 import { conveyor, DRIVE, finishes, plant, turning, type Finish } from "./_plant";
-import { rig, rigFinishes, type RigModel } from "./_rig";
+import { raise, rigFinishes, type RigModel } from "./_rig";
 import { axles, engine, stance, under } from "./_tractor";
 import { HASTE, stacker } from "./_stacker";
-import { glowTexture, warm } from "./_studio";
+import { glowTexture, studio } from "./_studio";
 import { forest, type Planted } from "./_trees";
-import { breathe, clamp, loop, mix, reduced, rng } from "./lib";
+import { breathe, clamp, mix, reduced, rng } from "./lib";
 
 export interface Yard {
   /** Tons made and tons the market takes, by product. */
@@ -66,14 +66,24 @@ const rise = (x: number, z: number) => PAD * clamp(1 - Math.max(Math.abs(x - 10)
 export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: Place, onFirst: () => void): Promise<Yard> {
   const small = innerWidth < 760;
   const lots = rng(7);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  let [w, h] = [0, 0];
+  let dist = 240;
+  const wide = () => w >= 1000;
+  const s = studio(canvas.parentElement!, canvas, 33, (dt) => move(dt), (nw, nh) => {
+    [w, h] = [nw, nh];
+    // The yard is about 120 m across. On a wide screen it fills the room beside the copy; on a phone, all of it.
+    const words = document.createRange();
+    words.selectNodeContents(root.querySelector("h1")!);
+    const room = wide() ? clamp((w - words.getBoundingClientRect().right) / w, 0.46, 0.62) : 1;
+    const across = wide() ? 108 / room : 106;
+    dist = Math.max(across / (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect), 128);
+    if (wide()) camera.setViewOffset(w, h, -w * (0.5 - room / 2), h * 0.012, w, h);
+    else camera.clearViewOffset();
+  }, (nw, nh) => (nw * nh > 1_400_000 ? 1.5 : 2));
+  const { scene, camera, renderer } = s;
+  [camera.near, camera.far] = [5, 2500];
   renderer.toneMappingExposure = 0.6;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(33, 1, 5, 2500);
   const bake = new Bakery(renderer, small ? 512 : 1024);
   const day = daylight(renderer, scene, { azimuth: 243, elevation: 12, haze: 3, cloud: 0.9 });
   sunlit(day.sun, day.toSun, [0, 4, 4], small ? 150 : 176, small ? 84 : 104, small ? 2048 : 4096);
@@ -83,11 +93,11 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
 
   await breathe();
   /* ---------- The pit ---------- */
-  scene.add(floor(bake, 460, 340, { tint: "#e8dfcd", grid: small ? 150 : 260, rise }));
+  scene.add(await floor(bake, 460, 340, { tint: "#e8dfcd", grid: small ? 150 : 260, rise }));
   const step = small ? 0.55 : 0.45;
-  scene.add(face(bake, { path: [[-190, -30], [-110, -78], [-30, -96], [50, -94], [120, -74], [195, -20]], foot: 0, high: 13.5, seed: 4, shelf: 16, step }));
+  scene.add(await face(bake, { path: [[-190, -30], [-110, -78], [-30, -96], [50, -94], [120, -74], [195, -20]], foot: 0, high: 13.5, seed: 4, shelf: 16, step }));
   const crest: [number, number][] = [[-206, -45], [-118, -94], [-32, -113], [52, -111], [130, -90], [212, -34]];
-  scene.add(face(bake, { path: crest, foot: 13, high: 14, seed: 9, shelf: 90, soil: true, step }));
+  scene.add(await face(bake, { path: crest, foot: 13, high: 14, seed: 9, shelf: 90, soil: true, step }));
   const back = (x: number) => {
     const i = clamp(crest.findIndex(([a]) => a > x), 1, crest.length - 1);
     const [[x0, z0], [x1, z1]] = [crest[i - 1]!, crest[i]!];
@@ -102,7 +112,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     const pine = !edge && lots() < 0.62;
     planted.push({ species: pine ? "pine" : "oak", x, y: 26.4, z: back(x) - deep, size: edge ? 0.2 + lots() * 0.26 : 0.6 + lots() * 0.42 });
   }
-  const trees = forest(renderer, bake, planted, true, small ? 2 : 3);
+  const trees = await forest(renderer, bake, planted, true, small ? 2 : 3);
   scene.add(trees.group);
   scene.add(
     scatter(bake, small ? 300 : 1100, 5, (r) => {
@@ -111,6 +121,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     }),
   );
 
+  await breathe();
   // Wooded hills beyond, and the brush at the foot of the trees.
   const hills = new THREE.PlaneGeometry(2600, 900, 150, 26).rotateX(-Math.PI / 2);
   const land = hills.getAttribute("position") as THREE.BufferAttribute;
@@ -124,11 +135,13 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
   const ridge = new THREE.Mesh(hills, clad(bake.get("turf", 512), { color: "#7c8a5e", tiles: 0.035 }));
   scene.add(ridge);
 
+  await breathe();
   // The haul road: rolled stone, darker where wheels run, and the berm that keeps trucks on it.
   const road = new THREE.PlaneGeometry(460, 21, small ? 90 : 230, 84).rotateX(-Math.PI / 2);
   const at = road.getAttribute("position") as THREE.BufferAttribute;
   const shade = new Float32Array(at.count * 4);
   for (let i = 0; i < at.count; i++) {
+    if (i % 512 === 0) await breathe();
     const [x, z] = [at.getX(i), at.getZ(i) + 53.5];
     const wander = Math.sin(x * 0.021) * 0.3 + Math.sin(x * 0.067 + 1) * 0.14;
     let rut = 0;
@@ -138,6 +151,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     shade.set([1 - rut * 0.34, 1 - rut * 0.35, 1 - rut * 0.36, edge], i * 4);
   }
   road.setAttribute("color", new THREE.BufferAttribute(shade, 4));
+  await breathe();
   road.computeVertexNormals();
   const way = new THREE.Mesh(road, clad(bake.get("gravel", 512), { color: "#cfc6b6", tiles: 0.3, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   way.receiveShadow = true;
@@ -153,6 +167,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
   const guard = new THREE.Mesh(berm, clad(bake.get("floor", 512), { color: "#d2c4ab", tiles: 0.35 }));
   guard.castShadow = guard.receiveShadow = true;
   scene.add(guard);
+  await breathe();
   scene.add(
     scatter(bake, small ? 400 : 1500, 23, (r) => {
       const x = -130 + r() * 260;
@@ -165,7 +180,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
   /* ---------- The plant and what feeds it ---------- */
   const steel = finishes(bake, true);
   steel.body = clad(bake.get("paint", 512), { color: "#d8cfb4", tiles: 0.7, dust: 0.45, clearcoat: 0.2, clearcoatRoughness: 0.5 });
-  const works = plant(steel, { timing: involute(24, 0.01), pinion: involute(DRIVE.pinion, DRIVE.module), wheel: involute(DRIVE.wheel, DRIVE.module) }, FAN);
+  const works = await plant(steel, { timing: involute(24, 0.01), pinion: involute(DRIVE.pinion, DRIVE.module), wheel: involute(DRIVE.wheel, DRIVE.module) }, FAN);
   works.group.position.set(PLANT[0], PAD, PLANT[1]);
   works.group.rotation.y = Math.PI;
   works.group.scale.setScalar(SIZE);
@@ -181,9 +196,10 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
       kit.add("galv", beam([at.x - ax * a, y - 1.3, at.z - az * a], [at.x + ax * b, Math.min(at.y, y + 0.8), at.z + az * b], 0.09, "L"));
     }
   };
-  const feed = conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [92, 1.6, -72], to: [PLANT[0] + 5.1 * SIZE, PAD + 15.1, PLANT[1]] });
+  const feed = await conveyor(steel, { ...AWAY, flat: 0.26, wing: 0.4, pulley: 0.32, speed: 2, name: "feed", from: [92, 1.6, -72], to: [PLANT[0] + 5.1 * SIZE, PAD + 15.1, PLANT[1]] });
   scene.add(feed.group);
   for (let x = 8; x < feed.long - 3; x += 11.4) trestle(feed.at(x, -0.98), feed.across, 0.85);
+  await breathe();
   const shot = heap(bake, { grain: 0.5, stones: small ? 700 : 2200, colour: "#a89f90", seed: 91 });
   shot.size(17);
   shot.group.position.set(98, 0, -76);
@@ -219,17 +235,21 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     g.setIndex(index.filter((_, i) => Math.floor(i / 6) % 3 < 2));
     return g;
   })();
-  const piles = SPOTS.map(([x, z], i) => {
+  const raised = async (i: number) => {
+    await breathe();
+    const [x, z] = SPOTS[i]!;
     const { colour, grain, stones, sand } = STONE[i]!;
     const pile = heap(bake, { grain, stones: small ? stones >> 1 : stones, colour, seed: i * 5 + 2, sand });
     pile.group.position.set(x, 0, z);
     const ringMaterial = new THREE.MeshBasicMaterial({ color: "#d7ff3e", transparent: true, opacity: 0.95, toneMapped: false, depthWrite: false, fog: false });
     const ring = new THREE.Mesh(dash, ringMaterial);
     ring.position.set(x, 0.12, z);
-    const arm = stacker(steel, `stacker${i}`, [FEET[i]![0], TAIL, FEET[i]![1]], [x, z]);
+    const arm = await stacker(steel, `stacker${i}`, [FEET[i]![0], TAIL, FEET[i]![1]], [x, z]);
     scene.add(pile.group, ring, arm.group);
     return { i, x, z, pile, ring, ringMaterial, arm, long: arm.long, head: arm.head, shown: 0, r: radius(1000), goal: radius(1000), cap: 1, capGoal: 1, rate: 0, over: 0 };
-  });
+  };
+  const piles: Awaited<ReturnType<typeof raised>>[] = [];
+  for (let i = 0; i < SPOTS.length; i++) piles.push(await raised(i));
   type Pile = (typeof piles)[number];
   const seat = (p: Pile) => {
     if (Math.abs(p.r - p.shown) > 0.004) {
@@ -282,8 +302,8 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
   /* ---------- Trucks and the loader ---------- */
   const semiAxles = [0, 3.35, 4.57, 14.33, 15.55];
   const dumpAxles = [0, 4.27, 5.59];
-  const semi = rig(rigFinishes(bake, "#e9e4d8", true), bake, { kind: "semi", axles: semiAxles }, STONE[1]!.colour);
-  const passer: RigModel | undefined = small ? undefined : rig(rigFinishes(bake, "#a33a26", true), bake, { kind: "dump", axles: dumpAxles }, STONE[0]!.colour);
+  const semi = await raise(rigFinishes(bake, "#e9e4d8", true), bake, { kind: "semi", axles: semiAxles }, STONE[1]!.colour);
+  const passer: RigModel | undefined = small ? undefined : await raise(rigFinishes(bake, "#a33a26", true), bake, { kind: "dump", axles: dumpAxles }, STONE[0]!.colour);
   scene.add(semi.group);
   if (passer) scene.add(passer.group);
   const stopAt = ENTER - (SPOTS[1][0] - (semi.bed.from + semi.bed.to) / 2);
@@ -291,7 +311,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     { axles: axles(under("semi", semiAxles)), engine: engine(), fifth: semi.fifth, light: [5700, 0.95, 1.2, 1.5, 4050, 6, 1.45, 3.7], heavy: [5700, 0.95, 1.2, 1.5, 26700, 5.85, 1.95, 3.7], stop: stopAt, out: ENTER + 150, speed: 8, start: stopAt - 46 },
     ...(passer ? [{ axles: axles(under("dump", dumpAxles)), engine: engine(), fifth: 0, light: [9000, 2.4, 1.4, 1.9], heavy: [22000, 3.6, 1.75, 1.9], out: ENTER + 190, speed: 9, start: 90 }] : []),
   ];
-  const digger = loader(rigFinishes(bake, "#d79a1c", true), bake, STONE[1]!.colour);
+  const digger = await loader(rigFinishes(bake, "#d79a1c", true), bake, STONE[1]!.colour);
   scene.add(digger.group);
   const SPILL = 90;
   const spill = new THREE.InstancedMesh(strewn()[2]!, clad(bake.get("stone", 512), { color: STONE[1]!.colour, tiles: 1.2, fixed: false }), SPILL);
@@ -382,31 +402,10 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
 
   await breathe();
   /* ---------- Camera ---------- */
-  let [w, h] = [0, 0];
-  let dist = 240;
   let lean = 0;
   let lift = 0;
   let [px, py] = [0, 0];
   let clock = 3;
-  const wide = () => w >= 1000;
-  const resize = () => {
-    const stage = canvas.parentElement!;
-    [w, h] = [stage.clientWidth, stage.clientHeight];
-    if (!w || !h) return;
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, w * h > 1_400_000 ? 1.5 : 2));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    // The yard is about 120 m across. On a wide screen it fills the room beside the copy; on a phone, all of it.
-    const words = document.createRange();
-    words.selectNodeContents(root.querySelector("h1")!);
-    const room = wide() ? clamp((w - words.getBoundingClientRect().right) / w, 0.46, 0.62) : 1;
-    const across = wide() ? 108 / room : 106;
-    dist = Math.max(across / (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect), 128);
-    if (wide()) camera.setViewOffset(w, h, -w * (0.5 - room / 2), h * 0.012, w, h);
-    else camera.clearViewOffset();
-    camera.updateProjectionMatrix();
-    frame.poke();
-  };
   const aim = new THREE.Vector3();
   const look = (dt: number) => {
     lean = mix(lean, px, Math.min(1, dt * 2.2));
@@ -426,9 +425,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
 
   let first = true;
   let count = 0;
-  const ready = warm(renderer, scene, camera, () => frame.poke());
-  const frame = loop(root, (dt) => {
-    if (!w || !ready()) return;
+  function move(dt: number) {
     if (!reduced) clock += dt;
     for (const p of piles) {
       const k = reduced ? 1 : 1 - Math.exp(-dt * 4.5);
@@ -444,30 +441,22 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
     work(Math.min(dt, 0.1));
     trees.sway(0.3, 0.1, clock);
     look(dt);
-    renderer.shadowMap.needsUpdate = first || count++ % (small ? 3 : 2) === 0;
-    renderer.render(scene, camera);
+    if (count++ % (small ? 3 : 2) === 0) renderer.shadowMap.needsUpdate = true;
+  }
+  s.after = () => {
     pins();
     if (first) {
       first = false;
       onFirst();
     }
-  });
-  new ResizeObserver(resize).observe(canvas.parentElement!);
+  };
   if (!reduced && matchMedia("(hover: hover)").matches) {
     root.addEventListener("pointermove", (e) => {
       px = (e.clientX / innerWidth) * 2 - 1;
       py = (e.clientY / innerHeight) * 2 - 1;
     });
   }
-  canvas.addEventListener("webglcontextlost", (e) => {
-    e.preventDefault();
-    root.classList.remove("lit");
-  });
-  canvas.addEventListener("webglcontextrestored", () => {
-    root.classList.add("lit");
-    frame.poke();
-  });
-
+  void s.open();
   return {
     set(made, caps) {
       const top = Math.max(...made, 1);
@@ -482,7 +471,7 @@ export async function yard(root: HTMLElement, canvas: HTMLCanvasElement, place: 
         }
       });
       if (first) plan = round(SPOTS[1][0] - 3.3, SPOTS[1][1] + Math.sqrt(Math.max(4, piles[1]!.goal ** 2 - 10.9)) + 1.5, LOAD - 2.35);
-      frame.poke();
+      s.frame.poke();
     },
   };
 }

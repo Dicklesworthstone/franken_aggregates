@@ -44,7 +44,6 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
 
   let wide = 2;
   const s = studio(box, canvas, 26, (dt) => step(dt), (w, h) => (wide = w / h));
-  s.hold = true;
   const { scene, camera, renderer } = s;
   camera.near = 0.2;
   camera.far = 600;
@@ -57,11 +56,11 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
 
   await breathe();
   /* ---------- The pit behind ---------- */
-  scene.add(floor(bake, 260, 180, { tint: "#cfc3ae", rise, grid: small ? 130 : 210 }));
+  scene.add(await floor(bake, 260, 180, { tint: "#cfc3ae", rise, grid: small ? 130 : 210 }));
   const lower = [[-95, -26], [-50, -40], [6, -44], [60, -38], [105, -20]] as const;
   const upper = [[-105, -38], [-54, -52], [6, -56], [64, -50], [115, -32]] as const;
-  scene.add(face(bake, { path: lower, foot: 0, high: 13, seed: 4, shelf: 16, step: 0.35 }));
-  scene.add(face(bake, { path: upper, foot: 11.6, high: 12, seed: 9, shelf: 40, soil: true, step: small ? 0.6 : 0.45 }));
+  scene.add(await face(bake, { path: lower, foot: 0, high: 13, seed: 4, shelf: 16, step: 0.35 }));
+  scene.add(await face(bake, { path: upper, foot: 11.6, high: 12, seed: 9, shelf: 40, soil: true, step: small ? 0.6 : 0.45 }));
   scene.add(scatter(bake, small ? 400 : 900, 5, (r) => ({ x: (r() - 0.3) * 150, y: 0, z: -35 - 7 * r(), size: 0.12 + r() ** 4 * 1.2 })));
   scene.add(scatter(bake, 500, 8, (r) => ({ x: -8 + r() * 26, y: 0, z: -3 + r() * 6, size: 0.02 + r() ** 3 * 0.09 })));
   const planted = Array.from({ length: small ? 26 : 64 }, (_, i) => {
@@ -70,7 +69,7 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
     if (edge) return { species: "oak" as const, x, y: 23.4, z: -63 - ((i * 7) % 3), size: 0.24 + ((i * 13) % 10) / 40 };
     return { species: i % 5 === 1 ? ("oak" as const) : ("pine" as const), x, y: 23.4, z: -67 - ((i * 37) % 22), size: 0.8 + ((i * 29) % 10) / 30 };
   });
-  const wood = forest(renderer, bake, planted, true);
+  const wood = await forest(renderer, bake, planted, true);
   scene.add(wood.group);
   const apron = new THREE.Mesh(new THREE.BoxGeometry(29, 0.16, 5.4).translate(6.2, 0.02, 0), clad(bake.get("concrete"), { tiles: 0.22, dust: 0.75 }));
   apron.receiveShadow = true;
@@ -78,10 +77,14 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
 
   await breathe();
   /* ---------- The truck that feeds it ---------- */
-  scene.add(pad(bake), rubble(bake, small ? 260 : 700), hauler(bake, small));
+  scene.add(pad(bake));
+  await breathe();
+  scene.add(rubble(bake, small ? 260 : 700));
+  await breathe();
+  scene.add(await hauler(bake, small));
   await breathe();
   /* ---------- The line ---------- */
-  const machines = plant(finishes(bake, small), act.first);
+  const machines = await plant(finishes(bake, small), act.first);
   scene.add(machines.group);
   await breathe();
   const white = new THREE.Color();
@@ -139,7 +142,7 @@ export async function line(box: HTMLElement, canvas: HTMLCanvasElement, settled:
     chips.put(labels.crusher, JAW.shaft[0] + 0.25, JAW.shaft[1] + 1.05, 0, view === "line" || view === "jaw");
     chips.put(labels.screen, SCREEN.rest[0] + 0.6, SCREEN.rest[1] + 1.75, 0, view === "line" || view === "screen");
   }
-  s.hold = false;
+  void s.open();
   return {
     set(flow, crusher, screen) {
       Object.assign(goal, { flow, crusher, screen });

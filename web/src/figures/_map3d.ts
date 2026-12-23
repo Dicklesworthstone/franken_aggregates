@@ -185,6 +185,7 @@ export function relief(root: HTMLElement, canvas: HTMLCanvasElement, states: Sta
     if (code) onPick(code);
   });
 
+  void s.open();
   return {
     pick(code, label, reach) {
       const b = by.get(code);

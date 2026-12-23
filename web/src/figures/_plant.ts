@@ -4,6 +4,7 @@
  * anything moves: `pose` puts every part where the physics says it is.
  */
 import * as THREE from "three";
+import { breathe } from "./lib";
 import { clad, type Bakery } from "./_matter";
 import { bar, beam, bolt, bolts, coil, flywheel, gear, grating, hub, join, Kit, motor, pillow, plate, rail, ring, roll, sheave, slab, turned, vbelts, type G } from "./_parts";
 import { CHUTES, DECK, DECKS, FEEDER, HOP, HOPPER, HOUSING, JAW, LEAN, LIP, MAIN, PAN, PRODUCTS, SCREEN, TAIL, type Belt, type Slide } from "./_plan";
@@ -76,7 +77,7 @@ const mesh = (g: G, m: THREE.Material) => {
 };
 
 /* ---------- Jaw crusher ---------- */
-function crusher(f: Finishes) {
+async function crusher(f: Finishes) {
   const group = new THREE.Group();
   group.position.set(...JAW.shaft);
   const { half, liner, foot, seat, flywheel: fw } = JAW;
@@ -134,6 +135,7 @@ function crusher(f: Finishes) {
   // Main bearings on the side plates.
   for (const s of [-1, 1]) kit.add("body", pillow(0.13, 0.2).translate(0, 0, s * 0.77));
 
+  await breathe();
   // Stand: four columns, sills and braces down to the footings.
   const floor = -JAW.shaft[1];
   for (const z of [-0.72, 0.72]) {
@@ -147,6 +149,7 @@ function crusher(f: Finishes) {
   }
   kit.add("galv", beam([-1.55, floor + 0.5, -0.72], [0.95, -2.5, -0.72], 0.12, "L"), beam([-1.55, -2.3, -0.72], [0.95, floor + 0.5, -0.72], 0.12, "L"));
 
+  await breathe();
   // Motor on its rails behind the machine.
   const [mx, my] = JAW.motor.at;
   kit.add("body", motor(0.29, 1.0).translate(mx, my, -fw.z - 0.72));
@@ -155,6 +158,7 @@ function crusher(f: Finishes) {
   kit.add("rubber", vbelts([0, 0], fw.r - 0.006, [mx, my], JAW.motor.r - 0.004, 6, 0.037, -fw.z));
   group.add(kit.build(f));
 
+  await breathe();
   // Shaft: turns with the flywheels, its eccentric lobes and the inner races.
   const shaft = new THREE.Group();
   const turning = new Kit<Finish>();
@@ -169,6 +173,7 @@ function crusher(f: Finishes) {
   small.add(mesh(sheave(JAW.motor.r, 6, 0.045, 0.037), f.steel));
   group.add(small);
 
+  await breathe();
   // Pitman: a cast beam hung on the eccentric through two rows of rollers.
   const pitman = new THREE.Group();
   const [mt, mb] = JAW.moving;
@@ -191,6 +196,7 @@ function crusher(f: Finishes) {
   cast.add("steel", slab(0.12, 0.1, 0.12, 0.1, -1.72, 0.3));
   pitman.add(cast.build(f));
   group.add(pitman);
+  await breathe();
   const COUNT = 17;
   const [inner, mid] = [0.18, 0.214];
   const rollers = new THREE.InstancedMesh(bar(0.0335, 0.2, 0, 0, 0, 14), f.bright, COUNT * 2);
@@ -350,7 +356,7 @@ function mounts(f: Finishes, m: Shaken, wide: number, still: THREE.Group) {
   };
 }
 
-function feeder(f: Finishes, o: Outlines) {
+async function feeder(f: Finishes, o: Outlines) {
   const group = new THREE.Group();
   const box = new THREE.Group();
   box.position.set(...FEEDER.rest);
@@ -367,6 +373,7 @@ function feeder(f: Finishes, o: Outlines) {
   deck.rotation.z = PAN.tilt;
   deck.position.set(PAN.at[0], PAN.at[1], 0);
   box.add(deck);
+  await breathe();
   // Exciter case, open toward the reader.
   const mid = [(FEEDER.shafts[0][0] + FEEDER.shafts[1][0]) / 2, (FEEDER.shafts[0][1] + FEEDER.shafts[1][1]) / 2] as const;
   const turn = FEEDER.stroke;
@@ -377,11 +384,13 @@ function feeder(f: Finishes, o: Outlines) {
   // Brackets over the springs.
   for (const x of [-FEEDER.half, FEEDER.half]) for (const z of [-0.74, 0.74]) kit.add("body", slab(0.5, 0.03, 0.34, x, -FEEDER.drop + 0.015, z * 0.945), slab(0.03, 0.18, 0.2, x - 0.14, -FEEDER.drop + 0.1, z), slab(0.03, 0.18, 0.2, x + 0.14, -FEEDER.drop + 0.1, z));
   box.add(kit.build(f));
+  await breathe();
   const drive = exciter(f, FEEDER, o.timing, -0.5, 0.34, 0.4);
   box.add(drive.group);
   group.add(box);
   const still = new THREE.Group();
   const seats = mounts(f, FEEDER, 0.74, still);
+  await breathe();
   const base = FEEDER.rest[1] - FEEDER.drop - FEEDER.spring.height - 0.21;
   const frame = new Kit<Finish>();
   for (const z of [-0.74, 0.74]) {
@@ -466,7 +475,7 @@ function cloth({ open, slot, wire }: (typeof DECKS)[number], long: number, wide:
   return g;
 }
 
-function screen(f: Finishes, o: Outlines) {
+async function screen(f: Finishes, o: Outlines) {
   const group = new THREE.Group();
   const box = new THREE.Group();
   const { long, wide } = DECK;
@@ -497,6 +506,7 @@ function screen(f: Finishes, o: Outlines) {
   for (const x of [-1.95, -1.1, -0.42, 0.42, 1.1, 1.95]) kit.add("body", slab(0.07, 1.55, 0.05, x, -0.12, zf - 0.035));
   for (const z of [-1, 1]) kit.add("body", slab(L * 2 - 0.3, 0.07, 0.05, 0, B + 0.09, z * (wide + 0.055)));
   for (const d of DECKS) {
+    await breathe();
     kit.add("worn", cloth(d, long, wide).translate(0, d.y, 0));
     for (let x = -long + 0.25; x <= long; x += 0.6) {
       kit.add("body", bar(0.045, wide * 2, x, d.y - 0.12, 0, 16));
@@ -511,9 +521,11 @@ function screen(f: Finishes, o: Outlines) {
   kit.add("worn", slab(LIP.x[1] - LIP.x[0], 0.024, wide * 2 - 0.04, (LIP.x[0] + LIP.x[1]) / 2, LIP.y - 0.012, 0));
   for (const z of [-0.5, 0, 0.5]) kit.add("body", slab(0.1, 0.12, 0.02, TAIL.x - 0.07, LIP.y - 0.085, z));
   for (const x of [-SCREEN.half, SCREEN.half]) for (const z of [-0.95, 0.95]) level.add("body", slab(0.52, 0.03, 0.28, x, -SCREEN.drop + 0.015, z), slab(0.03, 0.44, 0.22, x - 0.17, -SCREEN.drop + 0.24, z - Math.sign(z) * 0.03), slab(0.03, 0.44, 0.22, x + 0.17, -SCREEN.drop + 0.24, z - Math.sign(z) * 0.03));
+  await breathe();
   const decks = kit.build(f);
   decks.rotation.z = LEAN;
   box.add(decks, level.build(f));
+  await breathe();
   const drive = eccentric(f, wide);
   box.add(drive.group);
   const pulley = mesh(sheave(0.16, 3, 0.045), f.steel);
@@ -521,6 +533,7 @@ function screen(f: Finishes, o: Outlines) {
   box.add(pulley);
   group.add(box);
 
+  await breathe();
   const still = new THREE.Group();
   const seats = mounts(f, SCREEN, 0.95, still);
   const base = SCREEN.rest[1] - SCREEN.drop - SCREEN.spring.height - 0.21;
@@ -576,7 +589,7 @@ function screen(f: Finishes, o: Outlines) {
 }
 
 /* ---------- Belt conveyors ---------- */
-export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
+export async function conveyor(f: Finishes, b: Belt, o?: Outlines) {
   const group = new THREE.Group();
   const [from, to] = [new V3(...b.from), new V3(...b.to)];
   const long = from.distanceTo(to);
@@ -636,6 +649,7 @@ export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
   belt.computeVertexNormals();
   kit.add("rubber", belt);
 
+  await breathe();
   // Stringers and the bracing between them.
   const out = wide + 0.09;
   const sets: number[] = [];
@@ -651,6 +665,7 @@ export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
   const rolls: { at: THREE.Matrix4; r: number; way: number }[] = [];
   const pose = (x: number, yy: number, z: number, tilt: number) => new THREE.Matrix4().makeRotationX(tilt).setPosition(x, yy, z);
   for (const x of sets) {
+    await breathe();
     const drop = -thick - r;
     rolls.push({ at: pose(x, drop, 0, 0), r, way: 1 });
     for (const s of [-1, 1]) rolls.push({ at: pose(x + 0.0, drop + (wing / 2 + 0.02) * end, s * (flat + (wing / 2 + 0.02) * Math.cos(trough) + 0.014), -s * trough), r, way: 1 });
@@ -677,6 +692,7 @@ export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
     wheels.push({ mesh: m, of });
   });
 
+  await breathe();
   // Pulleys: a lagged drum at the head, a winged one at the tail that sheds stones.
   const head = new THREE.Group();
   head.position.set(long, 0.02 - R, 0);
@@ -691,6 +707,7 @@ export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
   for (let i = 0; i < 10; i++) wings.add("dark", slab(R - thick - 0.04, 0.012, wide * 2 + 0.04, (R - thick + 0.04) / 2, 0, 0).rotateZ((i / 10) * Math.PI * 2), slab(0.05, 0.014, wide * 2 + 0.04, 0, R - thick - 0.007, 0).rotateZ((i / 10) * Math.PI * 2 - Math.PI / 2));
   wings.add("bright", bar(0.035, wide * 2 + 0.44, 0, 0, 0, 20));
   tail.add(wings.build(f));
+  await breathe();
   for (const [x, rr] of [[long, 0.045], [0, 0.035]] as const) for (const s of [-1, 1]) kit.add("body", pillow(rr, 0.07).translate(x, 0.02 - R, s * (wide + 0.13))), kit.add("galv", slab(0.34, 0.03, 0.12, x, 0.02 - R - 0.115, s * (wide + 0.13)), slab(0.3, Math.max(0.02, Math.abs(-0.32 - (0.02 - R - 0.13))), 0.03, x - (x ? 0.02 : 0), (-0.32 + 0.02 - R - 0.13) / 2, s * (wide + 0.1)));
 
   // The main belt shows its drive: a pinion on the motor's shaft and a wheel on the drum's.
@@ -715,6 +732,7 @@ export function conveyor(f: Finishes, b: Belt, o?: Outlines) {
     kit.add("cut", new THREE.ExtrudeGeometry(shell, { depth: 0.008, bevelEnabled: false }).translate(0, 0, near + 0.06) as G);
     kit.add("galv", slab(0.5, 0.03, 0.6, at[0], at[1] - 0.2, near - 0.5));
   }
+  await breathe();
   head.add(drum.build(f));
   group.add(head, tail, kit.build(f));
 
@@ -759,13 +777,18 @@ export function turning(time: number): Motion {
   return { jaw: [jaw, Math.sin(jaw) * 0.004], feeder: [0, 0, 0, one, -one], screen: [0, 0, 0, two, -two], time };
 }
 /** `away`: the belts that carry the products off, if not the usual four. */
-export function plant(f: Finishes, o: Outlines, away: readonly Belt[] = PRODUCTS) {
+export async function plant(f: Finishes, o: Outlines, away: readonly Belt[] = PRODUCTS) {
   const group = new THREE.Group();
-  const jaw = crusher(f);
-  const feed = feeder(f, o);
-  const sort = screen(f, o);
-  const main = conveyor(f, MAIN, o);
-  const products = away.map((b) => conveyor(f, b));
+  const jaw = await crusher(f);
+  await breathe();
+  const feed = await feeder(f, o);
+  await breathe();
+  const sort = await screen(f, o);
+  await breathe();
+  const main = await conveyor(f, MAIN, o);
+  const products: Awaited<ReturnType<typeof conveyor>>[] = [];
+  for (const b of away) products.push(await conveyor(f, b));
+  await breathe();
   group.add(jaw.group, feed.group, sort.group, main.group, ...products.map((p) => p.group));
   const kit = new Kit<Finish>();
   // Chutes, with the walls toward the reader left as thin cut edges.
@@ -790,6 +813,7 @@ export function plant(f: Finishes, o: Outlines, away: readonly Belt[] = PRODUCTS
       if (!wall) kit.add("cut", slide({ ...p, half: [p.half[0], p.half[1] + 0.002, 0.006], at: [p.at[0], p.at[1], p.at[2] + p.half[2]] }));
     }
   }
+  await breathe();
   // Bents under the belts.
   const post = (p: THREE.Vector3, half: number, { x: ax, z: az }: THREE.Vector3, splay = 0.12, foot = 0.45) => {
     for (const s of [-half, half]) {
