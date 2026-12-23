@@ -1,0 +1,15 @@
+{
+  "roster_id": "bd-019.07.captured.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-mines", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-mines-again", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-pa", "world": "Reality" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-va", "world": "Reality" },
+    { "required_detail_fields": ["missing", "staged", "synthetic"], "step": "stage", "world": "Reality" },
+    { "required_detail_fields": ["manifest_sha256", "source_count", "synthetic"], "step": "corpus-build", "world": "Reality" },
+    { "required_detail_fields": [], "step": "claim-show", "world": "Reality" },
+    { "required_detail_fields": ["value"], "step": "sum-of-states", "world": "Reality" },
+    { "required_detail_fields": [], "step": "mixed-kinds", "world": "Reality" }
+  ]
+}

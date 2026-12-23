@@ -15,6 +15,7 @@ pub mod registry;
 pub mod remedy;
 pub mod rider_status;
 pub mod runtime_commands;
+pub mod table_claims;
 
 use std::fs::File;
 use std::io::Read;
@@ -279,7 +280,8 @@ fn execute(
         "robot-docs schemas" => Ok(metadata(json!({
             "envelope":ENVELOPE_SCHEMA_V1, "argv":registry.verbs(),
             "input_schemas":["fquarry.unit-query.v1","fquarry.time-query.v1",
-                "fquarry.claim-query.v1","fquarry.ledger-query.v1","fquarry.intake.v1"],
+                "fquarry.claim-query.v1",table_claims::TABLE_QUERY_SCHEMA,
+                "fquarry.ledger-query.v1","fquarry.intake.v1"],
             "unit_example":catalog::unit_example(),
             "synthetic_intake":runtime_commands::input_contracts(),
             "claim_decision":{
@@ -360,11 +362,14 @@ fn execute(
             command.options.get("show-open").map(String::as_str),
             command.options.get("workflow").map(String::as_str),
         ),
-        path if path.starts_with("claim ") => queries::query_claim_with_options(
-            path,
-            &local_input(command, provenance)?,
-            command.flags.contains("show-flip"),
-        ),
+        path if path.starts_with("claim ") => {
+            let input = local_input(command, provenance)?;
+            if table_claims::is_table_query(&input) {
+                table_claims::show(path, &input)
+            } else {
+                queries::query_claim_with_options(path, &input, command.flags.contains("show-flip"))
+            }
+        }
         path if path.starts_with("ledger ") && command.options.contains_key("cell") => {
             use fquarry_runtime::intake::LedgerReadSelector;
             let invalid = |message: &str| QueryError {

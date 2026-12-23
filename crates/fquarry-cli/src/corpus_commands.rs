@@ -24,6 +24,7 @@ use fquarry_wire::corpus::delimited::{
 };
 use fquarry_wire::corpus::pdf_table::PdfExtractorPin;
 use fquarry_wire::corpus::quarantine_worker::QuarantineWorkerResult;
+use fquarry_wire::corpus::roster::RosterAgreement;
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CORPUS_WIRE_BUDGET, CompiledSourceRef, CorpusTier, FMT_CORPUS_1,
     FMT_DIALECT_1, LineageRoleWire, MeasurementLineageWire, QuarantineReportWire,
@@ -57,6 +58,8 @@ struct DialectRegistryDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pdf_extractor: Option<PdfExtractorPin>,
     dialects: Vec<DialectDocRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roster_agreement: Option<RosterAgreement>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

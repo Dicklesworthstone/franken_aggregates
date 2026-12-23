@@ -508,6 +508,31 @@ state regrets, $110 worst regret after cost and $90 net reduction. Both worlds r
 possible after either outcome. These are synthetic producer controls, not the held
 ten-card BD-040 pilot, independent gate admission or proof of real-world usefulness.
 
+### Claims on stored tables: fquarry.table-claim-query.v1
+
+`claim show --input` also answers from the tables that `fquarry-ingest adopt` stored (BD-019.07). No other claim
+route takes this schema (FQUARRY-REF-492, exit 2).
+
+| Field | Meaning |
+|---|---|
+| `schema` | `"fquarry.table-claim-query.v1"` |
+| `store` | The folder that `adopt` wrote |
+| `claims` | Between 1 and 128 of `{claim, receipt_sha256, support, period}` |
+| `operation` | Optional: `sum`, or `ratio` or `compare` of exactly two claims |
+
+`claim` is an id from core's `MEASURES`; an unknown one refuses with the list. `receipt_sha256` is the mirror
+receipt of the file. `support` is a postal code, or `US` for every row of a file that names states. `period` is a
+year and is left out for a list as it stood at the capture.
+
+Each answer gives value, unit, support, period, capture time, publisher, licence tier, the digests of receipt,
+content, terms and rows, the rows used and excluded, and findings such as a printed total that differs. A
+combination comes in `result`, only for claims of one measure (FQUARRY-REF-101, exit 3). The rows' digest is
+checked before the first row is read. A missing or changed file, or a record of another receipt, refuses with
+FQUARRY-REF-267 (exit 8). World is Reality for a public capture. If any file is a fixture, it is Sim and
+`synthetic` is true. The route writes nothing and fetches nothing.
+
+No claim: the store's digests show that the bytes are those that `adopt` wrote, not that the publisher is right.
+
 ### Ledger input: fquarry.ledger-query.v1
 
 A minimal genesis request, usable only for an already initialized matching cell, is:

@@ -1,0 +1,24 @@
+{
+  "roster_id": "bd-019.07.e2e.v1",
+  "schema": "fquarry.step_roster.v1",
+  "steps": [
+    { "required_detail_fields": ["endpoint_status", "receipt_id"], "step": "capture", "world": "Sim" },
+    { "required_detail_fields": ["endpoint_status", "receipt_id"], "step": "capture-pa", "world": "Sim" },
+    { "required_detail_fields": ["endpoint_status", "receipt_id"], "step": "capture-va", "world": "Sim" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt", "world": "Sim" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-again", "world": "Sim" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-pa", "world": "Sim" },
+    { "required_detail_fields": ["content_sha256", "files_written", "rows", "rows_sha256"], "step": "adopt-va", "world": "Sim" },
+    { "required_detail_fields": ["missing", "staged", "synthetic"], "step": "stage", "world": "Sim" },
+    { "required_detail_fields": ["manifest_sha256", "source_count", "synthetic"], "step": "corpus-build", "world": "Sim" },
+    { "required_detail_fields": ["reason"], "step": "real-only", "world": "Sim" },
+    { "required_detail_fields": ["result"], "step": "claim-show", "world": "Sim" },
+    { "required_detail_fields": [], "step": "claim-pa", "world": "Sim" },
+    { "required_detail_fields": [], "step": "mixed-kinds", "world": "Sim" },
+    { "required_detail_fields": ["reason"], "step": "tamper", "world": "Sim" },
+    { "required_detail_fields": ["reason"], "step": "tampered-terms", "world": "Sim" },
+    { "required_detail_fields": [], "step": "tampered-rows", "world": "Sim" },
+    { "required_detail_fields": ["endpoint_status", "receipt_id"], "step": "unavailable", "world": "Sim" },
+    { "required_detail_fields": ["reason"], "step": "adopt-unavailable", "world": "Sim" }
+  ]
+}
