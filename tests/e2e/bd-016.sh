@@ -14,7 +14,7 @@
 # Needs xtask, fquarry-verify and the xtask example fa_pin_case. Exit codes are battery.sh's.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-: "${BATTERY_PINS:?the folder with the pinned fa}"
+[[ -n "${BATTERY_PINS:-}" ]] || { echo "BATTERY_PINS: name the folder with the pinned fa" >&2; exit 5; }
 export BATTERY_PINS
 export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-016-$(date -u +%Y%m%dT%H%M%SZ)}"
 export BATTERY_CASE_DETAILS="fa_pin=/report/fa_commit binary_digest=/report/fa_sha256

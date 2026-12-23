@@ -141,6 +141,17 @@ fn evidence_status_four_variants_round_trip_and_lock_decoder_refuses_fifth_varia
     for rec in &doc.records {
         verify_m0_stack_use_record(rec).expect("valid M0 StackUseRecord");
         assert!(rec.plan_evidence_bundle.is_none());
+        let jcs = to_jcs_bytes(rec, VERIFY_BUDGET).expect("canonical JCS");
+        let (back, _): (StackUseRecord, _) = from_strict_json(&jcs, VERIFY_BUDGET).expect("decode");
+        assert_eq!(&back, rec);
+
+        // A row whose pin only the current HEAD, a branch or a short id could resolve.
+        for floating in ["HEAD", "origin/main", "455fd0fd"] {
+            let mut unpinned = rec.clone();
+            unpinned.pin.commit_or_version = floating.into();
+            let refusal = verify_m0_stack_use_record(&unpinned).unwrap_err();
+            assert_eq!(refusal.code, FQUARRY_REF_530);
+        }
     }
     let mut bundled = doc.records[0].clone();
     bundled.plan_evidence_bundle = Some(dig("bundle"));

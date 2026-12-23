@@ -18,7 +18,10 @@
 # Needs xtask, fquarry-verify and the xtask example qual_case. Exit codes are battery.sh's.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-: "${BATTERY_ROWS:?the folder with the adopted TxDOT tables}" "${QUAL_CAS_DIR:?the object folder of the mirror}"
+[[ -n "${BATTERY_ROWS:-}" && -n "${QUAL_CAS_DIR:-}" ]] || {
+  echo "BATTERY_ROWS and QUAL_CAS_DIR: name the folder with the adopted TxDOT tables and the mirror's object folder" >&2
+  exit 5
+}
 export BATTERY_ROWS
 export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-021.07-$(date -u +%Y%m%dT%H%M%SZ)}"
 export BATTERY_CASE_DETAILS="synthetic=/report/synthetic public_cut=/report/public_cut receipt=/report/receipt"

@@ -1863,6 +1863,8 @@ fn test_permission_receipt_ref_forged_rejected_by_open_lic_1_default() {
 #[test]
 fn the_owner_signs_with_one_key_and_only_the_signature_lines_change() {
     let dir = TempDir::new().expect("tempdir");
+    // A key is read only from a folder that nobody else can write to, and some hosts have umask 0002.
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).expect("private folder");
     let file = |name: &str| dir.path().join(name).display().to_string();
     let read = |name: &str| fs::read_to_string(file(name)).expect(name);
     let committed = fs::read_to_string(repo_root().join("registries/rider_dispositions.toml"))

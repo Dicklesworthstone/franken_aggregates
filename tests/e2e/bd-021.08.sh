@@ -13,7 +13,7 @@
 # Needs xtask, fquarry-verify and the xtask example matdb_case. Exit codes are battery.sh's.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-: "${BATTERY_PINS:?the folder with the pinned FrankenSim program}"
+[[ -n "${BATTERY_PINS:-}" ]] || { echo "BATTERY_PINS: name the folder with the pinned FrankenSim program" >&2; exit 5; }
 export BATTERY_PINS
 export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-021.08-$(date -u +%Y%m%dT%H%M%SZ)}"
 export BATTERY_CASE_DETAILS="frankensim_pin=/report/frankensim_commit compiler_binary_digest=/report/compiler_sha256

@@ -239,7 +239,7 @@ impl Cases for Pins {
     }
 
     fn run(&self, case: &str) -> Result<Finding, String> {
-        match case {
+        let finding = match case {
             "lock-rows" => self.lock_rows(),
             "fa-build" => self.judge("fa", &self.record("fa")?, self.program("fa")?),
             "frankensim-build" => self.judge(
@@ -283,7 +283,24 @@ impl Cases for Pins {
             // Without `--json`, fa prints a line for people and exits 0.
             "neg-missing-receipt" => self.fa("fa", &["--version"], false),
             other => Err(format!("unknown case `{other}`")),
-        }
+        }?;
+        // The registered build that the case is about, as its runner recorded it.
+        let component = if case.starts_with("frankensim") {
+            "frankensim"
+        } else {
+            "fa"
+        };
+        let build = self.record(component)?;
+        Ok(Finding {
+            report: json!({
+                "pin": build.commit,
+                "pinned_binary_digest": build.program_sha256,
+                "target_triple": build.target_triple,
+                "runner_id": build.runner_host,
+                "saw": finding.report,
+            }),
+            ..finding
+        })
     }
 }
 
