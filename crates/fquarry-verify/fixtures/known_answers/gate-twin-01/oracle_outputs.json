@@ -1,0 +1,19 @@
+{
+  "schema": "fquarry.gate_twin_01.oracle_outputs.v1",
+  "gate": "GATE-TWIN-01",
+  "milestone": "M0",
+  "oracles": [
+    {
+      "id": "b6-twin-refuters-py",
+      "source_path": "planning/brenner/deliverables/scripts/b6_twin_refuters.py",
+      "script_blake3": "f4c9f1f5dfcd64a32656bb1805ed391b579f15f9310b16beaf29967112dcc37c",
+      "stdout_blake3": "94e5b10ea82b20d2ce3d81c676a7bf4ba66070dd7fee87569458148bb79783fa"
+    },
+    {
+      "id": "x6-twin-cross-exam-py-decision-controls",
+      "source_path": "planning/brenner/deliverables/scripts/x6_twin_cross_exam.py",
+      "script_blake3": "a0b5fa8df609771bcffae265d5c9655ed1a97520daf9565d4cbf3a313b01d210",
+      "stdout_blake3": "13e7370c29eaf6a3e1773b417e009e063a17cee899d7def6d49e51b408742131"
+    }
+  ]
+}

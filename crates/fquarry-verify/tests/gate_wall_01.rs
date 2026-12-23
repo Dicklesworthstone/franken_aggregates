@@ -78,7 +78,7 @@ fn frozen_fixture_files_on_disk_match_embedded_bytes_and_cover_all_24_cases() {
             disk_digest, embedded_digest,
             "disk fixture {file_name} drifted from embedded bytes"
         );
-        assert_eq!(pin.name, format!("fixture:{id}"));
+        assert_eq!(pin.name, *id);
         assert_eq!(pin.digest, disk_digest);
         assert!(fixture.synthetic, "fixture {id} must be synthetic: true");
     }
@@ -309,19 +309,22 @@ fn planted_negatives_for_all_7_defects_and_all_10_mutated_controls() {
         assert_ne!(a.digest, b.digest, "cut must bind digest of {}", a.name);
     }
 
-    // Extra poisoned PinnedInput -> refused!
+    // A bundle may pin more, such as the oracle's output. That changes no answer.
     let mut extra_inputs = inputs.clone();
     extra_inputs.push(PinnedInput {
-        name: "fixture:POISON".into(),
-        digest: blake3_wire_digest(b"poison"),
-        provenance: FixtureProvenance::SealedGenerated,
+        name: "oracle".into(),
+        digest: blake3_wire_digest(b"what the oracle said"),
+        provenance: FixtureProvenance::ProtocolControl,
     });
-    assert!(rerun_gate_wall_01_v1(&extra_inputs, &argv).is_err());
+    assert_eq!(
+        rerun_gate_wall_01_v1(&extra_inputs, &argv).expect("rerun"),
+        out_cut1
+    );
 
     // Missing PinnedInput -> refused!
     assert!(rerun_gate_wall_01_v1(&inputs[1..], &argv).is_err());
 
-    // Duplicate PinnedInput (same len 24 by replacing last with first) -> refused!
+    // The first PinnedInput twice, in the place of the last -> refused!
     let mut dup_inputs = inputs.clone();
     dup_inputs[23] = dup_inputs[0].clone();
     assert!(rerun_gate_wall_01_v1(&dup_inputs, &argv).is_err());
@@ -462,7 +465,7 @@ fn planted_negatives_for_all_7_defects_and_all_10_mutated_controls() {
 
 /// Defect 2 fix: exercise `RegisteredEntryPoint::BuiltinGateWall01V1` through `gates::verify::verify_bundle`
 /// (positive signed bundle -> `Pass` exit 0, plus 5 mutated bundles -> `Fail` exit 8:
-/// omit step, reorder steps, duplicate step, alter expected output digest, extra poisoned input).
+/// omit step, reorder steps, duplicate step, alter expected output digest, poisoned input).
 #[test]
 fn verify_bundle_positive_and_mutated_bundles_for_builtin_gate_wall_01_v1() {
     assert_eq!(
@@ -622,9 +625,9 @@ fn verify_bundle_positive_and_mutated_bundles_for_builtin_gate_wall_01_v1() {
             );
             let mut out_digests = BTreeMap::new();
             if idx == 0
-                && let Some(d) = outputs_by_name.get("case:W01")
+                && let Some(d) = outputs_by_name.get("W01")
             {
-                out_digests.insert("case:W01".to_string(), d.clone());
+                out_digests.insert("W01".to_string(), d.clone());
             }
             let rec = VerifierStepRecord {
                 run_id: run_id.to_string(),
@@ -797,13 +800,9 @@ fn verify_bundle_positive_and_mutated_bundles_for_builtin_gate_wall_01_v1() {
     let r_alt = verify_bundle(&trust_root, &altered, &VerifyContext::default());
     assert!(matches!(r_alt.verdict(), GateVerdict::Fail { .. }));
 
-    // 5. Mutated bundle: extra poisoned PinnedInput (with updated recomputation digest so it reaches rerun_gate_wall_01_v1!) -> Fail (exit 8)!
+    // 5. Mutated bundle: a poisoned W01, with a recomputation claim that matches it, so that the rerun has to refuse it.
     let mut poisoned = pos_bundle;
-    poisoned.inputs.push(PinnedInput {
-        name: "fixture:POISON".to_string(),
-        digest: blake3_wire_digest(b"poison"),
-        provenance: FixtureProvenance::SealedGenerated,
-    });
+    poisoned.inputs[0].digest = blake3_wire_digest(b"poison");
     let poisoned_inputs_digest =
         blake3_wire_digest(&to_jcs_bytes(&poisoned.inputs, VERIFY_BUDGET).unwrap());
     for claim in &mut poisoned.independence {
@@ -821,7 +820,7 @@ fn verify_bundle_positive_and_mutated_bundles_for_builtin_gate_wall_01_v1() {
                 ..
             }
         ),
-        "expected Fail(RerunOutputMismatch) for extra poisoned input, got {:?}",
+        "expected Fail(RerunOutputMismatch) for a poisoned input, got {:?}",
         r_poison.verdict()
     );
 }

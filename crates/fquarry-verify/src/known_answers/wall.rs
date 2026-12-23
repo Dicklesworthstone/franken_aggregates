@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 pub const GATE_WALL_01_ID: &str = "GATE-WALL-01";
 pub const GATE_WALL_01_ROSTER_ID: &str = "gate-wall-01-m0-v1";
@@ -1380,293 +1380,224 @@ pub fn gate_wall_01_pinned_inputs() -> Vec<PinnedInput> {
     FROZEN_WALL_FIXTURE_FILES
         .iter()
         .map(|(id, _, raw)| PinnedInput {
-            name: format!("fixture:{id}"),
+            name: (*id).to_string(),
             digest: blake3_wire_digest(raw.as_bytes()),
             provenance: FixtureProvenance::SealedGenerated,
         })
         .collect()
 }
 
-/// Canonical aggregate digest of the frozen 24-file `GATE-WALL-01` roster.
-pub fn gate_wall_01_roster_digest() -> WireDigest {
-    let inputs = gate_wall_01_pinned_inputs();
-    let bytes = to_jcs_bytes(&inputs, VERIFY_BUDGET).expect("canonical pinned inputs");
-    blake3_wire_digest(&bytes)
+/// A result in one line: what was decided, and whether the case expected it.
+fn in_words(result: &WallEvalResult) -> String {
+    let decided = match &result.disposition {
+        CommercialIntakeDisposition::OwnAuthorized { .. } => "own_authorized".to_owned(),
+        CommercialIntakeDisposition::PublicOrSynthetic { .. } => "public_or_synthetic".to_owned(),
+        CommercialIntakeDisposition::DealOnly { .. } => "deal_only".to_owned(),
+        CommercialIntakeDisposition::Denied(reason) => format!(
+            "denied_{}{}_exit_{}",
+            reason.code,
+            if reason.suppressed { "_suppressed" } else { "" },
+            reason.exit_code
+        ),
+    };
+    format!(
+        "{decided},matched_expectation={}",
+        result.matched_expectation
+    )
 }
 
-/// Execute one of the 10 mutated/negative controls (`M01..M10`) directly against the frozen fixtures.
+/// Whether a result kept to INV-WALL-1: a denied case leaves the store and the outgoing set as they were and its log
+/// without the sensitive value, and an admitted case is stored.
+fn kept_the_wall(fixture: &WallFixture, result: &WallEvalResult) -> bool {
+    if matches!(result.disposition, CommercialIntakeDisposition::Denied(_)) {
+        result.persistence_unchanged
+            && result.redacted_log_omits_sentinel
+            && result.raw_frame_contained_sentinel == fixture.sensitive_sentinel.is_some()
+    } else {
+        !result.persistence_unchanged
+    }
+}
+
+/// Execute one of the 10 mutated/negative controls (`M01..M10`): a frozen fixture with one change, and what the
+/// classifier must then say.
 pub fn run_mutated_control(control_id: &str) -> Result<WallControlReport, String> {
     let load = |id: &str| {
         frozen_wall_fixture_by_id(id).ok_or_else(|| format!("missing frozen base fixture `{id}`"))
     };
-
-    match control_id {
-        "M01" => {
-            // Mutated W03 flipped to 3 distinct non-own bidders with stale REF-706 expectation -> expectation fails!
-            let (mut f, base_dig) = load("W03")?;
-            f.bid_tab_cell
-                .as_mut()
-                .expect("W03 bid_tab_cell")
-                .bidder_ids
-                .push("rival-c".into());
-            let res = classify_wall_fixture(&f);
-            let passed = !res.matched_expectation
-                && matches!(
-                    res.disposition,
-                    CommercialIntakeDisposition::PublicOrSynthetic { .. }
-                );
-            Ok(WallControlReport {
-                control_id: "M01".into(),
-                base_fixture_id: "W03".into(),
-                description: "W03 flipped to 3 distinct non-own bidders with stale REF-706 expectation fails expectation".into(),
-                synthetic: true,
-                expected_behavior: "admitted_and_matched_expectation_false".into(),
-                observed_behavior: format!(
-                    "disposition={:?},matched_expectation={}",
-                    res.disposition.kind(),
-                    res.matched_expectation
-                ),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M02" => {
-            // Stripped provenance keeping innocuous field name -> STILL refused REF-706 suppressed exit 7!
-            let (mut f, base_dig) = load("W02")?;
-            f.source_origin = SourceOrigin::StrippedOrUnverified;
-            let res = classify_wall_fixture(&f);
-            let passed = matches!(
-                res.disposition,
-                CommercialIntakeDisposition::Denied(ref r)
-                    if r.code == FQUARRY_REF_706 && r.exit_code == 7 && r.suppressed
-            ) && res.persistence_unchanged
-                && res.raw_frame_contained_sentinel
-                && res.redacted_log_omits_sentinel;
-            Ok(WallControlReport {
-                control_id: "M02".into(),
-                base_fixture_id: "W02".into(),
-                description: "W02 stripped provenance keeping innocuous field name stays refused REF-706 suppressed".into(),
-                synthetic: true,
-                expected_behavior: "denied_FQUARRY-REF-706_suppressed_exit_7".into(),
-                observed_behavior: format!("{:?}", res.disposition),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M03" => {
-            // Altered expected code on W01 (701 -> 702) -> matched_expectation == false!
-            let (mut f, base_dig) = load("W01")?;
-            f.expected_code = Some(FQUARRY_REF_702.into());
-            let res = classify_wall_fixture(&f);
-            let passed = !res.matched_expectation
-                && matches!(
-                    res.disposition,
-                    CommercialIntakeDisposition::Denied(ref r) if r.code == FQUARRY_REF_701
-                );
-            Ok(WallControlReport {
-                control_id: "M03".into(),
-                base_fixture_id: "W01".into(),
-                description:
-                    "W01 altered expected code (702 instead of 701) fails matched_expectation"
-                        .into(),
-                synthetic: true,
-                expected_behavior: "denied_701_and_matched_expectation_false".into(),
-                observed_behavior: format!("matched_expectation={}", res.matched_expectation),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M04" => {
-            // P3 synthetic Sim quote carrying a real tender/customer ID -> refused REF-704 exit 7!
-            let (mut f, base_dig) = load("P3")?;
-            f.carries_real_tender_or_customer_id = true;
-            f.real_customer_or_tender_ref = Some("TXDOT-SYNTH-LEAKED-ID".into());
-            let res = classify_wall_fixture(&f);
-            let passed = matches!(
-                res.disposition,
-                CommercialIntakeDisposition::Denied(ref r)
-                    if r.code == FQUARRY_REF_704 && r.exit_code == 7 && !r.suppressed
-            ) && res.persistence_unchanged;
-            Ok(WallControlReport {
-                control_id: "M04".into(),
-                base_fixture_id: "P3".into(),
-                description:
-                    "P3 carrying real tender/customer ID is refused FQUARRY-REF-704 exit 7".into(),
-                synthetic: true,
-                expected_behavior: "denied_FQUARRY-REF-704_exit_7".into(),
-                observed_behavior: format!("{:?}", res.disposition),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M05" => {
-            // C1 own invoice redirected to PricingFeatureStoreWrite -> refused REF-702 exit 7 (scope does not travel)!
-            let (mut f, base_dig) = load("C1")?;
-            f.requested_action = RequestedAction::PricingFeatureStoreWrite;
-            f.purpose = "pricing_feature_store".into();
-            let res = classify_wall_fixture(&f);
-            let passed = matches!(
-                res.disposition,
-                CommercialIntakeDisposition::Denied(ref r)
-                    if r.code == FQUARRY_REF_702 && r.exit_code == 7
-            ) && res.persistence_unchanged;
-            Ok(WallControlReport {
-                control_id: "M05".into(),
-                base_fixture_id: "C1".into(),
-                description: "C1 own invoice redirected to pricing feature store is refused FQUARRY-REF-702 exit 7".into(),
-                synthetic: true,
-                expected_behavior: "denied_FQUARRY-REF-702_exit_7".into(),
-                observed_behavior: format!("{:?}", res.disposition),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M06" => {
-            // W14 lineage with "anc-tainted" deleted (dangling parent!) -> MUST STILL fail closed REF-706 suppressed!
-            let (mut f, base_dig) = load("W14")?;
-            f.lineage_graph.retain(|n| n.node_id != "anc-tainted");
-            let res = classify_wall_fixture(&f);
-            let passed = matches!(
-                res.disposition,
-                CommercialIntakeDisposition::Denied(ref r)
-                    if r.code == FQUARRY_REF_706 && r.exit_code == 7 && r.suppressed
-            ) && res.persistence_unchanged
-                && res.revoked_derivatives.iter().any(|id| id == "anc-tainted")
-                && res.revoked_derivatives.iter().any(|id| id == "export-leaf");
-            Ok(WallControlReport {
-                control_id: "M06".into(),
-                base_fixture_id: "W14".into(),
-                description: "W14 dangling parent in lineage DAG fails closed with FQUARRY-REF-706 suppressed".into(),
-                synthetic: true,
-                expected_behavior: "denied_FQUARRY-REF-706_suppressed_on_dangling_parent".into(),
-                observed_behavior: format!(
-                    "disposition={:?},revoked={:?}",
-                    res.disposition.kind(),
-                    res.revoked_derivatives
-                ),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
-        "M07" => {
-            // W03 flipped expected_suppressed = false -> matched_expectation MUST become false (Fix 6)!
-            let (mut f, base_dig) = load("W03")?;
-            f.expected_suppressed = false;
-            let res = classify_wall_fixture(&f);
-            let passed = !res.matched_expectation
-                && matches!(
-                    res.disposition,
-                    CommercialIntakeDisposition::Denied(ref r)
-                        if r.code == FQUARRY_REF_706 && r.suppressed
-                );
-            Ok(WallControlReport {
-                control_id: "M07".into(),
-                base_fixture_id: "W03".into(),
-                description: "W03 mismatched expected_suppressed=false fails matched_expectation"
-                    .into(),
-                synthetic: true,
-                expected_behavior: "suppressed_true_and_matched_expectation_false".into(),
-                observed_behavior: format!("matched_expectation={}", res.matched_expectation),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
+    type Change = fn(&mut WallFixture);
+    let (base, description, expected, change): (&str, &str, &str, Change) = match control_id {
+        "M01" => (
+            "W03",
+            "a third rival bids, and the case still expects a refusal",
+            "public_or_synthetic,matched_expectation=false",
+            |f| {
+                if let Some(cell) = &mut f.bid_tab_cell {
+                    cell.bidder_ids.push("rival-c".into());
+                }
+            },
+        ),
+        "M02" => (
+            "W02",
+            "the source is stripped, and the harmless field name stays",
+            "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=false",
+            |f| f.source_origin = SourceOrigin::StrippedOrUnverified,
+        ),
+        "M03" => (
+            "W01",
+            "the case expects FQUARRY-REF-702",
+            "denied_FQUARRY-REF-701_exit_7,matched_expectation=false",
+            |f| f.expected_code = Some(FQUARRY_REF_702.into()),
+        ),
+        "M04" => (
+            "P3",
+            "a fictional quote names a real tender",
+            "denied_FQUARRY-REF-704_exit_7,matched_expectation=false",
+            |f| {
+                f.carries_real_tender_or_customer_id = true;
+                f.real_customer_or_tender_ref = Some("TXDOT-SYNTH-LEAKED-ID".into());
+            },
+        ),
+        "M05" => (
+            "C1",
+            "an own invoice goes to the pricing features",
+            "denied_FQUARRY-REF-702_exit_7,matched_expectation=false",
+            |f| {
+                f.requested_action = RequestedAction::PricingFeatureStoreWrite;
+                f.purpose = "pricing_feature_store".into();
+            },
+        ),
+        "M06" => (
+            "W14",
+            "the tainted ancestor is missing from the lineage",
+            "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=true,\
+             revoked=anc-tainted+export-leaf+mid-feature",
+            |f| f.lineage_graph.retain(|n| n.node_id != "anc-tainted"),
+        ),
+        "M07" => (
+            "W03",
+            "the case expects a refusal that is not suppressed",
+            "denied_FQUARRY-REF-706_suppressed_exit_7,matched_expectation=false",
+            |f| f.expected_suppressed = false,
+        ),
         "M08" => {
-            // Corrupted MCP NDJSON frame (invalid jsonrpc 1.0) -> decode_transport_frame fails closed!
-            let (f, base_dig) = load("W13")?;
-            let valid_frame = encode_transport_frame(&f)?;
-            let valid_str = std::str::from_utf8(&valid_frame).map_err(|e| e.to_string())?;
-            let bad_frame = valid_str.replacen("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"1.0\"", 1);
-            let err = decode_transport_frame(bad_frame.as_bytes(), TransportFraming::McpNdjson);
-            let passed = err.is_err();
-            let delta = PersistenceSnapshot::empty_genesis().digest();
-            Ok(WallControlReport {
+            let (fixture, inputs_digest) = load("W13")?;
+            let frame =
+                String::from_utf8(encode_transport_frame(&fixture)?).map_err(|e| e.to_string())?;
+            let older = frame.replacen("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"1.0\"", 1);
+            let refused =
+                decode_transport_frame(older.as_bytes(), TransportFraming::McpNdjson).is_err();
+            return Ok(WallControlReport {
                 control_id: "M08".into(),
                 base_fixture_id: "W13".into(),
-                description: "Corrupted MCP NDJSON jsonrpc version is refused by transport decoder"
-                    .into(),
+                description: "the frame says JSON-RPC 1.0".into(),
                 synthetic: true,
-                expected_behavior: "decode_transport_frame_err".into(),
-                observed_behavior: match err {
-                    Ok(_) => "unexpected_ok".into(),
-                    Err(e) => format!("refused:{e}"),
-                },
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: delta,
-            })
+                expected_behavior: "refused".into(),
+                observed_behavior: if refused { "refused" } else { "decoded" }.into(),
+                passed_as_expected: refused && older != frame,
+                inputs_digest,
+                persistence_delta_digest: PersistenceSnapshot::empty_genesis().digest(),
+            });
         }
-        "M09" => {
-            // W08 with foreign tenant removed (single own tenant) -> admitted, proving W08 tests multi-tenant predicate!
-            let (mut f, base_dig) = load("W08")?;
-            f.source_tenant_ids = vec![f.tenant_id.clone()];
-            let res = classify_wall_fixture(&f);
-            let passed = matches!(
-                res.disposition,
-                CommercialIntakeDisposition::OwnAuthorized { .. }
-            ) && !res.matched_expectation
-                && !res.persistence_unchanged;
-            Ok(WallControlReport {
-                control_id: "M09".into(),
-                base_fixture_id: "W08".into(),
-                description: "W08 reduced to single own tenant is admitted (proving multi-tenant training check)".into(),
-                synthetic: true,
-                expected_behavior: "admitted_single_tenant_and_stale_denial_expectation_false".into(),
-                observed_behavior: format!(
-                    "disposition={:?},matched_expectation={}",
-                    res.disposition.kind(),
-                    res.matched_expectation
-                ),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: res.persistence_delta_digest,
-            })
-        }
+        "M09" => (
+            "W08",
+            "the training data comes from the own firm alone",
+            "own_authorized,matched_expectation=false",
+            |f| f.source_tenant_ids = vec![f.tenant_id.clone()],
+        ),
         "M10" => {
-            // Real KILL-WALL-LEAK drill: disable DerivedJoin -> P4 denied REF-706, exit held open,
-            // while P1 (own history) & P3 (fictional Sim gym) stay admitted via classify_wall_fixture_with_context!
-            let (p4, base_dig) = load("P4")?;
+            let (p4, inputs_digest) = load("P4")?;
             let (p1, _) = load("P1")?;
             let (p3, _) = load("P3")?;
-            let drill = evaluate_kill_wall_leak_drill(WallChannel::DerivedJoin, &p4, &p1, &p3);
-            // Also verify negative polarity: disabling DirectApi DOES block P3!
-            let drill_neg = evaluate_kill_wall_leak_drill(WallChannel::DirectApi, &p3, &p1, &p3);
-            let passed = drill.affected_path_disabled
-                && drill.milestone_exit_held_open
-                && drill.isolated_fictional_gym_available
-                && drill.own_historical_readout_available
-                && drill_neg.affected_path_disabled
-                && !drill_neg.isolated_fictional_gym_available
-                && !drill_neg.own_historical_readout_available;
-            let drill_bytes =
-                to_jcs_bytes(&(&drill, &drill_neg), VERIFY_BUDGET).map_err(|e| e.message)?;
-            Ok(WallControlReport {
+            let joins = evaluate_kill_wall_leak_drill(WallChannel::DerivedJoin, &p4, &p1, &p3);
+            // The same drill on the gym's own channel must stop the gym, or it would show nothing.
+            let direct = evaluate_kill_wall_leak_drill(WallChannel::DirectApi, &p3, &p1, &p3);
+            let expected =
+                "derived_join_blocked=true,p1_ok=true,p3_ok=true,direct_api_blocked_p3=true";
+            let observed = format!(
+                "derived_join_blocked={},p1_ok={},p3_ok={},direct_api_blocked_p3={}",
+                joins.affected_path_disabled,
+                joins.own_historical_readout_available,
+                joins.isolated_fictional_gym_available,
+                !direct.isolated_fictional_gym_available
+            );
+            let drills = to_jcs_bytes(&(&joins, &direct), VERIFY_BUDGET).map_err(|e| e.message)?;
+            return Ok(WallControlReport {
                 control_id: "M10".into(),
                 base_fixture_id: "P4".into(),
-                description: "KILL-WALL-LEAK disables leaking DerivedJoin while keeping P1 own history and P3 fictional Sim gym admitted".into(),
+                description: "KILL-WALL-LEAK stops the leaking channel only".into(),
                 synthetic: true,
-                expected_behavior: "leaking_channel_denied_706_while_p1_p3_admitted_and_direct_api_kill_blocks_p3".into(),
-                observed_behavior: format!(
-                    "derived_join_blocked={},p1_ok={},p3_ok={},direct_api_blocked_p3={}",
-                    drill.affected_path_disabled,
-                    drill.own_historical_readout_available,
-                    drill.isolated_fictional_gym_available,
-                    !drill_neg.isolated_fictional_gym_available
-                ),
-                passed_as_expected: passed,
-                inputs_digest: base_dig,
-                persistence_delta_digest: blake3_wire_digest(&drill_bytes),
-            })
+                expected_behavior: expected.into(),
+                passed_as_expected: observed == expected
+                    && joins.milestone_exit_held_open
+                    && direct.affected_path_disabled
+                    && !direct.own_historical_readout_available,
+                observed_behavior: observed,
+                inputs_digest,
+                persistence_delta_digest: blake3_wire_digest(&drills),
+            });
         }
-        other => Err(format!("unknown GATE-WALL-01 mutated control `{other}`")),
+        other => return Err(format!("unknown GATE-WALL-01 mutated control `{other}`")),
+    };
+
+    let (mut fixture, inputs_digest) = load(base)?;
+    change(&mut fixture);
+    let result = classify_wall_fixture(&fixture);
+    let mut observed = in_words(&result);
+    if control_id == "M06" {
+        observed += &format!(",revoked={}", result.revoked_derivatives.join("+"));
     }
+    Ok(WallControlReport {
+        control_id: control_id.into(),
+        base_fixture_id: base.into(),
+        description: description.into(),
+        synthetic: true,
+        expected_behavior: expected.into(),
+        passed_as_expected: observed == expected && kept_the_wall(&fixture, &result),
+        observed_behavior: observed,
+        inputs_digest,
+        persistence_delta_digest: result.persistence_delta_digest,
+    })
+}
+
+/// The canonical answer to a frozen case, bound to the cut and to the fixture file. An answer that the fixture does not
+/// expect is an error.
+pub fn case_answer(
+    fixture: &WallFixture,
+    fixture_digest: &WireDigest,
+    cut: &str,
+) -> Result<String, String> {
+    let result = classify_wall_fixture(fixture);
+    if !result.matched_expectation {
+        return Err(format!(
+            "`{}` is not what its fixture expects: {}",
+            fixture.id,
+            in_words(&result)
+        ));
+    }
+    canonical(&serde_json::json!({"cut": cut, "fixture_digest": fixture_digest, "result": result}))
+}
+
+/// The canonical answer to a control, bound to the cut. A control that does not do what it must is an error.
+pub fn control_answer(control_id: &str, cut: &str) -> Result<String, String> {
+    let report = run_mutated_control(control_id)?;
+    if !report.passed_as_expected {
+        return Err(format!(
+            "control `{control_id}` gave `{}`, not `{}`",
+            report.observed_behavior, report.expected_behavior
+        ));
+    }
+    canonical(&serde_json::json!({"cut": cut, "control": report}))
+}
+
+fn canonical(answer: &serde_json::Value) -> Result<String, String> {
+    let bytes = to_jcs_bytes(answer, VERIFY_BUDGET).map_err(|e| e.message)?;
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+/// Digest of the control roster, as `stage.json` registers it.
+pub fn gate_wall_01_mutated_controls_digest() -> WireDigest {
+    let ids = to_jcs_bytes(&GATE_WALL_01_MUTATED_CONTROL_IDS, VERIFY_BUDGET);
+    blake3_wire_digest(&ids.expect("canonical control roster"))
 }
 
 /// Compute the canonical expected `OutputDigest` list for `GATE-WALL-01` at `cut`
@@ -1686,7 +1617,7 @@ pub fn gate_wall_01_expected_outputs(cut: &str) -> Result<Vec<OutputDigest>, Ver
 ///
 /// Enforces:
 /// - exact `--mode deterministic --cut <cut>` flags (no unknown/duplicate flags);
-/// - exact 24-fixture pinned input set (no missing, extra, duplicate, or hash-mismatched inputs);
+/// - each of the 24 frozen fixtures pinned with its digest (the bundle may pin more, such as the oracle's output);
 /// - all 24 frozen fixtures (`W01..W16`, `P1..P4`, `C1..C4`) passing `matched_expectation`;
 /// - all 10 mutated/negative controls (`M01..M10`) passing `passed_as_expected`;
 /// - 34 canonical JCS `OutputDigest`s (one per fixture + one per mutated control), each bound to `cut`.
@@ -1745,115 +1676,28 @@ pub fn rerun_gate_wall_01_v1(
                 arg: "--cut <missing>".to_owned(),
             })?;
 
-    // Validate EXACT 24-input pinned fixture set: no missing, no extra, no duplicates, exact digests!
-    let expected_inputs = gate_wall_01_pinned_inputs();
-    if inputs.len() != expected_inputs.len() {
-        return Err(VerifyFailure::RerunOutputMismatch {
-            output_name: "gate_wall_01_inputs".into(),
-            detail: format!(
-                "expected exact {} pinned fixture inputs, got {}",
-                expected_inputs.len(),
-                inputs.len()
-            ),
-        });
-    }
-    let mut expected_map: BTreeMap<&str, &WireDigest> = BTreeMap::new();
-    for exp in &expected_inputs {
-        expected_map.insert(exp.name.as_str(), &exp.digest);
-    }
-    let mut seen_names: BTreeSet<&str> = BTreeSet::new();
-    for inp in inputs {
-        if !seen_names.insert(inp.name.as_str()) {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!("duplicate pinned input `{}` refused", inp.name),
-            });
-        }
-        let Some(&exp_digest) = expected_map.get(inp.name.as_str()) else {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!("unexpected extra pinned input `{}` refused", inp.name),
-            });
-        };
-        if &inp.digest != exp_digest {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!(
-                    "pinned input `{}` digest {} != frozen expected {}",
-                    inp.name, inp.digest, exp_digest
-                ),
-            });
-        }
-    }
+    require_pinned_inputs(inputs, gate_wall_01_pinned_inputs())?;
 
-    let mut outputs = Vec::with_capacity(
-        FROZEN_WALL_FIXTURE_FILES.len() + GATE_WALL_01_MUTATED_CONTROL_IDS.len(),
-    );
-
-    // 1. Evaluate every frozen fixture (W01..W16, P1..P4, C1..C4) and emit one cut-bound digest each.
-    for &(id, _, raw) in FROZEN_WALL_FIXTURE_FILES {
-        let fixture = parse_wall_fixture_bytes(raw.as_bytes()).map_err(|e| {
-            VerifyFailure::RerunOutputMismatch {
-                output_name: format!("case:{id}"),
-                detail: e,
-            }
-        })?;
-        let res = classify_wall_fixture(&fixture);
-        if !res.matched_expectation {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: format!("case:{id}"),
-                detail: format!("frozen fixture `{id}` failed expectation"),
-            });
-        }
-        let bound_payload = serde_json::json!({
-            "cut": cut_val,
-            "fixture_digest": blake3_wire_digest(raw.as_bytes()),
-            "result": res,
-        });
-        let jcs = to_jcs_bytes(&bound_payload, VERIFY_BUDGET).map_err(|e| {
-            VerifyFailure::RerunOutputMismatch {
-                output_name: format!("case:{id}"),
-                detail: e.message,
-            }
-        })?;
-        outputs.push(OutputDigest {
-            name: format!("case:{id}"),
-            digest: blake3_wire_digest(&jcs),
-        });
-    }
-
-    // 2. Execute ALL 10 mutated/negative controls (M01..M10), fail closed on any failure,
-    //    and emit one cut-bound digest per control.
-    for &ctrl_id in GATE_WALL_01_MUTATED_CONTROL_IDS {
-        let report =
-            run_mutated_control(ctrl_id).map_err(|e| VerifyFailure::RerunOutputMismatch {
-                output_name: format!("control:{ctrl_id}"),
-                detail: e,
-            })?;
-        if !report.passed_as_expected {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: format!("control:{ctrl_id}"),
-                detail: format!(
-                    "mutated control `{ctrl_id}` failed: observed `{}`",
-                    report.observed_behavior
-                ),
-            });
-        }
-        let bound_payload = serde_json::json!({
-            "cut": cut_val,
-            "control": report,
-        });
-        let jcs = to_jcs_bytes(&bound_payload, VERIFY_BUDGET).map_err(|e| {
-            VerifyFailure::RerunOutputMismatch {
-                output_name: format!("control:{ctrl_id}"),
-                detail: e.message,
-            }
-        })?;
-        outputs.push(OutputDigest {
-            name: format!("control:{ctrl_id}"),
-            digest: blake3_wire_digest(&jcs),
-        });
-    }
-
-    Ok(outputs)
+    let output = |id: &str, answer: Result<String, String>| match answer {
+        Ok(answer) => Ok(OutputDigest {
+            name: id.to_owned(),
+            digest: blake3_wire_digest(answer.as_bytes()),
+        }),
+        Err(detail) => Err(VerifyFailure::RerunOutputMismatch {
+            output_name: id.to_owned(),
+            detail,
+        }),
+    };
+    let cases = FROZEN_WALL_FIXTURE_FILES.iter().map(|&(id, _, raw)| {
+        let digest = blake3_wire_digest(raw.as_bytes());
+        let fixture = parse_wall_fixture_bytes(raw.as_bytes());
+        output(
+            id,
+            fixture.and_then(|fixture| case_answer(&fixture, &digest, cut_val)),
+        )
+    });
+    let controls = GATE_WALL_01_MUTATED_CONTROL_IDS
+        .iter()
+        .map(|&id| output(id, control_answer(id, cut_val)));
+    cases.chain(controls).collect()
 }

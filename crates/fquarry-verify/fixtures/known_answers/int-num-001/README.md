@@ -13,17 +13,16 @@ This directory holds the **53** frozen synthetic verifier-side known-answer fixt
 | **Q** | `int-q-01` .. `int-q-09` (BD-021.06 `chi2` df=1/df=2 p-values, `z_0.995`, `z_0.80`, power) | 9 | Certified exact rational bracket + BD-021.06 `tally` parity |
 | **Total** | | **53** | Zero floating-point tokens in verifier code |
 
-## Derivation & Independence (ADR-VERIFY-04)
+## Where the expected values come from
 
-All exact reduced rational numerators and denominators were derived independently in Python
-(`fractions.Fraction` and `math.comb`) and 70-digit `decimal.Decimal`, never regenerated from
-the Rust candidate implementation.
+The reduced numerators and denominators were worked out in Python (`fractions.Fraction`, `math.comb`) and the other
+figures with 70-digit `decimal.Decimal`. `../derive_stages.py oracle int-num-001` works all of them out again from the
+fixtures' inputs, and `stage.json` holds the digests of the 61 answers it derives (53 cases, part P, 7 controls). No
+value comes from the Rust code.
 
-## Explicit Scope Boundary (Bead `fq-qe9` Remains OPEN)
+## Parts H and L, and SciPy
 
-This directory covers **only** the verifier-side slice (outline items 2–6). The following
-owner-gated deliverables are intentionally absent and NOT claimed here:
-- `crates/fquarry-oracles/src/int_num_001.rs` (dev-only `oracle` closure crate requires owner approval);
-- pinned HiGHS, SciPy, and `fsci-* =0.5.1` oracle builds and differential runs;
-- `h-rayon-roster.toml` thread-1 digests and Part H 1/4/16-thread parity (`fsci-* =0.5.1`);
-- Part L owned-LP vs HiGHS differential comparison (`GATE-PLANT-01` owned LPs live in `known_answers::plant`).
+They need the pinned oracle builds, so they run in `oracle/crates/fquarry-oracles`. `h-rayon-roster.toml` lists the 50
+cases of part H with their digests at 1, 4 and 16 threads, and the reports are in `oracle/fixtures/int-num-001/`. All
+of them were recorded on x86_64 Linux; the runs on aarch64 macOS that bead `fq-qe9` asks for are still missing.
+`tests/int_num_001_oracle_exchange.rs` compares the reports with this module.

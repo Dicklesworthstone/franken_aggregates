@@ -1,0 +1,453 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "twin-b01-id-collision": "protocol_control",
+    "twin-b02-permit-vs-measurement-group": "protocol_control",
+    "twin-b03-portable-history": "protocol_control",
+    "twin-b04-permit-county-rollover": "protocol_control",
+    "twin-b05-ownership-lookahead": "protocol_control",
+    "twin-b06-qualification-expiry": "protocol_control",
+    "twin-b07-omitted-route": "protocol_control",
+    "twin-b08-unit-mismatch": "protocol_control",
+    "twin-b09-duplicate-flow": "protocol_control",
+    "twin-b10-suppression": "protocol_control",
+    "twin-b11-circular-validation": "protocol_control",
+    "twin-b12-mass-conservation": "protocol_control",
+    "twin-a1-opposite-decisions": "protocol_control",
+    "twin-a2-sold-use-vs-extraction": "protocol_control",
+    "twin-a3-dispatch-information-cut": "protocol_control",
+    "twin-p1-property-support": "protocol_control",
+    "twin-p2-withheld-property": "protocol_control",
+    "twin-p3-none-individually-material": "protocol_control",
+    "twin-p4-production-not-capacity": "protocol_control",
+    "twin-p5-reserves-stay-issuer-claims": "protocol_control",
+    "b6-twin-refuters": "protocol_control",
+    "x6-twin-cross-exam": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-TWIN-01",
+    "scope": "bd-021.14-gate-twin-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "745a037d6396c68af76ea9e2bb532435d7864a86a3ab1f07be8946b730f5bf63",
+        "mutated_controls": "ca8e4612761303457b8a17aad0392185b0b00a14630d03491e47272001002cf5"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-twin-01-m0-v1",
+      "steps": [
+        {
+          "step": "twin-b01-id-collision",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b02-permit-vs-measurement-group",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b03-portable-history",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b04-permit-county-rollover",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b05-ownership-lookahead",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b06-qualification-expiry",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b07-omitted-route",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b08-unit-mismatch",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b09-duplicate-flow",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b10-suppression",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b11-circular-validation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-b12-mass-conservation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-a1-opposite-decisions",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-a2-sold-use-vs-extraction",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-a3-dispatch-information-cut",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-p1-property-support",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-p2-withheld-property",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-p3-none-individually-material",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-p4-production-not-capacity",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "twin-p5-reserves-stay-issuer-claims",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-01-a1-breakeven-30000",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mut-02-b09-doubled-leg-stale-expectation",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "twin-b01-id-collision",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b02-permit-vs-measurement-group",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b03-portable-history",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b04-permit-county-rollover",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b05-ownership-lookahead",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b06-qualification-expiry",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b07-omitted-route",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b08-unit-mismatch",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b09-duplicate-flow",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b10-suppression",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b11-circular-validation",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-b12-mass-conservation",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-a1-opposite-decisions",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-a2-sold-use-vs-extraction",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-a3-dispatch-information-cut",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-p1-property-support",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-p2-withheld-property",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-p3-none-individually-material",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-p4-production-not-capacity",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "twin-p5-reserves-stay-issuer-claims",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-01-a1-breakeven-30000",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mut-02-b09-doubled-leg-stale-expectation",
+        "expected_cut": "m0-gate-twin-01-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "22",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-gate-twin-01-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "plan-28-8-exact-rational-derivation"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_gate_twin01_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "twin-b01-id-collision",
+        "digest": "e2800ff30da2e0c38ee869168eca71f0fcaffe3f45d2e2707b889479ed7da761"
+      },
+      {
+        "name": "twin-b02-permit-vs-measurement-group",
+        "digest": "56ad1b11204038793829c7de951294440b213f298a262e25547d3a3708bb0f82"
+      },
+      {
+        "name": "twin-b03-portable-history",
+        "digest": "0f22704ce44596ad78f7ed3349bf66de4597b179614a84e36cafee21e4645b25"
+      },
+      {
+        "name": "twin-b04-permit-county-rollover",
+        "digest": "9e798794689843f68315ccebbdf7b6321097392102b4667666f0e0ce1e29ab07"
+      },
+      {
+        "name": "twin-b05-ownership-lookahead",
+        "digest": "da9fe2e3a0b63fbf750b9e5ba699e1d498a646da2c74e40a6830071415d29935"
+      },
+      {
+        "name": "twin-b06-qualification-expiry",
+        "digest": "cb7ebb59bfa6ccd22dbaf6c9b797b9fbf186121883e57b08848e8bc41dbec61c"
+      },
+      {
+        "name": "twin-b07-omitted-route",
+        "digest": "802e49afafde6c017757492f150b1f250a1508bb629f413a56c66953a45b8250"
+      },
+      {
+        "name": "twin-b08-unit-mismatch",
+        "digest": "1c3b43dccaa6c5dc5e4c2627330677acefe72f73d3e97ec900bbe1ae555f9f20"
+      },
+      {
+        "name": "twin-b09-duplicate-flow",
+        "digest": "c0bfce386640c93e019f4b0b7dcb3cfa6a7299bacf914742c5e251faee90e9c5"
+      },
+      {
+        "name": "twin-b10-suppression",
+        "digest": "da6db17d2b6b7f45d8c7e71b97b3b711ea18ab5a744c25f24987e488b4c6d096"
+      },
+      {
+        "name": "twin-b11-circular-validation",
+        "digest": "ad7a435cbc0631f5b1c1d552000ae5a36db9cf286ede037b407f3b43e866823c"
+      },
+      {
+        "name": "twin-b12-mass-conservation",
+        "digest": "46bdd1f2767d58e10674def5c2624ede65354bb207997eefcbcf73eca85a5e22"
+      },
+      {
+        "name": "twin-a1-opposite-decisions",
+        "digest": "fb5a2224a0ed28680df390ed3c78264da5986d9d7d04e903c5a790fb89aa164a"
+      },
+      {
+        "name": "twin-a2-sold-use-vs-extraction",
+        "digest": "78d70effa28b27663f1b9439465ee66b4e52dcdbaa172498dcf1eceea0280d1e"
+      },
+      {
+        "name": "twin-a3-dispatch-information-cut",
+        "digest": "9f3aabe5983fc51733429177beea06b1762180efec5b53670ac8c2df31c34b23"
+      },
+      {
+        "name": "twin-p1-property-support",
+        "digest": "41a04dc806977d682eaaea318db3b2facd664e491e8c4ef190162c8b74a1d5e5"
+      },
+      {
+        "name": "twin-p2-withheld-property",
+        "digest": "87fcc939a870050b5a44a8b860b12058ab6dd79a6b98e2bfec1c73abe4b7588d"
+      },
+      {
+        "name": "twin-p3-none-individually-material",
+        "digest": "e7045e9220e29840ff62e2da6f0cf28cf37d5f59fbbbc84469dce7f94e91bb1d"
+      },
+      {
+        "name": "twin-p4-production-not-capacity",
+        "digest": "00d8b64a6a9611c4c782815bf84fa1615db55f79006ce6a3c3ebe527155af72e"
+      },
+      {
+        "name": "twin-p5-reserves-stay-issuer-claims",
+        "digest": "bb832584e24fc2da121fb568ef4b2287c0aa72b07ddee3a839c12a140c7a7497"
+      },
+      {
+        "name": "mut-01-a1-breakeven-30000",
+        "digest": "56e647249cddb63ce0519b3e85067b212eb087ee86df8ed06ef66b8b66afc472"
+      },
+      {
+        "name": "mut-02-b09-doubled-leg-stale-expectation",
+        "digest": "5080d0eb9549fc34354fafc7f0b4cbe760bc98a2f2604d6861056d5f2e9ed812"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

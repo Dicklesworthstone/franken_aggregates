@@ -19,8 +19,8 @@
 //!   all 53 verifier-side fixtures, Part P disposition, and all 7 registered controls (emitting 61
 //!   canonical JCS `OutputDigest`s and failing closed if any case or control fails).
 //!
-//! Out of scope and owner-gated (bead `fq-qe9` stays OPEN): `crates/fquarry-oracles`, pinned
-//! HiGHS / SciPy / `fsci-* =0.5.1` builds, Part H 1/4/16-thread execution, and Part L HiGHS diff.
+//! Parts H (1/4/16 threads) and L (HiGHS), and the comparison with SciPy, run in the `oracle` closure's
+//! `fquarry-oracles`. `tests/int_num_001_oracle_exchange.rs` checks its recorded reports against this module.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,10 +34,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
 use crate::known_answers::tally::{
     BigRat, BigUint, Fp, chi2_df1_sf, chi2_df2_sf, evaluate_normal_power, fp_exp_neg, fp_inv_normal,
 };
+use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 // ============================================================================
 // Constants, Refusal Codes, and Pinned Verifier-Side Fixtures
@@ -1085,25 +1085,16 @@ pub fn nested_joint_tail_exact(
 pub struct CertifiedBracket {
     pub lower: ExactRat,
     pub upper: ExactRat,
-    pub certificate: String,
 }
 
 impl CertifiedBracket {
-    pub fn new(
-        lower: ExactRat,
-        upper: ExactRat,
-        certificate: impl Into<String>,
-    ) -> Result<Self, IntNumRefusal> {
+    pub fn new(lower: ExactRat, upper: ExactRat) -> Result<Self, IntNumRefusal> {
         if lower > upper {
             return Err(IntNumRefusal::proof_failed(format!(
                 "invalid rational bracket: lower {lower} > upper {upper}"
             )));
         }
-        Ok(Self {
-            lower,
-            upper,
-            certificate: certificate.into(),
-        })
+        Ok(Self { lower, upper })
     }
 
     pub fn width(&self) -> ExactRat {
@@ -1209,11 +1200,7 @@ impl PosIv {
     }
 
     /// Outward-round to a compact decimal rational bracket with denominator dividing `10^out_dp`.
-    fn to_certified_bracket(
-        &self,
-        out_dp: u32,
-        cert: impl Into<String>,
-    ) -> Result<CertifiedBracket, IntNumRefusal> {
+    fn to_certified_bracket(&self, out_dp: u32) -> Result<CertifiedBracket, IntNumRefusal> {
         let (lo_out, hi_out) = if self.scale_dp >= out_dp {
             let drop = BigUint::pow10(self.scale_dp - out_dp);
             let (lo_q, _) = self.lo.div_rem(&drop).expect("drop > 0");
@@ -1229,7 +1216,6 @@ impl PosIv {
         CertifiedBracket::new(
             ExactRat::from_reduced(false, ln, ld)?,
             ExactRat::from_reduced(false, hn, hd)?,
-            cert,
         )
     }
 }
@@ -1529,7 +1515,6 @@ pub fn zero_failure_upper_bound_bracket(
     CertifiedBracket::new(
         ExactRat::from_reduced(false, ln, ld)?,
         ExactRat::from_reduced(false, hn, hd)?,
-        format!("exact_integer_pow_cert:alpha_den*(1-hi)^{n}<alpha_num<alpha_den*(1-lo)^{n}"),
     )
 }
 
@@ -1548,7 +1533,7 @@ pub fn part_q_chi2_df1_bracket(chi2: &ExactRat) -> Result<(CertifiedBracket, Fp)
     let pi_iv = certified_pi_iv(scale_dp);
     let sqrt_pi = pi_iv.sqrt_certified();
     let erfc_iv = certified_erfc_iv(&x_iv, &sqrt_pi);
-    let bracket = erfc_iv.to_certified_bracket(14, "outward_interval_erfc_alternating_series")?;
+    let bracket = erfc_iv.to_certified_bracket(14)?;
     let tally_rat = ExactRat::from_tally_bigrat(&tally_fp.to_bigrat())?;
     if !bracket.contains(&tally_rat) {
         return Err(IntNumRefusal::proof_failed(format!(
@@ -1607,7 +1592,7 @@ pub fn part_q_chi2_df2_bracket(chi2: &ExactRat) -> Result<(CertifiedBracket, Fp)
         hi: p_hi,
         scale_dp,
     };
-    let bracket = p_iv.to_certified_bracket(14, "outward_interval_inv_exp_taylor_remainder")?;
+    let bracket = p_iv.to_certified_bracket(14)?;
     let tally_rat = ExactRat::from_tally_bigrat(&tally_fp.to_bigrat())?;
     if !bracket.contains(&tally_rat) {
         return Err(IntNumRefusal::proof_failed(format!(
@@ -1656,11 +1641,7 @@ pub fn part_q_normal_quantile_bracket(
             "failed to certify normal quantile bracket [{z_lo}, {z_hi}] for p = {p}"
         )));
     }
-    let bracket = CertifiedBracket::new(
-        z_lo,
-        z_hi,
-        "monotone_normal_cdf_cert:Phi_upper(z_lo)<p<Phi_lower(z_hi)",
-    )?;
+    let bracket = CertifiedBracket::new(z_lo, z_hi)?;
     let tally_rat = ExactRat::from_tally_bigrat(&tally_z.to_bigrat())?;
     if !bracket.contains(&tally_rat) {
         return Err(IntNumRefusal::proof_failed(
@@ -1744,10 +1725,7 @@ pub fn part_q_two_sided_power_bracket(
     };
 
     let pwr_iv = lower_tail.add(&upper_tail);
-    let bracket = pwr_iv.to_certified_bracket(
-        10,
-        "outward_interval_two_sided_power:Phi(-z-probe/sigma)+1-Phi(z-probe/sigma)",
-    )?;
+    let bracket = pwr_iv.to_certified_bracket(10)?;
     let tally_rat = ExactRat::from_tally_bigrat(&tally_pwr.power_at_probe.to_bigrat())?;
     if !bracket.contains(&tally_rat) {
         return Err(IntNumRefusal::proof_failed(format!(
@@ -2198,7 +2176,6 @@ fn check_bracket_against_fixture(
     cv.insert("bracket_lower".into(), bracket.lower.to_canonical_string());
     cv.insert("bracket_upper".into(), bracket.upper.to_canonical_string());
     cv.insert("bracket_width".into(), width.to_canonical_string());
-    cv.insert("certificate".into(), bracket.certificate.clone());
     cv.insert("certified_plan_printed".into(), got_printed);
     Ok(())
 }
@@ -2626,7 +2603,7 @@ pub fn run_control_from_map(
         "ref-531-oracle-closure-unavailable" => {
             let state = OracleClosureState::Unavailable {
                 closure: "oracle".to_string(),
-                reason: "owner-gated crates/fquarry-oracles and pinned HiGHS/SciPy/fsci builds absent at M0 verifier slice".to_string(),
+                reason: "no build of the pinned oracles on this runner".to_string(),
             };
             let (obs_code, obs_exit) = match check_oracle_closure_ready(&state) {
                 Err(e) => (Some(e.code), e.exit_code),
@@ -2796,7 +2773,7 @@ pub fn int_num_001_expected_outputs() -> Result<Vec<OutputDigest>, IntNumRefusal
 /// Registered offline verifier entry point for `RegisteredEntryPoint::BuiltinIntNum001V1`
 /// (BD-013 / BD-021.15 verifier-side slice).
 ///
-/// Re-checks every pinned fixture input digest (no missing, duplicate, or unregistered inputs),
+/// Requires every fixture in `inputs` with its pinned digest (the bundle also pins its oracle's output),
 /// recomputes all 53 Parts Z/T/S/R/C/Q cases from first principles (zero floats), emits the M0
 /// Part P serial-reference disposition, executes all 7 mutated & refusal controls, and returns all
 /// 61 canonical JCS `OutputDigest` entries.
@@ -2809,47 +2786,7 @@ pub fn rerun_int_num_001_v1(
             arg: argv.join(" "),
         });
     }
-    let expected_inputs = int_num_001_pinned_inputs();
-    if inputs.len() != expected_inputs.len() {
-        return Err(VerifyFailure::RerunExecutionFailed {
-            detail: format!(
-                "INT-NUM-001 expects {} pinned fixture inputs, found {}",
-                expected_inputs.len(),
-                inputs.len()
-            ),
-        });
-    }
-    let mut seen = BTreeSet::new();
-    let expected_map: BTreeMap<&str, &WireDigest> = expected_inputs
-        .iter()
-        .map(|p| (p.name.as_str(), &p.digest))
-        .collect();
-    for inp in inputs {
-        if !seen.insert(inp.name.as_str()) {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("duplicate pinned input `{}`", inp.name),
-            });
-        }
-        if inp.provenance != FixtureProvenance::ProtocolControl {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("INT-NUM-001 input `{}` must be ProtocolControl", inp.name),
-            });
-        }
-        let Some(exp_digest) = expected_map.get(inp.name.as_str()) else {
-            return Err(VerifyFailure::RerunExecutionFailed {
-                detail: format!("unregistered INT-NUM-001 input `{}`", inp.name),
-            });
-        };
-        if &&inp.digest != exp_digest {
-            return Err(VerifyFailure::RerunOutputMismatch {
-                output_name: inp.name.clone(),
-                detail: format!(
-                    "pinned fixture digest mismatch for `{}`: bundle {} != verifier {}",
-                    inp.name, inp.digest, exp_digest
-                ),
-            });
-        }
-    }
+    require_pinned_inputs(inputs, int_num_001_pinned_inputs())?;
     int_num_001_expected_outputs().map_err(|e| VerifyFailure::RerunExecutionFailed {
         detail: e.to_string(),
     })
