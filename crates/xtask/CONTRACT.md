@@ -289,3 +289,7 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
   ticket to both, with exit 4 and a `DegradeReason`. A ticket counted twice is refused with FQUARRY-REF-101 (exit 3).
 - For the verifier each slice is a gate of its own. `tests/e2e/bd-054.sh` runs the five, and the verifier reruns the
   example `int_slices_case`, which reports the values that the links of a slice hand on.
+- GATE-VERIFY-02 (BD-014) reads a tree's plan, stage designs, power register and MOR_CASE.md with the verifier's own
+  lint: the example `plan_lint_case`. Each control changes one passage and must give that one defect. The case
+  reports the change, and `tests/e2e/bd-014.sh` puts it before `tools/oc/plan_lint.py` as well. The two lints agree on
+  what the plan's stages and FACTs name; neither shows that a named design or anchor supports its claim.
