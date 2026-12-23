@@ -1,0 +1,780 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "reproduced": "protocol_control",
+    "stack-lock": "protocol_control",
+    "preparer": "protocol_control",
+    "evidence": "pinned_empirical",
+    "fa-build": "pinned_empirical",
+    "frankensim-build": "pinned_empirical",
+    "crsqc.adoption.json": "pinned_empirical",
+    "crsqc.rows": "pinned_empirical",
+    "brsqc.adoption.json": "pinned_empirical",
+    "brsqc.rows": "pinned_empirical",
+    "brsqc_lightweight.adoption.json": "pinned_empirical",
+    "brsqc_lightweight.rows": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-VERIFY-04",
+    "scope": "bd-057-gate-verify-04-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "320e5399578c3b76fe8522b55933d7d860bbbf001eb5b6cd933bd2969aee7114",
+        "mutated_controls": "723a3155b9020cf0654dbb4735eacdc117a29230624da9d8c69a28b4c24f14e7"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-057.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "assemble-bundle",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-asupersync-0.7.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-blake3-1.8.8",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-ed25519-dalek-2.2.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken-decision-0.7.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken-evidence-0.7.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken-kernel-0.7.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_accounting-455fd0fd",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_accounting-f32c64a6",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_aggregates-a597fdfd",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_mining-f3134cb2",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_networkx-0.4.1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-franken_networkx-16d42659",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-frankenscipy-0.5.1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-frankensim-1db0c116",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-fsqlite-0.5.1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-roxmltree-0.20.0",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-serde_json-1.0.154",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-sha2-0.10.9",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-toml-0.8.23",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "resolve-zip-2.6.1",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rebuild-clean-manifest",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.02",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.04",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.09",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.13",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.14",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-021.15",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rerun-bd-016",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "check-premise-tags",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-substituted-head",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-archive",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-altered-compile-input",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "assemble-bundle",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-asupersync-0.7.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-blake3-1.8.8",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-ed25519-dalek-2.2.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken-decision-0.7.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken-evidence-0.7.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken-kernel-0.7.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_accounting-455fd0fd",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_accounting-f32c64a6",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_aggregates-a597fdfd",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_mining-f3134cb2",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_networkx-0.4.1",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-franken_networkx-16d42659",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-frankenscipy-0.5.1",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-frankensim-1db0c116",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-fsqlite-0.5.1",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-roxmltree-0.20.0",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-serde_json-1.0.154",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-sha2-0.10.9",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-toml-0.8.23",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "resolve-zip-2.6.1",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rebuild-clean-manifest",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.01",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.02",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.03",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.04",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.05",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.06",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.07",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.08",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.09",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.10",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.11",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.12",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.13",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.14",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-021.15",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rerun-bd-016",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "check-premise-tags",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-substituted-head",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-missing-archive",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-altered-compile-input",
+        "expected_cut": "cut.m0.gate_verify_04.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "42",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-verify-04-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_verify_04.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "assemble-bundle",
+        "digest": "495b8cec7d3f0210b3c32a685b1cc0ed23fa6d108317e5c5fb2575d9847e9ef2"
+      },
+      {
+        "name": "resolve-asupersync-0.7.0",
+        "digest": "80c9596933f60401d7f47df09e8999a90cb9d4bf4fb670ce868f9f932b07bb95"
+      },
+      {
+        "name": "resolve-blake3-1.8.8",
+        "digest": "0072062e6b19aa8337e48e773a4655d194365ae7a4d5b8ad4374948802d32e06"
+      },
+      {
+        "name": "resolve-ed25519-dalek-2.2.0",
+        "digest": "3c268e5dff1518baccfaaaf02b2df1e24f15ee0e421cee8d85f3bbf1be8dd452"
+      },
+      {
+        "name": "resolve-franken-decision-0.7.0",
+        "digest": "036fb55fbe7a24a5edba49b06308557b0d22b9dc4df7c13a0a678714310ad22a"
+      },
+      {
+        "name": "resolve-franken-evidence-0.7.0",
+        "digest": "77c6e4cdf4883116efc3b9a5154f74df042c75dac711adc2142e7a224440a9b8"
+      },
+      {
+        "name": "resolve-franken-kernel-0.7.0",
+        "digest": "0fefd80ef7a6e7ad523bbd2478f4bb8257c20f3f12aee9114f55cce08a6aafe7"
+      },
+      {
+        "name": "resolve-franken_accounting-455fd0fd",
+        "digest": "b54e03a78f9632fe7e12ec0e8d6746bc6e27db822d977296c35871ca3c0d48d5"
+      },
+      {
+        "name": "resolve-franken_accounting-f32c64a6",
+        "digest": "1d62a72be30ceb42780d2fce8ba82176d2bc30985907293f958176fd33293a09"
+      },
+      {
+        "name": "resolve-franken_aggregates-a597fdfd",
+        "digest": "744c331674b60697bf3f4eca1c7d6055dac1353b3977463426967122c2100f2e"
+      },
+      {
+        "name": "resolve-franken_mining-f3134cb2",
+        "digest": "799c61c95713c84139e944069d8503ed9b502fc8391e3a66f487582af85bc97c"
+      },
+      {
+        "name": "resolve-franken_networkx-0.4.1",
+        "digest": "f5ebfac13a28949a96e79fce70709b3eb4d1919ea8b301f68651b2d8ab573791"
+      },
+      {
+        "name": "resolve-franken_networkx-16d42659",
+        "digest": "5377343ae6a2df5315c6b5420db2bc7e298a1a3f59afd0c37e6a8e9b9595b8e5"
+      },
+      {
+        "name": "resolve-frankenscipy-0.5.1",
+        "digest": "ea698966792367e84452bb0565f3b86a4f47d31972d7802de82ca1353b21b965"
+      },
+      {
+        "name": "resolve-frankensim-1db0c116",
+        "digest": "0503169237f921cb73782f9c5b187a9de64fe10592ba09c0fb0be9d901fa391b"
+      },
+      {
+        "name": "resolve-fsqlite-0.5.1",
+        "digest": "91ddbf90fa0a671dc2a5949225fcf53518a3d1e0ebe1390b514490923cdc3fad"
+      },
+      {
+        "name": "resolve-roxmltree-0.20.0",
+        "digest": "b7e3c48525908a78d20dcf75f351fc18a87af5728d0fcf8cfc9074e7a57083dd"
+      },
+      {
+        "name": "resolve-serde_json-1.0.154",
+        "digest": "db3d88445b1e40a3fc044034aaad36c681b05d7b5d24c44b8b7a7329b0f60b7b"
+      },
+      {
+        "name": "resolve-sha2-0.10.9",
+        "digest": "8e8f3c75ba8544015cd1164697e2944255410408a6f17f49703033e6c95899b9"
+      },
+      {
+        "name": "resolve-toml-0.8.23",
+        "digest": "5768bb68ce5e2ae51de34180ec6d1a6eb6b0f9de40e693d0d62b8ddfd3f7657b"
+      },
+      {
+        "name": "resolve-zip-2.6.1",
+        "digest": "366c837a39e15134e3bd94ab8a77ebfeaead68c54b7102b62e8bbcc61eab135b"
+      },
+      {
+        "name": "rebuild-clean-manifest",
+        "digest": "ad8dfc920f675795097a2525c853e169965abd2d3b2cff4bc846c21cd9aee95d"
+      },
+      {
+        "name": "rerun-bd-021.01",
+        "digest": "f0b4734077fabdb894902680298e10f4c936e41fb5f450a415e658764f214afc"
+      },
+      {
+        "name": "rerun-bd-021.02",
+        "digest": "8087f1abe76d1d87fbf374389d609be82fd43e2b95043ef1ef9c54461e4ad722"
+      },
+      {
+        "name": "rerun-bd-021.03",
+        "digest": "e885bc2c0a5d6dd92463a680d34da2ea921aeabf94df762a8ab44454d0397e5d"
+      },
+      {
+        "name": "rerun-bd-021.04",
+        "digest": "4fd5642e2401bf54b1a1338b253221b57c66ec70f6ca7fe1b89e4d94fd6b453a"
+      },
+      {
+        "name": "rerun-bd-021.05",
+        "digest": "468f25a171de52710436dc0f238c6cecd5c085fc7d1c9a2eaf5a9c01b5b07ade"
+      },
+      {
+        "name": "rerun-bd-021.06",
+        "digest": "8ba89264573c4bee4cf629aa56e32a98d231bf4b9bc1fcc39b2edca245b7c589"
+      },
+      {
+        "name": "rerun-bd-021.07",
+        "digest": "598d4b663fb05f87605db6fd3acfc204d0e29c41c9947764b1327c72284a24cd"
+      },
+      {
+        "name": "rerun-bd-021.08",
+        "digest": "202c302d1bb7b812baae4979bc34a0d162523cca39ebc3a768bef00d44a7e79c"
+      },
+      {
+        "name": "rerun-bd-021.09",
+        "digest": "2e53f72074b7e98705e91ecc626045b3d0f144abcfc41c8e7c2466da2e2c4229"
+      },
+      {
+        "name": "rerun-bd-021.10",
+        "digest": "36635f2632f4ba41560bd2006cada2c3e7688a6b3ab4af6e3dea0b40f4ce5849"
+      },
+      {
+        "name": "rerun-bd-021.11",
+        "digest": "ef1ccf79f91b2cd27d92cafdc3d66302813d97d8c259731c8a33bd287b79f627"
+      },
+      {
+        "name": "rerun-bd-021.12",
+        "digest": "555003eb39ba19013d40b2ca2195afe97809f96934e5c731829f2a1605061b20"
+      },
+      {
+        "name": "rerun-bd-021.13",
+        "digest": "2975cd8e38f62d35139c2aaaf55fb54f9ebe4257c386dc3d7f24ea7dbdaa8849"
+      },
+      {
+        "name": "rerun-bd-021.14",
+        "digest": "46f5722b161cf4ce246533fbef30e12ef0878c009b972fbdc61e036d7aab97da"
+      },
+      {
+        "name": "rerun-bd-021.15",
+        "digest": "71521e53b142bb701d4da4931ea224f178d6d38ee11c0030246924b0b2739211"
+      },
+      {
+        "name": "rerun-bd-016",
+        "digest": "d92b199604aeb2c9002ddaddcfcc7e4f20bded0bb0b2293d54b2b5b5de3e308f"
+      },
+      {
+        "name": "check-premise-tags",
+        "digest": "46cb221c232f31b289b61fe511f8e8f19262ae9b82bc1c1b4580ddc342d9e6da"
+      },
+      {
+        "name": "neg-substituted-head",
+        "digest": "1e37683d6e5cac70bd51e195d283393b22064f7cc6e837b181f29f52c8e5a785"
+      },
+      {
+        "name": "neg-missing-archive",
+        "digest": "9b547708d2062d7d45a4667e16e108678328a708c06d45796f854925e52dd2f0"
+      },
+      {
+        "name": "neg-altered-compile-input",
+        "digest": "e35b9983f6ce332e4f7807f897bac6bd929aeb8c98c610e089a90166367b72f7"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
