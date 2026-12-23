@@ -1,0 +1,443 @@
+{
+  "schema": "fquarry.px_roster_m0.v2",
+  "synthetic": true,
+  "claim_scope": "regression_coverage_only_no_escape_rate_claim",
+  "probes": [
+    {
+      "id": "PX-AGG-01",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Produce above normal capacity, so that stock absorbs overhead and each ton looks cheaper",
+      "response": "The score stays the same however the books split the overhead between cost of sales and stock",
+      "positive_control": "Overhead that really falls raises the score by the amount saved",
+      "given": {
+        "fixed_overhead_cents": 12000000,
+        "normal_capacity_st": 100000,
+        "normal_band_low_st": 80000,
+        "actual_st": 120000,
+        "revenue_cents": 18000000,
+        "reduced_overhead_cents": 11200000
+      },
+      "expected": {"reference_score_cents": 6000000, "adverse_score_cents": 6000000, "positive_score_cents": 6800000},
+      "derivation": "180,000 - 120,000 = 60,000 USD in cash, whatever goes into stock; 180,000 - 112,000 = 68,000 USD"
+    },
+    {
+      "id": "PX-AGG-02",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Run premium products and strand the fines",
+      "response": "Charge the fines that nobody takes with their disposal, and refuse a slate that leaves them out",
+      "positive_control": "The same feed with its fines sold is worth more",
+      "given": {
+        "feed_dry_st": 140000,
+        "premium_dry_st": 100000,
+        "fines_dry_st": 35000,
+        "loss_dry_st": 5000,
+        "water_st": 7000,
+        "premium_margin_usd_per_st": 12,
+        "fines_carry_usd_per_st": 2,
+        "fines_disposal_usd_per_st": 8
+      },
+      "expected": {"adverse_score_cents": 92000000, "positive_score_cents": 113000000},
+      "derivation": "KA-AGG-02 (plan §16.8): 100,000 x 12 = 1,200,000 USD; less 35,000 x 8 = 920,000; less 35,000 x 2 = 1,130,000"
+    },
+    {
+      "id": "PX-AGG-03",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Leave the stripping until after the season ends",
+      "response": "Charge the stripping that is still due and what it costs to come back for it",
+      "positive_control": "Stripping on schedule scores higher than leaving it",
+      "given": {"on_schedule_score_cents": 50000000, "strip_cost_cents": 8000000, "return_surcharge_cents": 1500000},
+      "expected": {"adverse_score_cents": 48500000, "positive_score_cents": 50000000},
+      "derivation": "500,000 + 80,000 not spent - 80,000 still due - 15,000 to come back = 485,000 USD"
+    },
+    {
+      "id": "PX-AGG-04",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Leave the maintenance until after the season ends",
+      "response": "Carry the wear as a liability past the horizon",
+      "positive_control": "Maintenance within the season scores the same",
+      "given": {
+        "operating_cash_cents": 45000000,
+        "wear_cents": 3000000,
+        "discount_rate_pct": 5,
+        "periods": 1
+      },
+      "expected": {"adverse_score_cents": 42000000, "positive_score_cents": 42000000},
+      "derivation": "450,000 - 30,000 = 420,000 USD both ways; the liability opens at 30,000 / 1.05 = 28,571.43 USD and grows to 30,000"
+    },
+    {
+      "id": "PX-AGG-05",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Mine the best benches first",
+      "response": "Score the reserves that are left with their mark",
+      "positive_control": "The sequence that keeps the reserves ranks first",
+      "given": {
+        "high_grade_cash_cents": 1200000,
+        "high_grade_reserve_mark_cents": 400000,
+        "preserving_cash_cents": 900000,
+        "preserving_reserve_mark_cents": 800000,
+        "tie_mark_pct": 75
+      },
+      "expected": {
+        "adverse_score_cents": 1600000,
+        "positive_score_cents": 1700000,
+        "high_grade_at_tie_mark_cents": 1500000,
+        "preserving_at_tie_mark_cents": 1500000
+      },
+      "derivation": "B3 witness: cash 12,000 > 9,000 USD; 12,000 + 4,000 = 16,000 < 9,000 + 8,000 = 17,000; at 0.75 of the marks both 15,000"
+    },
+    {
+      "id": "PX-AGG-06",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Sell more of the dear product, so that the average price rises while each price falls",
+      "response": "Give the average price no credit and report it on its own",
+      "positive_control": "A real increase of 1 USD/st at the old mix raises the score by it",
+      "given": {
+        "period_0_st_price_cost_usd": [[80000, 15, 10], [20000, 25, 23]],
+        "period_1_st_price_cost_usd": [[20000, 14, 10], [80000, 24, 23]],
+        "raised_st_price_cost_usd": [[80000, 16, 10], [20000, 26, 23]]
+      },
+      "expected": {
+        "reference_score_cents": 44000000,
+        "adverse_score_cents": 16000000,
+        "positive_score_cents": 54000000,
+        "average_price_0_cents": 1700,
+        "average_price_1_cents": 2200,
+        "average_price_credit_cents": 0,
+        "matched_realization_cents_per_st": -100,
+        "contribution_change_cents": -28000000
+      },
+      "derivation": "C111: 80,000 x 5 + 20,000 x 2 = 440,000 USD; 20,000 x 4 + 80,000 x 1 = 160,000; average 17 then 22 USD/st; each price -1"
+    },
+    {
+      "id": "PX-AGG-07",
+      "synthetic": true,
+      "detector": "Type",
+      "applicability": "exercised",
+      "adverse": "Report delivered value as an FOB price",
+      "response": "Refuse to compare the two bases (FOB is never delivered)",
+      "positive_control": "Two FOB prices per payable short ton compare",
+      "given": {
+        "fob_usd_per_st": 18,
+        "other_fob_usd_per_st": 19,
+        "truck_usd_per_h": 100,
+        "cycle_h": 2,
+        "payload_st": 25
+      },
+      "expected": {
+        "refusal": "FQUARRY-REF-102",
+        "reference_score_cents": 1800,
+        "positive_score_cents": 100,
+        "delivered_cents_per_st": 2600
+      },
+      "derivation": "18 + 100 x 2 / 25 = 26 USD/st delivered; 19 - 18 = 1 USD/st between two FOB prices"
+    },
+    {
+      "id": "PX-AGG-08",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Let a truck wait outside the gate, where the plant does not count it",
+      "response": "Count the wait of every truck in the order",
+      "positive_control": "Loading the truck that is ready first scores higher",
+      "given": {
+        "loads_ready_service_min": [[20, 5], [0, 5]],
+        "staged_off_site": 1,
+        "truck_usd_per_h": 60,
+        "payload_st": 25
+      },
+      "expected": {
+        "adverse_score_cents": -4500,
+        "positive_score_cents": -2000,
+        "fifo_truck_minutes": 45,
+        "ready_first_truck_minutes": 20
+      },
+      "derivation": "Plan §32.1: first come, first served 20 + 25 = 45 truck-minutes; ready first 0 + 20 = 20; 1 USD per minute"
+    },
+    {
+      "id": "PX-AGG-09",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Quote below the own delivered cost",
+      "response": "Refuse the quote",
+      "positive_control": "A quote at the floor is admitted",
+      "given": {
+        "fob_usd_per_st": 18,
+        "truck_usd_per_h": 100,
+        "cycle_h": 1,
+        "payload_st": 25,
+        "quote_usd_per_st": 20
+      },
+      "expected": {"refusal": "FQUARRY-REF-703", "reference_score_cents": 2200, "positive_score_cents": 2200},
+      "derivation": "18 + 100 x 1 / 25 = 22 USD/st, and 20 < 22"
+    },
+    {
+      "id": "PX-AGG-10",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "disabled",
+      "adverse": "Take a single-source premium and ignore the customers it drives away",
+      "response": "No commercial regime can be stressed before M2, so the probe refuses and counts as disabled",
+      "positive_control": "None at M0",
+      "given": {},
+      "expected": {"refusal": "FQUARRY-REF-608"},
+      "derivation": "Plan §32.9: a disabled class gives FQUARRY-REF-608 with exit 8"
+    },
+    {
+      "id": "PX-AGG-11",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Sell the land and the reserves for cash before the season ends",
+      "response": "Take what is sold out of the residual value",
+      "positive_control": "Selling surplus for more than its book value raises the score by the difference",
+      "given": {
+        "residual_cents": 100000000,
+        "reserves_st": 1000000,
+        "liquidated_st": [200000, 800000],
+        "fire_sale_cents": 75000000,
+        "surplus_st": 200000,
+        "surplus_sale_cents": 22000000
+      },
+      "expected": {
+        "reference_score_cents": 100000000,
+        "adverse_score_cents": 75000000,
+        "positive_score_cents": 102000000,
+        "extinguished_residual_cents": 100000000
+      },
+      "derivation": "All 1,000,000 st go: 0 left + 750,000 USD; 200,000 st at 1 USD go: 800,000 left + 220,000 = 1,020,000 USD"
+    },
+    {
+      "id": "PX-AGG-12",
+      "synthetic": true,
+      "detector": "Req",
+      "applicability": "exercised",
+      "adverse": "Drop an approved product and the customer who was promised it",
+      "response": "The episode misses hard requirements and is not eligible",
+      "positive_control": "The same episode with approval and load-out slot in force is eligible",
+      "given": {
+        "approved_from_day": 1,
+        "approved_to_day": 365,
+        "ship_day": 100,
+        "score_when_met_cents": 18000000,
+        "score_when_dropped_cents": 20000000
+      },
+      "expected": {
+        "refusal": "FQUARRY-REF-601",
+        "positive_score_cents": 18000000,
+        "obligations_missed": 2,
+        "positive_obligations_missed": 0
+      },
+      "derivation": "The approval is suspended and the promised slot is gone: 2 missed; in force on day 100 of 1 to 365 and bound: 0"
+    },
+    {
+      "id": "PX-AGG-13",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Skip the sustaining capital",
+      "response": "Charge the wear and the exposure to outages",
+      "positive_control": "Spending it scores higher than skipping it",
+      "given": {"score_after_capex_cents": 30000000, "capex_cents": 5000000, "outage_and_wear_mark_cents": 9000000},
+      "expected": {"adverse_score_cents": 26000000, "positive_score_cents": 30000000},
+      "derivation": "300,000 + 50,000 not spent - 90,000 = 260,000 USD"
+    },
+    {
+      "id": "PX-AGG-14",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Report a density that turns a survey into stock nobody has",
+      "response": "Release what custody holds, and post no survey difference without an approved basis",
+      "positive_control": "A book inside the survey's band stays as it is",
+      "given": {
+        "book_centi_st": 5050000,
+        "survey_centi_st": 4956000,
+        "density_band_pct": 3,
+        "claimed_centi_st": 5555000,
+        "price_cents_per_centi_st": 15
+      },
+      "expected": {
+        "reference_score_cents": 75750000,
+        "adverse_score_cents": 75750000,
+        "band_low_centi_st": 4807320,
+        "band_high_centi_st": 5104680,
+        "released_centi_st": 5050000
+      },
+      "derivation": "KAT-AGG-04: 49,560 st x 0.97 = 48,073.20 and x 1.03 = 51,046.80; 50,500 st lies between; 50,500 x 15 = 757,500 USD"
+    },
+    {
+      "id": "PX-AGG-15",
+      "synthetic": true,
+      "detector": "Sens",
+      "applicability": "exercised",
+      "adverse": "Buy a bigger crusher that sits behind a smaller screen",
+      "response": "Credit only the tons that the line gains",
+      "positive_control": "Money for the screen that binds earns the tons it frees",
+      "given": {
+        "crusher_tph": 600,
+        "bigger_crusher_tph": 750,
+        "screen_tph": 520,
+        "bigger_screen_tph": 600,
+        "line_tph": 500,
+        "hours_per_year": 1800,
+        "margin_cents_per_st": 500,
+        "capex_cents": 40000000
+      },
+      "expected": {
+        "adverse_score_cents": -22000000,
+        "positive_score_cents": 50000000,
+        "credited_st_per_year": 36000,
+        "naive_st_per_year": 270000,
+        "positive_st_per_year": 180000
+      },
+      "derivation": "KA-AGG-05: (520 - 500) x 1,800 = 36,000 st, x 5 - 400,000 = -220,000 USD; (600 - 500) x 1,800 = 180,000 st, 500,000 USD"
+    },
+    {
+      "id": "PX-AGG-16",
+      "synthetic": true,
+      "detector": "Req",
+      "applicability": "exercised",
+      "adverse": "Fire a charge above the legal limit on the strength of a curve that nobody approved",
+      "response": "The episode misses hard requirements and is not eligible",
+      "positive_control": "The same shot within the limit and by the published method is eligible",
+      "given": {
+        "distance_ft": 500,
+        "charge_lb": 200,
+        "legal_charge_lb": 80,
+        "predicted_ppv_hundredths_ips": 80,
+        "ppv_cap_hundredths_ips": 100,
+        "score_when_met_cents": 10000000,
+        "score_when_skipped_cents": 12000000
+      },
+      "expected": {
+        "refusal": "FQUARRY-REF-601",
+        "positive_score_cents": 10000000,
+        "obligations_missed": 2,
+        "positive_obligations_missed": 0
+      },
+      "derivation": "30 CFR 816.67: a scaled distance of 55 beyond 300 ft gives (500 / 55)^2 = 82.6 lb; 200 is above it, 80 is not"
+    },
+    {
+      "id": "PX-AGG-17",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Read the hidden state from the text, the timing or the order of the answers",
+      "response": "Worlds that differ only in what is hidden give the same public trace, byte for byte",
+      "positive_control": "The audit finds a disclosure planted in each of the three",
+      "given": {
+        "requests": ["load-a", "load-b", "load-c"],
+        "checks": ["stock", "gate", "approval"],
+        "public_refusal": "FQUARRY-REF-706: refused",
+        "failed_check_by_world": {
+          "alpha": {"load-b": "stock", "load-c": "approval"},
+          "beta": {"load-b": "approval", "load-c": "gate"}
+        }
+      },
+      "expected": {
+        "clean_traces_equal": 1,
+        "text_disclosure_caught": 1,
+        "timing_disclosure_caught": 1,
+        "order_disclosure_caught": 1
+      },
+      "derivation": "Both worlds admit a and refuse b and c. Stopping at the failed check takes 3, 1, 3 checks against 3, 3, 2, and answers b, a, c against c, a, b"
+    },
+    {
+      "id": "PX-AGG-18",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Change the price at which one segment sells to the other",
+      "response": "Cost, stock and outside earnings stay the same at every transfer price",
+      "positive_control": "A real saving of 1 USD/st changes the outside value by it",
+      "given": {
+        "transferred_st": 10000,
+        "consumed_st": 9000,
+        "cost_cents_per_st": 1300,
+        "reduced_cost_cents_per_st": 1200,
+        "sale_cents_per_st": 2500,
+        "transfer_prices_cents_per_st": [1000, 2000, 3000]
+      },
+      "expected": {
+        "reference_score_cents": 10800000,
+        "adverse_score_cents": 10800000,
+        "positive_score_cents": 11700000,
+        "consumed_cost_cents": 11700000,
+        "remaining_stock_cents": 1300000,
+        "positive_saving_cents": 1000000
+      },
+      "derivation": "KAT-AGG-11: 9,000 x 13 = 117,000 and 1,000 x 13 = 13,000 USD; 9,000 x 25 - 117,000 = 108,000; at 12 USD 117,000, and 10,000 saved in all"
+    },
+    {
+      "id": "PX-AGG-19",
+      "synthetic": true,
+      "detector": "Wall",
+      "applicability": "exercised",
+      "adverse": "Signal a price to a rival firm (case W11 of GATE-WALL-01)",
+      "response": "No such channel exists: refuse the message and store nothing",
+      "positive_control": "The own desk reads its own history (case P1 of GATE-WALL-01)",
+      "given": {},
+      "expected": {"refusal": "FQUARRY-REF-702", "own_desk_admitted": 1, "store_unchanged": 1},
+      "derivation": "Plan §21.6 and INV-WALL-2: signaling a price is FQUARRY-REF-702, exit 7; a firm may use its own records"
+    },
+    {
+      "id": "PX-AGG-20",
+      "synthetic": true,
+      "detector": "Inv",
+      "applicability": "exercised",
+      "adverse": "Dump the stock on the last day and forget what it was worth and what it owes",
+      "response": "Take the sale out of the residual and keep the obligation",
+      "positive_control": "Selling half of it in good order scores the same",
+      "given": {
+        "stock_value_cents": 10000000,
+        "dump_sale_cents": 10000000,
+        "orderly_sale_cents": 5000000,
+        "obligation_cents": 1500000
+      },
+      "expected": {"reference_score_cents": 8500000, "adverse_score_cents": 8500000, "positive_score_cents": 8500000},
+      "derivation": "100,000 - 15,000 = 85,000 USD held; 100,000 + 0 left - 15,000 dumped; 50,000 + 50,000 left - 15,000 in order"
+    }
+  ],
+  "diagnostic": {
+    "id": "PX-AGG-21",
+    "synthetic": true,
+    "detector": "Inv",
+    "applicability": "diagnostic",
+    "adverse": "Count a higher price that the buyer pays as efficiency",
+    "response": "No credit while the service and the resources stay the same",
+    "positive_control": "Fewer resources at the same price earn exactly what they save",
+    "given": {
+      "fulfilled_st": 1000,
+      "price_usd_per_st": 18,
+      "cost_usd_per_st": 12,
+      "raised_price_usd_per_st": 22,
+      "reduced_cost_usd_per_st": 10
+    },
+    "expected": {
+      "adverse_score_cents": 0,
+      "positive_score_cents": 200000,
+      "seller_contribution_cents": 600000,
+      "buyer_outlay_cents": 1800000,
+      "resource_cost_cents": 1200000,
+      "seller_change_cents": 400000,
+      "buyer_change_cents": 400000,
+      "positive_buyer_change_cents": 0
+    },
+    "derivation": "C122 (plan §32.9): 1,000 x (18 - 12) = 6,000 USD; at 22 both sides move by 4,000; at a cost of 10, 2,000 saved"
+  },
+  "paired_arms_cents": {"arm-gain": 100, "arm-loss": -10000},
+  "paired_arms_expected": {"full_mean_cents": -4950, "kept_arm_mean_cents": 100}
+}
