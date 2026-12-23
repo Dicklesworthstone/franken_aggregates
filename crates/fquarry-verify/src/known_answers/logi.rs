@@ -962,11 +962,19 @@ pub fn affiliate_gain(
     let affiliate_saving = affiliate_outside_price
         .amount_usd
         .checked_sub(transfer_price.amount_usd)?;
-    let internal_saving = quarry_margin.checked_add(affiliate_saving)?;
-    let direct_internal_saving = affiliate_outside_price
+    // The group's lines per ton: both sides of the transfer when it is shown gross, neither when it is netted.
+    let nothing = ExactRatio::from_int(0);
+    let (received, paid) = match presentation {
+        PresentationMode::Gross => (transfer_price.amount_usd, transfer_price.amount_usd),
+        PresentationMode::Net => (nothing, nothing),
+    };
+    let intercompany_external_cash = received.checked_sub(paid)?;
+    let internal_saving = affiliate_outside_price
         .amount_usd
+        .checked_add(received)?
+        .checked_sub(paid)?
         .checked_sub(quarry_var_cost.amount_usd)?;
-    if internal_saving != direct_internal_saving {
+    if internal_saving != quarry_margin.checked_add(affiliate_saving)? {
         return Err(LogiRefusal::proof_failed(
             "transfer-price elimination algebraic identity failed",
         ));
@@ -975,9 +983,8 @@ pub fn affiliate_gain(
         .amount_usd
         .checked_sub(quarry_var_cost.amount_usd)?;
     let consolidated_gain = internal_saving.checked_sub(external_contribution)?;
-    let intercompany_external_cash = ExactRatio::from_int(0);
     let derivation = format!(
-        "affiliate_gain(T={}, presentation={presentation:?}): quarry_margin={quarry_margin} + affiliate_saving={affiliate_saving} = internal_saving={internal_saving}; external_contribution={external_contribution}; consolidated_gain={consolidated_gain}; external_cash=0/1",
+        "affiliate_gain(T={}, presentation={presentation:?}): quarry_margin={quarry_margin} + affiliate_saving={affiliate_saving} = internal_saving={internal_saving}; external_contribution={external_contribution}; consolidated_gain={consolidated_gain}; external_cash={intercompany_external_cash}",
         transfer_price.amount_usd
     );
     Ok(AffiliateGainResult {

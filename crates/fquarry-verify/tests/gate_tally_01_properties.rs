@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 
 use fquarry_verify::known_answers::tally::{
-    BigRat, CustodyMass, METRIC_TONNES_PER_SHORT_TON_DEN, METRIC_TONNES_PER_SHORT_TON_NUM,
-    MeasuredOrAbsent, MovementBookingKind, ReservationLedger, SurveyPostingBasis,
-    evaluate_2x2_joint_chi2, evaluate_survey_posting_gate, solve_constrained_empty_pile_wls,
-    solve_single_constraint_wls,
+    AttributionDisposition, BigRat, CustodyMass, METRIC_TONNES_PER_SHORT_TON_DEN,
+    METRIC_TONNES_PER_SHORT_TON_NUM, MeasuredOrAbsent, MovementBookingKind, ReservationLedger,
+    SurveyPostingBasis, combine_independent_gaussians, evaluate_2x2_joint_chi2,
+    evaluate_survey_posting_gate, solve_constrained_empty_pile_wls, solve_single_constraint_wls,
 };
 use proptest::prelude::*;
 
@@ -281,34 +281,40 @@ proptest! {
         prop_assert_eq!(wet - dry_back, u128::from(water));
     }
 
-    /// (8) Book intent is identical across `alpha in {0.001, 0.01, 0.05, 0.10}` when evidence and policy are fixed.
+    /// (8) Book intent is identical across `alpha in {0.001, 0.01, 0.05, 0.10}` when evidence and policy are fixed,
+    /// while the label of the residual follows alpha. With 500 st on each side the critical values 3.2905, 2.5758,
+    /// 1.9600 and 1.6449 of the normal law lie at 2,326.8, 1,821.4, 1,385.9 and 1,163.1 st.
     #[test]
     fn prop_book_intent_alpha_invariance(
-        prior in 1_000i64..=1_000_000,
-        survey in 1_000i64..=1_000_000,
+        prior in 10_000i128..=1_000_000,
+        residual in -3_000i128..=3_000,
     ) {
-        let prior_r = BigRat::from_i128(i128::from(prior));
-        let survey_r = BigRat::from_i128(i128::from(survey));
-        let mid = prior_r.add(&survey_r).div(&BigRat::from_i128(2)).unwrap();
+        let (prior_r, sd) = (r(prior, 1), r(500, 1));
+        let survey_r = r(prior + residual, 1);
+        let fit = combine_independent_gaussians(&prior_r, &sd, &survey_r, &sd).unwrap();
+        prop_assert_eq!(&fit.combined_mean, &r(2 * prior + residual, 2));
         let basis = SurveyPostingBasis::ControllerApprovedEstimateRevision("ctrl:pol-v1".into());
-        let alphas = [r(1, 1_000), r(1, 100), r(1, 20), r(1, 10)];
-        let intents: Vec<_> = alphas
-            .iter()
-            .map(|a| {
-                evaluate_survey_posting_gate(
-                    "NAVD88",
-                    "NAVD88",
-                    Some(&basis),
-                    &prior_r,
-                    &survey_r,
-                    &mid,
-                    None,
-                    a,
-                )
-                .unwrap()
-                .0
-            })
-            .collect();
+        let mut intents = Vec::new();
+        for (alpha, first_anomaly) in [(1_000, 2_327), (100, 1_822), (20, 1_386), (10, 1_164)] {
+            let (intent, label) = evaluate_survey_posting_gate(
+                "NAVD88",
+                "NAVD88",
+                Some(&basis),
+                &prior_r,
+                &survey_r,
+                &fit.combined_mean,
+                None,
+                Some((&fit.difference_z, &r(1, alpha))),
+            )
+            .unwrap();
+            let expected = if residual.abs() >= first_anomaly {
+                AttributionDisposition::AnomalyUnattributed
+            } else {
+                AttributionDisposition::Unresolved
+            };
+            prop_assert_eq!(label, expected);
+            intents.push(intent);
+        }
         for w in intents.windows(2) {
             prop_assert_eq!(&w[0], &w[1]);
         }

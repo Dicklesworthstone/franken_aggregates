@@ -1500,7 +1500,9 @@ pub struct RoadRouteAssessment {
     pub nearest_gate_refusal_code: Option<String>,
     pub primary_path_refusal_code: Option<String>,
     pub primary_path_exit_code: Option<u8>,
+    /// `true` only when this leg was evaluated and found legal; an earlier refusal leaves it `false`.
     pub loaded_path_legal: bool,
+    /// `true` only when this leg was evaluated and found legal; an earlier refusal leaves it `false`.
     pub empty_return_legal: bool,
     pub outer_raw_bridge_lb: Option<ExactRatio>,
     pub outer_bridge_table_lb: Option<Pounds>,
@@ -2342,7 +2344,7 @@ pub fn evaluate_fixture_inputs(fix: &HaulFixture) -> Result<RoadRouteAssessment,
             primary_path_refusal_code: None,
             primary_path_exit_code: None,
             loaded_path_legal: false,
-            empty_return_legal: true,
+            empty_return_legal: false,
             outer_raw_bridge_lb: Some(loaded_check.outer_raw_bridge_lb),
             outer_bridge_table_lb: Some(loaded_check.outer_bridge_table_lb),
             as_weighed_limit_lb: Some(loaded_check.as_weighed_limit_lb),

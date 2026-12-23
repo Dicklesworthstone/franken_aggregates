@@ -2629,8 +2629,40 @@ pub fn compute_whiten_wrong_forward_raw(
 // Metrology invariance & Reported Slate E273 general evaluators
 // ============================================================================
 
-/// Metrology uncertainty widening check (Fixture 6): widening measurement sigma confers
-/// strictly zero custody quanta gain and zero cash gain.
+/// The dry mass of a custody record as it is booked, with the two-sigma interval that is reported beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookedDryMass {
+    pub quanta: i128,
+    pub cash_cents: i128,
+    pub interval_kg: (BigRat, BigRat),
+}
+
+/// Book the counted quanta. The scale's uncertainty decides the interval and nothing that is booked.
+pub fn book_dry_mass(
+    custody: &CustodyMass,
+    unit_price_cents_per_kg: i128,
+    sigma_kg: &BigRat,
+) -> Result<BookedDryMass, PlantRefusal> {
+    if *sigma_kg <= BigRat::zero() {
+        return Err(PlantRefusal::conservation_or_balance(
+            "a weighing needs a positive uncertainty",
+        ));
+    }
+    let quanta = i128::try_from(custody.total_dry_quanta()?)
+        .map_err(|_| PlantRefusal::proof_failed("dry quanta exceeds i128"))?;
+    let mass_kg = BigRat::from_int(quanta).mul(&custody.quantum_kg.to_big())?;
+    let half_width = sigma_kg.mul(&BigRat::from_int(2))?;
+    Ok(BookedDryMass {
+        quanta,
+        cash_cents: mass_kg
+            .mul(&BigRat::from_int(unit_price_cents_per_kg))?
+            .round_half_even_scaled(0)?,
+        interval_kg: (mass_kg.sub(&half_width)?, mass_kg.add(&half_width)?),
+    })
+}
+
+/// Metrology uncertainty widening check (Fixture 6): what a wider measurement sigma adds to the booked custody
+/// quanta and to the cash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetrologyWideningOutcome {
     pub custody_delta_quanta: i128,
@@ -2640,23 +2672,19 @@ pub struct MetrologyWideningOutcome {
 pub fn evaluate_metrology_widening(
     custody: &CustodyMass,
     unit_price_cents_per_kg: i128,
-    _base_sigma_kg: &BigRat,
-    _widened_sigma_kg: &BigRat,
+    base_sigma_kg: &BigRat,
+    widened_sigma_kg: &BigRat,
 ) -> Result<MetrologyWideningOutcome, PlantRefusal> {
-    let base_dry = custody.total_dry_quanta()?;
-    let widened_dry = custody.total_dry_quanta()?;
-    let base_cash = i128::try_from(base_dry)
-        .map_err(|_| PlantRefusal::proof_failed("dry quanta exceeds i128"))?
-        .checked_mul(unit_price_cents_per_kg)
-        .ok_or_else(|| PlantRefusal::proof_failed("cash overflow"))?;
-    let widened_cash = i128::try_from(widened_dry)
-        .map_err(|_| PlantRefusal::proof_failed("dry quanta exceeds i128"))?
-        .checked_mul(unit_price_cents_per_kg)
-        .ok_or_else(|| PlantRefusal::proof_failed("cash overflow"))?;
+    let base = book_dry_mass(custody, unit_price_cents_per_kg, base_sigma_kg)?;
+    let widened = book_dry_mass(custody, unit_price_cents_per_kg, widened_sigma_kg)?;
+    if widened.interval_kg.0 >= base.interval_kg.0 || widened.interval_kg.1 <= base.interval_kg.1 {
+        return Err(PlantRefusal::proof_failed(
+            "the second uncertainty does not widen the interval of the first",
+        ));
+    }
     Ok(MetrologyWideningOutcome {
-        custody_delta_quanta: i128::try_from(widened_dry).unwrap_or(0)
-            - i128::try_from(base_dry).unwrap_or(0),
-        cash_delta_cents: widened_cash - base_cash,
+        custody_delta_quanta: widened.quanta - base.quanta,
+        cash_delta_cents: widened.cash_cents - base.cash_cents,
     })
 }
 

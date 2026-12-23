@@ -870,12 +870,13 @@ fn a_witnessed_commitment_that_differs_from_its_frozen_row_is_refused_at_intake(
     let cut = EvidenceCutId::new("cut.frozen-row").unwrap();
     let cas_dir = dir.path().join("cas");
     let cas = CasStore::open(&cas_dir, StoreLimits::default()).unwrap();
-    let import = |change: fn(&mut ForecastCommitment)| {
+    type Change = fn(&mut ForecastCommitment);
+    let import = |change: Change| {
         let (mut tape, _, _) = build_signed_tape(&sk, &trust, 100, 200, Some(300), Some(90));
         recommit(&sk, &mut tape.entries[0], change);
         import_day1_tape_into_cas(&cas, &tape, &trust, &cut, None, false, None)
     };
-    let changes: [(&str, fn(&mut ForecastCommitment)); 5] = [
+    let changes: [(&str, Change); 5] = [
         ("lane", |said| said.lane = "RL-AGG-02".into()),
         ("lead class", |said| {
             said.lead_class = LeadClass::StrictForesight

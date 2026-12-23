@@ -120,8 +120,8 @@ def cap_01(load, _digest):
     ranking = fixtures["b8-terminal-vs-rail-diagnostic"]["expected"]
     steps.append(refused(
         "ranking-diagnostic", cut, ranking["ranking_refusal_code"], ranking["ranking_refusal_exit"],
-        observed_npv_display_m=ranking["terminal_eaa_lead_pct_1dp"],
-        observed_npv_exact_ratio=ranking["terminal_eaa_lead_exact_ratio"],
+        terminal_eaa_lead_exact_ratio=ranking["terminal_eaa_lead_exact_ratio"],
+        terminal_eaa_lead_pct_1dp=ranking["terminal_eaa_lead_pct_1dp"],
     ))
     dcf = "DCF (USD M) " + " | ".join(fixtures[name]["expected"]["npv_display_m"] for name in names[:3])
     return {

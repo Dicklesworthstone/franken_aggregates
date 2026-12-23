@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{OutputDigest, PinnedInput, VERIFY_BUDGET};
 use crate::gates::verdict::VerifyFailure;
-use crate::known_answers::blake3_wire_digest;
+use crate::known_answers::{blake3_wire_digest, tally};
 
 /// Canonical gate identifier for M0 accounting known answers (§25.8, §45.3).
 pub const GATE_ACCT_01_ID: &str = "GATE-ACCT-01";
@@ -815,6 +815,33 @@ pub struct EstimateRevisionRecord {
     pub controller_approval: String,
     pub affected_period: String,
     pub disposition: EstimateDisposition,
+}
+
+impl EstimateRevisionRecord {
+    /// The basis that this record gives a posting. It gives none without its approval, its prior and new method, its
+    /// attribution or the raw observations (§25.8, KAT-AGG-18 requirement b).
+    pub fn posting_basis(&self) -> Result<SurveyPostingBasis, AcctRefusal> {
+        let named = [
+            &self.estimate_id,
+            &self.attribution_ref,
+            &self.prior_method,
+            &self.new_method,
+            &self.controller_approval,
+        ];
+        let mut stated = named.into_iter().chain(&self.evidence_sources);
+        if self.disposition != EstimateDisposition::EstimatedBalanceRevision
+            || self.evidence_sources.is_empty()
+            || stated.any(|text| text.trim().is_empty())
+        {
+            return Err(AcctRefusal::unsupported_survey_posting(format!(
+                "estimate revision `{}` lacks its approval, a method, its attribution or its raw observations (G-ACCT-1)",
+                self.estimate_id
+            )));
+        }
+        Ok(SurveyPostingBasis::ControllerApprovedEstimateRevision(
+            self.estimate_id.clone(),
+        ))
+    }
 }
 
 /// Verifier-local mirror of §17.4 `AttributionDisposition` (production owner: M1 `fquarry-tally`).
@@ -2024,7 +2051,10 @@ pub fn compute_intersegment_transfer(
         .checked_mul(transfer_price_cents_per_st - original_cost_cents_per_st)
         .ok_or_else(|| AcctRefusal::money_or_ratio("unrealized profit overflow"))?;
     let consolidated_consumed = seg_agg_cogs + seg_rmx_cogs - seg_agg_rev + unrealized;
-    let consolidated_bin = remaining_st * transfer_price_cents_per_st - unrealized;
+    let bin_at_transfer_price = remaining_st * transfer_price_cents_per_st;
+    let consolidated_bin = bin_at_transfer_price - unrealized;
+    // What the seller is paid, less what the buyer pays for the consumed and the remaining tons.
+    let external_cash = seg_agg_rev - (seg_rmx_cogs + bin_at_transfer_price);
     Ok(TransferResult {
         seg_agg_revenue_cents: seg_agg_rev,
         seg_agg_cogs_cents: seg_agg_cogs,
@@ -2033,7 +2063,7 @@ pub fn compute_intersegment_transfer(
         elim_unrealized_1360_cents: unrealized,
         consolidated_consumed_cost_cents: consolidated_consumed,
         consolidated_bin_inventory_cents: consolidated_bin,
-        external_cash_cents: 0,
+        external_cash_cents: external_cash,
     })
 }
 
@@ -2295,19 +2325,85 @@ pub fn compute_gaussian_update(
 /// - unidentified residual (even if statistically significant) NEVER becomes theft -> `AnomalyUnattributed`.
 /// - supported physical evidence -> `Supported(evidence_ref)`.
 /// - inside noise without physical evidence -> `Unresolved`.
+///
+/// A residual is significant when its two-sided normal tail probability lies below `alpha`, which is in (0, 0.5).
 pub fn classify_survey_residual(
     z_squared: ExactRatio,
+    alpha: ExactRatio,
     physical_evidence_ref: Option<&str>,
-) -> AttributionDisposition {
-    if let Some(ev) = physical_evidence_ref {
-        return AttributionDisposition::Supported(ev.to_string());
+) -> Result<AttributionDisposition, AcctRefusal> {
+    if alpha <= ExactRatio::from_int(0) || alpha >= ExactRatio::new(1, 2)? {
+        return Err(AcctRefusal::money_or_ratio(
+            "significance level alpha must lie in (0, 0.5)",
+        ));
     }
-    // Statistically significant at |z| >= 2 (z^2 >= 4) without physical evidence is AnomalyUnattributed, never theft.
-    if z_squared >= ExactRatio::from_int(4) {
+    if let Some(ev) = physical_evidence_ref {
+        return Ok(AttributionDisposition::Supported(ev.to_string()));
+    }
+    let inexact = |refusal: tally::TallyRefusal| AcctRefusal::money_or_ratio(refusal.to_string());
+    let wide = |ratio: ExactRatio| {
+        let num = tally::BigUint::from_u128(ratio.num().unsigned_abs());
+        let den = tally::BigUint::from_u128(ratio.den());
+        tally::BigRat::from_parts(ratio.num() < 0, num, den).map_err(inexact)
+    };
+    let tail = tally::chi2_df1_sf(&wide(z_squared)?).map_err(inexact)?;
+    Ok(if tail < tally::Fp::from_bigrat(&wide(alpha)?) {
         AttributionDisposition::AnomalyUnattributed
     } else {
         AttributionDisposition::Unresolved
-    }
+    })
+}
+
+/// What one survey did to the stock account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurveyBook {
+    pub label: AttributionDisposition,
+    pub posted_st: i128,
+    pub posted_cents: i128,
+    /// Of the closing tons and their cost. The label is not in it.
+    pub digest: WireDigest,
+}
+
+/// Labels a survey's residual at `alpha` and books the estimate revision that a complete record supports, or nothing
+/// (G-ACCT-1, KAT-AGG-18). The label and `alpha` have no part in what is booked.
+pub fn book_survey(
+    opening_st: i128,
+    update: &GaussianUpdateResult,
+    unit_cost_usd_per_st: ExactRatio,
+    alpha: ExactRatio,
+    revision: Option<&EstimateRevisionRecord>,
+) -> Result<SurveyBook, AcctRefusal> {
+    let label = classify_survey_residual(update.z_squared, alpha, None)?;
+    let (posted_st, posted_cents) = match revision {
+        None => (0, 0),
+        Some(record) => {
+            if update.posterior_mean.den() != 1 {
+                return Err(AcctRefusal::money_or_ratio(
+                    "a stock balance is in whole short tons",
+                ));
+            }
+            let change = update.posterior_mean.num() - opening_st;
+            let basis = record.posting_basis()?;
+            let rule = RoundingRule::HalfEven;
+            let cents =
+                evaluate_survey_posting_gate(change, unit_cost_usd_per_st, Some(&basis), rule)?;
+            (change, cents)
+        }
+    };
+    let book_st = opening_st + posted_st;
+    let book_cents = round_usd_to_cents(
+        unit_cost_usd_per_st.checked_mul(ExactRatio::from_int(book_st))?,
+        RoundingRule::HalfEven,
+    )?;
+    let payload = format!(
+        r#"{{"book_cents":"{book_cents}","book_st":"{book_st}","schema":"fquarry.kat18.book.v1"}}"#
+    );
+    Ok(SurveyBook {
+        label,
+        posted_st,
+        posted_cents,
+        digest: blake3_wire_digest(payload.as_bytes()),
+    })
 }
 
 /// Evaluate repeated small same-sign residuals for monitoring accumulation (KAT-AGG-18 req (d)).
@@ -2340,30 +2436,6 @@ pub fn classify_same_sign_series(
         }
     }
     None
-}
-
-/// Compute the α-invariant book state digest for KAT-AGG-18 req (e):
-/// changing `alpha` alone with fixed evidence and policy produces ZERO book change.
-pub fn compute_kat18_book_digest(
-    opening_book_st: i128,
-    approved_revision_st: Option<i128>,
-    unit_cost_usd_per_st: ExactRatio,
-    _alpha: ExactRatio,
-) -> Result<WireDigest, AcctRefusal> {
-    if _alpha <= ExactRatio::from_int(0) || _alpha >= ExactRatio::new(1, 2)? {
-        return Err(AcctRefusal::money_or_ratio(
-            "significance level alpha must lie in (0, 0.5)",
-        ));
-    }
-    let book_st = approved_revision_st.unwrap_or(opening_book_st);
-    let book_cents = round_usd_to_cents(
-        unit_cost_usd_per_st.checked_mul(ExactRatio::from_int(book_st))?,
-        RoundingRule::HalfEven,
-    )?;
-    let payload = format!(
-        r#"{{"book_cents":"{book_cents}","book_st":"{book_st}","schema":"fquarry.kat18.book.v1"}}"#
-    );
-    Ok(blake3_wire_digest(payload.as_bytes()))
 }
 
 // ============================================================================
@@ -3041,7 +3113,9 @@ fn exec_kat_04(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     let gap = exact_adj - literal_adj;
 
     // G-ACCT-1 gate: no SurveyPostingBasis -> FQUARRY-REF-853 (exit 3), zero automatic plug.
-    let no_basis_err = evaluate_survey_posting_gate(variance_st, exact_rate, None, f.rounding_rule)
+    let no_basis = evaluate_survey_posting_gate(variance_st, exact_rate, None, f.rounding_rule);
+    let auto_plug = *no_basis.as_ref().unwrap_or(&0);
+    let no_basis_err = no_basis
         .err()
         .ok_or_else(|| AcctRefusal::proof_failed("KAT-AGG-04 missing basis must refuse 853"))?;
     if no_basis_err.code != FQUARRY_REF_853 || no_basis_err.exit_code != FQUARRY_REF_853_EXIT {
@@ -3125,7 +3199,7 @@ fn exec_kat_04(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     assert_eq_i128(
         &f.case_id,
         "auto_plug_cents",
-        0,
+        auto_plug,
         get_i128_str(exp, "auto_plug_cents")?,
     )?;
     assert_eq_i128(
@@ -3136,7 +3210,7 @@ fn exec_kat_04(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     )?;
 
     let mut out = BTreeMap::new();
-    out.insert("auto_plug_cents".into(), j_str(0));
+    out.insert("auto_plug_cents".into(), j_str(auto_plug));
     out.insert("book_close_st".into(), j_str(book_close));
     out.insert("early_rounding_gap_cents".into(), j_str(gap));
     out.insert("exact_adjustment_cents".into(), j_str(exact_adj));
@@ -3832,7 +3906,10 @@ fn exec_kat_11(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
         "consolidated_consumed_cost_cents".into(),
         j_str(base.consolidated_consumed_cost_cents),
     );
-    out.insert("external_cash_cents".into(), j_str(0));
+    out.insert(
+        "external_cash_cents".into(),
+        j_str(base.external_cash_cents),
+    );
     Ok(out)
 }
 
@@ -3903,26 +3980,33 @@ fn exec_kat_13(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     let aro_admitted = get_bool(inp, "aro_dta_admitted")?;
 
     let ident_pre_tax = fv_res + fv_plt + fv_wc + fv_aro + fv_int;
-    let taxable_temp_diff =
-        (fv_res - tb_res) + (fv_plt - tb_plt) + (fv_wc - tb_wc) + (fv_int - tb_int);
-    let gross_dtl = round_exact_cents(
-        ExactRatio::from_int(taxable_temp_diff).checked_mul(rate)?,
-        f.rounding_rule,
-    )?;
-    let aro_dta = if aro_admitted {
-        round_exact_cents(
-            ExactRatio::from_int(tb_aro - fv_aro).checked_mul(rate)?,
-            f.rounding_rule,
-        )?
-    } else {
-        0
+    // Deferred tax on fair value less tax basis: a liability on the assets, an asset on the ARO where admitted.
+    let deferred = |[res, plt, wc, int, aro]: [i128; 5], admitted: bool| {
+        let taxable = (fv_res - res) + (fv_plt - plt) + (fv_wc - wc) + (fv_int - int);
+        let deductible = if admitted { aro - fv_aro } else { 0 };
+        let tax = |cents: i128| {
+            round_exact_cents(
+                ExactRatio::from_int(cents).checked_mul(rate)?,
+                f.rounding_rule,
+            )
+        };
+        Ok::<_, AcctRefusal>((tax(taxable)?, tax(deductible)?))
     };
+    let goodwill_at = |net_dtl: i128| consid - (ident_pre_tax - net_dtl);
+
+    let carried_over = [tb_res, tb_plt, tb_wc, tb_int, tb_aro];
+    let (gross_dtl, aro_dta) = deferred(carried_over, aro_admitted)?;
     let net_dtl = gross_dtl - aro_dta;
     let net_ident = ident_pre_tax - net_dtl;
-    let goodwill = consid - net_ident;
-    // Controls: full parity -> 0 / 0; no ARO DTA -> gross_dtl / gross_dtl
-    let parity_goodwill = consid - ident_pre_tax;
-    let no_aro_goodwill = consid - (ident_pre_tax - gross_dtl);
+    let goodwill = goodwill_at(net_dtl);
+    // Controls: every tax basis stepped up to fair value; the carried-over bases without an admitted ARO asset.
+    let stepped_up = [fv_res, fv_plt, fv_wc, fv_int, fv_aro];
+    let (parity_dtl, parity_dta) = deferred(stepped_up, aro_admitted)?;
+    let parity_net_dtl = parity_dtl - parity_dta;
+    let parity_goodwill = goodwill_at(parity_net_dtl);
+    let (no_aro_dtl, no_aro_dta) = deferred(carried_over, false)?;
+    let no_aro_net_dtl = no_aro_dtl - no_aro_dta;
+    let no_aro_goodwill = goodwill_at(no_aro_net_dtl);
 
     assert_eq_i128(
         &f.case_id,
@@ -3963,7 +4047,7 @@ fn exec_kat_13(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     assert_eq_i128(
         &f.case_id,
         "parity_net_dtl_cents",
-        0,
+        parity_net_dtl,
         get_i128_str(exp, "parity_net_dtl_cents")?,
     )?;
     assert_eq_i128(
@@ -3975,7 +4059,7 @@ fn exec_kat_13(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     assert_eq_i128(
         &f.case_id,
         "no_aro_dta_net_dtl_cents",
-        gross_dtl,
+        no_aro_net_dtl,
         get_i128_str(exp, "no_aro_dta_net_dtl_cents")?,
     )?;
     assert_eq_i128(
@@ -4321,7 +4405,9 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     let unit_cost = get_ratio(inp, "unit_cost_usd_per_st")?;
 
     let g = compute_gaussian_update(prior_mean, prior_sd, survey_mean, survey_sd)?;
-    let inside_noise = g.z_squared < ExactRatio::from_int(4);
+    let alpha = get_ratio(inp, "alpha_default")?;
+    let unapproved = book_survey(prior_mean, &g, unit_cost, alpha, None)?;
+    let inside_noise = unapproved.label == AttributionDisposition::Unresolved;
 
     assert_eq_ratio(
         &f.case_id,
@@ -4355,11 +4441,10 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     )?;
 
     // (a) zero automatic physical spill, theft label, or plug
-    let req_a_auto_cents = 0i128;
     assert_eq_i128(
         &f.case_id,
         "req_a_auto_spill_theft_plug_cents",
-        req_a_auto_cents,
+        unapproved.posted_cents,
         get_i128_str(exp, "req_a_auto_spill_theft_plug_cents")?,
     )?;
 
@@ -4395,11 +4480,23 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
         retains_prior_and_raw,
         get_bool(exp, "req_b_retains_prior_method_and_raw_obs")?,
     )?;
+    let without_approval = EstimateRevisionRecord {
+        controller_approval: String::new(),
+        ..rev_record.clone()
+    };
+    match book_survey(prior_mean, &g, unit_cost, alpha, Some(&without_approval)) {
+        Err(refusal) if refusal.code == FQUARRY_REF_853 => {}
+        other => {
+            return Err(AcctRefusal::proof_failed(format!(
+                "KAT-AGG-18 req (b): a revision without its approval gave {other:?}"
+            )));
+        }
+    }
 
     // (c) statistically significant unidentified residual -> AnomalyUnattributed (never theft)
     let sig_res = get_i128_str(inp, "significant_unidentified_residual_st")?;
     let sig_g = compute_gaussian_update(prior_mean, prior_sd, prior_mean + sig_res, survey_sd)?;
-    let req_c_disp = classify_survey_residual(sig_g.z_squared, None);
+    let req_c_disp = classify_survey_residual(sig_g.z_squared, alpha, None)?;
     assert_eq_str(
         &f.case_id,
         "req_c_significant_unidentified_disposition",
@@ -4421,21 +4518,10 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     )?;
 
     // (e) changing alpha with fixed evidence & policy produces zero book change
-    let alpha_default = get_ratio(inp, "alpha_default")?;
     let alpha_alt = get_ratio(inp, "alpha_alt")?;
-    let book_d1 = compute_kat18_book_digest(
-        prior_mean,
-        Some(g.posterior_mean.num()),
-        unit_cost,
-        alpha_default,
-    )?;
-    let book_d2 = compute_kat18_book_digest(
-        prior_mean,
-        Some(g.posterior_mean.num()),
-        unit_cost,
-        alpha_alt,
-    )?;
-    if book_d1 != book_d2 {
+    let revised = book_survey(prior_mean, &g, unit_cost, alpha, Some(&rev_record))?;
+    let revised_alt = book_survey(prior_mean, &g, unit_cost, alpha_alt, Some(&rev_record))?;
+    if revised.digest != revised_alt.digest {
         return Err(AcctRefusal::proof_failed(
             "KAT-AGG-18 req (e) failed: book digest changed when only alpha changed",
         ));
@@ -4443,7 +4529,7 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
     assert_eq_i128(
         &f.case_id,
         "req_e_alpha_invariance_book_delta_cents",
-        0,
+        revised_alt.posted_cents - revised.posted_cents,
         get_i128_str(exp, "req_e_alpha_invariance_book_delta_cents")?,
     )?;
 
@@ -4457,7 +4543,10 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
         "posterior_variance_st2".into(),
         j_ratio(g.posterior_variance),
     );
-    out.insert("req_a_auto_spill_theft_plug_cents".into(), j_str(0));
+    out.insert(
+        "req_a_auto_spill_theft_plug_cents".into(),
+        j_str(unapproved.posted_cents),
+    );
     out.insert(
         "req_b_revision_disposition".into(),
         j_str(rev_record.disposition.as_str()),
@@ -4470,7 +4559,7 @@ fn exec_kat_18(f: &KatFixture) -> Result<BTreeMap<String, serde_json::Value>, Ac
         "req_d_repeated_same_sign_disposition".into(),
         j_str(req_d_disp.as_str()),
     );
-    out.insert("req_e_book_digest".into(), j_str(book_d1.as_str()));
+    out.insert("req_e_book_digest".into(), j_str(revised.digest.as_str()));
     out.insert("z_score_rounded_3dp".into(), j_str(&g.z_score_3dp));
     Ok(out)
 }

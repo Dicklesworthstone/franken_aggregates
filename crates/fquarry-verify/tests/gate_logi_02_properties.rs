@@ -64,6 +64,30 @@ fn arb_bipartite_transport() -> impl Strategy<Value = BipartiteTransportProblem>
     })
 }
 
+/// The most tons that any integer flow on `arcs` moves, and the least it costs to move them, by trying every flow.
+/// `left` holds what each source and sink still has.
+fn best_by_enumeration(arcs: &[NetworkArc], left: &mut BTreeMap<String, u64>) -> (u64, i128) {
+    let Some((arc, rest)) = arcs.split_first() else {
+        return (0, 0);
+    };
+    let most = arc
+        .capacity
+        .unwrap()
+        .min(left[&arc.from])
+        .min(left[&arc.to]);
+    (0..=most)
+        .map(|tons| {
+            *left.get_mut(&arc.from).unwrap() -= tons;
+            *left.get_mut(&arc.to).unwrap() -= tons;
+            let (moved, cost) = best_by_enumeration(rest, left);
+            *left.get_mut(&arc.from).unwrap() += tons;
+            *left.get_mut(&arc.to).unwrap() += tons;
+            (moved + tons, cost + i128::from(tons) * arc.unit_cost_cents)
+        })
+        .max_by_key(|&(moved, cost)| (moved, -cost))
+        .unwrap()
+}
+
 fn arb_single_sink_order() -> impl Strategy<Value = TransportOrderProblem> {
     (2usize..=4, 0u64..=200).prop_flat_map(|(n_src, demand)| {
         let caps = prop::collection::vec(0u64..=30, n_src);
@@ -164,6 +188,25 @@ proptest! {
         .expect("bipartite order");
         prop_assert_eq!(enum_cert.feasible_objective_cents, bip_cert.feasible_objective_cents);
         prop_assert_eq!(enum_cert.demand_balance, bip_cert.demand_balance);
+    }
+
+    /// Property (a) for several sinks: with caps small enough to try every flow, none moves more tons than the
+    /// returned one, or as many for less.
+    #[test]
+    fn prop_a_enumerated_optimum_equals_bipartite_solver_with_one_to_three_sinks(
+        mut prob in arb_bipartite_transport()
+    ) {
+        for (_, cap) in prob.sources.iter_mut().chain(&mut prob.sinks) {
+            *cap %= 5;
+        }
+        for arc in &mut prob.arcs {
+            arc.capacity = arc.capacity.map(|cap| cap % 3);
+        }
+        let mut left = prob.sources.iter().chain(&prob.sinks).cloned().collect();
+        let (moved, cost) = best_by_enumeration(&prob.arcs, &mut left);
+        let cert = solve_bipartite_transport_exact(&prob).expect("exact bipartite solve");
+        prop_assert_eq!(cert.feasible_objective_cents, Some(cost));
+        prop_assert_eq!(cert.demand_balance.expect("demand balance").fulfilled, moved);
     }
 
     /// Property (b): scaling all arc costs by `k` in `1..=1_000_000` preserves the optimal flow

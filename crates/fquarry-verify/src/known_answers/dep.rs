@@ -1770,29 +1770,30 @@ pub fn evaluate_layer_projection(
 }
 
 /// Evaluate exact independent bank debits vs §17 custody credits on separate ledgers (INV-DEP-1).
+///
+/// The custody ledger counts every advance in quanta. The bank ledger adds dry short tons and converts its total
+/// once, so a quantum lost or gained on the way shows as a difference.
 pub fn close_bank_and_custody(
     advances_dry_st: &[DepRatio],
     custody_quantum_st: DepRatio,
 ) -> Result<BankCustodyClosure, DepRefusal> {
     let mut bank_debits_quanta = Vec::with_capacity(advances_dry_st.len());
     let mut custody_credits_quanta = Vec::with_capacity(advances_dry_st.len());
-    let mut total_bank = 0i128;
     let mut total_custody = 0i128;
     let mut total_mass = DepRatio::from_int(0);
 
     for &adv in advances_dry_st {
-        let bank_q = CustodyMass::from_dry_st(adv, custody_quantum_st)?;
-        let custody_q = CustodyMass::from_dry_st(adv, custody_quantum_st)?;
-        total_bank = total_bank
-            .checked_add(bank_q.quanta)
-            .ok_or_else(|| DepRefusal::bridge_invalid("bank custody quanta overflow"))?;
+        let credit = CustodyMass::from_dry_st(adv, custody_quantum_st)?.quanta;
         total_custody = total_custody
-            .checked_add(custody_q.quanta)
+            .checked_add(credit)
             .ok_or_else(|| DepRefusal::bridge_invalid("custody credit quanta overflow"))?;
+        let before = CustodyMass::from_dry_st(total_mass, custody_quantum_st)?.quanta;
         total_mass = total_mass.checked_add(adv)?;
-        bank_debits_quanta.push(bank_q.quanta);
-        custody_credits_quanta.push(custody_q.quanta);
+        let after = CustodyMass::from_dry_st(total_mass, custody_quantum_st)?.quanta;
+        bank_debits_quanta.push(after - before);
+        custody_credits_quanta.push(credit);
     }
+    let total_bank = CustodyMass::from_dry_st(total_mass, custody_quantum_st)?.quanta;
 
     let closed_independently = total_bank == total_custody
         && CustodyMass {

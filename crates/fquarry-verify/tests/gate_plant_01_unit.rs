@@ -39,7 +39,7 @@ use fquarry_verify::known_answers::plant::{
     KaAgg02Request, KaAgg04Request, MassComponentId, NumericalConservationAccount,
     PLANT_FIXTURE_SCHEMA_V1, PlantCaseData, PlantCaseKind, PlantMassScale, PlantRatio,
     PlantTimeScale, REGISTERED_PLANT_REFUSALS, RegimeWorldValues, SensitivityObjectiveSource,
-    SlateStream, ValidRange, WhitenSolveOrder, certify_campaign_lp_sensitivities,
+    SlateStream, ValidRange, WhitenSolveOrder, book_dry_mass, certify_campaign_lp_sensitivities,
     check_rank1_split_identifiability, check_two_world_identifiability, compute_permutation_digest,
     compute_whiten_wrong_forward_raw, evaluate_arrival_order, evaluate_ka_agg_02,
     evaluate_ka_agg_04, evaluate_ka_agg_05, evaluate_metrology_widening,
@@ -842,9 +842,24 @@ fn plant_conservation_custody_metrology_and_reported_slate_edges() {
         FQUARRY_REF_117
     );
 
+    // 500 quanta of 1 kg at 2 cents: a hundredfold uncertainty widens the reported interval and books the same.
+    for (sigma, interval) in [(1, (498, 502)), (100, (300, 700))] {
+        let booked = book_dry_mass(&cm, 2, &br(sigma, 1)).unwrap();
+        assert_eq!((booked.quanta, booked.cash_cents), (500, 1_000));
+        assert_eq!(
+            booked.interval_kg,
+            (br(interval.0, 1), br(interval.1, 1)),
+            "sigma {sigma}"
+        );
+    }
     let met = evaluate_metrology_widening(&cm, 2, &br(1, 1), &br(100, 1)).unwrap();
     assert_eq!(met.custody_delta_quanta, 0);
     assert_eq!(met.cash_delta_cents, 0);
+    assert!(evaluate_metrology_widening(&cm, 2, &br(100, 1), &br(100, 1)).is_err());
+    assert_eq!(
+        book_dry_mass(&cm, 2, &br(0, 1)).unwrap_err().code,
+        FQUARRY_REF_117
+    );
 
     // Reported Slate E273: rejects ambiguous "moisture/loss", open dry, open water; accepts closed named + water.
     let bad_bucket = evaluate_reported_slate(

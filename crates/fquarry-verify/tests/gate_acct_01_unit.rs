@@ -23,16 +23,16 @@ use fquarry_verify::gates::verdict::{
 };
 use fquarry_verify::gates::verify::{VerifyContext, verify_bundle};
 use fquarry_verify::known_answers::acct::{
-    AttributionDisposition, EstimateDisposition, ExactRatio, FQUARRY_REF_102, FQUARRY_REF_102_EXIT,
-    FQUARRY_REF_104, FQUARRY_REF_104_EXIT, FQUARRY_REF_438, FQUARRY_REF_438_EXIT, FQUARRY_REF_439,
-    FQUARRY_REF_439_EXIT, FQUARRY_REF_853, FQUARRY_REF_853_EXIT, GATE_ACCT_01_CASE_IDS,
-    GATE_ACCT_01_CUT, GATE_ACCT_01_ID, GATE_ACCT_01_NEGATIVE_CONTROLS, GATE_ACCT_01_ROSTER_ID,
-    GATE_ACCT_01_STEP_IDS, KatFixture, RationalInterval, RoundingRule, SeveranceEvent,
-    SeveranceEventKind, SeveranceTrigger, SeveranceTriggerLedger, SurveyPostingBasis,
-    allocate_largest_remainder, check_stripping_phase_identity, classify_same_sign_series,
-    classify_survey_residual, compute_aro_posted_balance_terminal, compute_aro_schedule,
-    compute_ca_reg1628_measure, compute_freight_and_sales_tax, compute_gaussian_update,
-    compute_intersegment_transfer, compute_irc_613_depletion, compute_kat18_book_digest,
+    AttributionDisposition, EstimateDisposition, EstimateRevisionRecord, ExactRatio,
+    FQUARRY_REF_102, FQUARRY_REF_102_EXIT, FQUARRY_REF_104, FQUARRY_REF_104_EXIT, FQUARRY_REF_438,
+    FQUARRY_REF_438_EXIT, FQUARRY_REF_439, FQUARRY_REF_439_EXIT, FQUARRY_REF_853,
+    FQUARRY_REF_853_EXIT, GATE_ACCT_01_CASE_IDS, GATE_ACCT_01_CUT, GATE_ACCT_01_ID,
+    GATE_ACCT_01_NEGATIVE_CONTROLS, GATE_ACCT_01_ROSTER_ID, GATE_ACCT_01_STEP_IDS, KatFixture,
+    RationalInterval, RoundingRule, SeveranceEvent, SeveranceEventKind, SeveranceTrigger,
+    SeveranceTriggerLedger, SurveyPostingBasis, allocate_largest_remainder, book_survey,
+    check_stripping_phase_identity, classify_same_sign_series, compute_aro_posted_balance_terminal,
+    compute_aro_schedule, compute_ca_reg1628_measure, compute_freight_and_sales_tax,
+    compute_gaussian_update, compute_intersegment_transfer, compute_irc_613_depletion,
     compute_overhead_absorption, compute_prospective_depletion, evaluate_survey_posting_gate,
     gate_acct_01_mutated_controls_digest, gate_acct_01_pinned_inputs, load_pinned_roster,
     load_roster_from_dir, printed_value_interval, ratio_band_from_intervals, rerun_gate_acct_01_v1,
@@ -433,28 +433,9 @@ fn calculators_cover_depletion_aro_intervals_severance_and_gaussian_directly() {
     assert_eq!(g.z_score_3dp, "-0.283");
     assert_eq!(round_sqrt_ratio_dp(2, 1, false, 4).unwrap(), "1.4142");
     assert_eq!(
-        classify_survey_residual(ExactRatio::from_int(9), None),
-        AttributionDisposition::AnomalyUnattributed
-    );
-    assert_eq!(
         classify_same_sign_series(&[-10, -20, -30], 3),
         Some(EstimateDisposition::UnresolvedMonitor)
     );
-    let d1 = compute_kat18_book_digest(
-        10_000,
-        Some(9_900),
-        ExactRatio::new(22_000, 1_653).unwrap(),
-        ExactRatio::new(1, 20).unwrap(),
-    )
-    .unwrap();
-    let d2 = compute_kat18_book_digest(
-        10_000,
-        Some(9_900),
-        ExactRatio::new(22_000, 1_653).unwrap(),
-        ExactRatio::new(1, 100).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(d1, d2);
 
     // Sanity check remaining standalone calculators
     assert_eq!(
@@ -510,6 +491,80 @@ fn calculators_cover_depletion_aro_intervals_severance_and_gaussian_directly() {
             .consolidated_consumed_cost_cents,
         11_700_000
     );
+}
+
+/// KAT-AGG-18 (a), (b) and (e). A survey of 8,444 st against a book of 10,000 st has z = -2.2005, a two-sided tail of
+/// 0.0278: an anomaly for a 5 % test and not for a 1 % test. The combined estimate is 9,222 st, and the revision of
+/// -778 st at 22000/1653 USD/st is -$10,354.51.
+#[test]
+fn a_survey_moves_the_book_only_through_a_complete_approved_revision_and_never_through_alpha() {
+    let update = compute_gaussian_update(10_000, 500, 8_444, 500).unwrap();
+    let rate = ExactRatio::new(22_000, 1_653).unwrap();
+    let (loose, strict) = (
+        ExactRatio::new(1, 20).unwrap(),
+        ExactRatio::new(1, 100).unwrap(),
+    );
+    let record = EstimateRevisionRecord {
+        estimate_id: "est-1".into(),
+        attribution_ref: "attr-1".into(),
+        prior_method: "scale-book".into(),
+        new_method: "gaussian-blend".into(),
+        evidence_sources: vec!["raw:prior=10000".into(), "raw:survey=8444".into()],
+        uncertainty_support: "sd-500".into(),
+        materiality: "basis-1".into(),
+        controller_approval: "role:controller".into(),
+        affected_period: "2026-Q1".into(),
+        disposition: EstimateDisposition::EstimatedBalanceRevision,
+    };
+    let book = |alpha, revision: Option<&EstimateRevisionRecord>| {
+        book_survey(10_000, &update, rate, alpha, revision)
+    };
+
+    for (revision, st, cents) in [(None, 0, 0), (Some(&record), -778, -1_035_451)] {
+        let (at_5, at_1) = (
+            book(loose, revision).unwrap(),
+            book(strict, revision).unwrap(),
+        );
+        assert_eq!(at_5.label, AttributionDisposition::AnomalyUnattributed);
+        assert_eq!(at_1.label, AttributionDisposition::Unresolved);
+        for booked in [&at_5, &at_1] {
+            assert_eq!((booked.posted_st, booked.posted_cents), (st, cents));
+        }
+        assert_eq!(at_5.digest, at_1.digest);
+    }
+    assert_ne!(
+        book(loose, None).unwrap().digest,
+        book(loose, Some(&record)).unwrap().digest
+    );
+
+    let lacking: [fn(&mut EstimateRevisionRecord); 7] = [
+        |r| r.controller_approval.clear(),
+        |r| r.prior_method = " ".into(),
+        |r| r.new_method.clear(),
+        |r| r.attribution_ref.clear(),
+        |r| r.evidence_sources.clear(),
+        |r| r.evidence_sources[1].clear(),
+        |r| r.disposition = EstimateDisposition::IdentifiedPhysicalLoss,
+    ];
+    for (n, spoil) in lacking.into_iter().enumerate() {
+        let mut spoiled = record.clone();
+        spoil(&mut spoiled);
+        let refusal = book(loose, Some(&spoiled)).unwrap_err();
+        assert_eq!(
+            (refusal.code.as_str(), refusal.exit_code),
+            (FQUARRY_REF_853, FQUARRY_REF_853_EXIT),
+            "record {n}"
+        );
+    }
+
+    for alpha in [(0, 1), (1, 2), (3, 4)] {
+        let alpha = ExactRatio::new(alpha.0, alpha.1).unwrap();
+        assert_eq!(book(alpha, None).unwrap_err().code, FQUARRY_REF_104);
+    }
+    // A combined estimate of half a ton has no whole balance to post.
+    let half = compute_gaussian_update(10_000, 500, 9_999, 500).unwrap();
+    let refusal = book_survey(10_000, &half, rate, loose, Some(&record)).unwrap_err();
+    assert_eq!(refusal.code, FQUARRY_REF_104);
 }
 
 // ---------------------------------------------------------------------------

@@ -482,6 +482,8 @@ fn scope_posting_gate_return_lot_service_and_unknown_metadata_controls() {
         r16.assessment.refusal_code.as_deref(),
         Some(FQUARRY_REF_432)
     );
+    // Refused on the loaded truck, so nobody has looked at the way back.
+    assert!(!r16.assessment.empty_return_legal);
 
     // HAUL-17 posting on loaded path -> primary refused 432/3, detour + separate empty return feasible.
     let r17 = run_case(&by_step["haul-17"], GATE_HAUL_01_CUT).expect("haul-17");

@@ -2710,7 +2710,8 @@ impl Default for SignedResidualMonitor {
 }
 
 /// Evaluate `SurveyPostingGate` (`G-TALLY-3`, `INV-TALLY-4`, Clause 8).
-/// Notice `alpha` affects attribution testing ONLY and NEVER enters `BookIntent`.
+/// `residual_test` is the z-statistic of the residual with the significance level of its test, or `None` when the
+/// residual was not tested. It decides the label of an estimate revision and never enters `BookIntent`.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_survey_posting_gate(
     survey_datum: &str,
@@ -2720,7 +2721,7 @@ pub fn evaluate_survey_posting_gate(
     survey_mean: &BigRat,
     selected_estimate: &BigRat,
     supported_unit_rate: Option<&BigRat>,
-    _alpha_for_attribution_only: &BigRat,
+    residual_test: Option<(&Fp, &BigRat)>,
 ) -> Result<(BookIntent, AttributionDisposition), TallyRefusal> {
     if survey_datum != base_surface_datum {
         return Err(TallyRefusal::unsupported_posting(format!(
@@ -2745,7 +2746,10 @@ pub fn evaluate_survey_posting_gate(
                 valuation_cents: None,
                 posted: true,
             },
-            AttributionDisposition::Unresolved,
+            match residual_test {
+                Some((z_stat, alpha)) => evaluate_residual_attribution_only(z_stat, alpha, None)?,
+                None => AttributionDisposition::Unresolved,
+            },
         )),
         Some(SurveyPostingBasis::SupportedCorrection(evidence_ref)) => {
             let delta = survey_mean.sub(prior_mean);
@@ -4092,7 +4096,6 @@ fn eval_unsupported_posting_fixture(
     let datum = doc.req_str("inputs.survey_datum")?;
     let base_datum = doc.req_str("inputs.base_surface_datum")?;
     let bad_datum = doc.req_str("inputs.mismatched_survey_datum")?;
-    let alpha = BigRat::new(1, 100)?;
 
     let err = match evaluate_survey_posting_gate(
         datum,
@@ -4102,7 +4105,7 @@ fn eval_unsupported_posting_fixture(
         &residual,
         &residual,
         None,
-        &alpha,
+        None,
     ) {
         Err(e) => e,
         Ok(_) => {
@@ -4122,7 +4125,7 @@ fn eval_unsupported_posting_fixture(
         &residual,
         &residual,
         None,
-        &alpha,
+        None,
     ) {
         Err(e) => e,
         Ok(_) => return Err(TallyRefusal::proof_failed("mismatched datum must refuse")),
@@ -4855,7 +4858,7 @@ fn eval_estimate_vs_attribution_fixture(
             &survey_mean,
             &comb.combined_mean,
             None,
-            &a,
+            Some((&comb.difference_z, &a)),
         )?;
         if attr != AttributionDisposition::Unresolved {
             return Err(TallyRefusal::proof_failed(
@@ -4878,7 +4881,7 @@ fn eval_estimate_vs_attribution_fixture(
         &survey_mean,
         &comb.combined_mean,
         None,
-        &BigRat::new(1, 100)?,
+        None,
     ) {
         Err(e) => e,
         Ok(_) => {
@@ -4908,7 +4911,7 @@ fn eval_estimate_vs_attribution_fixture(
         &kat04_survey,
         &kat04_survey,
         Some(&kat04_rate),
-        &BigRat::new(1, 100)?,
+        None,
     )?;
     let kat04_delta = kat04_survey.sub(&kat04_book);
     let kat04_val = kat04_delta.mul(&kat04_rate);
@@ -5582,7 +5585,7 @@ pub fn run_control_from_map(
                 &r,
                 &r,
                 None,
-                &BigRat::new(1, 100)?,
+                None,
             ) {
                 Err(err) => (Some(err.code), err.exit_code),
                 Ok(_) => (None, 0),
@@ -5851,7 +5854,7 @@ pub fn run_control_from_map(
                 &survey_mean,
                 &combined,
                 None,
-                &BigRat::new(1, 100)?,
+                None,
             ) {
                 Err(err) => (Some(err.code), err.exit_code),
                 Ok(_) => (None, 0),

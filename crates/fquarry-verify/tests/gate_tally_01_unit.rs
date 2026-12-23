@@ -466,36 +466,37 @@ fn reservation_reclaim_gaussian_monitor_and_custody_overflow_unit_checks() {
         &r(9_800, 1),
         &r(9_900, 1),
         None,
-        &r(1, 100),
+        None,
     )
     .unwrap_err();
     assert_eq!(no_basis.code, FQUARRY_REF_853);
     assert_eq!(no_basis.exit_code, FQUARRY_REF_853_EXIT);
 
+    // A survey of 8,500 has z = -2.121, a two-sided tail of 0.034: alpha changes the label and not the booking.
     let policy = SurveyPostingBasis::ControllerApprovedEstimateRevision("ctrl:pol-unit".into());
-    let (i_a, _) = evaluate_survey_posting_gate(
-        "NAVD88",
-        "NAVD88",
-        Some(&policy),
-        &r(10_000, 1),
-        &r(9_800, 1),
-        &r(9_900, 1),
-        None,
-        &r(1, 1_000),
-    )
-    .unwrap();
-    let (i_b, _) = evaluate_survey_posting_gate(
-        "NAVD88",
-        "NAVD88",
-        Some(&policy),
-        &r(10_000, 1),
-        &r(9_800, 1),
-        &r(9_900, 1),
-        None,
-        &r(1, 10),
-    )
-    .unwrap();
-    assert_eq!(i_a, i_b);
+    let far =
+        combine_independent_gaussians(&r(10_000, 1), &r(500, 1), &r(8_500, 1), &r(500, 1)).unwrap();
+    let book = |alpha: BigRat| {
+        evaluate_survey_posting_gate(
+            "NAVD88",
+            "NAVD88",
+            Some(&policy),
+            &r(10_000, 1),
+            &r(8_500, 1),
+            &far.combined_mean,
+            None,
+            Some((&far.difference_z, &alpha)),
+        )
+        .unwrap()
+    };
+    let ((strict, unresolved), (loose, anomaly)) = (book(r(1, 100)), book(r(1, 20)));
+    assert_eq!(unresolved, AttributionDisposition::Unresolved);
+    assert_eq!(anomaly, AttributionDisposition::AnomalyUnattributed);
+    assert_eq!(strict, loose);
+    assert_eq!(
+        strict.selected_estimate_exact,
+        r(9_250, 1).to_canonical_string()
+    );
 
     // 4. Custody quanta overflow & unclosed NumericalConservationAccount
     let max_mass = CustodyMass::single_dry("milli_st", "agg", u128::MAX, 0);

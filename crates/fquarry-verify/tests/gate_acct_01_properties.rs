@@ -11,10 +11,11 @@
 //! 8. Unit rescaling on KAT-AGG-02/03/06 leaves every money output unchanged
 
 use fquarry_verify::known_answers::acct::{
-    ExactRatio, RoundingRule, SeveranceEvent, SeveranceEventKind, SeveranceTrigger,
-    SeveranceTriggerLedger, allocate_largest_remainder, compute_aro_schedule,
-    compute_freight_and_sales_tax, compute_intersegment_transfer, compute_kat18_book_digest,
-    compute_overhead_absorption, compute_prospective_depletion,
+    AttributionDisposition, EstimateDisposition, EstimateRevisionRecord, ExactRatio, RoundingRule,
+    SeveranceEvent, SeveranceEventKind, SeveranceTrigger, SeveranceTriggerLedger,
+    allocate_largest_remainder, book_survey, compute_aro_schedule, compute_freight_and_sales_tax,
+    compute_gaussian_update, compute_intersegment_transfer, compute_overhead_absorption,
+    compute_prospective_depletion,
 };
 use proptest::prelude::*;
 
@@ -153,7 +154,9 @@ proptest! {
     fn prop_kat15_severance_reversal_and_replay_permutation_adds_zero(
         tons in 1_i128..=500_000_i128,
         rate in 1_i128..=500_i128,
-        perm in prop::sample::subsequence(vec![0usize, 1, 2, 3], 4),
+        order in Just(vec![0usize, 1, 2, 3]).prop_shuffle(),
+        reversed in Just(vec![0usize, 1, 2, 3]).prop_shuffle(),
+        replayed in Just(vec![0usize, 1, 2, 3]).prop_shuffle(),
     ) {
         let mut ledger = SeveranceTriggerLedger::new();
         let mk = |id: &str, kind: SeveranceEventKind| SeveranceEvent {
@@ -177,16 +180,16 @@ proptest! {
             mk("later-2", SeveranceEventKind::FirstUseFromStockpile),
             mk("later-3", SeveranceEventKind::MoveToContiguousFootprint),
         ];
-        for &idx in &perm {
+        for idx in order {
             let add = ledger
                 .apply(&later[idx], SeveranceTrigger::FirstOfTransportOrSale, rate)
                 .unwrap();
             prop_assert_eq!(add, 0);
         }
-        for &idx in perm.iter().rev() {
+        for idx in reversed {
             ledger.reverse_later_event(&later[idx].event_id);
         }
-        for &idx in perm.iter().rev() {
+        for idx in replayed {
             let replay = ledger
                 .apply(&later[idx], SeveranceTrigger::FirstOfTransportOrSale, rate)
                 .unwrap();
@@ -196,28 +199,42 @@ proptest! {
         prop_assert_eq!(ledger.total_tax_cents(), tons * rate);
     }
 
-    /// 7. KAT-AGG-18: any alpha in (0, 0.5) with fixed evidence and policy leaves book digest unchanged.
+    /// 7. KAT-AGG-18: any alpha in (0, 0.5) with fixed evidence and policy leaves book digest unchanged. The label of
+    ///    the residual does follow alpha: a survey up to 2,600 st off has a tail between 0.0002 and 1.
     #[test]
     fn prop_kat18_alpha_invariance(
-        alpha_a_bps in 1_i128..=4_999_i128,
-        alpha_b_bps in 1_i128..=4_999_i128,
+        half_survey in 3_700_i128..=6_300_i128,
+        approved in any::<bool>(),
+        strict_bps in 1_i128..=4_999_i128,
+        loose_bps in 1_i128..=4_999_i128,
     ) {
-        let rate = ExactRatio::new(22_000, 1_653).unwrap();
-        let d_a = compute_kat18_book_digest(
-            10_000,
-            Some(9_900),
-            rate,
-            ExactRatio::new(alpha_a_bps, 10_000).unwrap(),
-        )
-        .unwrap();
-        let d_b = compute_kat18_book_digest(
-            10_000,
-            Some(9_900),
-            rate,
-            ExactRatio::new(alpha_b_bps, 10_000).unwrap(),
-        )
-        .unwrap();
-        prop_assert_eq!(d_a, d_b);
+        let (strict_bps, loose_bps) = (strict_bps.min(loose_bps), strict_bps.max(loose_bps));
+        let update = compute_gaussian_update(10_000, 500, 2 * half_survey, 500).unwrap();
+        let record = EstimateRevisionRecord {
+            estimate_id: "est-1".into(),
+            attribution_ref: "attr-1".into(),
+            prior_method: "scale-book".into(),
+            new_method: "gaussian-blend".into(),
+            evidence_sources: vec!["raw:prior".into(), "raw:survey".into()],
+            uncertainty_support: "sd-500".into(),
+            materiality: "basis-1".into(),
+            controller_approval: "role:controller".into(),
+            affected_period: "2026-Q1".into(),
+            disposition: EstimateDisposition::EstimatedBalanceRevision,
+        };
+        let book = |alpha_bps| {
+            let alpha = ExactRatio::new(alpha_bps, 10_000).unwrap();
+            let rate = ExactRatio::new(22_000, 1_653).unwrap();
+            book_survey(10_000, &update, rate, alpha, approved.then_some(&record)).unwrap()
+        };
+        let (strict, loose) = (book(strict_bps), book(loose_bps));
+        prop_assert_eq!(&strict.digest, &loose.digest);
+        prop_assert_eq!(strict.posted_st, if approved { half_survey - 5_000 } else { 0 });
+        prop_assert_eq!(loose.posted_st, strict.posted_st);
+        // What a strict test calls an anomaly, a looser one does too.
+        prop_assert!(
+            strict.label != AttributionDisposition::AnomalyUnattributed || loose.label == strict.label
+        );
     }
 
     /// 8. Unit rescaling metamorphic property: restating KAT-AGG-02/03/06 quantities in a rescaled

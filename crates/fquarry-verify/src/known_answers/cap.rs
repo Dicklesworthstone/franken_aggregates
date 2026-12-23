@@ -2515,6 +2515,7 @@ pub fn run_control(
     fixtures: &BTreeMap<String, CapitalFixture>,
     cut: &str,
 ) -> Result<CapControlResult, CapRefusal> {
+    let mut eaa_lead: Option<(String, String)> = None;
     let (expected_code, expected_exit, actual_err, obs_ratio, obs_disp) = match control_id {
         "mutation-drop-closure" => {
             let f = fixtures
@@ -2649,13 +2650,11 @@ pub fn run_control(
             let exp_exit = f
                 .expected_ranking_refusal_exit
                 .unwrap_or(FQUARRY_REF_440_EXIT);
-            (
-                exp_code,
-                exp_exit,
-                err,
-                Some(diag.terminal_eaa_lead_ratio.to_canonical_string()),
-                Some(diag.terminal_eaa_lead_pct_1dp),
-            )
+            eaa_lead = Some((
+                diag.terminal_eaa_lead_ratio.to_canonical_string(),
+                diag.terminal_eaa_lead_pct_1dp,
+            ));
+            (exp_code, exp_exit, err, None, None)
         }
         other => {
             return Err(CapRefusal::proof_failed(format!(
@@ -2679,9 +2678,15 @@ pub fn run_control(
         cut: &'a str,
         expected_exit: u8,
         expected_refusal: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
         observed_npv_display_m: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         observed_npv_exact_ratio: Option<&'a str>,
         synthetic: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terminal_eaa_lead_exact_ratio: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terminal_eaa_lead_pct_1dp: Option<&'a str>,
     }
     let payload = CanonicalControlOutput {
         actual_exit: actual_err.exit_code,
@@ -2693,6 +2698,8 @@ pub fn run_control(
         observed_npv_display_m: obs_disp.as_deref(),
         observed_npv_exact_ratio: obs_ratio.as_deref(),
         synthetic: true,
+        terminal_eaa_lead_exact_ratio: eaa_lead.as_ref().map(|(ratio, _)| ratio.as_str()),
+        terminal_eaa_lead_pct_1dp: eaa_lead.as_ref().map(|(_, pct)| pct.as_str()),
     };
     let jcs = to_jcs_bytes(&payload, VERIFY_BUDGET)
         .map_err(|e| CapRefusal::proof_failed(format!("JCS encode failed: {e}")))?;
