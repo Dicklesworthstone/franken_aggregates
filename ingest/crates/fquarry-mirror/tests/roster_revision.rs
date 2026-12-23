@@ -243,10 +243,11 @@ fn the_contact_string_names_a_site_and_no_person() {
     );
 }
 
-/// Answers each path once per request with its status and body, and records path and client name.
-fn serve(
-    routes: &'static [(&'static str, u16, &'static str)],
-) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+/// Path and client name of every request.
+type Requests = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Answers each path once per request with its status and body, and records the request.
+fn serve(routes: &'static [(&'static str, u16, &'static str)]) -> (String, Requests) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("address"));
     let seen = Arc::new(Mutex::new(Vec::new()));
