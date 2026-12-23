@@ -2,9 +2,12 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+// @ts-expect-error Cloudflare runs this file as it stands: plain JavaScript without types.
+import worker from "../worker.js";
 import { chapters } from "./chapters";
 import { checks, demos } from "./demos";
 import { KIND, refusals, RETRY, sources, TOPICS } from "./facts";
+import { script } from "./figures/lib";
 import { index } from "./home";
 import { short, tidy, usd } from "./money";
 import { perTonne, STATES } from "./states";
@@ -39,6 +42,31 @@ test("search finds every chapter, figure, state, source and refusal", () => {
   expect([count("Chapter"), count("State"), count("Source"), count("Refusal")]).toEqual([chapters.length, 50, sources.length, refusals.length]);
   expect(count("Figure")).toBeGreaterThanOrEqual(17);
   expect(entries.filter(([, name]) => !name.trim())).toEqual([]);
+});
+
+test("a script that doesn't arrive is asked for again, three times in all", async () => {
+  let asked = 0;
+  const after = (missing: number) => () => (++asked > missing ? Promise.resolve("here") : Promise.reject(Error("missing")));
+  expect([await script(after(0), [0, 0]), asked]).toEqual(["here", 1]);
+  asked = 0;
+  expect([await script(after(2), [0, 0]), asked]).toEqual(["here", 3]);
+  asked = 0;
+  expect(await script(after(3), [0, 0]).catch((error) => error.message)).toBe("missing");
+  expect(asked).toBe(3);
+});
+
+test("the server lets a browser keep a script for a year, and a missing one not at all", async () => {
+  const year = "public, max-age=31536000, immutable";
+  const answer = async (path: string, status: number) => {
+    const ASSETS = { fetch: async () => new Response(status === 304 ? null : "x", { status, headers: { "Cache-Control": year, "Content-Type": "text/html" } }) };
+    const r = await worker.fetch(new Request(`https://franken-aggregates.com/${path}`), { ASSETS });
+    return [r.status, r.headers.get("Cache-Control"), r.headers.get("Content-Type")];
+  };
+  expect(await answer("assets/a.js", 404)).toEqual([404, "no-store", "text/html"]);
+  expect(await answer("wasm/a.wasm", 404)).toEqual([404, "no-store", "text/html"]);
+  expect(await answer("assets/a.js", 200)).toEqual([200, year, "text/html"]);
+  expect(await answer("assets/a.js", 304)).toEqual([304, year, "text/html"]);
+  expect(await answer("wasm/a.wasm", 200)).toEqual([200, year, "application/wasm"]);
 });
 
 test("each demo and chapter has its own link previews", () => {

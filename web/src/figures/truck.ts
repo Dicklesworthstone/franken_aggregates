@@ -3,7 +3,7 @@ import { latest } from "../client/engine";
 import { type Rig, type RigName, RIGS, truckRequest } from "../client/open";
 import { groupBars, truckReads, truckVerdict } from "../client/truck";
 import type { Bridge } from "./_truck3d";
-import { $, clamp, failed, judge, range, reader, seg, stage, took } from "./lib";
+import { $, clamp, failed, judge, range, reader, script, seg, stage, took } from "./lib";
 
 /** A full semi carries this much; every truck's heap is drawn against it. */
 const FULL = 50000;
@@ -64,7 +64,7 @@ export default function (root: HTMLElement) {
   });
   send();
   void stage(view, async () => {
-    const { bridge: build } = await import("./_truck3d");
+    const { bridge: build } = await script(() => import("./_truck3d"));
     bridge = await build(view, $<HTMLCanvasElement>(view, "canvas"), (feet) => {
       const [lo, hi] = rig().range;
       const to = clamp(Math.round(gap.value + feet), lo, hi);

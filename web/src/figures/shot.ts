@@ -9,7 +9,7 @@ import type { Shot } from "../client/ops";
 import type { Bench } from "./_bench3d";
 import { LONG, reading, type Reading, strip } from "./_seis";
 import { type Felt, felt, line, Shake, sound } from "./_shake";
-import { $, clamp, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range, reader, reduced, rng, stage } from "./lib";
+import { $, clamp, failed, finding, fit, fmt, INK, judge, loop, mix, mono, range, reader, reduced, rng, script, stage } from "./lib";
 
 const TIMES = OPEN.shot.times;
 const SPAN = [-11, 126] as const;
@@ -239,7 +239,7 @@ export default function (root: HTMLElement) {
   waves.catch(() => {});
   send();
   void stage(view, async () => {
-    const [{ bench: build }, ground] = await Promise.all([import("./_bench3d"), waves]);
+    const [{ bench: build }, ground] = await Promise.all([script(() => import("./_bench3d")), waves]);
     bench = await build(view, $<HTMLCanvasElement>(view, "canvas"), ground);
     bench.set(charge.value, distance.value, shot?.refusal != null);
     return bench;

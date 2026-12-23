@@ -250,6 +250,17 @@ export function finish<T>(box: Element, work: Promise<T>): Promise<T> {
   work.then(done, done);
   return work;
 }
+/** Loads a script of the page, and asks twice more if it doesn't arrive, as on a weak connection. */
+export async function script<T>(load: () => Promise<T>, waits = [1000, 4000]): Promise<T> {
+  for (const wait of waits) {
+    try {
+      return await load();
+    } catch {
+      await new Promise((go) => setTimeout(go, wait));
+    }
+  }
+  return load();
+}
 /** Starts a scene when there is WebGL and data to spare; otherwise its labels stand on their own. */
 export async function stage<T>(box: HTMLElement, load: () => Promise<T>): Promise<T | undefined> {
   if (!saving()) {

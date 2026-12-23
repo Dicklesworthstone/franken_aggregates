@@ -161,9 +161,15 @@ emit(
     .join("")}`,
 );
 
-// Nothing here deletes. A file left by an earlier build is listed instead, and never uploaded.
-const stale = walk(out)
-  .map((f) => relative(out, f))
-  .filter((f) => !emitted.has(f) && f !== ".assetsignore");
+// Nothing here deletes. A file left by an earlier build is listed instead, and never uploaded. The exception is for
+// readers who have the page open while a new version goes up: it still asks for its own scripts and data, whose names
+// carry a digest. Those of the last builds before this one, over three days, stay where they are.
+const old = walk(out)
+  .map((f) => ({ f: relative(out, f), at: statSync(f).mtimeMs }))
+  .filter(({ f }) => !emitted.has(f) && f !== ".assetsignore");
+const parts = old.filter(({ f }) => /^(assets|data|wasm)\/.+[-.][0-9a-z]{8,10}\.\w+$/.test(f));
+const since = parts.reduce((last, { at }) => Math.max(last, at), 0) - 3 * 24 * 3600e3;
+const kept = new Set(parts.filter(({ at }) => at > since));
+const stale = old.filter((o) => !kept.has(o)).map(({ f }) => f);
 writeFileSync(join(out, ".assetsignore"), [".assetsignore", ...stale].join("\n") + "\n");
-console.log(`Built ${emitted.size} files into ${relative(root, out)}/ (${stale.length} left over from earlier builds are ignored).`);
+console.log(`Built ${emitted.size} files into ${relative(root, out)}/ (from earlier builds, ${kept.size} are kept for open pages and ${stale.length} ignored).`);

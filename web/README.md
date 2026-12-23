@@ -39,7 +39,10 @@ bun run deploy   # wasm, test and build, then wrangler deploy; it needs a finish
   `CHROME=/path/to/chrome bun run share` after changing a headline, a tile or a scene, then build again. Name `yard`,
   `strip`, `home`, a chapter or a demo to retake only those. `yard` and `strip` are the still pictures shown while those
   two scenes load.
-- The build overwrites `out/` in place and lists leftovers in `out/.assetsignore`, so they are never uploaded.
+- The build overwrites `out/` in place. Scripts and data of the builds before it, over three days, stay online for pages
+  that are still open. All other leftovers are listed in `out/.assetsignore`, so they are never uploaded.
+- While a new version goes up, a page can ask for a script a moment before it is there. `worker.js` keeps browsers from
+  remembering that answer, and `script()` in `src/figures/lib.ts` asks again.
 
 ## The digital twin
 

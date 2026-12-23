@@ -3,7 +3,7 @@ import { latest } from "../client/engine";
 import { pileRequest } from "../client/open";
 import type { Pile } from "../client/ops";
 import type { Scan } from "./_pile3d";
-import { $, clamp, failed, finding, fmt, INK, judge, mix, onWidth, range, reader, stage } from "./lib";
+import { $, clamp, failed, finding, fmt, INK, judge, mix, onWidth, range, reader, script, stage } from "./lib";
 import { draw, HALO, line, n, path, text } from "./_svg";
 
 const REACH = 21000;
@@ -93,7 +93,7 @@ ${ticks}`,
   });
   send();
   void stage(scene, async () => {
-    const { scan: build } = await import("./_pile3d");
+    const { scan: build } = await script(() => import("./_pile3d"));
     scan = await build(scene, $<HTMLCanvasElement>(scene, "canvas"));
     scan.set(survey.value, gap.value, pile ? !pile.agrees : false);
     return scan;

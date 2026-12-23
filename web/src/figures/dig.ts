@@ -2,7 +2,7 @@
 import { TRACES } from "../traces";
 import type { Dig } from "./_dig3d";
 import { Round } from "./_round";
-import { $, $$, loop, range, reduced, stage } from "./lib";
+import { $, $$, loop, range, reduced, script, stage } from "./lib";
 
 declare const LOADER_ROUND: string;
 
@@ -72,7 +72,7 @@ export default function (root: HTMLElement) {
   });
   void stage(view, async () => {
     const it = await record();
-    const { dig } = await import("./_dig3d");
+    const { dig } = await script(() => import("./_dig3d"));
     scene = await dig(
       view,
       $<HTMLCanvasElement>(view, "canvas"),

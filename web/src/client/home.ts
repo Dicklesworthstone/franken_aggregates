@@ -1,6 +1,6 @@
 /** The page's behaviour: figures that load as they come near, the chapter marker, and search. */
 import { figures } from "virtual:figures";
-import { breathe, saving } from "../figures/lib";
+import { breathe, saving, script } from "../figures/lib";
 
 // A chapter's own page is the whole site, opened at that chapter. It is held in place while the
 // figures above it load, until the reader takes over.
@@ -25,7 +25,7 @@ async function mount(el: HTMLElement) {
   const load = figures[el.dataset.fig!];
   if (!load) return;
   try {
-    await (await load()).default(el);
+    await (await script(load)).default(el);
     el.dataset.ready = "";
   } catch (error) {
     console.error(`Figure ${el.dataset.fig} did not start`, error);

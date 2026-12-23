@@ -3,7 +3,7 @@ import { latest, warm } from "../client/engine";
 import { insight, limit } from "../client/insight";
 import { MARGIN, OPEN } from "../client/open";
 import type { Slate } from "../client/ops";
-import { $, $$, failed, range, reader, seg, stage, took, usd } from "./lib";
+import { $, $$, failed, range, reader, script, seg, stage, took, usd } from "./lib";
 import type { Yard } from "./_yard3d";
 
 const CASES: Record<string, number[]> = {
@@ -55,7 +55,7 @@ export default async function (root: HTMLElement) {
 
   // The poster stays when there is no WebGL or the reader is saving data.
   await stage(root, async () => {
-    const { yard } = await import("./_yard3d");
+    const { yard } = await script(() => import("./_yard3d"));
     scene = await yard(
       root,
       $<HTMLCanvasElement>(root, "canvas"),

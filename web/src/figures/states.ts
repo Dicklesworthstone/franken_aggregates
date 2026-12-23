@@ -4,7 +4,7 @@ import { ROAD, roadRequest } from "../client/open";
 import { heatOf, ladder, type Priced, roadReads } from "../client/road";
 import type { Road } from "../client/ops";
 import type { Relief } from "./_map3d";
-import { $, $$, failed, range, reader, stage, took, usd } from "./lib";
+import { $, $$, failed, range, reader, script, stage, took, usd } from "./lib";
 
 export default function (root: HTMLElement) {
   const view = $(root, "[data-scene]");
@@ -64,7 +64,7 @@ export default function (root: HTMLElement) {
   flat.addEventListener("click", (e) => choose((e.target as SVGElement).dataset.code ?? ""));
   send();
   void stage(view, async () => {
-    const { relief: build } = await import("./_map3d");
+    const { relief: build } = await script(() => import("./_map3d"));
     const prices = new Map(states.map((s) => [s.code, s.per_tonne]));
     relief = build(
       view,

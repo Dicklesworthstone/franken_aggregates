@@ -3,7 +3,7 @@ import { place, project } from "../client/albers";
 import { latest } from "../client/engine";
 import { CITIES, cityName, countyOf, KINDS, NEAR, nameOf, nearby, type Gates, type Kind, type Offer, offerRows, offers, type Quarries, quarryVerdict, reachRequest, START, yearBars, yearReads } from "../client/quarries";
 import type { Country } from "./_country3d";
-import { $, $$, failed, fmt, judge, range, reader, reduced, seg, stage, took, usd } from "./lib";
+import { $, $$, failed, fmt, judge, range, reader, reduced, script, seg, stage, took, usd } from "./lib";
 
 /** The hours that make the tallest column. */
 const MOST = 600_000;
@@ -185,8 +185,8 @@ export default async function (root: HTMLElement) {
     return made;
   };
   const made = await stage(view, async () => {
-    const [{ country }, lines] = await Promise.all([import("./_country3d"), fetch(counties).then((r) => r.json() as Promise<number[][]>)]);
+    const [{ country }, lines] = await Promise.all([script(() => import("./_country3d")), fetch(counties).then((r) => r.json() as Promise<number[][]>)]);
     return ready(country(view, $<HTMLCanvasElement>(view, "canvas"), outlines, lines, CITIES.map((c) => [c[0], ...project(c[2], c[3])]), sites, tapped, over));
   });
-  if (!made) ready((await import("./_country2d")).flatCountry(view, outlines, sites, tapped));
+  if (!made) ready((await script(() => import("./_country2d"))).flatCountry(view, outlines, sites, tapped));
 }

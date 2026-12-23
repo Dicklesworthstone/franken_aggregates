@@ -2,7 +2,7 @@
 import { latest } from "../client/engine";
 import { OPEN } from "../client/open";
 import type { Line } from "./_line3d";
-import { $, failed, finding, fmt, range, reader, seg, stage } from "./lib";
+import { $, failed, finding, fmt, range, reader, script, seg, stage } from "./lib";
 
 /** The line as it runs once the first stones have filled it, so that nobody waits for that. */
 declare const PLANT_STATE: string;
@@ -40,7 +40,7 @@ export default function (root: HTMLElement) {
 
   void stage(box, async () => {
     const [{ line: build }, settled] = await Promise.all([
-      import("./_line3d"),
+      script(() => import("./_line3d")),
       PLANT_STATE ? fetch(PLANT_STATE).then(async (r) => (r.ok ? new Float32Array(await r.arrayBuffer()) : undefined)) : undefined,
     ]);
     line = await build(box, $<HTMLCanvasElement>(box, "canvas"), settled, (tph, slow) => {
