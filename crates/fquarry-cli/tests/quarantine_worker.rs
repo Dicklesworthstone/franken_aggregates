@@ -357,7 +357,7 @@ fn pdf_requires_isolated_worker_and_explicit_valid_selection() {
     fs::write(&input, b"%PDF-1.7 no document after this line").unwrap();
     let (_, unselected) = invoke(&args(&input, "ok_dom_pdf_v1", "ok.dom", None), temp.path());
     assert_refusal(&unselected, "FQUARRY-REF-531", 4);
-    let valid = json!({
+    let valid = serde_json::json!({
         "first_page": 1, "last_page": 1,
         "heading": "Invented tonnage", "header_end": "Mineral Tons", "ends": [],
         "columns": [
