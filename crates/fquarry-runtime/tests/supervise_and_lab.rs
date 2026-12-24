@@ -397,6 +397,78 @@ fn live_os_rlimits_enforce_compute_budget_cpu_and_fsize() {
     }
 }
 
+/// Only a privileged process may raise a hard limit. A supervisor that has tighter ones than its verb's budget still
+/// starts the worker, under its own. The test starts itself again under such limits, and there the worker is a
+/// `prlimit` that prints the limits it got.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_worker_gets_the_tighter_hard_limits_of_its_supervisor() {
+    const LIMITED: &str = "FQUARRY_TEST_LIMITED";
+    if std::env::var_os(LIMITED).is_none() {
+        let limited = std::process::Command::new("/usr/bin/prlimit")
+            .args(["--cpu=7:7", "--fsize=6144:6144", "--"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_worker_gets_the_tighter_hard_limits_of_its_supervisor",
+            ])
+            .env(LIMITED, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&limited.stdout);
+        assert!(limited.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    let wants_more = WorkerBudget::from_verb_row(
+        "intake",
+        10_000,
+        150,
+        64 * 1024,
+        16 * 1024,
+        8,
+        vec![],
+        vec![],
+        false,
+        ComputeBudget::new(10_000_000, 1_000).unwrap(),
+    )
+    .unwrap();
+    let wanted = wants_more.derive_os_rlimits(10_000);
+    assert_eq!(
+        (wanted.cpu_seconds, wanted.max_file_size_bytes),
+        (10, 512_000)
+    );
+    let region = WorkerRegion::new(WorkerSpec {
+        program: PathBuf::from("/usr/bin/prlimit"),
+        argv: ["--cpu", "--fsize", "--noheadings"]
+            .map(String::from)
+            .into(),
+        env: BTreeMap::new(),
+        working_dir: None,
+        budget: wants_more,
+        occurrence: OccurrenceId::new("occ-tighter-supervisor").unwrap(),
+    })
+    .unwrap();
+    match region
+        .run(&ExecutionControl::new(Duration::from_secs(10)))
+        .unwrap()
+    {
+        SupervisionOutcome::Completed {
+            stdout, witness, ..
+        } => {
+            let printed = String::from_utf8(stdout).unwrap();
+            let limits: Vec<Vec<&str>> = printed
+                .lines()
+                .map(|line| line.split_whitespace().rev().take(3).collect())
+                .collect();
+            assert_eq!(limits, [["seconds", "7", "7"], ["bytes", "6144", "6144"]]);
+            assert_eq!(witness.confinement.cpu_limit_seconds, Some(7));
+            assert_eq!(witness.confinement.fsize_limit_bytes, Some(6_144));
+        }
+        other => panic!("the worker did not run: {other:?}"),
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn live_cancel_and_sigterm_ignoring_grandchild_reap_whole_process_group() {

@@ -263,7 +263,9 @@ inside ingest; main gains no XML, workbook or ingest dependency.
   - a failed spawn with `FQUARRY-REF-532` (exit 5) for a program that is no executable file, which the confining
     launcher would otherwise report as a worker's own exit 126;
   - OS kernel `RLIMIT_CPU` and `RLIMIT_FSIZE` derived from `compute_budget` and effective deadline
-    (`/usr/bin/prlimit` on Linux, POSIX `ulimit` + `env -u` fallback on other Unix);
+    (`/usr/bin/prlimit` on Linux, POSIX `ulimit` + `env -u` fallback on other Unix). On Linux a worker gets the
+    supervisor's own hard limits where those are tighter, and the witness records the limits that apply. On other
+    Unix the launcher cannot start a worker then, unless it is privileged;
   - honest `ConfinementPosture` disclosure in every `ProcessWitness` stating that kernel filesystem-syscall
     sandboxing (`Landlock`/`Seatbelt`) is advisory/not active in M0 (`advisory_no_kernel_fs_sandbox`);
   - effective wall deadline `min(Duration::from_millis(budget.timeout_ms), control.timeout())`;

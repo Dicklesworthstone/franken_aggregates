@@ -242,6 +242,25 @@ pub struct WorkerRlimits {
     pub max_file_size_bytes: u64,
 }
 
+impl WorkerRlimits {
+    /// These limits, or this process's own hard limits where those are tighter. Only a privileged process may raise a
+    /// hard limit, so for any other the launcher would fail and the worker would never start. Outside Linux the own
+    /// limits are not read, and the launcher still fails.
+    fn within_own_limits(self) -> Self {
+        let own = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
+        // A line has a name, the soft limit, the hard limit and a unit. `unlimited` is no number.
+        let hard = |name: &str| -> Option<u64> {
+            let line = own.lines().find_map(|line| line.strip_prefix(name))?;
+            line.split_whitespace().nth(1)?.parse().ok()
+        };
+        let tighter = |wanted: u64, name| hard(name).map_or(wanted, |own| own.min(wanted));
+        Self {
+            cpu_seconds: tighter(self.cpu_seconds, "Max cpu time"),
+            max_file_size_bytes: tighter(self.max_file_size_bytes, "Max file size"),
+        }
+    }
+}
+
 /// Honest confinement posture recorded in every [`ProcessWitness`].
 ///
 /// Explicitly distinguishes what the supervisor and OS actively enforce (environment
@@ -1324,7 +1343,8 @@ impl WorkerRegion {
             ));
         }
 
-        let rlimits = self.spec.budget.derive_os_rlimits(effective_deadline_ms);
+        let wanted = self.spec.budget.derive_os_rlimits(effective_deadline_ms);
+        let rlimits = wanted.within_own_limits();
         let (mut cmd, confinement) = build_confined_command(&self.spec, rlimits);
 
         let mut child = match cmd.spawn() {
