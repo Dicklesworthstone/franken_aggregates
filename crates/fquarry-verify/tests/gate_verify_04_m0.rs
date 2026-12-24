@@ -653,9 +653,9 @@ fn this_repository_has_evidence_for_every_fact_and_reproduces_its_batteries() {
         .iter()
         .map(|battery| battery.battery_id.as_str())
         .collect();
-    // `cargo test` has no pinned program and no captured table: these run in tests/e2e/bd-016.sh, bd-021.07.sh and
-    // bd-021.08.sh.
-    let elsewhere = ["BD-016", "BD-021.07", "BD-021.08"];
+    // `cargo test` has no pinned program, no captured table and no `oracle` closure: these run in tests/e2e/bd-016.sh,
+    // bd-021.07.sh, bd-021.08.sh and bd-021.15.sh.
+    let elsewhere = ["BD-016", "BD-021.07", "BD-021.08", "BD-021.15"];
     assert!(committed.contains("BD-021.01") && elsewhere.iter().all(|id| committed.contains(id)));
     for battery in committed
         .iter()

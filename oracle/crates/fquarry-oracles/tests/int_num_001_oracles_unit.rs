@@ -205,6 +205,29 @@ fn scipy_diff_live_or_honest_ref_531_and_refusal_controls() {
     }
 }
 
+/// A `scipy` that lies in the working folder or in a folder that the environment names is never the oracle.
+#[test]
+fn scipy_diff_never_loads_a_users_own_packages() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let planted = "raise RuntimeError('a planted scipy was loaded')\n";
+    fs::write(tmp.path().join("scipy.py"), planted).expect("plant a scipy");
+    let done = Command::new(oracle_bin())
+        .args(["scipy-diff", "--int-fixtures"])
+        .arg(int_fixtures_dir())
+        .current_dir(tmp.path())
+        .env("PYTHONPATH", tmp.path())
+        .output()
+        .expect("run scipy-diff");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!said.contains("planted"), "{said}");
+    // The host's own SciPy answers, or none is there.
+    let exits = [0, i32::from(FQUARRY_REF_531_EXIT)];
+    assert!(
+        done.status.code().is_some_and(|code| exits.contains(&code)),
+        "{said}"
+    );
+}
+
 #[test]
 fn lockfile_pin_verification_and_ref_530_controls() {
     let tmp = tempfile::tempdir().expect("tempdir");

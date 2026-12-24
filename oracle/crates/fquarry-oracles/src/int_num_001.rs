@@ -2334,7 +2334,10 @@ pub fn run_scipy_diff(
     let req_bytes = serde_json::to_vec(&serde_json::json!({ "cases": py_cases }))
         .map_err(|e| OracleRefusal::oracle_mismatch(format!("encode scipy request: {e}")))?;
 
+    // -I: only the packages of that Python itself count, never those of the user or of the working folder. Otherwise
+    // two users of one host would ask two different oracles.
     let mut child = Command::new(&py)
+        .arg("-I")
         .arg("-c")
         .arg(SCIPY_EVALUATOR_PY)
         .stdin(Stdio::piped())

@@ -15,7 +15,8 @@ Runs pinned external and FrankenSciPy numerical oracles outside the `main` closu
   gap (`<= 1e-7`, G-PLANT-2), and degenerate dual interval compliance (`[0, 1950]` on `L-E`).
 - **Parts Z–Q (SciPy):** All 52 SciPy-checked cases (`Z 8`, `T 7`, `S 10`, `R 3`, `C 15`, `Q 9`;
   `int-r-00` stays owned-only) executed against live `python3` + `scipy` where installed, or refused
-  pre-dispatch with `FQUARRY-REF-531` (exit 4) when unavailable (never substituting a value).
+  pre-dispatch with `FQUARRY-REF-531` (exit 4) when unavailable (never substituting a value). Python runs
+  isolated (`-I`), so a user's own packages never replace the installed `scipy` and `numpy`.
 
 ## Isolation & Boundary Rules
 
