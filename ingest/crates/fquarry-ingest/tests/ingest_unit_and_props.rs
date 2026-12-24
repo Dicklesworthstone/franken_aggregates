@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::process::Command;
 
 use fquarry_ingest::cas_adopt::AdoptedCasStore;
 use fquarry_ingest::corpus::{
@@ -29,6 +30,7 @@ use fquarry_wire::corpus::{
     MeasurementLineageWire, ResidualWitnessWire, decode_corpus_manifest_strict,
 };
 use proptest::prelude::*;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const DIALECTS_TOML: &str = include_str!("../../../../registries/dialects.toml");
@@ -493,6 +495,91 @@ fn cas_adoption_from_mirror_perturb_check_and_non_week1_sources() {
     );
 }
 
+/// X = 900 is observed, Z = 100 is not, and Z is estimated as 80: 20 % wrong on Z, 2 % on Y = X + Z.
+#[test]
+fn split_program_reads_a_purpose_and_answers_with_exact_numbers() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("split.json");
+    let run = |request: &Value| -> (Option<i32>, Value) {
+        fs::write(&file, serde_json::to_vec(request).unwrap()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fquarry-ingest"))
+            .args(["split", "--input"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            serde_json::from_slice(&output.stdout).unwrap(),
+        )
+    };
+    let exact = |target| json!({"target": target, "role": "ExactArithmeticDependency"});
+    let residual = json!({
+        "split_id": "residual",
+        "purpose": {"purpose": "witnessed_residual", "witness_id": "w",
+                    "x_observed": "900", "z_actual": "100", "z_hat": "80"},
+        "calibration_nodes": ["x"],
+        "holdout_nodes": ["y"],
+        "lineage_graph": [
+            {"field": "x", "measurement_group": "gx", "ancestry_complete": true},
+            {"field": "z", "measurement_group": "gz", "ancestry_complete": true},
+            {"field": "y", "measurement_group": "gy", "ancestry_complete": true,
+             "edges": [exact("x"), exact("z")],
+             "residual_witness": {
+                "witness_id": "w", "observed_component_node": "x", "independent_residual_node": "z",
+                "total_node": "y", "subtraction_witness_digest": digest_of("y - x"),
+                "residual_independence_digest": digest_of("z without x")}},
+        ],
+    });
+    let (exit, proof) = run(&residual);
+    assert_eq!(exit, Some(0), "{proof}");
+    assert_eq!(
+        proof["residual_score"],
+        json!({"abs_error_num": "20", "residual_den": "100", "full_y_den": "1000",
+               "residual_error_bps": 2000, "full_y_understated_bps": 200})
+    );
+
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut request = residual.clone();
+        change(&mut request);
+        let (exit, refusal) = run(&request);
+        (
+            exit,
+            refusal["code"].as_str().unwrap().to_owned(),
+            refusal["reason"].as_str().unwrap().to_owned(),
+        )
+    };
+    let refused = |exit, code: &str, reason: &str| (Some(exit), code.to_owned(), reason.to_owned());
+    assert_eq!(
+        changed(&|request| {
+            request["purpose"] = json!({"purpose": "independent_physical_validation"});
+        }),
+        refused(3, FQUARRY_REF_270, "circular_dependency_path")
+    );
+    // A JSON number is no exact integer, and neither an unknown purpose nor an unknown field is read over.
+    let malformed = refused(8, "FQUARRY-REF-491", "split_malformed");
+    assert_eq!(
+        changed(&|request| request["purpose"]["z_hat"] = json!(80)),
+        malformed
+    );
+    assert_eq!(
+        changed(&|request| request["purpose"]["purpose"] = json!("trust_me")),
+        malformed
+    );
+    assert_eq!(
+        changed(&|request| request["holdout_node"] = json!(["y"])),
+        malformed
+    );
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_fquarry-ingest"))
+        .args(["split", "--input"])
+        .arg(dir.path().join("missing.json"))
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(5));
+    let refusal: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(refusal["code"], "FQUARRY-REF-235");
+}
+
 #[test]
 fn ka_agg_33_all_seven_lineage_dispositions_and_unknown_quarterly_ancestry() {
     // (1) USGS annual/base <-> MSHA hours (EstimatorInput) -> REF-270 (exit 3).
@@ -549,6 +636,17 @@ fn ka_agg_33_all_seven_lineage_dispositions_and_unknown_quarterly_ancestry() {
         },
     )
     .expect("CommonPhysicalDriver with explicit contract passes");
+    let unnamed = prove_lineage_split(
+        "ka-agg-33-2-unnamed-contract",
+        &g2,
+        &["quarry1.belt_scale".into()],
+        &["quarry1.truck_scale".into()],
+        &SplitEvaluationPurpose::CommonPhysicalDriverContract {
+            contract_id: " ".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(unnamed.reason, "common_physical_driver_requires_contract");
 
     // (3) Copied production reports across two agencies (ExactArithmeticDependency) -> REF-270.
     let g3 = vec![

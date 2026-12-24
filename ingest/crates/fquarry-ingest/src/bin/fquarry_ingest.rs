@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fquarry_ingest::IngestError;
 use fquarry_ingest::adopt::{AdoptRequest, adopt};
+use fquarry_ingest::lineage::prove_split_file;
 use fquarry_ingest::stage::stage;
 use fquarry_ingest::worker::{parse_args, quarantine_file};
 use fquarry_wire::WireDigest;
@@ -21,7 +22,8 @@ use serde::Serialize;
 const USAGE: &str =
     "usage: fquarry-ingest adopt --mirror-dir DIR --store DIR --source ID [--receipt SHA256] \
 [--workbook-table-json JSON | --json-table-json JSON | --pdf-table-json JSON]
-       fquarry-ingest stage --store DIR --out DIR";
+       fquarry-ingest stage --store DIR --out DIR
+       fquarry-ingest split --input FILE";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +32,10 @@ fn main() -> ExitCode {
         Some("stage") => options(&args[1..], &["--store", "--out"]).and_then(|values| {
             let folder = |name| values.get(name).map(PathBuf::from).ok_or("missing option");
             Ok(answer(stage(&folder("--store")?, &folder("--out")?)))
+        }),
+        Some("split") => options(&args[1..], &["--input"]).and_then(|values| {
+            let file = values.get("--input").ok_or("missing option")?;
+            Ok(answer(prove_split_file(Path::new(file))))
         }),
         _ => return worker(&args),
     };

@@ -7,9 +7,12 @@
 //! or overlapping circular path.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
 use fquarry_wire::WireDigest;
-use fquarry_wire::canonical::to_jcs_bytes;
+use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::corpus::{
     CORPUS_WIRE_BUDGET, LineageRoleWire, MeasurementLineageWire, ResidualWitnessWire,
     is_zero_digest,
@@ -18,9 +21,73 @@ use serde::{Deserialize, Serialize};
 
 use crate::{FQUARRY_REF_270, IngestError, sha256_wire_digest};
 
+/// Whole numbers travel as canonical decimal strings (§12.4).
+macro_rules! exact_field {
+    ($name:ident, $number:ty, $wire:ident) => {
+        mod $name {
+            use fquarry_wire::exact::$wire;
+            use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+            pub fn serialize<S: Serializer>(value: &$number, to: S) -> Result<S::Ok, S::Error> {
+                $wire(*value).serialize(to)
+            }
+
+            pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<$number, D::Error> {
+                $wire::deserialize(from).map(|exact| exact.0)
+            }
+        }
+    };
+}
+exact_field!(exact_i128, i128, ExactI128);
+exact_field!(exact_u128, u128, ExactU128);
+
+/// A proposed split with the lineage of its fields and with what it is meant to show, as
+/// `fquarry-ingest split` reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitRequest {
+    pub split_id: String,
+    pub purpose: SplitEvaluationPurpose,
+    pub calibration_nodes: Vec<String>,
+    pub holdout_nodes: Vec<String>,
+    pub lineage_graph: Vec<MeasurementLineageWire>,
+}
+
+/// Proves the split that `file` proposes.
+pub fn prove_split_file(file: &Path) -> Result<LineageProofReport, IngestError> {
+    let refusal = |code, exit, reason, message: String| {
+        IngestError::new(
+            code,
+            exit,
+            "G-DATA-CIRC",
+            reason,
+            message,
+            format!("fquarry robot-docs refusal {code}"),
+        )
+    };
+    let mut raw = Vec::new();
+    // One byte more than the decoder accepts, so that it refuses a larger file.
+    let limit = CORPUS_WIRE_BUDGET.max_encoded_bytes as u64 + 1;
+    File::open(file)
+        .and_then(|input| input.take(limit).read_to_end(&mut raw))
+        .map_err(|e| {
+            let message = format!("{}: {e}", file.display());
+            refusal("FQUARRY-REF-235", 5, "split_unreadable", message)
+        })?;
+    let (request, _): (SplitRequest, _) = from_strict_json(&raw, CORPUS_WIRE_BUDGET)
+        .map_err(|e| refusal("FQUARRY-REF-491", 8, "split_malformed", e.to_string()))?;
+    prove_lineage_split(
+        &request.split_id,
+        &request.lineage_graph,
+        &request.calibration_nodes,
+        &request.holdout_nodes,
+        &request.purpose,
+    )
+}
+
 /// Declared evaluation contract for a promoted validation split (`ADR-DATA-04`, `KA-AGG-33`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "purpose", rename_all = "snake_case")]
+#[serde(tag = "purpose", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SplitEvaluationPurpose {
     /// Independent physical-output validation (e.g. VA development vs PA/OK state returns).
     IndependentPhysicalValidation,
@@ -31,8 +98,11 @@ pub enum SplitEvaluationPurpose {
     /// (`KA-AGG-33` disposition (5), `ADJ-E1-21`).
     WitnessedResidual {
         witness_id: String,
+        #[serde(with = "exact_i128")]
         x_observed: i128,
+        #[serde(with = "exact_i128")]
         z_actual: i128,
+        #[serde(with = "exact_i128")]
         z_hat: i128,
     },
     /// Blocked validation split respecting `SharedSamplingUnit` `measurement_group` boundaries
@@ -45,8 +115,11 @@ pub enum SplitEvaluationPurpose {
 /// Exact rational residual score computed for `KA-AGG-33` disposition (5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExactResidualScore {
+    #[serde(with = "exact_u128")]
     pub abs_error_num: u128,
+    #[serde(with = "exact_u128")]
     pub residual_den: u128,
+    #[serde(with = "exact_u128")]
     pub full_y_den: u128,
     /// Residual error in basis points (e.g. 20/100 = 2000 bps = 20.0%).
     pub residual_error_bps: u64,
@@ -661,7 +734,9 @@ fn check_cross_split_roles(
     // KA-AGG-33 (2): CommonPhysicalDriver never auto-certifies independence without explicit contract.
     if saw_common_driver {
         match purpose {
-            SplitEvaluationPurpose::CommonPhysicalDriverContract { contract_id } => {
+            SplitEvaluationPurpose::CommonPhysicalDriverContract { contract_id }
+                if !contract_id.trim().is_empty() =>
+            {
                 notes.push(format!(
                     "CommonPhysicalDriver acknowledged under explicit evaluation contract `{contract_id}`"
                 ));

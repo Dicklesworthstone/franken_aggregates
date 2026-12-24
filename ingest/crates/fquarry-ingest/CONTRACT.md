@@ -380,6 +380,31 @@ Refusals: a missing or changed file, a receipt without a file, or a record in th
 No claim: both commands show where bytes came from and that they parse. They do not judge what the figures mean,
 and a staged grant repeats the captured terms' digest without interpreting the terms.
 
+## Split proofs (BD-019.03)
+
+DESIGN (ADR-DATA-04, KA-AGG-33): `fquarry-ingest split --input FILE` proves that a calibration and a holdout set are
+apart, for the purpose that the file declares. FILE is one JSON object with `split_id`, `purpose`,
+`calibration_nodes`, `holdout_nodes` and `lineage_graph`, whose nodes are those of `FMT-CORPUS-1`. The five purposes:
+
+| `purpose.purpose` | Its fields | What it admits besides nodes without a common ancestor |
+|---|---|---|
+| `independent_physical_validation` | none | nothing |
+| `common_physical_driver_contract` | `contract_id` | two instruments on one process, under a named contract |
+| `witnessed_residual` | `witness_id`, `x_observed`, `z_actual`, `z_hat` | Y = X + Z, scored on Z only |
+| `blocked_sampling_group` | `group_blocked_verified` | nothing: a sampling unit on both sides refuses all the same |
+| `shared_error_covariance_carried` | `covariance_carried` | one error stream within one measurement group |
+
+The answer holds the number of nodes, the notes and, for a residual, the score as an exact fraction. Whole numbers
+travel as canonical decimal strings (§12.4). `proof_digest` is the SHA-256 of the RFC 8785 form of `split_id`, both
+node lists in order, `purpose`, `residual_score` and, for a residual, `residual_witness`.
+
+Refusals: a split that is not proved is FQUARRY-REF-270 (exit 3), a file that cannot be read FQUARRY-REF-235
+(exit 5), and a malformed one FQUARRY-REF-491 (exit 8).
+
+No claim: the proof is about the lineage as declared. It does not check that a declared ancestry is complete, that a
+named contract exists, or that covariance really is carried. `fquarry corpus build` and `fquarry corpus audit` know
+no purpose. They accept only what `independent_physical_validation` accepts.
+
 ## Supervised quarantine worker
 
 DESIGN (BD-019.03 / BD-011): the `fquarry-ingest` executable accepts one absolute local
