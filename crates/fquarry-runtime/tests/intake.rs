@@ -24,6 +24,7 @@ use fquarry_runtime::intake::{
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::exact::PosixNanos;
+use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
@@ -1076,4 +1077,74 @@ fn modified_scenario_bytes_cannot_supply_a_new_opening() {
     std::fs::write(&path, bytes).unwrap();
     let error = execute(&root, &request).unwrap_err();
     assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-232", 8));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// The answer to a reservation is lost, and in some cases its publication also stopped on the old or on the new
+    /// head and was recovered. However often the same request comes again, there is one frame, one head and one debit.
+    #[test]
+    fn every_number_of_retries_leaves_one_effect_one_head_and_one_debit(
+        stock in 1_u64..=100,
+        slots in 1_u64..=80,
+        headroom in 1_u64..=12,
+        stopped_on_old_head in proptest::option::of(any::<bool>()),
+        retries in 1_usize..=16,
+    ) {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("scenario");
+        let example = provision(&root, scenario_example());
+        let request = transition(
+            &example,
+            "reserve-1",
+            "reserve-1",
+            None,
+            "Reserved",
+            json!({"Reserve":{"amounts":amounts(
+                &stock.to_string(), &slots.to_string(), &headroom.to_string())}}),
+        );
+        let old_head = std::fs::read(root.join("cell/HEAD")).unwrap();
+        let lost = execute_and_deliver(&root, &request, |_| {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "response channel closed"))
+        })
+        .unwrap_err();
+        prop_assert_eq!((lost.code(), lost.exit_code()), ("FQUARRY-REF-310", 9));
+
+        let recorded = status(&root, &request.identity.occurrence).unwrap();
+        prop_assert!(recorded.committed);
+        if let Some(select_old) = stopped_on_old_head {
+            pending_publication(&root, &old_head, &request, select_old);
+            let recovered = recover(&root, &request.identity.occurrence).unwrap();
+            let kept = if select_old { &Value::Null } else { &recorded.data["head"] };
+            prop_assert_eq!(&recovered.data["head"], kept);
+        }
+
+        // On the old head the effect never happened, so the first retry is the one that commits it.
+        let first = execute(&root, &request).unwrap();
+        let commits = stopped_on_old_head == Some(true);
+        prop_assert_eq!(&first.data["appended_frames"], if commits { "1" } else { "0" });
+        if !commits {
+            prop_assert_eq!(&first.data["head"], &recorded.data["head"]);
+            prop_assert_eq!(&first.data["receipt"], &recorded.data["receipt"]);
+        }
+        for _ in 1..retries {
+            let retry = execute(&root, &request).unwrap();
+            prop_assert_eq!(&retry.data["append_kind"], "ExactRetry");
+            prop_assert_eq!(&retry.data["appended_frames"], "0");
+            prop_assert_eq!(&retry.data["head"], &first.data["head"]);
+            prop_assert_eq!(&retry.data["receipt"], &first.data["receipt"]);
+        }
+
+        let last = status(&root, &request.identity.occurrence).unwrap();
+        prop_assert_eq!(&last.data["head"], &first.data["head"]);
+        prop_assert_eq!(&last.data["head"]["sequence"], "0");
+        for (axis, opening, taken) in
+            [("stock", 100, stock), ("slots", 80, slots), ("headroom", 12, headroom)]
+        {
+            let [all, reserved, free] =
+                [opening, taken, opening - taken].map(|amount| amount.to_string());
+            balance(&last.data, axis, &all, &reserved, &free);
+        }
+    }
 }

@@ -1083,4 +1083,57 @@ mod tests {
         assert_eq!(status.data["at"], "100");
         assert!(execute(&root, &request).unwrap().committed);
     }
+
+    /// `is_a_handle` compiles only for a type that is not `Eq`: for an `Eq` type both impls fit and the marker is open.
+    trait Handle<Marker> {
+        fn is_a_handle() {}
+    }
+    impl<T: ?Sized> Handle<()> for T {}
+    impl<T: ?Sized + Eq> Handle<u8> for T {}
+
+    fn is_a_value<T: Clone + Eq>() {}
+
+    /// Fixes a function to its exact arguments and requires each of them to be a value that can be compared.
+    macro_rules! takes_only_values {
+        ($function:path: ($($argument:ty),+) -> $answer:ty) => {
+            let _: fn($($argument),+) -> $answer = $function;
+            $(is_a_value::<$argument>();)+
+        };
+    }
+
+    /// The pure functions under the `Cx` task of an intake. A new parameter that is a context, a host handle or a
+    /// worker does not compile here. No M0 function takes a `KernelCtl` yet; it is checked because it is the only
+    /// control input that a later kernel may take.
+    #[test]
+    fn the_functions_under_the_cx_task_take_values_and_no_handle() {
+        use fquarry_core::contract::authority::{Charter, Mandate};
+        use fquarry_core::contract::obligation::{ObligationDecision, ResolvedObligations};
+        use fquarry_core::ids::EvidenceCutId;
+        use fquarry_ledger::authorized_reservation::ReservationActor;
+
+        use crate::economics::{EconomicScope, project};
+
+        takes_only_values!(ReservationConfig::request: (
+            &ReservationConfig, EffectIdentity, PosixNanos, ReservationOperation, DecodeBudget
+        ) -> Result<EffectRequest, ReservationError>);
+        takes_only_values!(prepare_authorized_reservation_with_economics: (
+            &ReservationConfig, &EffectRequest, &Charter, &[Mandate], ReservationActor, DecodeBudget,
+            &[EconomicDraft]
+        ) -> Result<EffectRequest, CellError>);
+        takes_only_values!(ResolvedObligations::evaluate: (
+            &ResolvedObligations, &ObligationContext
+        ) -> Result<ObligationDecision, ObligationError>);
+        takes_only_values!(project: (
+            Option<&EconomicScope>, &EvidenceCutId, &[EconomicEvent]
+        ) -> Result<Option<Value>, RuntimeError>);
+        is_a_value::<fquarry_core::kernelctl::KernelCtl>();
+
+        <Cx as Handle<_>>::is_a_handle();
+        <asupersync::runtime::TaskHandle<()> as Handle<_>>::is_a_handle();
+        <ExecutionControl as Handle<_>>::is_a_handle();
+        <std::fs::File as Handle<_>>::is_a_handle();
+        <std::net::TcpStream as Handle<_>>::is_a_handle();
+        <std::process::Child as Handle<_>>::is_a_handle();
+        <std::thread::JoinHandle<()> as Handle<_>>::is_a_handle();
+    }
 }
