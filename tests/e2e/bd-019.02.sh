@@ -8,8 +8,10 @@
 #   documents   the request of every case as a file
 #   commands    `fquarry data license-check` and `data export` come to the answer of every case that is one request;
 #               the step also counts the controls of each row of Appendix F.4
-#   routes      `data notice --write-notices`, `data license-check --check-joint-diff` and `data export` on named
-#               corpora with a staging folder: an export needs its notice, its grants and a clean joint check
+#   license-check   `data license-check --corpus ID --check-joint-diff` over what a staging folder holds as already
+#               released and about to be released comes to the answer of the same case
+#   notice      `data notice --corpus ID --write-notices` writes the notice whose digest it prints
+#   export      `data export --corpus ID` needs its notice, its grants, its recipient and a clean joint check
 #   remedies    the next action that each refusal names runs and ends with 0; `market fence-audit` does not exist at M0
 #   raw-read    the agent's OS user cannot read the restricted documents that the mirror holds
 #
@@ -27,8 +29,8 @@ case "${1:-}" in
     export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-019.02-$(date -u +%Y%m%dT%H%M%SZ)}"
     export BATTERY_CASE_DETAILS="guard=/report/guard predicate_set_digest=/report/predicate_set_digest
       notice_digest=/report/notice_digest"
-    exec bash tests/e2e/lib/battery.sh run gate-data-01 data_01_case documents,commands,routes,remedies,raw-read \
-      bash tests/e2e/bd-019.02.sh
+    exec bash tests/e2e/lib/battery.sh run gate-data-01 data_01_case \
+      documents,commands,license-check,notice,export,remedies,raw-read bash tests/e2e/bd-019.02.sh
     ;;
   documents) exec "$BATTERY_BIN_DIR/examples/data_01_case" documents "$TREE" "$OUT/documents" ;;
 esac
@@ -40,6 +42,14 @@ from pathlib import Path
 
 step, program, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 documents = {path.stem: path for path in sorted((out / "documents").glob("*.json"))}
+env = {"FQUARRY_STAGING_DIR": out / step, "FQUARRY_EXPORT_RECIPIENT": "public"}  # each step has a folder of its own
+joint = {  # the cases that a staging folder can hold, by corpus
+    "ca-dmr-t2": ["three-operations", "neg-two-operations", "neg-two-of-the-three-are-known",
+                  "neg-later-total-with-one-more", "neg-three-totals-that-overlap"],
+    "cgs-ms52-t3": ["withheld-cells-that-stay-hidden", "neg-withheld-cell-that-can-be-worked-out",
+                    "neg-withheld-cell-pinned-down-by-two-releases", "neg-three-way-table"],
+    "toarc-t3": ["three-clients-of-whom-two-report", "neg-two-clients", "neg-one-client-reports"],
+}
 
 
 def expect(holds, *found):
@@ -95,29 +105,52 @@ def commands():
     return {"documents": len(documents), "controls": controls}
 
 
-def stage(folder, part, corpus, content):
-    path = folder / part / f"{corpus}.json"
+def stage(part, corpus, content):
+    path = out / step / part / f"{corpus}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(content))
 
 
-def routes():
-    staging = out / "staging"
-    env = {"FQUARRY_STAGING_DIR": staging, "FQUARRY_EXPORT_RECIPIENT": "public"}
+def stage_cells(corpus, case):
+    keys = ["prior_released_cells", "candidate_cells", "known_single_operations", "prior_released_tables",
+            "candidate_tables", "toarc_cells"]
+    request = json.loads(documents[case].read_text())
+    stage("disclosure_cells", corpus, {key: request[key] for key in keys})
 
-    def notice(corpus):
-        exit_code, envelope = run("data", "notice", "--corpus", corpus, "--write-notices", **env)
-        data, folder = envelope["data"], staging / "notices" / corpus
-        expect(exit_code == 0 and (folder / "NOTICE.txt").read_text() == data["notice_txt"], corpus, envelope)
-        bundle = json.loads((folder / "notice_bundle.json").read_text())
-        expect(bundle["bundle_digest"] == data["notice_digest"], corpus, "another bundle was written")
-        return data
 
-    places = notice("overture-places-t2")
+def license_check():
+    for corpus, cases in joint.items():
+        check = ["data", "license-check", "--corpus", corpus, "--check-joint-diff"]
+        exit_code, envelope = run(*check, **env)
+        expect((exit_code, envelope["data"]["joint_differencing_status"]) == (0, "NoCellsSupplied"), corpus, envelope)
+        for case in cases:
+            stage_cells(corpus, case)
+            end, answered = run(*check, **env), answer(case)
+            if answered[0]:
+                expect(words(end) == answered, case, end)
+            else:
+                expect((end[0], end[1]["data"]["joint_differencing_status"]) == (0, "AuditedCellsPassed"), case, end)
+    return {corpus: len(cases) for corpus, cases in joint.items()}
+
+
+def write_notice(corpus):
+    exit_code, envelope = run("data", "notice", "--corpus", corpus, "--write-notices", **env)
+    data, folder = envelope["data"], out / step / "notices" / corpus
+    expect(exit_code == 0 and (folder / "NOTICE.txt").read_text() == data["notice_txt"], corpus, envelope)
+    bundle = json.loads((folder / "notice_bundle.json").read_text())
+    expect(bundle["bundle_digest"] == data["notice_digest"], corpus, "another bundle was written")
+    return data
+
+
+def notice():
+    places = write_notice("overture-places-t2")
     licences = {entry["record_licence_id"] for entry in places["entries"]}
     expect(licences == {"CDLA-Permissive-2.0", "Apache-2.0", "CC0-1.0"}, licences)
     expect(answer("places-with-every-notice")[2].endswith(f", notice {places['notice_digest']}"), places)
+    return {"licences": sorted(licences), "notice_digest": places["notice_digest"]}
 
+
+def exports():
     def export(corpus, mode="derived-claims-only", **other):
         end = run("data", "export", "--corpus", corpus, "--mode", mode, **env | other)
         if not end[0]:
@@ -130,47 +163,24 @@ def routes():
 
     corpus = "ca-dmr-t2"
     ends = [export(corpus)]
-    notice(corpus)
+    write_notice(corpus)
     ends.append(export(corpus))
-    stage(staging, "grants", corpus, json.loads(documents["three-operations"].read_text())["grants"])
+    stage("grants", corpus, json.loads(documents["three-operations"].read_text())["grants"])
     ends += [export(corpus, FQUARRY_EXPORT_RECIPIENT="another-recipient"), export(corpus)]
     expect(ends == [refused(253, "missing_fmt_notice_1"), refused(253, "uncovered_source_grant"),
                     refused(253, "notice_recipient_changed"), answer("three-operations")], ends)
+    for case in joint[corpus]:
+        stage_cells(corpus, case)
+        expect(export(corpus) == answer(case), case)
     for corpus in ("cgs-ms52-t3", "toarc-t3", "nj-ag-e791-t3"):
         expect(export(corpus, "raw") == refused(264, "t3_raw_export_forbidden"), corpus)
-
-    # The joint check over what is staged as already released and about to be released.
-    joint = {
-        "ca-dmr-t2": ["three-operations", "neg-two-operations", "neg-two-of-the-three-are-known",
-                      "neg-later-total-with-one-more", "neg-three-totals-that-overlap"],
-        "cgs-ms52-t3": ["withheld-cells-that-stay-hidden", "neg-withheld-cell-that-can-be-worked-out",
-                        "neg-withheld-cell-pinned-down-by-two-releases", "neg-three-way-table"],
-        "toarc-t3": ["three-clients-of-whom-two-report", "neg-two-clients", "neg-one-client-reports"],
-    }
-    keys = ["prior_released_cells", "candidate_cells", "known_single_operations", "prior_released_tables",
-            "candidate_tables", "toarc_cells"]
-    for corpus, cases in joint.items():
-        check = ["data", "license-check", "--corpus", corpus, "--check-joint-diff"]
-        exit_code, envelope = run(*check, **env)
-        expect((exit_code, envelope["data"]["joint_differencing_status"]) == (0, "NoCellsSupplied"), corpus, envelope)
-        for case in cases:
-            request = json.loads(documents[case].read_text())
-            stage(staging, "disclosure_cells", corpus, {key: request[key] for key in keys})
-            end, answered = run(*check, **env), answer(case)
-            if answered[0]:
-                expect(words(end) == answered, case, end)
-            else:
-                expect((end[0], end[1]["data"]["joint_differencing_status"]) == (0, "AuditedCellsPassed"), case, end)
-            if corpus == "ca-dmr-t2":
-                expect(export(corpus) == answered, case, "export")
-    return {"exports": ends, "joint": {corpus: len(cases) for corpus, cases in joint.items()}}
+    return {"exports": ends}
 
 
 def remedies():
-    staging = out / "remedies"
     for case, corpus in (("neg-raw-map-sheet-52", "cgs-ms52-t3"), ("neg-quotation-of-129-bytes", "cgs-ms52-t3"),
                          ("neg-raw-toarc-statistics", "toarc-t3"), ("neg-raw-state-complaint", "nj-ag-e791-t3")):
-        stage(staging, "grants", corpus, json.loads(documents[case].read_text())["grants"])
+        stage("grants", corpus, json.loads(documents[case].read_text())["grants"])
     verbs = {"251": "data license-check", "252": "data license-check", "253": "data notice", "264": "data export"}
     ran = Counter()
     for case, path in documents.items():
@@ -183,7 +193,7 @@ def remedies():
         expect(name == "fquarry" and " ".join(remedy[:2]) == verb, case, remedy)
         expect(verb.startswith("data") or remedy[2:] == [code], case, remedy)
         expect("raw" not in remedy, case, remedy)
-        done, shown = run(*remedy, FQUARRY_STAGING_DIR=staging, FQUARRY_EXPORT_RECIPIENT="public")
+        done, shown = run(*remedy, **env)
         expect(done == 0 and not shown.get("refusal"), case, remedy, shown)
         if code.endswith("251"):
             expect(answer(case)[2].endswith(f"use {shown['data']['clean_alternative']}"), case, shown)
@@ -223,6 +233,7 @@ def raw_read():
     return {"readable_by_the_mirror_only": denied}
 
 
-steps = {"commands": commands, "routes": routes, "remedies": remedies, "raw-read": raw_read}
+steps = {"commands": commands, "license-check": license_check, "notice": notice, "export": exports,
+         "remedies": remedies, "raw-read": raw_read}
 print(json.dumps(steps[step](), sort_keys=True))
 PY
