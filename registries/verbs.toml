@@ -372,7 +372,7 @@ summary = "Inspect roster closure, vintages and chronology evidence."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["local-input-read", "stdout"]
+effects = ["forecast-tape", "local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-vintages", "--help"]
@@ -401,7 +401,7 @@ options = [{ name = "lane", value_name = "ID", required = false }, { name = "tap
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["forecast", "due", "--tape-dir", "registries/day1_tape", "--json"]]
 
 [[verbs]]
 id = "forecast.lanes"
@@ -477,7 +477,7 @@ summary = "Read an author and lane's registered scoring results."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["local-input-read", "stdout"]
+effects = ["forecast-tape", "local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--require-promoted", "--help"]
@@ -506,7 +506,7 @@ options = [{ name = "opportunity", value_name = "ID", required = false }, { name
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["forecast", "show", "--opportunity", "rl-agg-03.wpu1321.2026-12", "--tape-dir", "registries/day1_tape", "--json"]]
 
 [[verbs]]
 id = "intake"
@@ -677,7 +677,7 @@ options = [
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = []
+examples = [["policy", "rider-status", "--workflow", "m0.main_build", "--json"]]
 
 [[verbs]]
 id = "robot-docs.refusal"

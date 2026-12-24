@@ -208,8 +208,8 @@ wp = "WP-08"
 bead = "BD-019"
 fallback = "date moves (KILL-DATA-LIC)"
 kind = "deterministic"
-expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-data-01/stage.json"
-mutated_controls = "1121328939d7bbd5772a838472b56d2e87b899652fb02a29dca05ba534d708ff"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-data-01-suite/stage.json"
+mutated_controls = "222805c3fe18e9b3f258019b21b863c23c485a0842c777b92b231ec751d3e299"
 
 [[stages]]
 stage_key = "89b9a7939fa4a65abdfb39b12acf35a95da29cae0b9c0832667056df9387beee"
