@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use proptest::prelude::*;
+use proptest::sample::select;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -16,8 +18,8 @@ use xtask::controls::{
 use xtask::scope::{
     BoundaryOracleCase, ClosureId, EXIT_OK, EXIT_VERIFY_FAILURE, IndependenceClaim,
     IndependenceContext, Milestone, ObservationRef, OracleRef, PrincipalId, ProducerVerdict,
-    REFUSAL_SCOPE_DIVERGENCE, ResolvedDependency, RunnerKind, ScopeCheckOptions, StorageRef,
-    VerbEntry, ViolationKind, classify_dependency_edge, evaluate_boundary_oracle_cases,
+    REFUSAL_SCOPE_DIVERGENCE, ResolvedDependency, RunnerKind, ScopeCheckOptions, ScopeCheckReport,
+    StorageRef, VerbEntry, ViolationKind, classify_dependency_edge, evaluate_boundary_oracle_cases,
     find_github_workflows_paths, parse_and_validate_remedy, parse_and_validate_scope,
     run_scope_check, validate_independence_claims, validate_membership, validate_runner_identity,
 };
@@ -271,6 +273,134 @@ fn frozen_control_suite_accepts_p1_and_detects_all_12_negatives() {
         .expect("run P1 standalone");
     assert_eq!(p1_single.build_manifest_digest, suite.p1_manifest_digest);
     assert_eq!(p1_single.report.exit_code, EXIT_OK);
+}
+
+/// The members of the known-good tree P1, each with the folder of its workspace.
+const P1_MEMBERS: [(&str, &str); 11] = [
+    (".", "crates/fquarry-wire"),
+    (".", "crates/fquarry-core"),
+    (".", "crates/fquarry-ledger"),
+    (".", "crates/fquarry-runtime"),
+    (".", "crates/fquarry-sealer"),
+    (".", "crates/fquarry-verify"),
+    (".", "crates/fquarry-cli"),
+    (".", "crates/xtask"),
+    ("ingest", "fquarry-mirror"),
+    ("ingest", "fquarry-ingest"),
+    ("oracle", "fquarry-oracles"),
+];
+
+/// One change of the tree P1 that the M0 scope does not allow.
+#[derive(Clone, Debug)]
+enum Change {
+    /// A package of this name in the workspace of this folder.
+    Add(&'static str, String),
+    Remove((&'static str, &'static str)),
+    /// A `.github/workflows` file below this folder.
+    Workflow(String),
+}
+
+fn change() -> impl Strategy<Value = Change> {
+    let name = prop_oneof![
+        Just("fquarry-materials".to_owned()), // in the atlas, but not before M1
+        "fquarry-x[a-z]{0,8}",
+        "other[a-z]{0,8}",
+    ];
+    prop_oneof![
+        (select(vec![".", "ingest", "oracle"]), name)
+            .prop_map(|(workspace, name)| Change::Add(workspace, name)),
+        select(P1_MEMBERS.to_vec()).prop_map(Change::Remove),
+        "([a-f]{1,3}/){0,3}".prop_map(Change::Workflow),
+    ]
+}
+
+/// `check-allowlist --milestone M0` on a copy of P1 with one change, whose workspaces list `members` in this order.
+fn verdict_on_p1(members: &[(&str, &str)], change: Option<&Change>) -> ScopeCheckReport {
+    let dir = isolated_tempdir();
+    let root = dir.path();
+    copy_dir_all(&controls_dir().join("P1/tree"), root);
+    let mut members = members.to_vec();
+    match change {
+        None => {}
+        Some(Change::Add(workspace, name)) => {
+            let folder = root.join(workspace).join(name);
+            fs::create_dir(&folder).expect("a new folder");
+            let manifest =
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+            fs::write(folder.join("Cargo.toml"), manifest).expect("write");
+            members.push((*workspace, name.as_str()));
+        }
+        Some(Change::Remove(member)) => members.retain(|kept| kept != member),
+        Some(Change::Workflow(folder)) => {
+            let folder = root.join(folder).join(".github/workflows");
+            fs::create_dir_all(&folder).expect("folder");
+            fs::write(folder.join("ci.yml"), "name: ci\n").expect("write");
+        }
+    }
+    for (workspace, exclude) in [
+        (".", "exclude = [\"ingest\", \"mcp\", \"oracle\"]\n"),
+        ("ingest", ""),
+        ("oracle", ""),
+    ] {
+        let listed: Vec<&str> = members
+            .iter()
+            .filter(|(of, _)| *of == workspace)
+            .map(|(_, member)| *member)
+            .collect();
+        let manifest = format!("[workspace]\nresolver = \"2\"\nmembers = {listed:?}\n{exclude}");
+        fs::write(root.join(workspace).join("Cargo.toml"), manifest).expect("write");
+    }
+    let mut options = ScopeCheckOptions::bootstrap(root.to_path_buf(), clean_allowlisted_env());
+    options.exact_milestone = Some(Milestone::M0);
+    options.strict_env_allowlist = true;
+    run_scope_check(&options)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// The order of the workspace members decides nothing. One added package, one missing package or one workflow file
+    /// is a refusal, and the same one in every order.
+    #[test]
+    fn prop_tree_verdict_ignores_member_order_and_refuses_any_single_change(
+        members in Just(P1_MEMBERS.to_vec()).prop_shuffle(),
+        change in change(),
+    ) {
+        let whole = verdict_on_p1(&members, None);
+        prop_assert_eq!((whole.exit_code, whole.violations), (EXIT_OK, Vec::new()));
+
+        let changed = verdict_on_p1(&members, Some(&change));
+        prop_assert_eq!(changed.exit_code, EXIT_VERIFY_FAILURE);
+        prop_assert_eq!(changed.refusal_code.as_deref(), Some(REFUSAL_SCOPE_DIVERGENCE));
+        let kind = match &change {
+            Change::Add(..) => ViolationKind::UnscheduledLocalCrate,
+            Change::Remove(_) => ViolationKind::MissingRequiredCrate,
+            Change::Workflow(_) => ViolationKind::GithubWorkflowsPathDetected,
+        };
+        prop_assert!(changed.violations.iter().any(|v| v.kind == kind), "{:?}", changed.violations);
+        let in_order = verdict_on_p1(&P1_MEMBERS, Some(&change));
+        prop_assert_eq!(changed.violations, in_order.violations);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4))]
+
+    /// No frozen control depends on one that ran before it: in any order each gives the result that it has in the suite.
+    #[test]
+    fn prop_frozen_controls_give_the_same_results_in_any_order(
+        order in Just(FROZEN_CONTROL_IDS.to_vec()).prop_shuffle(),
+    ) {
+        let (controls, staging) = (controls_dir(), isolated_tempdir());
+        let suite = run_all_frozen_controls_with_staging(&controls, Some(staging.path())).expect("suite");
+        for id in order {
+            let baseline = (id != "P1").then_some(suite.p1_manifest_digest);
+            let alone = run_frozen_control_with_staging(&controls, id, baseline, Some(staging.path()))
+                .expect("control");
+            let listed = suite.executions.iter().find(|each| each.control_id == id).expect("listed");
+            prop_assert_eq!(&alone.result, &listed.result);
+        }
+    }
 }
 
 #[test]

@@ -49,6 +49,7 @@ const WHOLE: [&str; 7] = [
 ];
 const BUDGETED: &str = "sec-budget";
 const UNBUDGETED: &str = "sec-without-budget";
+const CHAIN: &str = "run-chain";
 /// The exit code that `registries/refusals.toml` gives each code of `capture_audit`.
 const NOT_VERIFIED: i32 = 8;
 const RATE_LIMITED: (&str, i32) = ("FQUARRY-REF-255", 5);
@@ -60,6 +61,7 @@ struct Given {
     frozen_roster: WireDigest,
     sec: Sec,
     stand_ins: Vec<StandIn>,
+    chain: Chain,
     altered: Vec<Altered>,
 }
 
@@ -82,6 +84,58 @@ struct StandIn {
     /// What a refusal has to say. The stage holds it, and the program only prints what it found.
     #[serde(default, rename = "refused")]
     _refused: IgnoredAny,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chain {
+    roster: String,
+    sources: Vec<String>,
+    /// Start and end of each run.
+    spans: Vec<[i64; 2]>,
+    changed: Vec<Changed>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Changed {
+    name: String,
+    change: Change,
+    #[serde(rename = "refused")]
+    _refused: IgnoredAny,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+    DropSecond,
+    SwapSecondAndThird,
+    SecondNamesAnother,
+    EditReceipt,
+}
+
+/// A run manifest in the one spelling that the mirror reads.
+#[derive(Serialize)]
+struct Run<'a> {
+    schema: &'a str,
+    sequence: usize,
+    previous: Option<&'a str>,
+    span: Span<'a>,
+    receipts: &'a [Named<'a>],
+}
+
+#[derive(Serialize)]
+struct Span<'a> {
+    kind: &'a str,
+    roster_digest: &'a str,
+    started_utc: i64,
+    ended_utc: i64,
+}
+
+#[derive(Serialize)]
+struct Named<'a> {
+    source_id: &'a str,
+    receipt: String,
 }
 
 #[derive(Deserialize)]
@@ -344,6 +398,100 @@ impl Audit {
         })
     }
 
+    /// What `verify-runs` of the shipped mirror says to the store of `Chain`, or to that store with one change.
+    fn chained(&self, change: Option<Change>) -> Result<Finding, String> {
+        let folder = TempDir::new().map_err(|e| format!("a folder for the run: {e}"))?;
+        let store = folder.path().join("mirror");
+        self.store(&store, change)
+            .map_err(|e| format!("{}: {e}", store.display()))?;
+        let words = ["verify-runs", "--mirror-dir", &store.to_string_lossy()];
+        let (exit_code, answer) = answer(&self.tree, &self.pins, folder.path(), &words)?;
+        let refusal_code = answer["refusal_code"].as_str().map(str::to_owned);
+        let found = match answer["message"].as_str() {
+            Some(message) => message.to_owned(),
+            None => line(&json!({
+                "receipts": answer["receipts"],
+                "runs": answer["runs"].as_array().into_iter().flatten()
+                    .map(|run| &run["digest"]).collect::<Vec<_>>(),
+            }))?,
+        };
+        Ok(Finding {
+            exit_code,
+            found,
+            holds: answer["ok"] == refusal_code.is_none(),
+            refusal_code,
+            report: answer,
+        })
+    }
+
+    fn store(&self, store: &Path, change: Option<Change>) -> Result<(), String> {
+        let blob = |digest: &str| store.join("cas/sha256").join(&digest[..2]).join(digest);
+        let write = |path: PathBuf, raw: &[u8]| {
+            let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            std::fs::create_dir_all(folder)?;
+            std::fs::write(path, raw)
+        };
+        let keep = |raw: &[u8]| -> Result<String, String> {
+            let digest = sha256(raw)?.as_str().to_owned();
+            write(blob(&digest), raw).map_err(|e| e.to_string())?;
+            Ok(digest)
+        };
+        let chain = &self.given.chain;
+        let roster = keep(chain.roster.as_bytes())?;
+        let mut receipts = Vec::new();
+        for source in &chain.sources {
+            let mut endpoints = self.capture.endpoints.iter();
+            let place = endpoints
+                .position(|each| each.source_id == *source)
+                .ok_or_else(|| format!("no receipt of `{source}`"))?;
+            receipts.push(Named {
+                source_id: source,
+                receipt: keep(&self.evidence.receipts[place])?,
+            });
+        }
+        let another = sha256(b"another manifest")?;
+        let another = another.as_str();
+        let mut previous: Option<String> = None;
+        for (sequence, &[started_utc, ended_utc]) in (1..).zip(&chain.spans) {
+            let forged = change == Some(Change::SecondNamesAnother) && sequence == 2;
+            let run = Run {
+                schema: "fquarry.mirror_run.v1",
+                sequence,
+                previous: previous
+                    .as_deref()
+                    .map(|digest| if forged { another } else { digest }),
+                span: Span {
+                    kind: "Run",
+                    roster_digest: &roster,
+                    started_utc,
+                    ended_utc,
+                },
+                receipts: &receipts,
+            };
+            let raw = serde_json::to_vec(&run).map_err(|e| e.to_string())?;
+            let digest = keep(&raw)?;
+            let number = match (change, sequence) {
+                (Some(Change::DropSecond), 2) => None,
+                (Some(Change::SwapSecondAndThird), 2 | 3) => Some(5 - sequence),
+                _ => Some(sequence),
+            };
+            if let Some(number) = number {
+                let path = store
+                    .join("runs")
+                    .join(format!("{number:06}_{digest}.json"));
+                write(path, &raw).map_err(|e| e.to_string())?;
+            }
+            previous = Some(digest);
+        }
+        if change == Some(Change::EditReceipt) {
+            let path = blob(&receipts[0].receipt);
+            let mut raw = read(&path)?;
+            raw.push(b' ');
+            write(path, &raw).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// All requests at once from runs of the shipped mirror that share a store, or without the mirror and its budget.
     /// Judged by the times at which they reached the server.
     fn paced(&self, budgeted: bool) -> Result<Finding, String> {
@@ -462,6 +610,14 @@ impl Cases for Audit {
         whole
             .map(str::to_owned)
             .chain(self.given.stand_ins.iter().map(|each| each.name.clone()))
+            .chain([CHAIN.to_owned()])
+            .chain(
+                self.given
+                    .chain
+                    .changed
+                    .iter()
+                    .map(|each| each.name.clone()),
+            )
             .chain(self.given.altered.iter().map(|each| each.name.clone()))
             .chain(
                 self.capture
@@ -476,6 +632,16 @@ impl Cases for Audit {
         let mut finding =
             if let Some(offer) = self.given.stand_ins.iter().find(|each| each.name == name) {
                 self.stand_in(offer)?
+            } else if let Some(changed) = self
+                .given
+                .chain
+                .changed
+                .iter()
+                .find(|each| each.name == name)
+            {
+                self.chained(Some(changed.change))?
+            } else if name == CHAIN {
+                self.chained(None)?
             } else if let Some(change) = self.given.altered.iter().find(|each| each.name == name) {
                 let evidence = self.alter(change)?;
                 let judge = || evidence.judge(&self.given.frozen_roster)?.pass(&evidence);

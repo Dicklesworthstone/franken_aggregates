@@ -1,8 +1,8 @@
-//! Out-of-process signer for unsigned stage and collection receipts as canonical JSON bytes
+//! Out-of-process signer for unsigned stage, collection and milestone receipts as canonical JSON bytes
 //! (`xtask sign-collection-receipt`, BD-068.01 / AC 3 and 10).
 //!
 //! Keeps `fquarry-verify` strictly verify-only (zero `SigningKey` or `Signer` anywhere in
-//! `crates/fquarry-verify/src`): `fquarry-verify bundle --stage-receipt` and `fquarry-verify collect`
+//! `crates/fquarry-verify/src`): `fquarry-verify bundle --stage-receipt`, `collect` and `assemble`
 //! emit an unsigned canonical JCS receipt (`signature_hex == ""`), this subcommand signs those exact
 //! bytes using an Ed25519 key file validated under trust-root custody rules, and `fquarry-verify
 //! collect` or `assemble` verifies the signature against the trusted `--verifier-key`.
@@ -40,6 +40,12 @@ pub const STAGE_RECEIPT_SCHEMA_V1: &str = "fquarry.stage_receipt.v1";
 /// Protocol domain tag for stage receipt signatures (must match `fquarry-verify::gates::collect`).
 pub const STAGE_RECEIPT_SIGN_DOMAIN: &str = "fquarry.verify.stage_receipt.sig.v1";
 
+/// Schema of the milestone receipt that `fquarry-verify assemble` writes (must match `fquarry-verify::gates::collect`).
+pub const MILESTONE_RECEIPT_SCHEMA_V1: &str = "fquarry.milestone_receipt.v1";
+
+/// Protocol domain tag for milestone receipt signatures.
+pub const MILESTONE_RECEIPT_SIGN_DOMAIN: &str = "fquarry.verify.milestone_receipt.sig.v1";
+
 /// Bounded JSON decode budget for unsigned receipts (matches `VERIFY_BUDGET`).
 pub const RECEIPT_DECODE_BUDGET: DecodeBudget =
     DecodeBudget::new(4 * 1024 * 1024, 8 * 1024 * 1024, 32, 65_536);
@@ -61,17 +67,33 @@ const REFUSAL_INVALID: &str = "FQUARRY-REF-232";
 const NEXT_ACTION_USAGE: &str = "cargo run -p xtask -- sign-collection-receipt --help";
 const NEXT_ACTION_CUSTODY: &str =
     "chmod 0600 <key-file> && chmod 0700 <key-dir> && rerun xtask sign-collection-receipt";
-const NEXT_ACTION_RECOVER: &str = "re-emit the unsigned receipt via fquarry-verify bundle --stage-receipt or collect and sign it once";
+const NEXT_ACTION_RECOVER: &str = "re-emit the unsigned receipt via fquarry-verify bundle --stage-receipt, collect or assemble and sign it once";
 
 /// A receipt that this command signs: its schema, its signature domain and exactly its fields. The domain follows the
-/// schema, so a signature over one kind of receipt never verifies as the other.
+/// schema, so a signature over one kind of receipt never verifies as another.
 struct ReceiptForm {
     schema: &'static str,
     domain: &'static str,
     fields: &'static [&'static str],
 }
 
-static RECEIPT_FORMS: [ReceiptForm; 2] = [
+static RECEIPT_FORMS: [ReceiptForm; 3] = [
+    ReceiptForm {
+        schema: MILESTONE_RECEIPT_SCHEMA_V1,
+        domain: MILESTONE_RECEIPT_SIGN_DOMAIN,
+        fields: &[
+            "build_cut_digest",
+            "collection_receipt_digest",
+            "delivered_capabilities",
+            "issues_stage_verdicts",
+            "milestone",
+            "narrowed_stages",
+            "required_exit_stages",
+            "schema",
+            "scope_allowlist_digest",
+            "signature_hex",
+        ],
+    },
     ReceiptForm {
         schema: COLLECTION_RECEIPT_SCHEMA_V1,
         domain: COLLECTION_SIGN_DOMAIN,
@@ -321,7 +343,7 @@ pub fn load_signing_key_observed(
     Ok(SigningKey::from_bytes(&seed))
 }
 
-/// Strictly validate an unsigned stage or collection receipt, compute the exact signing preimage
+/// Strictly validate an unsigned stage, collection or milestone receipt, compute the exact signing preimage
 /// (domain of its schema + RFC 8785 JCS), sign with `sk`, verify the generated signature with
 /// `verify_strict`, and return canonical JCS UTF-8 bytes.
 pub fn sign_unsigned_receipt_bytes(
@@ -349,7 +371,7 @@ pub fn sign_unsigned_receipt_bytes(
         .find(|form| form.schema == schema)
         .ok_or_else(|| {
             SignReceiptError::Invalid(format!(
-                "unsupported receipt schema `{schema}`; expected `{STAGE_RECEIPT_SCHEMA_V1}` or `{COLLECTION_RECEIPT_SCHEMA_V1}`"
+                "unsupported receipt schema `{schema}`; expected `{STAGE_RECEIPT_SCHEMA_V1}`, `{COLLECTION_RECEIPT_SCHEMA_V1}` or `{MILESTONE_RECEIPT_SCHEMA_V1}`"
             ))
         })?;
 
@@ -785,7 +807,7 @@ fn emit_refusal(code: &str, exit_code: i32, why: String, next_action: &str) -> i
 
 fn print_help() {
     println!(
-        "xtask sign-collection-receipt — out-of-process Ed25519 signer for stage and collection receipts (BD-068.01)"
+        "xtask sign-collection-receipt — out-of-process Ed25519 signer for stage, collection and milestone receipts (BD-068.01)"
     );
     println!();
     println!("Usage:");

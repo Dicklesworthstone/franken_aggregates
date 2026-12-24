@@ -7,14 +7,17 @@ use std::process::Command;
 
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use fquarry_verify::gates::collect::{
-    CollectionReceipt, StageReceiptInput, make_unsigned_test_standin_receipt,
+    CapabilityStatement, CollectionReceipt, DeliveredCapabilityReport, MilestoneId,
+    MilestoneReceipt, StageReceiptInput, make_unsigned_test_standin_receipt,
 };
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_wire::canonical::{StrictJsonValue, parse_strict_json};
 use xtask::allowlist::lookup_command;
 use xtask::sign_collection::{
-    COLLECTION_RECEIPT_SCHEMA_V1, COLLECTION_SIGN_DOMAIN, KeyLoadError, RECEIPT_DECODE_BUDGET,
-    load_signing_key, load_signing_key_observed, sign_unsigned_receipt_bytes,
+    COLLECTION_RECEIPT_SCHEMA_V1, COLLECTION_SIGN_DOMAIN, KeyLoadError,
+    MILESTONE_RECEIPT_SCHEMA_V1, MILESTONE_RECEIPT_SIGN_DOMAIN, RECEIPT_DECODE_BUDGET,
+    STAGE_RECEIPT_SIGN_DOMAIN, load_signing_key, load_signing_key_observed,
+    sign_unsigned_receipt_bytes,
 };
 
 fn seed_hex(byte: u8) -> String {
@@ -37,6 +40,10 @@ fn sample_unsigned_receipt_json() -> String {
 }
 
 fn verify_signed_receipt_bytes(signed_bytes: &[u8], vk: &VerifyingKey) -> Result<(), String> {
+    verify_under(COLLECTION_SIGN_DOMAIN, signed_bytes, vk)
+}
+
+fn verify_under(domain: &str, signed_bytes: &[u8], vk: &VerifyingKey) -> Result<(), String> {
     let val = parse_strict_json(signed_bytes, RECEIPT_DECODE_BUDGET).map_err(|e| e.message)?;
     let StrictJsonValue::Object(entries) = val else {
         return Err("not an object".to_owned());
@@ -54,7 +61,7 @@ fn verify_signed_receipt_bytes(signed_bytes: &[u8], vk: &VerifyingKey) -> Result
     }
     let sig_hex = sig_hex.ok_or_else(|| "missing signature_hex".to_owned())?;
     let body_jcs = StrictJsonValue::Object(body).to_jcs_bytes();
-    let tag = COLLECTION_SIGN_DOMAIN.as_bytes();
+    let tag = domain.as_bytes();
     let mut preimage = Vec::with_capacity(8 + tag.len() + body_jcs.len());
     preimage.extend_from_slice(&(tag.len() as u64).to_be_bytes());
     preimage.extend_from_slice(tag);
@@ -114,10 +121,10 @@ fn signing_unsigned_receipt_produces_verifiable_canonical_jcs_and_refuses_wrong_
     );
 }
 
-/// Both receipts in the verifier's own types: each signature verifies over the preimage that `fquarry-verify`
-/// computes, and a stage receipt's signature is none over the collection domain.
+/// The three receipts in the verifier's own types: each signature verifies over the domain of its schema (for the two
+/// that `fquarry-verify` reads back, over the preimage that it computes), and over no other domain.
 #[test]
-fn both_receipts_of_the_verifier_are_signed_under_the_domain_of_their_schema() {
+fn every_receipt_of_the_verifier_is_signed_under_the_domain_of_its_schema() {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let vk = sk.verifying_key();
     let digest = blake3_wire_digest(b"cut");
@@ -140,6 +147,40 @@ fn both_receipts_of_the_verifier_are_signed_under_the_domain_of_their_schema() {
     let signed: CollectionReceipt = serde_json::from_slice(&bytes).expect("collection receipt");
     let preimage = signed.signing_preimage().expect("preimage");
     verify_signature(&signed.signature_hex, &preimage, &vk).expect("the verifier's preimage");
+
+    let says = || "made up for this test".to_owned();
+    let milestone = MilestoneReceipt {
+        schema: MILESTONE_RECEIPT_SCHEMA_V1.into(),
+        milestone: MilestoneId::M0,
+        build_cut_digest: digest.clone(),
+        scope_allowlist_digest: digest.clone(),
+        collection_receipt_digest: digest.clone(),
+        required_exit_stages: vec![digest.clone()],
+        narrowed_stages: Vec::new(),
+        delivered_capabilities: DeliveredCapabilityReport {
+            statement: CapabilityStatement {
+                milestone: MilestoneId::M0,
+                person_can: says(),
+                agent_can: says(),
+                decision_coverage: says(),
+                unresolved_inputs: says(),
+                runtime_and_inference_cost: says(),
+                guarantee_earned: says(),
+                acceptance_receipts: says(),
+                against_target: says(),
+            },
+            admitted_capabilities: Vec::new(),
+            withheld_or_pending_capabilities: Vec::new(),
+        },
+        issues_stage_verdicts: false,
+        signature_hex: String::new(),
+    };
+    let unsigned = milestone.canonical_jcs_bytes().expect("JCS");
+    let bytes = sign_unsigned_receipt_bytes(&unsigned, &sk).expect("signed");
+    verify_under(MILESTONE_RECEIPT_SIGN_DOMAIN, &bytes, &vk).expect("the milestone's domain");
+    for other in [COLLECTION_SIGN_DOMAIN, STAGE_RECEIPT_SIGN_DOMAIN] {
+        assert!(verify_under(other, &bytes, &vk).is_err(), "{other}");
+    }
 
     // A field too few, a field of the other receipt, and an empty name are refused for a stage receipt too.
     for (field, value) in [
