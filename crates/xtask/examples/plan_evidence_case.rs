@@ -7,7 +7,8 @@
 //! the build and of the mirror's receipts. The bundle is assembled from the exported commit and `inputs.json`. Each case
 //! then measures on this host what it checks: git computes the commit of a pack from its bytes, and a crate counts only
 //! with the checksum of the lock files and the source that `franken-stack.lock` pins. `--pins` and `--rows` are the
-//! folders that BD-016, BD-021.08 and BD-021.07 need; their case programs lie beside this one.
+//! folders that BD-016, BD-021.08 and BD-021.15 (pins) and BD-021.07 (rows) need; their case programs lie beside this
+//! one.
 //!
 //! Every case refuses a host with a network, a Git repository or a credential. The cases:
 //! - `assemble-bundle`: the bundle is complete, and its report holds it;
@@ -449,6 +450,7 @@ impl Reproduction {
             "BD-016" => ("fa_pin_case", "--pins", &self.pins),
             "BD-021.07" => ("qual_case", "--rows", &self.rows),
             "BD-021.08" => ("matdb_case", "--pins", &self.pins),
+            "BD-021.15" => ("int_num_case", "--pins", &self.pins),
             _ => return Ok(BTreeMap::new()),
         };
         let path = std::env::current_exe()
