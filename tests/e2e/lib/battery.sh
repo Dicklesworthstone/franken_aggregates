@@ -31,6 +31,9 @@
 #   BATTERY_CASE_DETAILS   KEY=/json/pointer words: what each case's record copies out of what the case printed
 #   BATTERY_STEP_DETAILS   the same for the gate's own STEPS
 #   BATTERY_DETAILS        "KEY":VALUE members of JSON that the caller knows, for the records of all other steps
+#   BATTERY_ALTERED        CONTROL=STEP words: for each, one more altered bundle and a step verify-mutated-CONTROL. In
+#                          that bundle the answer of the registered control stands for STEP: in the place of STEP's own
+#                          answer, or as one step more than the stage has
 #   BATTERY_PRODUCER, BATTERY_WITNESS, BATTERY_VERIFIER   OS users, for a caller that may `sudo -u` to them
 # Without those users the caller plays all three parts. That shows that the mechanism works; it is no custody, and the
 # verdict stays a self-check (ADR-VERIFY-06, ADJ-R1-3).
@@ -107,6 +110,7 @@ public_key() { # OS_USER KEY_FILE
 
 bundle() {
   local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle oracle_input=() claims=() start end change
+  local altered=()
   local producer="${PRODUCER:-local-producer}" witness="${WITNESS:-local-witness}"
   [[ -z "$PINS" ]] || claims=(--pins "$PINS")
   oracle="$(oracle_of "$STAGE")"
@@ -132,19 +136,30 @@ bundle() {
     --key-id "$producer-1" --key "$p/key" --out "$p/bundle.json"
 
   # What a producer would send that changes the run and signs the result: without the last case, with the first two
-  # steps swapped, with the first step twice, and with another answer to the last case.
+  # steps swapped, with the first step twice, and with another answer to the last case; and what BATTERY_ALTERED names.
+  while IFS= read -r change; do altered+=("$change"); done <"$OUT/altered"
   by "$PRODUCER" python3 -I -c 'import json,sys
-folder, last = sys.argv[1:]
+folder, last, *more = sys.argv[1:]
 draft = json.load(open(f"{folder}/draft.json"))
 steps, outputs = draft["steps"], draft["outputs"]
-for change, altered in {
+def answer(name, digest):
+    return {"outputs": [{**each, "digest": digest} if each["name"] == name else each for each in outputs]}
+changes = {
     "omit": {"steps": [step for step in steps if step["step"] != last]},
     "reorder": {"steps": [steps[1], steps[0], *steps[2:]]},
     "duplicate": {"steps": [steps[0], *steps]},
-    "alter": {"outputs": [{**each, "digest": "0" * 64} if each["name"] == last else each for each in outputs]},
-}.items():
-    json.dump({**draft, **altered}, open(f"{folder}/{change}-draft.json", "x"))' "$p" "$LAST_CASE"
-  for change in omit reorder duplicate alter; do
+    "alter": answer(last, "0" * 64),
+}
+for change, step, digest, _ in (line.split("\t") for line in more):
+    if any(each["name"] == step for each in outputs):
+        changes[change] = answer(step, digest)
+    else:
+        changes[change] = {"steps": [*steps, {**steps[-1], "step": step}],
+                           "outputs": [*outputs, {"name": step, "digest": digest}]}
+for change, altered in changes.items():
+    json.dump({**draft, **altered}, open(f"{folder}/{change}-draft.json", "x"))' "$p" "$LAST_CASE" \
+    ${altered[@]+"${altered[@]}"}
+  for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
     by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/$change-draft.json" --witness "$w/witness.json" \
       --key-id "$producer-1" --key "$p/key" --out "$p/$change-bundle.json"
   done
@@ -200,6 +215,25 @@ if [[ -n "$ROWS" ]]; then
   done
 fi
 [[ -z "$ARCHIVES" ]] || echo "evidence=$ARCHIVES/inputs.json" >>"$OUT/inputs"
+# A line for each word of BATTERY_ALTERED: the control, the step, the digest of the control's answer, and what the
+# verifier says about a bundle with that change.
+python3 -I - "$OUT/steps" ${BATTERY_ALTERED:-} >"$OUT/altered" <<'PY' || stop "a wrong word in BATTERY_ALTERED" 5
+import sys
+steps = {line[0]: line for line in (line.rstrip("\n").split("\t") for line in open(sys.argv[1]))}
+answers, taken = {name: line[3] for name, line in steps.items()}, ["omit", "reorder", "duplicate", "alter"]
+for word in sys.argv[2:]:
+    control, _, step = word.partition("=")
+    if control not in steps or steps[control][2] == "-":
+        sys.exit(f"{word}: the stage has no control `{control}`")
+    if control in taken:
+        sys.exit(f"{word}: there is a bundle `{control}` already")
+    if not step or answers.get(step) == answers[control]:
+        sys.exit(f"{word}: the bundle would not differ from the right one")
+    taken.append(control)
+    defect = f"rerun output `{step}` mismatch" if step in steps else (
+        f"step coverage failure (ExtraStep): unexpected trailing step `{step}`")
+    print(control, step, answers[control], defect, sep="\t")
+PY
 LAST_CASE="$(awk -F '\t' '$3 == "-" {last = $1} END {print last}' "$OUT/steps")"
 printf '%s\n' --fixtures "$FIXTURES/$GATE" >"$OUT/case-options"
 if grep -q '"kind": "external_binary"' "$STAGE"; then
@@ -222,7 +256,7 @@ export BATTERY_BIN_DIR="$BIN_DIR" BATTERY_STAGE="$STAGE" RUN_ID OUT COMMIT TREE 
 
 LOG="$OUT/smoke_log.jsonl" ROSTER="$OUT/roster.json"
 ORACLE="$(oracle_of "$STAGE")"
-python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$OWN_STEPS${ORACLE:+,oracle}" <<'PY'
+python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$OWN_STEPS${ORACLE:+,oracle}" $(cut -f1 "$OUT/altered") <<'PY'
 import json, sys
 lines = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
 worlds = {line[0]: line[5] for line in lines}
@@ -231,7 +265,7 @@ steps = [
     {"step": step, "world": worlds.get(step, "Replay"),
      "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
     for step in ["pins", *worlds, *filter(None, sys.argv[4].split(",")), "bundle", "verify",
-                 "verify-mutated-omit", "verify-mutated-reorder", "verify-mutated-duplicate", "verify-mutated-alter"]
+                 *(f"verify-mutated-{change}" for change in ["omit", "reorder", "duplicate", "alter", *sys.argv[5:]])]
 ]
 roster = {"schema": "fquarry.step_roster.v1", "roster_id": f"{sys.argv[2]}-e2e-v2", "steps": steps}
 json.dump(roster, open(sys.argv[3], "x"))
@@ -258,11 +292,13 @@ for own in ${OWN_STEPS//,/ }; do
 done
 [[ -z "$ORACLE" ]] || step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \
   python3 -I "$FIXTURES/derive_stages.py" oracle "$GATE"
+more=()
+for change in $(cut -f1 "$OUT/altered"); do more+=(--output "$change=$OUT/producer/$change-bundle.json"); done
 step bundle 0 - --stdout-file "$OUT/bundle.out" --stderr-file "$OUT/bundle.err" \
   --output "bundle=$OUT/producer/bundle.json" --output "omit=$OUT/producer/omit-bundle.json" \
   --output "reorder=$OUT/producer/reorder-bundle.json" --output "duplicate=$OUT/producer/duplicate-bundle.json" \
-  --output "alter=$OUT/producer/alter-bundle.json" --output "trust-root=$OUT/verifier/trust.json" -- \
-  bash tests/e2e/lib/battery.sh bundle "$GATE" "$CASE_PROGRAM"
+  --output "alter=$OUT/producer/alter-bundle.json" --output "trust-root=$OUT/verifier/trust.json" \
+  ${more[@]+"${more[@]}"} -- bash tests/e2e/lib/battery.sh bundle "$GATE" "$CASE_PROGRAM"
 
 AS_VERIFIER=()
 [[ -z "$VERIFIER" ]] || AS_VERIFIER=(sudo -n -u "$VERIFIER" --)
@@ -275,12 +311,13 @@ while IFS= read -r word; do COMMAND+=("$word"); done < <(judge bundle.json)
 step verify 0 - --input "bundle=$OUT/producer/bundle.json" --stdout-file "$OUT/verify.out" \
   --stderr-file "$OUT/verify.err" --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
   --detail-from-stdout disposition=/data/verdict -- "${COMMAND[@]}"
-for change in omit reorder duplicate alter; do
+for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
   case "$change" in
     omit) defect="step coverage failure (OmittedStep)" ;;
     reorder) defect="step coverage failure (ReorderedStep)" ;;
     duplicate) defect="step coverage failure (DuplicateStep)" ;;
     alter) defect="rerun output \`$LAST_CASE\` mismatch" ;;
+    *) defect="$(awk -F '\t' -v change="$change" '$1 == change {print $4}' "$OUT/altered")" ;;
   esac
   COMMAND=()
   while IFS= read -r word; do COMMAND+=("$word"); done < <(judge "$change-bundle.json")
@@ -295,4 +332,5 @@ done
   >"$OUT/check.out" || stop "the log does not check: $(cat "$OUT/check.out")"
 custody="one OS user, self-check only"
 [[ -z "$PRODUCER" || -z "$VERIFIER" ]] || custody="$PRODUCER and $VERIFIER"
-echo "$GATE: verdict Pass at commit $COMMIT ($custody); the four altered bundles were refused; log $LOG"
+refused="$((4 + ${#more[@]} / 2))"
+echo "$GATE: verdict Pass at commit $COMMIT ($custody); the $refused altered bundles were refused; log $LOG"
