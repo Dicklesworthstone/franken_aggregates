@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -146,6 +146,14 @@ fn sealed_vault_enforces_0700_dir_and_0600_files_and_redacts_seed_debug() {
             fs::metadata(&private_file).unwrap().permissions().mode() & 0o7777,
             0o600
         );
+        // Both belong to the user that runs the sealer.
+        for path in [&sealed_dir, &private_file] {
+            assert_eq!(
+                fs::metadata(path).unwrap().uid(),
+                current_effective_uid(),
+                "{path:?}"
+            );
+        }
     }
 
     // Path traversal outside sealed dir MUST refuse with FQUARRY-REF-604 (exit 7).
@@ -858,6 +866,19 @@ fn layout_checks_catch_shared_groups_world_readable_dir_and_validate_macos_plist
     shared_group_spec.agent.supplementary_gids.insert(3001);
     let err = check_os_layout(&shared_group_spec, true).unwrap_err();
     assert_eq!((err.code(), err.exit_code()), (FQUARRY_REF_605, 8));
+
+    // Negative control: a sealed directory that belongs to another user than the sealer.
+    #[cfg(unix)]
+    {
+        let mut other_owner_spec = spec.clone();
+        other_owner_spec.sealer.uid = current_uid + 3;
+        let err_owner = check_os_layout(&other_owner_spec, true).unwrap_err();
+        assert_eq!(
+            (err_owner.code(), err_owner.exit_code()),
+            (FQUARRY_REF_605, 8)
+        );
+        assert!(err_owner.to_string().contains("does not match sealer uid"));
+    }
 
     // Negative control: planted world-readable sealed dir fails closed with FQUARRY-REF-605.
     #[cfg(unix)]
