@@ -283,6 +283,37 @@ fn positive_execution_scoped_attestation_and_auditor_replay_match_without_leakin
 }
 
 #[test]
+fn a_repeated_action_gets_its_first_attestation_after_a_later_action() {
+    let tmp = TempDir::new().unwrap();
+    let engine = SealerEngine::open(
+        tmp.path().join("sealed"),
+        "fqsealer",
+        "k-sealer",
+        key_from_byte(0x11),
+        AdmissionAllowlist::m0_fixture_default(),
+    )
+    .unwrap();
+    let world = engine
+        .seal_fixture(&SeedMaterial::from_bytes([0x42; 32]), &sample_fixture())
+        .unwrap()
+        .world_handle;
+    let first = sample_action_request("occ-first");
+    let second = SealedActionRequest {
+        effect: DomainEffectKey::new("eff-seal-02").unwrap(),
+        transition: EffectTransitionKey::new("trn-seal-02").unwrap(),
+        ..sample_action_request("occ-second")
+    };
+
+    let attested = engine.execute_action(&world, &first).unwrap();
+    let later = engine.execute_action(&world, &second).unwrap();
+    assert_eq!(attested.custody_journal_sequence.value(), 0);
+    assert_eq!(later.custody_journal_sequence.value(), 1);
+
+    assert_eq!(engine.execute_action(&world, &first).unwrap(), attested);
+    assert_eq!(engine.auditor_replay(&world, &first).unwrap(), attested);
+}
+
+#[test]
 fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_live_unix_socket() {
     let tmp = TempDir::new().unwrap();
     let sealed_dir = tmp.path().join("sealed");

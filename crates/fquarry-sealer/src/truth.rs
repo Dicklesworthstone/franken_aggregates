@@ -18,7 +18,7 @@ use fquarry_core::ids::{
 use fquarry_core::kernelctl::DeterminismClass;
 use fquarry_ledger::cell::Cell;
 use fquarry_ledger::effect::{EffectIdentity, EffectPhase, EffectRequest, FrameDisposition};
-use fquarry_ledger::journal::{JournalContext, JournalLimits};
+use fquarry_ledger::journal::{JournalContext, JournalEntry, JournalLimits, VerifiedJournal};
 use fquarry_ledger::witness::{JournalReplayBundle, ReplayBinding};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{SignedJsonPayload, from_strict_json, to_jcs_bytes};
@@ -650,20 +650,26 @@ impl SealerEngine {
             SealerError::witness_unavailable(format!("custody effect request invalid: {e}"))
         })?;
 
-        let committed = writer
+        writer
             .commit(current_head.as_ref(), &effect_req, |_, _| {
                 Ok(FrameDisposition::Committed)
             })
             .map_err(|e| SealerError::io(format!("custody journal commit failed: {e}")))?;
         harden_tree_modes(&self.custody_cell_dir(&record.world_handle))?;
 
+        // An exact retry commits nothing, and the head may have moved since. The attestation names the place of this
+        // action's own record, so a retry gets the same one as before.
+        let verified = cell.read().map_err(|e| {
+            SealerError::witness_unavailable(format!("custody journal read failed: {e}"))
+        })?;
+        let recorded = recorded_entry(&verified, &request.occurrence)?.recorded_at();
         self.sign_attestation(
             &record,
             request,
             public_score,
             custody_state_digest,
-            committed.tip.digest().clone(),
-            committed.tip.sequence(),
+            recorded.frame.clone(),
+            recorded.sequence,
         )
     }
 
@@ -717,15 +723,7 @@ impl SealerEngine {
         let verified = cell.read().map_err(|e| {
             SealerError::witness_unavailable(format!("auditor custody journal read failed: {e}"))
         })?;
-        let entry = verified
-            .entries()
-            .iter()
-            .find(|e| e.request().identity().occurrence == request.occurrence)
-            .ok_or_else(|| {
-                SealerError::witness_unavailable(
-                    "requested occurrence not found in sealed custody journal",
-                )
-            })?;
+        let entry = recorded_entry(&verified, &request.occurrence)?;
         if entry.request().identity() != expected_req.identity()
             || entry.request().fingerprint() != expected_req.fingerprint()
         {
@@ -863,6 +861,22 @@ impl SealerEngine {
         att.signature.signature_hex = encode_hex(&signature.to_bytes());
         Ok(att)
     }
+}
+
+/// The record of the action `occurrence` in a custody journal.
+fn recorded_entry<'a>(
+    journal: &'a VerifiedJournal,
+    occurrence: &OccurrenceId,
+) -> Result<&'a JournalEntry, SealerError> {
+    journal
+        .entries()
+        .iter()
+        .find(|entry| entry.request().identity().occurrence == *occurrence)
+        .ok_or_else(|| {
+            SealerError::witness_unavailable(
+                "requested occurrence not found in sealed custody journal",
+            )
+        })
 }
 
 /// Do the hidden work of this sealed world, and take [`MAX_HIDDEN_TIMING_SKEW_MS`] for it whatever its length. All

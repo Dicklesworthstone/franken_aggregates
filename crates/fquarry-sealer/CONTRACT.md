@@ -64,7 +64,9 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
   sealer's own work can move an answer to a later grid point. A fixture with longer hidden work is
   refused when it is sealed.
 - **INV-P5 (Deterministic custody replay):** Independent authorized auditor replay of any sealed
-  receipt within custody reproduces the exact same `ScopedAttestation` digest.
+  receipt within custody reproduces the exact same `ScopedAttestation` digest. An exact retry of an
+  action also gets that attestation, however many later actions the world's journal holds: it names the
+  record of the action, not the current head of the journal.
 - **INV-RT-1 & G-SCOPE-1:** `#![forbid(unsafe_code)]`; zero `asupersync::Cx`, zero `fquarry-runtime`,
   zero `fquarry-cli`, zero `fquarry-verify`, and zero `fsqlite` edges. Peer authentication verifies
   the peer process's real OS UID directly from the kernel (`SO_PEERCRED` on Linux, `getpeereid` on
