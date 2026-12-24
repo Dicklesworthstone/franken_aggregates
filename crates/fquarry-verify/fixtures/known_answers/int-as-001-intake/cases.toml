@@ -9,6 +9,9 @@
 seeds = "1000"
 # How many seeds each of the nine adverse schedules runs under, with and without a planted defect.
 adverse_seeds = "100"
+# How many schedules the search of BD-010.01 tries at each of the nine points, and at most until it meets the planted
+# defect. Its long search of 200,000 (tests/e2e/bd-010.01.sh) takes minutes and stays the producer's own.
+search_runs = "3000"
 # How often a delivery whose acknowledgement was lost is sent again.
 retries = "16"
 

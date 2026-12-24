@@ -1,0 +1,401 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "children": "protocol_control",
+    "stage-bd-021.01": "protocol_control",
+    "stage-bd-021.02": "protocol_control",
+    "stage-bd-021.03": "protocol_control",
+    "stage-bd-021.04": "protocol_control",
+    "stage-bd-021.05": "protocol_control",
+    "stage-bd-021.06": "protocol_control",
+    "stage-bd-021.07": "protocol_control",
+    "stage-bd-021.08": "protocol_control",
+    "stage-bd-021.09": "protocol_control",
+    "stage-bd-021.10": "protocol_control",
+    "stage-bd-021.11": "protocol_control",
+    "stage-bd-021.12": "protocol_control",
+    "stage-bd-021.13": "protocol_control",
+    "stage-bd-021.14": "protocol_control",
+    "stage-bd-021.15": "protocol_control",
+    "frankensim-build": "pinned_empirical",
+    "fquarry-oracles-build": "pinned_empirical",
+    "crsqc.adoption.json": "pinned_empirical",
+    "crsqc.rows": "pinned_empirical",
+    "brsqc.adoption.json": "pinned_empirical",
+    "brsqc.rows": "pinned_empirical",
+    "brsqc_lightweight.adoption.json": "pinned_empirical",
+    "brsqc_lightweight.rows": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "BD-021",
+    "scope": "bd-021-combined-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "327c4ebda8eafc6625b0a7f8df08a4224bc2f82c520bc5c14f801771e370c2e0",
+        "mutated_controls": "54f6181074c3bb92a145ed77c3f55f40a50acda210972b01e0061366df5acf6a"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-021.combined.v1",
+      "steps": [
+        {
+          "step": "bd-021.01",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.02",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.03",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.04",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.05",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.06",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.07",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.08",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.09",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.10",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.11",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.12",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.13",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.14",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bd-021.15",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "known-answers",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-missing-battery",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-doubled-battery",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-altered-answer",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "bd-021.01",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.02",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.03",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.04",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.05",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.06",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.07",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.08",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.09",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.10",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.11",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.12",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.13",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.14",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bd-021.15",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "known-answers",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-missing-battery",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-doubled-battery",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-altered-answer",
+        "expected_cut": "cut.m0.bd_021_combined.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "19",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "bd-021-combined-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.bd_021_combined.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "bd-021.01",
+        "digest": "b652a5eb90b930295b51c129b5d4f3ea0d6c52bd3ea73c724811cc4cfa142be3"
+      },
+      {
+        "name": "bd-021.02",
+        "digest": "01cffc24a922ecc9fbce07d4663d37343e804894e0b993687020f882b06f8f8b"
+      },
+      {
+        "name": "bd-021.03",
+        "digest": "05ce03a00e4fe980f89f09aaf63fc6982c8663eb1173630f4c9f378055422efb"
+      },
+      {
+        "name": "bd-021.04",
+        "digest": "63649dd957cf8a2382a18b37e70345b223971afd287f0263f86277ff2f4cc2b6"
+      },
+      {
+        "name": "bd-021.05",
+        "digest": "abd0feef9f73f8af324b14e0b67d854228e87c5702666e07b0861d98e3492f63"
+      },
+      {
+        "name": "bd-021.06",
+        "digest": "ffc54ef29c8a4863cbe38e5183addfd7c18e4dc3231254e3095e7c92fde2190e"
+      },
+      {
+        "name": "bd-021.07",
+        "digest": "fbb09da8288d4db63aa696100a350bfc69ac4dfe9064995bfc8d97b2e6eadb99"
+      },
+      {
+        "name": "bd-021.08",
+        "digest": "b293cf077bfe377a4a029386e634c194f167daeac7aa10923e7a6d6346c0d2ec"
+      },
+      {
+        "name": "bd-021.09",
+        "digest": "df62ca325f8c2787c1fbbd31774cfd0545deb8dec86c6224708c60ca1b47fdc2"
+      },
+      {
+        "name": "bd-021.10",
+        "digest": "f73da568053478a6b9b7a9ed993adbed3fecc0c0545887ff649a68987a689dc5"
+      },
+      {
+        "name": "bd-021.11",
+        "digest": "082cff1603e198850d6ac45b4dc38bf02005523b8fef007a78171777816afd0d"
+      },
+      {
+        "name": "bd-021.12",
+        "digest": "d3b3fb73279370296603617d582211eb3648f8d1403fdf54943567a5a4f1989e"
+      },
+      {
+        "name": "bd-021.13",
+        "digest": "69e33332b1f1383501e13fc590f20a442333e35bf64ee5ca63e865b40b645b70"
+      },
+      {
+        "name": "bd-021.14",
+        "digest": "2967e9e25fd24fef05ba46ce3aacf8e97d735eef4cf734dcb8d086c874bf8be1"
+      },
+      {
+        "name": "bd-021.15",
+        "digest": "b861c8690f791362b837669a7a244711210886a38d2477f0bfffd064df98fe1e"
+      },
+      {
+        "name": "known-answers",
+        "digest": "ef6d676d5ae846433d60550e39fb35986650fdde38bd4f303269e4db76b34aae"
+      },
+      {
+        "name": "neg-missing-battery",
+        "digest": "409b6d20b5a913cb65fff99af9f3f575e64027fdc491a6a48c72d2d2dabff465"
+      },
+      {
+        "name": "neg-doubled-battery",
+        "digest": "631c9a64da9774f546b006785aac81827a6d11dcf3516cb6c0454e57f440c694"
+      },
+      {
+        "name": "neg-altered-answer",
+        "digest": "48b60519af20416e696c6b123ed18c1ac4c4c32870513315f6422011658ad989"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

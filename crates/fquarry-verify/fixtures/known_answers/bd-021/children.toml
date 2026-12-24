@@ -1,0 +1,114 @@
+# BD-021's fifteen batteries, and the known answers that each one owns, by the registered case that gives them. Copied
+# by hand from the table in the bead and from GATE-VERIFY-04's row (§45.3), which also names E020 and the LP Cases D
+# and E. The answers themselves come from each battery's own stage.json.
+
+[[children]]
+bead = "BD-021.01"
+gate = "gate-acct-01"
+[children.answers]
+KAT-AGG-01 = "kat-agg-01"
+KAT-AGG-02 = "kat-agg-02"
+KAT-AGG-03 = "kat-agg-03"
+KAT-AGG-04 = "kat-agg-04"
+KAT-AGG-05 = "kat-agg-05"
+KAT-AGG-06 = "kat-agg-06"
+KAT-AGG-07 = "kat-agg-07"
+KAT-AGG-08 = "kat-agg-08"
+KAT-AGG-09 = "kat-agg-09"
+KAT-AGG-10 = "kat-agg-10"
+KAT-AGG-11 = "kat-agg-11"
+KAT-AGG-12 = "kat-agg-12"
+KAT-AGG-13 = "kat-agg-13"
+KAT-AGG-14 = "kat-agg-14"
+KAT-AGG-15 = "kat-agg-15"
+KAT-AGG-18 = "kat-agg-18"
+
+[[children]]
+bead = "BD-021.02"
+gate = "gate-cap-01"
+[children.answers]
+E020 = "e020-dcf"
+
+[[children]]
+bead = "BD-021.03"
+gate = "gate-dep-01"
+[children.answers]
+KA-AGG-07 = "dep-05-ka-agg-07"
+KA-AGG-21 = "dep-02-ka-agg-21"
+
+[[children]]
+bead = "BD-021.04"
+gate = "gate-blast-01"
+[children.answers]
+KA-AGG-16 = "blast-02-ka16-window-4ms"
+
+[[children]]
+bead = "BD-021.05"
+gate = "gate-plant-01"
+[children.answers]
+KA-AGG-02 = "ka-agg-02-04-05"
+KA-AGG-04 = "ka-agg-02-04-05"
+KA-AGG-05 = "ka-agg-02-04-05"
+KA-AGG-14 = "ka-agg-14-whiten"
+"LP Case D" = "lp-case-d"
+"LP Case E" = "lp-case-e"
+
+[[children]]
+bead = "BD-021.06"
+gate = "gate-tally-01"
+[children.answers]
+KA-AGG-18 = "tally-11"
+
+[[children]]
+bead = "BD-021.07"
+gate = "gate-qual-01"
+[children.answers]
+KA-AGG-15 = "ka-agg-15"
+
+[[children]]
+bead = "BD-021.08"
+gate = "gate-matdb-01"
+answers = {}
+
+[[children]]
+bead = "BD-021.09"
+gate = "gate-haul-01"
+answers = {}
+
+[[children]]
+bead = "BD-021.10"
+gate = "gate-disp-01"
+[children.answers]
+KA-AGG-10 = "ka-agg-10"
+KA-AGG-12 = "ka-agg-12"
+KA-AGG-13 = "ka-agg-13"
+
+[[children]]
+bead = "BD-021.11"
+gate = "gate-mkt-02"
+[children.answers]
+KA-AGG-01 = "ka-agg-01"
+KA-AGG-03 = "ka-agg-03"
+
+[[children]]
+bead = "BD-021.12"
+gate = "gate-logi-01"
+[children.answers]
+KA-AGG-06 = "ka-agg-06"
+KA-AGG-08 = "ka-agg-08"
+KA-AGG-38 = "ka-agg-38"
+
+[[children]]
+bead = "BD-021.13"
+gate = "gate-logi-02"
+answers = {}
+
+[[children]]
+bead = "BD-021.14"
+gate = "gate-twin-01"
+answers = {}
+
+[[children]]
+bead = "BD-021.15"
+gate = "int-num-001"
+answers = {}

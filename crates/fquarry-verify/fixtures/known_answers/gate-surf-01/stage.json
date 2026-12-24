@@ -503,7 +503,7 @@
       },
       {
         "name": "triage",
-        "digest": "1ab1088292c48596919a5ead052708b540acbb9ae5d2ee7648776e9f87d5cee8"
+        "digest": "c27fc9c7aefdc4ff2d53abf89b7de052962508187ab6659f979a7cbf036ce375"
       },
       {
         "name": "next",
@@ -511,7 +511,7 @@
       },
       {
         "name": "capabilities",
-        "digest": "4c7e86198bf71c514b9edcc5ba1bb0eec803da7974e261d1ae918a60c3bed83b"
+        "digest": "5b3aacd665dd07b4082b8bfd342fae6b87e96d4d716fe64d50fef7b04ff93b65"
       },
       {
         "name": "doctor",
@@ -523,7 +523,7 @@
       },
       {
         "name": "robot-docs-verb",
-        "digest": "b1cec68217cfd8e3fb47c6caff73844d110e25e35d6322bcad4c3af2941cf760"
+        "digest": "2758ef2aac28a24d8ca667f3482227e01a6bd108e869f5841b4cfb2ed37e1f41"
       },
       {
         "name": "robot-docs-refusal",
@@ -575,11 +575,11 @@
       },
       {
         "name": "completion",
-        "digest": "902cdf448a24230c8311b57b66757b6fde980cbb7892265a23b4daada426e6b9"
+        "digest": "f2f7e005154e0f23f0c293b5b3295a8a005112c61219788d64d88406b036cd12"
       },
       {
         "name": "process-failure",
-        "digest": "337031d02605a0cd7d9e30351ff1f8bad375557eb300f29d13bb84344f94c7bd"
+        "digest": "b625b6268f61a802088c646e0a64e4afdea7baf1714d7d9b3da6fb4dbf2b11c1"
       }
     ],
     "require_custody": true,

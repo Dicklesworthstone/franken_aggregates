@@ -17,9 +17,9 @@ use fquarry_verify::plan_evidence::{
     BatteryProgram, CleanHostContext, ClosureId, EvidenceStatus, FA_MANIFEST_REFERENCE_COMMIT,
     FA_PIN_FULL_COMMIT, FRANKENSIM_PIN_FULL_COMMIT, HostObservation, M0_REPRODUCED_BATTERIES,
     MeasuredArchive, PinResolutionSource, PlanEvidenceBundle, PlanEvidenceError, PremiseEntry,
-    PremiseLabel, PremiseRef, ReproduciblePin, SourceReceiptRef, missing_source_premise,
-    reproduce_battery, reproduce_on_clean_host, require_m0_answers, resolve_pin,
-    validate_premises_and_sources,
+    PremiseLabel, PremiseRef, REQUIRED_M0_ANSWERS, ReproduciblePin, SourceReceiptRef,
+    missing_source_premise, reproduce_battery, reproduce_on_clean_host, require_m0_answers,
+    resolve_pin, validate_premises_and_sources,
 };
 use proptest::prelude::*;
 
@@ -701,6 +701,54 @@ fn a_battery_that_answers_differently_is_refused() {
     assert!(matches!(
         reproduce_battery(&bundle, "BD-099", &BTreeMap::new()),
         Err(PlanEvidenceError::Incomplete(_))
+    ));
+}
+
+/// BD-021: each known answer of M0 has one battery that owns it and one registered case there. A set of batteries with
+/// one missing or doubled is refused by name, and so is a battery that registers a case twice.
+#[test]
+fn each_known_answer_has_one_battery_and_one_registered_case() {
+    let whole =
+        assemble_plan_evidence_bundle(&repo_root(), &AssemblyInputs::default()).expect("bundle");
+    let ids: BTreeSet<&str> = REQUIRED_M0_ANSWERS.iter().map(|(id, ..)| *id).collect();
+    assert_eq!(ids.len(), REQUIRED_M0_ANSWERS.len());
+    assert_eq!(ids.iter().filter(|id| id.starts_with("KA")).count(), 33);
+    for (id, owner, case) in REQUIRED_M0_ANSWERS {
+        let batteries = whole.known_answers.iter().filter(|b| b.battery_id == owner);
+        let cases = batteries.flat_map(|b| &b.expected_outputs);
+        assert_eq!(
+            cases.filter(|output| output.name == case).count(),
+            1,
+            "{id}"
+        );
+    }
+
+    for index in 0..whole.known_answers.len() {
+        let mut fewer = whole.clone();
+        let gone = fewer.known_answers.remove(index);
+        let named = format!("battery {} ({})", gone.battery_id, gone.gate_id);
+        assert_eq!(
+            require_m0_answers(&fewer),
+            Err(PlanEvidenceError::Incomplete(named))
+        );
+        let mut more = whole.clone();
+        more.known_answers.push(gone);
+        assert_eq!(
+            require_m0_answers(&more),
+            Err(PlanEvidenceError::Incomplete(
+                "one entry per battery".into()
+            ))
+        );
+    }
+
+    let mut doubled = whole;
+    let battery = &mut doubled.known_answers[0];
+    let first = battery.expected_outputs[0].clone();
+    battery.expected_outputs.push(first);
+    let id = battery.battery_id.clone();
+    assert!(matches!(
+        reproduce_battery(&doubled, &id, &BTreeMap::new()),
+        Err(PlanEvidenceError::BatteryOutputMismatch { battery_id, .. }) if battery_id == id
     ));
 }
 

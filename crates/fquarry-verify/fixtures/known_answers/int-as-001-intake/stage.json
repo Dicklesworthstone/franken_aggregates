@@ -14,8 +14,8 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "fc5f6e93bc244aecf2184222e39eaaeb4afcddb9aa65994579e6d7ea7d4d83ab",
-        "mutated_controls": "1c446498cb70cafd937d7dfeb3f5d14f9e5120c3999edd5b3f04d533666a5953"
+        "expected_roster": "5e0b52a3a2323de4ab0fc7deb0d36a03cdebbfd6ac53ba8be7a394d009a03a46",
+        "mutated_controls": "9def99d5154e2d49925e38eb8c3d82e72d35ae286cb746e796ff60738db94194"
       }
     },
     "expected_roster": {
@@ -59,6 +59,20 @@
         },
         {
           "step": "lab-double-commit",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-search",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-search-planted",
           "world": "Sim",
           "required_detail_fields": [
             "cut"
@@ -174,6 +188,18 @@
         "expected_exit_code": 8
       },
       {
+        "step": "lab-search",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lab-search-planted",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
         "step": "normal",
         "expected_cut": "cut.m0.int_as_001_intake.v1",
         "expected_world": "Sim",
@@ -234,7 +260,7 @@
         "expected_exit_code": 2
       }
     ],
-    "terminal_position": "16",
+    "terminal_position": "18",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -281,6 +307,14 @@
       {
         "name": "lab-double-commit",
         "digest": "4e55c509d3177b2c5d7be8f57653c18f0993b84a5d97519d4e6eaf5246925393"
+      },
+      {
+        "name": "lab-search",
+        "digest": "4a984f9c2a07de0fd5c9a567e71d5b1ec5136fa99daa6dc6390e4868d89e5fbe"
+      },
+      {
+        "name": "lab-search-planted",
+        "digest": "30ffe13ce098bb50a97e9680c2eee66b9888f303d7dc5e834a8d252746bf6c7c"
       },
       {
         "name": "normal",

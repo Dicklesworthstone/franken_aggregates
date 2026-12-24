@@ -7146,6 +7146,16 @@ def intake_01(load, _digest):
     assert seeds == 1000, "§35.7 registers 1,000 seeds"
     bound = 1 - 0.05 ** (1 / seeds)
 
+    # The search tries one order of turns after another. Every point has more orders than it may try, so it ends bounded.
+    # The worker takes 6 turns, and writer, contender and interrupter can take their first 2 at any time. At the two
+    # points that stop the worker, its third turn waits for the interrupter's second. With those two first, the worker's
+    # 6, the interrupter's third and the first 2 of writer and contender can still go in any order.
+    def orders(*turns):
+        return math.factorial(sum(turns)) // math.prod(map(math.factorial, turns))
+
+    schedules = int(given["search_runs"])
+    assert schedules < min(orders(6, 2, 2, 2), orders(6, 1, 2, 2)), "a point could be exhausted"
+
     # The journal: 60 of 100 tons are reserved, then the same 60 are delivered once, however often they are sent.
     (stock,), delivery = scenario["resources"], given["delivery"]
     opening = int(stock["opening"])
@@ -7173,9 +7183,9 @@ def intake_01(load, _digest):
         "fixtures": ["cases"],
         "sources": {"cell-inputs": shared, "cargo-lock": "Cargo.lock", "stack-lock": "franken-stack.lock"},
         "runner_inputs": ["fquarry-build", "xtask-build"],
-        "controls": ["second-runtime", "lab-root-first", "lab-double-commit", "witness-of-another-target",
-                     "changed-payload", "missing-cell", "scenario-not-synthetic", "damaged-frame",
-                     "unregistered-verb"],
+        "controls": ["second-runtime", "lab-root-first", "lab-double-commit", "lab-search-planted",
+                     "witness-of-another-target", "changed-payload", "missing-cell", "scenario-not-synthetic",
+                     "damaged-frame", "unregistered-verb"],
         "steps": [
             step("graph", ", ".join(f"{target}: {package} in {user}" for target in targets)),
             step("second-runtime", "DuplicateRuntimePackageId", "FQUARRY-REF-530"),
@@ -7186,6 +7196,9 @@ def intake_01(load, _digest):
             step("lab-root-first", "NormalCommit: the head was not written last", "FQUARRY-REF-530", world="Sim"),
             step("lab-double-commit", "NormalCommit: wrong number of committed effects", "FQUARRY-REF-530",
                  world="Sim"),
+            step("lab-search", f"{len(left)} points, {schedules} schedules each, bounded, none fails", world="Sim"),
+            step("lab-search-planted", "NormalCommit: G-RT-1: the reservation was released before the worker was reaped",
+                 "FQUARRY-REF-530", world="Sim"),
             step("normal", f"CommittedSim Original, 1 frame, {package}, {tons(opening, reserved)}", world="Sim"),
             step("witness", f"intake {first['occurrence']} {first['effect']} on {package}", world="Sim"),
             step("witness-of-another-target", "the witness is of another target", "FQUARRY-REF-530", world="Sim"),
@@ -7259,6 +7272,47 @@ def verify_04(load, _digest):
             step("check-premise-tags",
                  "each FACT has evidence, and each missing source is an unresolved premise"),
             *controls,
+        ],
+    }
+
+
+def combined_021(load, _digest):
+    """BD-021: its fifteen batteries again, all from one build. A battery answers with the digest of all its registered
+    answers and their names, so a case that is missing, doubled, added or different changes it. `known-answers` binds
+    each known answer to the one battery and case that give it. No second program reruns whole batteries, so this stage
+    has no oracle; the stages of the batteries have theirs."""
+    children = load("children")["children"]
+    cut = "cut.m0.bd_021_combined.v1"
+    step, incomplete = partial(external_step, cut), "FQUARRY-REF-233"
+    stages = {child["bead"]: f"crates/fquarry-verify/fixtures/known_answers/{child['gate']}/stage.json"
+              for child in children}
+    outputs = {bead: json.loads((REPO / path).read_text())["registration"]["expected_outputs"]
+               for bead, path in stages.items()}
+    table = {}
+    for child in children:
+        digests = {output["name"]: output["digest"] for output in outputs[child["bead"]]}
+        assert len(digests) == len(outputs[child["bead"]]) and not table.keys() & child["answers"].keys()
+        table |= {name: [child["bead"], case, digests[case]] for name, case in child["answers"].items()}
+    first, last = children[0], children[-1]
+    return {
+        "gate": "BD-021",
+        "scope": "bd-021-combined-m0",
+        "roster_id": "bd-021.combined.v1",
+        "cut": cut,
+        "mode": "bd-021-combined-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["children"],
+        "sources": {f"stage-{bead.lower()}": path for bead, path in stages.items()},
+        "runner_inputs": ["frankensim-build", "fquarry-oracles-build", *TXDOT_TABLES],
+        "steps": [
+            *(step(bead.lower(), f"{len(answers)} answers, {blake3(jcs(answers))}")
+              for bead, answers in outputs.items()),
+            step("known-answers", f"{len(table)} known answers among {sum(map(len, outputs.values()))} answers of "
+                                  f"{len(outputs)} batteries, {blake3(jcs(table))}"),
+            step("neg-missing-battery", f"battery {last['bead']} ({last['gate'].upper()})", incomplete),
+            step("neg-doubled-battery", "one entry per battery", incomplete),
+            step("neg-altered-answer", f"{first['bead']}: {outputs[first['bead']][0]['name']}", incomplete),
         ],
     }
 
@@ -7681,7 +7735,8 @@ def slice_paired_trial(given, step):
 INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corrected_ticket,
               "004": slice_decision_card, "005": slice_paired_trial}
 
-GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
+GATES = {"bd-021": combined_021,
+         "gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
          "gate-claim-01": claim_01, "gate-core-01": core_01, "gate-data-01": data_01, "gate-data-02": data_02,
          "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01,

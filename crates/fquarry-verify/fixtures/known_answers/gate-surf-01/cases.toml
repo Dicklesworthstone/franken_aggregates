@@ -346,6 +346,7 @@ runs = [
   { words = "claim show --input %/gone" },
   { words = "claim trace --input %/gone" },
   { words = "corpus audit --manifest %/gone" },
+  { words = "data export --corpus %/gone.json" },
   { words = "data license-check --export-path %/gone" },
   { words = "data quarantine --source pa.dep_im --dialect pa_dep_im_xlsx_v1 --file %/gone" },
   { words = "data verify --manifest %/gone" },
