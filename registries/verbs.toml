@@ -246,7 +246,7 @@ summary = "Export an authorized corpus under its licence and confidentiality con
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["local-output", "stdout"]
+effects = ["local-input-read", "local-output", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--help"]
@@ -267,7 +267,7 @@ summary = "Inspect source licence and joint-release restrictions."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--show-clean-alternative", "--check-joint-diff", "--help"]
@@ -296,7 +296,7 @@ options = [{ name = "corpus", value_name = "ID", required = false }, { name = "o
 positionals = { name = "", minimum = 0, maximum = 0 }
 aliases = []
 mutually_exclusive = []
-examples = [["data", "notice", "--corpus", "mvc-0", "--write-notices", "--json"]]
+examples = [["data", "notice", "--corpus", "mvc-0", "--write-notices", "--out", "notices", "--json"]]
 
 [[verbs]]
 id = "data.quarantine"
@@ -477,7 +477,7 @@ summary = "Read an author and lane's registered scoring results."
 binary = "fquarry"
 worlds = ["Sim", "Replay", "Shadow", "Reality"]
 handler_available = true
-effects = ["stdout"]
+effects = ["local-input-read", "stdout"]
 input_schema = "fquarry.argv.v1"
 output_schema = "fquarry.envelope.v1"
 flags = ["--json", "--require-promoted", "--help"]
