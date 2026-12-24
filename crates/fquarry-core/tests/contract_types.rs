@@ -8,7 +8,7 @@ use std::fmt::Debug;
 
 use fquarry_core::contract::uncertainty::*;
 use fquarry_core::contract::*;
-use fquarry_core::ids::{EvidenceCutId, SupportId};
+use fquarry_core::ids::{EvidenceCutId, MethodEditionId, SimRunId, SimWorldId, SupportId};
 use fquarry_core::money::ExactRatio;
 use fquarry_core::time::HalfOpenInterval;
 use fquarry_core::units::Qty;
@@ -125,6 +125,8 @@ fn every_identity_reference_round_trips_and_refuses_malformed_text() {
         CarrierRelationship,
         GeoArtifactId,
         ClusterId,
+        CategoryListId,
+        CategoryId,
     );
 }
 
@@ -480,6 +482,213 @@ fn a_population_reference_resolves_its_own_members_only() {
     };
     round_trip(&open);
     assert_eq!(open.resolve(members).unwrap_err().code(), FQUARRY_REF_201);
+}
+
+// --- Categories ---------------------------------------------------------------------------------
+
+fn category_scope() -> CategoryScope {
+    let ClaimScope { world, cut, .. } = scope();
+    CategoryScope {
+        world,
+        measurand: MeasurandId::new("surface-class").unwrap(),
+        family: MeasurandFamily::Contract {
+            rule: RuleEditionId::new("rated-source-catalog-2026").unwrap(),
+        },
+        method_edition: MethodEditionId::new("polish-method-v1").unwrap(),
+        support: SupportId::new("producer-1").unwrap(),
+        cut,
+    }
+}
+
+fn category(name: &str) -> CategoryId {
+    CategoryId::new(name).unwrap()
+}
+
+fn classes(id: &str, names: &[&str]) -> CategoryList {
+    CategoryList {
+        id: CategoryListId::new(id).unwrap(),
+        names: names.iter().map(|name| category(name)).collect(),
+    }
+}
+
+fn listed(restricted: &[&str]) -> SourceEvidence {
+    SourceEvidence {
+        record: SourceRecordId::new("catalog-row-1").unwrap(),
+        class: EvidenceClass::Measured,
+        restrictions: restrictions(restricted),
+        calibration: None,
+    }
+}
+
+fn class_b(restricted: &[&str]) -> CategoryClaim {
+    CategoryClaim::named(
+        category_scope(),
+        classes("agency-1", &["A", "B", "C"]),
+        category("B"),
+        listed(restricted),
+        ValueState::Known,
+    )
+    .unwrap()
+}
+
+fn project(claim: &CategoryClaim, granted: &[&str]) -> CategoryProjection {
+    let scope = category_scope();
+    let cut = cut_at(&scope.world, 15);
+    claim
+        .project_at_cut(&scope, &cut, &restrictions(granted))
+        .unwrap()
+}
+
+#[test]
+fn a_category_is_a_name_of_its_closed_list_without_a_number() {
+    let claim = class_b(&[]);
+    assert_eq!(
+        serde_json::to_value(project(&claim, &[])).unwrap(),
+        json!({
+            "id": claim.id().as_str(),
+            "value": {"list": "agency-1", "name": "B"},
+            "state": "Known",
+            "evidence": "Measured",
+        })
+    );
+    let list = classes("agency-1", &["A", "B", "C"]);
+    let refused = CategoryClaim::named(
+        category_scope(),
+        list.clone(),
+        category("D"),
+        listed(&[]),
+        ValueState::Known,
+    )
+    .unwrap_err();
+    assert_eq!((refused.code(), refused.exit_code()), (FQUARRY_REF_234, 8));
+
+    // The same letter of another agency is another claim, and so is the same letter out of a longer list.
+    for other in [
+        classes("agency-2", &["A", "B", "C"]),
+        classes("agency-1", &["A", "B", "C", "D"]),
+    ] {
+        let state = ValueState::Known;
+        let other =
+            CategoryClaim::named(category_scope(), other, category("B"), listed(&[]), state)
+                .unwrap();
+        assert_ne!(other.id(), claim.id());
+    }
+
+    // A model that puts a source into a class is an estimate and keeps its calibration status.
+    let modelled = SourceEvidence {
+        class: EvidenceClass::ModelledUncalibrated,
+        calibration: Some(CalibrationStatus::HindcastOnly),
+        ..listed(&[])
+    };
+    let estimated = CategoryClaim::named(
+        category_scope(),
+        list.clone(),
+        category("A"),
+        modelled.clone(),
+        ValueState::Estimated,
+    )
+    .unwrap();
+    let view = project(&estimated, &[]);
+    assert_eq!(view.state, KnowledgeState::Estimated);
+    assert_eq!(view.calibration, Some(CalibrationStatus::HindcastOnly));
+    let unproven = SourceEvidence {
+        class: EvidenceClass::ModelledCalibrated,
+        ..modelled
+    };
+    let refused = CategoryClaim::named(
+        category_scope(),
+        list,
+        category("A"),
+        unproven,
+        ValueState::Estimated,
+    )
+    .unwrap_err();
+    assert_eq!((refused.code(), refused.exit_code()), (FQUARRY_REF_234, 8));
+}
+
+#[test]
+fn a_category_claim_without_a_value_keeps_its_state_and_names_no_category() {
+    for (missing, state) in [
+        (MissingValue::Unknown, KnowledgeState::Unknown),
+        (MissingValue::NotObservable, KnowledgeState::NotObservable),
+        (MissingValue::Conflicted, KnowledgeState::Conflicted),
+        (MissingValue::Stale, KnowledgeState::Stale),
+        (MissingValue::NotApplicable, KnowledgeState::NotApplicable),
+        (MissingValue::Indeterminate, KnowledgeState::Indeterminate),
+    ] {
+        let claim = CategoryClaim::without_value(category_scope(), missing, listed(&[])).unwrap();
+        let view = project(&claim, &[]);
+        assert_eq!((view.value, view.state), (None, state));
+        assert_eq!(view.id.as_ref(), Some(claim.id()));
+        assert_eq!(view.evidence, Some(EvidenceClass::Measured));
+    }
+
+    let searched = AbsenceRecord::uninformative(scope(), AbsenceClass::A0).unwrap();
+    let missing = MissingValue::absence(searched);
+    let refused = CategoryClaim::without_value(category_scope(), missing, listed(&[])).unwrap_err();
+    assert_eq!((refused.code(), refused.exit_code()), (FQUARRY_REF_234, 8));
+}
+
+#[test]
+fn a_category_projection_checks_visibility_then_scope_then_cut() {
+    let hidden = CategoryProjection {
+        id: None,
+        value: None,
+        state: KnowledgeState::Redacted,
+        evidence: None,
+        calibration: None,
+    };
+    let claim = class_b(&["tenant-only"]);
+    assert_eq!(project(&claim, &[]), hidden);
+    assert!(project(&claim, &["tenant-only"]).value.is_some());
+    let withheld =
+        CategoryClaim::without_value(category_scope(), MissingValue::Suppressed, listed(&[]))
+            .unwrap();
+    assert_eq!(project(&withheld, &[]), hidden);
+
+    let asked = category_scope();
+    let own_cut = cut_at(&asked.world, 15);
+    let later = cut_at(&asked.world, 16);
+    let others = [
+        CategoryScope {
+            world: WorldRef::Sim(
+                SimRunId::new("run-2").unwrap(),
+                SimWorldId::new("world-1").unwrap(),
+            ),
+            ..asked.clone()
+        },
+        CategoryScope {
+            measurand: MeasurandId::new("frost-class").unwrap(),
+            ..asked.clone()
+        },
+        CategoryScope {
+            family: MeasurandFamily::Contract {
+                rule: RuleEditionId::new("rated-source-catalog-2027").unwrap(),
+            },
+            ..asked.clone()
+        },
+        CategoryScope {
+            method_edition: MethodEditionId::new("polish-method-v2").unwrap(),
+            ..asked.clone()
+        },
+        CategoryScope {
+            support: SupportId::new("producer-2").unwrap(),
+            ..asked.clone()
+        },
+        CategoryScope {
+            cut: later.id().clone(),
+            ..asked.clone()
+        },
+    ];
+    for other in others {
+        let refused = class_b(&[]).project_at_cut(&other, &own_cut, &BTreeSet::new());
+        assert_eq!(refused, Err(ClaimError::IncompatibleScope));
+        // Who may not see the claim does not learn that the scope is wrong either.
+        let opaque = claim.project_at_cut(&other, &own_cut, &BTreeSet::new());
+        assert_eq!(opaque, Ok(hidden.clone()));
+    }
+    let refused = class_b(&[]).project_at_cut(&asked, &later, &BTreeSet::new());
+    assert_eq!(refused, Err(ClaimError::IncompatibleScope));
 }
 
 // --- Bound statuses -----------------------------------------------------------------------------

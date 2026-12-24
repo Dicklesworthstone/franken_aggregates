@@ -146,6 +146,12 @@ of class `ModelledUncalibrated` cannot; both refuse with 234 (exit 8). A sum car
 inputs, so a hindcast stays visible in every total built on it, and no status raises a class. The field is left
 out of the bytes when nobody stated a status. The module does not open the record or judge the errors in it.
 
+`CategoryClaim::named` takes one name out of a `CategoryList`, the closed list of a publisher or a rule edition,
+and refuses any other name with 234 (exit 8). Its `CategoryScope` has no flow and no basis, and no sum accepts
+it. The projection gives the name with the id of its list, follows the visibility, scope and cut rules of
+`QuantityClaim`, and states no probability. `without_value` keeps the states above, except that an absence record
+refuses with 234, because its scope is that of a mass. The module does not check that a list is the publisher's.
+
 A2 requires a digest-resolved search record with matching scope, coverage/effort references, positive exact
 effort and unit, sensitivity in (0,1], and a nonempty half-open validity interval. Outside the interval its
 effective treatment is A1. A0/A1/A4 contribute no likelihood. A3 retains a native-basis censored interval

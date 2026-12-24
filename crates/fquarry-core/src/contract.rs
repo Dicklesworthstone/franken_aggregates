@@ -10,6 +10,7 @@
 pub mod authority;
 pub mod bounds;
 pub mod card_lint;
+pub mod category;
 pub mod decision_card;
 pub mod economic;
 pub mod evaluation;
@@ -24,6 +25,7 @@ pub mod uncertainty;
 pub use crate::ids::{ClusterId, GeoArtifactId, WorldRef};
 pub use bounds::*;
 pub use card_lint::*;
+pub use category::*;
 pub use decision_card::*;
 pub use economic::{
     AccountCode, CarrierRelationship, ControlTransferPoint, CustodyTransferEventRef, EconomicEvent,
@@ -82,7 +84,9 @@ contract_ids!(
     CountedActivityId,
     SourceRecordId,
     RestrictionId,
-    DerivationRecipeId
+    DerivationRecipeId,
+    CategoryListId,
+    CategoryId
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -703,11 +707,7 @@ impl QuantityClaim {
             });
         }
         self.content.scope.require_same(scope)?;
-        if cut.id() != &scope.cut || cut.fields().world != scope.world {
-            return Err(ClaimError::IncompatibleScope);
-        }
-        cut.require_complete()?;
-        cut.fields().known_at.instant()?;
+        require_cut(&scope.world, &scope.cut, cut)?;
         let at = cut.fields().valid_at;
         let (value, state, absence) = match &self.content.representation {
             Representation::Numeric { quantity, .. } => {
@@ -730,6 +730,16 @@ impl QuantityClaim {
             absence,
         })
     }
+}
+
+/// The cut is the one that the scope names, holds everything it should, and says when it was known.
+fn require_cut(world: &WorldRef, id: &EvidenceCutId, cut: &EvidenceCut) -> Result<(), ClaimError> {
+    if cut.id() != id || &cut.fields().world != world {
+        return Err(ClaimError::IncompatibleScope);
+    }
+    cut.require_complete()?;
+    cut.fields().known_at.instant()?;
+    Ok(())
 }
 
 /// Sum exact nonnegative mass only after checking every operand. No missing,
