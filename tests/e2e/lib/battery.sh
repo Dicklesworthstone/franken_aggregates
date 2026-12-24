@@ -29,6 +29,8 @@
 #   BATTERY_COMMIT     the full commit id, and BATTERY_TREE an export of it (default: an export of HEAD)
 #   BATTERY_MANIFEST   the CleanBuildManifest of that build (default: measured here)
 #   BATTERY_OUT        a new output folder outside the tree; BATTERY_RUN_ID names the run
+#   BATTERY_CASES_AS       the OS user of the cases in this script's own log (default: the caller). A gate about denied
+#                          reads needs it where the caller is root, whom no file mode stops.
 #   BATTERY_CASE_DETAILS   KEY=/json/pointer words: what each case's record copies out of what the case printed
 #   BATTERY_STEP_DETAILS   the same for the gate's own STEPS
 #   BATTERY_DETAILS        "KEY":VALUE members of JSON that the caller knows, for the records of all other steps
@@ -80,8 +82,10 @@ log_step() {
 # log_cases OS_USER LOG ROSTER RUN_ID FOLDER [e2e-log options...]: every registered case and control, in order.
 log_cases() {
   local user="$1" log="$2" roster="$3" run="$4" folder="$5" step expected refusal answer inputs world
-  local kind input options detail case_options=()
+  local kind input options detail case_options=() as=()
   shift 5
+  [[ -n "$user" || -z "${BATTERY_CASES_AS:-}" ]] ||
+    as=(sudo -n -u "$BATTERY_CASES_AS" -- env "TMPDIR=${TMPDIR:-/tmp}")
   while IFS= read -r input; do case_options+=("$input"); done <"$OUT/case-options"
   while IFS=$'\t' read -r step expected refusal answer inputs world; do
     options=()
@@ -94,7 +98,7 @@ log_cases() {
     log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" "$world" "{$detail}" \
       "${options[@]}" "$@" --output "$step=$folder/$step.answer" --stdout-file "$folder/$step.out" \
       --stderr-file "$folder/$step.err" -- \
-      "$CASE" "${case_options[@]}" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
+      ${as[@]+"${as[@]}"} "$CASE" "${case_options[@]}" --cut "$CUT" --output "$folder/$step.answer" "$kind" "$step"
     [[ "$(python3 -I tests/e2e/lib/b3sum.py "$folder/$step.answer")" == "$answer" ]] ||
       stop "$step answered $(cat "$folder/$step.answer"), which is not the answer derived from the fixtures"
   done <"$OUT/steps"
@@ -284,11 +288,13 @@ step() {
 step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file "$OUT/pins.out" \
   --stderr-file "$OUT/pins.err" -- python3 -I "$FIXTURES/derive_stages.py" check "$GATE"
 mkdir "$OUT/cases"
+[[ -z "${BATTERY_CASES_AS:-}" ]] || chown "$BATTERY_CASES_AS" "$OUT/cases"
 log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
-own_details=()
-for detail in ${BATTERY_STEP_DETAILS:-}; do own_details+=(--detail-from-stdout "$detail"); done
+own_options=()
+while read -r input; do own_options+=(--input "$input"); done <"$OUT/inputs"
+for detail in ${BATTERY_STEP_DETAILS:-}; do own_options+=(--detail-from-stdout "$detail"); done
 for own in ${OWN_STEPS//,/ }; do
-  KNOWN="" step "$own" 0 - ${own_details[@]+"${own_details[@]}"} --stdout-file "$OUT/$own.out" \
+  KNOWN="" step "$own" 0 - ${own_options[@]+"${own_options[@]}"} --stdout-file "$OUT/$own.out" \
     --stderr-file "$OUT/$own.err" -- "$@" "$own"
 done
 [[ -z "$ORACLE" ]] || step oracle 0 - --stdout-file "$OUT/oracle.out" --stderr-file "$OUT/oracle.err" -- \

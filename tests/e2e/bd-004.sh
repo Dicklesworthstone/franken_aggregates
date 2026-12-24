@@ -32,11 +32,28 @@
 # The log (steps.jsonl) and summary.json are kept under $BD004_OUT_DIR (default under $TMPDIR).
 # Exit 0 only when all 11 steps pass; 8 otherwise; 5 when the example binary is missing.
 # A producer run earns PassSelfVerified at most; BD-068 checks the log at M0 receipt collection.
+#
+# `bd-004.sh stage` is the run that earns the receipt of GATE-CORE-01, with BD-005's money check in it. The commands and
+# their answers are in known_answers/gate-core-01/. tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and
+# describes the variables that choose the programs, the commit and the OS users.
 
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || exit 5
+
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-004-$(date -u +%Y%m%dT%H%M%SZ)}"
+    BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}"
+    BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "gate-core-01-case=$BIN_DIR/examples/gate_core_01_case" \
+      "exact-settlement=$BIN_DIR/examples/exact_settlement")" || exit 5
+    export BATTERY_PINS
+    exec bash tests/e2e/lib/battery.sh run gate-core-01 program_case
+    ;;
+  *) echo "usage: bd-004.sh [stage]" >&2; exit 2 ;;
+esac
 
 FIXTURE="crates/fquarry-core/tests/fixtures/gate_core_01.json"
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"

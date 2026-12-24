@@ -19,7 +19,8 @@
 # done twice, a difference above the tolerance, another digest from 16 threads, dollars that are 2e-7 off, a Python that
 # is not there (exit 4), and a lock file with another version of an oracle.
 # Then oracle (all of it worked out again from the fixtures' inputs, with fractions and 60 digits); bundle; verify (exit
-# 0); verify-mutated-omit, -reorder, -duplicate and -alter (exit 8 each).
+# 0); verify-mutated-omit, -reorder, -duplicate and -alter, and one more for each of the first, fifth and sixth control,
+# in which its answer stands for that of the case it alters (exit 8 each).
 #
 # lib/battery.sh describes the run, its environment and what it does not show. SciPy runs in the host's `python3`; its
 # version is one of the three that `oracle-builds` answers with.
@@ -29,5 +30,7 @@ export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-021.15-$(date -u +%Y%m%dT%H%M%SZ)}"
 BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}"
 BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "fquarry-oracles=$BIN_DIR/fquarry-oracles")"
 export BATTERY_PINS
-export BATTERY_CASE_DETAILS="threads=/report/threads oracle_build=/report/oracle_build comparisons=/report/comparisons"
+export BATTERY_CASE_DETAILS="threads=/report/threads target=/report/target oracle_build=/report/oracle_build"
+BATTERY_CASE_DETAILS+=" comparisons=/report/comparisons"
+export BATTERY_ALTERED="mut-thread-16-digest=int-l-a-t16 mut-lp-objective=int-l-a-highs mut-tail-p-089=int-t-01"
 exec bash tests/e2e/lib/battery.sh run int-num-001 int_num_case

@@ -107,7 +107,7 @@ step lab-adverse-double-commit Sim 8 FQUARRY-REF-530 "${SOURCES[@]}" --detail-fr
   -- "$LAB" adverse PlantedDoubleCommit 100
 
 # Two cells opened from the scenario that `robot-docs` shows, and the request that each cell proposes for itself.
-"$FQUARRY" robot-docs schemas --json >"$OUT/schemas.json"
+"$FQUARRY" robot-docs schemas --json >"$OUT/schemas.json" || { echo "no scenario from robot-docs" >&2; exit 8; }
 python3 -I - "$OUT" <<'PY'
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
@@ -116,7 +116,8 @@ scenario = json.loads((out / "schemas.json").read_bytes())["data"]["synthetic_in
 (out / "real.json").write_text(json.dumps(scenario | {"synthetic": False}))
 PY
 for cell in first lost; do
-  "$FQUARRY" intake --cell "$OUT/$cell" --initialize "$OUT/scenario.json" --json >"$OUT/$cell-opened.json"
+  "$FQUARRY" intake --cell "$OUT/$cell" --initialize "$OUT/scenario.json" --json >"$OUT/$cell-opened.json" ||
+    { cat "$OUT/$cell-opened.json" >&2; exit 8; }
 done
 python3 -I - "$OUT" <<'PY'
 import json, pathlib, sys

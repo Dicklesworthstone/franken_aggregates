@@ -6,9 +6,22 @@
 #   cargo test --no-run -p fquarry-ledger --test gate_ledger_01
 #   cargo build -p fquarry-ledger --example exchange_round_trip --example journal_round_trip --example cell_round_trip
 # Exit 0: every step matched. 8: a step differed or its test did not run. 5: the script could not start.
+#
+# `bd-008.sh stage` is the run that earns the receipt of GATE-LEDGER-01. The cases are in
+# crates/xtask/examples/ledger_case.rs, their inputs and answers in known_answers/gate-ledger-01/.
+# tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and describes the variables that choose the
+# programs, the commit and the OS users.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-008-$(date -u +%Y%m%dT%H%M%SZ)}"
+    exec bash tests/e2e/lib/battery.sh run gate-ledger-01 ledger_case
+    ;;
+  *) echo "usage: bd-008.sh [stage]" >&2; exit 2 ;;
+esac
 PREBUILT="${BD008_PREBUILT:-0}"
 for required in python3 b3sum $([[ "${PREBUILT}" == 1 ]] || echo rch); do
     command -v "${required}" >/dev/null || { echo "missing required tool: ${required}" >&2; exit 5; }

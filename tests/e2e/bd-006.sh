@@ -19,10 +19,25 @@
 # Build first: cargo build --locked -p fquarry-core --example claim_rollup
 # Exit 0 when every step matches, 8 when one does not, 5 when the binary or python3 is missing.
 # This bead precedes the verifier, so the log is a producer's record and no gate Pass.
+#
+# `bd-006.sh stage` is the run that earns the receipt of GATE-CLAIM-01. The commands and their answers are in
+# known_answers/gate-claim-01/. tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and describes the
+# variables that choose the programs, the commit and the OS users.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-006-$(date -u +%Y%m%dT%H%M%SZ)}"
+    BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}"
+    BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "claim-rollup=$BIN_DIR/examples/claim_rollup")"
+    export BATTERY_PINS
+    exec bash tests/e2e/lib/battery.sh run gate-claim-01 program_case
+    ;;
+  *) echo "usage: bd-006.sh [stage]" >&2; exit 2 ;;
+esac
 command -v python3 >/dev/null || { echo "bd-006: python3 is missing" >&2; exit 5; }
 BIN="${BD006_BIN:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/debug/examples/claim_rollup}"
 if [[ ! -x "$BIN" ]]; then
