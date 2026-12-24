@@ -1,14 +1,14 @@
-/** The forecasts in registries/day1_tape, sealed on December 23, 2026: what the figure fetches, and its opening state. */
+/** The forecasts in registries/day1_tape, sealed in December 2026: what the figure fetches, and its opening state. */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { answer } from "./answers";
-import { FIRST, sealedRequest, span, SUBJECTS, type Sealed, type Tape } from "./client/forecasts";
+import { FIRST, sealedRequest, span, SUBJECTS, WHEN, type Sealed, type Tape } from "./client/forecasts";
 import { repoDir } from "./facts";
 
 const dir = join(repoDir, "registries/day1_tape/commitments");
 const read = (id: string, name: string) => readFileSync(join(dir, id, name), "utf8");
-/** The forecasts that the figure shows; the tape has gained others since, about other publishers' numbers. */
-const drawn = Object.values(SUBJECTS).flatMap((s) => s.times.map(([t]) => s.id(t)));
+/** The forecasts that the figure shows. */
+const drawn = Object.values(SUBJECTS).flatMap((s) => WHEN[s.when].map(([t]) => s.id(t)));
 export const tape: Tape = Object.fromEntries(
   readdirSync(dir)
     .filter((id) => drawn.includes(id))

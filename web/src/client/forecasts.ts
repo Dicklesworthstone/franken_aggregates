@@ -1,4 +1,4 @@
-/** The twelve forecasts the project has sealed, as the page names, asks for and describes them. */
+/** The fourteen forecasts the project has sealed, as the page names, asks for and describes them. */
 import type { Forecast, Refusal } from "./ops";
 
 /** The four files of one commitment, byte for byte as text. */
@@ -10,30 +10,38 @@ export interface Sealed {
 }
 export type Tape = Record<string, Sealed>;
 
+/** The rows of times to pick from. A subject uses one of them. */
+export const WHEN = {
+  quarter: [["2026q4", "Q4 2026"], ["2027q1", "Q1 2027"]],
+  month: [["2026-12", "December"], ["2027-01", "January"], ["2027-02", "February"], ["2027-03", "March"]],
+  once: [["2027q1", "Q1 2027"]],
+} satisfies Record<string, [time: string, name: string][]>;
+export type When = keyof typeof WHEN;
+
 export interface Subject {
   /** On its button. */
   name: string;
   id: (time: string) => string;
-  times: [time: string, name: string][];
-  /** In a sentence, before "comes out at". */
+  when: When;
+  /** In a sentence, between "If" and "comes out at", with the name of the time. */
   says: (time: string) => string;
   axis: string;
   unit: string;
-  /** Committed values are whole thousandths of the unit shown. The slider moves by `step` of them. */
+  /** The committed values are whole numbers, `per` of them to the unit shown. The slider moves by `step` of them. */
+  per: number;
   digits: number;
   step: number;
   rule: string;
 }
-const MONTHS: Subject["times"] = [["2026-12", "December"], ["2027-01", "January"], ["2027-02", "February"], ["2027-03", "March"]];
-const QUARTERS: Subject["times"] = [["2026q4", "Q4 2026"], ["2027q1", "Q1 2027"]];
-const nameOf = (times: Subject["times"], time: string) => times.find(([t]) => t === time)![1];
+const nameOf = (s: Subject, time: string) => WHEN[s.when].find(([t]) => t === time)![1]!;
 const tons = (name: string, series: string, what: string, where: string, digits: number): Subject => ({
   name,
   id: (time) => `rl-agg-02.${series}.${time}`,
-  times: QUARTERS,
-  says: (time) => `${where} ${what.toLowerCase()} for ${nameOf(QUARTERS, time)}`,
+  when: "quarter",
+  says: (time) => `${where} ${what.toLowerCase()} for ${time}`,
   axis: `${what} sold or used, million t`,
   unit: "million t",
+  per: 1000,
   digits,
   step: digits ? 100 : 1000,
   rule: "Same as last year",
@@ -46,21 +54,46 @@ export const SUBJECTS: Record<string, Subject> = {
   price: {
     name: "Price index",
     id: (time) => `rl-agg-03.wpu1321.${time}`,
-    times: MONTHS,
-    says: (time) => `${nameOf(MONTHS, time)}’s index`,
+    when: "month",
+    says: (time) => `${time}’s index`,
     axis: "Price index for sand, gravel and stone",
     unit: "points",
+    per: 1000,
     digits: 1,
     step: 100,
     rule: "Same change as last year",
+  },
+  vulcan: {
+    name: "Vulcan’s tons",
+    id: (time) => `rl-agg-01.vmc.shipments.${time}`,
+    when: "once",
+    says: (time) => `Vulcan’s tonnage for ${time}`,
+    axis: "Shipped by Vulcan, million short tons",
+    unit: "million tons",
+    per: 10,
+    digits: 1,
+    step: 1,
+    rule: "Same as last year",
+  },
+  hours: {
+    name: "Hours worked",
+    id: (time) => `rl-agg-05.msha.hours.${time}`,
+    when: "once",
+    says: (time) => `the time worked at stone quarries in ${time}`,
+    axis: "Hours at U.S. stone quarries, million",
+    unit: "million hours",
+    per: 1_000_000,
+    digits: 1,
+    step: 100_000,
+    rule: "Same as last year",
   },
 };
 export const FIRST = { subject: "stone", time: "2026q4" };
 
 const plain = (v: number, digits: number) => v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-export const shown = (s: Subject, scaled: number) => plain(scaled / 1000, s.digits);
-/** A penalty is much smaller than the value it is a penalty for, so it keeps one digit more. */
-export const penalty = (s: Subject, scaled: string) => plain(Number(scaled) / 1000, s.digits + 1);
+export const shown = (s: Subject, scaled: number) => plain(scaled / s.per, s.digits);
+/** A penalty is much smaller than the value it is a penalty for, so it keeps one digit more where the values have one. */
+export const penalty = (s: Subject, scaled: string) => plain(Number(scaled) / s.per, Math.min(s.digits + 1, Math.log10(s.per)));
 
 /** The outcomes the slider offers: all the stones and the rule of thumb with room beside them, opening at the middle stone. */
 export function span(s: Subject, f: Forecast) {
@@ -81,7 +114,7 @@ export function sealedRequest(f: Sealed, outcome: number, forge = false) {
 }
 
 export const headline = (s: Subject, time: string, outcome: number, lead: number) =>
-  `If ${s.says(time)} comes out at ${shown(s, outcome)}${s.unit === "points" ? "" : ` ${s.unit}`}, *${lead > 0 ? "the forecast wins" : lead < 0 ? "last year’s pattern wins" : "it’s a tie"}*`;
+  `If ${s.says(nameOf(s, time))} comes out at ${shown(s, outcome)}${s.unit === "points" ? "" : ` ${s.unit}`}, *${lead > 0 ? "the forecast wins" : lead < 0 ? "last year’s pattern wins" : "it’s a tie"}*`;
 
 export const sealVerdict = (reply: Forecast | Refusal): ["yes" | "no", string, string] =>
   "seal" in reply

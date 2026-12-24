@@ -3,7 +3,7 @@ import { answer, reply } from "./answers";
 import { refusalCard, sourceCard } from "./client/cards";
 import { CHEATS } from "./client/cheats";
 import { shellText, stepList, STEPS, tankList } from "./client/durable";
-import { FIRST, headline, penalty, sealVerdict, shown, SUBJECTS } from "./client/forecasts";
+import { FIRST, headline, penalty, sealVerdict, shown, SUBJECTS, WHEN } from "./client/forecasts";
 import { blendRequest, deskRequest, evidenceRequest, MARGIN, MIX, mixRequest, OPEN, pileRequest, PRODUCTS, SETTINGS } from "./client/open";
 import { reading } from "./figures/_seis";
 import { felt, line, Shake, sound } from "./figures/_shake";
@@ -688,7 +688,7 @@ const outside: Chapter = {
       id: "forecasts",
       kick: "Forecasts",
       heading: `${SEALED} forecasts, *locked before the news*.`,
-      text: "On December 23, 2026 the project sealed its odds for numbers that the Bureau of Labor Statistics and the Geological Survey had yet to publish. Each forecast is scored on what comes out, and nobody gets to remember a better one afterward.",
+      text: "In December 2026 the project sealed its odds for numbers that the Bureau of Labor Statistics, the Geological Survey, the mine inspectors and Vulcan Materials had yet to publish. Each forecast is scored on what comes out, and nobody gets to remember a better one afterward.",
       more: ["The sealed files", `${repo}/tree/main/registries/day1_tape`],
       body: `${figure({
         name: "odds",
@@ -697,19 +697,21 @@ const outside: Chapter = {
         from: ["fquarry-ledger", "registries/day1_tape"],
         live: true,
         body: `<div class="odds-view"><svg role="img" aria-label="The forecast as twenty stones of equal chance along the values the number could take, with last year’s pattern and the outcome you choose."></svg></div>
-<div class="panel"><div class="odds-picks">${seg("subject", "What is forecast", Object.entries(SUBJECTS).map(([id, s]) => [id, s.name]), FIRST.subject)}${Object.entries({ quarter: SUBJECTS.stone!, month: SUBJECTS.price! }).map(([name, s]) => `<div data-when="${name}"${name === "quarter" ? "" : " hidden"}>${seg(name, "For when", s.times, s.times[0]![0])}</div>`).join("")}</div>
+<div class="panel"><div class="odds-picks">${seg("subject", "What is forecast", Object.entries(SUBJECTS).map(([id, s]) => [id, s.name]), FIRST.subject)}${Object.entries(WHEN).map(([name, times]) => `<div data-when="${name}"${name === sealed.subject.when ? "" : " hidden"}>${seg(name, "For when", times, times[0]![0])}</div>`).join("")}</div>
 ${range("outcome", "The published number", sealed.range.lo, sealed.range.hi, sealed.subject.step, sealed.range.start, `${shown(sealed.subject, sealed.range.start)} ${sealed.subject.unit}`)}
 <div class="reads">${read("penalty", "Forecast’s penalty", penalty(sealed.subject, sealed.reply.penalty), sealed.subject.unit, sealed.reply.lead > 0 ? "good" : "")}${read("rule", "Last year’s pattern", penalty(sealed.subject, sealed.reply.baseline_penalty), sealed.subject.unit, sealed.reply.lead < 0 ? "good" : "")}</div>
 ${toggle("forge", "Change one digit of the forecast")}${verdict(...sealVerdict(sealed.reply))}</div>
 <script type="application/json" data-tape>${JSON.stringify(forecastFile[0])}</script>`,
-        caption: "Index values are from BLS and tonnage from the USGS survey for the third quarter of 2026, both read on December 23, 2026. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
+        caption: "Index values are from BLS, tonnage from the USGS survey for the third quarter of 2026, hours from MSHA’s quarterly file, and Vulcan’s shipments from its 10-Q filings, all read by December 23, 2026. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
         how: {
           rules: [
             ["Price forecast", "the latest index × last year’s change over the same months × each miss that this rule made before"],
             ["Tonnage forecast", "the same quarter last year × (1 + half of each yearly change the survey prints), weighted by tons"],
+            ["Vulcan’s tons", "its first quarter of 2026 × each yearly change that its first-quarter reports state"],
+            ["Hours worked", "the same quarter last year × part of the latest yearly growth × each miss that this rule made before"],
             ["Penalty", "the average distance from the stones to the outcome − half the average distance between two stones"],
           ],
-          text: "The lower penalty wins. For a single number, such as last year’s pattern, the penalty is its distance from the outcome. Your browser checks the seal and works out the score with the Rust that will score the forecasts when the numbers are published. Neither rule has shown an edge over last year’s pattern yet, so this is their first real test.",
+          text: "The lower penalty wins. For a single number, such as last year’s pattern, the penalty is its distance from the outcome. Your browser checks the seal and works out the score with the Rust that will score the forecasts when the numbers are published. On past numbers, the price and tonnage rules showed no edge over last year’s pattern, and the rules for Vulcan and for hours came closer than it did. These forecasts are the first real test of all four.",
         },
       })}${figure({
         name: "lanes",

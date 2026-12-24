@@ -142,10 +142,10 @@ export default async function (root: HTMLElement) {
       }
     }
     const small = w < 520;
-    const named = ticks(Number(slider.min), Number(slider.max), small ? 4 : 6, 1000 / 10 ** subject.digits);
-    const whole = named.every((v) => v % 1000 === 0);
+    const named = ticks(Number(slider.min), Number(slider.max), small ? 4 : 6, subject.per / 10 ** subject.digits);
+    const whole = named.every((v) => v % subject.per === 0);
     back.innerHTML = `${line(l, b, r, b, INK.line2, 'stroke-width="1.5"')}${named
-      .map((v) => `${line(x(v), b, x(v), b + 5)}${text(clamp(x(v), 16, w - 16), b + 21, whole ? (v / 1000).toString() : shown(subject, v), 'text-anchor="middle" class="n"', INK.muted, 12)}`)
+      .map((v) => `${line(x(v), b, x(v), b + 5)}${text(clamp(x(v), 16, w - 16), b + 21, whole ? (v / subject.per).toString() : shown(subject, v), 'text-anchor="middle" class="n"', INK.muted, 12)}`)
       .join("")}${text(l, h - 6, subject.axis, "", INK.soft, small ? 11.5 : 13)}${line(x(Number(odds.baseline)), 30, x(Number(odds.baseline)), b, RULE, 'stroke-width="2" stroke-dasharray="5 4"')}`;
     mark();
   }
@@ -162,12 +162,13 @@ export default async function (root: HTMLElement) {
     paint();
     score();
   }
-  const times = { month: seg(root, "month", (v) => ((time = v), void pick())), quarter: seg(root, "quarter", (v) => ((time = v), void pick())) };
+  const times = whens.map((row) => [row, seg(row, row.dataset.when!, (v) => ((time = v), void pick()))] as const);
   seg(root, "subject", (v) => {
     subject = SUBJECTS[v]!;
-    const when = v === "price" ? "month" : "quarter";
-    for (const row of whens) row.hidden = row.dataset.when !== when;
-    time = times[when].value;
+    for (const [row, picked] of times) {
+      row.hidden = row.dataset.when !== subject.when;
+      if (!row.hidden) time = picked.value;
+    }
     void pick();
   });
 

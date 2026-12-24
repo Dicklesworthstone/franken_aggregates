@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sealedRequest, span, SUBJECTS } from "./client/forecasts";
+import { sealedRequest, span, SUBJECTS, WHEN } from "./client/forecasts";
 import { BOOK, filingRequest, roadRequest, SUITES, truckRequest } from "./client/open";
 import type { Op, Ops, Reply } from "./client/ops";
 import { run } from "./client/wasi";
@@ -196,11 +196,13 @@ test("a sealed forecast is scored for any outcome, and one changed digit is refu
   expect(await at("rl-agg-03.wpu1321.2026-12", 560000)).toEqual(["564390", "3157", "4390", 1]);
   expect(await at("rl-agg-02.stone.us.2026q4", 400000)).toEqual(["375000", "12977", "25000", 1]);
   expect(await at("rl-agg-02.stone.tx.2027q1", 60000)).toEqual(["47300", "10605", "12700", 1]);
+  expect(await at("rl-agg-01.vmc.shipments.2027q1", 540)).toEqual(["500", "17", "40", 1]);
+  expect(await at("rl-agg-05.msha.hours.2027q1", 23200000)).toEqual(["23139030", "409784", "60970", -1]);
   const stone = await data("forecast", sealedRequest(tape["rl-agg-02.stone.us.2026q4"]!, 0));
   expect(stone.stones.map((v) => Number(v) / 1000)).toEqual([364, 366, 370, 371, 371, 371, 371, 375, 377, 377, 379, 379, 383, 386, 393, 394, 394, 394, 401, 420]);
   // b3sum of the commitment as it is stored.
   expect(stone.seal).toBe("6059dec0291bcbee53ca1f843be5577dfc1f43f1dc4ca0f7fba0d877b54a1ed9");
-  const picks = Object.values(SUBJECTS).flatMap((s) => s.times.map(([t]) => ({ s, id: s.id(t) })));
+  const picks = Object.values(SUBJECTS).flatMap((s) => WHEN[s.when].map(([t]) => ({ s, id: s.id(t) })));
   expect(picks.map((p) => p.id).sort()).toEqual(Object.keys(tape));
   for (const { s, id } of picks) {
     const forged = await ask("forecast", sealedRequest(tape[id]!, 0, true));
