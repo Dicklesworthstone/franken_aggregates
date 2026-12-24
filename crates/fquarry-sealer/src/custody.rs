@@ -907,9 +907,10 @@ pub fn read_bounded_frame(stream: &mut impl Read) -> Result<Vec<u8>, SealerError
 
 /// Time grid on which answers leave the sealer (`INV-GYM-2`).
 ///
-/// The time that sealed work takes depends on hidden content. An answer therefore leaves only a whole number of
-/// quanta after its request arrived. Work longer than one quantum moves the answer to a later grid point, which an
-/// observer can see: `truth::MAX_HIDDEN_TIMING_SKEW_MS` keeps the hidden part of the M0 work below one quantum.
+/// An answer leaves only a whole number of quanta after its request arrived. Work longer than one quantum moves the
+/// answer to a later grid point, which an observer can see. The engine therefore takes the same time,
+/// `truth::MAX_HIDDEN_TIMING_SKEW_MS`, for the hidden work of every world, and the grid hides what is left: how far
+/// the host overshoots that time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReleaseGrid(Duration);
 

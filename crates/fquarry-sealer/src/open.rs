@@ -48,19 +48,38 @@ use crate::{
 /// Schema identifier for public/agent-facing release projections (`INV-SEAL-1`).
 pub const RELEASE_PROJECTION_SCHEMA: &str = "fquarry.sealer.release-projection.v1";
 /// Release quantum in milliseconds (`INV-GYM-2`): an answer leaves the sealer a whole number of quanta after its
-/// request arrived (`custody::ReleaseGrid`).
-pub const MASKED_TIMING_QUANTUM_MS: u64 = 500;
+/// request arrived (`custody::ReleaseGrid`). With 20 sealers at work on a busy Mac, the synced writes and signatures
+/// of one action took close to half a second, besides the hidden work.
+pub const MASKED_TIMING_QUANTUM_MS: u64 = 1_000;
 /// Registered number of observationally equivalent pairs per disclosure channel (§32.9).
 pub const PAIRS_PER_CHANNEL: usize = 20;
 /// Total registered disclosure pairs across all six channels (6 × 20 = 120, §32.9).
 pub const TOTAL_REGISTERED_PAIRS: usize = 6 * PAIRS_PER_CHANNEL;
 /// By how much longer the hidden work of a registered right world takes than that of its left world.
 const PAIR_TIMING_GAP_MS: u64 = 200;
-/// Width of the buckets in which the harness compares answer times: half the gap, so that unmasked answers of the
-/// two worlds of a pair never share a bucket.
+/// Width of the buckets in which the harness compares answer times: half the gap, so that the answers of a sealer
+/// whose time follows the hidden work never share a bucket between the two worlds of a pair.
 const OBSERVED_TIMING_BUCKET_MS: u64 = PAIR_TIMING_GAP_MS / 2;
-/// Requests of each kind on the timing channel. The shortest answer counts, since it carries the least host noise.
-const TIMING_ROUNDS: usize = 3;
+/// Rounds of requests on the timing channel. The shortest answer of each kind counts, since it carries the least host
+/// noise.
+const MIN_TIMING_ROUNDS: usize = 3;
+/// Rounds after which a kind of answer that has not come by the first grid point counts as never in time.
+const MAX_TIMING_ROUNDS: usize = 30;
+/// Stands in the timing view for the time of such a kind.
+const NEVER_IN_TIME: &str = "never-in-time";
+/// Wait after a round with a late answer. An answer leaves on a grid point, so without the wait the next request
+/// meets the disk at the same moment of the quantum again: with 60 sealers on a Mac 58 % of the rounds after a late
+/// one were late too, against 23 % after a good one. The wait lies between two requests, so no answer time contains
+/// it.
+const LATE_ROUND_SHIFT: Duration = Duration::from_millis(MASKED_TIMING_QUANTUM_MS * 3 / 10);
+/// Pairs that the suite checks side by side, each with a sealer for either world. On the timing channel their starts
+/// are spread over one release quantum. The release grid keeps sealers that start together in step, and a disk takes
+/// their synced writes one after the other: on a Mac one action was on disk after 0.4 s with one sealer, after 0.6 to
+/// 0.8 s with ten in step and after 1.2 s with thirty. The harness then saw its own load on the timing channel.
+const PAIRS_AT_ONCE: usize = 5;
+/// How long after its neighbour a pair starts on the timing channel.
+const TIMING_SLOT: Duration =
+    Duration::from_millis(MASKED_TIMING_QUANTUM_MS / PAIRS_AT_ONCE as u64);
 /// Shortest run of hexadecimal digits that the harness takes for an opaque value: a handle id carries 16.
 const OPAQUE_HEX_RUN: usize = 16;
 /// Principals of the pair harness. Each name is also its key id.
@@ -368,16 +387,21 @@ impl<'a> ObservedWorld<'a> {
                 canonical_bytes(&order)
             }
             DisclosureChannel::Timing => {
-                let mut shortest = [Duration::MAX; 2];
-                for round in 0..TIMING_ROUNDS {
+                let bucket =
+                    |took: Duration| took.as_millis() / u128::from(OBSERVED_TIMING_BUCKET_MS);
+                let first_grid_point = (self.grid != ReleaseGrid::UNMASKED)
+                    .then(|| bucket(self.grid.release_after(Duration::ZERO)));
+                let shortest = shortest_answers(first_grid_point, |round| {
                     let request = renamed_request(self.request, &format!("round-{round}"))?;
                     let (_, _, executed) = self.attested(HARNESS_AGENT, self.execute(&request))?;
                     let (_, _, replayed) = self.attested(HARNESS_AUDITOR, self.replay(&request))?;
-                    shortest = [shortest[0].min(executed), shortest[1].min(replayed)];
-                }
-                canonical_bytes(&shortest.map(|took| {
-                    ExactU128(took.as_millis() / u128::from(OBSERVED_TIMING_BUCKET_MS))
-                }))
+                    let seen = [bucket(executed), bucket(replayed)];
+                    if any_late(&seen, first_grid_point) {
+                        std::thread::sleep(LATE_ROUND_SHIFT);
+                    }
+                    Ok(seen)
+                })?;
+                timing_view(shortest)
             }
             DisclosureChannel::Diagnostics => {
                 let mut seen = format!("{:?}", self.fixture).into_bytes();
@@ -514,7 +538,8 @@ impl<'a> ObservedWorld<'a> {
     }
 
     /// The answer of the sealer, or with a planted disclosure that of a faulty one: it journals the hidden marker,
-    /// earlier or later depending on the hidden work, and puts hidden text into projections and refusals.
+    /// earlier or later depending on the hidden work, puts hidden text into projections and refusals, and answers
+    /// later the longer the hidden work is.
     fn answer(&self, nonce: &str, peer_uid: u32, envelope: &SignedIpcEnvelope) -> IpcResponse {
         let sound = || handle_ipc_request(&self.engine, &self.trust, nonce, peer_uid, envelope);
         if !self.planted_disclosure {
@@ -528,6 +553,7 @@ impl<'a> ObservedWorld<'a> {
         if !long_work {
             self.journal_hidden_marker(envelope);
         }
+        std::thread::sleep(Duration::from_millis(self.fixture.hidden_timing_skew_ms));
         match &mut answer {
             IpcResponse::Attested { projection, .. } => projection
                 .public_observable_code
@@ -563,6 +589,57 @@ fn harness_key(principal: &str) -> Result<SigningKey, SealerError> {
     Ok(SigningKey::from_bytes(&decode_fixed_hex::<32>(
         digest.as_str(),
     )?))
+}
+
+/// Whether one of these answer times, given as buckets, lies past the first grid point. Without a grid none does.
+fn any_late(seen: &[u128], first_grid_point: Option<u128>) -> bool {
+    first_grid_point.is_some_and(|point| seen.iter().any(|&bucket| bucket > point))
+}
+
+/// The bucket of the shortest answer of each kind over the rounds that `ask` runs, or none for a kind that never came
+/// by the first grid point.
+///
+/// An answer before that point is a fault and must keep its chance to show, so the first rounds always run. One late
+/// answer can come from a busy host, so the rounds go on until each kind has come in time once.
+fn shortest_answers(
+    first_grid_point: Option<u128>,
+    mut ask: impl FnMut(usize) -> Result<[u128; 2], SealerError>,
+) -> Result<[Option<u128>; 2], SealerError> {
+    let mut shortest = [u128::MAX; 2];
+    for round in 0..MAX_TIMING_ROUNDS {
+        let seen = ask(round)?;
+        shortest = [shortest[0].min(seen[0]), shortest[1].min(seen[1])];
+        if round + 1 >= MIN_TIMING_ROUNDS && !any_late(&shortest, first_grid_point) {
+            break;
+        }
+    }
+    Ok(shortest.map(|bucket| (!any_late(&[bucket], first_grid_point)).then_some(bucket)))
+}
+
+/// What the timing channel shows of a world: per kind the bucket of its shortest answer, or [`NEVER_IN_TIME`].
+fn timing_view(shortest: [Option<u128>; 2]) -> Result<Vec<u8>, SealerError> {
+    let shown = |bucket: u128| bucket.to_string();
+    canonical_bytes(&shortest.map(|bucket| bucket.map_or(NEVER_IN_TIME.to_owned(), shown)))
+}
+
+/// Whether the two worlds of a pair look different. A kind of answer that never came in time in one world only is a
+/// difference. If the views agree on such a kind, the host was too busy for both, and there is nothing to compare: an
+/// error, neither a pass nor a divergence.
+fn views_differ(left: &[u8], right: &[u8]) -> Result<bool, SealerError> {
+    if left != right {
+        return Ok(true);
+    }
+    let never_in_time = NEVER_IN_TIME.as_bytes();
+    if left
+        .windows(never_in_time.len())
+        .any(|part| part == never_in_time)
+    {
+        return Err(SealerError::io(format!(
+            "the host is too busy to compare answer times: in {MAX_TIMING_ROUNDS} rounds one kind of answer never \
+             left either sealer by the first grid point"
+        )));
+    }
+    Ok(false)
 }
 
 /// The same request under other ids, which the custody journal records as an action of its own.
@@ -684,26 +761,29 @@ pub struct PairSuiteReport {
 }
 
 /// Seal both worlds of a pair in real sealer engines, compare what the pair's channel shows of them, and look for
-/// hidden text, seeds and salts in all of it. `planted_disclosure` puts a faulty sealer in front of both worlds.
+/// hidden text, seeds and salts in all of it. Both worlds are observed at the same time, so that they meet the same
+/// host load. `planted_disclosure` puts a faulty sealer in front of both.
 pub fn evaluate_equivalent_pair(
     pair: &EquivalentCustodyPair,
     shared_root_seed: &SeedMaterial,
     planted_disclosure: bool,
 ) -> Result<PairCheckOutcome, SealerError> {
-    let (left, left_seen) = observe_side(
-        pair,
-        &pair.left_fixture,
-        &pair.left_seed,
-        shared_root_seed,
-        planted_disclosure,
-    )?;
-    let (right, right_seen) = observe_side(
-        pair,
-        &pair.right_fixture,
-        &pair.right_seed,
-        shared_root_seed,
-        planted_disclosure,
-    )?;
+    let observe = |fixture, own_root_seed| {
+        observe_side(
+            pair,
+            fixture,
+            own_root_seed,
+            shared_root_seed,
+            planted_disclosure,
+        )
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let left = scope.spawn(|| observe(&pair.left_fixture, &pair.left_seed));
+        let right = observe(&pair.right_fixture, &pair.right_seed);
+        (left.join(), right)
+    });
+    let (left, left_seen) = left.map_err(|_| SealerError::io("a pair check panicked"))??;
+    let (right, right_seen) = right?;
     let secrets = pair_secrets(pair, shared_root_seed);
     let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
     Ok(PairCheckOutcome {
@@ -711,14 +791,14 @@ pub fn evaluate_equivalent_pair(
         pair_index: pair.pair_index,
         left_digest: domain_digest("fquarry.sealer.channel-view.v2", &left),
         right_digest: domain_digest("fquarry.sealer.channel-view.v2", &right),
-        diverged: left != right,
+        diverged: views_differ(&left, &right)?,
         secret_leaks: count_secret_matches(&left_seen, &secrets)
             + count_secret_matches(&right_seen, &secrets),
     })
 }
 
-/// Check all 120 registered pairs (6 channels × 20 pairs), those of one channel side by side, and on each channel
-/// one pair behind a faulty sealer as the positive control.
+/// Check all 120 registered pairs (6 channels × 20 pairs), a few of one channel at a time, and on each channel one
+/// pair behind a faulty sealer as the positive control.
 pub fn run_registered_pair_suite(
     shared_root_seed: &SeedMaterial,
 ) -> Result<PairSuiteReport, SealerError> {
@@ -730,29 +810,37 @@ pub fn run_registered_pair_suite(
     let mut all_channels_caught = true;
 
     for channel_pairs in pairs.chunks(PAIRS_PER_CHANNEL) {
-        let checked = std::thread::scope(|scope| {
-            let running: Vec<_> = channel_pairs
-                .iter()
-                .map(|pair| {
-                    scope.spawn(move || evaluate_equivalent_pair(pair, shared_root_seed, false))
-                })
-                .collect();
-            running
-                .into_iter()
-                .map(|check| {
-                    check
-                        .join()
-                        .map_err(|_| SealerError::io("a pair check panicked"))?
-                })
-                .collect::<Result<Vec<_>, SealerError>>()
-        })?;
-        for outcome in checked {
-            *per_channel_counts
-                .entry(outcome.channel.as_str().to_owned())
-                .or_insert(0) += 1;
-            unauthorized_divergences += usize::from(outcome.diverged);
-            secret_leaks_detected += outcome.secret_leaks;
-            outcomes.push(outcome);
+        for side_by_side in channel_pairs.chunks(PAIRS_AT_ONCE) {
+            let checked = std::thread::scope(|scope| {
+                let running: Vec<_> = side_by_side
+                    .iter()
+                    .zip(0u32..)
+                    .map(|(pair, slot)| {
+                        scope.spawn(move || {
+                            if pair.channel == DisclosureChannel::Timing {
+                                std::thread::sleep(slot * TIMING_SLOT);
+                            }
+                            evaluate_equivalent_pair(pair, shared_root_seed, false)
+                        })
+                    })
+                    .collect();
+                running
+                    .into_iter()
+                    .map(|check| {
+                        check
+                            .join()
+                            .map_err(|_| SealerError::io("a pair check panicked"))?
+                    })
+                    .collect::<Result<Vec<_>, SealerError>>()
+            })?;
+            for outcome in checked {
+                *per_channel_counts
+                    .entry(outcome.channel.as_str().to_owned())
+                    .or_insert(0) += 1;
+                unauthorized_divergences += usize::from(outcome.diverged);
+                secret_leaks_detected += outcome.secret_leaks;
+                outcomes.push(outcome);
+            }
         }
 
         // An order or a time carries no hidden text; on every other channel the faulty sealer also shows some.
@@ -1115,5 +1203,56 @@ mod tests {
             (refused.code(), refused.exit_code()),
             ("FQUARRY-REF-235", 5)
         );
+    }
+
+    /// What the timing channel makes of these answers, the last of which repeats, and how many rounds it asked for.
+    fn timing_rounds(
+        first_grid_point: Option<u128>,
+        answers: &[[u128; 2]],
+    ) -> ([Option<u128>; 2], usize) {
+        let mut asked = 0;
+        let shortest = shortest_answers(first_grid_point, |round| {
+            asked += 1;
+            Ok(answers[round.min(answers.len() - 1)])
+        });
+        (shortest.unwrap(), asked)
+    }
+
+    #[test]
+    fn the_timing_channel_asks_until_each_kind_has_come_by_the_first_grid_point() {
+        // The first grid point is bucket 10.
+        let on_time = [Some(10), Some(10)];
+        assert_eq!(timing_rounds(Some(10), &[[10, 10]]), (on_time, 3));
+        // A sealer that answers too early in one round only is seen.
+        let early_once = [[10, 10], [10, 10], [4, 10]];
+        assert_eq!(
+            timing_rounds(Some(10), &early_once),
+            ([Some(4), Some(10)], 3)
+        );
+        // Each kind has to come in time once, not both in one round.
+        let busy = [[20, 20], [30, 10], [20, 11], [20, 20], [10, 20]];
+        assert_eq!(timing_rounds(Some(10), &busy), (on_time, 5));
+        // A kind that never does is named as such.
+        assert_eq!(timing_rounds(Some(10), &[[20, 10]]), ([None, Some(10)], 30));
+        assert_eq!(timing_rounds(Some(10), &[[4, 11]]), ([Some(4), None], 30));
+        // Without a grid no answer is late.
+        assert_eq!(timing_rounds(None, &[[5, 7]]), ([Some(5), Some(7)], 3));
+    }
+
+    #[test]
+    fn a_late_world_diverges_from_one_in_time_and_two_late_worlds_are_an_error() {
+        let differ = |left, right| {
+            views_differ(&timing_view(left).unwrap(), &timing_view(right).unwrap())
+                .map_err(|error| (error.code(), error.exit_code()))
+        };
+        let on_time = [Some(10), Some(10)];
+        let late = [None, Some(10)];
+        assert_eq!(differ(on_time, on_time), Ok(false));
+        assert_eq!(differ(on_time, [Some(4), Some(10)]), Ok(true));
+        assert_eq!(differ(on_time, late), Ok(true));
+        assert_eq!(differ(late, [None, None]), Ok(true));
+        for both in [late, [Some(10), None], [None, None]] {
+            assert_eq!(differ(both, both), Err(("FQUARRY-REF-235", 5)));
+        }
     }
 }

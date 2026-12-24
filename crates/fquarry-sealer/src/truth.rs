@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use fquarry_core::ids::{
@@ -41,9 +42,10 @@ pub const ATTESTATION_SIGN_DOMAIN: &str = "fquarry.sealer.scoped-attestation.sig
 pub const ATTESTATION_SIGN_PURPOSE: &str = "sealer_scoped_attestation_v1";
 /// CAS purpose for persisted sealed truth records inside the sealer vault.
 pub const SEALED_TRUTH_CAS_PURPOSE: &str = "sealer.private.truth-fixture.v1";
-/// Longest hidden work time that a fixture may carry: half a release quantum. The other half is left for the
-/// sealer's own work, so that the answer still leaves on the first grid point (`INV-GYM-2`).
-pub const MAX_HIDDEN_TIMING_SKEW_MS: u64 = MASKED_TIMING_QUANTUM_MS / 2;
+/// Time that every action and replay takes for hidden work, and so the longest hidden work that a fixture may carry:
+/// a quarter of a release quantum. The rest is left for the sealer's own work, which no hidden content changes, so
+/// that the answer still leaves on the first grid point (`INV-GYM-2`).
+pub const MAX_HIDDEN_TIMING_SKEW_MS: u64 = MASKED_TIMING_QUANTUM_MS / 4;
 /// Label under which a world seed is derived from the root seed.
 pub(crate) const WORLD_SEED_STREAM: &str = "custody-world";
 
@@ -207,7 +209,7 @@ pub struct SealedCustodyFixture {
     /// Sealed hidden payload (e.g. secret reserve grade / scorer secret) — MUST never leak.
     pub hidden_secret_payload: String,
     /// Time (ms) that sealed work on this world takes, at most [`MAX_HIDDEN_TIMING_SKEW_MS`]. The engine really
-    /// spends it on every action and replay; the release grid hides it from the caller (`INV-GYM-2`).
+    /// spends it on every action and replay, and waits for the rest of that limit (`INV-GYM-2`).
     pub hidden_timing_skew_ms: u64,
 }
 
@@ -863,12 +865,15 @@ impl SealerEngine {
     }
 }
 
-/// Take the time that work on this sealed world takes. The M0 fixture has no interpreter whose run time depends on
-/// hidden content, so a sleep of the hidden length stands for that work.
+/// Do the hidden work of this sealed world, and take [`MAX_HIDDEN_TIMING_SKEW_MS`] for it whatever its length. All
+/// that follows then starts equally late in every world. On a slow host the sealer's own work can move an answer to a
+/// later grid point, but hidden content cannot. The M0 fixture has no interpreter whose run time depends on hidden
+/// content, so a sleep of the hidden length stands for that work.
 fn spend_hidden_work(fixture: &SealedCustodyFixture) {
-    std::thread::sleep(std::time::Duration::from_millis(
-        fixture.hidden_timing_skew_ms,
-    ));
+    let started = Instant::now();
+    std::thread::sleep(Duration::from_millis(fixture.hidden_timing_skew_ms));
+    let fixed = Duration::from_millis(MAX_HIDDEN_TIMING_SKEW_MS);
+    std::thread::sleep(fixed.saturating_sub(started.elapsed()));
 }
 
 /// Pure deterministic custody fixture evaluation.

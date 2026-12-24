@@ -59,8 +59,10 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
   content look the same on every registered channel (`envelope_output`, `event_order`, `timing`,
   `diagnostics`, `logs`, `release_projection`). Under one root seed every byte agrees; under
   different root seeds everything but handles, digests, signatures and encoded frames agrees.
-  An answer, a refusal included, leaves the sealer a whole number of 500 ms quanta after its request
-  arrived. A fixture whose hidden work takes more than half a quantum is refused when it is sealed.
+  An answer, a refusal included, leaves the sealer a whole number of 1,000 ms quanta after its request
+  arrived. Hidden work takes 250 ms in every world, whatever its length, so on a slow host only the
+  sealer's own work can move an answer to a later grid point. A fixture with longer hidden work is
+  refused when it is sealed.
 - **INV-P5 (Deterministic custody replay):** Independent authorized auditor replay of any sealed
   receipt within custody reproduces the exact same `ScopedAttestation` digest.
 - **INV-RT-1 & G-SCOPE-1:** `#![forbid(unsafe_code)]`; zero `asupersync::Cx`, zero `fquarry-runtime`,
@@ -73,7 +75,7 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
 
 | Code | Exit | Trigger | M0 `next_actions` Remedy |
 |---|---:|---|---|
-| `FQUARRY-REF-601` | 8 | Artifact requests host imports or carries an unregistered interpreter or schema digest (rejected pre-execution), or a fixture's hidden work takes more than half a release quantum. | `fquarry robot-docs refusal FQUARRY-REF-601` |
+| `FQUARRY-REF-601` | 8 | Artifact requests host imports or carries an unregistered interpreter or schema digest (rejected pre-execution), or a fixture's hidden work takes more than a quarter of a release quantum. | `fquarry robot-docs refusal FQUARRY-REF-601` |
 | `FQUARRY-REF-604` | 7 | Unauthenticated IPC peer, wrong UID, wrong signer, unauthorized role, or agent-user read through a verb outside observer scope. | `fquarry robot-docs refusal FQUARRY-REF-604` |
 | `FQUARRY-REF-605` | 8 | Missing seal, truncated external roster, missing or invalid terminal witness, or coverage mismatch. | `fquarry robot-docs refusal FQUARRY-REF-605` |
 
@@ -89,8 +91,13 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
   shared group.
 - **What the timing channel does not show.** The M0 fixture has no interpreter, so a sleep of the hidden
   length stands for work whose run time depends on sealed content. The harness compares answer times in
-  100 ms buckets and takes the shortest of three answers; it says nothing about finer differences, CPU
-  load, cache or disk traces, or work that runs past one quantum.
+  100 ms buckets. It takes the shortest of three answers. On a busy host the sealer's own work can fill a
+  quantum, and an answer then leaves a grid point later; the harness goes on asking, 300 ms later in the
+  quantum each time, until one has come by the first grid point. If none has after thirty rounds, in one
+  world only, that is a divergence, even if chance was the cause. If it is so in both worlds, nothing can be
+  compared: the harness stops with `FQUARRY-REF-235` (exit 5) and reports neither a pass nor a divergence.
+  It says nothing about finer differences, a delay that spares one of the answers, CPU load, or cache or
+  disk traces.
 - Producer-run self-checks are `PassSelfVerified` only and never close `BD-012` or `GATE-SEAL-01`.
   Stage `Pass` requires independent two-OS-user verification through `fquarry-verify` on both
   Linux x86-64 (separate UID, no shared group, `0700` sealed dir) and macOS arm64 (`launchd`

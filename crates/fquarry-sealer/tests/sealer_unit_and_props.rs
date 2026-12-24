@@ -34,8 +34,8 @@ use fquarry_sealer::open::{
 };
 use fquarry_sealer::seeds::{OpaqueHandle, SealedVault, SeedMaterial, derive_handle_salt};
 use fquarry_sealer::truth::{
-    AdmissionAllowlist, FrozenArtifactDescriptor, SealedActionRequest, SealedCustodyFixture,
-    SealerEngine, m0_fixture_interpreter_digest, m0_fixture_schema_digest,
+    AdmissionAllowlist, FrozenArtifactDescriptor, MAX_HIDDEN_TIMING_SKEW_MS, SealedActionRequest,
+    SealedCustodyFixture, SealerEngine, m0_fixture_interpreter_digest, m0_fixture_schema_digest,
 };
 use fquarry_sealer::{
     FIXTURE_COVERAGE_NO_CLAIM, FQUARRY_REF_601, FQUARRY_REF_604, FQUARRY_REF_605, SEALER_BUDGET,
@@ -635,7 +635,8 @@ fn six_channel_120_pairs_pass_with_zero_divergence_and_planted_disclosure_is_det
     for ch in DisclosureChannel::ALL {
         assert_eq!(report.per_channel_counts[ch.as_str()], PAIRS_PER_CHANNEL);
     }
-    assert_eq!(report.unauthorized_divergences, 0);
+    let diverged: Vec<_> = report.outcomes.iter().filter(|o| o.diverged).collect();
+    assert_eq!(report.unauthorized_divergences, 0, "{diverged:?}");
     assert_eq!(report.secret_leaks_detected, 0);
     assert!(report.planted_disclosure_control_detected);
     assert_eq!(report.no_claim_note, FIXTURE_COVERAGE_NO_CLAIM);
@@ -661,7 +662,33 @@ fn a_faulty_sealer_is_caught_on_each_channel() {
 }
 
 #[test]
-fn hidden_work_beyond_half_a_quantum_is_not_sealed() {
+fn a_world_without_hidden_work_takes_the_fixed_time_of_hidden_work() {
+    let tmp = TempDir::new().unwrap();
+    let engine = SealerEngine::open(
+        tmp.path().join("sealed"),
+        "fqsealer",
+        "k-sealer",
+        key_from_byte(0x53),
+        AdmissionAllowlist::m0_fixture_default(),
+    )
+    .unwrap();
+    let mut fixture = sample_fixture();
+    fixture.hidden_timing_skew_ms = 0;
+    let seed = SeedMaterial::from_bytes([0x54; 32]);
+    let world = engine.seal_fixture(&seed, &fixture).unwrap().world_handle;
+    let request = sample_action_request("occ-fixed-time");
+    let fixed = Duration::from_millis(MAX_HIDDEN_TIMING_SKEW_MS);
+
+    let asked = Instant::now();
+    engine.execute_action(&world, &request).unwrap();
+    assert!(asked.elapsed() >= fixed);
+    let asked = Instant::now();
+    engine.auditor_replay(&world, &request).unwrap();
+    assert!(asked.elapsed() >= fixed);
+}
+
+#[test]
+fn hidden_work_beyond_its_fixed_time_is_not_sealed() {
     let tmp = TempDir::new().unwrap();
     let engine = SealerEngine::open(
         tmp.path().join("sealed"),
@@ -673,7 +700,7 @@ fn hidden_work_beyond_half_a_quantum_is_not_sealed() {
     .unwrap();
     let seed = SeedMaterial::from_bytes([0x52; 32]);
     let mut fixture = sample_fixture();
-    fixture.hidden_timing_skew_ms = MASKED_TIMING_QUANTUM_MS / 2;
+    fixture.hidden_timing_skew_ms = MAX_HIDDEN_TIMING_SKEW_MS;
     engine.seal_fixture(&seed, &fixture).unwrap();
     fixture.hidden_timing_skew_ms += 1;
     let err = engine.seal_fixture(&seed, &fixture).unwrap_err();
