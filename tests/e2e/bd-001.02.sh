@@ -697,8 +697,9 @@ run_candidate_build_step() {
         local rch_parsed rch_state rch_worker rch_remote_exit
         rch_parsed="$(python3 "$PARSE_RCH_WORKER_HELPER" "$raw_build_log")"
         IFS='|' read -r rch_state rch_worker rch_remote_exit <<<"$rch_parsed"
+        # RUNNER_KIND describes the host that runs this script. The build ran on the worker that rch names.
         if [[ -n "$rch_worker" && -n "$RUNNER_KIND" ]]; then
-          step_runner_args=(--runner-kind "$RUNNER_KIND" --runner-host "$rch_worker")
+          step_runner_args=(--runner-kind RchWorker --runner-host "$rch_worker")
         fi
         if (( build_rc == 0 )) && [[ "$rch_state" == "OK" && -n "$rch_worker" ]]; then
           status_arg="succeeded"
@@ -747,7 +748,7 @@ run_candidate_build_step() {
       n_parsed="$(python3 "$PARSE_RCH_WORKER_HELPER" "$nightly_raw_log")"
       IFS='|' read -r n_state n_worker _ <<<"$n_parsed"
       if [[ -n "$n_worker" ]]; then
-        nightly_runner_args=(--runner-kind "$RUNNER_KIND" --runner-host "$n_worker")
+        nightly_runner_args=(--runner-kind RchWorker --runner-host "$n_worker")
       fi
       if (( nightly_rc == 0 )) && [[ "$n_state" == "OK" && -n "$n_worker" ]]; then
         nightly_status_arg="succeeded"

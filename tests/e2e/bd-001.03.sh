@@ -93,8 +93,9 @@ record check-ingest 0 "" "$RC" "$MS" "$OUT/check-ingest.json" "" "${STACK[@]}"
 build_command() { # <target> [rch options...]
   local target="$1"
   shift
+  # One job, because a build that needs two free slots on the only Mac worker waits behind every smaller one.
   BUILD=(rch exec "$@" --clean-overlay --base "$COMMIT" --no-overlay --
-    cargo build -v --locked -j 2 --config build.incremental=false -p fquarry-runtime --target "$target")
+    cargo build -v --locked -j 1 --config build.incremental=false -p fquarry-runtime --target "$target")
 }
 
 build() { # <step> <target> [rch options...]
@@ -103,11 +104,11 @@ build() { # <step> <target> [rch options...]
   : >"$OUT/$step.started"
   # rch ends with 103 or 120 if every worker was busy, and with 1 and this message if a worker did not confirm
   # that it took the build. None of these says anything about the build, so ask again.
-  for _ in {1..40}; do
+  for _ in {1..150}; do
     observe "$OUT/$step.log" env RCH_REQUIRE_REMOTE=1 RCH_QUEUE_WHEN_BUSY=1 RCH_VISIBILITY=summary "${BUILD[@]}"
     [[ "$RC" == 103 || "$RC" == 120 ]] ||
       command grep -q 'selection remains unconfirmed' "$OUT/$step.log.stderr" || break
-    sleep 75
+    sleep 20
   done
   echo "$RC $MS" >"$OUT/$step.exit"
 }
@@ -126,7 +127,9 @@ record_build() { # the arguments that `build` had
   echo "$library: $built" >>"$OUT/$step.log"
   record "$step" 0 "" "$RC" "$MS" "$OUT/$step.log" "$problem" "${BUILD[@]}"
 }
-AARCH64=(build-aarch64 aarch64-apple-darwin --worker "${BD00103_MAC_WORKER:-mac-mini-max}")
+# rch gives an Apple target to a Mac worker by itself, and queues it there. It refuses a request that names a busy
+# worker, so BD00103_MAC_WORKER is only for a choice between several Macs.
+AARCH64=(build-aarch64 aarch64-apple-darwin ${BD00103_MAC_WORKER:+--worker "$BD00103_MAC_WORKER"})
 X86_64=(build-x86_64 x86_64-unknown-linux-gnu)
 # The two builds do not depend on each other, so they wait for their workers at the same time.
 build "${AARCH64[@]}" &

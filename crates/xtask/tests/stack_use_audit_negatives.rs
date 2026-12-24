@@ -918,9 +918,9 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
 
     let smoke_log = tmp.path().join("rch_dispatch_ok.jsonl");
     let mut cmd = clean_smoke_command(&root.join("tests/e2e/bd-001.02.sh"));
+    // The host that runs the script is no worker: it answers for the checks, the workers for the builds.
     let output = cmd
-        .arg("--runner-kind")
-        .arg("RchWorker")
+        .args(["--runner-kind", "DsrHost", "--runner-host", "script-host"])
         .current_dir(&root)
         .env("CARGO_TARGET_TMPDIR", tmp.path())
         .env("XTASK_BIN", env!("CARGO_BIN_EXE_xtask"))
@@ -951,6 +951,11 @@ fn smoke_script_dispatches_via_rch_with_explicit_target_and_records_worker_ids()
         .map(|l| serde_json::from_str(l).expect("valid jsonl"))
         .collect();
     assert_eq!(records.len(), 11);
+    assert_eq!(records[0]["step"].as_str(), Some("lock-check"));
+    assert_eq!(
+        records[0]["detail"]["runner_receipt_id"].as_str(),
+        Some("DsrHost@script-host")
+    );
 
     let aarch64 = records
         .iter()
