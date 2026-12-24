@@ -147,8 +147,9 @@ def complete(manifest):
 
 def run():
     day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    print(xtask("cut", "--state-dir", STATE, "--drop-dir", DROP, "--day", day, *signer()))
-    failed = False
+    cut = xtask("cut", "--state-dir", STATE, "--drop-dir", DROP, "--day", day, *signer())
+    print(cut)
+    failed = cut is None  # The older manifests still get their proofs.
     for manifest in sorted(MANIFESTS.glob("[0-9]*.json")):
         if (STATE / "proofs" / manifest.name).exists():
             continue

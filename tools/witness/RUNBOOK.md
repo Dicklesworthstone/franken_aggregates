@@ -73,6 +73,10 @@ As root, from a folder with this directory's files and a Linux `xtask` built thr
   forecasts about aggregates. Both were cut on the first day, so the second carries the day label `2026-12-22.2`.
 - Both stamps are in Bitcoin block 981179. The proven upper bound is 2026-12-22T14:49:54Z. The first forecast's deadline lay
   after it; the second's, 13:00:00Z, lay before it, so the forecast check refuses that one as late.
+- Manifest 4 (2026-12-24) holds the thirteen Day-1 forecasts and two mirror runs. The hourly run could not take them out of the
+  drop folder: the unit makes the drop folder and the state folder two mounts, and the program renamed files from one to the
+  other. Manifest 4 was cut by hand at 00:11Z, with the same program and account, and the service had it stamped. The program
+  copies since then.
 
 ## Use
 
@@ -172,6 +176,7 @@ an older binary refuses a config with a key it does not know, and the daily capt
 
 | Sign | Meaning | Do |
 |---|---|---|
+| the unit failed, with a line `cut: exit …` | there is no manifest for today yet; the submissions wait in the drop folder | fix what the line names; the next hourly run cuts it |
 | `not stamped, will try again` | fewer than two servers answered | nothing; the next run tries again |
 | `waiting (no block yet)` | the servers have not anchored the hash | nothing; it takes hours |
 | `waiting (12 later blocks)` | the anchor block is too young | nothing; about two hours |
