@@ -1,0 +1,216 @@
+# The filings behind the Day-1 forecast of Vulcan's shipments, `rl-agg-01.vmc.shipments.2027q1` (FMT-DATASRC-1; BD-048).
+#
+# `sec.edgar.submissions_vmc` is EDGAR's own list of the issuer's filings. Its address has the form that the API page
+# in `terms_url` documents. The other entries are every Form 10-Q for a first quarter that the captured list holds;
+# `resolution_receipt_id` is the receipt of that capture. Each address is the folder of the accession number and the
+# document that the list names. `tools/forecast/vmc_shipments.py extract` checks each one against the list.
+#
+# Captured once with `fquarry-mirror fetch`. The daily capture does not read this file.
+
+schema_version = "FMT-DATASRC-1"
+roster_id = "m0-day1-vmc-filings"
+milestone = "M0"
+frozen_at_utc = "2026-12-24T03:16:47Z"
+catalog_verified_date = "2026-12-24"
+
+[[sources]]
+source_id = "sec.edgar.submissions_vmc"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_mode = "DirectAppE"
+publisher = "SEC / private filers"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_json_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; one file for one issuer"
+mor_case_refs = ["E776", "E777"]
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2016q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600916000053/vmc-20160331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2017q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600917000011/vmc-20170331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2018q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600918000020/vmc-20180331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2019q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600919000033/vmc-20190331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2020q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600920000015/vmc-20200331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2021q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600921000019/vmc-20210331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2022q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600922000017/vmc-20220331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2023q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600923000013/vmc-20230331x10q.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2024q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600924000009/vmc-20240331.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2025q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000139600925000008/vmc-20250331.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
+
+[[sources]]
+source_id = "sec.edgar.vmc_10q_2026q1"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000162828026028318/vmc-20260331.htm"
+resolution_mode = "IndexResolveAtFreeze"
+resolution_index_url = "https://data.sec.gov/submissions/CIK0001396009.json"
+resolution_receipt_id = "02ef42f5fa170a0dcb72aff0c91ec75fe5a4141d1784698b222e018e3f9cc444"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; tons shipped only, no text"
+mor_case_refs = []
