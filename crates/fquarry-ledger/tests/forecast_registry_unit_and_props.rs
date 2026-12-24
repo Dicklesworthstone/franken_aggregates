@@ -23,15 +23,16 @@ use fquarry_ledger::forecast_registry::{
     CalibrationRecord, CalibrationRegistry, ClaimFamilyId, ClaimFamilyRegistry, ClaimFamilySpec,
     DIGEST_ALGORITHM, Day1TapeHeader, DiscreteForecast, DiscreteForecastAtom, EProcessSpec,
     ExternalAvailabilityBound, FORECAST_BUDGET, FORECAST_COMMITMENT_SCHEMA, FORECAST_ROSTER_SCHEMA,
-    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastTapeStore,
-    FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord, LeadClass, MAX_CRPS_ATOMS,
-    MirrorSnapshotOutcome, NullFamilySpec, NullScope, OpportunityDisposition, OpportunityRoster,
-    OpportunityRow, PUBLICATION_SIGNING_PURPOSE, PublicationWitnessRecord, RawDay1Tape,
-    RawTapeEntry, RowDispositionRecord, SelectionCalibrationSupport, SpendEntry, StreamRole,
-    TapeEntryIndex, TapeTrustStatus, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
-    WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig, alpha_for_index,
-    audit_roster_coverage, binomial_cdf, canonical_forecast_lanes_digest, decode_archived_outcome,
-    decode_commitment_strict, decode_committed_discrete_distribution, decode_committed_probability,
+    FORECAST_TAPE_HEADER_SCHEMA, ForecastCommitment, ForecastInvestigation, ForecastRegistryError,
+    ForecastTapeStore, FrozenScoringBaseline, InferentialDisposition, IntakeWitnessRecord,
+    LeadClass, MAX_CRPS_ATOMS, MirrorSnapshotOutcome, NullFamilySpec, NullScope,
+    OpportunityDisposition, OpportunityRoster, OpportunityRow, PUBLICATION_SIGNING_PURPOSE,
+    PublicationWitnessRecord, RawDay1Tape, RawTapeEntry, RowDispositionRecord,
+    SelectionCalibrationSupport, SpendEntry, StreamRole, TapeEntryIndex, TapeTrustStatus,
+    TimeProofSource, WITNESS_KEY_PREFIX_ED25519, WITNESS_SIGNATURE_ALGORITHM_ED25519,
+    WitnessSignature, WitnessTrustConfig, alpha_for_index, audit_roster_coverage, binomial_cdf,
+    canonical_forecast_lanes_digest, decode_archived_outcome, decode_commitment_strict,
+    decode_committed_discrete_distribution, decode_committed_probability,
     diagnose_discrete_forecast, dot_effective_observations, dot_min_monthly_items,
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, outcome_request, read_bd048_tape_dir,
@@ -1061,6 +1062,107 @@ fn a_witnessed_commitment_that_differs_from_its_frozen_row_is_refused_at_intake(
     }
     // Signed again without a change, the same entry is accepted.
     assert_eq!(import(|_| ()).unwrap().registrations.len(), 1);
+}
+
+/// ADR-FCST-01 holds at import, at a later registration and for a history that was written without it.
+#[test]
+fn a_nowcast_never_shares_a_segment_with_a_strict_forecast() {
+    let (sk, trust) = fixture_keypair();
+    let cut = EvidenceCutId::new("cut.segments").unwrap();
+    let dir = tempdir().unwrap();
+    // The nowcast of December is in `seg.2026.q4`, and the strict forecast of January in the given segment.
+    let with_strict_in = |segment: &str| {
+        let mut tape = build_signed_two_opportunity_tape(&sk, &trust, "preliminary_first_print");
+        let mut roster: OpportunityRoster = serde_json::from_slice(&tape.roster_raw_bytes).unwrap();
+        roster.rows[1].lead_class = LeadClass::StrictForesight;
+        let (bytes, digest) = roster.canonical_bytes_and_digest(None).unwrap();
+        tape.roster_raw_bytes = bytes;
+        for entry in &mut tape.entries {
+            recommit(&sk, entry, |said| said.roster_digest = digest.clone());
+        }
+        recommit(&sk, &mut tape.entries[1], |said| {
+            said.lead_class = LeadClass::StrictForesight;
+            said.segment = segment.into();
+        });
+        tape
+    };
+    let (shared, apart) = (
+        with_strict_in("seg.2026.q4"),
+        with_strict_in("seg.2026.q4.strict"),
+    );
+    let import = |name: &str, tape: &RawDay1Tape| {
+        ForecastTapeStore::import_or_verify(dir.path().join(name), tape, &trust, &cut, false, None)
+    };
+    let assert_refused = |error: ForecastRegistryError| {
+        assert_eq!((error.code(), error.exit_code()), ("FQUARRY-REF-222", 8));
+        assert!(
+            error
+                .message()
+                .contains("a nowcast needs a segment of its own"),
+            "{error:?}"
+        );
+    };
+
+    assert_refused(import("shared", &shared).unwrap_err());
+    assert!(!dir.path().join("shared").exists());
+    import("apart", &apart).unwrap();
+
+    let mut nowcast_only = shared.clone();
+    nowcast_only.entries.pop();
+    let mut store = import("later", &nowcast_only).unwrap();
+    let head = store.head().clone();
+    let refused = store.register_witnessed_entry(&shared.entries[1], &trust, false);
+    assert_refused(refused.unwrap_err());
+    assert_eq!(store.head(), &head);
+
+    // Both forecasts are witnessed, stored and hashed as they should be, but they share the segment.
+    for at_import in [true, false] {
+        let name = format!("history-{at_import}");
+        let root = dir.path().join(&name);
+        let tape = if at_import { &apart } else { &nowcast_only };
+        let mut store = import(&name, tape).unwrap();
+        if !at_import {
+            store
+                .register_witnessed_entry(&apart.entries[1], &trust, false)
+                .unwrap();
+        }
+        let mut strict = store.state().registrations["opp.bls.wpu1321.2027-01"].clone();
+        let inputs = strict.inputs.clone();
+        let put = |purpose: &str, raw: &[u8]| {
+            let context = ExchangeExpectation::new(
+                purpose,
+                &inputs,
+                ExpectedParent::Head(store.state().roster_cas_ref.digest().clone()),
+                "bd020-importer",
+                "public-monitor-lane",
+                BodyEncoding::Opaque,
+            )
+            .unwrap();
+            let manifest = context.manifest_for(raw).unwrap();
+            let stored = store.cas().put_exchange(raw, &manifest, &context).unwrap();
+            stored.digest().clone()
+        };
+        let entry = &shared.entries[1];
+        let (said, _, digest) = decode_commitment_strict(&entry.commitment_raw_bytes).unwrap();
+        strict.id = format!("fcst.{}", &digest.as_str()[..16]);
+        strict.segment = said.segment;
+        strict.commitment = digest;
+        strict.cas_commitment_ref = put("forecast_commitment_raw", &entry.commitment_raw_bytes);
+        strict.cas_witness_ref = put("forecast_witness_raw", &entry.witness_raw_bytes);
+        strict.cas_time_evidence_ref = entry
+            .time_evidence
+            .as_deref()
+            .map(|raw| put("forecast_time_evidence_raw", raw));
+        rewrite_forecast_journal(&root, |frames| {
+            let recorded = if at_import {
+                &mut frames[0]["event"]["registrations"][1]
+            } else {
+                &mut frames[1]["event"]["registration"]
+            };
+            *recorded = serde_json::to_value(&strict).unwrap();
+        });
+        assert_refused(ForecastTapeStore::open_existing(&root).unwrap_err());
+    }
 }
 
 #[test]
@@ -3370,11 +3472,24 @@ fn shared_types_exact_binomial_cutoffs_and_gate_fcst_03_dot_monitor() {
     );
 
     // Shared types canonical JCS round-trip & registry checks:
-    let (nf_bytes, _) = monitor.null_family.to_canonical_jcs().unwrap();
-    let (nf_rt, _): (NullFamilySpec, _) =
-        from_strict_json(&nf_bytes, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
-    assert_eq!(nf_rt, monitor.null_family);
-    assert_eq!(nf_rt.scope, NullScope::UniformOverRegisteredRegimes);
+    assert_eq!(
+        monitor.null_family.scope,
+        NullScope::UniformOverRegisteredRegimes
+    );
+    for scope in [
+        NullScope::AverageUnderGenerator,
+        NullScope::UniformOverRegisteredRegimes,
+        NullScope::UniformOverNullFamily,
+    ] {
+        let family = NullFamilySpec {
+            scope,
+            ..monitor.null_family.clone()
+        };
+        let (nf_bytes, _) = family.to_canonical_jcs().unwrap();
+        let (nf_rt, _): (NullFamilySpec, _) =
+            from_strict_json(&nf_bytes, DecodeBudget::new(65536, 65536, 16, 1024)).unwrap();
+        assert_eq!(nf_rt, family);
+    }
 
     let (ae_bytes, _) = monitor.alarm_event.to_canonical_jcs().unwrap();
     let (ae_rt, _): (AlarmEventSpec, _) =

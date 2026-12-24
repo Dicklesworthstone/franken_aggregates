@@ -3163,6 +3163,28 @@ struct ValidatedTape {
     validated_entries: Vec<ValidatedEntry>,
 }
 
+fn segment_of(registration: &ForecastRegistration) -> (&String, LeadClass) {
+    (&registration.segment, registration.lead_class)
+}
+
+/// Refuses a nowcast in a segment of strict forecasts, and the reverse (ADR-FCST-01). `admitted` holds the segment and
+/// lead class of every forecast before this one.
+fn require_one_lead_class<'a>(
+    mut admitted: impl Iterator<Item = (&'a String, LeadClass)>,
+    (segment, lead_class): (&String, LeadClass),
+    lane: &str,
+) -> Result<(), ForecastRegistryError> {
+    if admitted.any(|(other, its_class)| other == segment && its_class != lead_class) {
+        return Err(ForecastRegistryError::chronology_or_roster(
+            format!(
+                "segment `{segment}` holds both lead classes: a nowcast needs a segment of its own (ADR-FCST-01)"
+            ),
+            lane,
+        ));
+    }
+    Ok(())
+}
+
 /// Phase-1 pure in-memory validation of a complete [`RawDay1Tape`] BEFORE any CAS or journal write.
 fn validate_raw_tape(
     tape: &RawDay1Tape,
@@ -3318,6 +3340,13 @@ fn validate_raw_tape(
                 &row.lane,
             ));
         }
+        require_one_lead_class(
+            validated_entries
+                .iter()
+                .map(|e| (&e.commitment.segment, e.commitment.lead_class)),
+            (&commitment.segment, commitment.lead_class),
+            &commitment.lane,
+        )?;
 
         // 5. Chronology checks (N1 late -> 308; N5 early disclosure -> 222; StrictForesight valid_at -> 222; N7 known_at -> 222).
         let witness_upper = witness.upper_time_bound_ns.ok_or_else(|| {
@@ -4591,6 +4620,11 @@ impl ForecastTapeStore {
                                 &reg.lane,
                             ));
                         }
+                        require_one_lead_class(
+                            reg_map.values().map(segment_of),
+                            segment_of(&reg),
+                            &reg.lane,
+                        )?;
                         genesis_commitments.insert(reg.opportunity.clone(), reg.commitment.clone());
                         disp_map.insert(reg.opportunity.clone(), OpportunityDisposition::Pending);
                         reg_map.insert(reg.opportunity.clone(), reg);
@@ -4630,6 +4664,11 @@ impl ForecastTapeStore {
                         st.roster_cas_ref.digest(),
                         &cut,
                         &registration,
+                    )?;
+                    require_one_lead_class(
+                        st.registrations.values().map(segment_of),
+                        segment_of(&registration),
+                        &registration.lane,
                     )?;
                     st.dispositions.insert(
                         registration.opportunity.clone(),
@@ -5040,6 +5079,11 @@ impl ForecastTapeStore {
             return Ok((existing.clone(), false));
         }
         require_unfilled_opportunity(&self.state, &ve.commitment.opportunity)?;
+        require_one_lead_class(
+            self.state.registrations.values().map(segment_of),
+            (&ve.commitment.segment, ve.commitment.lead_class),
+            &ve.commitment.lane,
+        )?;
         if self.head.frame_count >= MAX_TAPE_JOURNAL_FRAMES as u64 {
             return Err(ForecastRegistryError::chronology_or_roster(
                 "forecast journal frame budget exhausted",

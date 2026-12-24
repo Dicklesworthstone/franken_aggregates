@@ -812,6 +812,10 @@ identity, target, model, segment, units, baseline and time bounds must reproduce
 the frozen roster. Duplicate or foreign registrations/dispositions and synthetic records claiming
 original capture are refused. Historical replay retains the roster's pinned lane-registry digest.
 
+A segment holds forecasts of one lead class, because a nowcast may use what is known within the period and a strict
+forecast may not (ADR-FCST-01). Import, later registration and replay refuse the second class with FQUARRY-REF-222
+(exit 8), and nothing is written.
+
 For each resolved receipt, replay reloads the committed predictions and archived actual outcome,
 recomputes both exact losses and checks the recorded values, target vintage and closure.
 Unresolved or retrospective receipts carry no scores. Recomputing journal hashes cannot make altered
