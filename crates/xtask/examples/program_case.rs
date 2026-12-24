@@ -6,10 +6,11 @@
 //! and `--pins` is the folder with these programs and their build records, which the gate's script makes.
 //! `xtask::external_case` describes the other options.
 //!
-//! A case runs its command twice, each time in an empty folder and without any environment. It finds the one line of
-//! JSON that the program wrote, and it holds if both runs gave the same bytes and the same exit code. This program does
-//! not know the answers. Three things of a line can't be predicted digit by digit, and `cases.toml` says where they are:
-//! members that do not count, texts of which only some words count, and enclosures of a number.
+//! A case runs its command twice, each time in a new folder that holds only the files the case names, and without any
+//! environment. It finds the one line of JSON that the program wrote, and it holds if both runs gave the same bytes and
+//! the same exit code. This program does not know the answers. Three things of a line can't be predicted digit by digit,
+//! and `cases.toml` says where they are: members that do not count, texts of which only some words count, and enclosures
+//! of a number.
 
 #[allow(
     dead_code,
@@ -20,7 +21,10 @@ mod pins;
 mod shipped;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Display;
+use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json};
@@ -46,7 +50,8 @@ struct Given {
 struct Case {
     name: String,
     program: String,
-    /// The arguments. `@` stands before the path of a file of the commit.
+    /// The arguments. `@` stands before the path of a file or folder of the commit, which the program finds in its own
+    /// folder.
     words: Vec<String>,
     /// Members that do not count.
     #[serde(default)]
@@ -108,6 +113,34 @@ fn counted(mut line: Value, case: &Case) -> Result<Value, String> {
     Ok(line)
 }
 
+/// Copies a file, or a folder with all that is in it, to a place where nothing is yet.
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.is_dir() {
+        return fs::write(to, read(from)?).map_err(text);
+    }
+    fs::create_dir(to).map_err(text)?;
+    for entry in fs::read_dir(from).map_err(text)? {
+        let entry = entry.map_err(text)?;
+        copy(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// The arguments of a command that runs in `folder`. The runtime lets a program name only files of its own folder, so
+/// each file or folder of the commit is copied there, and the argument is its bare name.
+fn arguments(words: &[String], tree: &Path, folder: &Path) -> Result<Vec<String>, String> {
+    let argument = |word: &String| {
+        let Some(file) = word.strip_prefix('@').map(Path::new) else {
+            return Ok(word.clone());
+        };
+        let name = file.file_name().and_then(OsStr::to_str);
+        let name = name.ok_or_else(|| format!("`{word}` names no file"))?;
+        copy(&tree.join(file), &folder.join(name))?;
+        Ok(name.to_owned())
+    };
+    words.iter().map(argument).collect()
+}
+
 struct Gate {
     options: Options,
     given: Given,
@@ -140,13 +173,9 @@ impl Gate {
     fn run(&self, name: &str) -> Result<Finding, String> {
         let case = self.given.cases.iter().find(|case| case.name == name);
         let case = case.ok_or_else(|| format!("unknown case `{name}`"))?;
-        let word = |word: &String| match word.strip_prefix('@') {
-            Some(file) => self.options.tree.join(file).to_string_lossy().into_owned(),
-            None => word.clone(),
-        };
-        let words: Vec<String> = case.words.iter().map(word).collect();
         let once = || {
             let folder = TempDir::new().map_err(text)?;
+            let words = arguments(&case.words, &self.options.tree, folder.path())?;
             self.shipped.line(&case.program, folder.path(), &words)
         };
         let (first, again) = (once()?, once()?);
@@ -225,6 +254,25 @@ mod tests {
         ] {
             assert!(counted(line.clone(), &case(missing)).is_err(), "{missing}");
         }
+    }
+
+    #[test]
+    fn a_program_finds_a_file_of_the_commit_in_its_own_folder() {
+        let (tree, folder) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        fs::create_dir_all(tree.path().join("a/d")).unwrap();
+        fs::write(tree.path().join("a/b.json"), "{}").unwrap();
+        fs::write(tree.path().join("a/d/e.json"), "[]").unwrap();
+        let given = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();
+            arguments(&words, tree.path(), folder.path())
+        };
+        assert_eq!(given(&["@a/b.json", "x"]).unwrap(), ["b.json", "x"]);
+        assert_eq!(fs::read(folder.path().join("b.json")).unwrap(), b"{}");
+        assert_eq!(given(&["@a"]).unwrap(), ["a"], "a whole folder");
+        assert_eq!(fs::read(folder.path().join("a/b.json")).unwrap(), b"{}");
+        assert_eq!(fs::read(folder.path().join("a/d/e.json")).unwrap(), b"[]");
+        assert!(given(&["@a/c.json"]).is_err(), "a file that is not there");
+        assert!(given(&["@"]).is_err(), "no name");
     }
 
     #[test]

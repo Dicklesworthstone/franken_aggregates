@@ -1,0 +1,139 @@
+{
+  "schema": "fquarry.bootstrap_logs.v1",
+  "milestones": {"M0": [
+    {"bead_id": "BD-001", "steps": [
+      ["allowlist", 0], ["stack-use", 0], ["manifest-match", 0], ["controls", 0], ["handoff", 0]
+    ]},
+    {"bead_id": "BD-001.01", "steps": [
+      ["check-tree", 0], ["positive-control", 0], ["negative-control-N1", 8], ["negative-control-N2", 8],
+      ["negative-control-N3", 8], ["negative-control-N4", 8], ["negative-control-N5", 8], ["negative-control-N6", 8],
+      ["negative-control-N7", 8], ["negative-control-N8", 8], ["negative-control-N9", 8], ["negative-control-N10", 8],
+      ["negative-control-N11", 8], ["negative-control-N12", 8]
+    ]},
+    {"bead_id": "BD-001.02", "steps": [
+      ["lock-check", 0], ["graph-aarch64", 0], ["graph-x86_64", 0], ["build-aarch64", 0], ["build-x86_64", 0],
+      ["negative-control-NC1", 8], ["negative-control-NC2", 8], ["negative-control-NC3", 8],
+      ["negative-control-NC4", 8], ["negative-control-NC5", 8], ["negative-control-NC6", 8]
+    ]},
+    {"bead_id": "BD-003", "steps": [
+      ["build", 0], ["exit-classes", 0], ["decode", 0], ["flag-mutations", 0], ["malformed", 0], ["round-trips", 0],
+      ["decoder-negatives", 0], ["strict-json", 0], ["signed-bytes", 0]
+    ]},
+    {"bead_id": "BD-004", "steps": [
+      ["moisture", 0], ["metric", 0], ["asp", 0], ["moisture-missing-basis", 3], ["asp-missing-basis", 3],
+      ["cut-dst-first", 0], ["cut-dst-second", 0], ["cut-late-recovery", 0], ["cut-superseded-approval", 0],
+      ["cut-replay", 0], ["property-suite", 0]
+    ]},
+    {"bead_id": "BD-005", "steps": [
+      ["kat-agg-04-exact", 0], ["kat-agg-04-literal", 0], ["exact-ratio-boundaries", 0], ["zero-denominator", 3],
+      ["overflow", 3], ["mixed-currency", 3], ["property-suite", 0]
+    ]},
+    {"bead_id": "BD-006", "steps": [
+      ["world-family", 0], ["absence", 0], ["two-tickets", 0], ["revision", 0], ["double-count", 3], ["alias", 4],
+      ["joint-uncertainty", 0], ["influence", 0], ["missing-root-and-false-proof", 8], ["bounds", 0],
+      ["claim-audit", 0], ["decision-card", 0]
+    ]},
+    {"bead_id": "BD-008", "steps": [
+      ["01-open-empty-cell", 0], ["02-cas-put-and-verify", 0], ["03-reserve-60", 0], ["04-fulfil-60", 0],
+      ["05-interruption", 5], ["06-lost-acknowledgement", 9], ["07-exact-retry", 0], ["08-changed-payload", 6],
+      ["09-new-occurrence", 0], ["10-ticket-accepted-twice", 0], ["11-verify-final-head", 0],
+      ["bytes-exchange-round-trip", 0], ["bytes-journal-round-trip", 0], ["bytes-cell-round-trip", 0]
+    ]},
+    {"bead_id": "BD-017", "steps": [
+      ["build", 0], ["write-valid", 0], ["check-valid", 0], ["neg-gap", 8], ["neg-reorder", 8], ["neg-duplicate", 8],
+      ["neg-broken-link", 8], ["neg-truncated", 8], ["neg-extra-step", 8], ["neg-non-canonical-encoding", 8]
+    ]},
+    {"bead_id": "BD-018.01", "steps": [
+      ["roster-freeze", 0], ["terms:msha.index", 0], ["capture:msha.index", 0], ["terms:msha.mines", 0],
+      ["capture:msha.mines", 0], ["terms:msha.ctrl_hist", 0], ["capture:msha.ctrl_hist", 0], ["terms:msha.hours", 0],
+      ["capture:msha.hours", 0], ["terms:msha.hours_def", 0], ["capture:msha.hours_def", 0],
+      ["terms:msha.prod_quarterly", 0], ["capture:msha.prod_quarterly", 5], ["terms:usgs.mis_conagg", 0],
+      ["capture:usgs.mis_conagg", 0], ["terms:usgs.mis_conagg_hub", 0], ["capture:usgs.mis_conagg_hub", 0],
+      ["terms:usgs.mis_conagg_xlsx", 0], ["capture:usgs.mis_conagg_xlsx", 5], ["terms:usgs.agg_ts", 0],
+      ["capture:usgs.agg_ts", 0], ["terms:usgs.mcs_stone", 0], ["capture:usgs.mcs_stone", 0],
+      ["terms:usgs.mcs_sg", 0], ["capture:usgs.mcs_sg", 0], ["terms:pa.dep_im", 0], ["capture:pa.dep_im", 0],
+      ["terms:pa.dep_im.2025_summary", 0], ["capture:pa.dep_im.2025_summary", 0], ["terms:pa.dep_im.2012", 0],
+      ["capture:pa.dep_im.2012", 5], ["terms:pa.dep_im.2013", 0], ["capture:pa.dep_im.2013", 5],
+      ["terms:pa.dep_im.2014", 0], ["capture:pa.dep_im.2014", 5], ["terms:pa.dep_im.2015", 0],
+      ["capture:pa.dep_im.2015", 5], ["terms:pa.dep_im.2016", 0], ["capture:pa.dep_im.2016", 5],
+      ["terms:pa.dep_im.2017", 0], ["capture:pa.dep_im.2017", 5], ["terms:pa.dep_im.2018", 0],
+      ["capture:pa.dep_im.2018", 5], ["terms:pa.dep_im.2019", 0], ["capture:pa.dep_im.2019", 5],
+      ["terms:pa.dep_im.2020", 0], ["capture:pa.dep_im.2020", 5], ["terms:pa.dep_im.2021", 0],
+      ["capture:pa.dep_im.2021", 5], ["terms:pa.dep_im.2022", 0], ["capture:pa.dep_im.2022", 5],
+      ["terms:pa.dep_im.2023", 0], ["capture:pa.dep_im.2023", 5], ["terms:pa.dep_im.2024", 0],
+      ["capture:pa.dep_im.2024", 5], ["terms:va.dmm", 0], ["capture:va.dmm", 0], ["terms:va.dmm.active_permits", 0],
+      ["capture:va.dmm.active_permits", 0], ["terms:va.dmm.hub", 0], ["capture:va.dmm.hub", 0], ["terms:ok.dom", 0],
+      ["capture:ok.dom", 0], ["terms:ok.dom.2020_company", 0], ["capture:ok.dom.2020_company", 0],
+      ["terms:ok.dom.index", 0], ["capture:ok.dom.index", 0], ["terms:ok.dom.2024_operator", 0],
+      ["capture:ok.dom.2024_operator", 5], ["terms:ok.dom.2021_revised", 0], ["capture:ok.dom.2021_revised", 5],
+      ["terms:txdot.crsqc", 0], ["capture:txdot.crsqc", 0], ["terms:txdot.mpl_hub", 0], ["capture:txdot.mpl_hub", 0],
+      ["terms:txdot.brsqc", 0], ["capture:txdot.brsqc", 0], ["terms:txdot.brsqc_legacy_404", 0],
+      ["capture:txdot.brsqc_legacy_404", 5], ["terms:wa.wsdot", 0], ["capture:wa.wsdot", 0],
+      ["terms:wa.wsdot.asa_sample", 0], ["capture:wa.wsdot.asa_sample", 0], ["terms:wa.wsdot.uba", 0],
+      ["capture:wa.wsdot.uba", 0], ["terms:or.odot_dogami", 0], ["capture:or.odot_dogami", 0],
+      ["terms:or.odot_dogami.dogami", 0], ["capture:or.odot_dogami.dogami", 0], ["terms:txdot.bids", 0],
+      ["capture:txdot.bids", 0], ["terms:txdot.bids_dashboard", 0], ["capture:txdot.bids_dashboard", 0],
+      ["terms:bls.ppi", 0], ["capture:bls.ppi", 0], ["terms:bls.ppi_notice", 0], ["capture:bls.ppi_notice", 0],
+      ["terms:bls.ppi_discontinued_21231", 0], ["capture:bls.ppi_discontinued_21231", 5],
+      ["terms:bls.ppi_discontinued_212311", 0], ["capture:bls.ppi_discontinued_212311", 5],
+      ["terms:bls.ppi_discontinued_212313", 0], ["capture:bls.ppi_discontinued_212313", 5],
+      ["terms:bls.ppi_discontinued_212319", 0], ["capture:bls.ppi_discontinued_212319", 5],
+      ["terms:bls.ppi_discontinued_132101213", 0], ["capture:bls.ppi_discontinued_132101213", 5],
+      ["terms:bls.qcew", 0], ["capture:bls.qcew", 0], ["terms:bls.oews", 0], ["capture:bls.oews", 0],
+      ["terms:eia.diesel", 0], ["capture:eia.diesel", 0], ["terms:eia.power", 0], ["capture:eia.power", 0],
+      ["terms:eia.power_861", 0], ["capture:eia.power_861", 0], ["terms:sec.edgar", 0], ["capture:sec.edgar", 0],
+      ["terms:sec.edgar.efts", 0], ["capture:sec.edgar.efts", 0], ["terms:sec.edgar.rule_1304", 0],
+      ["capture:sec.edgar.rule_1304", 0], ["terms:sec.edgar.companyfacts", 0], ["capture:sec.edgar.companyfacts", 5],
+      ["terms:sec.edgar.submissions", 0], ["capture:sec.edgar.submissions", 5], ["terms:doj_ftc.cases", 0],
+      ["capture:doj_ftc.cases", 0], ["terms:doj_ftc.doc_1999_2492", 0], ["capture:doj_ftc.doc_1999_2492", 0],
+      ["terms:doj_ftc.doc_cemex_rinker", 0], ["capture:doj_ftc.doc_cemex_rinker", 0], ["terms:doj_ftc.doc_md_mlm", 0],
+      ["capture:doj_ftc.doc_md_mlm", 0], ["terms:doj_ftc.doc_vmc_flrock", 0], ["capture:doj_ftc.doc_vmc_flrock", 0],
+      ["terms:doj_ftc.doc_502356", 0], ["capture:doj_ftc.doc_502356", 0], ["terms:doj_ftc.doc_fr_2018_00578", 0],
+      ["capture:doj_ftc.doc_fr_2018_00578", 0], ["terms:doj_ftc.doc_fr_2018_14192", 0],
+      ["capture:doj_ftc.doc_fr_2018_14192", 0], ["terms:doj_ftc.doc_ftc_1710230_crh", 0],
+      ["capture:doj_ftc.doc_ftc_1710230_crh", 0], ["terms:doj_ftc.doc_1453206", 0],
+      ["capture:doj_ftc.doc_1453206", 0], ["terms:doj_ftc.doc_nj_asphalt", 0], ["capture:doj_ftc.doc_nj_asphalt", 0],
+      ["terms:doj_ftc.ftc_c4131", 0], ["capture:doj_ftc.ftc_c4131", 5], ["terms:doj_ftc.ftc_c4014", 0],
+      ["capture:doj_ftc.ftc_c4014", 5], ["terms:doj_ftc.ftc_c4519", 0], ["capture:doj_ftc.ftc_c4519", 5],
+      ["terms:doj_ftc.ftc_d9402", 0], ["capture:doj_ftc.ftc_d9402", 5], ["terms:dot.ntad", 0],
+      ["capture:dot.ntad", 0], ["terms:dot.ntad.hub", 0], ["capture:dot.ntad.hub", 0],
+      ["terms:dot.ntad.staa_roads", 0], ["capture:dot.ntad.staa_roads", 5], ["terms:usace.water", 0],
+      ["capture:usace.water", 0], ["terms:usace.water.wcsc_cargo", 0], ["capture:usace.water.wcsc_cargo", 0],
+      ["terms:dot.faf5_6", 0], ["capture:dot.faf5_6", 0], ["terms:dot.faf5_6.rosap", 0],
+      ["capture:dot.faf5_6.rosap", 0], ["terms:dot.faf5_6.faf6_guide", 0], ["capture:dot.faf5_6.faf6_guide", 0],
+      ["terms:tceq.apo", 0], ["capture:tceq.apo", 0], ["terms:tceq.apo.goto", 0], ["capture:tceq.apo.goto", 0],
+      ["terms:tceq.apo.permcrush", 0], ["capture:tceq.apo.permcrush", 0], ["terms:nc.deq_dot", 0],
+      ["capture:nc.deq_dot", 0], ["terms:nc.deq_dot.suppliers_pdf", 0], ["capture:nc.deq_dot.suppliers_pdf", 0],
+      ["terms:nc.deq_dot.apl", 0], ["capture:nc.deq_dot.apl", 0], ["terms:epa.ejscreen_pedp", 0],
+      ["capture:epa.ejscreen_pedp", 0], ["terms:epa.ejscreen_retired_404", 0],
+      ["capture:epa.ejscreen_retired_404", 5], ["terms:hifld.geoplatform_404", 0],
+      ["capture:hifld.geoplatform_404", 5], ["terms:wa.dnr_active_permits_404", 0],
+      ["capture:wa.dnr_active_permits_404", 5], ["terms:mn.dot_aggregate_404", 0],
+      ["capture:mn.dot_aggregate_404", 5], ["terms:ny.dot_approved_404", 0], ["capture:ny.dot_approved_404", 5],
+      ["terms:fhwa.producers_soft_error", 0], ["capture:fhwa.producers_soft_error", 5], ["terms:ca.dmr_mines", 0],
+      ["capture:ca.dmr_mines", 0], ["terms:ca.cgs", 0], ["capture:ca.cgs", 0], ["terms:on.mnr_ara", 0],
+      ["capture:on.mnr_ara", 0], ["terms:on.toarc", 0], ["capture:on.toarc", 0], ["terms:ca.npri", 0],
+      ["capture:ca.npri", 0], ["canary-soft-200", 5], ["canary-soft-200-hifld", 5], ["terms:control.timeout", 0],
+      ["timeout", 5], ["archive-substitute", 0], ["sec-budget-missing-ua", 5], ["sec-budget", 0],
+      ["sec-budget-restart", 0], ["sec-budget-both-processes", 0], ["agent-mirror-write", 7], ["cas-tamper", 8],
+      ["stand-in", 8], ["audit", 0]
+    ]},
+    {"bead_id": "BD-048", "steps": [
+      ["check-lanes", 0], ["freeze-roster", 0], ["write-commitment/rl-agg-03.wpu1321.2026-12", 0],
+      ["write-commitment/rl-agg-03.wpu1321.2027-01", 0], ["write-commitment/rl-agg-03.wpu1321.2027-02", 0],
+      ["write-commitment/rl-agg-03.wpu1321.2027-03", 0], ["write-commitment/rl-agg-02.stone.us.2026q4", 0],
+      ["write-commitment/rl-agg-02.sand-gravel.us.2026q4", 0], ["write-commitment/rl-agg-02.stone.tx.2026q4", 0],
+      ["write-commitment/rl-agg-02.sand-gravel.tx.2026q4", 0], ["write-commitment/rl-agg-02.stone.us.2027q1", 0],
+      ["write-commitment/rl-agg-02.sand-gravel.us.2027q1", 0], ["write-commitment/rl-agg-02.stone.tx.2027q1", 0],
+      ["write-commitment/rl-agg-02.sand-gravel.tx.2027q1", 0], ["write-commitment/rl-agg-01.vmc.shipments.2027q1", 0],
+      ["write-commitment/rl-agg-05.msha.hours.2027q1", 0], ["check-witness/rl-agg-03.wpu1321.2026-12", 0],
+      ["check-witness/rl-agg-03.wpu1321.2027-01", 0], ["check-witness/rl-agg-03.wpu1321.2027-02", 0],
+      ["check-witness/rl-agg-03.wpu1321.2027-03", 0], ["check-witness/rl-agg-02.stone.us.2026q4", 0],
+      ["check-witness/rl-agg-02.sand-gravel.us.2026q4", 0], ["check-witness/rl-agg-02.stone.tx.2026q4", 0],
+      ["check-witness/rl-agg-02.sand-gravel.tx.2026q4", 0], ["check-witness/rl-agg-02.stone.us.2027q1", 0],
+      ["check-witness/rl-agg-02.sand-gravel.us.2027q1", 0], ["check-witness/rl-agg-02.stone.tx.2027q1", 0],
+      ["check-witness/rl-agg-02.sand-gravel.tx.2027q1", 0], ["check-witness/rl-agg-01.vmc.shipments.2027q1", 0],
+      ["check-witness/rl-agg-05.msha.hours.2027q1", 0], ["check-log", 0], ["seal-tape", 0], ["verify-tape", 0]
+    ]}
+  ]}
+}
