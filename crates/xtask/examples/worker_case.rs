@@ -556,7 +556,8 @@ impl Cases for Worker {
 
     fn run(&self, case: &str) -> Result<Finding, String> {
         let gate = self.0.as_ref().map_err(String::clone)?;
-        let worker = gate.program(WORKER);
+        // A missing worker too is named in the programs folder: `Shipped` lets no command name a path elsewhere.
+        let (worker, missing) = (gate.program(WORKER), gate.program("no-such-worker"));
         match case {
             "schedules" => gate.schedules(),
             "timeout-reap" => gate.timeout_reap(),
@@ -564,7 +565,7 @@ impl Cases for Worker {
             "cancel-post" => gate.cancel_post(),
             "crash" => gate.crash(),
             "io-failure" => gate.failed(&["--worker-bin", &worker, "--worker-mode", "io-fail"]),
-            "no-worker" => gate.failed(&["--worker-bin", "/no-such-worker", "--optional-worker"]),
+            "no-worker" => gate.failed(&["--worker-bin", &missing, "--optional-worker"]),
             "agg-time" => gate.agg_time(),
             "neg-early-release" => gate.early_release(),
             "neg-forged-witness" => gate.forged_witness(),
