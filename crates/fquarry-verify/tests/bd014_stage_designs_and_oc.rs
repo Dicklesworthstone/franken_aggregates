@@ -27,6 +27,18 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// What `tools/oc/oc_suite.py` prints for one number.
+fn oc_suite(option: &str, number: i32) -> Value {
+    let ran = Command::new("python3")
+        .arg("-I")
+        .arg(repo_root().join("tools/oc/oc_suite.py"))
+        .args([option, &number.to_string()])
+        .output()
+        .expect("run oc_suite.py");
+    assert!(ran.status.success(), "{option} {number}");
+    serde_json::from_slice(&ran.stdout).expect("one JSON answer")
+}
+
 #[test]
 fn real_plan_stage_rows_and_python_blake3_parity() {
     let root = repo_root();
@@ -451,86 +463,105 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
-    // Property (a): lint passes iff every M0 stage key has a design and every M1 stage has its producer slot.
+    // Property (a): the lint passes iff every M0 stage key has exactly one design (deterministic, statistical, or the
+    // producer's registration) and every later one its producer slot. Otherwise it names each other key, and only those.
     #[test]
     fn prop_stage_coverage_passes_iff_all_covered(
-        m0_count in 1usize..=8,
-        m1_count in 1usize..=6,
-        drop_idx in proptest::option::of(0usize..14),
+        now in prop::collection::vec(prop_oneof![9 => 0u8..3, 1 => 3u8..6], 1..=8),
+        later in prop::collection::vec(prop_oneof![9 => 0u8..1, 1 => 1u8..4], 1..=6),
     ) {
-        let mut rows = Vec::new();
-        let mut designs = Vec::new();
-        for i in 0..m0_count {
-            let gate = format!("GATE-M0-{i:02}");
-            let bead = format!("BD-{:03}", i + 1);
-            let k = compute_stage_key("M0", &gate, "scope", "exit", &bead);
-            rows.push(Section45StageRow {
-                stage_key: k.clone(),
-                milestone: "M0".into(),
-                gate: gate.clone(),
-                scope: "scope".into(),
+        let root = repo_root();
+        let script = "tools/oc/oc_suite.py";
+        let script_digest = blake3_wire_digest(&fs::read(root.join(script)).unwrap());
+        let wall = "crates/fquarry-verify/fixtures/known_answers/gate-wall-01/stage.json";
+        let wall_stage: Value = serde_json::from_slice(&fs::read(root.join(wall)).unwrap()).unwrap();
+        let registered = &wall_stage["registration"];
+        let wall_controls = &registered["operating_characteristic"]["Deterministic"]["mutated_controls"];
+
+        let (mut rows, mut designs, mut power) = (Vec::new(), Vec::new(), Vec::new());
+        let mut uncovered = BTreeSet::new();
+        let states = now.iter().map(|state| ("M0", *state)).chain(later.iter().map(|state| ("M1", *state)));
+        for (at, (milestone, state)) in states.enumerate() {
+            let (gate, bead) = ("GATE-WALL-01", format!("BD-{at:03}"));
+            let key = compute_stage_key(milestone, gate, "scope", "exit", &bead);
+            let slot = |producer: &str| StageDesignKind::ProducerSlot {
+                producer: producer.into(),
+                design_milestone: "M1".into(),
+            };
+            let deterministic = StageDesignKind::Deterministic {
+                expected_roster: "crates/fquarry-verify/tests/fixtures/bd014_roster.json".into(),
+                mutated_controls: "neg-undated-url".into(),
+            };
+            let (kinds, covered) = match (milestone, state) {
+                ("M0", 0) => (vec![deterministic], true),
+                ("M0", 1) => (vec![StageDesignKind::Statistical {
+                    sampling_unit: "month".into(),
+                    dependence: "icc=0.05".into(),
+                    hypotheses: "H0<=0.05".into(),
+                    tail: "upper".into(),
+                    threshold: "341.8".into(),
+                    allocated_error: "0.05".into(),
+                    p_pass_at_good: "0.95".into(),
+                    p_pass_at_bad: "0.05".into(),
+                    script_path: script.into(),
+                    script_digest: script_digest.clone(),
+                }], true),
+                ("M0", 2) => (vec![StageDesignKind::ProducerRegistered {
+                    producer: bead.clone(),
+                    expected_roster: wall.into(),
+                    mutated_controls: wall_controls.as_str().unwrap().into(),
+                }], true),
+                ("M0", 3) => (vec![slot(&bead)], false),
+                ("M0", 4) => (vec![deterministic.clone(), deterministic], false),
+                ("M1", 0) => (vec![slot(&bead)], true),
+                ("M1", 1) => (vec![slot("")], false),
+                ("M1", 2) => (vec![slot(&bead), slot(&bead)], false),
+                _ => (vec![], false),
+            };
+            if !covered {
+                uncovered.insert(key.as_str().to_owned());
+            }
+            if (milestone, state) == ("M0", 1) {
+                power.push(PowerRegisterRow {
+                    stage_key: key.clone(),
+                    gate: gate.into(),
+                    milestone: milestone.into(),
+                    n_req: "342".into(),
+                    mde: "0.02".into(),
+                    rho: "0.05".into(),
+                    tail: "upper".into(),
+                    projected_date: "2028-11-30".into(),
+                    script_path: script.into(),
+                    script_digest: script_digest.clone(),
+                });
+            }
+            designs.extend(kinds.into_iter().map(|design| StageDesignEntry {
+                stage_key: key.clone(),
+                milestone: milestone.into(),
+                gate: gate.into(),
                 treatment: "exit".into(),
                 wp: "WP-01".into(),
                 bead: bead.clone(),
                 fallback: "date moves".into(),
-            });
-            designs.push(StageDesignEntry {
-                stage_key: k,
-                milestone: "M0".into(),
-                gate,
+                design,
+            }));
+            rows.push(Section45StageRow {
+                stage_key: key,
+                milestone: milestone.into(),
+                gate: gate.into(),
+                scope: "scope".into(),
                 treatment: "exit".into(),
                 wp: "WP-01".into(),
                 bead,
                 fallback: "date moves".into(),
-                design: StageDesignKind::Deterministic {
-                    expected_roster: "tests/fixtures/bd014_roster.json".into(),
-                    mutated_controls: "neg-undated-url".into(),
-                },
-            });
-        }
-        for j in 0..m1_count {
-            let gate = format!("GATE-M1-{j:02}");
-            let bead = format!("BD-{:03}", j + 100);
-            let k = compute_stage_key("M1", &gate, "scope", "exit", &bead);
-            rows.push(Section45StageRow {
-                stage_key: k.clone(),
-                milestone: "M1".into(),
-                gate: gate.clone(),
-                scope: "scope".into(),
-                treatment: "exit".into(),
-                wp: "WP-12".into(),
-                bead: bead.clone(),
-                fallback: "date moves".into(),
-            });
-            designs.push(StageDesignEntry {
-                stage_key: k,
-                milestone: "M1".into(),
-                gate,
-                treatment: "exit".into(),
-                wp: "WP-12".into(),
-                bead: bead.clone(),
-                fallback: "date moves".into(),
-                design: StageDesignKind::ProducerSlot {
-                    producer: bead,
-                    design_milestone: "M1".into(),
-                },
             });
         }
 
-        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let total = rows.len();
-        let mut dropped_key = None;
-        if let Some(d) = drop_idx {
-            let idx = d % total;
-            dropped_key = Some(designs.remove(idx).stage_key);
-        }
-        let summary = lint_plan_stages(&rows, &designs, &[], crate_dir, "M0", None);
-        if let Some(dk) = dropped_key {
-            prop_assert!(!summary.passed);
-            prop_assert!(summary.issues.iter().any(|is| is.target == dk.as_str()));
-        } else {
-            prop_assert!(summary.passed);
-        }
+        let trust_root = std::slice::from_ref(registered);
+        let summary = lint_plan_stages(&rows, &designs, &power, &root, "M0", Some(trust_root));
+        prop_assert_eq!(summary.passed, uncovered.is_empty());
+        let named: BTreeSet<String> = summary.issues.iter().map(|issue| issue.target.clone()).collect();
+        prop_assert_eq!(named, uncovered);
     }
 
     // Property (b): FACT paragraph passes iff it contains at least one valid anchor of the 4 forms.
@@ -553,38 +584,21 @@ proptest! {
         }
     }
 
-    // Property (c): for n in 1..=1000, 1 - 0.05^(1/n) is strictly decreasing in n.
+    // Property (c): the script's bound for n is the chance p at which n tries without a failure still have a chance of
+    // 5 %, that is (1 - p)^n = 0.05, and it falls with every further try.
     #[test]
-    fn prop_zero_failure_bound_strictly_decreasing(n in 1u32..1000) {
-        let b1 = 1.0_f64 - 0.05_f64.powf(1.0 / f64::from(n));
-        let b2 = 1.0_f64 - 0.05_f64.powf(1.0 / f64::from(n + 1));
-        prop_assert!(b2 < b1, "expected bound({})={} < bound({})={}", n + 1, b2, n, b1);
+    fn prop_zero_failure_bound_strictly_decreasing(n in 1i32..1000) {
+        let bound = |n: i32| oc_suite("--zero-failure", n)["bound"].as_f64().expect("a bound");
+        let (p, next) = (bound(n), bound(n + 1));
+        prop_assert!(((1.0 - p).powi(n) / 0.05 - 1.0).abs() < 1e-9, "n = {n}: {p}");
+        prop_assert!(next < p, "n = {n}: {p}, then {next}");
     }
 
-    // Property (d): for i in 1..=1000, exact rational Σ_{j=1..i} 1/(20*j*(j+1)) == i / (20*(i+1)).
+    // Property (d): the script's exact sum of 1/(20 j (j + 1)) over j = 1..k is k/(20 (k + 1)).
     #[test]
-    fn prop_alpha_telescoping_sum_exact_rational(k in 1u128..=1000) {
-        // Compute exact fraction sum_num / sum_den with GCD reduction at each step.
-        fn gcd(mut a: u128, mut b: u128) -> u128 {
-            while b != 0 {
-                let t = a % b;
-                a = b;
-                b = t;
-            }
-            a
-        }
-        let mut num: u128 = 0;
-        let mut den: u128 = 1;
-        for j in 1..=k {
-            let term_den = 20 * j * (j + 1);
-            let new_num = num * term_den + den;
-            let new_den = den * term_den;
-            let g = gcd(new_num, new_den);
-            num = new_num / g;
-            den = new_den / g;
-        }
-        let g_closed = gcd(k, 20 * (k + 1));
-        prop_assert_eq!(num, k / g_closed);
-        prop_assert_eq!(den, (20 * (k + 1)) / g_closed);
+    fn prop_alpha_telescoping_sum_exact_rational(k in 1i32..=1000) {
+        let sum = oc_suite("--alpha-sum", k);
+        let part = |name: &str| sum[name].as_i64().expect("a whole number");
+        prop_assert_eq!(part("sum_num") * 20 * i64::from(k + 1), part("sum_den") * i64::from(k));
     }
 }

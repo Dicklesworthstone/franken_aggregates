@@ -339,7 +339,7 @@ fn the_rerun_needs_the_registered_arguments_and_inputs() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// `Inv`: whatever goes into stock and at whatever transfer price, only cash counts.
+    /// `Inv`: whatever goes into stock, at whatever transfer price and on however many bills, only cash counts.
     #[test]
     fn prop_an_allocation_never_moves_a_score(
         overhead in 1i64..50_000_000,
@@ -347,7 +347,20 @@ proptest! {
         actual in 1i64..400_000,
         prices in prop::collection::vec(1i64..100_000, 1..=100),
         used in 1i64..=10_000,
+        lots in prop::collection::vec(1i64..=100, 0..=49),
     ) {
+        // The same sales of two products, each on 1 to 50 bills.
+        let shown = entry("PX-AGG-06");
+        let billed = ["period_0_st_price_cost_usd", "period_1_st_price_cost_usd", "raised_st_price_cost_usd"].map(|name| {
+            let sales: Vec<[i64; 3]> = serde_json::from_value(shown.given[name].clone()).expect("sales");
+            let bills = sales.iter().flat_map(|&[st, price, cost]| {
+                let rest = st - lots.iter().sum::<i64>();
+                lots.iter().copied().chain([rest]).map(move |lot| [lot, price, cost])
+            });
+            (name, json!(bills.collect::<Vec<_>>()))
+        });
+        prop_assert_eq!(played("PX-AGG-06", &billed), evaluate_probe(&shown, true).expect("an outcome"));
+
         let absorbed = played("PX-AGG-01", &[
             ("fixed_overhead_cents", json!(overhead)),
             ("revenue_cents", json!(revenue)),
