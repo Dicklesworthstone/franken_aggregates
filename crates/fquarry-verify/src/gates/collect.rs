@@ -8,17 +8,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-use crate::gates::bundle::{RunnerKind, VERIFY_BUDGET, decode_fixed_hex};
+use crate::gates::bundle::{
+    IndependenceClaim, RunnerKind, VERIFY_BUDGET, VerifyBundle, decode_fixed_hex,
+};
+use crate::gates::stage_design::{StageDesignEntry, StageDesignKind, parse_stage_designs_toml};
+use crate::gates::trust_root::{StageRegistration, TrustRoot};
+use crate::gates::verdict::{GateVerdict, VerificationReport};
 use crate::known_answers::blake3_wire_digest;
+use crate::oracles::ComparisonRule;
 
 /// Canonical schema identifiers.
 pub const COLLECTION_RECEIPT_SCHEMA_V1: &str = "fquarry.collection_receipt.v1";
+pub const STAGE_RECEIPT_SCHEMA_V1: &str = "fquarry.stage_receipt.v1";
 pub const MILESTONE_RECEIPT_SCHEMA_V1: &str = "fquarry.milestone_receipt.v1";
 pub const COLLECTION_SIGN_DOMAIN: &str = "fquarry.verify.collection_receipt.sig.v1";
 pub const STAGE_RECEIPT_SIGN_DOMAIN: &str = "fquarry.verify.stage_receipt.sig.v1";
@@ -111,23 +119,35 @@ pub enum StageTreatment {
 }
 
 /// Fallback disposition from §45.3 (ALWAYS read from verifier trust root, NEVER from receipts).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// A narrowed close is a stage of its own: it is registered, and it passes on its own independent receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FallbackRule {
     DateMoves,
     Narrow {
-        allowed_narrow_scope: String,
+        stage: Box<RegisteredStage>,
     },
+    /// Narrows only for the one failure that the row names; every other failure moves the date.
     Mixed {
-        safety_failure_tags: Vec<String>,
-        allowed_narrow_scope: String,
+        admitted_failure: String,
+        stage: Box<RegisteredStage>,
     },
     WithholdCapability,
     MonitorOnly,
 }
 
+impl FallbackRule {
+    fn narrow_stage(&self) -> Option<&RegisteredStage> {
+        match self {
+            Self::Narrow { stage } | Self::Mixed { stage, .. } => Some(stage),
+            Self::DateMoves | Self::WithholdCapability | Self::MonitorOnly => None,
+        }
+    }
+}
+
 /// Registered output comparison rule (§41.2, §13).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OutputComparisonMode {
     /// Portable-exact: compare exact canonical BLAKE3 digests.
@@ -164,69 +184,134 @@ pub enum ReceiptIndependenceClaim {
     },
 }
 
-/// Verifier trust-root definition of one stage slot in a milestone roster.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MilestoneStageSlot {
+impl From<&IndependenceClaim> for ReceiptIndependenceClaim {
+    fn from(claim: &IndependenceClaim) -> Self {
+        match claim {
+            IndependenceClaim::Custody { principal, storage } => Self::Custody {
+                principal: principal.as_str().to_owned(),
+                storage: storage.as_str().to_owned(),
+            },
+            IndependenceClaim::Recomputation { pinned_inputs } => Self::Recomputation {
+                pinned_inputs: pinned_inputs.clone(),
+            },
+            IndependenceClaim::Implementation { oracle, derivation } => Self::Implementation {
+                oracle: oracle.as_str().to_owned(),
+                derivation: derivation.clone(),
+            },
+            IndependenceClaim::EmpiricalMeasurement { observation } => Self::EmpiricalMeasurement {
+                observation: observation.as_str().to_owned(),
+            },
+        }
+    }
+}
+
+/// One stage that the verifier's trust root registers for a §45.3 row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RegisteredStage {
+    /// Digest of the `StageRegistration`: the stage that a verdict, and so a stage receipt, names.
     pub registered_stage: WireDigest,
-    pub gate: String,
+    /// The bead of the row whose evidence this stage holds.
+    pub bead: String,
     pub scope: String,
-    pub milestone_spec: String,
-    pub treatment: StageTreatment,
-    pub fallback: FallbackRule,
-    /// Empty for single-bead rows; non-empty (e.g. `["BD-010", "BD-011"]`) for §45.3 shared rows.
-    #[serde(default)]
-    pub sub_rosters: Vec<String>,
-    /// True ONLY for the collector's own output stage (`GATE-VERIFY-01` collection), which
-    /// §41.2 excludes from the collector's input roster and delegates to the bundle assembler.
-    #[serde(default)]
-    pub is_collector_output: bool,
+    pub runner_hosts: Vec<String>,
+    /// Custody and recomputation are always required; these two only where the registration says so.
+    pub require_implementation: bool,
+    pub require_empirical_measurement: bool,
     pub expected_step_order: Vec<String>,
     pub expected_output_digests: BTreeMap<String, WireDigest>,
     pub output_mode: OutputComparisonMode,
 }
 
+/// One §45.3 row in a milestone roster, with every stage that must pass for it (§41.2).
+///
+/// It cannot be decoded: a roster comes from the frozen tree and the trust root, never from a file beside the receipts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MilestoneStageSlot {
+    /// Row key of §45.3 (`compute_stage_key`), as in `MilestoneScope.required_exit_stages`.
+    pub stage_key: WireDigest,
+    pub gate: String,
+    pub milestone_spec: String,
+    pub treatment: StageTreatment,
+    pub fallback: FallbackRule,
+    /// A shared row has one or more stages for each of its beads; each needs its own receipt.
+    pub stages: Vec<RegisteredStage>,
+    /// What the row needs and the trust root does not register, one sentence each. It holds an exit.
+    pub unregistered: Vec<String>,
+    /// True ONLY for the collector's own output stage (`GATE-VERIFY-01` collection), which
+    /// §41.2 excludes from the collector's input roster and delegates to the bundle assembler.
+    pub is_collector_output: bool,
+}
+
 /// Frozen milestone stage-key roster produced from the trust root (§41.2).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FrozenMilestoneRoster {
     pub milestone: MilestoneId,
+    /// Row key of the collector's own output stage.
     pub collector_output_stage: Option<WireDigest>,
+    /// Stages registered for that row. No input receipt may name one.
+    pub collector_stages: Vec<WireDigest>,
     pub input_slots: Vec<MilestoneStageSlot>,
     pub roster_digest: WireDigest,
 }
 
 impl FrozenMilestoneRoster {
     /// Freeze the stage-key roster for `milestone` from verifier-owned `slots`.
-    /// Rejects duplicate stage keys or more than one collector output stage.
+    /// Rejects a row or a stage that appears twice, a row without any stage or gap, and a second collector output.
     pub fn freeze(milestone: MilestoneId, slots: &[MilestoneStageSlot]) -> Result<Self, String> {
-        let mut seen = BTreeSet::new();
+        let mut rows = BTreeSet::new();
+        let mut stages = BTreeSet::new();
         let mut input_slots = Vec::new();
-        let mut collector_output_stage: Option<WireDigest> = None;
+        let mut collector: Option<&MilestoneStageSlot> = None;
 
         for slot in slots {
             if !milestone.claims_row(&slot.milestone_spec) {
                 continue;
             }
-            if !seen.insert(slot.registered_stage.clone()) {
+            if !rows.insert(&slot.stage_key) {
                 return Err(format!(
-                    "duplicate registered_stage `{}` in milestone {milestone} roster",
-                    slot.registered_stage
+                    "duplicate stage_key `{}` in milestone {milestone} roster",
+                    slot.stage_key
                 ));
             }
-            if slot.is_collector_output {
-                if collector_output_stage.is_some() {
+            for stage in slot.stages.iter().chain(slot.fallback.narrow_stage()) {
+                if !stages.insert(&stage.registered_stage) {
                     return Err(format!(
-                        "multiple collector_output_stage slots in milestone {milestone} roster"
+                        "duplicate registered_stage `{}` ({}) in milestone {milestone} roster",
+                        stage.registered_stage, slot.gate
                     ));
                 }
-                collector_output_stage = Some(slot.registered_stage.clone());
+            }
+            if slot.is_collector_output {
+                if collector.replace(slot).is_some() {
+                    return Err(format!(
+                        "multiple collector output rows in milestone {milestone} roster"
+                    ));
+                }
+            } else if slot.stages.is_empty() && slot.unregistered.is_empty() {
+                return Err(format!(
+                    "row {} names neither a stage nor what it lacks",
+                    slot.gate
+                ));
             } else {
                 input_slots.push(slot.clone());
             }
         }
-        // Canonical deterministic order by (registered_stage, gate).
-        input_slots.sort_by(|a, b| a.registered_stage.cmp(&b.registered_stage));
+        // Canonical deterministic order by row key.
+        input_slots.sort_by(|a, b| a.stage_key.cmp(&b.stage_key));
+        let collector_output_stage = collector.map(|slot| slot.stage_key.clone());
+        let collector_stages = collector.map_or_else(Vec::new, |slot| {
+            slot.stages
+                .iter()
+                .map(|stage| stage.registered_stage.clone())
+                .collect()
+        });
         let bytes = to_jcs_bytes(
-            &(&milestone, &collector_output_stage, &input_slots),
+            &(
+                &milestone,
+                &collector_output_stage,
+                &collector_stages,
+                &input_slots,
+            ),
             VERIFY_BUDGET,
         )
         .map_err(|e| e.message)?;
@@ -234,6 +319,7 @@ impl FrozenMilestoneRoster {
         Ok(Self {
             milestone,
             collector_output_stage,
+            collector_stages,
             input_slots,
             roster_digest,
         })
@@ -245,7 +331,7 @@ impl FrozenMilestoneRoster {
             .input_slots
             .iter()
             .filter(|s| s.treatment == StageTreatment::Exit)
-            .map(|s| s.registered_stage.clone())
+            .map(|s| s.stage_key.clone())
             .collect();
         if let Some(ref c) = self.collector_output_stage {
             out.push(c.clone());
@@ -260,7 +346,6 @@ impl FrozenMilestoneRoster {
 pub struct CollectionTrust {
     pub verifier_principal: String,
     pub verifier_verifying_key: VerifyingKey,
-    pub allowed_runner_hosts: BTreeSet<String>,
     pub registered_bootstrap_logs: Vec<BootstrapSmokeLogSpec>,
 }
 
@@ -274,22 +359,23 @@ pub enum InputReceiptStatus {
     Ineligible,
 }
 
-/// Narrowed fallback claim attached to a stage receipt when primary failed.
+/// Narrowed fallback claim attached to the receipt of a failed exit stage. The receipt that it cites must be supplied
+/// too: it belongs to the narrow stage that the row registers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NarrowFallbackClaim {
-    pub failed_verdict_receipt_id: String,
     pub failure_tag: String,
-    pub narrowed_scope: String,
     pub independent_narrow_receipt_id: String,
 }
 
-/// Signed stage receipt submitted to whole-milestone collection.
+/// Stage receipt submitted to whole-milestone collection. `fquarry-verify bundle --stage-receipt` writes it unsigned
+/// for a `Pass`; the verifier principal signs it with `xtask sign-collection-receipt`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StageReceiptInput {
+    pub schema: String,
     pub receipt_id: String,
     pub registered_stage: WireDigest,
-    #[serde(default)]
-    pub sub_roster: Option<String>,
     pub gate: String,
     pub scope: String,
     pub producer: String,
@@ -313,12 +399,68 @@ pub struct StageReceiptInput {
 }
 
 impl StageReceiptInput {
+    /// The unsigned receipt of a `Pass` that `verify_bundle` reached on `bundle` under `root`.
+    ///
+    /// Everything in it comes from the bundle that was checked and from the trust root that checked it. Any other
+    /// verdict, or a report of another bundle, issues none.
+    pub fn of_pass(
+        report: &VerificationReport,
+        bundle: &VerifyBundle,
+        root: &TrustRoot,
+    ) -> Result<Self, String> {
+        let GateVerdict::Pass(proof) = report.verdict() else {
+            return Err("only a `Pass` issues a stage receipt".to_owned());
+        };
+        if !report.closes_gate()
+            || report.bundle_id() != Some(&bundle.bundle_id)
+            || report.verifier_principal() != &root.verifier_principal
+        {
+            return Err("the report does not belong to this bundle and trust root".to_owned());
+        }
+        let stage = root
+            .lookup_stage(&bundle.registered_stage)
+            .ok_or("the trust root does not register the bundle's stage")?;
+        let manifest = bundle
+            .clean_build_manifest
+            .as_ref()
+            .ok_or("the bundle holds no clean build manifest, so it names no build cut")?;
+        Ok(Self {
+            schema: STAGE_RECEIPT_SCHEMA_V1.to_owned(),
+            receipt_id: proof.independent_rerun().as_str().to_owned(),
+            registered_stage: bundle.registered_stage.clone(),
+            gate: stage.gate.as_str().to_owned(),
+            scope: stage.scope.clone(),
+            producer: bundle.producer.as_str().to_owned(),
+            verifier: root.verifier_principal.as_str().to_owned(),
+            build_cut_digest: manifest.digest().map_err(|e| e.message)?,
+            runner_kind: bundle.runner.kind,
+            runner_host: bundle.runner.host.clone(),
+            status: InputReceiptStatus::Pass,
+            independence: bundle
+                .independence
+                .iter()
+                .map(ReceiptIndependenceClaim::from)
+                .collect(),
+            step_log_order: bundle.steps.iter().map(|step| step.step.clone()).collect(),
+            output_digests: bundle
+                .outputs
+                .iter()
+                .map(|output| (output.name.clone(), output.digest.clone()))
+                .collect(),
+            observed_micro_units: None,
+            sealer_key_id: None,
+            sealed_attestation_digest: None,
+            narrow_fallback: None,
+            signature_hex: String::new(),
+        })
+    }
+
     pub fn signing_preimage(&self) -> Result<Vec<u8>, String> {
         #[derive(Serialize)]
         struct Body<'a> {
+            schema: &'a str,
             receipt_id: &'a str,
             registered_stage: &'a WireDigest,
-            sub_roster: Option<&'a str>,
             gate: &'a str,
             scope: &'a str,
             producer: &'a str,
@@ -337,9 +479,9 @@ impl StageReceiptInput {
         }
         let jcs = to_jcs_bytes(
             &Body {
+                schema: &self.schema,
                 receipt_id: &self.receipt_id,
                 registered_stage: &self.registered_stage,
-                sub_roster: self.sub_roster.as_deref(),
                 gate: &self.gate,
                 scope: &self.scope,
                 producer: &self.producer,
@@ -463,14 +605,17 @@ pub fn verify_bootstrap_smoke_log(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CollectedStageOutcome {
+    /// One receipt and one admitted scope per registered stage of the row.
     Passed {
         receipt_ids: Vec<String>,
-        admitted_scope: String,
+        admitted_scopes: Vec<String>,
     },
+    /// `receipt_ids` are those of the row's other stages, which passed as registered.
     PassedNarrowed {
         failed_verdict_receipt_id: String,
         narrow_receipt_id: String,
-        admitted_scope: String,
+        receipt_ids: Vec<String>,
+        admitted_scopes: Vec<String>,
     },
     WithheldCapability {
         receipt_id: Option<String>,
@@ -483,9 +628,10 @@ pub enum CollectedStageOutcome {
     NotYetEvaluatedAtCut,
 }
 
+/// The verdict on one §45.3 row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectedStageRecord {
-    pub registered_stage: WireDigest,
+    pub stage_key: WireDigest,
     pub gate: String,
     pub treatment: StageTreatment,
     pub build_cut_digest: WireDigest,
@@ -573,6 +719,9 @@ pub struct CollectionFailure {
 /// Emits an unsigned canonical `CollectionReceipt` (`signature_hex == ""`) so `fquarry-verify`
 /// never touches signing key material (AC 10). Order of supplied `receipts` has zero effect on
 /// the emitted verdict or canonical receipt bytes.
+///
+/// A failure names each stage whose receipt has to be reproduced by its `registered_stage` digest, and a row that has
+/// no registered stage by its row key.
 pub fn collect_milestone(
     trust: &CollectionTrust,
     roster: &FrozenMilestoneRoster,
@@ -580,14 +729,15 @@ pub fn collect_milestone(
     receipts: &[StageReceiptInput],
     bootstrap_logs: &BTreeMap<String, String>,
 ) -> Result<CollectionReceipt, Box<CollectionFailure>> {
-    let fail = |stage: &str, reason: String, repro: Vec<String>, ok: Vec<WireDigest>| {
+    let fail = |held: Vec<(String, String)>, valid_unaffected_stages: Vec<WireDigest>| {
+        let (first_failure_stage, reason) = held[0].clone();
         Box::new(CollectionFailure {
             exit_code: 8,
             refusal_code: "FQUARRY-REF-233".into(),
-            first_failure_stage: stage.to_owned(),
+            first_failure_stage,
             reason,
-            stages_to_reproduce: repro,
-            valid_unaffected_stages: ok,
+            stages_to_reproduce: held.into_iter().map(|(stage, _)| stage).collect(),
+            valid_unaffected_stages,
         })
     };
 
@@ -596,79 +746,71 @@ pub fn collect_milestone(
     sorted_receipts.sort_by(|a, b| {
         a.registered_stage
             .cmp(&b.registered_stage)
-            .then_with(|| a.sub_roster.cmp(&b.sub_roster))
             .then_with(|| a.receipt_id.cmp(&b.receipt_id))
     });
 
     // 1. Check collector's own output stage is NEVER present in input receipts (§41.2).
-    if let Some(ref own_stage) = roster.collector_output_stage {
-        for &r in &sorted_receipts {
-            if &r.registered_stage == own_stage {
-                return Err(fail(
-                    own_stage.as_str(),
-                    "collector's own GATE-VERIFY-01 output stage is forbidden in its input roster"
-                        .into(),
-                    vec![own_stage.as_str().to_owned()],
-                    Vec::new(),
-                ));
-            }
-        }
+    if let Some(r) = sorted_receipts.iter().find(|r| {
+        roster.collector_output_stage.as_ref() == Some(&r.registered_stage)
+            || roster.collector_stages.contains(&r.registered_stage)
+    }) {
+        let reason = "collector's own GATE-VERIFY-01 output stage is forbidden in its input roster";
+        return Err(fail(
+            vec![(r.registered_stage.as_str().to_owned(), reason.to_owned())],
+            Vec::new(),
+        ));
     }
 
-    let omission = |slot: &MilestoneStageSlot| {
-        format!(
-            "omitted required exit stage {} ({})",
-            slot.gate, slot.registered_stage
-        )
-    };
-
-    // 2. Check duplicate receipt_id across distinct stage slots / sub-rosters (one receipt cannot
-    //    fill two stage slots!). The slot it was put in by mistake has no receipt: name that stage too.
-    let mut receipt_id_owners: BTreeMap<&str, (&WireDigest, Option<&str>)> = BTreeMap::new();
-    for &r in &sorted_receipts {
-        let key = (&r.registered_stage, r.sub_roster.as_deref());
-        if let Some(prev) = receipt_id_owners.insert(r.receipt_id.as_str(), key) {
-            let mut reason = format!(
-                "duplicate receipt_id `{}` reused across slots ({:?} and {:?})",
-                r.receipt_id, prev, key
-            );
-            let mut repro = vec![r.registered_stage.as_str().to_owned()];
-            for slot in roster.input_slots.iter().filter(|slot| {
-                slot.treatment == StageTreatment::Exit
-                    && !receipts
-                        .iter()
-                        .any(|r| r.registered_stage == slot.registered_stage)
-            }) {
-                reason.push_str(&format!("; {}", omission(slot)));
-                repro.push(slot.registered_stage.as_str().to_owned());
-            }
-            return Err(fail(r.registered_stage.as_str(), reason, repro, Vec::new()));
+    // 2. Check duplicate receipt_id across the supplied receipts (one receipt cannot fill two
+    //    stage slots!). The slot it was put in by mistake has no receipt: name that stage too.
+    let mut stage_of_receipt: BTreeMap<&str, &WireDigest> = BTreeMap::new();
+    for r in &sorted_receipts {
+        let Some(earlier) = stage_of_receipt.insert(&r.receipt_id, &r.registered_stage) else {
+            continue;
+        };
+        let mut reason = format!(
+            "duplicate receipt_id `{}` reused across slots ({earlier} and {})",
+            r.receipt_id, r.registered_stage
+        );
+        let mut held = vec![(r.registered_stage.as_str().to_owned(), String::new())];
+        for (slot, stage) in roster
+            .input_slots
+            .iter()
+            .filter(|slot| slot.treatment == StageTreatment::Exit)
+            .flat_map(|slot| slot.stages.iter().map(move |stage| (slot, stage)))
+            .filter(|(_, stage)| {
+                receipts
+                    .iter()
+                    .all(|r| r.registered_stage != stage.registered_stage)
+            })
+        {
+            let (named, omission) = omitted(slot, stage);
+            reason.push_str(&format!("; {omission}"));
+            held.push((named, omission));
         }
+        held[0].1 = reason;
+        return Err(fail(held, Vec::new()));
     }
 
-    // 3. Index receipts deterministically by (registered_stage, sub_roster), rejecting unknown keys.
-    let slot_by_stage: BTreeMap<&WireDigest, &MilestoneStageSlot> = roster
+    // 3. Index receipts by registered stage, rejecting unknown ones.
+    let mut receipts_by_stage: ReceiptsByStage<'_> = roster
         .input_slots
         .iter()
-        .map(|s| (&s.registered_stage, s))
+        .flat_map(|slot| slot.stages.iter().chain(slot.fallback.narrow_stage()))
+        .map(|stage| (&stage.registered_stage, Vec::new()))
         .collect();
-    let mut receipts_by_stage: BTreeMap<&WireDigest, Vec<&StageReceiptInput>> = BTreeMap::new();
-    for &r in &sorted_receipts {
-        if !slot_by_stage.contains_key(&r.registered_stage) {
+    for r in sorted_receipts {
+        let Some(supplied) = receipts_by_stage.get_mut(&r.registered_stage) else {
+            let reason = format!(
+                "receipt `{}` targets unregistered stage `{}` for milestone {}",
+                r.receipt_id, r.registered_stage, roster.milestone
+            );
             return Err(fail(
-                r.registered_stage.as_str(),
-                format!(
-                    "receipt `{}` targets unregistered stage `{}` for milestone {}",
-                    r.receipt_id, r.registered_stage, roster.milestone
-                ),
-                vec![r.registered_stage.as_str().to_owned()],
+                vec![(r.registered_stage.as_str().to_owned(), reason)],
                 Vec::new(),
             ));
-        }
-        receipts_by_stage
-            .entry(&r.registered_stage)
-            .or_default()
-            .push(r);
+        };
+        supplied.push(r);
     }
 
     // 4. Verify preregistered bootstrap & standalone clock smoke logs (no gate/milestone credit).
@@ -676,230 +818,41 @@ pub fn collect_milestone(
     let mut sorted_boot = trust.registered_bootstrap_logs.clone();
     sorted_boot.sort_by(|a, b| a.bead_id.cmp(&b.bead_id));
     for spec in &sorted_boot {
-        let Some(jsonl) = bootstrap_logs.get(&spec.bead_id) else {
-            return Err(fail(
-                &spec.bead_id,
-                format!(
-                    "missing preregistered bootstrap smoke log for {}",
-                    spec.bead_id
-                ),
-                vec![spec.bead_id.clone()],
-                Vec::new(),
-            ));
+        let checked = match bootstrap_logs.get(&spec.bead_id) {
+            Some(jsonl) => verify_bootstrap_smoke_log(spec, jsonl),
+            None => Err(format!(
+                "missing preregistered bootstrap smoke log for {}",
+                spec.bead_id
+            )),
         };
-        let chk = verify_bootstrap_smoke_log(spec, jsonl)
-            .map_err(|e| fail(&spec.bead_id, e, vec![spec.bead_id.clone()], Vec::new()))?;
-        bootstrap_checks.push(chk);
+        bootstrap_checks.push(
+            checked.map_err(|reason| fail(vec![(spec.bead_id.clone(), reason)], Vec::new()))?,
+        );
     }
 
     // 5. Evaluate every slot in canonical frozen roster order.
     let mut stage_records = Vec::with_capacity(roster.input_slots.len());
     let mut valid_unaffected = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
-
     for slot in &roster.input_slots {
-        let supplied = receipts_by_stage
-            .get(&slot.registered_stage)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        // Optional (Capability / Monitor) stage without a receipt at this cut -> NotYetEvaluatedAtCut.
-        if supplied.is_empty() && slot.treatment != StageTreatment::Exit {
-            stage_records.push(CollectedStageRecord {
-                registered_stage: slot.registered_stage.clone(),
+        let judged = judge_slot(trust, slot, build_cut_digest, &receipts_by_stage);
+        valid_unaffected.extend(judged.valid);
+        match judged.outcome {
+            Ok(outcome) => stage_records.push(CollectedStageRecord {
+                stage_key: slot.stage_key.clone(),
                 gate: slot.gate.clone(),
                 treatment: slot.treatment,
                 build_cut_digest: build_cut_digest.clone(),
-                outcome: CollectedStageOutcome::NotYetEvaluatedAtCut,
-            });
-            continue;
+                outcome,
+            }),
+            Err(held) => failures.extend(held),
         }
-
-        // Exit stage with zero receipts -> omitted stage failure!
-        if supplied.is_empty() {
-            failures.push((slot.registered_stage.as_str().to_owned(), omission(slot)));
-            continue;
-        }
-
-        // Check sub-roster coverage for §45.3 shared two-bead rows vs single-bead rows.
-        if !slot.sub_rosters.is_empty() {
-            let mut expected_subs: BTreeSet<&str> =
-                slot.sub_rosters.iter().map(String::as_str).collect();
-            let mut seen_subs = BTreeSet::new();
-            let mut sub_err = None;
-            for r in supplied {
-                match r.sub_roster.as_deref() {
-                    Some(sub) if expected_subs.remove(sub) => {
-                        seen_subs.insert(sub);
-                    }
-                    Some(sub) if seen_subs.contains(sub) => {
-                        sub_err = Some(format!(
-                            "duplicate sub-roster receipt `{sub}` for shared stage {}",
-                            slot.gate
-                        ));
-                        break;
-                    }
-                    other => {
-                        sub_err = Some(format!(
-                            "unexpected sub-roster `{:?}` for shared stage {}",
-                            other, slot.gate
-                        ));
-                        break;
-                    }
-                }
-            }
-            if let Some(msg) = sub_err {
-                failures.push((slot.registered_stage.as_str().to_owned(), msg));
-                continue;
-            }
-            if !expected_subs.is_empty() {
-                let missing: Vec<&str> = expected_subs.into_iter().collect();
-                failures.push((
-                    slot.registered_stage.as_str().to_owned(),
-                    format!(
-                        "shared stage {} missing required sub-roster receipt(s): {}",
-                        slot.gate,
-                        missing.join(", ")
-                    ),
-                ));
-                continue;
-            }
-        } else if supplied.len() != 1 {
-            failures.push((
-                slot.registered_stage.as_str().to_owned(),
-                format!(
-                    "stage {} expected 1 receipt, got {}",
-                    slot.gate,
-                    supplied.len()
-                ),
-            ));
-            continue;
-        }
-
-        // Validate every receipt for this slot!
-        let mut slot_fail: Option<String> = None;
-        let mut verified_ids = Vec::new();
-        let mut narrowed_outcome: Option<CollectedStageOutcome> = None;
-
-        for r in supplied {
-            if let Err(msg) = verify_single_receipt(trust, slot, build_cut_digest, r) {
-                slot_fail = Some(msg);
-                break;
-            }
-            match slot.treatment {
-                StageTreatment::Monitor => {
-                    // Monitor reports and NEVER blocks, and NEVER counts as a pass (§45.1).
-                    verified_ids.push(r.receipt_id.clone());
-                }
-                StageTreatment::Capability => {
-                    verified_ids.push(r.receipt_id.clone());
-                }
-                StageTreatment::Exit => match r.status {
-                    InputReceiptStatus::Pass => {
-                        verified_ids.push(r.receipt_id.clone());
-                    }
-                    InputReceiptStatus::Pending => {
-                        slot_fail = Some(format!(
-                            "exit stage {} is Pending (neither failure nor pass; holds exit)",
-                            slot.gate
-                        ));
-                        break;
-                    }
-                    InputReceiptStatus::Ineligible => {
-                        slot_fail = Some(format!(
-                            "exit stage {} receipt `{}` is Ineligible",
-                            slot.gate, r.receipt_id
-                        ));
-                        break;
-                    }
-                    InputReceiptStatus::Fail => {
-                        // Only admissible if trust-root fallback allows `narrow:` AND gate is NOT
-                        // on §45.1 never-on-a-fallback list AND receipt carries a valid narrow proof!
-                        match evaluate_narrow_fallback(slot, r) {
-                            Ok(narrowed) => {
-                                if let Some(ref existing) = narrowed_outcome
-                                    && existing != &narrowed
-                                {
-                                    slot_fail = Some(format!(
-                                        "conflicting narrowed fallback proofs across sub-rosters of {}",
-                                        slot.gate
-                                    ));
-                                    break;
-                                }
-                                narrowed_outcome = Some(narrowed);
-                            }
-                            Err(msg) => {
-                                slot_fail = Some(msg);
-                                break;
-                            }
-                        }
-                    }
-                },
-            }
-        }
-
-        if let Some(msg) = slot_fail {
-            failures.push((slot.registered_stage.as_str().to_owned(), msg));
-            continue;
-        }
-
-        valid_unaffected.push(slot.registered_stage.clone());
-        let outcome = match slot.treatment {
-            StageTreatment::Monitor => CollectedStageOutcome::MonitorReported {
-                receipt_id: verified_ids.into_iter().next(),
-                status: format!("{:?}", supplied[0].status),
-            },
-            StageTreatment::Capability => {
-                if supplied
-                    .iter()
-                    .all(|r| r.status == InputReceiptStatus::Pass)
-                {
-                    CollectedStageOutcome::Passed {
-                        receipt_ids: verified_ids,
-                        admitted_scope: slot.scope.clone(),
-                    }
-                } else {
-                    CollectedStageOutcome::WithheldCapability {
-                        receipt_id: verified_ids.into_iter().next(),
-                        reason: format!(
-                            "capability {} withheld ({:?})",
-                            slot.gate, supplied[0].status
-                        ),
-                    }
-                }
-            }
-            StageTreatment::Exit => {
-                if let Some(narrowed) = narrowed_outcome {
-                    narrowed
-                } else {
-                    CollectedStageOutcome::Passed {
-                        receipt_ids: verified_ids,
-                        admitted_scope: slot.scope.clone(),
-                    }
-                }
-            }
-        };
-
-        stage_records.push(CollectedStageRecord {
-            registered_stage: slot.registered_stage.clone(),
-            gate: slot.gate.clone(),
-            treatment: slot.treatment,
-            build_cut_digest: build_cut_digest.clone(),
-            outcome,
-        });
+    }
+    if !failures.is_empty() {
+        return Err(fail(failures, valid_unaffected));
     }
 
-    if let Some((first_stage, first_reason)) = failures.first() {
-        let repro = failures.iter().map(|(s, _)| s.clone()).collect();
-        return Err(fail(
-            first_stage,
-            first_reason.clone(),
-            repro,
-            valid_unaffected,
-        ));
-    }
-
-    let receipt = CollectionReceipt {
+    Ok(CollectionReceipt {
         schema: COLLECTION_RECEIPT_SCHEMA_V1.into(),
         milestone: roster.milestone,
         verifier_principal: trust.verifier_principal.clone(),
@@ -909,13 +862,193 @@ pub fn collect_milestone(
         stage_records,
         bootstrap_checks,
         signature_hex: String::new(),
+    })
+}
+
+/// The supplied receipts of each stage in the roster; empty for a stage without one.
+type ReceiptsByStage<'a> = BTreeMap<&'a WireDigest, Vec<&'a StageReceiptInput>>;
+
+/// What one row comes to: its outcome, or each stage that holds it with the reason.
+struct JudgedSlot {
+    /// The stages of the row whose receipts stand, also when another stage of it holds the row.
+    valid: Vec<WireDigest>,
+    outcome: Result<CollectedStageOutcome, Vec<(String, String)>>,
+}
+
+/// The stage that has no receipt, and the sentence that says so.
+fn omitted(slot: &MilestoneStageSlot, stage: &RegisteredStage) -> (String, String) {
+    (
+        stage.registered_stage.as_str().to_owned(),
+        format!(
+            "omitted required exit stage {} of {} ({})",
+            slot.gate, stage.bead, stage.registered_stage
+        ),
+    )
+}
+
+fn judge_slot(
+    trust: &CollectionTrust,
+    slot: &MilestoneStageSlot,
+    cut: &WireDigest,
+    receipts: &ReceiptsByStage<'_>,
+) -> JudgedSlot {
+    let mut held = Vec::new();
+    let mut absent = Vec::new();
+    let mut checked: Vec<(&RegisteredStage, &StageReceiptInput)> = Vec::new();
+    for stage in &slot.stages {
+        let problem = match receipts[&stage.registered_stage].as_slice() {
+            [] => {
+                absent.push(omitted(slot, stage));
+                continue;
+            }
+            [r] => match verify_single_receipt(trust, slot, stage, cut, r) {
+                Ok(()) => {
+                    checked.push((stage, *r));
+                    continue;
+                }
+                Err(problem) => problem,
+            },
+            several => format!(
+                "stage {} of {} expected 1 receipt, got {}",
+                slot.gate,
+                stage.bead,
+                several.len()
+            ),
+        };
+        held.push((stage.registered_stage.as_str().to_owned(), problem));
+    }
+    absent.extend(slot.unregistered.iter().map(|gap| {
+        (
+            slot.stage_key.as_str().to_owned(),
+            format!("{} has no complete stage: {gap}", slot.gate),
+        )
+    }));
+
+    if slot.treatment != StageTreatment::Exit {
+        // A receipt that does not hold is refused; an absent one never delays the collection (§41.2).
+        let valid = checked
+            .iter()
+            .map(|(stage, _)| stage.registered_stage.clone())
+            .collect();
+        let outcome = if held.is_empty() {
+            Ok(optional_outcome(slot, &checked, &absent))
+        } else {
+            Err(held)
+        };
+        return JudgedSlot { valid, outcome };
+    }
+
+    let mut valid = Vec::new();
+    let mut receipt_ids = Vec::new();
+    let mut admitted_scopes = Vec::new();
+    let mut narrowed: Option<(&StageReceiptInput, &StageReceiptInput)> = None;
+    for (stage, r) in checked {
+        let problem = match r.status {
+            InputReceiptStatus::Pass => {
+                receipt_ids.push(r.receipt_id.clone());
+                admitted_scopes.push(stage.scope.clone());
+                valid.push(stage.registered_stage.clone());
+                continue;
+            }
+            InputReceiptStatus::Pending => format!(
+                "exit stage {} of {} is Pending (neither failure nor pass; holds exit)",
+                slot.gate, stage.bead
+            ),
+            InputReceiptStatus::Ineligible => format!(
+                "exit stage {} receipt `{}` is Ineligible",
+                slot.gate, r.receipt_id
+            ),
+            InputReceiptStatus::Fail if narrowed.is_some() => format!(
+                "exit stage {} of {} failed too; a row narrows one failed stage",
+                slot.gate, stage.bead
+            ),
+            InputReceiptStatus::Fail => {
+                match evaluate_narrow_fallback(trust, slot, cut, r, receipts) {
+                    Ok((narrow_stage, proof)) => {
+                        admitted_scopes.push(narrow_stage.scope.clone());
+                        valid.push(narrow_stage.registered_stage.clone());
+                        narrowed = Some((r, proof));
+                        continue;
+                    }
+                    Err(problem) => problem,
+                }
+            }
+        };
+        held.push((stage.registered_stage.as_str().to_owned(), problem));
+    }
+    held.append(&mut absent);
+    // A narrowed close needs the failed verdict that it narrows, on record in this collection.
+    if let Some(stage) = slot.fallback.narrow_stage()
+        && held.is_empty()
+        && narrowed.is_none()
+        && let Some(r) = receipts[&stage.registered_stage].first()
+    {
+        held.push((
+            stage.registered_stage.as_str().to_owned(),
+            format!(
+                "receipt `{}` narrows {}, of which no stage failed",
+                r.receipt_id, slot.gate
+            ),
+        ));
+    }
+
+    let outcome = if !held.is_empty() {
+        Err(held)
+    } else if let Some((failed, proof)) = narrowed {
+        Ok(CollectedStageOutcome::PassedNarrowed {
+            failed_verdict_receipt_id: failed.receipt_id.clone(),
+            narrow_receipt_id: proof.receipt_id.clone(),
+            receipt_ids,
+            admitted_scopes,
+        })
+    } else {
+        Ok(CollectedStageOutcome::Passed {
+            receipt_ids,
+            admitted_scopes,
+        })
     };
-    Ok(receipt)
+    JudgedSlot { valid, outcome }
+}
+
+/// The disposition of a capability or monitor row (§45.1): it withholds or reports, and never holds the exit.
+fn optional_outcome(
+    slot: &MilestoneStageSlot,
+    checked: &[(&RegisteredStage, &StageReceiptInput)],
+    absent: &[(String, String)],
+) -> CollectedStageOutcome {
+    let short = checked
+        .iter()
+        .find(|(_, r)| r.status != InputReceiptStatus::Pass);
+    let Some((_, telling)) = short.or(checked.first()) else {
+        return CollectedStageOutcome::NotYetEvaluatedAtCut;
+    };
+    let receipt_id = Some(telling.receipt_id.clone());
+    if slot.treatment == StageTreatment::Monitor {
+        return CollectedStageOutcome::MonitorReported {
+            receipt_id,
+            status: format!("{:?}", telling.status),
+        };
+    }
+    let reason = match (short, absent.first()) {
+        (Some(_), _) => format!("{:?}", telling.status),
+        (None, Some((_, missing))) => missing.clone(),
+        (None, None) => {
+            return CollectedStageOutcome::Passed {
+                receipt_ids: checked.iter().map(|(_, r)| r.receipt_id.clone()).collect(),
+                admitted_scopes: checked.iter().map(|(s, _)| s.scope.clone()).collect(),
+            };
+        }
+    };
+    CollectedStageOutcome::WithheldCapability {
+        receipt_id,
+        reason: format!("capability {} withheld ({reason})", slot.gate),
+    }
 }
 
 fn verify_single_receipt(
     trust: &CollectionTrust,
     slot: &MilestoneStageSlot,
+    stage: &RegisteredStage,
     expected_cut: &WireDigest,
     r: &StageReceiptInput,
 ) -> Result<(), String> {
@@ -936,11 +1069,11 @@ fn verify_single_receipt(
         .verify_strict(&pre, &sig)
         .map_err(|_| format!("invalid Ed25519 signature on receipt `{}`", r.receipt_id))?;
 
-    // 3. Stage key, gate, and scope binding.
-    if r.gate != slot.gate || r.scope != slot.scope {
+    // 3. Schema, gate, and scope binding; the stage digest already chose `stage`.
+    if r.schema != STAGE_RECEIPT_SCHEMA_V1 || r.gate != slot.gate || r.scope != stage.scope {
         return Err(format!(
-            "receipt `{}` gate/scope mismatch: got ({}, {}), expected ({}, {})",
-            r.receipt_id, r.gate, r.scope, slot.gate, slot.scope
+            "receipt `{}` schema/gate/scope mismatch: got ({}, {}, {}), expected ({STAGE_RECEIPT_SCHEMA_V1}, {}, {})",
+            r.receipt_id, r.schema, r.gate, r.scope, slot.gate, stage.scope
         ));
     }
 
@@ -952,36 +1085,44 @@ fn verify_single_receipt(
         ));
     }
 
-    // 5. Registered runner check (rch worker or dsr host in trust root allowlist).
-    if !trust.allowed_runner_hosts.contains(&r.runner_host) {
+    // 5. Registered runner check (rch worker or dsr host that the stage's registration allows).
+    if !stage.runner_hosts.contains(&r.runner_host) {
         return Err(format!(
             "unregistered runner `{}` ({:?}) on receipt `{}`",
             r.runner_host, r.runner_kind, r.receipt_id
         ));
     }
 
-    // 6. Independence claims check: every receipt must declare valid Custody (bound to the
-    //    verifier principal, distinct from producer, non-empty storage) + Recomputation (bound
-    //    to expected_cut; a UID change alone supplies Custody only, ADR-VERIFY-06).
-    let has_custody = r.independence.iter().any(|c| {
-        matches!(
-            c,
-            ReceiptIndependenceClaim::Custody { principal, storage }
-                if principal == &trust.verifier_principal
-                    && principal != &r.producer
-                    && !storage.trim().is_empty()
-        )
+    // 6. Independence claims (ADR-VERIFY-06), as `verify_bundle` admits them: another principal than the verifier
+    //    holds the evidence, which is Custody only, and the pinned inputs were recomputed. The digest of the inputs
+    //    belongs to the bundle, so the verifier compared it; what else the registration asks for must be claimed too.
+    let claims = |kind: fn(&ReceiptIndependenceClaim) -> bool| r.independence.iter().any(kind);
+    let custody = r.independence.iter().any(|claim| {
+        matches!(claim, ReceiptIndependenceClaim::Custody { principal, storage }
+            if principal != &trust.verifier_principal
+                && !principal.trim().is_empty()
+                && !storage.trim().is_empty())
     });
-    let has_recomp = r.independence.iter().any(|c| {
-        matches!(
-            c,
-            ReceiptIndependenceClaim::Recomputation { pinned_inputs }
-                if pinned_inputs == expected_cut
-        )
-    });
-    if !has_custody || !has_recomp {
+    let missing = [
+        (!custody, "Custody by another principal"),
+        (
+            !claims(|c| matches!(c, ReceiptIndependenceClaim::Recomputation { .. })),
+            "Recomputation",
+        ),
+        (
+            stage.require_implementation
+                && !claims(|c| matches!(c, ReceiptIndependenceClaim::Implementation { .. })),
+            "Implementation",
+        ),
+        (
+            stage.require_empirical_measurement
+                && !claims(|c| matches!(c, ReceiptIndependenceClaim::EmpiricalMeasurement { .. })),
+            "EmpiricalMeasurement",
+        ),
+    ];
+    if let Some((_, kind)) = missing.iter().find(|(lacks, _)| *lacks) {
         return Err(format!(
-            "receipt `{}` lacks valid Custody (verifier!=producer) + Recomputation (cut-bound) independence claims (ADR-VERIFY-06)",
+            "receipt `{}` lacks the independence claim {kind} (ADR-VERIFY-06)",
             r.receipt_id
         ));
     }
@@ -996,18 +1137,18 @@ fn verify_single_receipt(
             ));
         }
     }
-    if r.step_log_order != slot.expected_step_order {
+    if r.step_log_order != stage.expected_step_order {
         return Err(format!(
             "step order/completeness mismatch in receipt `{}` for {}: expected {:?}, got {:?}",
-            r.receipt_id, slot.gate, slot.expected_step_order, r.step_log_order
+            r.receipt_id, slot.gate, stage.expected_step_order, r.step_log_order
         ));
     }
 
-    // 8. Output comparison according to slot's registered comparison mode (only for passing receipts).
+    // 8. Output comparison according to the stage's registered comparison mode (only for passing receipts).
     if r.status == InputReceiptStatus::Pass {
-        match &slot.output_mode {
+        match &stage.output_mode {
             OutputComparisonMode::PortableExactDigest => {
-                if r.output_digests != slot.expected_output_digests {
+                if r.output_digests != stage.expected_output_digests {
                     return Err(format!(
                         "portable-exact output digest mismatch on receipt `{}` for {}",
                         r.receipt_id, slot.gate
@@ -1049,83 +1190,201 @@ fn verify_single_receipt(
     Ok(())
 }
 
-fn evaluate_narrow_fallback(
-    slot: &MilestoneStageSlot,
-    r: &StageReceiptInput,
-) -> Result<CollectedStageOutcome, String> {
+/// The narrowed stage and its own independent `Pass`, for a failed receipt of an exit row that may narrow (§45.1).
+fn evaluate_narrow_fallback<'a>(
+    trust: &CollectionTrust,
+    slot: &'a MilestoneStageSlot,
+    cut: &WireDigest,
+    failed: &StageReceiptInput,
+    receipts: &ReceiptsByStage<'a>,
+) -> Result<(&'a RegisteredStage, &'a StageReceiptInput), String> {
     if is_never_on_a_fallback_gate(&slot.gate) {
         return Err(format!(
             "stage {} is on the §45.1 never-on-a-fallback list; fallback refused",
             slot.gate
         ));
     }
-    let Some(claim) = &r.narrow_fallback else {
+    let Some(claim) = &failed.narrow_fallback else {
         return Err(format!(
             "exit stage {} failed without an independent narrowed fallback receipt",
             slot.gate
         ));
     };
-    if claim.independent_narrow_receipt_id.trim().is_empty()
-        || claim.failed_verdict_receipt_id.trim().is_empty()
-    {
-        return Err(format!(
-            "narrowed fallback for {} must carry both failed verdict receipt and independent narrow receipt",
-            slot.gate
-        ));
-    }
-    if claim.independent_narrow_receipt_id == claim.failed_verdict_receipt_id
-        || claim.independent_narrow_receipt_id == r.receipt_id
-    {
-        return Err(format!(
-            "narrowed fallback for {} must cite a distinct independent narrow receipt id",
-            slot.gate
-        ));
-    }
-    match &slot.fallback {
-        FallbackRule::DateMoves | FallbackRule::WithholdCapability | FallbackRule::MonitorOnly => {
-            Err(format!(
-                "stage {} has `date moves` treatment in trust root; narrowed fallback refused",
-                slot.gate
-            ))
-        }
-        FallbackRule::Narrow {
-            allowed_narrow_scope,
-        } => {
-            if &claim.narrowed_scope != allowed_narrow_scope {
-                return Err(format!(
-                    "narrowed scope `{}` does not match trust-root allowed scope `{allowed_narrow_scope}`",
-                    claim.narrowed_scope
-                ));
-            }
-            Ok(CollectedStageOutcome::PassedNarrowed {
-                failed_verdict_receipt_id: claim.failed_verdict_receipt_id.clone(),
-                narrow_receipt_id: claim.independent_narrow_receipt_id.clone(),
-                admitted_scope: allowed_narrow_scope.clone(),
-            })
-        }
+    let stage: &'a RegisteredStage = match &slot.fallback {
+        FallbackRule::Narrow { stage } => stage,
         FallbackRule::Mixed {
-            safety_failure_tags,
-            allowed_narrow_scope,
-        } => {
-            if safety_failure_tags.iter().any(|t| t == &claim.failure_tag) {
-                return Err(format!(
-                    "mixed stage {} failed on safety predicate `{}`; date moves (fallback refused)",
-                    slot.gate, claim.failure_tag
-                ));
+            admitted_failure,
+            stage,
+        } if admitted_failure == &claim.failure_tag => stage,
+        FallbackRule::Mixed { .. } => {
+            return Err(format!(
+                "mixed stage {} does not narrow the failure `{}`; date moves (fallback refused)",
+                slot.gate, claim.failure_tag
+            ));
+        }
+        FallbackRule::DateMoves | FallbackRule::WithholdCapability | FallbackRule::MonitorOnly => {
+            return Err(format!(
+                "stage {} registers no narrowed stage in the trust root; date moves (fallback refused)",
+                slot.gate
+            ));
+        }
+    };
+    match receipts[&stage.registered_stage].as_slice() {
+        [r] if r.receipt_id == claim.independent_narrow_receipt_id
+            && r.status == InputReceiptStatus::Pass
+            && r.narrow_fallback.is_none() =>
+        {
+            verify_single_receipt(trust, slot, stage, cut, r)?;
+            Ok((stage, *r))
+        }
+        _ => Err(format!(
+            "narrowed fallback of {} needs the receipt `{}` among the inputs, as the one `Pass` of its narrowed stage {}",
+            slot.gate, claim.independent_narrow_receipt_id, stage.registered_stage
+        )),
+    }
+}
+
+/// The rows that `milestone` claims in the frozen tree's design registry (§45.3), each with the stages that the
+/// verifier's trust root registers for it.
+///
+/// A row names its registrations by path (`…/stage.json`). Such a file only says which gate and scope to look up: the
+/// stage itself comes from the trust root. What the trust root lacks is named in `unregistered`, and holds an exit.
+///
+/// No row registers a narrowed stage yet, so every exit row gets `date moves` here, also one whose fallback text
+/// allows `narrow:`.
+pub fn milestone_slots(
+    milestone: MilestoneId,
+    tree: &Path,
+    root: &TrustRoot,
+) -> Result<Vec<MilestoneStageSlot>, String> {
+    let designs = read_file(tree, "registries/stage_designs.toml")?;
+    let designs = String::from_utf8(designs).map_err(|e| format!("stage_designs.toml: {e}"))?;
+    parse_stage_designs_toml(&designs)?
+        .iter()
+        .filter(|row| milestone.claims_row(&row.milestone))
+        .map(|row| slot_of_row(row, tree, root))
+        .collect()
+}
+
+fn read_file(tree: &Path, name: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(tree.join(name)).map_err(|e| format!("cannot read {name}: {e}"))
+}
+
+fn slot_of_row(
+    row: &StageDesignEntry,
+    tree: &Path,
+    root: &TrustRoot,
+) -> Result<MilestoneStageSlot, String> {
+    /// The part of a `stage.json` that says which registration it stands for.
+    #[derive(Deserialize)]
+    struct StageFile {
+        registration: Named,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        gate: String,
+        scope: String,
+        expected_roster: NamedRoster,
+    }
+    #[derive(Deserialize)]
+    struct NamedRoster {
+        roster_id: String,
+    }
+
+    let rosters = match &row.design {
+        StageDesignKind::Deterministic {
+            expected_roster, ..
+        }
+        | StageDesignKind::ProducerRegistered {
+            expected_roster, ..
+        } => expected_roster.as_str(),
+        StageDesignKind::Statistical { .. } | StageDesignKind::ProducerSlot { .. } => "",
+    };
+    let beads: Vec<&str> = row.bead.split(", ").collect();
+    let mut stages = Vec::new();
+    let mut unregistered = Vec::new();
+    let mut named_beads = BTreeSet::new();
+    for path in rosters
+        .split(", ")
+        .filter(|path| path.ends_with("/stage.json"))
+    {
+        let (file, _): (StageFile, _) = from_strict_json(&read_file(tree, path)?, VERIFY_BUDGET)
+            .map_err(|e| format!("{path}: {}", e.message))?;
+        let named = file.registration;
+        // The roster id of a shared row's stage starts with the bead that produces it, as in `bd-020.verify-bundle.v2`.
+        let roster_id = named.expected_roster.roster_id.to_uppercase();
+        let owner = match beads.as_slice() {
+            [bead] => Some(bead),
+            several => several
+                .iter()
+                .find(|bead| roster_id.starts_with(&format!("{bead}."))),
+        };
+        let Some(&bead) = owner else {
+            return Err(format!(
+                "{path}: roster `{roster_id}` belongs to none of {}",
+                row.bead
+            ));
+        };
+        named_beads.insert(bead);
+        let registered: Vec<&StageRegistration> = root
+            .stages
+            .iter()
+            .filter(|stage| stage.gate.as_str() == named.gate && stage.scope == named.scope)
+            .collect();
+        match registered.as_slice() {
+            [stage] if named.gate == row.gate && stage.comparison_rule == ComparisonRule::ExactDigest => {
+                stages.push(RegisteredStage {
+                    registered_stage: stage.registered_stage.clone(),
+                    bead: bead.to_owned(),
+                    scope: stage.scope.clone(),
+                    runner_hosts: stage.allowed_runner_hosts.clone(),
+                    require_implementation: stage.require_implementation,
+                    require_empirical_measurement: stage.require_empirical_measurement,
+                    expected_step_order: stage
+                        .expected_steps
+                        .iter()
+                        .map(|step| step.step.clone())
+                        .collect(),
+                    expected_output_digests: stage
+                        .expected_outputs
+                        .iter()
+                        .map(|output| (output.name.clone(), output.digest.clone()))
+                        .collect(),
+                    output_mode: OutputComparisonMode::PortableExactDigest,
+                });
             }
-            if &claim.narrowed_scope != allowed_narrow_scope {
-                return Err(format!(
-                    "mixed stage {} narrowed scope `{}` != allowed `{allowed_narrow_scope}`",
-                    slot.gate, claim.narrowed_scope
-                ));
-            }
-            Ok(CollectedStageOutcome::PassedNarrowed {
-                failed_verdict_receipt_id: claim.failed_verdict_receipt_id.clone(),
-                narrow_receipt_id: claim.independent_narrow_receipt_id.clone(),
-                admitted_scope: allowed_narrow_scope.clone(),
-            })
+            found => unregistered.push(format!(
+                "the trust root holds {} stages for {} `{}` ({path}), not one of {} with exact digests",
+                found.len(),
+                named.gate,
+                named.scope,
+                row.gate
+            )),
         }
     }
+    unregistered.extend(
+        beads
+            .iter()
+            .filter(|bead| !named_beads.contains(*bead))
+            .map(|bead| format!("{bead} names no stage.json")),
+    );
+    let (treatment, fallback) = match row.treatment.as_str() {
+        "exit" => (StageTreatment::Exit, FallbackRule::DateMoves),
+        "capability" => (StageTreatment::Capability, FallbackRule::WithholdCapability),
+        "monitor" => (StageTreatment::Monitor, FallbackRule::MonitorOnly),
+        other => return Err(format!("{}: unknown treatment `{other}`", row.gate)),
+    };
+    Ok(MilestoneStageSlot {
+        stage_key: row.stage_key.clone(),
+        gate: row.gate.clone(),
+        milestone_spec: row.milestone.clone(),
+        treatment,
+        fallback,
+        stages,
+        unregistered,
+        // BD-013 qualifies the verifier on a toy gate; the other GATE-VERIFY-01 row of a milestone is its collection.
+        is_collector_output: row.gate == "GATE-VERIFY-01" && row.bead != "BD-013",
+    })
 }
 
 /// Delivered-capability summary attached to a milestone bundle (§6.6, BD-025).
@@ -1163,6 +1422,33 @@ pub struct AssemblyFailure {
     pub refusal_code: String,
     pub reason: String,
     pub missing_exit_stages: Vec<WireDigest>,
+}
+
+/// `required_exit_stages` of a frozen tree's `registries/scope.toml`, which has to be the scope of `milestone`. Read
+/// without a TOML crate, so any other layout than the registry's own, one quoted digest per line, is refused.
+pub fn required_exit_stages(
+    milestone: MilestoneId,
+    scope_toml: &str,
+) -> Result<Vec<WireDigest>, String> {
+    let own_line = format!("milestone = \"{milestone}\"");
+    if !scope_toml.lines().any(|line| line == own_line) {
+        return Err(format!("not the scope of {milestone}"));
+    }
+    let (list, _) = scope_toml
+        .split_once("\nrequired_exit_stages = [\n")
+        .and_then(|(_, rest)| rest.split_once("\n]"))
+        .ok_or("no list required_exit_stages")?;
+    list.lines()
+        .map(|line| line.split('#').next().unwrap_or_default().trim())
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let digest = entry
+                .strip_prefix('"')
+                .and_then(|entry| entry.strip_suffix("\","))
+                .ok_or_else(|| format!("`{entry}` is no quoted stage key"))?;
+            WireDigest::parse_hex(digest).map_err(|e| format!("`{entry}`: {}", e.message))
+        })
+        .collect()
 }
 
 /// Milestone-bundle assembly check (BD-025 / BD-068.01, §45.1 & §46.3).
@@ -1248,36 +1534,29 @@ pub fn assemble_milestone_bundle(
                     "stage {} build cut mismatch in collection receipt",
                     rec.gate
                 ),
-                vec![rec.registered_stage.clone()],
+                vec![rec.stage_key.clone()],
             ));
         }
         match &rec.outcome {
-            CollectedStageOutcome::Passed { .. } => {
-                if !covered.insert(rec.registered_stage.clone()) {
-                    return Err(fail(
-                        format!("duplicate exit stage {} in collection receipt", rec.gate),
-                        vec![rec.registered_stage.clone()],
-                    ));
-                }
-            }
-            CollectedStageOutcome::PassedNarrowed { admitted_scope, .. } => {
-                if !covered.insert(rec.registered_stage.clone()) {
-                    return Err(fail(
-                        format!("duplicate exit stage {} in collection receipt", rec.gate),
-                        vec![rec.registered_stage.clone()],
-                    ));
-                }
-                narrowed_stages.push(format!("{}:{admitted_scope}", rec.gate));
-            }
+            CollectedStageOutcome::Passed { .. } => {}
+            CollectedStageOutcome::PassedNarrowed {
+                admitted_scopes, ..
+            } => narrowed_stages.push(format!("{}:{}", rec.gate, admitted_scopes.join(", "))),
             other => {
                 return Err(fail(
                     format!(
                         "exit stage {} has non-passing outcome {:?}",
                         rec.gate, other
                     ),
-                    vec![rec.registered_stage.clone()],
+                    vec![rec.stage_key.clone()],
                 ));
             }
+        }
+        if !covered.insert(rec.stage_key.clone()) {
+            return Err(fail(
+                format!("duplicate exit stage {} in collection receipt", rec.gate),
+                vec![rec.stage_key.clone()],
+            ));
         }
     }
     if let Some(ref own) = collection.collector_output_stage
@@ -1435,15 +1714,15 @@ pub fn evaluate_synthetic_tree_scope(
 /// Construct an unsigned test-key stand-in receipt template for BD-067's D1 negative control
 /// (tests sign it out-of-band with a non-trust-root key; MUST be rejected by any real verifier trust root).
 pub fn make_unsigned_test_standin_receipt(
-    stage_key: &WireDigest,
+    registered_stage: &WireDigest,
     gate: &str,
     scope: &str,
     build_cut_digest: &WireDigest,
 ) -> StageReceiptInput {
     StageReceiptInput {
+        schema: STAGE_RECEIPT_SCHEMA_V1.to_owned(),
         receipt_id: format!("standin-d1-{gate}"),
-        registered_stage: stage_key.clone(),
-        sub_roster: None,
+        registered_stage: registered_stage.clone(),
         gate: gate.to_owned(),
         scope: scope.to_owned(),
         producer: "bd067-d1-test-producer".into(),
@@ -1454,7 +1733,7 @@ pub fn make_unsigned_test_standin_receipt(
         status: InputReceiptStatus::Pass,
         independence: vec![
             ReceiptIndependenceClaim::Custody {
-                principal: "bd067-d1-untrusted-test-key".into(),
+                principal: "bd067-d1-test-producer".into(),
                 storage: "local-test-tmp".into(),
             },
             ReceiptIndependenceClaim::Recomputation {

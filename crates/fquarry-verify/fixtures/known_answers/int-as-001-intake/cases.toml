@@ -1,0 +1,29 @@
+# INT-AS-001, the part of BD-010 (§35.7): how often the lab runs, and the delivery that follows the reservation.
+#
+# The scenario (100 dry short tons in stock) and the reservation of 60 of them are the inputs `scenario` and
+# `reservation` of gate-surf-02/cases.toml, so that both gates ask the same `fquarry` the same thing. The answers are
+# in stage.json; derive_stages.py works them out by hand arithmetic, from Cargo.lock and from the rules of §35.7. No
+# value here or there was read from a run of the product.
+
+# The registered protocol: each seed runs twice, and both runs must take the same steps to the same end.
+seeds = "1000"
+# How many seeds each of the nine adverse schedules runs under, with and without a planted defect.
+adverse_seeds = "100"
+# How often a delivery whose acknowledgement was lost is sent again.
+retries = "16"
+
+# The delivery of all 60 reserved tons: the reservation's request with these members in place of its own.
+[delivery]
+operation = { Fulfil = { amounts = { stock = "60" } } }
+
+[delivery.identity]
+occurrence = "deliver-1"
+effect = "shipment-1"
+transition = "deliver-1"
+phase = "Fulfilled"
+predecessor = "reserve-1"
+
+# The same delivery under an occurrence of its own, and the reservation with another amount.
+[changed]
+occurrence = "deliver-2"
+stock = "61"

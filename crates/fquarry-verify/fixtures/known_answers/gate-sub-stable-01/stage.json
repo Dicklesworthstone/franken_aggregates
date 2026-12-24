@@ -1,0 +1,399 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "ingest-lock": "protocol_control",
+    "main-lock": "protocol_control",
+    "stack-lock": "protocol_control",
+    "evidence": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-SUB-STABLE-01",
+    "scope": "bd-066-gate-sub-stable-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "dbcaccef4f2eb83781050a68351b6e06fc366373fae177897901f5dd9faac92e",
+        "mutated_controls": "3af91cf2a3e85188aaaf624029f2d590bbc9170cf196cdfb8799393ab395060c"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-066.gate-sub-stable-01.v1",
+      "steps": [
+        {
+          "step": "load-lock",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "build-stable-aarch64",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "build-stable-x86_64",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "feature-union",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "match-witness-aarch64",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "match-witness-x86_64",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "check-stack-use",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "admit-rows",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-other-graph",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-other-lock",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-no-witness",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-feature-drift",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-two-runtimes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-short-pin",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-unreachable-pin",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-other-source",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-required-row-unseen",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-fallback-without-witness",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-fallback-other-profile",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc-unregistered-runner",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "load-lock",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "build-stable-aarch64",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "build-stable-x86_64",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "feature-union",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "match-witness-aarch64",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "match-witness-x86_64",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "check-stack-use",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "admit-rows",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "nc-other-graph",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-other-lock",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-no-witness",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-feature-drift",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-two-runtimes",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-short-pin",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-unreachable-pin",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-other-source",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-required-row-unseen",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-fallback-without-witness",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-fallback-other-profile",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "nc-unregistered-runner",
+        "expected_cut": "cut.m0.stack_admission.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "20",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "bd-066-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.stack_admission.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "load-lock",
+        "digest": "3fa810c5612c861fa9067ce95d681c393e1183aca7ac4848083fbf404ffcdeb9"
+      },
+      {
+        "name": "build-stable-aarch64",
+        "digest": "bcb6662389575b708ffd1bf01f055e52c8340b85607a582067b3e7fef9d478fa"
+      },
+      {
+        "name": "build-stable-x86_64",
+        "digest": "fdde525ae2adafff9e98e8efb0f330b53bcf923d5322020e43be0e2df320efb1"
+      },
+      {
+        "name": "feature-union",
+        "digest": "bcf14ca5f9d33137bd0011159fe244f0e0eb7098454f75b0050bde181674dddf"
+      },
+      {
+        "name": "match-witness-aarch64",
+        "digest": "93b55eead8ffb2aaa220cd5b5b7252f0395767327970884d0ba50d1a338c5c62"
+      },
+      {
+        "name": "match-witness-x86_64",
+        "digest": "d6124d23052ad7e7a59496376394c1d4b12aae67e9a78533ea2fdb95cea73fc7"
+      },
+      {
+        "name": "check-stack-use",
+        "digest": "8616b3ddc25ad14f0571c50512865875c4f56334c5fdc08251d0e92fcd30198a"
+      },
+      {
+        "name": "admit-rows",
+        "digest": "79830b9b0f1fb8d87d581c2fa53982fe375c13c81dc21ce7cc9a7ee8c42a2d7d"
+      },
+      {
+        "name": "nc-other-graph",
+        "digest": "9ed38c0115a26494522f23aa3a1c89676065e2ebe5e4e9a3a89eab93f26a5651"
+      },
+      {
+        "name": "nc-other-lock",
+        "digest": "7925f5d49cd24fd814417306e4150b1c1894192687b92412884464d16414cc96"
+      },
+      {
+        "name": "nc-no-witness",
+        "digest": "6f66985904914796fe3feaf93d642f53f4b6e30245f335462962535266e242a5"
+      },
+      {
+        "name": "nc-feature-drift",
+        "digest": "56a7a8a2c9580eb397b7ce7e2b1e24f41f7e2d7d0fe0e908f1975a6bbc3df9ed"
+      },
+      {
+        "name": "nc-two-runtimes",
+        "digest": "792a800b3358ad261501f96316e9c2e16cd83782dd5bc8ad515b04bb8386aa66"
+      },
+      {
+        "name": "nc-short-pin",
+        "digest": "37719282ea35930076266e590e3c1b0cf733782948656f02c6d6a2108147743f"
+      },
+      {
+        "name": "nc-unreachable-pin",
+        "digest": "adff6098d639452c4b04f2a46ee01277f82044fbd127b0e3bd5687b0def1ef60"
+      },
+      {
+        "name": "nc-other-source",
+        "digest": "41e60f1682b701b87e5a8364fa47d4ea697fab49fefeb6de57ee209b07620e3c"
+      },
+      {
+        "name": "nc-required-row-unseen",
+        "digest": "1124da8c054fc576515e0a172c55d727280ebcbd67f5c8dee3c34d8b5d9fdc18"
+      },
+      {
+        "name": "nc-fallback-without-witness",
+        "digest": "28c1915b429861919bda126e538d61f607ccda715d4a4524d8e6ac8864d73b6a"
+      },
+      {
+        "name": "nc-fallback-other-profile",
+        "digest": "7d371ad28289091fa288f6f3b79a817ae1448a380c791664d6980b470671d41d"
+      },
+      {
+        "name": "nc-unregistered-runner",
+        "digest": "b0ff2c4c40b2cf2a004787d8e8521bc7dfdf1f0266fc232e3b2115939b923dd4"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

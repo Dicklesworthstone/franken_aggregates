@@ -1,0 +1,84 @@
+# GATE-CLAIM-01 M0 (BD-006): the steps of the shipped example `claim_rollup` of `fquarry-core` (§8.7, §27.5, §31.4).
+#
+# crates/xtask/examples/program_case.rs runs them and describes the fields. The example carries its synthetic claims in
+# its own code. `claim_01` in derive_stages.py works out every answer from what the plan says about them. No value was
+# read from a run.
+
+# 4 worlds by 3 measurand families, each adding 2 and 3 st.
+[[cases]]
+name = "world-family"
+program = "claim-rollup"
+words = ["world-family"]
+
+# The absence classes A0 to A4, each with a record that qualifies for its treatment and with one that does not.
+[[cases]]
+name = "absence"
+program = "claim-rollup"
+words = ["absence"]
+
+# Two tickets of 25 st, then with a linked 23-st revision of the first.
+[[cases]]
+name = "two-tickets"
+program = "claim-rollup"
+words = ["two-tickets"]
+
+[[cases]]
+name = "revision"
+program = "claim-rollup"
+words = ["revision"]
+
+# KA-AGG-36 in st, the shared tail factor and a mechanism that nobody measured.
+[[cases]]
+name = "joint-uncertainty"
+program = "claim-rollup"
+words = ["joint-uncertainty"]
+
+[[cases]]
+name = "influence"
+program = "claim-rollup"
+words = ["influence"]
+
+# The product of 100 chances is an enclosure. Both of its ends have to agree with the exact power in 12 decimals.
+[[cases]]
+name = "bounds"
+program = "claim-rollup"
+words = ["bounds"]
+decimals = { "/observed/coverage/independent_95" = 12, "/observed/coverage/independent_2000" = 12 }
+
+[[cases]]
+name = "claim-audit"
+program = "claim-rollup"
+words = ["claim-audit"]
+
+# How many fields the lint saw changes with the card. That it saw every listed one stays in the answer.
+[[cases]]
+name = "decision-card"
+program = "claim-rollup"
+words = ["decision-card"]
+leave_out = ["/observed/lint/fields"]
+
+# Both originals and the revision: 73 st.
+[[cases]]
+name = "double-count"
+program = "claim-rollup"
+words = ["double-count"]
+leave_out = ["/reason"]
+
+# Two records that may be one load. The explanation has to name both, the crosswalk and the scope.
+[[cases]]
+name = "alias"
+program = "claim-rollup"
+words = ["alias"]
+mentions = { "/observed/reasons/0/summary" = ["custody-A", "permit-77", "permit-crosswalk-7", "gate-1:hour-1"] }
+
+[[cases]]
+name = "missing-root"
+program = "claim-rollup"
+words = ["missing-root"]
+leave_out = ["/reason"]
+
+[[cases]]
+name = "false-proof"
+program = "claim-rollup"
+words = ["false-proof"]
+leave_out = ["/reason"]

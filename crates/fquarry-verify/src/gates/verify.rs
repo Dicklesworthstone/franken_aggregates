@@ -121,6 +121,16 @@ impl fmt::Display for VerifyError {
 
 impl std::error::Error for VerifyError {}
 
+impl From<TrustRootLoadError> for VerifyError {
+    fn from(error: TrustRootLoadError) -> Self {
+        match error {
+            TrustRootLoadError::PermissionDenied(message) => Self::PermissionDenied(message),
+            TrustRootLoadError::Io(message) => Self::Io(message),
+            TrustRootLoadError::Invalid(message) => Self::WireInvalid(message),
+        }
+    }
+}
+
 /// Load a verifier-owned trust root and a `VerifyBundle` from disk and verify offline.
 pub fn verify_bundle_file(
     trust_root_path: &Path,
@@ -128,62 +138,47 @@ pub fn verify_bundle_file(
     ctx: &VerifyContext,
 ) -> Result<VerificationReport, VerifyError> {
     let budget = ctx.budget.unwrap_or(VERIFY_BUDGET);
+    let trust_root = load_trust_root(trust_root_path, budget)?;
+    let bundle = load_bundle(bundle_path, budget)?;
+    Ok(verify_bundle(&trust_root, &bundle, ctx))
+}
 
-    let trust_root = load_trust_root(trust_root_path, budget).map_err(|e| match e {
-        TrustRootLoadError::PermissionDenied(msg) => VerifyError::PermissionDenied(msg),
-        TrustRootLoadError::Io(msg) => VerifyError::Io(msg),
-        TrustRootLoadError::Invalid(msg) => VerifyError::WireInvalid(msg),
-    })?;
+/// Read and strictly decode a `VerifyBundle`.
+pub fn load_bundle(path: &Path, budget: DecodeBudget) -> Result<VerifyBundle, VerifyError> {
+    VerifyBundle::decode_strict(&read_input_file("bundle", path, budget)?, budget)
+        .map_err(|e| VerifyError::WireInvalid(e.to_string()))
+}
 
-    let bundle_meta = match fs::symlink_metadata(bundle_path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            return Err(VerifyError::PermissionDenied(format!(
-                "permission denied reading bundle `{}`: {e}",
-                bundle_path.display()
-            )));
-        }
-        Err(e) => {
-            return Err(VerifyError::Io(format!(
-                "cannot stat bundle `{}`: {e}",
-                bundle_path.display()
-            )));
+/// The bytes of an input file that is a regular file within `budget`. `what` names it in an error.
+pub fn read_input_file(
+    what: &str,
+    path: &Path,
+    budget: DecodeBudget,
+) -> Result<Vec<u8>, VerifyError> {
+    let unread = |e: io::Error| {
+        let message = format!("cannot read {what} `{}`: {e}", path.display());
+        if e.kind() == io::ErrorKind::PermissionDenied {
+            VerifyError::PermissionDenied(message)
+        } else {
+            VerifyError::Io(message)
         }
     };
-    if !bundle_meta.file_type().is_file() {
+    let meta = fs::symlink_metadata(path).map_err(unread)?;
+    if !meta.file_type().is_file() {
         return Err(VerifyError::WireInvalid(format!(
-            "bundle `{}` must be a regular file",
-            bundle_path.display()
+            "{what} `{}` must be a regular file",
+            path.display()
         )));
     }
-    if bundle_meta.len() > budget.max_encoded_bytes as u64 {
+    if meta.len() > budget.max_encoded_bytes as u64 {
         return Err(VerifyError::WireInvalid(format!(
-            "bundle `{}` size {} exceeds budget {}",
-            bundle_path.display(),
-            bundle_meta.len(),
+            "{what} `{}` size {} exceeds budget {}",
+            path.display(),
+            meta.len(),
             budget.max_encoded_bytes
         )));
     }
-    let raw_bundle = match fs::read(bundle_path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            return Err(VerifyError::PermissionDenied(format!(
-                "permission denied reading bundle `{}`: {e}",
-                bundle_path.display()
-            )));
-        }
-        Err(e) => {
-            return Err(VerifyError::Io(format!(
-                "failed reading bundle `{}`: {e}",
-                bundle_path.display()
-            )));
-        }
-    };
-
-    let bundle = VerifyBundle::decode_strict(&raw_bundle, budget)
-        .map_err(|e| VerifyError::WireInvalid(e.to_string()))?;
-
-    Ok(verify_bundle(&trust_root, &bundle, ctx))
+    fs::read(path).map_err(unread)
 }
 
 /// Verify an in-memory `VerifyBundle` against a verifier-owned `TrustRoot` in the strict

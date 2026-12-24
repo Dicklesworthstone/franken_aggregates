@@ -1,0 +1,50 @@
+# INT-AS-001 M0, the part of BD-011: what the shipped `fquarry intake` does when its worker or its caller stops.
+#
+# Derivation. No value here was read from a run of the product:
+# - the exit codes and what they mean are §12.4, §33.5 and §35.6; derive_stages.py takes the exit of each code from
+#   registries/refusals.toml.
+# - an effect is one reservation of 60 tons out of 100. It is there once or not at all.
+# - the order of a stopped worker's life is invariant G-RT-1: the reservation is given back after the reap was seen.
+# - the points of the schedules are the ones that BD-010 and BD-011 register (§35.7).
+#
+# crates/xtask/examples/worker_case.rs reads the inputs. It must not know the answers, so it ignores `expected`.
+
+scenario = '''{"schema":"fquarry.synthetic-scenario.v1","synthetic":true,"world":{"Sim":["worker-run","worker-world"]},
+"company":"worker-company","evidence_cut":"worker-cut","evaluated_at":"100","mandate_revoked":false,
+"permit_coverage":"Authorized","permit_enforcement":"NoActiveHold",
+"scope":{"asset":"worker-quarry","support":"worker-shift","interval":{"start":"0","end":"1000"}},
+"resources":[{"id":"stock","unit":"dry-short-ton","quantum":"one-dry-short-ton","opening":"100",
+"authority_ceiling":"100"}]}'''
+# `scenario_digest` is BLAKE3 of `fquarry.synthetic-scenario.v1`, a zero byte and the scenario as canonical JSON.
+# derive_stages.py works it out again.
+reservation = '''{"schema":"fquarry.intake.v1","synthetic":true,"world":{"Sim":["worker-run","worker-world"]},"at":"100",
+"scenario_digest":"5665342036c606dd38b3616640c7afec8df493b84d219d8793120fa33d057b97",
+"identity":{"occurrence":"reserve-1","effect":"shipment-1","transition":"reserve-1","phase":"Reserved",
+"predecessor":null},"operation":{"Reserve":{"amounts":{"stock":"60"}}}}'''
+occurrence = "reserve-1"
+# The same reservation under a new occurrence.
+fresh = { from = '"occurrence":"reserve-1"', to = '"occurrence":"reserve-2"' }
+# The host's deadline for a worker that sleeps for more than a minute.
+timeout_ms = 2000
+
+# The schedules of the runtime's laboratory: every point under so many seeds, and the search for the planted
+# supervisor with so many runs.
+[lab]
+seeds = 100
+max_runs = 3000
+points = ["NormalCommit", "CancelBeforeScenarioLoad", "CancelBeforePrepare", "CancelBeforeWriterClaim",
+  "CancelAtPublishBarrier", "TimeoutBeforePublishBarrier", "CancelAfterPublishWitnessWithheld",
+  "TimeoutAfterPublishWitnessWithheld", "LostAckExactRetry"]
+
+[expected]
+# Stopped before any publication: the occurrence is proved absent (§35.6).
+aborted = { refusal = "FQUARRY-REF-532", class = "ProvenPreCommitAbort" }
+# Stopped after a possible publication: nobody may prepare again before `action status` has settled it (§33.5).
+unknown = { refusal = "FQUARRY-REF-310", class = "PostCommitUnknown", settled = "Recorded" }
+# A worker that the caller marked as optional and that cannot be started (§35.6).
+unavailable = { refusal = "FQUARRY-REF-531", class = "OptionalWorkerUnavailable" }
+# A witness that does not hold (§35.7).
+witness = "FQUARRY-REF-530"
+early_release = "G-RT-1: the reservation was released before the worker was reaped"
+order = ["ReservationAcquired", "ChildSpawned", "InterruptionTriggered", "SignalSent", "WaitStatusCaptured",
+  "ReapObserved", "ReservationReleased"]

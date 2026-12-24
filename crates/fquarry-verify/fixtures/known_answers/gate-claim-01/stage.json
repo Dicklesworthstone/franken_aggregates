@@ -1,0 +1,277 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "claim-rollup-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-CLAIM-01",
+    "scope": "bd-006-gate-claim-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "8ca23d884c7a96a03795bba16d5b58097ccb13ced793f99f74db7345acb0262b",
+        "mutated_controls": "f9cc9e1b93a954a7a5c2643fe9cb23a4a93ed7236f0c7a336827fa095053981a"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-006.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "world-family",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "absence",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "two-tickets",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "revision",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "joint-uncertainty",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "influence",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bounds",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim-audit",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "decision-card",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "double-count",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "alias",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-root",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "false-proof",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "world-family",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "absence",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "two-tickets",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "revision",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "joint-uncertainty",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "influence",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bounds",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "claim-audit",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "decision-card",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "double-count",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "alias",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "missing-root",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "false-proof",
+        "expected_cut": "cut.m0.gate_claim_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "13",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "shipped-programs-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_claim_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "world-family",
+        "digest": "9c8e04738319a4ab42570ae28c7d648ecbb5c78b670dbef21bcb3866347e0576"
+      },
+      {
+        "name": "absence",
+        "digest": "890368df36d452fae23527b465c52d012181b33de22bb0a8906312a53f8b6cfb"
+      },
+      {
+        "name": "two-tickets",
+        "digest": "acf0d8d335a5bc56f76c779ee67a9ef7b263747ae691bf78105908700b275c10"
+      },
+      {
+        "name": "revision",
+        "digest": "0b1fc52ab1e2fa66182500cc89514e6038e9fa1fb9fbe1c13ac2f1d0bdecf2e6"
+      },
+      {
+        "name": "joint-uncertainty",
+        "digest": "36145e4ac876d34533fb979b3dbd63d49e2d258f49eda4d099a9e249b8d3f8f1"
+      },
+      {
+        "name": "influence",
+        "digest": "4a01b38b52b03a8e30c9a6db895cc5acd955256c1846d667b8c4188466962225"
+      },
+      {
+        "name": "bounds",
+        "digest": "a1a9e8fb592a4128a8c2fa95cee0392323e3527967bc04f2de6d1a293426a0c3"
+      },
+      {
+        "name": "claim-audit",
+        "digest": "98ece71f23a2accb7acad45bc7a621f17d5956c487ab9abd8296294a6f44d897"
+      },
+      {
+        "name": "decision-card",
+        "digest": "f0f5b77aabfce35b30624f2d7688b0f113df9a872c3dbd917ee21245713db5ea"
+      },
+      {
+        "name": "double-count",
+        "digest": "01c292f5f491eadc55baddc48951f0afd26d530e1de3b95e6ee1625cc85df73b"
+      },
+      {
+        "name": "alias",
+        "digest": "f14569fa42ae536b7e8a3b6ec287a1049136c768128236facd243a7e617d3008"
+      },
+      {
+        "name": "missing-root",
+        "digest": "2f182388a05b593c85053b83ce13bc507038c96177d8ffa28906927a0732fac2"
+      },
+      {
+        "name": "false-proof",
+        "digest": "4f73c042b7938b36a0f56bfeb2c4f72959ed8d60b9b4e514f0428da2e70bd764"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

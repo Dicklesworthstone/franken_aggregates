@@ -1,0 +1,314 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "core-fixture": "protocol_control",
+    "money-fixture": "protocol_control",
+    "gate-core-01-case-build": "pinned_empirical",
+    "exact-settlement-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-CORE-01",
+    "scope": "bd-004-gate-core-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "656d7bcacc042c90b6fc49575328d03235cc4749d93c10d5e4c4fbb63664baae",
+        "mutated_controls": "84e67ddcb56ee672f6e0fb67cc3575c38c69740e6c5000249b0ee50cb5366e8d"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-004.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "moisture",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "metric",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "asp",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cut-dst-first",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cut-dst-second",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cut-late-recovery",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cut-superseded-approval",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "kat-agg-04",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "kat-agg-04-early-rounding",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ratio-boundaries",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "moisture-missing-basis",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "asp-missing-basis",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "zero-denominator",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "overflow",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mixed-currency",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "moisture",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "metric",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "asp",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cut-dst-first",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cut-dst-second",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cut-late-recovery",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cut-superseded-approval",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "kat-agg-04",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "kat-agg-04-early-rounding",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ratio-boundaries",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "moisture-missing-basis",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "asp-missing-basis",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "zero-denominator",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "overflow",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "mixed-currency",
+        "expected_cut": "cut.m0.gate_core_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      }
+    ],
+    "terminal_position": "15",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "shipped-programs-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_core_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "moisture",
+        "digest": "697a18fd7a31e5850690cc1eca7350411266134cb22eee3c64d95aae7ec26214"
+      },
+      {
+        "name": "metric",
+        "digest": "561c43fb5cad90df3313eb6c95760f2700091548cdd3c61b281965e831796117"
+      },
+      {
+        "name": "asp",
+        "digest": "ec345c13e0684e49145bb2060ac7cebd06fae511797667a4eee648921ca7ef18"
+      },
+      {
+        "name": "cut-dst-first",
+        "digest": "2815bee2983a9b2fd1affc28f52b1e46c54adc409aed6862bc521aa6431674cb"
+      },
+      {
+        "name": "cut-dst-second",
+        "digest": "7c3f3b539fa0a1c9928dd01a66e3e191b49baf8be81f03f7cb1fde7a8ce338eb"
+      },
+      {
+        "name": "cut-late-recovery",
+        "digest": "8edd7f3cbcbf04f21ae4ee45f927da391f5ec5252bacbfcd188645fd1d331a50"
+      },
+      {
+        "name": "cut-superseded-approval",
+        "digest": "cd5115587615b7a825fc3d5f6bf598bc838d66ce8a6fd4a4c2c758cb6dc5130b"
+      },
+      {
+        "name": "kat-agg-04",
+        "digest": "147311cccbbbd9ec971bfabc5007752d5643e49ef4bec184d99957d9ef483292"
+      },
+      {
+        "name": "kat-agg-04-early-rounding",
+        "digest": "5ddf8eeb0446472d0c067280101a9866d30f6f6cab469929e5f7473808cbe563"
+      },
+      {
+        "name": "ratio-boundaries",
+        "digest": "b17bb71ac29f1cd05ddad8ad91ddee84c4d7dc5c24d45bc7aad9c39fa28542bd"
+      },
+      {
+        "name": "moisture-missing-basis",
+        "digest": "6f3d229afcc29d2bfb6a7f1f186e546153c4016ac272d2b454993d4b7093693b"
+      },
+      {
+        "name": "asp-missing-basis",
+        "digest": "26907db4069fdc83f17546f46d4c497e04b09d8b5f5fcde8b071ba7fbd06437c"
+      },
+      {
+        "name": "zero-denominator",
+        "digest": "ce59b4de6ac72c088f1ceac767cb5363d4cb835c1209a9693a58d0af660cfff8"
+      },
+      {
+        "name": "overflow",
+        "digest": "c1d7871322fe25d9ff3650bb9681eb7d1cd56d672fc006df5abf2d8ef7871a35"
+      },
+      {
+        "name": "mixed-currency",
+        "digest": "11eb3766aad6fd1732ebb71866044f57d44fd621c1c2e0aaf1485c29423e71ed"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

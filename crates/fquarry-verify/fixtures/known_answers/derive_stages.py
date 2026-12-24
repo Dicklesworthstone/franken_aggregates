@@ -3842,6 +3842,512 @@ def external_step(cut, name, found, refusal=None, exit_code=0, world="Replay"):
                        "refusal_code": refusal}, exit_code, refusal, world)
 
 
+def stack_admission(gate, _load, _digest):
+    """The run of BD-066 that GATE-SUB-STABLE-01 and GATE-STACK-USE-01 judge, each in a stage of its own (§35.7). Two
+    stable builds with their INT-AS-001 witnesses admit the runtime. Every other Consume row is admitted by a logged
+    command if the manifest of its consumer depends on the crate and the row names the package of Cargo.lock; an
+    optional row that nobody uses is withheld, and the exit stays open for a required one. The rows come from
+    franken-stack.lock, their use from the manifests, and the faults of the controls from `cases.toml`. No second
+    program judges a lock, so the stages have no oracle."""
+    cases = "crates/fquarry-verify/fixtures/known_answers/gate-sub-stable-01/cases.toml"
+    given, stack, toolchain = (tomllib.loads((REPO / path).read_text())
+                               for path in (cases, "franken-stack.lock", "rust-toolchain.toml"))
+    cut = "cut.m0.stack_admission.v1"
+    step = partial(external_step, cut)
+    targets = sorted(given["runners"])
+    assert targets == ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
+    # §35.7 names the class of these rows; the lock declares that of the others.
+    classes = {"asupersync": "Required", "franken-kernel": "Optional", "franken-evidence": "Optional",
+               "franken-decision": "Optional", "fsqlite": "Optional"}
+    seen_by = {"fquarry-runtime:asupersync": "intake", **given["seen_by"]}
+    checksums = {(closure, package["name"], package["version"]): package.get("checksum")
+                 for closure, path in (("main", "Cargo.lock"), ("ingest", "ingest/Cargo.lock"))
+                 for package in tomllib.loads((REPO / path).read_text())["package"]}
+    declared, judged, used = [], [], set()
+    for row in stack["records"]:
+        if row["posture"] != "Consume":
+            continue
+        consumer, crate = row["consumer"], row["pin"]["locator"].rpartition("#")[2]
+        home = {"main": "crates", "ingest": "ingest/crates"}[row["closure"]]
+        manifest = tomllib.loads((REPO / home / consumer / "Cargo.toml").read_text())
+        name, needed = f"{consumer}:{crate}", classes.get(crate, row["fallback"]["row_class"])
+        declared.append(f"{name} {needed}")
+        if crate in manifest["dependencies"]:
+            release = row["pin"]["commit_or_version"].removeprefix("=")
+            assert row["source_digest"] == checksums[row["closure"], crate, release], name
+            used.add(name)
+            judged.append(f"{name} by {seen_by[name]}")
+        else:
+            assert needed == "Optional", name
+            judged.append(f"{name} withheld")
+        if crate == "asupersync":
+            profile = manifest["dependencies"][crate]
+            runtime = f'{row["pin"]["locator"]}@{row["pin"]["commit_or_version"].removeprefix("=")}'
+    assert used == set(seen_by)
+    # ADR-SUB-03: `slim-runtime-profile` and `process` bring in `native-runtime` and `runtime-core` and nothing else.
+    features = sorted([*profile["features"], "native-runtime", "runtime-core"])
+    build = ", ".join(["Succeeded", toolchain["toolchain"]["channel"], "+".join(profile["features"])
+                       + f' (default-features={str(profile["default-features"]).lower()})'])
+
+    # What is wrong with the stable builds, what with the rows, and the required row that is blocked. Without two
+    # matched builds or a fallback there is no witness for the runtime, so its row is blocked too.
+    drift, pending, failed = "FeatureUnionDigestDrift", "CandidateBuildPending", "CandidateBuildFailed"
+    unseen = pending, "fquarry-runtime:asupersync"
+    faults = {
+        "nc-other-graph": (drift, *unseen),
+        "nc-other-lock": (drift, *unseen),
+        "nc-no-witness": (pending, *unseen),
+        "nc-feature-drift": ("BannedAsupersyncFeature", *unseen),
+        "nc-two-runtimes": ("DuplicateRuntimePackageId", *unseen),
+        "nc-short-pin": ("holds", "ShortOrHeadCommitPin", "fquarry-runtime:asupersync"),
+        "nc-unreachable-pin": ("holds", "UnreachablePinMarkedChecked", "fquarry-runtime:asupersync"),
+        "nc-other-source": ("holds", *unseen),
+        "nc-required-row-unseen": ("holds", pending, "fquarry-core:toml"),
+        "nc-fallback-without-witness": (f"{failed}, {pending}", *unseen),
+        "nc-fallback-other-profile": (f"{failed}, {drift}", *unseen),
+        "nc-unregistered-runner": ("InvalidRunnerIdentity", *unseen),
+    }
+    assert list(faults) == [control["name"] for control in given["controls"]]
+    return {
+        "gate": gate,
+        "scope": f"bd-066-{gate.lower()}-m0",
+        "roster_id": f"bd-066.{gate.lower()}.v1",
+        "cut": cut,
+        "mode": "bd-066-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": [],
+        "sources": {
+            "cases": cases,
+            "ingest-lock": "ingest/Cargo.lock",
+            "main-lock": "Cargo.lock",
+            "stack-lock": "franken-stack.lock",
+        },
+        "runner_inputs": ["evidence"],
+        "steps": [
+            step("load-lock", ", ".join(sorted(declared))),
+            step("build-stable-aarch64", build),
+            step("build-stable-x86_64", build),
+            step("feature-union", ", ".join(features)),
+            step("match-witness-aarch64", runtime),
+            step("match-witness-x86_64", runtime),
+            step("check-stack-use", "; ".join(f"{target} holds" for target in targets)),
+            step("admit-rows", ", ".join(sorted(judged))),
+            *(step(name, f"GATE-SUB-STABLE-01 {stable}; GATE-STACK-USE-01 {rows}; blocked: {blocked}",
+                   "FQUARRY-REF-530") for name, (stable, rows, blocked) in faults.items()),
+        ],
+    }
+
+
+def worker_01(load, _digest):
+    """INT-AS-001, the part of BD-011 (§§33.5, 35.6, 35.7): what `intake` answers when its worker or its caller stops,
+    and that the reservation is then made once or not at all."""
+    given = load("cases")
+    cut = "cut.m0.int_as_001_worker.v1"
+    step = partial(external_step, cut)
+    scenario, reservation = strict_json(given["scenario"]), strict_json(given["reservation"])
+    assert reservation["scenario_digest"] == blake3(b"fquarry.synthetic-scenario.v1\0" + jcs(scenario))
+    assert reservation["identity"]["occurrence"] == given["occurrence"]
+    fresh = given["fresh"]
+    assert given["reservation"].count(fresh["from"]) == 1
+    other = strict_json(given["reservation"].replace(fresh["from"], fresh["to"]))
+    assert other["identity"]["occurrence"] != given["occurrence"]
+    assert {**other, "identity": reservation["identity"]} == reservation
+    # One reservation fits and a second one of the same size would not, so the stock can hold one effect at most.
+    [stock] = scenario["resources"]
+    tons = int(reservation["operation"]["Reserve"]["amounts"][stock["id"]])
+    assert tons <= int(stock["opening"]) < 2 * tons
+
+    expected, exits = given["expected"], refusal_exits()
+
+    def said(answer):
+        return f"{exits[answer['refusal']]} {answer['refusal']} {answer['class']}"
+
+    aborted, unknown, unavailable = (expected[key] for key in ("aborted", "unknown", "unavailable"))
+    clock = f"at {scenario['evaluated_at']}, {scenario['evidence_cut']}"
+    points = len(given["lab"]["points"])
+    controls = [
+        step("neg-early-release", f"NormalCommit: {expected['early_release']}", expected["witness"]),
+        step("neg-forged-witness", "refused", expected["witness"]),
+        step("neg-abort-after-publication", "refused", expected["witness"]),
+    ]
+    return {
+        "gate": "INT-AS-001",
+        "scope": "bd-011-int-as-001-worker-m0",
+        "roster_id": "bd-011.verify-bundle.v1",
+        "cut": cut,
+        "mode": "int-as-001-worker-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "runner_inputs": ["fquarry-build", "fquarry-test-worker-build", "intake-schedules-build"],
+        "steps": [
+            step("schedules", f"{points} of {points} points hold"),
+            step("timeout-reap", f"{said(aborted)}, effects 0: {', '.join(expected['order'])}"),
+            step("cancel-pre", f"{exits[aborted['refusal']]} {aborted['refusal']}, effects 0"),
+            step("cancel-post", f"{said(unknown)}, then {unknown['settled']}, effects 1"),
+            step("crash", f"{said(unknown)}, then the retry ends 0, effects 1"),
+            step("io-failure", f"{said(aborted)}, effects 0"),
+            step("no-worker", f"{said(unavailable)}, effects 0"),
+            step("agg-time", "; ".join(f"{when}: {clock}, effects {effects}" for when, effects in
+                                       (("opened", 0), ("timed out", 0), ("committed", 1)))),
+            *controls,
+        ],
+    }
+
+
+def wire_ratio(value):
+    """An exact number as the wire writes it (§12.4)."""
+    exact = Fraction(value)
+    return {"num": str(exact.numerator), "den": str(exact.denominator)}
+
+
+def core_01(load, _digest):
+    """GATE-CORE-01 with BD-005's money check (§9.7): a load on two moisture bases and in two tons, the cohort C111, four
+    evidence cuts, and KAT-AGG-04 from the unrounded rate to the posted cent. The inputs are what the two fixtures of the
+    examples say in words, and their expected values have to be the ones worked out here."""
+    cut = "cut.m0.gate_core_01.v1"
+    paths = {name: f"crates/fquarry-core/tests/fixtures/{name}.json" for name in ("gate_core_01", "bd005_smoke")}
+    core, money = (json.loads((REPO / path).read_text()) for path in paths.values())
+    basis, arithmetic = "FQUARRY-REF-102", "FQUARRY-REF-104"
+    exits = refusal_exits()
+
+    def step(name, line, refusal=None):
+        return external_step(cut, name, jcs(line).decode(), refusal, world="Sim")
+
+    def compared(name, section, observed, **more):
+        """A line of the first example, which compares what it saw with the fixture."""
+        assert observed.items() <= section.items(), (name, observed)
+        return step(name, {"step": name, "observed": observed, "mismatches": [], "matches_fixture": True, **more})
+
+    # 25 st as weighed at 4 % water by wet mass, and 1 st = 0.90718474 t.
+    wet, metric = Fraction(25), Fraction("0.90718474")
+    water = wet * 4 / 100
+    dry = wet - water
+    assert dry * metric == Fraction("21.77243376")  # as §9.7 prints it
+
+    # C111: tons, price and variable cost of each product, before and after.
+    before, after = core["asp"]["original_lines"], core["asp"]["current_lines"]
+
+    def cohort(rows):
+        return (sum(tons for _, tons, _, _ in rows), sum(tons * price for _, tons, price, _ in rows),
+                sum(tons * (price - cost) for _, tons, price, cost in rows))
+
+    (tons, revenue, margin), (same_tons, new_revenue, new_margin) = cohort(before), cohort(after)
+    new_price = {product: price for product, _, price, _ in after}
+    matched = Fraction(sum(sold * (new_price[product] - price) for product, sold, price, _ in before), tons)
+    asp = {
+        "original_asp": Fraction(revenue, tons), "current_asp": Fraction(new_revenue, same_tons), "quantity_st": tons,
+        "original_revenue": revenue, "current_revenue": new_revenue, "matched_price_change": matched,
+        "original_contribution": margin, "current_contribution": new_margin,
+        "contribution_change": new_margin - margin,
+    }
+    assert tons == same_tons
+    assert [asp[key] for key in ("original_asp", "current_asp", "matched_price_change", "contribution_change")] == [
+        17, 22, -1, -280_000]  # the four headline values of §9.7
+
+    # 01:30 on the day when New York's clocks go back from UTC-4 to UTC-5 at 06:00Z.
+    hour, cuts = 3600 * 10**9, core["time_cuts"]
+    midnight = (date(2026, 11, 1) - date(1970, 1, 1)).days * 24 * hour
+    local, change = midnight + hour * 3 // 2, midnight + 6 * hour
+    folds = {"First": local + 4 * hour, "Second": local + 5 * hour}
+    assert folds["First"] < change <= folds["Second"]  # both are that local time, so without a fold it is ambiguous
+    assert cuts["dst_local_ns"] == str(local) and cuts["dst_unfolded_refusal"] == "FQUARRY-REF-205"
+
+    def fold(which):
+        name, key = f"cut-dst-{which.lower()}", f"dst_{which.lower()}_utc_ns"
+        assert cuts[key] == str(folds[which])
+        return step(name, {"step": name, "matches_fixture": True, "observed": {
+            key: cuts[key], "fold": which, "unfolded_refusal": "FQUARRY-REF-205", "eligibility": "Included"}})
+
+    def seen(stamp, at=50, known=10, head=2):
+        """What a cut selects (§9.4). A stamp has its valid interval, when it became available and its journal position."""
+        (start, end), available, position = stamp
+        if not start <= at < end:
+            return "Excluded(OutsideValidInterval)"
+        if known < available:
+            return "Excluded(NotYetAvailable)"
+        return "Included" if position <= head else "Excluded(NotRecordedAtHead)"
+
+    late, approval, successor = ((0, 100), 20, 2), ((0, 50), 10, 1), ((50, 100), 10, 2)
+
+    def settled(name, rate, fixture):
+        tons = 49_560 - 50_500  # survey less book
+        exact = Fraction(rate) * tons
+        posted = round(exact * 100)  # once, half to even
+        values = {"posted_minor_units": str(posted), "exact_usd": wire_ratio(exact),
+                  "residual_usd": wire_ratio(exact - Fraction(posted, 100))}
+        assert values.items() <= fixture.items(), (name, values)
+        return step(name, {
+            "schema": "fquarry.example.settlement.v1", "synthetic": True, "book_status": "NotBookedInFA",
+            "rate_usd_per_short_ton": wire_ratio(rate), "quantity_oven_dry_short_tons": wire_ratio(tons), **values})
+
+    def boundary(case):
+        reduced = wire_ratio(Fraction(int(case["input_num"]), int(case["input_den"])))
+        assert (reduced, jcs(reduced).decode()) == (case["expected"], case["expected_jcs"]), case["name"]
+        return {"name": case["name"], "observed": reduced, "observed_jcs": jcs(reduced).decode(),
+                "wire_round_trip": True, "matches": True}
+
+    def no_basis(name):
+        return step(name, {"step": name, "refusal": basis, "exit": exits[basis]}, basis)
+
+    def no_sum(name, **more):
+        return step(name, {"schema": "fquarry.example.settlement.v1", "synthetic": True, "refusal_code": arithmetic,
+                           "exit_code": exits[arithmetic], **more}, arithmetic)
+
+    assert 2 * (2**127 - 1) > 2**127 - 1  # what `overflow` asks for does not fit
+    return {
+        "gate": "GATE-CORE-01",
+        "scope": "bd-004-gate-core-01-m0",
+        "roster_id": "bd-004.verify-bundle.v1",
+        "cut": cut,
+        "mode": "shipped-programs-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"core-fixture": paths["gate_core_01"], "money-fixture": paths["bd005_smoke"]},
+        "runner_inputs": ["gate-core-01-case-build", "exact-settlement-build"],
+        "steps": [
+            compared("moisture", core["moisture"], {
+                "wet_st": wire_ratio(wet), "dry_st": wire_ratio(dry), "water_st": wire_ratio(water),
+                "wet_basis_fraction": wire_ratio(water / wet), "dry_basis_fraction": wire_ratio(water / dry),
+            }, dry_basis_pair_equals_wet_basis_pair=True),
+            compared("metric", core["metric"], {
+                f"{part}_t": wire_ratio(mass * metric) for part, mass in (("wet", wet), ("dry", dry), ("water", water))
+            }, short_round_trip_exact=True),
+            compared("asp", core["asp"], {key: wire_ratio(value) for key, value in asp.items()},
+                     matched_change_basis_is_matched_cohort=True, current_quantity_equals_original=True),
+            *map(fold, folds),
+            compared("cut-late-recovery", cuts["late_recovery"], {
+                "prospective": seen(late), "retrospective": seen(late, known=20),
+                "retrospective_old_head": seen(late, known=20, head=1)}),
+            compared("cut-superseded-approval", cuts["superseded_approval"], {
+                f"at_{at}_{which}": seen(stamp, at=at) for at in (50, 49)
+                for which, stamp in (("predecessor", approval), ("successor", successor))}),
+            settled("kat-agg-04", Fraction(22_000, 1_653), money["kat_agg_04_exact"]),
+            settled("kat-agg-04-early-rounding", Fraction("13.309"), money["kat_agg_04_literal"]),
+            step("ratio-boundaries", {
+                "schema": "fquarry.example.settlement.v1", "synthetic": True, "mode": "boundary", "all_match": True,
+                "cases": [*map(boundary, money["exact_ratio_boundaries"]["cases"])], "refusal_code": None}),
+            no_basis("moisture-missing-basis"),
+            no_basis("asp-missing-basis"),
+            no_sum("zero-denominator"),
+            no_sum("overflow"),
+            no_sum("mixed-currency", mode="mixed-currency", cases={
+                each: {"money_refusal": arithmetic, "exact_money_refusal": arithmetic}
+                for each in ("currency", "fa_unit", "price_period")}),
+        ],
+    }
+
+
+def claim_statuses(direction, materiality, feasibility="PairedThroughout", coverage="ExactPhysicalScope",
+                   proof="VerifiedOuter"):
+    """The five separate statuses of a bound (§8.4), and the text that shows them."""
+    machine = {"feasibility": feasibility, "direction": direction, "materiality": materiality, "coverage": coverage,
+               "proof": proof}
+    return {"machine": machine, "human": ", ".join(f"{axis} {word}" for axis, word in machine.items())}
+
+
+def claim_bound(lower, upper, margin):
+    """What an enclosure of an effect says at an outcome margin (§8.4)."""
+    direction = ("Positive" if lower > 0 else "Negative" if upper < 0 else
+                 "ExactZero" if lower == upper == 0 else "Unresolved")
+    materiality = ("WithinMargin" if -margin <= lower and upper <= margin else
+                   "AbovePositiveMargin" if lower > margin else
+                   "BeyondNegativeMargin" if upper < -margin else "Unresolved")
+    return [lower, upper, claim_statuses(direction, materiality)]
+
+
+def claim_01(load, _digest):
+    """GATE-CLAIM-01 at M0 (§8.7): the world, family and absence matrix, the counted population with its revision and its
+    open alias, KA-AGG-36, influence, bounds and their coverage, the claim audit and the decision card. Every value
+    follows from the sentences of the plan that BD-006 quotes."""
+    cut = "cut.m0.gate_claim_01.v1"
+    exits = refusal_exits()
+
+    def refusal(code):
+        return {"refusal_code": f"FQUARRY-REF-{code}", "exit": exits[f"FQUARRY-REF-{code}"]}
+
+    def step(name, observed, exit_code=0):
+        return external_step(cut, name, jcs({"step": name, "observed": observed}).decode(), None, exit_code, "Sim")
+
+    def refuses(name, code):
+        line = {"step": name, "refusal_code": f"FQUARRY-REF-{code}"}
+        return external_step(cut, name, jcs(line).decode(), line["refusal_code"], world="Sim")
+
+    def total(tons):
+        return {"total": str(tons), "state": "Known", "evidence": "Derived"}
+
+    # Two tickets of 2 and 3 st in each cell. A cell is a claim of its own.
+    cells = [[world, family, str(2 + 3), "Known"] for world in ("Sim", "Replay", "Shadow", "Reality")
+             for family in ("World", "Contract", "Counterfactual")]
+    absence = [
+        ["A0", True, ["NotObservable", ["NoLikelihood", "A0"]]], ["A0", False, refusal(101)],
+        ["A1", True, ["NotObservable", ["NoLikelihood", "A1"]]], ["A1", False, refusal(234)],
+        # 12 hours of search at sensitivity 4/5. After its validity it is only a missing record.
+        ["A2", True, ["Unknown", ["ConditionalNegative", "12", "4/5"]]],
+        ["A2", False, ["NotObservable", ["NoLikelihood", "A1"]]],
+        ["A3", True, ["Estimated", ["CensoredInterval", "1", "5"]]], ["A3", False, refusal(234)],
+        ["A4", True, ["Unknown", ["NoLikelihood", "A4"]]], ["A4", False, refusal(234)],
+    ]
+    assert (len(cells), len(absence)) == (12, 10)
+
+    # KA-AGG-36 over whole units of both variables, not only over the corners that the example uses.
+    def region(allowed, at, direction):
+        margins = [100 - x - y for x, y in product(range(61), repeat=2) if allowed(x, y)]
+        return {"lowest": str(min(margins)), "highest": str(max(margins)), "at": at, "direction": direction}
+
+    tail = Fraction(1, 10)
+    joint = {
+        "one_at_a_time": region(lambda x, y: x == 0 or y == 0, "x-only", "Positive"),
+        "full_box": region(lambda x, y: True, "both", "OppositeSigns"),
+        "at_most_80": region(lambda x, y: x + y <= 80, "more-x", "Positive"),
+        "shared_tail": str(tail), "independent_tails": str(tail * tail),
+        "unmeasured": {"state": "Indeterminate", "negative_probability": None,
+                       "residual": {"Unquantified": {"gaps": "unmeasured-breakdown"}}},
+    }
+    assert [joint[key]["lowest"] for key in ("one_at_a_time", "full_box", "at_most_80")] == ["40", "-20", "20"]
+
+    # 10 less 7 st, both moved by 0 to 2 st: by the same latent, or each by its own.
+    def ends(values):
+        return [str(min(values)), str(max(values))]
+
+    common = [(10 + u) - (7 + u) for u in range(3)]
+    separate = [(10 + u) - (7 + v) for u in range(3) for v in range(3)]
+
+    def law(readings, variance):
+        """The chance of each mean of two sensors that read 8 or 12 st, and a check of its variance."""
+        mean = Fraction(sum(readings), len(readings))
+        assert sum((reading - mean) ** 2 for reading in readings) / len(readings) == variance
+        return {str(value): str(Fraction(readings.count(value), len(readings))) for value in range(6, 15)}
+
+    influence = {
+        "common_world": ends(common), "separate_worlds": ends(separate),
+        "two_sensors": law([Fraction(a + b, 2) for a in (8, 12) for b in (8, 12)], 2),
+        "one_sensor_twice": law([8, 12], 4),
+        "restricted": {"with_grant": str(common[0]), "ancestry_kept": True, "without_grant": {
+            "state": "Redacted", "claim": None, "uncertainty": None, "comparison": None, "ancestry": None}},
+    }
+
+    margin, points, open_bound = 3, (-4, -3, -1, 0, 1, 3, 4), ("Unresolved", "Unresolved")
+
+    def together(chance):
+        """The chance that 100 independent constraints all hold, in the decimals that the case counts."""
+        return f"0.{int(chance ** 100 * 10**12):012}"
+
+    bounds = {
+        "margin": margin,
+        "intervals": [claim_bound(a, b, margin) for a, b in [
+            *((a, b) for a in points for b in points if a <= b), (-2, -1), (4, 5), (-5, -4)]],
+        "reversal_witnessed": claim_statuses("FeasibleReversal", "Unresolved"),
+        "no_enclosure": claim_statuses(*open_bound, proof="Unverified"),
+        "proposed_infeasible": claim_statuses(*open_bound, feasibility="ProposedInfeasible"),
+        "coverage": {
+            "independent_95": together(Fraction(19, 20)), "independent_2000": together(Fraction(1999, 2000)),
+            "union_bound_2000": [str(1 - 100 * Fraction(1, 2000)), str(1 - Fraction(1, 2000))],
+            "marginal_stack": "ConditionalOnly", "allocated_by_union_bound": "JointStatisticalScope",
+            "allocated_independent": "JointStatisticalScope", "all_exact": "ExactPhysicalScope",
+            "one_estimated": "ConditionalOnly",
+            "one_estimated_result": claim_statuses("Positive", "AbovePositiveMargin", coverage="ConditionalOnly"),
+        },
+    }
+
+    def audit(claims, rooted, upgrades):
+        return {"passes": claims == rooted and upgrades == 0, "audit": {
+            "all_decision_claims": claims, "single_valid_root": rooted, "unsupported_upgrades": upgrades}}
+
+    card = {
+        "round_trip": True, "sparse_round_trip": True, "valid": True,
+        "groups": sorted(["schema", "identity_and_scope", "action_set", "evidence", "evaluation", "reversals",
+                          "evidence_cost", "authority"]),
+        "lint": {"passes": True, "every_listed_field_seen": True},
+        "planted_flag": {"passes": False, "problem": "`authority.authorized` is not a listed DecisionCard field"},
+        "planted_mandate": {"passes": False, "problem": "`authority.proposed_plan_ref` does not hold a Text field"},
+        "constructions": [["no criterion", False], ["EVSI, Bayes, no prior", False], ["EVSI, Bayes, prior", True],
+                          ["EVSI, minimax", False], ["EVSI, worst", False], ["regret, minimax", True],
+                          ["regret, worst", True]],
+    }
+
+    steps = [
+        step("world-family", {"cells": cells, "distinct_claims": len(cells)}),
+        step("absence", absence),
+        step("two-tickets", total(25 + 25)),
+        step("revision", total(23 + 25)),
+        step("joint-uncertainty", joint),
+        step("influence", influence),
+        step("bounds", bounds),
+        step("claim-audit", {
+            "report": audit(7, 7, 0), "claim_without_root": audit(8, 7, 0), "upgraded_claim": audit(8, 8, 1),
+            "no_claims": refusal(101)}),
+        step("decision-card", card),
+    ]
+    controls = [
+        refuses("double-count", 101),
+        # Loads of 25, 23 and 10 st, of which the first two may be one: it is then at least 10 + 23 and at most all.
+        step("alias", {
+            "total": None, "unaffected": "10", "lower": str(10 + min(25, 23)), "upper": str(10 + 25 + 23),
+            "state": "Estimated", "resolution": "UnresolvedAlias", "reasons": [{
+                "code": "FQUARRY-REF-101",
+                "summary": ["custody-A", "permit-77", "permit-crosswalk-7", "gate-1:hour-1"]}],
+        }, 4),
+        refuses("missing-root", 202),
+        refuses("false-proof", 234),
+    ]
+    return {
+        "gate": "GATE-CLAIM-01",
+        "scope": "bd-006-gate-claim-01-m0",
+        "roster_id": "bd-006.verify-bundle.v1",
+        "cut": cut,
+        "mode": "shipped-programs-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "runner_inputs": ["claim-rollup-build"],
+        "controls": ["claim-audit", "decision-card", *(step.name for step in controls)],
+        "steps": [*steps, *controls],
+    }
+
+
+TOY_ANSWERS = "crates/fquarry-verify/tests/fixtures/toy_gate_known_answers.json"
+
+
+def verify_01(load, digest):
+    """The toy gate on which BD-013 qualifies the verifier (§46.3): 100 dry short tons are there and 60 leave. The
+    recorded digests were made with the `b3sum` program, as the README next to them shows."""
+    given, recorded = load("toy_fixture_input"), json.loads((REPO / TOY_ANSWERS).read_text())
+    moved = {name: given[name] for name in ("opening_dry_st", "shipped_dry_st")}
+    closing = {"closing_dry_st": str(int(given["opening_dry_st"]) - int(given["shipped_dry_st"]))}
+    steps = [Step(name, {"cut": given["cut"], "stage": name, "synthetic": given["synthetic"], **answer})
+             for name, answer in {
+                 "toy_step_01_prepare_inputs": {"input_count": "1"},
+                 "toy_step_02_exact_balance": {**moved, **closing},
+                 "toy_step_03_seal_summary": {**closing, "steps_verified": "3"},
+             }.items()]
+    # What tests/e2e/bd-013.sh plants in a bundle of this gate and the verifier has to refuse.
+    controls = ["duplicate_step", "extra_step", "missing_clean_input_manifest", "omitted_step", "reordered_step",
+                "same_principal", "stand_in_fixture", "steplog_sequence_gap", "substituted_principal", "unpinned_build",
+                "unregistered_runner", "wrong_cut"]
+    return {
+        "gate": "GATE-VERIFY-01",
+        "scope": "bd-013-toy-gate-m0",
+        "roster_id": "gate-verify-01-toy-v1",
+        "cut": given["cut"],
+        "entrypoint": "builtin_toy_gate_v1",
+        "oracle": "b3sum-1.8.7-cli",
+        "oracles": [Derivation([
+            ("the input", digest("toy_fixture_input"), recorded["input"]["digest"]),
+            *((step.name, blake3(jcs(step.output)), output["digest"])
+              for step, output in zip(steps, recorded["expected_outputs"], strict=True)),
+            ("the controls", blake3(jcs(controls)), recorded["mutated_controls_digest"]),
+        ])],
+        "fixtures": ["toy_fixture_input"],
+        "sources": {"recorded-answers": TOY_ANSWERS},
+        "controls": controls,
+        "steps": steps,
+    }
+
+
 def verify_02(_load, _digest):
     """What §41.2 and ADR-VERIFY-02 ask of the plan's stages, of their designs and of each FACT. As it stands the commit
     meets them; each control plants one defect, and the lint must name that one and no other. The last control takes
@@ -3859,7 +4365,7 @@ def verify_02(_load, _digest):
         "removed-stage-design": "uncovered_stage_key M0 GATE-SCOPE-01 BD-067",
         "script-digest-mismatch": "script_digest_mismatch M0 GATE-FCST-03 BD-020",
         "missing-roster": "invalid_roster M0 GATE-SCOPE-01 BD-067",
-        "unknown-control": "invalid_roster M0 GATE-VERIFY-01 BD-013",
+        "unknown-control": "invalid_roster M0 GATE-VERIFY-01 BD-068",
         "later-stage-without-producer": f"{slot} `producer`",
         "later-stage-without-milestone": f"{slot} `design_milestone`",
         "unregistered-producers": "; ".join(
@@ -6238,6 +6744,99 @@ def surf_02(load, _digest):
     }
 
 
+def intake_01(load, _digest):
+    """INT-AS-001, the part of BD-010 (§35.7): an ordinary intake through the one `Cx` call site. The packages are read
+    from Cargo.lock, the bound is `1 - 0.05^(1/N)`, the tons are hand arithmetic over the inputs of GATE-SURF-02, and
+    what each adverse schedule leaves follows from where it interrupts: before the head is written nothing has
+    happened, after it one effect has. The answers name both native targets, so one stage serves a run on either."""
+    given, shared = load("cases"), "crates/fquarry-verify/fixtures/known_answers/gate-surf-02/cases.toml"
+    inputs = tomllib.loads((REPO / shared).read_text())["inputs"]
+    scenario, reservation = (strict_json(inputs[name]) for name in ("scenario", "reservation"))
+    cut = "cut.m0.int_as_001_intake.v1"
+    step = partial(external_step, cut)
+
+    # One runtime package, and one crate that depends on it.
+    packages = tomllib.loads((REPO / "Cargo.lock").read_text())["package"]
+    [runtime] = [each for each in packages if each["name"] == "asupersync"]
+    [user] = [each["name"] for each in packages if "asupersync" in {
+        dependency.split(" ")[0] for dependency in each.get("dependencies", [])}]
+    package = f"asupersync@{runtime['version']}"
+    targets = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+
+    # Each schedule, and what is left: committed effects, refusal, exit code. A cancellation before the head is written
+    # commits nothing. One after it hides the acknowledgement of an effect that stands, so the outcome is unknown.
+    nothing, unknown, accepted = "FQUARRY-REF-532", "FQUARRY-REF-310", "accepted"
+    exits = refusal_exits() | {accepted: 0}
+    left = {
+        "NormalCommit": (1, accepted),
+        "CancelBeforeScenarioLoad": (0, nothing),
+        "CancelBeforePrepare": (0, nothing),
+        "CancelBeforeWriterClaim": (0, nothing),
+        "CancelAtPublishBarrier": (0, nothing),
+        "TimeoutBeforePublishBarrier": (0, nothing),
+        "CancelAfterPublishWitnessWithheld": (1, unknown),
+        "TimeoutAfterPublishWitnessWithheld": (1, unknown),
+        "LostAckExactRetry": (1, accepted),
+    }
+    seeds = int(given["seeds"])
+    assert seeds == 1000, "§35.7 registers 1,000 seeds"
+    bound = 1 - 0.05 ** (1 / seeds)
+
+    # The journal: 60 of 100 tons are reserved, then the same 60 are delivered once, however often they are sent.
+    (stock,), delivery = scenario["resources"], given["delivery"]
+    opening = int(stock["opening"])
+    reserved = int(reservation["operation"]["Reserve"]["amounts"][stock["id"]])
+    delivered = int(delivery["operation"]["Fulfil"]["amounts"][stock["id"]])
+    first, second = reservation["identity"], delivery["identity"]
+    assert delivered == reserved < opening
+    assert (second["predecessor"], second["effect"]) == (first["transition"], first["effect"])
+    assert len({first["occurrence"], second["occurrence"], given["changed"]["occurrence"]}) == 3
+    assert reserved < int(given["changed"]["stock"]) <= opening, "only the changed amount may be refused"
+
+    def tons(physical, held):
+        return f"{physical} in stock, {held} reserved, {physical - held} free"
+
+    once, retries = tons(opening - delivered, 0), int(given["retries"])
+    same = "nothing changed"
+    return {
+        "gate": "INT-AS-001",
+        "scope": "bd-010-int-as-001-intake-m0",
+        "roster_id": "bd-010.verify-bundle.v1",
+        "cut": cut,
+        "mode": "int-as-001-intake-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"cell-inputs": shared, "cargo-lock": "Cargo.lock", "stack-lock": "franken-stack.lock"},
+        "runner_inputs": ["fquarry-build", "xtask-build"],
+        "controls": ["second-runtime", "lab-root-first", "lab-double-commit", "witness-of-another-target",
+                     "changed-payload", "missing-cell", "scenario-not-synthetic", "damaged-frame",
+                     "unregistered-verb"],
+        "steps": [
+            step("graph", ", ".join(f"{target}: {package} in {user}" for target in targets)),
+            step("second-runtime", "DuplicateRuntimePackageId", "FQUARRY-REF-530"),
+            step("lab-seeds", f"{seeds} of {seeds} pairs over {len(left)} schedules, zero-miss bound {bound:.7f} "
+                              "over random seeds", world="Sim"),
+            step("lab-adverse", ", ".join(f"{name} {effects} {says} {exits[says]}"
+                                          for name, (effects, says) in left.items()), world="Sim"),
+            step("lab-root-first", "NormalCommit: the head was not written last", "FQUARRY-REF-530", world="Sim"),
+            step("lab-double-commit", "NormalCommit: wrong number of committed effects", "FQUARRY-REF-530",
+                 world="Sim"),
+            step("normal", f"CommittedSim Original, 1 frame, {package}, {tons(opening, reserved)}", world="Sim"),
+            step("witness", f"intake {first['occurrence']} {first['effect']} on {package}", world="Sim"),
+            step("witness-of-another-target", "the witness is of another target", "FQUARRY-REF-530", world="Sim"),
+            step("lost-ack", f"{exits[unknown]} {unknown}, then {second['occurrence']} is Recorded, {retries} of "
+                             f"{retries} exact retries, 2 effects in 2 frames, {once}", world="Sim"),
+            step("new-occurrence", f"Alias, 2 effects in 3 frames, {once}", world="Sim"),
+            step("changed-payload", same, "FQUARRY-REF-306", world="Sim"),
+            step("missing-cell", same, "FQUARRY-REF-235", world="Sim"),
+            step("scenario-not-synthetic", same, "FQUARRY-REF-301", world="Sim"),
+            step("damaged-frame", same, "FQUARRY-REF-232", world="Sim"),
+            step("unregistered-verb", same, "FQUARRY-REF-492", world="Sim"),
+        ],
+    }
+
+
 def verify_04(load, _digest):
     """The clean-host reproduction of §41.2: the bundle, each pin by the source that its archive must prove, the build
     manifest, every M0 battery by the answers that its own stage file registers, the premises, and the three mutated
@@ -6719,17 +7318,21 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
               "004": slice_decision_card, "005": slice_paired_trial}
 
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
-         "gate-data-01": data_01, "gate-data-02": data_02,
+         "gate-claim-01": claim_01, "gate-core-01": core_01, "gate-data-01": data_01, "gate-data-02": data_02,
          "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
          "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
          "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
+         "gate-stack-use-01": partial(stack_admission, "GATE-STACK-USE-01"),
+         "gate-sub-stable-01": partial(stack_admission, "GATE-SUB-STABLE-01"),
          "gate-surf-01": surf_01, "gate-surf-02": surf_02,
          "gate-tally-01": tally_01, "gate-twin-01": twin_01,
-         "gate-verify-02": verify_02, "gate-verify-03": verify_03, "gate-verify-04": verify_04,
-         "gate-wall-01": wall_01, "int-num-001": num_001,
+         "gate-verify-01": verify_01, "gate-verify-02": verify_02, "gate-verify-03": verify_03,
+         "gate-verify-04": verify_04,
+         "gate-wall-01": wall_01, "int-as-001-worker": worker_01, "int-num-001": num_001,
+         "int-as-001-intake": intake_01,
          **{f"int-slice-{number}": partial(int_slice, number) for number in INT_SLICES}}
 
 

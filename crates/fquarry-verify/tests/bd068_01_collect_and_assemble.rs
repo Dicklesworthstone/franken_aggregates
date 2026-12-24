@@ -1,5 +1,7 @@
-//! Unit, negative-control, treatment, shared-row, M1-parameterized, assembly,
-//! BD-067 scope-invariant, and property tests for BD-068.01 (`fquarry-verify::gates::collect`).
+//! Whole-milestone collection, bundle assembly and the BD-067 scope invariant (BD-068.01, plan §§41.2, 45.1, 45.3, 46.3).
+//!
+//! Test keys sign the receipts, and their stages are made up, so no pass here says anything about a gate. Only the
+//! tests of `milestone_slots` read the real registry of this tree.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -7,1341 +9,1441 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ed25519_dalek::{Signer, SigningKey};
-use fquarry_verify::gates::bundle::RunnerKind;
-use fquarry_verify::gates::collect::{
-    BootstrapSmokeLogSpec, CollectedStageOutcome, CollectionReceipt, CollectionTrust,
-    CutFreezeRecord, DeliveredCapabilityReport, FallbackRule, FrozenMilestoneRoster,
-    InputReceiptStatus, MilestoneId, MilestoneStageSlot, NarrowFallbackClaim, OutputComparisonMode,
-    ReceiptIndependenceClaim, StageReceiptInput, StageTreatment, SyntheticTreeManifest,
-    assemble_milestone_bundle, collect_milestone, evaluate_synthetic_tree_scope,
-    is_never_on_a_fallback_gate, make_unsigned_test_standin_receipt, verify_bootstrap_smoke_log,
+use fquarry_verify::gates::bundle::{
+    CleanBuildManifest, OutputDigest, RunnerKind, RunnerReceipt, ToolchainDigest, VERIFY_BUDGET,
 };
-use fquarry_verify::gates::stage_design::{parse_section_45_3_rows, parse_stage_designs_toml};
+use fquarry_verify::gates::collect::{
+    BootstrapSmokeLogSpec, CollectedStageOutcome, CollectionFailure, CollectionReceipt,
+    CollectionTrust, CutFreezeRecord, DeliveredCapabilityReport, FallbackRule,
+    FrozenMilestoneRoster, InputReceiptStatus, MilestoneId, MilestoneStageSlot,
+    NarrowFallbackClaim, OutputComparisonMode, ReceiptIndependenceClaim, RegisteredStage,
+    STAGE_RECEIPT_SCHEMA_V1, StageReceiptInput, StageTreatment, SyntheticTreeManifest,
+    assemble_milestone_bundle, collect_milestone, evaluate_synthetic_tree_scope,
+    make_unsigned_test_standin_receipt, milestone_slots, required_exit_stages,
+    verify_bootstrap_smoke_log,
+};
+use fquarry_verify::gates::stage_design::{
+    StageDesignKind, compute_stage_key, parse_section_45_3_rows, parse_stage_designs_toml,
+};
+use fquarry_verify::gates::trust_root::{StageRegistration, TRUST_ROOT_SCHEMA_V1, TrustRoot};
 use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_wire::WireDigest;
 use proptest::prelude::*;
+use serde_json::{Value, json};
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
+const VERIFIER: &str = "fquarry-verifier";
+const PRODUCER: &str = "producer-agent";
 
-fn sign_stage_receipt(r: &mut StageReceiptInput, sk: &SigningKey) {
-    let pre = r
-        .signing_preimage()
-        .expect("stage receipt signing preimage");
-    let sig = sk.sign(&pre);
-    r.signature_hex = hex_encode(&sig.to_bytes());
-}
-
-fn sign_collection_receipt(c: &mut CollectionReceipt, sk: &SigningKey) {
-    let pre = c
-        .signing_preimage()
-        .expect("collection receipt signing preimage");
-    let sig = sk.sign(&pre);
-    c.signature_hex = hex_encode(&sig.to_bytes());
-}
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn d(tag: &str) -> WireDigest {
     blake3_wire_digest(tag.as_bytes())
 }
 
-fn make_trust(sk: &SigningKey) -> CollectionTrust {
-    let mut hosts = BTreeSet::new();
-    hosts.insert("ts1".to_owned());
-    hosts.insert("hz4".to_owned());
-    CollectionTrust {
-        verifier_principal: "fquarry-verifier".into(),
-        verifier_verifying_key: sk.verifying_key(),
-        allowed_runner_hosts: hosts,
-        registered_bootstrap_logs: Vec::new(),
-    }
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn make_slot(
-    stage_tag: &str,
-    gate: &str,
-    ms: &str,
-    treatment: StageTreatment,
-    fallback: FallbackRule,
-) -> MilestoneStageSlot {
-    let mut expected_out = BTreeMap::new();
-    expected_out.insert("artifact".into(), d(&format!("out:{stage_tag}")));
-    MilestoneStageSlot {
-        registered_stage: d(stage_tag),
-        gate: gate.into(),
-        scope: format!("scope:{gate}"),
-        milestone_spec: ms.into(),
-        treatment,
-        fallback,
-        sub_rosters: Vec::new(),
-        is_collector_output: false,
+fn read(tree: &Path, name: &str) -> String {
+    fs::read_to_string(tree.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn stage(tag: &str, bead: &str) -> RegisteredStage {
+    RegisteredStage {
+        registered_stage: d(tag),
+        bead: bead.into(),
+        scope: format!("scope of {tag}"),
+        runner_hosts: vec!["ts1".into(), "hz4".into()],
+        require_implementation: false,
+        require_empirical_measurement: false,
         expected_step_order: vec!["s1".into(), "s2".into()],
-        expected_output_digests: expected_out,
+        expected_output_digests: [("artifact".to_owned(), d(&format!("answer of {tag}")))].into(),
         output_mode: OutputComparisonMode::PortableExactDigest,
     }
 }
 
-fn make_signed_receipt(
-    slot: &MilestoneStageSlot,
-    receipt_id: &str,
-    sub_roster: Option<&str>,
-    cut: &WireDigest,
-    sk: &SigningKey,
-) -> StageReceiptInput {
-    let mut r = StageReceiptInput {
-        receipt_id: receipt_id.into(),
-        registered_stage: slot.registered_stage.clone(),
-        sub_roster: sub_roster.map(ToOwned::to_owned),
-        gate: slot.gate.clone(),
-        scope: slot.scope.clone(),
-        producer: "producer-agent".into(),
-        verifier: "fquarry-verifier".into(),
-        build_cut_digest: cut.clone(),
-        runner_kind: RunnerKind::RchWorker,
-        runner_host: "ts1".into(),
-        status: InputReceiptStatus::Pass,
-        independence: vec![
-            ReceiptIndependenceClaim::Custody {
-                principal: "fquarry-verifier".into(),
-                storage: "verifier-root".into(),
+/// An M0 row with one stage.
+fn row(gate: &str, treatment: StageTreatment) -> MilestoneStageSlot {
+    MilestoneStageSlot {
+        stage_key: d(&format!("row {gate}")),
+        gate: gate.into(),
+        milestone_spec: "M0".into(),
+        treatment,
+        fallback: match treatment {
+            StageTreatment::Exit => FallbackRule::DateMoves,
+            StageTreatment::Capability => FallbackRule::WithholdCapability,
+            StageTreatment::Monitor => FallbackRule::MonitorOnly,
+        },
+        stages: vec![stage(gate, "BD-900")],
+        unregistered: Vec::new(),
+        is_collector_output: false,
+    }
+}
+
+fn exit(gate: &str) -> MilestoneStageSlot {
+    row(gate, StageTreatment::Exit)
+}
+
+fn collector_row() -> MilestoneStageSlot {
+    MilestoneStageSlot {
+        is_collector_output: true,
+        ..exit("GATE-VERIFY-01")
+    }
+}
+
+/// A frozen roster and the verifier's key.
+struct Bench {
+    key: SigningKey,
+    trust: CollectionTrust,
+    cut: WireDigest,
+    roster: FrozenMilestoneRoster,
+}
+
+impl Bench {
+    fn new(milestone: MilestoneId, rows: &[MilestoneStageSlot]) -> Self {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        Self {
+            trust: CollectionTrust {
+                verifier_principal: VERIFIER.into(),
+                verifier_verifying_key: key.verifying_key(),
+                registered_bootstrap_logs: Vec::new(),
             },
-            ReceiptIndependenceClaim::Recomputation {
-                pinned_inputs: cut.clone(),
-            },
+            key,
+            cut: d("frozen release cut"),
+            roster: FrozenMilestoneRoster::freeze(milestone, rows).expect("roster"),
+        }
+    }
+
+    /// The receipt of a `Pass`, with the claims that the verifier admits in a real bundle: the producer keeps custody,
+    /// and the pinned inputs are the bundle's own.
+    fn pass(&self, gate: &str, stage: &RegisteredStage) -> StageReceiptInput {
+        self.signed(StageReceiptInput {
+            schema: STAGE_RECEIPT_SCHEMA_V1.into(),
+            receipt_id: format!("receipt of {}", stage.scope),
+            registered_stage: stage.registered_stage.clone(),
+            gate: gate.into(),
+            scope: stage.scope.clone(),
+            producer: PRODUCER.into(),
+            verifier: VERIFIER.into(),
+            build_cut_digest: self.cut.clone(),
+            runner_kind: RunnerKind::RchWorker,
+            runner_host: "ts1".into(),
+            status: InputReceiptStatus::Pass,
+            independence: vec![
+                ReceiptIndependenceClaim::Custody {
+                    principal: PRODUCER.into(),
+                    storage: "file:///srv/bundles".into(),
+                },
+                ReceiptIndependenceClaim::Recomputation {
+                    pinned_inputs: d("inputs of the bundle"),
+                },
+            ],
+            step_log_order: stage.expected_step_order.clone(),
+            output_digests: stage.expected_output_digests.clone(),
+            observed_micro_units: None,
+            sealer_key_id: None,
+            sealed_attestation_digest: None,
+            narrow_fallback: None,
+            signature_hex: String::new(),
+        })
+    }
+
+    fn signed(&self, mut receipt: StageReceiptInput) -> StageReceiptInput {
+        let preimage = receipt.signing_preimage().expect("preimage");
+        receipt.signature_hex = hex(&self.key.sign(&preimage).to_bytes());
+        receipt
+    }
+
+    /// The same receipt with a change that the verifier signed.
+    fn changed(
+        &self,
+        receipt: &StageReceiptInput,
+        change: impl FnOnce(&mut StageReceiptInput),
+    ) -> StageReceiptInput {
+        let mut receipt = receipt.clone();
+        change(&mut receipt);
+        self.signed(receipt)
+    }
+
+    /// A `Pass` for every stage of every input row, in roster order.
+    fn passes(&self) -> Vec<StageReceiptInput> {
+        self.roster
+            .input_slots
+            .iter()
+            .flat_map(|row| row.stages.iter().map(|stage| self.pass(&row.gate, stage)))
+            .collect()
+    }
+
+    fn collect(
+        &self,
+        receipts: &[StageReceiptInput],
+    ) -> Result<CollectionReceipt, Box<CollectionFailure>> {
+        collect_milestone(
+            &self.trust,
+            &self.roster,
+            &self.cut,
+            receipts,
+            &BTreeMap::new(),
+        )
+    }
+
+    fn refused(&self, receipts: &[StageReceiptInput], why: &str) -> CollectionFailure {
+        let failure = self.collect(receipts).expect_err(why);
+        assert_eq!(
+            (failure.exit_code, failure.refusal_code.as_str()),
+            (8, "FQUARRY-REF-233")
+        );
+        assert!(failure.reason.contains(why), "{}", failure.reason);
+        *failure
+    }
+
+    fn collection(&self, receipts: &[StageReceiptInput]) -> CollectionReceipt {
+        let mut receipt = self.collect(receipts).expect("collection");
+        self.sign_collection(&mut receipt, &self.key);
+        receipt
+    }
+
+    fn sign_collection(&self, receipt: &mut CollectionReceipt, key: &SigningKey) {
+        let preimage = receipt.signing_preimage().expect("preimage");
+        receipt.signature_hex = hex(&key.sign(&preimage).to_bytes());
+    }
+}
+
+/// Three exit rows with a receipt each, in roster order, and the collector's own row.
+fn three() -> (Bench, Vec<StageReceiptInput>) {
+    let bench = Bench::new(
+        MilestoneId::M0,
+        &[
+            exit("GATE-CORE-01"),
+            exit("GATE-CLAIM-01"),
+            exit("GATE-LEDGER-01"),
+            collector_row(),
         ],
-        step_log_order: slot.expected_step_order.clone(),
-        output_digests: slot.expected_output_digests.clone(),
-        observed_micro_units: None,
-        sealer_key_id: None,
-        sealed_attestation_digest: None,
-        narrow_fallback: None,
-        signature_hex: String::new(),
+    );
+    let receipts = bench.passes();
+    (bench, receipts)
+}
+
+/// The second receipt is spoilt: only its stage has to be reproduced, and its reproduced receipt clears the hold.
+fn only_the_second_is_refused(change: impl FnOnce(&mut StageReceiptInput), why: &str) {
+    let (bench, good) = three();
+    let mut receipts = good.clone();
+    receipts[1] = bench.changed(&good[1], change);
+    let failure = bench.refused(&receipts, why);
+    assert_eq!(
+        failure.first_failure_stage,
+        good[1].registered_stage.as_str()
+    );
+    assert_eq!(
+        failure.stages_to_reproduce,
+        [good[1].registered_stage.as_str()]
+    );
+    assert_eq!(
+        failure.valid_unaffected_stages,
+        [&good[0], &good[2]].map(|receipt| receipt.registered_stage.clone())
+    );
+    bench
+        .collect(&good)
+        .expect("the reproduced receipt clears it");
+}
+
+// The eight negative controls of the collection, one test each.
+
+#[test]
+fn an_omitted_stage_is_refused() {
+    let (bench, good) = three();
+    let failure = bench.refused(
+        &[good[0].clone(), good[2].clone()],
+        "omitted required exit stage",
+    );
+    assert_eq!(
+        failure.stages_to_reproduce,
+        [good[1].registered_stage.as_str()]
+    );
+    assert_eq!(
+        failure.valid_unaffected_stages,
+        [&good[0], &good[2]].map(|receipt| receipt.registered_stage.clone())
+    );
+}
+
+#[test]
+fn reordered_steps_are_refused() {
+    only_the_second_is_refused(
+        |receipt| receipt.step_log_order = vec!["s2".into(), "s1".into()],
+        "step order",
+    );
+}
+
+#[test]
+fn a_duplicate_step_is_refused() {
+    only_the_second_is_refused(
+        |receipt| receipt.step_log_order = vec!["s1".into(), "s1".into(), "s2".into()],
+        "duplicate step",
+    );
+}
+
+#[test]
+fn a_receipt_of_another_cut_is_refused() {
+    only_the_second_is_refused(
+        |receipt| receipt.build_cut_digest = d("another cut"),
+        "wrong-cut receipt",
+    );
+}
+
+#[test]
+fn a_runner_that_the_stage_does_not_register_is_refused() {
+    only_the_second_is_refused(
+        |receipt| receipt.runner_host = "another-runner".into(),
+        "unregistered runner",
+    );
+}
+
+#[test]
+fn a_substituted_principal_is_refused() {
+    only_the_second_is_refused(
+        |receipt| receipt.producer = VERIFIER.into(),
+        "substituted principal",
+    );
+    only_the_second_is_refused(
+        |receipt| receipt.verifier = "another-verifier".into(),
+        "substituted principal",
+    );
+}
+
+#[test]
+fn one_receipt_in_two_slots_is_refused_and_the_empty_slot_is_named() {
+    let (bench, good) = three();
+    let stages = [&good[0], &good[1]].map(|receipt| receipt.registered_stage.as_str());
+
+    let failure = bench.refused(
+        &[good[0].clone(), good[0].clone(), good[2].clone()],
+        "duplicate receipt_id",
+    );
+    assert!(
+        failure
+            .reason
+            .contains(&format!("omitted required exit stage {} of", good[1].gate)),
+        "{}",
+        failure.reason
+    );
+    assert_eq!(failure.stages_to_reproduce, stages);
+
+    // The same id under the name of the second stage is one receipt too.
+    let renamed = bench.changed(&good[1], |receipt| {
+        receipt.receipt_id.clone_from(&good[0].receipt_id)
+    });
+    bench.refused(
+        &[good[0].clone(), renamed, good[2].clone()],
+        "duplicate receipt_id",
+    );
+}
+
+#[test]
+fn a_receipt_for_the_collectors_own_stage_is_refused() {
+    let (bench, mut receipts) = three();
+    let own = collector_row();
+    receipts.push(bench.pass(&own.gate, &own.stages[0]));
+    let failure = bench.refused(&receipts, "collector's own");
+    assert_eq!(
+        failure.stages_to_reproduce,
+        [own.stages[0].registered_stage.as_str()]
+    );
+}
+
+#[test]
+fn a_receipt_must_be_the_one_that_the_verifier_signed() {
+    let (bench, good) = three();
+    let refused = |receipt: StageReceiptInput, why: &str| {
+        bench.refused(&[good[0].clone(), receipt, good[2].clone()], why);
     };
-    sign_stage_receipt(&mut r, sk);
-    r
+    let mut reworded = good[1].clone();
+    reworded.runner_host = "hz4".into();
+    refused(reworded, "invalid Ed25519 signature");
+    let mut unsigned = good[1].clone();
+    unsigned.signature_hex.clear();
+    refused(unsigned, "malformed signature");
+
+    // BD-067's control d1: a stand-in that names everything rightly but is signed with an untrusted key.
+    let mut stand_in = make_unsigned_test_standin_receipt(
+        &good[1].registered_stage,
+        &good[1].gate,
+        &good[1].scope,
+        &bench.cut,
+    );
+    stand_in.verifier = VERIFIER.into();
+    let untrusted = SigningKey::from_bytes(&[99; 32]);
+    stand_in.signature_hex = hex(&untrusted
+        .sign(&stand_in.signing_preimage().expect("preimage"))
+        .to_bytes());
+    refused(stand_in, "invalid Ed25519 signature");
+
+    only_the_second_is_refused(|receipt| receipt.schema = "v0".into(), "schema/gate/scope");
+    only_the_second_is_refused(|receipt| receipt.scope = "all".into(), "schema/gate/scope");
+    only_the_second_is_refused(
+        |receipt| receipt.gate = "GATE-OTHER".into(),
+        "schema/gate/scope",
+    );
+}
+
+#[test]
+fn independence_claims_must_be_the_ones_that_the_verifier_admits() {
+    // Custody by the verifier itself is no separate custody (ADR-VERIFY-06).
+    only_the_second_is_refused(
+        |receipt| {
+            receipt.independence[0] = ReceiptIndependenceClaim::Custody {
+                principal: VERIFIER.into(),
+                storage: "file:///srv/bundles".into(),
+            }
+        },
+        "Custody by another principal",
+    );
+    only_the_second_is_refused(
+        |receipt| receipt.independence.truncate(1),
+        "claim Recomputation",
+    );
+
+    let mut asks_for_more = exit("GATE-CORE-01");
+    asks_for_more.stages[0].require_implementation = true;
+    asks_for_more.stages[0].require_empirical_measurement = true;
+    let bench = Bench::new(MilestoneId::M0, &[asks_for_more]);
+    let [plain] = <[_; 1]>::try_from(bench.passes()).expect("one receipt");
+    bench.refused(std::slice::from_ref(&plain), "claim Implementation");
+    let second_program = bench.changed(&plain, |receipt| {
+        receipt
+            .independence
+            .push(ReceiptIndependenceClaim::Implementation {
+                oracle: "b3sum".into(),
+                derivation: d("derivation"),
+            });
+    });
+    bench.refused(
+        std::slice::from_ref(&second_program),
+        "claim EmpiricalMeasurement",
+    );
+    let measured = bench.changed(&second_program, |receipt| {
+        receipt
+            .independence
+            .push(ReceiptIndependenceClaim::EmpiricalMeasurement {
+                observation: "scale ticket".into(),
+            });
+    });
+    bench.collect(&[measured]).expect("all four claims");
+}
+
+#[test]
+fn outputs_are_compared_by_the_rule_that_the_stage_registers() {
+    only_the_second_is_refused(
+        |receipt| {
+            receipt
+                .output_digests
+                .insert("artifact".into(), d("another"));
+        },
+        "output digest mismatch",
+    );
+
+    let mut tolerance = exit("GATE-TALLY-01");
+    tolerance.stages[0].output_mode = OutputComparisonMode::ToleranceMicroUnits {
+        expected_micro_units: 1_000_000,
+        max_abs_delta_micro_units: 50,
+    };
+    let bench = Bench::new(MilestoneId::M0, &[tolerance]);
+    let [plain] = <[_; 1]>::try_from(bench.passes()).expect("one receipt");
+    bench.refused(std::slice::from_ref(&plain), "missing observed_micro_units");
+    for (observed, holds) in [
+        (999_949, false),
+        (999_950, true),
+        (1_000_050, true),
+        (1_000_051, false),
+    ] {
+        let receipt = bench.changed(&plain, |receipt| {
+            receipt.observed_micro_units = Some(observed)
+        });
+        assert_eq!(bench.collect(&[receipt]).is_ok(), holds, "{observed}");
+    }
+
+    let mut sealed = exit("GATE-SEAL-01");
+    sealed.stages[0].output_mode = OutputComparisonMode::SealedAttestation {
+        required_sealer_key_id: "sealer-1".into(),
+        expected_attestation_digest: d("attestation"),
+    };
+    let bench = Bench::new(MilestoneId::M0, &[sealed]);
+    let [plain] = <[_; 1]>::try_from(bench.passes()).expect("one receipt");
+    for (sealer, attestation, holds) in [
+        ("sealer-1", "attestation", true),
+        ("sealer-2", "attestation", false),
+        ("sealer-1", "another", false),
+    ] {
+        let receipt = bench.changed(&plain, |receipt| {
+            receipt.sealer_key_id = Some(sealer.into());
+            receipt.sealed_attestation_digest = Some(d(attestation));
+        });
+        assert_eq!(
+            bench.collect(&[receipt]).is_ok(),
+            holds,
+            "{sealer} {attestation}"
+        );
+    }
+}
+
+/// A row that may narrow, its failed receipt and the `Pass` of its narrowed stage.
+fn narrowing(gate: &str, mixed: bool) -> (Bench, StageReceiptInput, StageReceiptInput) {
+    let mut narrow = exit(gate);
+    let narrowed = Box::new(stage(&format!("{gate} narrowed"), "BD-900"));
+    narrow.fallback = if mixed {
+        FallbackRule::Mixed {
+            admitted_failure: "pack_parity".into(),
+            stage: narrowed.clone(),
+        }
+    } else {
+        FallbackRule::Narrow {
+            stage: narrowed.clone(),
+        }
+    };
+    let bench = Bench::new(MilestoneId::M0, std::slice::from_ref(&narrow));
+    let proof = bench.pass(gate, &narrowed);
+    let failed = bench.changed(&bench.pass(gate, &narrow.stages[0]), |receipt| {
+        receipt.status = InputReceiptStatus::Fail;
+        receipt.narrow_fallback = Some(NarrowFallbackClaim {
+            failure_tag: "pack_parity".into(),
+            independent_narrow_receipt_id: proof.receipt_id.clone(),
+        });
+    });
+    (bench, failed, proof)
+}
+
+#[test]
+fn a_failed_exit_closes_only_on_the_pass_of_its_registered_narrowed_stage() {
+    for mixed in [false, true] {
+        let (bench, failed, proof) = narrowing("GATE-MATDB-01", mixed);
+        let closed = bench
+            .collect(&[failed.clone(), proof.clone()])
+            .expect("narrowed");
+        assert_eq!(
+            closed.stage_records[0].outcome,
+            CollectedStageOutcome::PassedNarrowed {
+                failed_verdict_receipt_id: failed.receipt_id.clone(),
+                narrow_receipt_id: proof.receipt_id.clone(),
+                receipt_ids: Vec::new(),
+                admitted_scopes: vec![proof.scope.clone()],
+            }
+        );
+
+        // The receipt that the claim cites must be there, pass, and be of this cut.
+        bench.refused(std::slice::from_ref(&failed), "needs the receipt");
+        let pending = bench.changed(&proof, |receipt| {
+            receipt.status = InputReceiptStatus::Pending
+        });
+        bench.refused(&[failed.clone(), pending], "needs the receipt");
+        let other_cut = bench.changed(&proof, |receipt| receipt.build_cut_digest = d("another"));
+        bench.refused(&[failed.clone(), other_cut], "wrong-cut receipt");
+        let cites_itself = bench.changed(&failed, |receipt| {
+            receipt
+                .narrow_fallback
+                .as_mut()
+                .expect("claim")
+                .independent_narrow_receipt_id
+                .clone_from(&failed.receipt_id);
+        });
+        bench.refused(&[cites_itself, proof.clone()], "needs the receipt");
+        // A narrowed stage alone says nothing: the failed verdict has to stay on record.
+        bench.refused(std::slice::from_ref(&proof), "omitted required exit stage");
+        let row = &bench.roster.input_slots[0];
+        let passed = bench.pass(&row.gate, &row.stages[0]);
+        bench.refused(&[passed, proof], "of which no stage failed");
+    }
+}
+
+#[test]
+fn a_mixed_row_narrows_only_for_the_failure_that_it_names() {
+    let (bench, failed, proof) = narrowing("GATE-MATDB-01", true);
+    let licence = bench.changed(&failed, |receipt| {
+        receipt.narrow_fallback.as_mut().expect("claim").failure_tag = "licence".into();
+    });
+    bench.refused(&[licence, proof], "does not narrow the failure `licence`");
+}
+
+#[test]
+fn rows_without_a_narrowed_stage_and_safety_gates_never_narrow() {
+    let (bench, good) = three();
+    let failed = bench.changed(&good[1], |receipt| {
+        receipt.status = InputReceiptStatus::Fail;
+        receipt.narrow_fallback = Some(NarrowFallbackClaim {
+            failure_tag: "pack_parity".into(),
+            independent_narrow_receipt_id: good[0].receipt_id.clone(),
+        });
+    });
+    // GATE-LEDGER-01 is on the list of §45.1, the other two only register no narrowed stage.
+    let why = if good[1].gate == "GATE-LEDGER-01" {
+        "never-on-a-fallback"
+    } else {
+        "date moves"
+    };
+    bench.refused(&[good[0].clone(), failed, good[2].clone()], why);
+
+    // Even a registered narrowed stage does not help a gate that never closes on a fallback.
+    for gate in [
+        "GATE-SCOPE-01",
+        "GATE-SEAL-01",
+        "GATE-WALL-01",
+        "GATE-DATA-01",
+        "GATE-LEDGER-03",
+        "GATE-GYM-03",
+        "GATE-SURF-02",
+    ] {
+        let (bench, failed, proof) = narrowing(gate, false);
+        bench.refused(&[failed, proof], "never-on-a-fallback");
+    }
+}
+
+#[test]
+fn pending_ineligible_and_failed_exits_hold_the_milestone() {
+    for (status, why) in [
+        (
+            InputReceiptStatus::Pending,
+            "Pending (neither failure nor pass",
+        ),
+        (InputReceiptStatus::Ineligible, "is Ineligible"),
+        (
+            InputReceiptStatus::Fail,
+            "failed without an independent narrowed",
+        ),
+    ] {
+        only_the_second_is_refused(|receipt| receipt.status = status, why);
+    }
+}
+
+#[test]
+fn optional_rows_are_recorded_as_they_stand_and_never_hold_the_exit() {
+    let capability = |gate: &str| row(gate, StageTreatment::Capability);
+    let mut half = capability("INT-SLICE-002");
+    half.stages.push(stage("the other half", "BD-901"));
+    let rows = [
+        exit("GATE-CORE-01"),
+        capability("GATE-GEO-04"),
+        capability("INT-SLICE-001"),
+        half.clone(),
+        capability("INT-SLICE-003"),
+        row("GATE-FCST-03", StageTreatment::Monitor),
+        row("GATE-FCST-04", StageTreatment::Monitor),
+    ];
+    let bench = Bench::new(MilestoneId::M0, &rows);
+    let receipt = |row: &MilestoneStageSlot, status| {
+        bench.changed(&bench.pass(&row.gate, &row.stages[0]), |receipt| {
+            receipt.status = status;
+        })
+    };
+    let receipts = [
+        receipt(&rows[0], InputReceiptStatus::Pass),
+        receipt(&rows[1], InputReceiptStatus::Pass),
+        receipt(&rows[2], InputReceiptStatus::Fail),
+        receipt(&rows[3], InputReceiptStatus::Pass),
+        receipt(&rows[5], InputReceiptStatus::Fail),
+    ];
+    let collected = bench.collect(&receipts).expect("optional rows never hold");
+    let outcome = |gate: &str| {
+        &collected
+            .stage_records
+            .iter()
+            .find(|record| record.gate == gate)
+            .expect("a record for every row")
+            .outcome
+    };
+    assert!(matches!(
+        outcome("GATE-GEO-04"),
+        CollectedStageOutcome::Passed { .. }
+    ));
+    let withheld = |gate: &str| match outcome(gate) {
+        CollectedStageOutcome::WithheldCapability { reason, .. } => reason.clone(),
+        other => panic!("{gate}: {other:?}"),
+    };
+    assert!(withheld("INT-SLICE-001").contains("Fail"));
+    assert!(withheld("INT-SLICE-002").contains("BD-901"));
+    assert_eq!(
+        outcome("INT-SLICE-003"),
+        &CollectedStageOutcome::NotYetEvaluatedAtCut
+    );
+    assert_eq!(
+        outcome("GATE-FCST-03"),
+        &CollectedStageOutcome::MonitorReported {
+            receipt_id: Some(receipts[4].receipt_id.clone()),
+            status: "Fail".into(),
+        }
+    );
+    assert_eq!(
+        outcome("GATE-FCST-04"),
+        &CollectedStageOutcome::NotYetEvaluatedAtCut
+    );
+
+    // A receipt that is supplied has to hold, also for a row that could do without one.
+    let mut spoilt = receipts.to_vec();
+    spoilt[1] = bench.changed(&spoilt[1], |receipt| {
+        receipt.build_cut_digest = d("another")
+    });
+    bench.refused(&spoilt, "wrong-cut receipt");
+}
+
+/// The M1 rows of §45.3 in small: a window that ends at M1, two rows of one gate, and a row that two beads share.
+fn m1() -> Bench {
+    let window = MilestoneStageSlot {
+        milestone_spec: "M0–M1".into(),
+        ..exit("GATE-AUTH-01")
+    };
+    let mut other_num = exit("INT-NUM-001");
+    other_num.stage_key = d("row INT-NUM-001 of BD-029");
+    other_num.stages = vec![stage("INT-NUM-001 of BD-029", "BD-029")];
+    let mut shared = exit("GATE-HAUL-02");
+    shared.stages = vec![
+        stage("GATE-HAUL-02 of BD-061", "BD-061"),
+        stage("GATE-HAUL-02 of BD-035", "BD-035"),
+    ];
+    let mut rows = [
+        window,
+        exit("INT-NUM-001"),
+        other_num,
+        shared,
+        collector_row(),
+    ];
+    for row in &mut rows[1..] {
+        row.milestone_spec = "M1".into();
+    }
+    Bench::new(MilestoneId::M1, &rows)
+}
+
+#[test]
+fn m1_collects_windows_two_rows_of_one_gate_and_every_half_of_a_shared_row() {
+    let bench = m1();
+    assert_eq!(bench.roster.input_slots.len(), 4);
+    assert_eq!(bench.roster.required_exit_stages().len(), 5);
+    let good = bench.passes();
+    assert_eq!(good.len(), 5);
+    bench.collect(&good).expect("every half has its receipt");
+
+    let without = |scope: &str| -> Vec<StageReceiptInput> {
+        let left: Vec<_> = good
+            .iter()
+            .filter(|receipt| !receipt.scope.contains(scope))
+            .cloned()
+            .collect();
+        assert_eq!(left.len(), 4, "{scope}");
+        left
+    };
+    for bead in ["BD-061", "BD-035"] {
+        bench.refused(
+            &without(bead),
+            &format!("omitted required exit stage GATE-HAUL-02 of {bead}"),
+        );
+    }
+
+    // One receipt in both rows of INT-NUM-001: the row that is left empty is named.
+    let mut twice = without("INT-NUM-001 of BD-029");
+    let first = twice
+        .iter()
+        .find(|receipt| receipt.gate == "INT-NUM-001")
+        .expect("the other row's receipt")
+        .clone();
+    twice.push(first);
+    let failure = bench.refused(&twice, "duplicate receipt_id");
+    assert!(
+        failure
+            .stages_to_reproduce
+            .contains(&d("INT-NUM-001 of BD-029").as_str().to_owned())
+    );
+}
+
+#[test]
+fn a_roster_names_every_row_and_every_stage_once() {
+    let refused = |rows: &[MilestoneStageSlot], why: &str| {
+        let error = FrozenMilestoneRoster::freeze(MilestoneId::M0, rows).expect_err(why);
+        assert!(error.contains(why), "{error}");
+    };
+    let core = exit("GATE-CORE-01");
+    refused(&[core.clone(), core.clone()], "duplicate stage_key");
+    let mut same_stage = exit("GATE-CLAIM-01");
+    same_stage.stages = core.stages.clone();
+    refused(&[core.clone(), same_stage], "duplicate registered_stage");
+    let mut narrows_to_itself = core.clone();
+    narrows_to_itself.fallback = FallbackRule::Narrow {
+        stage: Box::new(core.stages[0].clone()),
+    };
+    refused(&[narrows_to_itself], "duplicate registered_stage");
+    let mut empty = core;
+    empty.stages.clear();
+    refused(&[empty], "names neither a stage nor what it lacks");
+    let mut second = collector_row();
+    second.stage_key = d("another collector row");
+    second.stages.clear();
+    refused(&[collector_row(), second], "multiple collector output rows");
+}
+
+#[test]
+fn collection_bytes_and_failures_do_not_depend_on_the_order_of_receipts() {
+    let (bench, good) = three();
+    let collected = bench.collect(&good).expect("collection");
+    assert!(!collected.is_signed(), "the collector holds no key");
+    let mut reversed = good.clone();
+    reversed.reverse();
+    assert_eq!(
+        collected.canonical_jcs_bytes().expect("bytes"),
+        bench
+            .collect(&reversed)
+            .expect("collection")
+            .canonical_jcs_bytes()
+            .expect("bytes")
+    );
+
+    let mut spoilt: Vec<_> = good
+        .iter()
+        .map(|receipt| bench.changed(receipt, |receipt| receipt.runner_host = "another".into()))
+        .collect();
+    let failure = bench.refused(&spoilt, "unregistered runner");
+    assert_eq!(failure.stages_to_reproduce.len(), 3);
+    spoilt.reverse();
+    assert_eq!(failure, bench.refused(&spoilt, "unregistered runner"));
+}
+
+// The roster of this tree.
+
+/// Give a registration the digest of its own definition, as the trust root does.
+fn sealed(mut stage: StageRegistration) -> StageRegistration {
+    stage.registered_stage = stage.compute_stage_digest().expect("stage digest");
+    stage
+}
+
+/// A committed `stage.json` as a registration for the runner `ts1`. A stage whose program is no part of the verifier
+/// gets the path and digest of a made-up one, as `battery.sh` adds those of the real one.
+fn registration(stage_file: &str) -> StageRegistration {
+    let mut file: Value = serde_json::from_str(stage_file).expect("stage file");
+    let mut registration = file["registration"].take();
+    if registration["registered_entrypoint"]["kind"] == "external_binary" {
+        registration["registered_entrypoint"]["executable_path"] = json!("/a/case/program");
+        registration["registered_entrypoint"]["binary_digest"] = json!(d("a case program"));
+    }
+    registration["registered_stage"] = json!(d("sealed below"));
+    registration["runner_digest"] = json!(d("runner"));
+    registration["allowed_runner_kinds"] = json!(["RchWorker"]);
+    registration["allowed_runner_hosts"] = json!(["ts1"]);
+    sealed(serde_json::from_value(registration).expect("registration"))
+}
+
+fn trust_root(stages: Vec<StageRegistration>) -> TrustRoot {
+    TrustRoot {
+        schema: TRUST_ROOT_SCHEMA_V1.into(),
+        trust_root_id: "test-root".into(),
+        verifier_principal: serde_json::from_value(json!(VERIFIER)).expect("principal"),
+        external_provenance: None,
+        trusted_principals: Vec::new(),
+        trusted_witness_keys: Vec::new(),
+        stages,
+    }
+}
+
+/// Every stage file that the design registry of `tree` names.
+fn stage_files(tree: &Path) -> BTreeSet<String> {
+    parse_stage_designs_toml(&read(tree, "registries/stage_designs.toml"))
+        .expect("stage designs")
+        .into_iter()
+        .filter_map(|row| match row.design {
+            StageDesignKind::Deterministic {
+                expected_roster, ..
+            }
+            | StageDesignKind::ProducerRegistered {
+                expected_roster, ..
+            } => Some(expected_roster),
+            StageDesignKind::Statistical { .. } | StageDesignKind::ProducerSlot { .. } => None,
+        })
+        .flat_map(|rosters| {
+            rosters
+                .split(", ")
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|path| path.ends_with("/stage.json"))
+        .collect()
 }
 
 #[test]
 fn frozen_real_m0_roster_matches_section_45_3_and_excludes_collector_and_m0_m1() {
-    let root = repo_root();
-    let plan =
-        fs::read_to_string(root.join("COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md")).unwrap();
-    let rows = parse_section_45_3_rows(&plan);
-    let _designs = parse_stage_designs_toml(
-        &fs::read_to_string(root.join("registries/stage_designs.toml")).unwrap(),
-    )
-    .unwrap();
-
-    let slots: Vec<MilestoneStageSlot> = rows
+    let tree = repo_root();
+    let stages = stage_files(&tree)
         .iter()
-        .map(|r| MilestoneStageSlot {
-            registered_stage: r.stage_key.clone(),
-            gate: r.gate.clone(),
-            scope: r.scope.clone(),
-            milestone_spec: r.milestone.clone(),
-            treatment: match r.treatment.as_str() {
-                "exit" => StageTreatment::Exit,
-                "capability" => StageTreatment::Capability,
-                "monitor" => StageTreatment::Monitor,
-                other => panic!("unexpected treatment {other}"),
-            },
-            fallback: FallbackRule::DateMoves,
-            sub_rosters: Vec::new(),
-            is_collector_output: r.milestone == "M0"
-                && r.gate == "GATE-VERIFY-01"
-                && r.bead == "BD-068",
-            expected_step_order: vec!["run".into()],
-            expected_output_digests: BTreeMap::new(),
-            output_mode: OutputComparisonMode::PortableExactDigest,
+        .map(|path| registration(&read(&tree, path)))
+        .collect();
+    let root = trust_root(stages);
+    let slots = milestone_slots(MilestoneId::M0, &tree, &root).expect("slots");
+    let roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots).expect("roster");
+
+    // The plan's M0 rows are the roster's rows, with the same gate and treatment.
+    let row_of = |key: &WireDigest, gate: &str, treatment: &str| {
+        (
+            key.as_str().to_owned(),
+            gate.to_owned(),
+            treatment.to_owned(),
+        )
+    };
+    let plan: BTreeSet<_> =
+        parse_section_45_3_rows(&read(&tree, "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md"))
+            .iter()
+            .filter(|row| row.milestone == "M0")
+            .map(|row| row_of(&row.stage_key, &row.gate, &row.treatment))
+            .collect();
+    let frozen: BTreeSet<_> = slots
+        .iter()
+        .map(|slot| {
+            let treatment = match slot.treatment {
+                StageTreatment::Exit => "exit",
+                StageTreatment::Capability => "capability",
+                StageTreatment::Monitor => "monitor",
+            };
+            row_of(&slot.stage_key, &slot.gate, treatment)
         })
         .collect();
+    assert_eq!(plan, frozen);
 
-    let m0_roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots).unwrap();
-    // 47 M0 rows = 1 collector output (BD-068 GATE-VERIFY-01) + 46 input slots (39 exits + 6 capabilities + 1 monitor).
-    assert!(m0_roster.collector_output_stage.is_some());
-    assert_eq!(m0_roster.input_slots.len(), 46);
-    assert_eq!(m0_roster.required_exit_stages().len(), 40);
-    // M0-M1 window (GATE-AUTH-01) MUST NOT be claimed at M0!
-    assert!(
-        !m0_roster
-            .input_slots
-            .iter()
-            .any(|s| s.gate == "GATE-AUTH-01")
-    );
-
-    // Determinism of roster digest across re-freeze.
-    let m0_roster_2 = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots).unwrap();
-    assert_eq!(m0_roster.roster_digest, m0_roster_2.roster_digest);
-
-    // At M1, M0-M1 window GATE-AUTH-01 IS claimed!
-    let m1_roster = FrozenMilestoneRoster::freeze(MilestoneId::M1, &slots).unwrap();
-    assert!(
-        m1_roster
-            .input_slots
-            .iter()
-            .any(|s| s.gate == "GATE-AUTH-01")
-    );
-}
-
-#[test]
-fn collection_all_negative_controls_and_reproduction_clears_hold() {
-    let sk = SigningKey::from_bytes(&[7u8; 32]);
-    let trust = make_trust(&sk);
-    let cut = d("frozen-release-cut-1");
-
-    let s1 = make_slot(
-        "stage:core",
-        "GATE-CORE-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let s2 = make_slot(
-        "stage:claim",
-        "GATE-CLAIM-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let mut own = make_slot(
-        "stage:collect",
-        "GATE-VERIFY-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    own.is_collector_output = true;
-
-    let roster =
-        FrozenMilestoneRoster::freeze(MilestoneId::M0, &[s1.clone(), s2.clone(), own.clone()])
-            .unwrap();
-    let r1 = make_signed_receipt(&s1, "rcpt-1", None, &cut, &sk);
-    let r2 = make_signed_receipt(&s2, "rcpt-2", None, &cut, &sk);
-    let boot = BTreeMap::new();
-
-    // Baseline pass + canonical byte stability across two identical runs (emitted unsigned)!
-    let c1 = collect_milestone(&trust, &roster, &cut, &[r1.clone(), r2.clone()], &boot).unwrap();
-    let c2 = collect_milestone(&trust, &roster, &cut, &[r2.clone(), r1.clone()], &boot).unwrap();
-    assert!(
-        !c1.is_signed(),
-        "collect_milestone must emit an unsigned receipt (AC 10)"
-    );
+    // 47 rows: the collector's own and 46 inputs, of which 39 are exits. The digest is that of the 47 sorted keys, one
+    // per line, and was made with b3sum 1.8.7 from registries/stage_designs.toml.
+    assert_eq!(roster.input_slots.len(), 46);
+    let keys: String = frozen
+        .iter()
+        .map(|(key, _, _)| format!("{key}\n"))
+        .collect();
     assert_eq!(
-        c1.canonical_jcs_bytes().unwrap(),
-        c2.canonical_jcs_bytes().unwrap()
+        d(&keys).as_str(),
+        "3397059e668b892e10fc499b97ae2d8bb54a8676a4da30ad68b8cc05707989e8"
     );
+    let mut in_scope = required_exit_stages(MilestoneId::M0, &read(&tree, "registries/scope.toml"))
+        .expect("scope.toml");
+    in_scope.sort();
+    assert_eq!(in_scope.len(), 40);
+    assert_eq!(roster.required_exit_stages(), in_scope);
 
-    // 1. Omitted stage -> exit 8
-    let err_omit =
-        collect_milestone(&trust, &roster, &cut, std::slice::from_ref(&r1), &boot).unwrap_err();
-    assert_eq!(err_omit.exit_code, 8);
-    assert!(err_omit.reason.contains("omitted"));
-    assert_eq!(
-        err_omit.valid_unaffected_stages,
-        vec![s1.registered_stage.clone()]
-    );
+    // The window M0–M1 is claimed at M1 only.
+    let has_auth_01 =
+        |slots: &[MilestoneStageSlot]| slots.iter().any(|slot| slot.gate == "GATE-AUTH-01");
+    assert!(!has_auth_01(&slots));
+    assert!(has_auth_01(
+        &milestone_slots(MilestoneId::M1, &tree, &root).expect("M1 slots")
+    ));
 
-    // 2. Reordered steps -> exit 8
-    let mut bad_order = r2.clone();
-    bad_order.step_log_order = vec!["s2".into(), "s1".into()];
-    sign_stage_receipt(&mut bad_order, &sk);
-    let err_ord =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), bad_order], &boot).unwrap_err();
-    assert_eq!(err_ord.exit_code, 8);
-    assert!(err_ord.reason.contains("step order"));
-
-    // 3. Duplicate step -> exit 8
-    let mut dup_step = r2.clone();
-    dup_step.step_log_order = vec!["s1".into(), "s1".into()];
-    sign_stage_receipt(&mut dup_step, &sk);
-    let err_dup_s =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), dup_step], &boot).unwrap_err();
-    assert_eq!(err_dup_s.exit_code, 8);
-    assert!(err_dup_s.reason.contains("duplicate step"));
-
-    // 4. Wrong-cut receipt -> exit 8, invalidates ONLY s2; re-supplying reproduced r2 clears hold!
-    let wrong_cut = make_signed_receipt(&s2, "rcpt-2-wrong", None, &d("other-cut"), &sk);
-    let err_cut =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), wrong_cut], &boot).unwrap_err();
-    assert_eq!(err_cut.exit_code, 8);
-    assert!(err_cut.reason.contains("wrong-cut"));
-    assert_eq!(
-        err_cut.stages_to_reproduce,
-        vec![s2.registered_stage.as_str().to_owned()]
-    );
-    assert_eq!(
-        err_cut.valid_unaffected_stages,
-        vec![s1.registered_stage.clone()]
-    );
-    // Re-supply reproduced receipt on same cut -> clears hold!
-    assert!(collect_milestone(&trust, &roster, &cut, &[r1.clone(), r2.clone()], &boot).is_ok());
-
-    // 5. Unregistered runner -> exit 8
-    let mut bad_runner = r2.clone();
-    bad_runner.runner_host = "rogue-ci-runner".into();
-    sign_stage_receipt(&mut bad_runner, &sk);
-    let err_run =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), bad_runner], &boot).unwrap_err();
-    assert_eq!(err_run.exit_code, 8);
-    assert!(err_run.reason.contains("unregistered runner"));
-
-    // 6. Substituted principal (producer == verifier) -> exit 8
-    let mut sub_princ = r2.clone();
-    sub_princ.producer = "fquarry-verifier".into();
-    sign_stage_receipt(&mut sub_princ, &sk);
-    let err_pr =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), sub_princ], &boot).unwrap_err();
-    assert_eq!(err_pr.exit_code, 8);
-    assert!(err_pr.reason.contains("substituted principal"));
-
-    // 7. One receipt supplied in two stage slots (duplicate receipt_id) -> exit 8
-    let mut reused = r2.clone();
-    reused.receipt_id = r1.receipt_id.clone();
-    sign_stage_receipt(&mut reused, &sk);
-    let err_reuse =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), reused], &boot).unwrap_err();
-    assert_eq!(err_reuse.exit_code, 8);
-    assert!(err_reuse.reason.contains("duplicate receipt_id"));
-
-    // The same receipt in both slots -> the stage whose slot it took is named as omitted (BD-067, D1)
-    let err_two_slots =
-        collect_milestone(&trust, &roster, &cut, &[r1.clone(), r1.clone()], &boot).unwrap_err();
-    assert_eq!(err_two_slots.exit_code, 8);
-    assert!(
-        err_two_slots
-            .reason
-            .contains("omitted required exit stage GATE-CLAIM-01")
-    );
-    assert_eq!(
-        err_two_slots.stages_to_reproduce,
-        [&s1, &s2].map(|slot| slot.registered_stage.as_str().to_owned())
-    );
-
-    // 8. Collector's own output stage injected in input roster -> exit 8
-    let own_rcpt = make_signed_receipt(&own, "rcpt-own", None, &cut, &sk);
-    let err_own = collect_milestone(&trust, &roster, &cut, &[r1, r2, own_rcpt], &boot).unwrap_err();
-    assert_eq!(err_own.exit_code, 8);
-    assert!(err_own.reason.contains("collector's own"));
-}
-
-#[test]
-fn treatments_fallbacks_optional_dispositions_output_modes_and_bootstrap() {
-    let sk = SigningKey::from_bytes(&[9u8; 32]);
-    let mut trust = make_trust(&sk);
-    let cut = d("cut-treatments");
-
-    // Verify §45.1 never-on-a-fallback list membership.
-    for g in [
-        "GATE-SCOPE-01",
-        "GATE-WALL-01",
-        "GATE-GYM-03",
-        "GATE-LEDGER-03",
-    ] {
-        assert!(is_never_on_a_fallback_gate(g));
+    // The trust root holds every stage that a row names, so what is missing is only what no bead has registered yet.
+    for gap in slots.iter().flat_map(|slot| &slot.unregistered) {
+        assert!(gap.ends_with("names no stage.json"), "{gap}");
     }
+    // The two beads of GATE-FCST-01 share a row; the stage of BD-020 is found for BD-020.
+    let shared = slots
+        .iter()
+        .find(|slot| slot.gate == "GATE-FCST-01")
+        .expect("GATE-FCST-01");
+    assert!(shared.stages.iter().any(|stage| stage.bead == "BD-020"));
 
-    // 1. Narrow fallback accepted ONLY on narrow-registered non-safety gate with independent narrow receipt!
-    let s_fa = make_slot(
-        "s:fa",
-        "GATE-FA-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::Narrow {
-            allowed_narrow_scope: "NotBookedInFA".into(),
-        },
-    );
-    // 2. Mixed row (GATE-MATDB-01): narrows on pack_parity_failure, refuses on licence_failure!
-    let s_matdb = make_slot(
-        "s:matdb",
-        "GATE-MATDB-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::Mixed {
-            safety_failure_tags: vec!["licence_failure".into(), "custody_failure".into()],
-            allowed_narrow_scope: "local_cards_only".into(),
-        },
-    );
-    // 3. Never-on-a-fallback gate (GATE-WALL-01) refuses ANY fallback!
-    let s_wall = make_slot(
-        "s:wall",
-        "GATE-WALL-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    // 4. Tolerance output mode + Sealed attestation output mode!
-    let mut s_tol = make_slot(
-        "s:tol",
-        "GATE-TALLY-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    s_tol.output_mode = OutputComparisonMode::ToleranceMicroUnits {
-        expected_micro_units: 1_000_000,
-        max_abs_delta_micro_units: 50,
-    };
-    let mut s_seal = make_slot(
-        "s:seal",
-        "GATE-SEAL-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    s_seal.output_mode = OutputComparisonMode::SealedAttestation {
-        required_sealer_key_id: "sealer-k1".into(),
-        expected_attestation_digest: d("sealed-att-1"),
-    };
-    // 5. Optional capability (failed -> withheld) + missing capability (-> NotYetEvaluatedAtCut) + monitor (never blocks!)
-    let s_cap_fail = make_slot(
-        "s:cap1",
-        "GATE-GEO-04",
-        "M0",
-        StageTreatment::Capability,
-        FallbackRule::WithholdCapability,
-    );
-    let s_cap_miss = make_slot(
-        "s:cap2",
-        "INT-SLICE-001",
-        "M0",
-        StageTreatment::Capability,
-        FallbackRule::WithholdCapability,
-    );
-    let s_mon = make_slot(
-        "s:mon",
-        "GATE-FCST-03",
-        "M0",
-        StageTreatment::Monitor,
-        FallbackRule::MonitorOnly,
-    );
-
-    // Bootstrap smoke log spec (never grants gate/milestone credit alone!).
-    trust.registered_bootstrap_logs.push(BootstrapSmokeLogSpec {
-        bead_id: "BD-001".into(),
-        expected_steps: vec!["step-a".into(), "step-b".into()],
-        issues_stage_receipt: false,
-    });
-    let good_boot = format!(
-        "{{\"run_id\":\"r1\",\"step\":\"step-a\",\"world\":\"Replay\",\"command\":\"xtask a\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":5,\"output_digests\":{{}}}}\n\
-         {{\"run_id\":\"r1\",\"step\":\"step-b\",\"world\":\"Replay\",\"command\":\"xtask b\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":6,\"output_digests\":{{}}}}\n",
-        d("a"),
-        d("b")
-    );
-    let boot_chk =
-        verify_bootstrap_smoke_log(&trust.registered_bootstrap_logs[0], &good_boot).unwrap();
-    assert!(!boot_chk.credit_granted);
-    // Reordered bootstrap log fails!
-    let bad_boot = format!(
-        "{{\"run_id\":\"r1\",\"step\":\"step-b\",\"world\":\"Replay\",\"command\":\"xtask b\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":6,\"output_digests\":{{}}}}\n\
-         {{\"run_id\":\"r1\",\"step\":\"step-a\",\"world\":\"Replay\",\"command\":\"xtask a\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":5,\"output_digests\":{{}}}}\n",
-        d("b"),
-        d("a")
-    );
-    assert!(verify_bootstrap_smoke_log(&trust.registered_bootstrap_logs[0], &bad_boot).is_err());
-
-    let roster = FrozenMilestoneRoster::freeze(
-        MilestoneId::M0,
-        &[
-            s_fa.clone(),
-            s_matdb.clone(),
-            s_wall.clone(),
-            s_tol.clone(),
-            s_seal.clone(),
-            s_cap_fail.clone(),
-            s_cap_miss.clone(),
-            s_mon.clone(),
-        ],
-    )
-    .unwrap();
-
-    let mut r_fa = make_signed_receipt(&s_fa, "r-fa", None, &cut, &sk);
-    r_fa.status = InputReceiptStatus::Fail;
-    r_fa.narrow_fallback = Some(NarrowFallbackClaim {
-        failed_verdict_receipt_id: "fail-fa-1".into(),
-        failure_tag: "fa_bridge_unavailable".into(),
-        narrowed_scope: "NotBookedInFA".into(),
-        independent_narrow_receipt_id: "narrow-fa-1".into(),
-    });
-    sign_stage_receipt(&mut r_fa, &sk);
-
-    let mut r_matdb = make_signed_receipt(&s_matdb, "r-matdb", None, &cut, &sk);
-    r_matdb.status = InputReceiptStatus::Fail;
-    r_matdb.narrow_fallback = Some(NarrowFallbackClaim {
-        failed_verdict_receipt_id: "fail-matdb-1".into(),
-        failure_tag: "pack_parity_failure".into(),
-        narrowed_scope: "local_cards_only".into(),
-        independent_narrow_receipt_id: "narrow-matdb-1".into(),
-    });
-    sign_stage_receipt(&mut r_matdb, &sk);
-
-    let r_wall = make_signed_receipt(&s_wall, "r-wall", None, &cut, &sk);
-
-    let mut r_tol = make_signed_receipt(&s_tol, "r-tol", None, &cut, &sk);
-    r_tol.observed_micro_units = Some(1_000_025);
-    sign_stage_receipt(&mut r_tol, &sk);
-
-    let mut r_seal = make_signed_receipt(&s_seal, "r-seal", None, &cut, &sk);
-    r_seal.sealer_key_id = Some("sealer-k1".into());
-    r_seal.sealed_attestation_digest = Some(d("sealed-att-1"));
-    sign_stage_receipt(&mut r_seal, &sk);
-
-    let mut r_cap_fail = make_signed_receipt(&s_cap_fail, "r-cap1", None, &cut, &sk);
-    r_cap_fail.status = InputReceiptStatus::Fail;
-    sign_stage_receipt(&mut r_cap_fail, &sk);
-
-    let mut r_mon = make_signed_receipt(&s_mon, "r-mon", None, &cut, &sk);
-    r_mon.status = InputReceiptStatus::Pending;
-    sign_stage_receipt(&mut r_mon, &sk);
-
-    let mut boot_map = BTreeMap::new();
-    boot_map.insert("BD-001".into(), good_boot);
-
-    let coll = collect_milestone(
-        &trust,
-        &roster,
-        &cut,
-        &[
-            r_fa.clone(),
-            r_matdb.clone(),
-            r_wall.clone(),
-            r_tol.clone(),
-            r_seal.clone(),
-            r_cap_fail.clone(),
-            r_mon.clone(),
-        ],
-        &boot_map,
-    )
-    .unwrap();
-
-    // Confirm narrowed outcomes, withheld capability, NotYetEvaluatedAtCut, and MonitorReported!
-    assert!(coll.stage_records.iter().any(|r| matches!(
-        &r.outcome,
-        CollectedStageOutcome::PassedNarrowed { admitted_scope, .. } if admitted_scope == "NotBookedInFA"
-    )));
-    assert!(
-        coll.stage_records
-            .iter()
-            .any(|r| matches!(&r.outcome, CollectedStageOutcome::WithheldCapability { .. }))
-    );
-    assert!(
-        coll.stage_records
-            .iter()
-            .any(|r| matches!(&r.outcome, CollectedStageOutcome::NotYetEvaluatedAtCut))
-    );
-    assert!(
-        coll.stage_records
-            .iter()
-            .any(|r| matches!(&r.outcome, CollectedStageOutcome::MonitorReported { .. }))
-    );
-
-    // Safety tag on mixed row -> REFUSED (exit 8)!
-    let mut bad_mixed = r_matdb;
-    bad_mixed.narrow_fallback.as_mut().unwrap().failure_tag = "licence_failure".into();
-    sign_stage_receipt(&mut bad_mixed, &sk);
-    let err_mix = collect_milestone(
-        &trust,
-        &roster,
-        &cut,
-        &[
-            r_fa.clone(),
-            bad_mixed,
-            r_wall.clone(),
-            r_tol.clone(),
-            r_seal.clone(),
-        ],
-        &boot_map,
-    )
-    .unwrap_err();
-    assert_eq!(err_mix.exit_code, 8);
-    assert!(err_mix.reason.contains("safety predicate"));
-
-    // Never-on-a-fallback gate (GATE-WALL-01) offered fallback -> REFUSED (exit 8)!
-    let mut bad_wall = r_wall;
-    bad_wall.status = InputReceiptStatus::Fail;
-    bad_wall.narrow_fallback = Some(NarrowFallbackClaim {
-        failed_verdict_receipt_id: "f".into(),
-        failure_tag: "minor".into(),
-        narrowed_scope: "narrow".into(),
-        independent_narrow_receipt_id: "n".into(),
-    });
-    sign_stage_receipt(&mut bad_wall, &sk);
-    let err_wall = collect_milestone(
-        &trust,
-        &roster,
-        &cut,
-        &[
-            r_fa,
-            make_signed_receipt(&s_matdb, "r-m-ok", None, &cut, &sk),
-            bad_wall,
-            r_tol,
-            r_seal,
-        ],
-        &boot_map,
-    )
-    .unwrap_err();
-    assert_eq!(err_wall.exit_code, 8);
-    assert!(err_wall.reason.contains("never-on-a-fallback"));
+    // Without one of its stages the trust root leaves that row unregistered, which holds the exit.
+    let mut short = root.clone();
+    short
+        .stages
+        .retain(|stage| stage.gate.as_str() != "GATE-PLANT-01");
+    let slots = milestone_slots(MilestoneId::M0, &tree, &short).expect("slots");
+    let plant = slots
+        .iter()
+        .find(|slot| slot.gate == "GATE-PLANT-01")
+        .expect("row")
+        .clone();
+    assert!(plant.stages.is_empty());
+    let key = plant.stage_key.as_str().to_owned();
+    let failure = Bench::new(MilestoneId::M0, &[plant])
+        .refused(&[], "the trust root holds 0 stages for GATE-PLANT-01");
+    assert_eq!(failure.stages_to_reproduce, [key]);
 }
 
 #[test]
-fn m1_parameterized_shared_rows_dual_slots_and_assembly_check() {
-    let sk = SigningKey::from_bytes(&[13u8; 32]);
-    let trust = make_trust(&sk);
-    let cut = d("m1-frozen-cut");
-
-    // M1 roster: qualification window ending at M1 (GATE-AUTH-01, M0–M1),
-    // two distinct slots of INT-NUM-001 (BD-031 and BD-029),
-    // two-bead shared row GATE-HAUL-02 (BD-061 and BD-035),
-    // plus BD-065 collector output stage!
-    let s_auth = make_slot(
-        "m1:auth01",
-        "GATE-AUTH-01",
-        "M0–M1",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let s_num1 = make_slot(
-        "m1:num:bd031",
-        "INT-NUM-001",
-        "M1",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let s_num2 = make_slot(
-        "m1:num:bd029",
-        "INT-NUM-001",
-        "M1",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let mut s_haul = make_slot(
-        "m1:haul02",
-        "GATE-HAUL-02",
-        "M1",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    s_haul.sub_rosters = vec!["BD-061".into(), "BD-035".into()];
-    let mut s_coll = make_slot(
-        "m1:collect",
-        "GATE-VERIFY-01",
-        "M1",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    s_coll.is_collector_output = true;
-
-    let all = vec![
-        s_auth.clone(),
-        s_num1.clone(),
-        s_num2.clone(),
-        s_haul.clone(),
-        s_coll.clone(),
-    ];
-    let m1_roster = FrozenMilestoneRoster::freeze(MilestoneId::M1, &all).unwrap();
-    assert_eq!(m1_roster.input_slots.len(), 4);
-    assert_eq!(m1_roster.required_exit_stages().len(), 5);
-
-    let r_auth = make_signed_receipt(&s_auth, "r-auth", None, &cut, &sk);
-    let r_num1 = make_signed_receipt(&s_num1, "r-num1", None, &cut, &sk);
-    let r_num2 = make_signed_receipt(&s_num2, "r-num2", None, &cut, &sk);
-    let r_h61 = make_signed_receipt(&s_haul, "r-h61", Some("BD-061"), &cut, &sk);
-    let r_h35 = make_signed_receipt(&s_haul, "r-h35", Some("BD-035"), &cut, &sk);
-    let boot = BTreeMap::new();
-
-    // Missing one sub-roster (BD-035) on shared row -> holds exit naming BD-035!
-    let err_sub = collect_milestone(
-        &trust,
-        &m1_roster,
-        &cut,
-        &[
-            r_auth.clone(),
-            r_num1.clone(),
-            r_num2.clone(),
-            r_h61.clone(),
-        ],
-        &boot,
-    )
-    .unwrap_err();
-    assert_eq!(err_sub.exit_code, 8);
-    assert!(err_sub.reason.contains("BD-035"));
-
-    // Feeding one receipt into both INT-NUM-001 slots -> fails!
-    let mut dup_slot = r_num2.clone();
-    dup_slot.receipt_id = r_num1.receipt_id.clone();
-    sign_stage_receipt(&mut dup_slot, &sk);
-    let err_dual = collect_milestone(
-        &trust,
-        &m1_roster,
-        &cut,
-        &[
-            r_auth.clone(),
-            r_num1.clone(),
-            dup_slot,
-            r_h61.clone(),
-            r_h35.clone(),
-        ],
-        &boot,
-    )
-    .unwrap_err();
-    assert_eq!(err_dual.exit_code, 8);
-
-    // Full M1 collection succeeds (unsigned), then external signing -> BD-044 / BD-025 assembly check succeeds!
-    let mut coll = collect_milestone(
-        &trust,
-        &m1_roster,
-        &cut,
-        &[r_auth, r_num1, r_num2, r_h61, r_h35],
-        &boot,
-    )
-    .unwrap();
-    assert!(!coll.is_signed());
-    sign_collection_receipt(&mut coll, &sk);
-
-    let cap_report = DeliveredCapabilityReport {
-        milestone: MilestoneId::M1,
-        admitted_capabilities: vec![],
-        withheld_or_pending_capabilities: vec![],
-    };
-    let req_stages = m1_roster.required_exit_stages();
-    let ms_rcpt = assemble_milestone_bundle(
-        &coll,
-        &cut,
-        &d("scope-toml-m1"),
-        &req_stages,
-        cap_report.clone(),
-        &sk.verifying_key(),
-    )
-    .unwrap();
-    assert!(!ms_rcpt.issues_stage_verdicts);
-    assert_eq!(ms_rcpt.required_exit_stages.len(), 5);
-
-    // Assembly with one required exit stage missing from collection -> holds exit (exit 8)!
-    let mut extra_req = req_stages;
-    extra_req.push(d("missing-extra-stage"));
-    let err_asm = assemble_milestone_bundle(
-        &coll,
-        &cut,
-        &d("scope-toml-m1"),
-        &extra_req,
-        cap_report,
-        &sk.verifying_key(),
-    )
-    .unwrap_err();
-    assert_eq!(err_asm.exit_code, 8);
-    assert_eq!(err_asm.missing_exit_stages, vec![d("missing-extra-stage")]);
-
-    // BD-067 cut-freeze + D1 test-key stand-in receipt rejected by real verifier key!
-    let freeze = CutFreezeRecord {
-        milestone: MilestoneId::M0,
-        git_commit_hex: "397a6ce".into(),
-        clean_build_manifest_digest: cut.clone(),
-        scope_toml_digest: d("scope"),
-        stage_registry_digest: d("stage-reg"),
-    };
-    assert_eq!(freeze.cut_digest().unwrap(), freeze.cut_digest().unwrap());
-    let untrusted_sk = SigningKey::from_bytes(&[99u8; 32]);
-    let mut standin = make_unsigned_test_standin_receipt(
-        &s_auth.registered_stage,
-        "GATE-AUTH-01",
-        &s_auth.scope,
-        &cut,
-    );
-    sign_stage_receipt(&mut standin, &untrusted_sk);
-    let err_d1 = collect_milestone(&trust, &m1_roster, &cut, &[standin], &boot).unwrap_err();
-    assert_eq!(err_d1.exit_code, 8);
-
-    // Fresh-eyes audit regressions:
-    // (1) Bootstrap smoke log rejects forbidden exit_code 1 and invalid world!
-    let boot_spec = BootstrapSmokeLogSpec {
-        bead_id: "BD-REG".into(),
-        expected_steps: vec!["s1".into()],
-        issues_stage_receipt: false,
-    };
-    let bad_exit1 = format!(
-        "{{\"run_id\":\"r1\",\"step\":\"s1\",\"world\":\"Replay\",\"command\":\"x\",\"argv_digest\":\"{}\",\"exit_code\":1,\"duration_ms\":1,\"output_digests\":{{}}}}\n",
-        d("a")
-    );
-    assert!(verify_bootstrap_smoke_log(&boot_spec, &bad_exit1).is_err());
-    let bad_world = format!(
-        "{{\"run_id\":\"r1\",\"step\":\"s1\",\"world\":\"Bogus\",\"command\":\"x\",\"argv_digest\":\"{}\",\"exit_code\":0,\"duration_ms\":1,\"output_digests\":{{}}}}\n",
-        d("a")
-    );
-    assert!(verify_bootstrap_smoke_log(&boot_spec, &bad_world).is_err());
-
-    // (2) Assembly rejects mismatched schema, duplicate required_exit_stages, and wrong capability milestone!
-    let mut bad_schema = coll.clone();
-    bad_schema.schema = "fquarry.wrong_schema.v0".into();
-    assert!(
-        assemble_milestone_bundle(
-            &bad_schema,
-            &cut,
-            &d("scope-toml-m1"),
-            &m1_roster.required_exit_stages(),
-            DeliveredCapabilityReport {
-                milestone: MilestoneId::M1,
-                admitted_capabilities: vec![],
-                withheld_or_pending_capabilities: vec![],
-            },
-            &sk.verifying_key(),
+fn required_exit_stages_are_read_only_from_the_scope_of_the_milestone() {
+    let key = d("a row").as_str().to_owned();
+    let scope = |milestone: &str, entry: &str| {
+        format!(
+            "milestone = \"{milestone}\"\nedition = \"e\"\nrequired_exit_stages = [\n    {entry}\n]\nverbs = []\n"
         )
-        .is_err()
+    };
+    let quoted = format!("\"{key}\", # GATE-X (BD-900)");
+    assert_eq!(
+        required_exit_stages(MilestoneId::M0, &scope("M0", &quoted)),
+        Ok(vec![d("a row")])
     );
-    let mut dup_req = m1_roster.required_exit_stages();
-    dup_req.push(dup_req[0].clone());
-    assert!(
-        assemble_milestone_bundle(
-            &coll,
-            &cut,
-            &d("scope-toml-m1"),
-            &dup_req,
-            DeliveredCapabilityReport {
-                milestone: MilestoneId::M1,
-                admitted_capabilities: vec![],
-                withheld_or_pending_capabilities: vec![],
-            },
-            &sk.verifying_key(),
-        )
-        .is_err()
-    );
-    assert!(
-        assemble_milestone_bundle(
-            &coll,
-            &cut,
-            &d("scope-toml-m1"),
-            &m1_roster.required_exit_stages(),
-            DeliveredCapabilityReport {
-                milestone: MilestoneId::M0,
-                admitted_capabilities: vec![],
-                withheld_or_pending_capabilities: vec![],
-            },
-            &sk.verifying_key(),
-        )
-        .is_err()
-    );
-
-    // (3) Custody principal spoofing & self-citing narrow fallback refused!
-    let mut spoof_custody = make_signed_receipt(&s_auth, "r-spoof-cust", None, &cut, &sk);
-    spoof_custody.independence = vec![
-        ReceiptIndependenceClaim::Custody {
-            principal: "producer-agent".into(),
-            storage: "verifier-root".into(),
-        },
-        ReceiptIndependenceClaim::Recomputation {
-            pinned_inputs: cut.clone(),
-        },
-    ];
-    sign_stage_receipt(&mut spoof_custody, &sk);
-    assert!(collect_milestone(&trust, &m1_roster, &cut, &[spoof_custody], &boot).is_err());
-
-    let s_narrow = make_slot(
-        "s:narrow-reg",
-        "GATE-FA-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::Narrow {
-            allowed_narrow_scope: "NotBookedInFA".into(),
-        },
-    );
-    let r_narrow_roster =
-        FrozenMilestoneRoster::freeze(MilestoneId::M0, std::slice::from_ref(&s_narrow)).unwrap();
-    let mut self_narrow = make_signed_receipt(&s_narrow, "r-self-narrow", None, &cut, &sk);
-    self_narrow.status = InputReceiptStatus::Fail;
-    self_narrow.narrow_fallback = Some(NarrowFallbackClaim {
-        failed_verdict_receipt_id: "same-id".into(),
-        failure_tag: "fa_down".into(),
-        narrowed_scope: "NotBookedInFA".into(),
-        independent_narrow_receipt_id: "same-id".into(),
-    });
-    sign_stage_receipt(&mut self_narrow, &sk);
-    assert!(collect_milestone(&trust, &r_narrow_roster, &cut, &[self_narrow], &boot).is_err());
+    for (text, why) in [
+        (scope("M1", &quoted), "not the scope of M0"),
+        ("milestone = \"M0\"\n".to_owned(), "no list"),
+        (scope("M0", &format!("{key},")), "no quoted stage key"),
+        (scope("M0", "\"abc\","), "abc"),
+    ] {
+        let error = required_exit_stages(MilestoneId::M0, &text).expect_err(why);
+        assert!(error.contains(why), "{error}");
+    }
 }
 
-/// AC 10 planted negatives:
-/// 1. `collect_milestone` emits an unsigned `CollectionReceipt` that `verify_signature` and
-///    `assemble_milestone_bundle` MUST refuse (exit 8).
-/// 2. A `CollectionReceipt` signed by a different key MUST be refused (exit 8).
-/// 3. Signing the exact unsigned receipt with the trusted verifier key succeeds.
+// The assembly.
+
+fn capabilities(milestone: MilestoneId) -> DeliveredCapabilityReport {
+    DeliveredCapabilityReport {
+        milestone,
+        admitted_capabilities: Vec::new(),
+        withheld_or_pending_capabilities: Vec::new(),
+    }
+}
+
+#[test]
+fn the_assembly_needs_one_accepted_stage_for_every_required_exit() {
+    let bench = m1();
+    let receipt = bench.collection(&bench.passes());
+    let required = bench.roster.required_exit_stages();
+    let assemble = |receipt: &CollectionReceipt, required: &[WireDigest], milestone| {
+        assemble_milestone_bundle(
+            receipt,
+            &bench.cut,
+            &d("scope.toml"),
+            required,
+            capabilities(milestone),
+            &bench.key.verifying_key(),
+        )
+    };
+    let assembled = assemble(&receipt, &required, MilestoneId::M1).expect("assembly");
+    assert!(!assembled.issues_stage_verdicts);
+    assert_eq!(assembled.required_exit_stages, required);
+
+    let refused = |receipt: &CollectionReceipt, required: &[WireDigest], milestone, why: &str| {
+        let failure = assemble(receipt, required, milestone).expect_err(why);
+        assert_eq!(
+            (failure.exit_code, failure.refusal_code.as_str()),
+            (8, "FQUARRY-REF-233")
+        );
+        assert!(failure.reason.contains(why), "{}", failure.reason);
+        failure.missing_exit_stages
+    };
+    let mut one_more = required.clone();
+    one_more.push(d("a stage without a receipt"));
+    assert_eq!(
+        refused(
+            &receipt,
+            &one_more,
+            MilestoneId::M1,
+            "missing 1 required exit stage"
+        ),
+        [d("a stage without a receipt")]
+    );
+    refused(&receipt, &required[1..], MilestoneId::M1, "unexpected exit");
+    let twice = [required.clone(), vec![required[0].clone()]].concat();
+    refused(&receipt, &twice, MilestoneId::M1, "duplicate stage");
+    refused(&receipt, &[], MilestoneId::M1, "cannot be empty");
+    refused(
+        &receipt,
+        &required,
+        MilestoneId::M0,
+        "does not match collection",
+    );
+    let mut other_schema = receipt.clone();
+    other_schema.schema = "fquarry.collection_receipt.v0".into();
+    refused(&other_schema, &required, MilestoneId::M1, "unsupported");
+    let mut other_cut = receipt;
+    other_cut.build_cut_digest = d("another cut");
+    bench.sign_collection(&mut other_cut, &bench.key);
+    refused(&other_cut, &required, MilestoneId::M1, "differs from");
+}
+
 #[test]
 fn ac10_collect_emits_unsigned_and_assemble_refuses_unsigned_or_wrong_key_receipt() {
-    let trusted_sk = SigningKey::from_bytes(&[31u8; 32]);
-    let wrong_sk = SigningKey::from_bytes(&[88u8; 32]);
-    let trust = make_trust(&trusted_sk);
-    let cut = d("ac10-cut");
-
-    let s1 = make_slot(
-        "ac10:s1",
-        "GATE-CORE-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, std::slice::from_ref(&s1)).unwrap();
-    let r1 = make_signed_receipt(&s1, "rcpt-ac10-1", None, &cut, &trusted_sk);
-    let boot = BTreeMap::new();
-
-    let unsigned = collect_milestone(&trust, &roster, &cut, &[r1], &boot).unwrap();
-    assert!(!unsigned.is_signed());
-    assert!(unsigned.signature_hex.is_empty());
-
-    // Unsigned receipt refused by verify_signature and assemble_milestone_bundle.
-    let err_sig = unsigned
-        .verify_signature(&trusted_sk.verifying_key())
-        .expect_err("unsigned receipt must fail verify_signature");
-    assert!(err_sig.contains("unsigned"), "{err_sig}");
-
-    let cap = DeliveredCapabilityReport {
-        milestone: MilestoneId::M0,
-        admitted_capabilities: vec![],
-        withheld_or_pending_capabilities: vec![],
+    let (bench, good) = three();
+    let unsigned = bench.collect(&good).expect("collection");
+    let assemble = |receipt: &CollectionReceipt| {
+        assemble_milestone_bundle(
+            receipt,
+            &bench.cut,
+            &d("scope.toml"),
+            &bench.roster.required_exit_stages(),
+            capabilities(MilestoneId::M0),
+            &bench.key.verifying_key(),
+        )
     };
-    let req = roster.required_exit_stages();
-    let err_unsigned = assemble_milestone_bundle(
-        &unsigned,
-        &cut,
-        &d("scope-ac10"),
-        &req,
-        cap.clone(),
-        &trusted_sk.verifying_key(),
-    )
-    .expect_err("unsigned receipt must be refused by assemble_milestone_bundle");
-    assert_eq!(err_unsigned.exit_code, 8);
-    assert!(
-        err_unsigned.reason.contains("unsigned"),
-        "{}",
-        err_unsigned.reason
-    );
-
-    // Planted negative: signed by a DIFFERENT key -> refused (exit 8).
-    let mut wrong_signed = unsigned.clone();
-    sign_collection_receipt(&mut wrong_signed, &wrong_sk);
-    assert!(
-        wrong_signed
-            .verify_signature(&trusted_sk.verifying_key())
-            .is_err()
-    );
-    let err_wrong_key = assemble_milestone_bundle(
-        &wrong_signed,
-        &cut,
-        &d("scope-ac10"),
-        &req,
-        cap.clone(),
-        &trusted_sk.verifying_key(),
-    )
-    .expect_err("wrong-key signed receipt must be refused");
-    assert_eq!(err_wrong_key.exit_code, 8);
-    assert!(
-        err_wrong_key
-            .reason
-            .contains("signature verification failed"),
-        "{}",
-        err_wrong_key.reason
-    );
-
-    // Control: signed by the trusted key -> succeeds!
-    let mut right_signed = unsigned;
-    sign_collection_receipt(&mut right_signed, &trusted_sk);
-    right_signed
-        .verify_signature(&trusted_sk.verifying_key())
-        .expect("trusted signature verifies");
-    let assembled = assemble_milestone_bundle(
-        &right_signed,
-        &cut,
-        &d("scope-ac10"),
-        &req,
-        cap,
-        &trusted_sk.verifying_key(),
-    )
-    .expect("trusted signed receipt assembles");
-    assert!(!assembled.issues_stage_verdicts);
+    let refused = |receipt: &CollectionReceipt, why: &str| {
+        let failure = assemble(receipt).expect_err(why);
+        assert_eq!(failure.exit_code, 8);
+        assert!(failure.reason.contains(why), "{}", failure.reason);
+    };
+    refused(&unsigned, "unsigned");
+    let mut wrong_key = unsigned.clone();
+    bench.sign_collection(&mut wrong_key, &SigningKey::from_bytes(&[88; 32]));
+    refused(&wrong_key, "signature verification failed");
+    let mut trusted = unsigned;
+    bench.sign_collection(&mut trusted, &bench.key);
+    assemble(&trusted).expect("the trusted key signed it");
+    trusted.stage_records.pop();
+    refused(&trusted, "signature verification failed");
 }
 
-/// Live CLI roundtrip for AC 10:
-/// - `fquarry-verify collect` refuses legacy `verifier_signing_key_hex` in its input JSON (exit 8).
-/// - `fquarry-verify collect` with `verifier_public_key_hex` emits unsigned canonical JCS bytes (exit 0).
-/// - `fquarry-verify assemble` refuses the unsigned receipt (exit 8) and a wrong-key signed receipt (exit 8).
-/// - When `xtask` is present (`BD068_01_XTASK_BIN` or sibling binary in `target/debug`), signs the
-///   exact `fquarry-verify collect` output through `xtask sign-collection-receipt` under 0600 custody
-///   and verifies it end-to-end in `fquarry-verify assemble` (exit 0 + wrong-key exit 8 + 0644 exit 7).
 #[test]
-fn ac10_cli_collect_refuses_secret_key_and_roundtrips_through_signer_to_assemble() {
-    let verify_bin = PathBuf::from(env!("CARGO_BIN_EXE_fquarry-verify"));
-    let tmp = tempfile::tempdir().expect("tempdir");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).expect("chmod dir");
+fn a_narrowed_close_stays_visible_in_the_milestone_receipt() {
+    let (bench, failed, proof) = narrowing("GATE-MATDB-01", false);
+    let receipt = bench.collection(&[failed, proof.clone()]);
+    let assembled = assemble_milestone_bundle(
+        &receipt,
+        &bench.cut,
+        &d("scope.toml"),
+        &bench.roster.required_exit_stages(),
+        capabilities(MilestoneId::M0),
+        &bench.key.verifying_key(),
+    )
+    .expect("assembly");
+    assert_eq!(
+        assembled.narrowed_stages,
+        [format!("GATE-MATDB-01:{}", proof.scope)]
+    );
+}
+
+#[test]
+fn bootstrap_logs_are_checked_step_by_step_and_grant_no_credit() {
+    let spec = BootstrapSmokeLogSpec {
+        bead_id: "BD-001".into(),
+        expected_steps: vec!["a".into(), "b".into()],
+        issues_stage_receipt: false,
+    };
+    let line = |step: &str, world: &str, exit_code: i32| {
+        json!({
+            "run_id": "r1", "step": step, "world": world, "command": "xtask", "argv_digest": d(step),
+            "exit_code": exit_code, "duration_ms": 5, "output_digests": {},
+        })
+        .to_string()
+    };
+    let (a, b) = (line("a", "Replay", 0), line("b", "Replay", 0));
+    let good = format!("{a}\n{b}\n");
+    let checked = verify_bootstrap_smoke_log(&spec, &good).expect("the declared steps");
+    assert_eq!((checked.step_count, checked.credit_granted), (2, false));
+    for (log, why) in [
+        (format!("{b}\n{a}\n"), "step mismatch"),
+        (format!("{a}\n"), "step mismatch"),
+        (format!("{a}\n{a}\n"), "duplicate step"),
+        (format!("{a}\n{}\n", line("b", "Bogus", 0)), "invalid world"),
+        (format!("{a}\n{}\n", line("b", "Replay", 1)), "exit code 1"),
+    ] {
+        let error = verify_bootstrap_smoke_log(&spec, &log).expect_err(why);
+        assert!(error.contains(why), "{error}");
     }
 
-    let trusted_sk = SigningKey::from_bytes(&[41u8; 32]);
-    let wrong_sk = SigningKey::from_bytes(&[77u8; 32]);
-    let trusted_vk_hex = hex_encode(trusted_sk.verifying_key().as_bytes());
-    let cut = d("ac10-cli-cut");
-    let scope_digest = d("ac10-cli-scope");
-
-    let s1 = make_slot(
-        "ac10-cli:s1",
-        "GATE-CORE-01",
-        "M0",
-        StageTreatment::Exit,
-        FallbackRule::DateMoves,
-    );
-    let r1 = make_signed_receipt(&s1, "rcpt-ac10-cli-1", None, &cut, &trusted_sk);
-
-    // 1. Secret key in verifier input file MUST be refused (exit 8).
-    let secret_input_path = tmp.path().join("collect_with_secret.json");
-    let secret_payload = serde_json::json!({
-        "verifier_principal": "fquarry-verifier",
-        "verifier_signing_key_hex": hex_encode(&trusted_sk.to_bytes()),
-        "allowed_runner_hosts": ["ts1"],
-        "build_cut_digest": cut,
-        "slots": [&s1],
-        "receipts": [&r1],
-    });
-    fs::write(
-        &secret_input_path,
-        serde_json::to_vec(&secret_payload).unwrap(),
-    )
-    .unwrap();
-    let bad_collect = Command::new(&verify_bin)
-        .args([
-            "collect",
-            "--milestone",
-            "M0",
-            "--input",
-            secret_input_path.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run fquarry-verify collect with secret");
+    // A registered log is needed, and it replaces no stage receipt.
+    let (mut bench, receipts) = three();
+    bench.trust.registered_bootstrap_logs.push(spec);
+    let collect = |receipts: &[StageReceiptInput], logs: &BTreeMap<String, String>| {
+        collect_milestone(&bench.trust, &bench.roster, &bench.cut, receipts, logs)
+    };
+    let logs = BTreeMap::from([("BD-001".to_owned(), good)]);
     assert_eq!(
-        bad_collect.status.code(),
-        Some(8),
-        "verifier must refuse secret key input: {}",
-        String::from_utf8_lossy(&bad_collect.stdout)
+        collect(&receipts, &logs)
+            .expect("collection")
+            .bootstrap_checks,
+        [checked]
     );
+    let failure = collect(&receipts, &BTreeMap::new()).expect_err("no log");
+    assert!(failure.reason.contains("missing preregistered bootstrap"));
+    assert!(collect(&receipts[1..], &logs).is_err());
+}
 
-    // 2. Public-key-only input -> collect succeeds (exit 0) and writes unsigned receipt.
-    let pub_input_path = tmp.path().join("collect_pub.json");
-    let unsigned_out_path = tmp.path().join("collection_unsigned.json");
-    let pub_payload = serde_json::json!({
-        "verifier_principal": "fquarry-verifier",
-        "verifier_public_key_hex": trusted_vk_hex,
-        "allowed_runner_hosts": ["ts1"],
-        "build_cut_digest": cut,
-        "slots": [&s1],
-        "receipts": [&r1],
-    });
-    fs::write(&pub_input_path, serde_json::to_vec(&pub_payload).unwrap()).unwrap();
-    let ok_collect = Command::new(&verify_bin)
-        .args([
-            "collect",
-            "--milestone",
-            "M0",
-            "--input",
-            pub_input_path.to_str().unwrap(),
-            "--out",
-            unsigned_out_path.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run fquarry-verify collect");
-    assert_eq!(
-        ok_collect.status.code(),
-        Some(0),
-        "collect failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&ok_collect.stdout),
-        String::from_utf8_lossy(&ok_collect.stderr)
-    );
-    let unsigned_receipt: CollectionReceipt =
-        serde_json::from_slice(&fs::read(&unsigned_out_path).unwrap()).unwrap();
-    assert!(!unsigned_receipt.is_signed());
+#[test]
+fn a_cut_freeze_record_names_one_cut() {
+    let record = |scope: &str| CutFreezeRecord {
+        milestone: MilestoneId::M0,
+        git_commit_hex: "397a6ce".into(),
+        clean_build_manifest_digest: d("manifest"),
+        scope_toml_digest: d(scope),
+        stage_registry_digest: d("stages"),
+    };
+    let digest = |scope: &str| record(scope).cut_digest().expect("digest");
+    assert_eq!(digest("scope"), digest("scope"));
+    assert_ne!(digest("scope"), digest("another scope"));
+}
 
-    let run_assemble_with = |receipt_val: serde_json::Value, name: &str| -> std::process::Output {
-        let path = tmp.path().join(name);
-        let payload = serde_json::json!({
-            "verifier_public_key_hex": trusted_vk_hex,
-            "scope_gate_receipt_cut": cut,
-            "scope_allowlist_digest": scope_digest,
-            "required_exit_stages": [s1.registered_stage],
-            "delivered_capabilities": {
-                "milestone": "M0",
-                "admitted_capabilities": [],
-                "withheld_or_pending_capabilities": []
+// The program, over a frozen tree on disk.
+
+/// A tree with one exit row and the collector's row, the manifest that describes it, and a trust root for both.
+struct Frozen {
+    dir: tempfile::TempDir,
+    key: SigningKey,
+    receipt: StageReceiptInput,
+}
+
+impl Frozen {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp folder");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).expect("chmod");
+        }
+        // The committed stage of GATE-VERIFY-02 lends its form; the row is made up.
+        let tree = repo_root();
+        let own = "crates/fquarry-verify/fixtures/known_answers/gate-verify-02/stage.json";
+        let stage = read(&tree, own);
+        let registered = registration(&stage);
+        let gate = registered.gate.as_str().to_owned();
+        let row = |gate: &str, bead: &str, roster: &str| {
+            let key = compute_stage_key("M0", gate, "a made-up row", "exit", bead);
+            let row = format!(
+                "[[stages]]\nstage_key = \"{key}\"\nmilestone = \"M0\"\ngate = \"{gate}\"\ntreatment = \"exit\"\n\
+                 wp = \"WP-06\"\nbead = \"{bead}\"\nfallback = \"date moves\"\nkind = \"deterministic\"\n\
+                 expected_roster = \"{roster}\"\nmutated_controls = \"none\"\n"
+            );
+            (key, row)
+        };
+        let (key, first) = row(&gate, "BD-900", "stages/one/stage.json");
+        let (own_key, own_row) = row("GATE-VERIFY-01", "BD-068", "none");
+        let scope = format!(
+            "milestone = \"M0\"\nrequired_exit_stages = [\n    \"{key}\", # {gate}\n    \"{own_key}\", # own\n]\n"
+        );
+        let mut files = BTreeMap::new();
+        for (name, text) in [
+            ("registries/scope.toml", scope),
+            (
+                "registries/stage_designs.toml",
+                format!("{first}\n{own_row}"),
+            ),
+            ("stages/one/stage.json", stage),
+        ] {
+            let path = dir.path().join("tree").join(name);
+            fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            fs::write(path, &text).expect("write");
+            files.insert(name.to_owned(), blake3_wire_digest(text.as_bytes()));
+        }
+        let toolchain = ToolchainDigest {
+            channel: "1.100.0".into(),
+            digest: d("toolchain"),
+        };
+        let manifest = CleanBuildManifest {
+            source_tree: CleanBuildManifest::compute_source_tree_digest(&files).expect("tree"),
+            generated_sources: Vec::new(),
+            allowlisted_env: Vec::new(),
+            build_scripts_and_proc_macros: Vec::new(),
+            toolchain: toolchain.clone(),
+            lock_checksums: d("Cargo.lock"),
+            feature_union: d("features"),
+            runner: RunnerReceipt {
+                kind: RunnerKind::RchWorker,
+                host: "ts1".into(),
+                toolchain,
+                clean_input_manifest: None,
             },
-            "collection_receipt": receipt_val,
-        });
-        fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
-        Command::new(&verify_bin)
-            .args([
-                "assemble",
-                "--milestone",
-                "M0",
-                "--input",
-                path.to_str().unwrap(),
-            ])
-            .output()
-            .expect("run fquarry-verify assemble")
-    };
+        };
 
-    // 3. Unsigned receipt refused by `fquarry-verify assemble` (exit 8).
-    let asm_unsigned = run_assemble_with(
-        serde_json::from_slice(&fs::read(&unsigned_out_path).unwrap()).unwrap(),
-        "assemble_unsigned.json",
+        // The library signs a receipt for the registered stage; the program has to find that stage by itself.
+        let mut bench = Bench::new(MilestoneId::M0, &[exit("GATE-CORE-01")]);
+        bench.cut = manifest.digest().expect("cut");
+        let mut passed = self::stage("one", "BD-900");
+        passed.registered_stage = registered.registered_stage.clone();
+        passed.scope.clone_from(&registered.scope);
+        passed.expected_step_order = registered
+            .expected_steps
+            .iter()
+            .map(|step| step.step.clone())
+            .collect();
+        passed.expected_output_digests = registered
+            .expected_outputs
+            .iter()
+            .map(|OutputDigest { name, digest }| (name.clone(), digest.clone()))
+            .collect();
+        let frozen = Self {
+            dir,
+            receipt: bench.pass(&gate, &passed),
+            key: bench.key,
+        };
+        frozen.write("manifest.json", &json!(manifest));
+        let root = trust_root(vec![registered]);
+        let bytes = root.to_canonical_jcs_bytes(VERIFY_BUDGET).expect("JCS");
+        frozen.write("root.json", &serde_json::from_slice(&bytes).expect("JSON"));
+        frozen
+    }
+
+    fn write(&self, name: &str, value: &Value) {
+        let path = self.dir.path().join(name);
+        fs::write(&path, value.to_string()).expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+        }
+    }
+
+    /// Run `fquarry-verify COMMAND` on the frozen tree: its exit code and what it printed.
+    fn run(&self, command: &str, input: &Value, more: &[&str]) -> (i32, Value) {
+        self.write("input.json", input);
+        let key = hex(self.key.verifying_key().as_bytes());
+        let mut args = vec![command, "--milestone", "M0", "--source-tree", "tree"];
+        args.extend(["--manifest", "manifest.json", "--verifier-key", &key]);
+        args.extend(["--input", "input.json"]);
+        if command == "collect" {
+            args.extend(["--trust", "root.json"]);
+        }
+        args.extend(more);
+        let out = Command::new(env!("CARGO_BIN_EXE_fquarry-verify"))
+            .current_dir(self.dir.path())
+            .args(args)
+            .output()
+            .expect("run fquarry-verify");
+        let answer = serde_json::from_slice(&out.stdout).expect("one JSON answer");
+        (out.status.code().expect("exit code"), answer)
+    }
+}
+
+#[test]
+fn ac10_cli_collects_from_tree_and_trust_root_and_assembles_the_signed_receipt() {
+    let frozen = Frozen::new();
+    let receipts = json!({ "receipts": [frozen.receipt] });
+    let (code, collected) = frozen.run("collect", &receipts, &["--out", "collection.json"]);
+    assert_eq!(code, 0, "{collected}");
+    assert_eq!(collected["signature_hex"], "");
+    let written = fs::read(frozen.dir.path().join("collection.json")).expect("read");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&written).expect("JSON"),
+        collected
     );
-    assert_eq!(asm_unsigned.status.code(), Some(8));
+    let (code, _) = frozen.run("collect", &receipts, &["--out", "collection.json"]);
+    assert_eq!(code, 5, "a receipt never replaces another one");
 
-    // 4. Sign via out-of-process `xtask sign-collection-receipt` when available (mandatory if BD068_01_XTASK_BIN is set).
-    let xtask_bin = match std::env::var("BD068_01_XTASK_BIN") {
-        Ok(p) => {
-            let pb = PathBuf::from(p);
-            assert!(
-                pb.is_file(),
-                "BD068_01_XTASK_BIN={} does not exist",
-                pb.display()
-            );
-            Some(pb)
-        }
-        Err(_) => {
-            let sibling = verify_bin.parent().unwrap().join("xtask");
-            sibling.is_file().then_some(sibling)
-        }
+    // The roster, the cut, the verifier and its key are not the input's to say.
+    for (name, value) in [
+        ("slots", json!([])),
+        ("build_cut_digest", json!(d("another cut"))),
+        ("verifier_principal", json!("another-verifier")),
+        ("verifier_public_key_hex", json!("00")),
+        ("verifier_signing_key_hex", json!("00")),
+    ] {
+        let mut input = receipts.clone();
+        input[name] = value;
+        let (code, answer) = frozen.run("collect", &input, &[]);
+        assert_eq!(code, 8, "{name}: {answer}");
+    }
+    let (code, failure) = frozen.run("collect", &json!({ "receipts": [] }), &[]);
+    assert_eq!(code, 8);
+    assert_eq!(
+        failure["first_failure_stage"],
+        frozen.receipt.registered_stage.as_str()
+    );
+
+    let mut receipt: CollectionReceipt = serde_json::from_value(collected).expect("receipt");
+    let assembly = |receipt: &CollectionReceipt| json!({ "collection_receipt": receipt, "delivered_capabilities": capabilities(MilestoneId::M0) });
+    let (code, _) = frozen.run("assemble", &assembly(&receipt), &[]);
+    assert_eq!(code, 8, "unsigned");
+    let preimage = receipt.signing_preimage().expect("preimage");
+    receipt.signature_hex = hex(&frozen.key.sign(&preimage).to_bytes());
+    let (code, assembled) = frozen.run("assemble", &assembly(&receipt), &[]);
+    assert_eq!(code, 0, "{assembled}");
+    let scope = fs::read(frozen.dir.path().join("tree/registries/scope.toml")).expect("scope");
+    assert_eq!(
+        assembled["scope_allowlist_digest"],
+        json!(blake3_wire_digest(&scope))
+    );
+    let mut own_list = assembly(&receipt);
+    own_list["required_exit_stages"] = json!([]);
+    let (code, _) = frozen.run("assemble", &own_list, &[]);
+    assert_eq!(code, 8, "the input cannot name the exits");
+
+    // A tree that the manifest does not describe is not the frozen cut.
+    fs::write(frozen.dir.path().join("tree/added.rs"), "").expect("write");
+    for (command, input) in [("collect", &receipts), ("assemble", &assembly(&receipt))] {
+        let (code, answer) = frozen.run(command, input, &[]);
+        assert_eq!(code, 8, "{command}: {answer}");
+    }
+}
+
+#[test]
+fn cli_flags_are_needed_and_given_once() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fquarry-verify"))
+            .args(args)
+            .output()
+            .expect("run fquarry-verify")
+            .status
+            .code()
     };
-
-    if let Some(xtask) = xtask_bin {
-        let trusted_key_file = tmp.path().join("trusted.key");
-        let wrong_key_file = tmp.path().join("wrong.key");
-        fs::write(
-            &trusted_key_file,
-            format!("{}\n", hex_encode(&trusted_sk.to_bytes())),
-        )
-        .unwrap();
-        fs::write(
-            &wrong_key_file,
-            format!("{}\n", hex_encode(&wrong_sk.to_bytes())),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&trusted_key_file, fs::Permissions::from_mode(0o600)).unwrap();
-            fs::set_permissions(&wrong_key_file, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-
-        // 4a. Custody check: 0644 key refused with exit 7.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&trusted_key_file, fs::Permissions::from_mode(0o644)).unwrap();
-            let bad_perm = Command::new(&xtask)
-                .args([
-                    "sign-collection-receipt",
-                    "--key",
-                    trusted_key_file.to_str().unwrap(),
-                    "--input",
-                    unsigned_out_path.to_str().unwrap(),
-                ])
-                .output()
-                .expect("run xtask bad perm");
-            assert_eq!(
-                bad_perm.status.code(),
-                Some(7),
-                "xtask={} stdout={} stderr={}",
-                xtask.display(),
-                String::from_utf8_lossy(&bad_perm.stdout),
-                String::from_utf8_lossy(&bad_perm.stderr)
-            );
-            fs::set_permissions(&trusted_key_file, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-
-        // 4b. Wrong key signs -> `fquarry-verify assemble` refuses (exit 8)!
-        let wrong_signed_path = tmp.path().join("signed_wrong.json");
-        let sign_wrong = Command::new(&xtask)
-            .args([
-                "sign-collection-receipt",
-                "--key",
-                wrong_key_file.to_str().unwrap(),
-                "--input",
-                unsigned_out_path.to_str().unwrap(),
-                "--out",
-                wrong_signed_path.to_str().unwrap(),
-            ])
-            .output()
-            .expect("run xtask wrong key");
-        assert_eq!(sign_wrong.status.code(), Some(0));
-        let asm_wrong = run_assemble_with(
-            serde_json::from_slice(&fs::read(&wrong_signed_path).unwrap()).unwrap(),
-            "assemble_wrong_xtask.json",
-        );
-        assert_eq!(asm_wrong.status.code(), Some(8));
-
-        // 4c. Trusted key signs -> `fquarry-verify assemble` accepts (exit 0)!
-        let trusted_signed_path = tmp.path().join("signed_trusted.json");
-        let sign_ok = Command::new(&xtask)
-            .args([
-                "sign-collection-receipt",
-                "--key",
-                trusted_key_file.to_str().unwrap(),
-                "--input",
-                unsigned_out_path.to_str().unwrap(),
-                "--out",
-                trusted_signed_path.to_str().unwrap(),
-            ])
-            .output()
-            .expect("run xtask trusted key");
-        assert_eq!(
-            sign_ok.status.code(),
-            Some(0),
-            "xtask sign failed: {}",
-            String::from_utf8_lossy(&sign_ok.stdout)
-        );
-        let asm_ok = run_assemble_with(
-            serde_json::from_slice(&fs::read(&trusted_signed_path).unwrap()).unwrap(),
-            "assemble_ok_xtask.json",
-        );
-        assert_eq!(
-            asm_ok.status.code(),
-            Some(0),
-            "assemble failed on xtask-signed receipt: {}",
-            String::from_utf8_lossy(&asm_ok.stdout)
-        );
-    } else {
-        // Fallback when running isolated without built `xtask`: still verify wrong-key vs right-key on CLI!
-        let mut wrong_signed = unsigned_receipt.clone();
-        sign_collection_receipt(&mut wrong_signed, &wrong_sk);
-        let asm_wrong = run_assemble_with(
-            serde_json::to_value(&wrong_signed).unwrap(),
-            "assemble_wrong_local.json",
-        );
-        assert_eq!(asm_wrong.status.code(), Some(8));
-
-        let mut right_signed = unsigned_receipt;
-        sign_collection_receipt(&mut right_signed, &trusted_sk);
-        let asm_ok = run_assemble_with(
-            serde_json::to_value(&right_signed).unwrap(),
-            "assemble_ok_local.json",
-        );
-        assert_eq!(asm_ok.status.code(), Some(0));
+    for args in [
+        &["collect"][..],
+        &["collect", "--milestone", "M9"],
+        &["collect", "--milestone", "M0", "--milestone", "M0"],
+        &["collect", "--milestone", "M0", "--verifier-key", "00"],
+        &["collect", "--slots", "x"],
+        &["assemble", "--milestone"],
+        &["assemble", "--milestone", "M0", "--trust", "root.json"],
+        &["bundle", "--stage-receipt"],
+        &["bundle", "--stage-receipt", "a", "--stage-receipt", "b"],
+    ] {
+        assert_eq!(run(args), Some(2), "{args:?}");
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    // Property (a) & (b): any permutation of 3..=24 receipts gives identical collection receipt bytes;
-    // removing, duplicating, or re-cutting any single receipt yields exit 8 naming that stage!
+    /// Any order of 3 to 40 receipts gives the same bytes; one receipt that is lost, repeated or of another cut holds
+    /// the exit and names its stage.
     #[test]
     fn prop_collection_permutation_invariant_and_single_mutation_fails(
-        n in 3usize..=20,
-        rot in 0usize..20,
-        mut_kind in 0u8..3,
-        mut_idx in 0usize..20,
+        (order, spoilt) in (3_usize..=40).prop_flat_map(|n| {
+            (Just((0..n).collect::<Vec<_>>()).prop_shuffle(), 0..n)
+        }),
+        mutation in 0_u8..3,
     ) {
-        let sk = SigningKey::from_bytes(&[21u8; 32]);
-        let trust = make_trust(&sk);
-        let cut = d("prop-cut");
-        let mut slots = Vec::with_capacity(n);
-        let mut receipts = Vec::with_capacity(n);
-        for i in 0..n {
-            let s = make_slot(&format!("ps:{i}"), &format!("GATE-P-{i:02}"), "M0", StageTreatment::Exit, FallbackRule::DateMoves);
-            let r = make_signed_receipt(&s, &format!("pr-{i}"), None, &cut, &sk);
-            slots.push(s);
-            receipts.push(r);
-        }
-        let roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots).unwrap();
-        let boot = BTreeMap::new();
-
-        let base = collect_milestone(&trust, &roster, &cut, &receipts, &boot).unwrap();
-        let mut permuted = receipts.clone();
-        permuted.rotate_left(rot % n);
-        permuted.reverse();
-        let perm = collect_milestone(&trust, &roster, &cut, &permuted, &boot).unwrap();
-        prop_assert_eq!(base.canonical_jcs_bytes().unwrap(), perm.canonical_jcs_bytes().unwrap());
-
-        // Single mutation (0 = remove, 1 = duplicate, 2 = re-cut) -> exit 8 naming that stage!
-        let idx = mut_idx % n;
-        let target_stage = receipts[idx].registered_stage.as_str().to_owned();
-        let mut mutated = receipts;
-        match mut_kind {
-            0 => {
-                mutated.remove(idx);
-            }
-            1 => {
-                let dup = mutated[idx].clone();
-                mutated.push(dup);
-            }
-            _ => {
-                mutated[idx].build_cut_digest = d("other-prop-cut");
-                sign_stage_receipt(&mut mutated[idx], &sk);
-            }
-        }
-        let err = collect_milestone(&trust, &roster, &cut, &mutated, &boot).unwrap_err();
-        prop_assert_eq!(err.exit_code, 8);
-        prop_assert!(
-            err.first_failure_stage == target_stage
-                || err.stages_to_reproduce.iter().any(|s| s == &target_stage)
+        let rows: Vec<_> = (0..order.len()).map(|i| exit(&format!("GATE-P-{i:02}"))).collect();
+        let bench = Bench::new(MilestoneId::M0, &rows);
+        let good = bench.passes();
+        let collected = bench.collect(&good).expect("collection");
+        let mut shuffled: Vec<_> = order.iter().map(|&i| good[i].clone()).collect();
+        prop_assert_eq!(
+            collected.canonical_jcs_bytes(),
+            bench.collect(&shuffled).expect("collection").canonical_jcs_bytes()
         );
+
+        let named = shuffled[spoilt].registered_stage.as_str().to_owned();
+        match mutation {
+            0 => {
+                shuffled.remove(spoilt);
+            }
+            1 => shuffled.push(shuffled[spoilt].clone()),
+            _ => {
+                shuffled[spoilt] =
+                    bench.changed(&shuffled[spoilt], |receipt| receipt.build_cut_digest = d("another"));
+            }
+        }
+        let failure = bench.collect(&shuffled).expect_err("one receipt is spoilt");
+        prop_assert_eq!(failure.exit_code, 8);
+        prop_assert_eq!(&failure.stages_to_reproduce, &[named]);
     }
 
-    // BD-067 property: synthetic tree verdict is invariant under member/control permutations and
-    // flips to exit 8 on any added package, removed required package, or added .github/workflows path!
+    /// BD-067: the verdict on a synthetic tree does not depend on order, and any added or removed package and any
+    /// workflow file turns it into a refusal.
     #[test]
     fn prop_bd067_tree_verdict_permutation_invariant_and_mutation_sensitive(
-        n in 2usize..=10,
-        rot in 0usize..10,
-        mut_kind in 0u8..3,
+        order in (2_usize..=10).prop_flat_map(|n| Just((0..n).collect::<Vec<_>>()).prop_shuffle()),
+        mutation in 0_u8..3,
     ) {
-        let req: Vec<String> = (0..n).map(|i| format!("fquarry-crate-{i}")).collect();
-        let mut pres_perm = req.clone();
-        pres_perm.rotate_left(rot % n);
-        pres_perm.reverse();
-        let ctrls = vec!["C1".into(), "C2".into(), "C3".into()];
-        let mut ctrls_perm = ctrls.clone();
-        ctrls_perm.reverse();
-
-        let v1 = evaluate_synthetic_tree_scope(&SyntheticTreeManifest {
-            required_packages: req.clone(),
-            present_packages: req.clone(),
-            workflow_paths: vec![],
-            control_ids: ctrls.clone(),
-        });
-        let v2 = evaluate_synthetic_tree_scope(&SyntheticTreeManifest {
-            required_packages: req.clone(),
-            present_packages: pres_perm,
-            workflow_paths: vec![],
-            control_ids: ctrls_perm,
-        });
-        prop_assert_eq!(v1.exit_code, 0);
-        prop_assert_eq!(v1, v2);
-
-        let mut mut_manifest = SyntheticTreeManifest {
-            required_packages: req.clone(),
-            present_packages: req,
-            workflow_paths: vec![],
-            control_ids: ctrls,
+        let mut packages: Vec<String> = order.iter().map(|i| format!("fquarry-crate-{i}")).collect();
+        let shuffled = packages.clone();
+        packages.sort();
+        let tree = |present: &[String], controls: [&str; 3]| SyntheticTreeManifest {
+            required_packages: packages.clone(),
+            present_packages: present.to_vec(),
+            workflow_paths: Vec::new(),
+            control_ids: controls.map(ToOwned::to_owned).to_vec(),
         };
-        match mut_kind {
-            0 => mut_manifest.present_packages.push("fquarry-rogue".into()),
+        let verdict = evaluate_synthetic_tree_scope(&tree(&packages, ["C1", "C2", "C3"]));
+        prop_assert_eq!(verdict.exit_code, 0);
+        prop_assert_eq!(
+            &verdict,
+            &evaluate_synthetic_tree_scope(&tree(&shuffled, ["C3", "C1", "C2"]))
+        );
+
+        let mut changed = tree(&shuffled, ["C1", "C2", "C3"]);
+        match mutation {
+            0 => changed.present_packages.push("fquarry-rogue".into()),
             1 => {
-                mut_manifest.present_packages.pop();
+                changed.present_packages.pop();
             }
-            _ => mut_manifest.workflow_paths.push(".github/workflows/ci.yml".into()),
+            _ => changed.workflow_paths.push(".github/workflows/ci.yml".into()),
         }
-        let v_mut = evaluate_synthetic_tree_scope(&mut_manifest);
-        prop_assert_eq!(v_mut.exit_code, 8);
-        prop_assert_eq!(v_mut.refusal_code.as_deref(), Some("FQUARRY-REF-534"));
+        let verdict = evaluate_synthetic_tree_scope(&changed);
+        prop_assert_eq!(verdict.exit_code, 8);
+        prop_assert_eq!(verdict.refusal_code.as_deref(), Some("FQUARRY-REF-534"));
     }
 }

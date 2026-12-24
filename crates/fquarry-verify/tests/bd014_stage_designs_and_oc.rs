@@ -352,6 +352,28 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
         assert_eq!(res_prod.issues[0].target, rows[2].stage_key.as_str());
     }
 
+    // A row that two beads share names the stage of each, and the trust root needs both.
+    let mut second = wall_registration.clone();
+    second["expected_roster"]["steps"] = json!([{"step": "w02"}, {"step": "neg-w02"}]);
+    second["operating_characteristic"]["Deterministic"]["mutated_controls"] = json!("other-digest");
+    let second_stage = json!({"registration": second});
+    fs::write(tmp.path().join("wall-2.json"), second_stage.to_string()).unwrap();
+    let mut shared = designs.clone();
+    shared[2].design = StageDesignKind::ProducerRegistered {
+        producer: "BD-022".into(),
+        expected_roster: "wall.json, wall-2.json".into(),
+        mutated_controls: "digest-of-the-controls, other-digest".into(),
+    };
+    let both = [tr_with[0].clone(), second];
+    let lint = |stages| lint_plan_stages(&rows, &shared, &power, tmp.path(), "M0", Some(stages));
+    assert!(lint(&both).passed);
+    for one in [&both[..1], &both[1..]] {
+        let short = lint(one);
+        assert_eq!(short.issues.len(), 1, "{:?}", short.issues);
+        assert_eq!(short.issues[0].category, "missing_producer_registration");
+        assert_eq!(short.issues[0].target, rows[2].stage_key.as_str());
+    }
+
     // A roster that is absent, belongs to another gate or repeats itself, and controls it does not list -> FAIL!
     for (row, roster, controls, why) in [
         (0, "roster:core", "neg-units", "cannot read roster"),
@@ -366,6 +388,18 @@ FACT. Public USGS report https://www.usgs.gov/aggregates accessed 2026-11-28.\n"
         (0, "core.json", "", "is no step"),
         (0, "wall.json", "digest-of-the-controls", "registers"),
         (2, "wall.json", "neg-w01", "not the digest"),
+        (
+            2,
+            "wall.json, wall-2.json",
+            "digest-of-the-controls",
+            "not the digest",
+        ),
+        (
+            2,
+            "wall.json, wall-2.json",
+            "other-digest, digest-of-the-controls",
+            "not the digest",
+        ),
     ] {
         let mut bad_roster = designs.clone();
         match &mut bad_roster[row].design {

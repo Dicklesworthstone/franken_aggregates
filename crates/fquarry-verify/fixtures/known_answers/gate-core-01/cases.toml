@@ -1,0 +1,96 @@
+# GATE-CORE-01 M0 (BD-004) with BD-005's money check: the commands of two shipped examples of `fquarry-core` (§9.7).
+#
+# crates/xtask/examples/program_case.rs runs them and describes the fields. The examples carry their synthetic inputs in
+# their own code, and gate_core_01.json and bd005_smoke.json say in words what they are. `core_01` in derive_stages.py
+# works out every answer from those words. No value was read from a run.
+#
+# Left out of an answer: echoes of the fixture, texts that explain a refusal, and the ids of the selected cuts, which the
+# two runs of a case compare.
+
+[[cases]]
+name = "moisture"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "moisture"]
+
+[[cases]]
+name = "metric"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "metric"]
+
+[[cases]]
+name = "asp"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "asp"]
+
+[[cases]]
+name = "cut-dst-first"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "cut-dst-first"]
+leave_out = ["/expected", "/selected_cut_ids"]
+
+[[cases]]
+name = "cut-dst-second"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "cut-dst-second"]
+leave_out = ["/expected", "/selected_cut_ids"]
+
+[[cases]]
+name = "cut-late-recovery"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "cut-late-recovery"]
+leave_out = ["/selected_cut_ids"]
+
+[[cases]]
+name = "cut-superseded-approval"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "cut-superseded-approval"]
+leave_out = ["/selected_cut_ids"]
+
+# 49,560 st surveyed against 50,500 st in the book, at $22,000 for 1,653 st.
+[[cases]]
+name = "kat-agg-04"
+program = "exact-settlement"
+words = ["22000", "1653", "-940", "1"]
+leave_out = ["/basis"]
+
+# The same tons at the rate rounded early to $13.309: 13 cents away, and never a substitute.
+[[cases]]
+name = "kat-agg-04-early-rounding"
+program = "exact-settlement"
+words = ["13309", "1000", "-940", "1"]
+leave_out = ["/basis"]
+
+[[cases]]
+name = "ratio-boundaries"
+program = "exact-settlement"
+words = ["boundary", "@crates/fquarry-core/tests/fixtures/bd005_smoke.json"]
+
+[[cases]]
+name = "moisture-missing-basis"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "moisture-missing-basis"]
+leave_out = ["/expected", "/message"]
+
+[[cases]]
+name = "asp-missing-basis"
+program = "gate-core-01-case"
+words = ["@crates/fquarry-core/tests/fixtures/gate_core_01.json", "asp-missing-basis"]
+leave_out = ["/expected", "/message"]
+
+[[cases]]
+name = "zero-denominator"
+program = "exact-settlement"
+words = ["1", "0", "1", "1"]
+leave_out = ["/why"]
+
+[[cases]]
+name = "overflow"
+program = "exact-settlement"
+words = ["170141183460469231731687303715884105727", "1", "2", "1"]
+leave_out = ["/why"]
+
+[[cases]]
+name = "mixed-currency"
+program = "exact-settlement"
+words = ["mixed-currency"]
+leave_out = ["/cases/currency/why", "/cases/fa_unit/why", "/cases/price_period/why"]

@@ -1,0 +1,332 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "cell-inputs": "protocol_control",
+    "cargo-lock": "protocol_control",
+    "stack-lock": "protocol_control",
+    "fquarry-build": "pinned_empirical",
+    "xtask-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "INT-AS-001",
+    "scope": "bd-010-int-as-001-intake-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "fc5f6e93bc244aecf2184222e39eaaeb4afcddb9aa65994579e6d7ea7d4d83ab",
+        "mutated_controls": "1c446498cb70cafd937d7dfeb3f5d14f9e5120c3999edd5b3f04d533666a5953"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-010.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "graph",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "second-runtime",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-seeds",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-adverse",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-root-first",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lab-double-commit",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "normal",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "witness",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "witness-of-another-target",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "lost-ack",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "new-occurrence",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "changed-payload",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-cell",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "scenario-not-synthetic",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "damaged-frame",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unregistered-verb",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "graph",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "second-runtime",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "lab-seeds",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lab-adverse",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "lab-root-first",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "lab-double-commit",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "normal",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "witness",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "witness-of-another-target",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "lost-ack",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "new-occurrence",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "changed-payload",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 6
+      },
+      {
+        "step": "missing-cell",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "scenario-not-synthetic",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "damaged-frame",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "unregistered-verb",
+        "expected_cut": "cut.m0.int_as_001_intake.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 2
+      }
+    ],
+    "terminal_position": "16",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-as-001-intake-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_as_001_intake.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "graph",
+        "digest": "20412cbb4a3829ef769d04f9332a5dcffbe82ee3fb3dda695aebb118f0d0afa3"
+      },
+      {
+        "name": "second-runtime",
+        "digest": "ac69837705a7c57fbaaaff382927da57dbbb4e1efa73eea2e0a358504dc6b814"
+      },
+      {
+        "name": "lab-seeds",
+        "digest": "50a7c6ecad09b7bda9ed476ecf5f88ec9a699715f14db5fbf5993ec6ab5a9a13"
+      },
+      {
+        "name": "lab-adverse",
+        "digest": "282394dd08bdfe0458d1f73cd50cfe09c17eb1c62d229ae6c0a1a00e01bc3bf9"
+      },
+      {
+        "name": "lab-root-first",
+        "digest": "87482b9f56f65a4056bfd465e8b38d4a6c7761fdaffb275fda07acbf46099e58"
+      },
+      {
+        "name": "lab-double-commit",
+        "digest": "4e55c509d3177b2c5d7be8f57653c18f0993b84a5d97519d4e6eaf5246925393"
+      },
+      {
+        "name": "normal",
+        "digest": "801f7c1709e782f22b95ebd6823c530f7b390ef366d8d09fad1584289d220c93"
+      },
+      {
+        "name": "witness",
+        "digest": "a88c8eaa4e0300f19bf7e58f401a5e5a674819924cc1f049027266a60d190ff5"
+      },
+      {
+        "name": "witness-of-another-target",
+        "digest": "c6b2f1859e9513c436e5d33ecf8452a5cc239c3b5f87dc72dbe32e63f6660c2e"
+      },
+      {
+        "name": "lost-ack",
+        "digest": "56792c2f1d3640cb766157f1d8e819111f52840a252ac04bdb6033d073162cb0"
+      },
+      {
+        "name": "new-occurrence",
+        "digest": "f3f1a66ee7fa286b9b13c736ca630baff22f1654099c3cf3d7ec71361ba50767"
+      },
+      {
+        "name": "changed-payload",
+        "digest": "5d179602b3950b4c9c81cf75e2d770294e1ecd4f5e65311ba128ff3a36a7a257"
+      },
+      {
+        "name": "missing-cell",
+        "digest": "f271ffefec48faed9a0078207d92e4526ef6d0811ab7bdb35a540821cb40f5c9"
+      },
+      {
+        "name": "scenario-not-synthetic",
+        "digest": "7d13ec7427d8fbd7bf76c7d2d9ff5a91b73e788e7193061cbcc828d0ba19e7ff"
+      },
+      {
+        "name": "damaged-frame",
+        "digest": "859fed69d7b76821656eaa7249caf9526a67345d1e2ca83403dc83f0a7609f89"
+      },
+      {
+        "name": "unregistered-verb",
+        "digest": "fe4768ffe7f71d7816ff6565fc9cde2ed7827772868dab7a2c723b77bf941c5b"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

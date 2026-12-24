@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! `fquarry-verify` — independent offline verification binary (WP-06 / BD-013, §40.8).
 //!
-//! Parses its own fixed argv (`fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>`)
+//! Parses its own fixed argv (`fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--stage-receipt <new file>] [--json] <bundle>`)
 //! without linking `fquarry-cli`'s generated parser (keeping its trusted code base small).
 //! Verifier identity ALWAYS comes strictly from the verifier-owned `TrustRoot` and can
 //! never be overridden via CLI flags (INV-VERIFY-1).
@@ -10,25 +10,30 @@
 
 mod journal_cli;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode as ProcessExitCode;
 
 use ed25519_dalek::VerifyingKey;
-use fquarry_verify::gates::bundle::VERIFY_BUDGET;
+use fquarry_verify::gates::bundle::{CleanBuildManifest, VERIFY_BUDGET};
 use fquarry_verify::gates::collect::{
     BootstrapSmokeLogSpec, CollectionReceipt, CollectionTrust, DeliveredCapabilityReport,
-    FrozenMilestoneRoster, MilestoneId, MilestoneStageSlot, StageReceiptInput,
-    assemble_milestone_bundle, collect_milestone,
+    FrozenMilestoneRoster, MilestoneId, StageReceiptInput, assemble_milestone_bundle,
+    collect_milestone, milestone_slots, required_exit_stages,
 };
+use fquarry_verify::gates::trust_root::load_trust_root;
 use fquarry_verify::gates::verdict::{
-    FQUARRY_REF_492, build_operational_error_envelope, build_verdict_envelope_with_pending_action,
+    FQUARRY_REF_232, FQUARRY_REF_233, FQUARRY_REF_235, FQUARRY_REF_492, VerificationReport,
+    build_operational_error_envelope, build_verdict_envelope_with_pending_action,
     truncate_utf8_bounded,
 };
-use fquarry_verify::gates::verify::{VerifyContext, verify_bundle_file};
+use fquarry_verify::gates::verify::{
+    VerifyContext, VerifyError, load_bundle, read_input_file, verify_bundle,
+};
 use fquarry_verify::known_answers::blake3_wire_digest;
+use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::envelope::{ExitCode, NextAction, ScopeKind};
 
@@ -103,7 +108,7 @@ fn parse_and_run(args: &[String]) -> ProcessExitCode {
         return emit_error(
             ExitCode::Usage,
             FQUARRY_REF_492,
-            "usage: fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>",
+            "usage: fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--stage-receipt <new file>] [--json] <bundle>",
         );
     }
     match args[0].as_str() {
@@ -111,15 +116,15 @@ fn parse_and_run(args: &[String]) -> ProcessExitCode {
             let mut stdout = io::stdout().lock();
             let _ = writeln!(
                 stdout,
-                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--json] <bundle>\n  {}\n  fquarry-verify collect --milestone <M0..M4> --input <collect.json> [--out <receipt.json>]\n  fquarry-verify assemble --milestone <M0..M4> --input <assemble.json> [--out <milestone.json>]",
+                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--stage-receipt <new file>] [--json] <bundle>\n  {}\n  fquarry-verify collect --milestone <M0..M4> --trust <root-ref> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <receipts.json> [--out <new file>]\n  fquarry-verify assemble --milestone <M0..M4> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <assembly.json> [--out <new file>]",
                 journal_cli::USAGE,
             );
             ProcessExitCode::from(ExitCode::Ok.as_u8())
         }
         "bundle" => run_bundle(&args[1..]),
         "journal" => journal_cli::run(&args[1..]),
-        "collect" => run_collect(&args[1..]),
-        "assemble" => run_assemble(&args[1..]),
+        "collect" => run_collect(&args[1..]).unwrap_or_else(emit_refused),
+        "assemble" => run_assemble(&args[1..]).unwrap_or_else(emit_refused),
         other => {
             let safe = truncate_utf8_bounded(other, 128);
             emit_error(
@@ -138,8 +143,9 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
     let mut bundle_path: Option<PathBuf> = None;
     let mut source_tree_root: Option<PathBuf> = None;
     let mut pinned_authority_key: Option<VerifyingKey> = None;
+    let mut stage_receipt: Option<PathBuf> = None;
     // Verbatim scope-bearing flags, replayed in the `Pending` recovery action so a rerun keeps
-    // the same authority key and source-tree check.
+    // the same authority key and source-tree check, and writes the same stage receipt.
     let mut replay_flags: Vec<String> = Vec::new();
 
     let mut i = 0usize;
@@ -204,6 +210,25 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
                 replay_flags.extend(["--authority-key".to_string(), val.clone()]);
                 i += 2;
             }
+            "--stage-receipt" => {
+                if stage_receipt.is_some() {
+                    return emit_error(
+                        ExitCode::Usage,
+                        FQUARRY_REF_492,
+                        "flag `--stage-receipt` may be specified only once",
+                    );
+                }
+                let Some(val) = args.get(i + 1) else {
+                    return emit_error(
+                        ExitCode::Usage,
+                        FQUARRY_REF_492,
+                        "missing value for `--stage-receipt`",
+                    );
+                };
+                stage_receipt = Some(PathBuf::from(val));
+                replay_flags.extend(["--stage-receipt".to_string(), val.clone()]);
+                i += 2;
+            }
             "--json" => {
                 // JSON FMT-ENV-1 output is the sole output format; accepted for CLI ergonomics.
                 i += 1;
@@ -253,7 +278,7 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
         budget: Some(VERIFY_BUDGET),
     };
 
-    match verify_bundle_file(&trust, &bundle, &ctx) {
+    match verify_files(&trust, &bundle, &ctx, stage_receipt.as_deref()) {
         Ok(report) => {
             let exit = report.verdict().exit_code();
             let cut_id = report
@@ -297,19 +322,145 @@ fn run_bundle(args: &[String]) -> ProcessExitCode {
                 ),
             }
         }
-        Err(err) => emit_error(err.exit_code(), err.refusal_code(), &err.to_string()),
+        Err(stopped) => emit_refused(stopped),
     }
 }
 
+/// Why a subcommand stops without a verdict: exit code, refusal code and message.
+type Refused = (ExitCode, &'static str, String);
+
+fn usage(message: String) -> Refused {
+    (ExitCode::Usage, FQUARRY_REF_492, message)
+}
+
+fn invalid(message: String) -> Refused {
+    (ExitCode::VerificationFailure, FQUARRY_REF_232, message)
+}
+
+fn refused(error: &VerifyError) -> Refused {
+    (error.exit_code(), error.refusal_code(), error.to_string())
+}
+
+fn emit_refused((code, refusal, message): Refused) -> ProcessExitCode {
+    emit_error(code, refusal, &message)
+}
+
+/// Verify the bundle file. For a `Pass`, also write the unsigned receipt of its stage to `stage_receipt`.
+fn verify_files(
+    trust: &Path,
+    bundle: &Path,
+    ctx: &VerifyContext,
+    stage_receipt: Option<&Path>,
+) -> Result<VerificationReport, Refused> {
+    let root = load_trust_root(trust, VERIFY_BUDGET).map_err(|e| refused(&e.into()))?;
+    let bundle = load_bundle(bundle, VERIFY_BUDGET).map_err(|e| refused(&e))?;
+    let report = verify_bundle(&root, &bundle, ctx);
+    if let Some(path) = stage_receipt
+        && report.closes_gate()
+    {
+        let receipt = StageReceiptInput::of_pass(&report, &bundle, &root).map_err(invalid)?;
+        write_new(path, &receipt)?;
+    }
+    Ok(report)
+}
+
+/// Write canonical JSON to a file that must not exist yet, so that no receipt replaces another one.
+fn write_new<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), Refused> {
+    let bytes = to_jcs_bytes(value, VERIFY_BUDGET).map_err(|e| invalid(e.message))?;
+    fs::File::create_new(path)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|e| {
+            (
+                ExitCode::FoundationIo,
+                FQUARRY_REF_235,
+                format!("cannot write `{}`: {e}", path.display()),
+            )
+        })
+}
+
+/// The flags of `collect` and `assemble`: each at most once, with a value.
+struct Flags<'a>(BTreeMap<&'a str, &'a str>);
+
+impl<'a> Flags<'a> {
+    fn parse(args: &'a [String], cmd: &str, known: &[&str]) -> Result<Self, Refused> {
+        let mut given = BTreeMap::new();
+        let mut words = args.iter().map(String::as_str);
+        while let Some(flag) = words.next() {
+            if flag == "--json" {
+                continue;
+            }
+            if !known.contains(&flag) {
+                return Err(usage(format!(
+                    "unknown argument `{}` for `fquarry-verify {cmd}`",
+                    truncate_utf8_bounded(flag, 64)
+                )));
+            }
+            let value = words
+                .next()
+                .ok_or_else(|| usage(format!("missing value for `{flag}` in `{cmd}`")))?;
+            if given.insert(flag, value).is_some() {
+                return Err(usage(format!(
+                    "flag `{flag}` may be specified only once in `{cmd}`"
+                )));
+            }
+        }
+        Ok(Self(given))
+    }
+
+    fn need(&self, flag: &str) -> Result<&'a str, Refused> {
+        self.0
+            .get(flag)
+            .copied()
+            .ok_or_else(|| usage(format!("missing `{flag}`")))
+    }
+
+    fn milestone(&self) -> Result<MilestoneId, Refused> {
+        MilestoneId::parse(self.need("--milestone")?).map_err(usage)
+    }
+
+    fn verifier_key(&self) -> Result<VerifyingKey, Refused> {
+        parse_verifying_key_hex(self.need("--verifier-key")?, "--verifier-key").map_err(usage)
+    }
+
+    /// The source tree and the digest of the build manifest of the frozen cut. Nothing in the input file can name
+    /// another cut, and a tree that the manifest does not describe is refused.
+    fn frozen_cut(&self) -> Result<(&'a Path, WireDigest), Refused> {
+        let tree = Path::new(self.need("--source-tree")?);
+        let raw = read_input_file(
+            "build manifest",
+            Path::new(self.need("--manifest")?),
+            VERIFY_BUDGET,
+        )
+        .map_err(|e| refused(&e))?;
+        let manifest = CleanBuildManifest::decode_strict(&raw, VERIFY_BUDGET)
+            .map_err(|e| invalid(format!("build manifest: {}", e.message)))?;
+        manifest.verify_directory_tree(tree).map_err(invalid)?;
+        Ok((tree, manifest.digest().map_err(|e| invalid(e.message))?))
+    }
+
+    fn input<T: serde::de::DeserializeOwned>(&self) -> Result<T, Refused> {
+        let raw = read_input_file("input", Path::new(self.need("--input")?), VERIFY_BUDGET)
+            .map_err(|e| refused(&e))?;
+        let (input, _) = from_strict_json(&raw, VERIFY_BUDGET)
+            .map_err(|e| invalid(format!("invalid input JSON: {}", e.message)))?;
+        Ok(input)
+    }
+
+    /// Write the result to `--out` if that is given, and print it.
+    fn deliver<T: serde::Serialize>(&self, result: &T) -> Result<ProcessExitCode, Refused> {
+        if let Some(out) = self.0.get("--out") {
+            write_new(Path::new(out), result)?;
+        }
+        Ok(emit_json_and_exit(result, ExitCode::Ok))
+    }
+}
+
+/// What the collector is given. The stages that it needs, the cut and the verifier are no part of it.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CollectCliInput {
-    verifier_principal: String,
-    verifier_public_key_hex: String,
-    allowed_runner_hosts: Vec<String>,
-    build_cut_digest: fquarry_wire::WireDigest,
-    slots: Vec<MilestoneStageSlot>,
+struct CollectInput {
     receipts: Vec<StageReceiptInput>,
+    /// Bootstrap logs grant no credit (§47); their step lists come with them until every script has a roster file.
     #[serde(default)]
     bootstrap_specs: Vec<BootstrapSmokeLogSpec>,
     #[serde(default)]
@@ -318,224 +469,95 @@ struct CollectCliInput {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AssembleCliInput {
-    verifier_public_key_hex: String,
-    scope_gate_receipt_cut: fquarry_wire::WireDigest,
-    scope_allowlist_digest: fquarry_wire::WireDigest,
-    required_exit_stages: Vec<fquarry_wire::WireDigest>,
-    delivered_capabilities: DeliveredCapabilityReport,
+struct AssembleInput {
     collection_receipt: CollectionReceipt,
+    delivered_capabilities: DeliveredCapabilityReport,
 }
 
-fn parse_milestone_io_flags(
-    args: &[String],
-    cmd: &str,
-) -> Result<(MilestoneId, PathBuf, Option<PathBuf>), String> {
-    let mut milestone: Option<MilestoneId> = None;
-    let mut input: Option<PathBuf> = None;
-    let mut out: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--milestone" => {
-                if milestone.is_some() {
-                    return Err(format!(
-                        "flag `--milestone` may be specified only once in `{cmd}`"
-                    ));
-                }
-                let val = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("missing value for `--milestone` in `{cmd}`"))?;
-                milestone = Some(MilestoneId::parse(val)?);
-                i += 2;
-            }
-            "--input" => {
-                if input.is_some() {
-                    return Err(format!(
-                        "flag `--input` may be specified only once in `{cmd}`"
-                    ));
-                }
-                let val = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("missing value for `--input` in `{cmd}`"))?;
-                input = Some(PathBuf::from(val));
-                i += 2;
-            }
-            "--out" => {
-                if out.is_some() {
-                    return Err(format!(
-                        "flag `--out` may be specified only once in `{cmd}`"
-                    ));
-                }
-                let val = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("missing value for `--out` in `{cmd}`"))?;
-                out = Some(PathBuf::from(val));
-                i += 2;
-            }
-            "--json" => i += 1,
-            other => {
-                return Err(format!(
-                    "unknown argument `{}` for `fquarry-verify {cmd}`",
-                    truncate_utf8_bounded(other, 64)
-                ));
-            }
-        }
-    }
-    let m = milestone.ok_or_else(|| format!("missing `--milestone <M0..M4>` for `{cmd}`"))?;
-    let inp = input.ok_or_else(|| format!("missing `--input <path>` for `{cmd}`"))?;
-    Ok((m, inp, out))
-}
-
-fn run_collect(args: &[String]) -> ProcessExitCode {
-    let (milestone, input_path, out_path) = match parse_milestone_io_flags(args, "collect") {
-        Ok(v) => v,
-        Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
-    };
-    let raw = match fs::read(&input_path) {
-        Ok(b) if b.len() <= VERIFY_BUDGET.max_encoded_bytes => b,
-        Ok(_) => {
-            return emit_error(
-                ExitCode::VerificationFailure,
-                "FQUARRY-REF-236",
-                "collect input exceeds bounded decode budget",
-            );
-        }
-        Err(e) => {
-            return emit_error(
-                ExitCode::FoundationIo,
-                "FQUARRY-REF-235",
-                &format!("cannot read collect input: {e}"),
-            );
-        }
-    };
-    let (inp, _): (CollectCliInput, _) = match from_strict_json(&raw, VERIFY_BUDGET) {
-        Ok(v) => v,
-        Err(e) => {
-            return emit_error(
-                ExitCode::VerificationFailure,
-                "FQUARRY-REF-232",
-                &format!("invalid collect input JSON: {}", e.message),
-            );
-        }
-    };
-    let vk = match parse_verifying_key_hex(&inp.verifier_public_key_hex, "verifier_public_key_hex")
-    {
-        Ok(k) => k,
-        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
-    };
+fn run_collect(args: &[String]) -> Result<ProcessExitCode, Refused> {
+    let flags = Flags::parse(
+        args,
+        "collect",
+        &[
+            "--milestone",
+            "--trust",
+            "--source-tree",
+            "--manifest",
+            "--verifier-key",
+            "--input",
+            "--out",
+        ],
+    )?;
+    let milestone = flags.milestone()?;
+    let verifier_verifying_key = flags.verifier_key()?;
+    let root = load_trust_root(Path::new(flags.need("--trust")?), VERIFY_BUDGET)
+        .map_err(|e| refused(&e.into()))?;
+    let (tree, cut) = flags.frozen_cut()?;
+    let input: CollectInput = flags.input()?;
+    let roster = milestone_slots(milestone, tree, &root)
+        .and_then(|slots| FrozenMilestoneRoster::freeze(milestone, &slots))
+        .map_err(|message| (ExitCode::VerificationFailure, FQUARRY_REF_233, message))?;
     let trust = CollectionTrust {
-        verifier_principal: inp.verifier_principal,
-        verifier_verifying_key: vk,
-        allowed_runner_hosts: inp
-            .allowed_runner_hosts
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        registered_bootstrap_logs: inp.bootstrap_specs,
-    };
-    let roster = match FrozenMilestoneRoster::freeze(milestone, &inp.slots) {
-        Ok(r) => r,
-        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-233", &e),
+        verifier_principal: root.verifier_principal.as_str().to_owned(),
+        verifier_verifying_key,
+        registered_bootstrap_logs: input.bootstrap_specs,
     };
     match collect_milestone(
         &trust,
         &roster,
-        &inp.build_cut_digest,
-        &inp.receipts,
-        &inp.bootstrap_logs,
+        &cut,
+        &input.receipts,
+        &input.bootstrap_logs,
     ) {
-        Ok(receipt) => {
-            if let Some(out) = out_path {
-                let bytes = match receipt.canonical_jcs_bytes() {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return emit_error(
-                            ExitCode::VerificationFailure,
-                            "FQUARRY-REF-232",
-                            &format!("failed canonicalizing collection receipt: {e}"),
-                        );
-                    }
-                };
-                if let Err(e) = fs::write(&out, &bytes) {
-                    return emit_error(
-                        ExitCode::FoundationIo,
-                        "FQUARRY-REF-235",
-                        &format!("failed writing collection receipt: {e}"),
-                    );
-                }
-            }
-            emit_json_and_exit(&receipt, ExitCode::Ok)
-        }
-        Err(failure) => emit_json_and_exit(&failure, ExitCode::VerificationFailure),
+        Ok(receipt) => flags.deliver(&receipt),
+        Err(failure) => Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)),
     }
 }
 
-fn run_assemble(args: &[String]) -> ProcessExitCode {
-    let (milestone, input_path, out_path) = match parse_milestone_io_flags(args, "assemble") {
-        Ok(v) => v,
-        Err(msg) => return emit_error(ExitCode::Usage, FQUARRY_REF_492, &msg),
-    };
-    let raw = match fs::read(&input_path) {
-        Ok(b) if b.len() <= VERIFY_BUDGET.max_encoded_bytes => b,
-        Ok(_) => {
-            return emit_error(
-                ExitCode::VerificationFailure,
-                "FQUARRY-REF-236",
-                "assemble input exceeds bounded decode budget",
-            );
-        }
-        Err(e) => {
-            return emit_error(
-                ExitCode::FoundationIo,
-                "FQUARRY-REF-235",
-                &format!("cannot read assemble input: {e}"),
-            );
-        }
-    };
-    let (inp, _): (AssembleCliInput, _) = match from_strict_json(&raw, VERIFY_BUDGET) {
-        Ok(v) => v,
-        Err(e) => {
-            return emit_error(
-                ExitCode::VerificationFailure,
-                "FQUARRY-REF-232",
-                &format!("invalid assemble input JSON: {}", e.message),
-            );
-        }
-    };
-    if inp.collection_receipt.milestone != milestone {
-        return emit_error(
+fn run_assemble(args: &[String]) -> Result<ProcessExitCode, Refused> {
+    let flags = Flags::parse(
+        args,
+        "assemble",
+        &[
+            "--milestone",
+            "--source-tree",
+            "--manifest",
+            "--verifier-key",
+            "--input",
+            "--out",
+        ],
+    )?;
+    let milestone = flags.milestone()?;
+    let verifier_verifying_key = flags.verifier_key()?;
+    let (tree, cut) = flags.frozen_cut()?;
+    let input: AssembleInput = flags.input()?;
+    if input.collection_receipt.milestone != milestone {
+        return Err((
             ExitCode::VerificationFailure,
-            "FQUARRY-REF-233",
-            "collection receipt milestone does not match --milestone flag",
-        );
+            FQUARRY_REF_233,
+            "collection receipt milestone does not match --milestone flag".to_owned(),
+        ));
     }
-    let vk = match parse_verifying_key_hex(&inp.verifier_public_key_hex, "verifier_public_key_hex")
-    {
-        Ok(k) => k,
-        Err(e) => return emit_error(ExitCode::VerificationFailure, "FQUARRY-REF-232", &e),
-    };
+    let scope = read_input_file(
+        "milestone scope",
+        &tree.join("registries/scope.toml"),
+        VERIFY_BUDGET,
+    )
+    .map_err(|e| refused(&e))?;
+    let required = String::from_utf8(scope.clone())
+        .map_err(|e| e.to_string())
+        .and_then(|text| required_exit_stages(milestone, &text))
+        .map_err(|e| invalid(format!("registries/scope.toml: {e}")))?;
     match assemble_milestone_bundle(
-        &inp.collection_receipt,
-        &inp.scope_gate_receipt_cut,
-        &inp.scope_allowlist_digest,
-        &inp.required_exit_stages,
-        inp.delivered_capabilities,
-        &vk,
+        &input.collection_receipt,
+        &cut,
+        &blake3_wire_digest(&scope),
+        &required,
+        input.delivered_capabilities,
+        &verifier_verifying_key,
     ) {
-        Ok(receipt) => {
-            if let Some(out) = out_path
-                && let Ok(bytes) = receipt.canonical_jcs_bytes()
-                && let Err(e) = fs::write(&out, &bytes)
-            {
-                return emit_error(
-                    ExitCode::FoundationIo,
-                    "FQUARRY-REF-235",
-                    &format!("failed writing milestone receipt: {e}"),
-                );
-            }
-            emit_json_and_exit(&receipt, ExitCode::Ok)
-        }
-        Err(failure) => emit_json_and_exit(&failure, ExitCode::VerificationFailure),
+        Ok(receipt) => flags.deliver(&receipt),
+        Err(failure) => Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)),
     }
 }
 

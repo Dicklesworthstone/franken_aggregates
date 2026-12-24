@@ -369,19 +369,20 @@ fn target_milestone_matches(row_ms: &str, target_ms: &str) -> bool {
     false
 }
 
-/// The stage registration behind a design's roster, if it has one, or why the roster does not hold.
+/// The stage registrations behind a design's roster, or why the roster does not hold.
 ///
-/// `expected_roster` names committed step-roster files, separated by commas. One of them may be a
-/// `stage.json`. `mutated_controls` then repeats the digest that its registration gives the controls,
-/// and otherwise names steps of those files. `tools/oc/plan_lint.py` applies the same rule.
+/// `expected_roster` names committed step-roster files, separated by commas. Any of them may be a
+/// `stage.json`; a row that several beads share has one for each. `mutated_controls` then repeats, in
+/// the same order, the digest that each registration gives its controls, and otherwise names steps of
+/// those files. `tools/oc/plan_lint.py` applies the same rule.
 fn read_roster(
     repo_root: &Path,
     gate: &str,
     expected_roster: &str,
     mutated_controls: &str,
-) -> Result<Option<Value>, String> {
+) -> Result<Vec<Value>, String> {
     let mut steps = BTreeSet::new();
-    let mut registration = None;
+    let mut registrations = Vec::new();
     for path in expected_roster.split(',').map(str::trim) {
         let mut roster: Value = fs::read(repo_root.join(path))
             .map_err(|e| e.to_string())
@@ -392,7 +393,7 @@ fn read_roster(
                 return Err(format!("`{path}` registers {}", stage["gate"]));
             }
             roster = stage["expected_roster"].clone();
-            registration = Some(stage);
+            registrations.push(stage);
         }
         let known = steps.len();
         let listed = roster["steps"].as_array().into_iter().flatten();
@@ -401,22 +402,20 @@ fn read_roster(
             return Err(format!("`{path}` adds no step"));
         }
     }
-    if let Some(stage) = &registration {
-        if stage["operating_characteristic"]["Deterministic"]["mutated_controls"]
-            != mutated_controls
-        {
-            return Err("mutated_controls is not the digest in the registration".into());
+    let mut controls = mutated_controls.split(',').map(str::trim);
+    if !registrations.is_empty() {
+        let digests = registrations.iter().map(|stage| {
+            stage["operating_characteristic"]["Deterministic"]["mutated_controls"].as_str()
+        });
+        if !controls.map(Some).eq(digests) {
+            return Err("mutated_controls is not the digest in each registration".into());
         }
-    } else if let Some(missing) = mutated_controls
-        .split(',')
-        .map(str::trim)
-        .find(|name| !steps.contains(*name))
-    {
+    } else if let Some(missing) = controls.find(|name| !steps.contains(*name)) {
         return Err(format!(
             "mutated control `{missing}` is no step of the roster"
         ));
     }
-    Ok(registration)
+    Ok(registrations)
 }
 
 /// Lint all §45.3 stage rows against the stage-design registry, power register, pinned
@@ -551,7 +550,7 @@ pub fn lint_plan_stages(
                 expected_roster,
                 mutated_controls,
             } => {
-                let registration =
+                let registrations =
                     read_roster(repo_root, &row.gate, expected_roster, mutated_controls)
                         .unwrap_or_else(|detail| {
                             issues.push(PlanLintIssue {
@@ -559,7 +558,7 @@ pub fn lint_plan_stages(
                                 target: row.stage_key.as_str().to_owned(),
                                 detail,
                             });
-                            None
+                            Vec::new()
                         });
                 if !is_target {
                     issues.push(PlanLintIssue {
@@ -576,12 +575,14 @@ pub fn lint_plan_stages(
                     });
                 }
                 let registered = |stages: &[Value]| {
-                    let fields = registration.as_ref().and_then(Value::as_object);
-                    fields.is_some_and(|fields| {
-                        stages
-                            .iter()
-                            .any(|stage| fields.iter().all(|(k, v)| stage.get(k) == Some(v)))
-                    })
+                    !registrations.is_empty()
+                        && registrations.iter().all(|registration| {
+                            registration.as_object().is_some_and(|fields| {
+                                stages.iter().any(|stage| {
+                                    fields.iter().all(|(k, v)| stage.get(k) == Some(v))
+                                })
+                            })
+                        })
                 };
                 if trust_root_stages.is_some_and(|stages| !registered(stages)) {
                     issues.push(PlanLintIssue {

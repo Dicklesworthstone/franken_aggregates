@@ -1,0 +1,245 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "fquarry-build": "pinned_empirical",
+    "fquarry-test-worker-build": "pinned_empirical",
+    "intake-schedules-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "INT-AS-001",
+    "scope": "bd-011-int-as-001-worker-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "daf3b5fd9873acfc40b3c247e1c98c3e82a0930c622681835d9adae19dbefae7",
+        "mutated_controls": "95e873bd9e496629af0a7aa43ae9206e92b9a43766bd612dce82edc223e1f605"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-011.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "schedules",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "timeout-reap",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cancel-pre",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "cancel-post",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "crash",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "io-failure",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-worker",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "agg-time",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-early-release",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-forged-witness",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-abort-after-publication",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "schedules",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "timeout-reap",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cancel-pre",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "cancel-post",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "crash",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "io-failure",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "no-worker",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "agg-time",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-early-release",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-forged-witness",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-abort-after-publication",
+        "expected_cut": "cut.m0.int_as_001_worker.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "11",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "int-as-001-worker-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.int_as_001_worker.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "schedules",
+        "digest": "d5f9feb71907435b68068d8eb36ce04b82f3219ecda3635116abd7b08c0f588c"
+      },
+      {
+        "name": "timeout-reap",
+        "digest": "c387274680600c439f3cb9d11d46ce4418cba4f95ca7d00fbbb4e20df08c8398"
+      },
+      {
+        "name": "cancel-pre",
+        "digest": "eeb8935755a956232f0199dcc68735de1eaa0a5d022da5de87b44add03d2a8ff"
+      },
+      {
+        "name": "cancel-post",
+        "digest": "d4a81b3114f3f8755bff94522e453d2387d291bceb599c51b21c7a45c9885d51"
+      },
+      {
+        "name": "crash",
+        "digest": "fb3a2b50ed39ec7d5203a9b4058b4c811c36481a585ccedc039df7adf61389a3"
+      },
+      {
+        "name": "io-failure",
+        "digest": "6553502407d327b0651b64eb6d90bac8822a0b90b197422dc7d4939c9befe736"
+      },
+      {
+        "name": "no-worker",
+        "digest": "af821487b543c63af55a811edb38add6f67e77638f1ae302c9fb720fe6fa4f64"
+      },
+      {
+        "name": "agg-time",
+        "digest": "3ec27c03040295ebe0cdd9228f68c1d0e57eb423674a21bc1f252f58d9b039c8"
+      },
+      {
+        "name": "neg-early-release",
+        "digest": "706f19ededf03c3f93d69408cb58dbfb73a790e98e7d0e6357c5142a2539f8f8"
+      },
+      {
+        "name": "neg-forged-witness",
+        "digest": "81496570fae1e4beab10bb27546231fcf90d51bf460fa5319724d084cf118285"
+      },
+      {
+        "name": "neg-abort-after-publication",
+        "digest": "715c2f1db3dffaec558f9c1afa051b245e1fd9f496555ae4778b57af843c7894"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

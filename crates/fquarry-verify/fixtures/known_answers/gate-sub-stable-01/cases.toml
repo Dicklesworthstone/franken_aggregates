@@ -1,0 +1,99 @@
+# GATE-SUB-STABLE-01 and GATE-STACK-USE-01 at M0 (BD-066). Both gates judge the same run, each in a stage of its own.
+
+# The runner of each native target, registered before its run (G-SUB-1).
+[runners]
+aarch64-apple-darwin = "Mac-mini-max"
+x86_64-unknown-linux-gnu = "vmi1152480"
+
+# For each other Consume row that its consumer uses: the step of `bd-066.sh native` whose command is the consumer's
+# ordinary route through the crate. The runtime witness of BD-010 stands for `fquarry-runtime:asupersync`.
+[seen_by]
+"fquarry-core:toml" = "refusal-registry"
+"fquarry-ingest:roxmltree" = "workbook"
+"fquarry-ingest:serde_json" = "json"
+"fquarry-ingest:zip" = "workbook"
+"fquarry-ledger:ed25519-dalek" = "forecast-register"
+"fquarry-sealer:blake3" = "sealer-digests"
+"fquarry-sealer:ed25519-dalek" = "sealer-key"
+"fquarry-verify:blake3" = "verify-bundle"
+"fquarry-verify:ed25519-dalek" = "verify-bundle"
+"fquarry-wire:blake3" = "step-log"
+"fquarry-wire:sha2" = "commitment-log"
+"xtask:ed25519-dalek" = "commitment-log"
+"xtask:sha2" = "licence-digests"
+
+# Each control is the good admission input with one fault. `copy` and then `set` name places in that input: receipts and
+# witnesses come in the order of the targets above, evidence in the order of `seen_by`, and row 0 of the lock is the
+# runtime's. The ids and digests that depend on a changed value are made to fit again, so that nothing else is wrong.
+# The refusal must name every word of `says`.
+
+[[controls]]
+name = "nc-other-graph"
+set = { "/stable_witnesses/1/graph" = "0000000000000000000000000000000000000000000000000000000000000000" }
+says = ["witness graph digest `0000"]
+
+[[controls]]
+name = "nc-other-lock"
+set = { "/stable_witnesses/1/lock_digest" = "0000000000000000000000000000000000000000000000000000000000000000" }
+says = ["witness lock digest `0000"]
+
+[[controls]]
+name = "nc-no-witness"
+set = { "/stable_witnesses" = [] }
+says = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "without matching INT-AS-001 RuntimeWitness"]
+
+[[controls]]
+name = "nc-feature-drift"
+set = { "/stable_receipts/1/target_graph/feature_union/asupersync" = [
+  "native-runtime", "process", "runtime-core", "simd-intrinsics", "slim-runtime-profile",
+] }
+says = ["`simd-intrinsics`", "x86_64-unknown-linux-gnu"]
+
+[[controls]]
+name = "nc-two-runtimes"
+set = { "/stable_receipts/1/target_graph/runtime_package_ids" = [
+  "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.0",
+  "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0",
+], "/stable_witnesses/1/runtime_package_ids" = [
+  "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.0",
+  "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0",
+] }
+says = ["resolved 2 runtime package IDs", "x86_64-unknown-linux-gnu"]
+
+[[controls]]
+name = "nc-short-pin"
+set = { "/lock/records/0/pin/commit_or_version" = "0.7" }
+says = ["`0.7`"]
+
+[[controls]]
+name = "nc-unreachable-pin"
+set = { "/lock/records/0/pin/locator" = "local-unpushed://asupersync#asupersync" }
+says = ["`local-unpushed://asupersync#asupersync`"]
+
+[[controls]]
+name = "nc-other-source"
+set = { "/lock/records/0/source_digest" = "0000000000000000000000000000000000000000000000000000000000000000" }
+says = ["`fquarry-runtime:asupersync`", "source digest `0000", "is not the checksum of"]
+
+# The runtime has a witness, so a required row of another crate has to hold the exit by itself.
+[[controls]]
+name = "nc-required-row-unseen"
+set = { "/row_evidence/0/behavior_witness" = "step:0000" }
+says = ["`fquarry-core:toml`", "`step:0000`"]
+
+[[controls]]
+name = "nc-fallback-without-witness"
+copy = { "/nightly_fallback_receipts" = "/stable_receipts" }
+set = { "/stable_receipts/1/status" = { Failed = { reason = "planted" } }, "/nightly_fallback_receipts/0/toolchain/channel" = "nightly-2026-08-31", "/nightly_fallback_receipts/1/toolchain/channel" = "nightly-2026-08-31" }
+says = ["x86_64-unknown-linux-gnu: planted", "without matching INT-AS-001 RuntimeWitness"]
+
+[[controls]]
+name = "nc-fallback-other-profile"
+copy = { "/nightly_fallback_receipts" = "/stable_receipts", "/nightly_fallback_witnesses" = "/stable_witnesses" }
+set = { "/stable_receipts/1/status" = { Failed = { reason = "planted" } }, "/nightly_fallback_receipts/0/toolchain/channel" = "nightly-2026-08-31", "/nightly_fallback_receipts/1/toolchain/channel" = "nightly-2026-08-31", "/nightly_fallback_receipts/1/profile" = "default" }
+says = ["x86_64-unknown-linux-gnu: planted", "candidate profile `default`"]
+
+[[controls]]
+name = "nc-unregistered-runner"
+set = { "/registered_runner_hosts" = ["another-host"] }
+says = ["`Mac-mini-max`", "`vmi1152480`", "registered verification runner allowlist"]

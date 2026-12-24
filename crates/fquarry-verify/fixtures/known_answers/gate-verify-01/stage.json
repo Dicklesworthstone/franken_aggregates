@@ -1,0 +1,110 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "toy_fixture_input": "protocol_control",
+    "recorded-answers": "protocol_control",
+    "oracle": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-VERIFY-01",
+    "scope": "bd-013-toy-gate-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "27e2e3b11a81fa6f3e06c6ea443590c5685e22f1597167b2bc4f647c7b21a86e",
+        "mutated_controls": "79460b002a47adacf9c64389a6431c7574c3a63a25d730d09646d84a276e7a36"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "gate-verify-01-toy-v1",
+      "steps": [
+        {
+          "step": "toy_step_01_prepare_inputs",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "toy_step_02_exact_balance",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "toy_step_03_seal_summary",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "toy_step_01_prepare_inputs",
+        "expected_cut": "m0-toy-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "toy_step_02_exact_balance",
+        "expected_cut": "m0-toy-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "toy_step_03_seal_summary",
+        "expected_cut": "m0-toy-cut-001",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "3",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "deterministic"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "m0-toy-cut-001"
+        ]
+      }
+    ],
+    "allowed_oracles": [
+      "b3sum-1.8.7-cli"
+    ],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "builtin_toy_gate_v1"
+    },
+    "expected_outputs": [
+      {
+        "name": "toy_step_01_prepare_inputs",
+        "digest": "7fd85529aa950cf14e7876462abf08457f8af0669804eff6f15335d55a1dd1d1"
+      },
+      {
+        "name": "toy_step_02_exact_balance",
+        "digest": "16f9b846dddfafdf45af65a98d638ab110fc111c6fc7bfe64429bf66c55c440f"
+      },
+      {
+        "name": "toy_step_03_seal_summary",
+        "digest": "4f5cb5f13dbf19959cc9f59ba5237a564d7761e667f1c6813b5043b6dc0a89df"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": true,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
